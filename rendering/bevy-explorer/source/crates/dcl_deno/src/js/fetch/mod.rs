@@ -291,7 +291,7 @@ fn scene_request(
         }
     }
 
-    request = request.header("User-Agent", "DCLExplorer/0.1");
+    request = request.header("User-Agent", common::util::USER_AGENT);
     Ok((request, range_request))
 }
 
@@ -564,11 +564,13 @@ impl deno_core::Resource for ClientResource {}
 /// on the server, redirects are disabled too.
 struct SceneHttpClient(reqwest::Client);
 
-fn allow_private_network(state: &impl State) -> bool {
-    let context = state.borrow::<CrdtContext>();
+pub(super) fn allow_private_network(state: &impl State) -> bool {
     // The renderer gives this sender only to its bundled HUD or an operator-selected
-    // system scene. Hosted scenes never inherit that native privilege.
-    context.preview || (!context.is_server && state.has::<dcl_js::SuperUserScene>())
+    // system scene. Hosted scenes never inherit that native privilege. No context fails
+    // closed.
+    state.try_borrow::<CrdtContext>().is_some_and(|context| {
+        context.preview || (!context.is_server && state.has::<dcl_js::SuperUserScene>())
+    })
 }
 
 /// DNS resolver that only ever hands back public addresses.
@@ -607,7 +609,7 @@ fn scene_client_builder(allow_private: bool) -> reqwest::ClientBuilder {
     platform::http_client_builder()
         .connect_timeout(Duration::from_secs(5))
         .use_native_tls()
-        .user_agent("DCLExplorer/0.1")
+        .user_agent(common::util::USER_AGENT)
         .dns_resolver(std::sync::Arc::new(PublicOnlyResolver { allow_private }))
 }
 
@@ -631,11 +633,7 @@ fn build_scene_client(allow_private: bool, is_server: bool) -> reqwest::Client {
 /// Parse a URL host component as an IP literal, tolerating the brackets the `url` crate keeps
 /// around an IPv6 literal (`[::1]`). Returns `None` for a hostname.
 fn host_ip_literal(host: &str) -> Option<std::net::IpAddr> {
-    host.strip_prefix('[')
-        .and_then(|h| h.strip_suffix(']'))
-        .unwrap_or(host)
-        .parse()
-        .ok()
+    common::util::strip_ipv6_brackets(host).parse().ok()
 }
 
 /// Redirect policy for the desktop client. Redirects are followed (as the browser would), but
@@ -828,13 +826,8 @@ mod upload_tests {
 
     #[tokio::test]
     async fn rejected_upload_closes_its_resource_and_cancels_the_stream() {
-        let (mut runtime, _) = crate::js::create_runtime(
-            false,
-            false,
-            "test-rejected-upload",
-            false,
-            Default::default(),
-        );
+        let (mut runtime, _) =
+            crate::js::create_runtime(false, false, "test-rejected-upload", Default::default());
         let state = runtime.op_state();
         {
             let mut state = state.borrow_mut();

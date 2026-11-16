@@ -1,0 +1,12 @@
+{
+  "ecs7": true,
+  "runtimeVersion": "7",
+  "display": {
+    "title": "Pure wasm scene (rust)"
+  },
+  "main": "bin/scene.wasm",
+  "scene": {
+    "parcels": ["0,0"],
+    "base": "0,0"
+  }
+}

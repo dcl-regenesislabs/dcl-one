@@ -1,0 +1,7 @@
+# what the build scripts here write
+/coop-engine/out/
+/poc/*.wasm
+/poc/*/bin/
+/poc/js-scene-*.js
+# a copy of a deployed scene and its assets, for running against a local SDK
+/central-plaza-local-sdk/

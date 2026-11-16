@@ -1,4 +1,6 @@
-use std::{cell::RefCell, collections::HashSet, net::SocketAddr, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell, collections::HashSet, future::Future, net::SocketAddr, rc::Rc, time::Duration,
+};
 
 use common::{
     rpc::{RpcCall, RpcResultSender},
@@ -7,11 +9,16 @@ use common::{
 use deno_core::{anyhow, error::AnyError, op2, ByteString, JsBuffer, OpDecl, OpState, ResourceId};
 use deno_websocket::{CreateResponse, WebSocketPermissions};
 
+use dcl_js::State;
 use dcl_types::{RpcCalls, SceneResourceCounters};
+
+pub(crate) mod guest;
 
 const MAX_OPEN_SOCKETS: usize = 32;
 const MAX_WS_BUFFERED_BYTES: usize = 8 * 1024 * 1024;
 const WS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// What a scene socket's handshake gives as its `User-Agent`, besides `default_headers`'.
+pub(crate) const USER_AGENT: &str = "bevy-explorer";
 // Inbound message size (per frame and per fragmented total) is capped at 1 MiB by the
 // fastwebsockets fork default (see the workspace [patch.crates-io] entry); an oversized
 // message errors and closes the socket without the payload ever being buffered.
@@ -99,20 +106,7 @@ pub async fn op_ws_create<WP>(
 where
     WP: WebSocketPermissions + 'static,
 {
-    // check permission
-    let (sx, rx) = RpcResultSender::channel();
-    state
-        .borrow_mut()
-        .borrow_mut::<RpcCalls>()
-        .push(RpcCall::RequestGenericPermission {
-            ty: common::structs::PermissionType::Websocket,
-            message: Some(url.clone()),
-            response: sx,
-        })?;
-    let permit = rx.await?;
-    if !permit {
-        anyhow::bail!("User denied fetch request");
-    }
+    ask_permission(&state, url.clone()).await?;
 
     // SSRF guard — every scene, every mode (same rule as fetch). Enforced at the connection
     // itself: `WebSocketPerms::resolve_checked` (called inside the deno handshake) resolves +
@@ -120,7 +114,49 @@ where
     // dialled — so it cannot be beaten by a rebinding nameserver the way a pre-flight can.
     // `preview` widens the allowance to the local network there (never link-local / metadata).
 
-    // set default headers
+    let headers = default_headers(headers);
+    let handshake = deno_websocket::op_ws_create__raw_fn::<WP>(
+        state.clone(),
+        api_name,
+        url,
+        protocols,
+        cancel_handle,
+        Some(headers),
+    );
+    within_cap(&state, &state, handshake, |_, response| {
+        serde_json::to_value(response)
+            .ok()
+            .and_then(|v| v.get("rid").and_then(|r| r.as_u64()))
+            .map(|rid| rid as ResourceId)
+    })
+    .await
+}
+
+/// Asks the engine for the scene's Websocket permission for `url`.
+pub(crate) async fn ask_permission(
+    scene: &Rc<RefCell<impl State>>,
+    url: String,
+) -> Result<(), AnyError> {
+    let (sx, rx) = RpcResultSender::channel();
+    scene
+        .borrow_mut()
+        .borrow_mut::<RpcCalls>()
+        .push(RpcCall::RequestGenericPermission {
+            ty: common::structs::PermissionType::Websocket,
+            message: Some(url),
+            response: sx,
+        })?;
+    let permit = rx.await?;
+    if !permit {
+        anyhow::bail!("User denied fetch request");
+    }
+    Ok(())
+}
+
+/// A scene socket's handshake headers: the ones given, and these defaults.
+pub(crate) fn default_headers(
+    headers: Option<Vec<(ByteString, ByteString)>>,
+) -> Vec<(ByteString, ByteString)> {
     let mut headers = headers.unwrap_or_default();
     if !headers
         .iter()
@@ -134,7 +170,19 @@ where
     {
         headers.push(("accept".into(), "*/*".into()));
     }
+    headers
+}
 
+/// Runs a permitted socket's `handshake` within the scene's cap and the handshake's deadline,
+/// then counts the socket and holds its slot under the id `rid` finds for it. `state` holds the
+/// sockets (and the cap), `scene` the counters: a JavaScript scene keeps both in the one op
+/// state.
+pub(crate) async fn within_cap<S: State, T>(
+    scene: &Rc<RefCell<S>>,
+    state: &Rc<RefCell<OpState>>,
+    handshake: impl Future<Output = Result<T, AnyError>>,
+    rid: impl FnOnce(&mut OpState, &T) -> Option<ResourceId>,
+) -> Result<T, AnyError> {
     // Reserve a per-scene slot (reject, never queue, at the cap) so an unbounded
     // `new WebSocket()` loop cannot outrun the process FD ulimit.
     {
@@ -145,55 +193,52 @@ where
         }
         ws_state.connecting += 1;
     }
+    // given back however the handshake ends, including by being dropped
+    let reserved = Reserved(state);
 
     // Bound the handshake so a black-hole host cannot pin the connect (and its slot).
-    let result = tokio::time::timeout(
-        WS_HANDSHAKE_TIMEOUT,
-        deno_websocket::op_ws_create__raw_fn::<WP>(
-            state.clone(),
-            api_name,
-            url,
-            protocols,
-            cancel_handle,
-            Some(headers),
-        ),
-    )
-    .await;
+    let result = tokio::time::timeout(WS_HANDSHAKE_TIMEOUT, handshake).await;
 
-    {
-        let mut op_state = state.borrow_mut();
-        let ws_state = scene_ws_state(&mut op_state);
-        ws_state.connecting = ws_state.connecting.saturating_sub(1);
-    }
+    drop(reserved);
 
     let response = match result {
         Ok(result) => result?,
         Err(_) => anyhow::bail!("WebSocket handshake timed out"),
     };
 
-    state
+    scene
         .borrow_mut()
         .borrow_mut::<SceneResourceCounters>()
         .ws_opened += 1;
 
-    let ws_rid = serde_json::to_value(&response)
-        .ok()
-        .and_then(|v| v.get("rid").and_then(|r| r.as_u64()))
-        .map(|rid| rid as ResourceId);
-
     // Track the live socket so its slot is held until close/terminal-event/teardown.
-    if let Some(ws_rid) = ws_rid {
-        let mut op_state = state.borrow_mut();
+    let mut op_state = state.borrow_mut();
+    if let Some(ws_rid) = rid(&mut op_state, &response) {
         scene_ws_state(&mut op_state).open.insert(ws_rid);
     }
 
     Ok(response)
 }
 
+struct Reserved<'a>(&'a Rc<RefCell<OpState>>);
+
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut op_state) = self.0.try_borrow_mut() {
+            let ws_state = scene_ws_state(&mut op_state);
+            ws_state.connecting = ws_state.connecting.saturating_sub(1);
+        }
+    }
+}
+
 // Refuse a send that would push still-pending outbound bytes past the buffered cap, so a scene
 // writing faster than the peer drains cannot grow the sidecar heap without bound.
 fn guard_ws_buffer(state: &mut OpState, rid: ResourceId, len: usize) -> Result<(), AnyError> {
     let buffered = deno_websocket::op_ws_get_buffered_amount__raw_fn(state, rid) as usize;
+    check_buffered(buffered, len)
+}
+
+fn check_buffered(buffered: usize, len: usize) -> Result<(), AnyError> {
     if buffered.saturating_add(len) > MAX_WS_BUFFERED_BYTES {
         anyhow::bail!(
             "WebSocket send refused: outbound buffer exceeds {MAX_WS_BUFFERED_BYTES} bytes"

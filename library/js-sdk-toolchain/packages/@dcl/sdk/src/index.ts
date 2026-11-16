@@ -1,5 +1,6 @@
 /** @alpha THIS FILE INITIALIZES THE DECENTRALAND RUNTIME. WILL CHANGE SOON */
-import { Composite, engine, setCompositeProvider } from '@dcl/ecs'
+import { Composite, NativeCore, engine, setCompositeProvider } from '@dcl/ecs'
+import * as engineApi from '~system/EngineApi'
 import { crdtGetState, crdtSendToRenderer, sendBatch } from '~system/EngineApi'
 import { createRendererTransport } from './internal/transports/rendererTransport'
 import { pollEvents } from './observables'
@@ -7,7 +8,11 @@ import { compositeProvider } from './composite-provider'
 
 // Attach CRDT transport
 // @internal
-export const rendererTransport = createRendererTransport({ crdtSendToRenderer })
+// `ecs` is there only on a host with a native core
+export const rendererTransport = createRendererTransport({
+  crdtSendToRenderer,
+  ecs: (engineApi as { ecs?: NativeCore }).ecs
+})
 engine.addTransport(rendererTransport)
 
 // Register composite provider at module-load (pre-seal); also registers any provider.schemas on the engine.

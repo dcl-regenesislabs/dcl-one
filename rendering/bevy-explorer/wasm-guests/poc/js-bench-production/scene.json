@@ -1,0 +1,14 @@
+{
+  "ecs7": true,
+  "runtimeVersion": "7",
+  "display": {
+    "title": "js bench (production bundle)"
+  },
+  "main": "bin/index.js",
+  "scene": {
+    "parcels": ["1,0"],
+    "base": "1,0"
+  },
+  "requiredPermissions": [],
+  "bench": { "entities": [0, 100, 250, 500, 1000, 2000], "seconds": 20, "profile": true }
+}

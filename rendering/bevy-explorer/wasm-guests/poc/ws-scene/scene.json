@@ -1,0 +1,8 @@
+{
+  "ecs7": true,
+  "runtimeVersion": "7",
+  "display": { "title": "websocket check" },
+  "main": "bin/index.js",
+  "scene": { "parcels": ["1,0"], "base": "1,0" },
+  "requiredPermissions": []
+}

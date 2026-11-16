@@ -75,7 +75,7 @@ pub struct GreyPixelDiffRequest;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct TestingScreenshotComparisonMethodRequest {
-    grey_pixel_diff: Option<GreyPixelDiffRequest>,
+    pub grey_pixel_diff: Option<GreyPixelDiffRequest>,
 }
 
 #[derive(Debug, Serialize)]

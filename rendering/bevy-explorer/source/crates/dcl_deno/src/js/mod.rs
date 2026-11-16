@@ -63,7 +63,7 @@ pub fn create_runtime(
     let console = deno_console::deno_console::init_ops_and_esm();
     let fetch = deno_fetch::deno_fetch::init_ops_and_esm::<FP>(deno_fetch::Options::default());
     let websocket = deno_websocket::deno_websocket::init_ops_and_esm::<WebSocketPerms>(
-        "bevy-explorer".to_owned(),
+        websocket::USER_AGENT.to_owned(),
         None,
         None,
     );
@@ -249,6 +249,39 @@ pub(crate) fn scene_thread(
     super_user: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
     scene_origin: bevy::prelude::Vec3,
 ) {
+    // A wasm scene always runs in the container. A javascript one does when an interpreter
+    // guest is configured: the system scene too, unless `DCL_SCENE_SYSTEM_V8` keeps it here,
+    // which is for telling the two apart while the guest is a proof of concept.
+    let guest = match scene_js.wasm_module() {
+        Some(wasm) => Some(crate::wasm_guest::Code::Scene(wasm)),
+        None if super_user.is_some() && std::env::var_os("DCL_SCENE_SYSTEM_V8").is_some() => None,
+        None => crate::wasm_guest::interpreter().map(crate::wasm_guest::Code::Interpreter),
+    };
+    if let Some(code) = guest {
+        let scene_js = match &code {
+            crate::wasm_guest::Code::Interpreter(_) => {
+                crate::wasm_guest::for_the_interpreter(scene_js, &scene_context)
+            }
+            crate::wasm_guest::Code::Scene(_) => scene_js,
+        };
+        return crate::wasm_guest::scene_thread(
+            code,
+            initial_crdt_store,
+            scene_context,
+            storage_root,
+            scene_js,
+            crdt_component_interfaces,
+            thread_sx,
+            thread_rx,
+            global_update_receiver,
+            super_user,
+            scene_origin,
+            None,
+            None,
+            None,
+        );
+    }
+
     let scene_id = scene_context.scene_id;
     let preview = scene_context.preview;
     let kill_flag = KillFlag::default();
@@ -263,7 +296,7 @@ pub(crate) fn scene_thread(
     // store handle
     let vm_handle = runtime.v8_isolate().thread_safe_handle();
     let mut guard = VM_HANDLES.lock().unwrap();
-    guard.insert(scene_id, (vm_handle, kill_flag.clone()));
+    guard.insert(scene_id, (Some(vm_handle), kill_flag.clone()));
     drop(guard);
 
     let state = runtime.op_state();
@@ -497,7 +530,7 @@ pub(crate) fn scene_thread(
 /// tick), so wall time would count idle waiting as script time; thread CPU time
 /// only advances while JS actually executes. Non-unix targets fall back to wall
 /// time.
-fn thread_cpu_us() -> u64 {
+pub(crate) fn thread_cpu_us() -> u64 {
     #[cfg(unix)]
     {
         let mut ts = libc::timespec {

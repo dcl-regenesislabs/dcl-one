@@ -1,4 +1,4 @@
-import { Entity, EntityState } from '../../engine/entity'
+import { Entity, EntityState, MAX_U16 } from '../../engine/entity'
 import type { ComponentDefinition } from '../../engine'
 import type { PreEngine } from '../../engine/types'
 import { ReadWriteByteBuffer } from '../../serialization/ByteBuffer'
@@ -12,8 +12,10 @@ import { DeleteComponent } from '../../serialization/crdt/deleteComponent'
 import { DeleteEntity } from '../../serialization/crdt/deleteEntity'
 import { PutComponentOperation } from '../../serialization/crdt/putComponent'
 import { CrdtMessageType, CrdtMessageHeader, CrdtMessage } from '../../serialization/crdt/types'
-import { ReceiveMessage, Transport } from './types'
+import { BuiltWith, NativeCore, NativeReceiving, ReceiveMessage, Transport } from './types'
+import { authoritativeCrdtSceneSystem } from './authoritative'
 import { PutNetworkComponentOperation } from '../../serialization/crdt/network/putComponentNetwork'
+import { componentNumberFromName } from '../../components/component-number'
 import {
   NetworkEntity as defineNetworkEntity,
   NetworkParent as defineNetworkParent,
@@ -38,8 +40,24 @@ export type OnChangeFunction = (
 /**
  * @internal
  */
-export function crdtSceneSystem(engine: PreEngine, onProcessEntityComponentChange: OnChangeFunction | null) {
+export function crdtSceneSystem(
+  engine: PreEngine,
+  onProcessEntityComponentChange: OnChangeFunction | null,
+  acceptNativeCore: boolean = false,
+  builtWith?: BuiltWith
+) {
+  // an engine for a bundle of the SDK for scenes with an authoritative server has that SDK's
+  // system, which has none of the components and none of the network logic below
+  if (builtWith?.authoritativePuts) {
+    return authoritativeCrdtSceneSystem(engine, onProcessEntityComponentChange, acceptNativeCore, builtWith)
+  }
   const transports: Transport[] = []
+  // the native core of the transport that brought one, when this engine takes it
+  let core: NativeCore | undefined
+  let coreTransport: Transport | undefined
+  // the core, when it also keeps what the engine sends back and deals with what it can of it
+  let receiving: NativeReceiving | undefined
+  let coreTransportId = 0
 
   // Components that we used on this system
   const NetworkEntity = defineNetworkEntity(engine)
@@ -50,6 +68,48 @@ export function crdtSceneSystem(engine: PreEngine, onProcessEntityComponentChang
   const receivedMessages: ReceiveMessage[] = []
   // Messages already processed by the engine but that we need to broadcast to other transports.
   const broadcastMessages: ReceiveMessage[] = []
+
+  /**
+   * Reads a chunk of binary messages and adds all the valid
+   * Component Operation Messages to `messages`
+   * @param chunkMessage A chunk of binary messages
+   * @param transportId tranport id to identiy messages
+   */
+  function readChunkMessage(chunkMessage: Uint8Array, transportId: number, messages: ReceiveMessage[]) {
+    const buffer = new ReadWriteByteBuffer(chunkMessage)
+
+    let header: CrdtMessageHeader | null
+    while ((header = CrdtMessageProtocol.getHeader(buffer))) {
+      const offset = buffer.currentReadOffset()
+      let message: CrdtMessage | undefined = undefined
+      if (header.type === CrdtMessageType.DELETE_COMPONENT) {
+        message = DeleteComponent.read(buffer)!
+      } else if (header.type === CrdtMessageType.DELETE_COMPONENT_NETWORK) {
+        message = DeleteComponentNetwork.read(buffer)!
+      } else if (header.type === CrdtMessageType.PUT_COMPONENT) {
+        message = PutComponentOperation.read(buffer)!
+      } else if (header.type === CrdtMessageType.PUT_COMPONENT_NETWORK) {
+        message = PutNetworkComponentOperation.read(buffer)!
+      } else if (header.type === CrdtMessageType.DELETE_ENTITY) {
+        message = DeleteEntity.read(buffer)!
+      } else if (header.type === CrdtMessageType.DELETE_ENTITY_NETWORK) {
+        message = DeleteEntityNetwork.read(buffer)!
+      } else if (header.type === CrdtMessageType.APPEND_VALUE) {
+        message = AppendValueOperation.read(buffer)!
+        // Unknown message, we skip it
+      } else {
+        // consume the message
+        buffer.incrementReadOffset(header.length)
+      }
+      if (message) {
+        messages.push({
+          ...message,
+          transportId,
+          messageBuffer: buffer.buffer().subarray(offset, buffer.currentReadOffset())
+        })
+      }
+    }
+  }
 
   /**
    *
@@ -63,39 +123,10 @@ export function crdtSceneSystem(engine: PreEngine, onProcessEntityComponentChang
      * @param chunkMessage A chunk of binary messages
      */
     return function parseChunkMessage(chunkMessage: Uint8Array) {
-      const buffer = new ReadWriteByteBuffer(chunkMessage)
-
-      let header: CrdtMessageHeader | null
-      while ((header = CrdtMessageProtocol.getHeader(buffer))) {
-        const offset = buffer.currentReadOffset()
-        let message: CrdtMessage | undefined = undefined
-        if (header.type === CrdtMessageType.DELETE_COMPONENT) {
-          message = DeleteComponent.read(buffer)!
-        } else if (header.type === CrdtMessageType.DELETE_COMPONENT_NETWORK) {
-          message = DeleteComponentNetwork.read(buffer)!
-        } else if (header.type === CrdtMessageType.PUT_COMPONENT) {
-          message = PutComponentOperation.read(buffer)!
-        } else if (header.type === CrdtMessageType.PUT_COMPONENT_NETWORK) {
-          message = PutNetworkComponentOperation.read(buffer)!
-        } else if (header.type === CrdtMessageType.DELETE_ENTITY) {
-          message = DeleteEntity.read(buffer)!
-        } else if (header.type === CrdtMessageType.DELETE_ENTITY_NETWORK) {
-          message = DeleteEntityNetwork.read(buffer)!
-        } else if (header.type === CrdtMessageType.APPEND_VALUE) {
-          message = AppendValueOperation.read(buffer)!
-          // Unknown message, we skip it
-        } else {
-          // consume the message
-          buffer.incrementReadOffset(header.length)
-        }
-        if (message) {
-          receivedMessages.push({
-            ...message,
-            transportId,
-            messageBuffer: buffer.buffer().subarray(offset, buffer.currentReadOffset())
-          })
-        }
-      }
+      const waiting = receivedMessages.length
+      readChunkMessage(chunkMessage, transportId, receivedMessages)
+      // a core that receives has a queue of its own, and is told where these come in it
+      if (receiving && receivedMessages.length > waiting) receiving.mark(receivedMessages.length - waiting)
     }
   }
 
@@ -131,59 +162,38 @@ export function crdtSceneSystem(engine: PreEngine, onProcessEntityComponentChang
   }
 
   /**
+   * The entities the renderer reserves (the root, the player, the camera and the avatars) are
+   * the renderer's to change: a message for one is taken only from a transport that says it
+   * may change those (`allowReservedEntities`), which the renderer's does.
+   */
+  function isTrustedForReservedEntities(transportId: number | undefined): boolean {
+    return transportId !== undefined && !!transports[transportId]?.allowReservedEntities
+  }
+
+  /**
    * This fn will be called on every tick.
    * Process all the messages queue received by the transport
    */
   async function receiveMessages() {
-    const messagesToProcess = getMessages(receivedMessages)
     const entitiesShouldBeCleaned: Entity[] = []
 
-    for (const msg of messagesToProcess) {
-      let { entityId, network } = findNetworkId(msg)
-      // We receive a new Entity. Create the localEntity and map it to the NetworkEntity component
-      if (networkUtils.isNetworkMessage(msg) && !network) {
-        entityId = engine.addEntity()
-        network = { entityId: msg.entityId, networkId: msg.networkId }
-        NetworkEntity.createOrReplace(entityId, network)
-      }
-      if (msg.type === CrdtMessageType.DELETE_ENTITY || msg.type === CrdtMessageType.DELETE_ENTITY_NETWORK) {
-        entitiesShouldBeCleaned.push(entityId)
-        broadcastMessages.push(msg)
-      } else {
-        const entityState = engine.entityContainer.getEntityState(entityId)
-
-        // Skip updates from removed entityes
-        if (entityState === EntityState.Removed) continue
-
-        // Entities with unknown entities should update its entity state
-        if (entityState === EntityState.Unknown) {
-          engine.entityContainer.updateUsedEntity(entityId)
-        }
-
-        const component = engine.getComponentOrNull(msg.componentId)
-
-        /* istanbul ignore else */
-        if (component) {
-          if (
-            msg.type === CrdtMessageType.PUT_COMPONENT &&
-            component.componentId === Transform.componentId &&
-            NetworkEntity.has(entityId) &&
-            NetworkParent.has(entityId)
-          ) {
-            msg.data = networkUtils.fixTransformParent(msg)
-          }
-          const [conflictMessage, value] = component.updateFromCrdt({ ...msg, entityId })
-          if (!conflictMessage) {
-            // Add message to transport queue to be processed by others transports
-            broadcastMessages.push(msg)
-            onProcessEntityComponentChange && onProcessEntityComponentChange(entityId, msg.type, component, value)
-          }
+    if (receiving) {
+      // The engine's replies are with the core, which deals with what it can of them and
+      // answers with what is left to here, in the order everything arrived: bytes of the
+      // engine's to read as ever, or how many of the messages read here come next.
+      const alone = transports.every((transport) => transport === coreTransport || transport.type === 'network')
+      const handedBack: ReceiveMessage[] = []
+      for (let next = receiving.next(alone); next !== undefined; next = receiving.next(alone)) {
+        if (typeof next === 'number') {
+          for (const msg of receivedMessages.splice(0, next)) receiveMessage(msg, entitiesShouldBeCleaned)
         } else {
-          // TODO: test this line, it is fundammental to make the editor work
-          broadcastMessages.push(msg)
+          readChunkMessage(next, coreTransportId, handedBack)
+          for (const msg of handedBack.splice(0, handedBack.length)) receiveMessage(msg, entitiesShouldBeCleaned)
         }
       }
     }
+    for (const msg of getMessages(receivedMessages)) receiveMessage(msg, entitiesShouldBeCleaned)
+
     // the last stage of the syncrhonization is to delete the entities
     for (const entity of entitiesShouldBeCleaned) {
       for (const definition of engine.componentsIter()) {
@@ -191,20 +201,194 @@ export function crdtSceneSystem(engine: PreEngine, onProcessEntityComponentChang
         definition.entityDeleted(entity, true)
       }
       engine.entityContainer.updateRemovedEntity(entity)
+      receiving?.removed(entity)
+      // which removes every earlier version of the entity too, and those were not told
+      if (entity > MAX_U16) core?.input?.deleted()
       onProcessEntityComponentChange && onProcessEntityComponentChange(entity, CrdtMessageType.DELETE_ENTITY)
     }
+  }
+
+  /**
+   * Process one message received by a transport. An entity it removes is added to
+   * `entitiesShouldBeCleaned`, to be cleaned when every message has been processed.
+   */
+  function receiveMessage(msg: ReceiveMessage, entitiesShouldBeCleaned: Entity[]) {
+    let { entityId, network } = findNetworkId(msg)
+    // We receive a new Entity. Create the localEntity and map it to the NetworkEntity component
+    if (networkUtils.isNetworkMessage(msg) && !network) {
+      entityId = engine.addEntity()
+      network = { entityId: msg.entityId, networkId: msg.networkId }
+      NetworkEntity.createOrReplace(entityId, network)
+    }
+    if (msg.type === CrdtMessageType.DELETE_ENTITY || msg.type === CrdtMessageType.DELETE_ENTITY_NETWORK) {
+      // (a reserved entity is removed only by a transport that may change those)
+      const isReserved = engine.entityContainer.getEntityState(entityId) === EntityState.Reserved
+      if (isReserved && !isTrustedForReservedEntities(msg.transportId)) return
+      entitiesShouldBeCleaned.push(entityId)
+      broadcastMessages.push(msg)
+    } else {
+      const entityState = engine.entityContainer.getEntityState(entityId)
+
+      // Skip updates from removed entityes
+      if (entityState === EntityState.Removed) return
+
+      // A message for a reserved entity from a transport that may not change those is dropped
+      // before anything is made of it: its timestamp is not kept, and it is not passed on to
+      // the other transports, the renderer's among them.
+      if (entityState === EntityState.Reserved && !isTrustedForReservedEntities(msg.transportId)) return
+
+      // Entities with unknown entities should update its entity state
+      if (entityState === EntityState.Unknown) {
+        engine.entityContainer.updateUsedEntity(entityId)
+        // which removes every earlier version of the entity, with nothing said to its components
+        if (entityId > MAX_U16) core?.input?.deleted()
+      }
+      // A core that receives deals with the engine's later messages for this entity itself:
+      // those of a reserved entity only if the engine's transport is one that may change them.
+      if (entityState !== EntityState.Reserved || isTrustedForReservedEntities(coreTransportId)) {
+        receiving?.used(entityId)
+      }
+
+      const component = engine.getComponentOrNull(msg.componentId)
+
+      /* istanbul ignore else */
+      if (component) {
+        if (
+          msg.type === CrdtMessageType.PUT_COMPONENT &&
+          component.componentId === Transform.componentId &&
+          NetworkEntity.has(entityId) &&
+          NetworkParent.has(entityId)
+        ) {
+          msg.data = networkUtils.fixTransformParent(msg)
+        }
+        const [conflictMessage, value] = component.updateFromCrdt({ ...msg, entityId })
+        if (!conflictMessage) {
+          // Add message to transport queue to be processed by others transports
+          broadcastMessages.push(msg)
+          onProcessEntityComponentChange && onProcessEntityComponentChange(entityId, msg.type, component, value)
+        }
+      } else {
+        // TODO: test this line, it is fundammental to make the editor work
+        broadcastMessages.push(msg)
+      }
+    }
+  }
+
+  /**
+   * With a native core and nothing but its transport to feed, the core writes and sends the
+   * components it has taken, and only the rest are written here. Entities known to other
+   * peers are the one thing the core's transport needs rewritten, so they rule this out.
+   */
+  function coreSendsAlone() {
+    if (!core || transports.length !== 1) return false
+    for (const _ of NetworkEntity.iterator()) return false
+    return true
+  }
+
+  /**
+   * With the SDK's own network transport beside the core's, the entities other peers know
+   * about are the only ones both transports are told of, and the only ones whose messages are
+   * rewritten on the way. Those are written out here as before, and the core sends the rest.
+   * Any other kind of transport may want every message, so then there is no such split.
+   */
+  function entitiesSharedWithPeers(): Set<Entity> | undefined {
+    if (!core || transports.some((transport) => transport !== coreTransport && transport.type !== 'network')) {
+      return undefined
+    }
+    const shared = new Set<Entity>()
+    for (const [entity] of NetworkEntity.iterator()) shared.add(entity)
+    // (looked for, not defined: an engine has this component only once something asks for it)
+    const SyncComponents = engine.getComponentOrNull('core-schema::Sync-Components')
+    if (SyncComponents) for (const [entity] of SyncComponents.iterator()) shared.add(entity)
+    return shared
+  }
+
+  // What the core wrote comes back only for a component with onChange callbacks waiting.
+  function reportWrittenByCore(written: number[]) {
+    if (!onProcessEntityComponentChange) return
+    for (let at = 0; at < written.length; at += 3) {
+      const component = engine.getComponentOrNull(written[at])
+      const entity = written[at + 1] as Entity
+      if (!component) continue
+      if (written[at + 2]) {
+        onProcessEntityComponentChange(entity, CrdtMessageType.PUT_COMPONENT, component, component.get(entity))
+      } else {
+        onProcessEntityComponentChange(entity, CrdtMessageType.DELETE_COMPONENT, component, undefined)
+      }
+    }
+  }
+
+  // The core's changes written now, with the `onChange` callbacks of what it wrote called as
+  // they are without a core: once a component's changes are written and before a later
+  // component's are. What a callback changes of a later component then goes with this tick,
+  // and of an earlier one, or of its own, with the next.
+  function holdCoreChanges(core: NativeCore) {
+    let written = core.hold!()
+    reportWrittenByCore(written)
+    while (written.length > 0) {
+      written = core.hold!(true)
+      reportWrittenByCore(written)
+    }
+  }
+
+  async function sendMessagesThroughCore(core: NativeCore, entitiesDeletedThisTick: Entity[]) {
+    // with one transport, what it sent has nowhere to be passed on to
+    getMessages(broadcastMessages)
+    const transport = coreTransport!
+    const buffer = new ReadWriteByteBuffer()
+
+    // the components the core writes first, as they come first in a bundle (`sendMessages`)
+    if (core.hold) holdCoreChanges(core)
+
+    for (const component of engine.componentsIter()) {
+      if (component.__useNativeCore?.(core)) continue
+      for (const message of component.getCrdtUpdates()) {
+        if (transport.filter(message as any)) {
+          if (message.type === CrdtMessageType.PUT_COMPONENT) {
+            PutComponentOperation.write(message.entityId, message.timestamp, message.componentId, message.data, buffer)
+          } else if (message.type === CrdtMessageType.DELETE_COMPONENT) {
+            DeleteComponent.write(message.entityId, component.componentId, message.timestamp, buffer)
+          } else if (message.type === CrdtMessageType.APPEND_VALUE) {
+            AppendValueOperation.write(message.entityId, message.timestamp, message.componentId, message.data, buffer)
+          }
+        }
+        if (onProcessEntityComponentChange) {
+          const rawValue =
+            message.type === CrdtMessageType.PUT_COMPONENT || message.type === CrdtMessageType.APPEND_VALUE
+              ? component.get(message.entityId)
+              : undefined
+          onProcessEntityComponentChange(message.entityId, message.type, component, rawValue)
+        }
+      }
+    }
+
+    const { received, written } = core.flush(entitiesDeletedThisTick, buffer.toBinary())
+    reportWrittenByCore(written)
+    if (onProcessEntityComponentChange) {
+      for (const entityId of entitiesDeletedThisTick) {
+        onProcessEntityComponentChange(entityId, CrdtMessageType.DELETE_ENTITY)
+      }
+    }
+
+    const reply = await received
+    if (reply.byteLength && transport.onmessage) transport.onmessage(reply)
   }
 
   /**
    * Iterates the dirty map and generates crdt messages to be send
    */
   async function sendMessages(entitiesDeletedThisTick: Entity[]) {
+    if (core && coreSendsAlone()) {
+      return sendMessagesThroughCore(core, entitiesDeletedThisTick)
+    }
+    const shared = entitiesSharedWithPeers()
+
     // CRDT Messages will be the merge between the recieved transport messages and the new crdt messages
     const crdtMessages = getMessages(broadcastMessages)
     const buffer = new ReadWriteByteBuffer()
 
     for (const component of engine.componentsIter()) {
-      for (const message of component.getCrdtUpdates()) {
+      for (const message of component.getCrdtUpdates(shared)) {
         const offset = buffer.currentWriteOffset()
         // Avoid creating messages if there is no transport that will handle it
         if (transports.some((t) => t.filter(message))) {
@@ -228,6 +412,14 @@ export function crdtSceneSystem(engine: PreEngine, onProcessEntityComponentChang
 
           onProcessEntityComponentChange(message.entityId, message.type, component, rawValue)
         }
+      }
+      // Every other entity of a component the core writes, written by the core now: once the
+      // entities peers are told of are written here, and before the next component is. An
+      // `onChange` callback is then called between the same two components as without a core,
+      // and what the scene changes while another transport's send is waited for is the next
+      // tick's.
+      if (shared && core?.hold && component.__useNativeCore?.(core)) {
+        reportWrittenByCore(core.hold(false, component.componentId))
       }
     }
 
@@ -341,7 +533,15 @@ export function crdtSceneSystem(engine: PreEngine, onProcessEntityComponentChang
         __NetworkMessagesBuffer.push(transportBuffer.toBinary())
       }
       const message = isNetworkTransport ? __NetworkMessagesBuffer : transportBuffer.toBinary()
-      await transport.send(message)
+      if (shared && core && transport === coreTransport) {
+        // what was written here goes after what the core writes for every other entity
+        const { received, written } = core.flush([], message as Uint8Array)
+        reportWrittenByCore(written)
+        const reply = await received
+        if (reply.byteLength && transport.onmessage) transport.onmessage(reply)
+      } else {
+        await transport.send(message)
+      }
     }
   }
 
@@ -352,6 +552,18 @@ export function crdtSceneSystem(engine: PreEngine, onProcessEntityComponentChang
   function addTransport(transport: Transport) {
     const id = transports.push(transport) - 1
     transport.onmessage = parseChunkMessage(id)
+    if (!core && transport.core && acceptNativeCore) {
+      core = transport.core
+      coreTransport = transport
+      engine.useNativeCore(core)
+      if (core.receiving) {
+        receiving = core.receiving
+        coreTransportId = id
+        receiving.start(NetworkEntity.componentId, componentNumberFromName('core-schema::Sync-Components'))
+        // what other transports have brought before now comes first
+        if (receivedMessages.length) receiving.mark(receivedMessages.length)
+      }
+    }
   }
 
   return {

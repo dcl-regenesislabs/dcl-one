@@ -1,0 +1,17 @@
+[package]
+name = "scene-preprocess"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+# (a library for the engine, which rewrites a scene as it starts, and a module of its own for
+# the web, where the page's scene workers do: `src/web.rs`)
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+oxc = { version = "0.158", features = ["ast_visit", "semantic", "codegen"] }
+
+[profile.release]
+opt-level = 3

@@ -112,7 +112,30 @@ fn gen_sdk_components() -> Result<()> {
     sources.push(shared(
         "decentraland/sdk/development/local_development.proto",
     ));
-    sources.push(shared("decentraland/kernel/apis/comms_api.proto"));
+    // the scene API: what a scene reaches through `~system/*`, and a wasm guest through
+    // `dcl.call` (`dcl_js::guest_api`)
+    for api in [
+        "adaptation_layer_helper",
+        "comms_api",
+        "communications_controller",
+        "engine_api",
+        "environment_api",
+        "ethereum_controller",
+        "players",
+        "portable_experiences",
+        "restricted_actions",
+        "runtime",
+        "scene",
+        "signed_fetch",
+        "testing",
+        "user_action_module",
+        "user_identity",
+        "http",
+        "web_socket",
+        "intl",
+    ] {
+        sources.push(shared(&format!("decentraland/kernel/apis/{api}.proto")));
+    }
     sources.push(shared("decentraland/kernel/comms/rfc5/ws_comms.proto"));
     sources.push(shared("decentraland/kernel/comms/rfc4/comms.proto"));
     sources.push(shared("decentraland/kernel/comms/v3/archipelago.proto"));

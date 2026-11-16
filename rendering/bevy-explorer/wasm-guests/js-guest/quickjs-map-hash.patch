@@ -1,0 +1,17 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -53374,6 +53374,14 @@
+     hash_float64:
+         u.d = d;
+         h = (u.u32[0] ^ u.u32[1]) * 3163;
++        /* dcl: a small integer as a double has all its bits at the top of the
++           high word, so the product's low bits, which pick the bucket, are zero. Fold the
++           high bits down (murmur3's finalizer). */
++        h ^= h >> 16;
++        h *= 0x85ebca6b;
++        h ^= h >> 13;
++        h *= 0xc2b2ae35;
++        h ^= h >> 16;
+         tag = JS_TAG_FLOAT64;
+         break;
+     default:

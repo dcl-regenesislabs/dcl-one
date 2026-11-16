@@ -1,0 +1,15 @@
+{
+  "ecs7": true,
+  "runtimeVersion": "7",
+  "display": {
+    "title": "ui compare",
+    "description": "react-ecs user interfaces that change with the tick count, for comparing the guest with V8"
+  },
+  "main": "bin/index.js",
+  "scene": {
+    "parcels": ["3,0"],
+    "base": "3,0"
+  },
+  "requiredPermissions": [],
+  "case": "mount"
+}

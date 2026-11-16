@@ -1,0 +1,15 @@
+[package]
+name = "intl_host"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+
+[dependencies]
+icu = { workspace = true }
+icu_provider = { workspace = true }
+fixed_decimal = { workspace = true }
+writeable = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }

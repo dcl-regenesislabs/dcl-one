@@ -13,6 +13,54 @@ const compileSceneRuntime = () =>
     throw e;
   }));
 
+// PROOF OF CONCEPT. With `sceneInterpreter` in the page's parameters, javascript scenes run in
+// the interpreter guest (wasm-guests/js-guest) instead of the worker's own javascript engine.
+// Read from the entry url: the page rewrites its query string later, without this parameter.
+const interpreterAsked = new URLSearchParams(globalThis.location?.search).has("sceneInterpreter");
+// The system scene runs in the guest too, unless `sceneSystemJs` keeps it in the worker's own
+// engine, which is for telling the two apart.
+const systemInGuest =
+  interpreterAsked && !new URLSearchParams(globalThis.location?.search).has("sceneSystemJs");
+// PROOF OF CONCEPT measurement: `sceneProfile` has each worker log its scene's time per tick.
+const profileAsked = new URLSearchParams(globalThis.location?.search).has("sceneProfile");
+let interpreterModule;
+const compileInterpreter = () =>
+  interpreterAsked
+    ? (interpreterModule ??= WebAssembly.compileStreaming(
+        fetch(new URL("./pkg-guest/js_guest.wasm", import.meta.url))
+      ).catch((e) => {
+        interpreterModule = undefined;
+        throw e;
+      }))
+    : undefined;
+
+// PROOF OF CONCEPT. With `sceneRewrite` as well, a scene's javascript is first rewritten onto
+// the guest's native core (scene_rewrite.js), where it is of an SDK the rewrite knows. What
+// that needs is fetched once: its module, its tables as one text, and the library it puts in.
+const rewriteAsked =
+  interpreterAsked && new URLSearchParams(globalThis.location?.search).has("sceneRewrite");
+let rewriterLoaded;
+const loadRewriter = () => {
+  if (!rewriteAsked) return undefined;
+  const text = async (name) => {
+    const response = await fetch(new URL(`./pkg-rewrite/${name}`, import.meta.url));
+    if (!response.ok) throw new Error(`pkg-rewrite/${name}: ${response.status}`);
+    return response.text();
+  };
+  return (rewriterLoaded ??= Promise.all([
+    WebAssembly.compileStreaming(
+      fetch(new URL("./pkg-rewrite/scene_preprocess.wasm", import.meta.url))
+    ),
+    text("tables.txt"),
+    text("library.js"),
+  ])
+    .then(([module, tables, library]) => ({ module, tables, library }))
+    .catch((e) => {
+      rewriterLoaded = undefined;
+      throw e;
+    }));
+};
+
 /**
  * @param {{ compiledModule: WebAssembly.Module, sharedMemory: WebAssembly.Memory,
  *           bridgeSession?: string, onWorkerCrash: (e: ErrorEvent) => void,
@@ -108,9 +156,13 @@ export function createSandboxHost({ compiledModule, sharedMemory, bridgeSession,
   // to the engine through an engine-module instance with no glue (crates/dcl_wasm/src/inner/relay.rs).
   const spawnAndInit = async () => {
     let sceneModule;
+    let interpreter;
+    let rewriter;
     // the engine waits on this for its queued scene, so keep trying rather than fail it
     while (!sceneModule) {
       try {
+        interpreter = await compileInterpreter();
+        rewriter = await loadRewriter();
         sceneModule = await compileSceneRuntime();
       } catch (e) {
         console.error("[Main JS] scene runtime failed to load; retrying", e);
@@ -167,6 +219,10 @@ export function createSandboxHost({ compiledModule, sharedMemory, bridgeSession,
             killToken,
             shutdownToken,
             sceneModule,
+            interpreterModule: interpreter,
+            systemInGuest,
+            rewriter,
+            profile: profileAsked,
           },
         });
         let warnedForgery = false;

@@ -1,0 +1,36 @@
+[package]
+name = "js-guest"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+prost = "0.14"
+prost-reflect = "0.16"
+rquickjs = "0.14"
+ui-nodes = { path = "../ui-nodes" }
+
+[features]
+# measurement only: never run QuickJS's cycle collector
+no-cycle-gc = []
+# a trial: `get` answers with the copy it made last time when the value has not changed
+# (`src/copies.rs`). A scene can tell two such answers are the same object. The guest built
+# with it is `poc/js_guest_reuse.wasm`.
+reuse-copies = []
+# measurement only: log what the engine sends, a tick's worth every three hundred ticks
+# (`src/receive.rs`)
+count-received = []
+
+# QuickJS with `quickjs-map-hash.patch` applied; `../build_js_guest.sh` makes the copy
+[patch.crates-io]
+rquickjs-sys = { path = "target/patched-rquickjs-sys" }
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"
+strip = true

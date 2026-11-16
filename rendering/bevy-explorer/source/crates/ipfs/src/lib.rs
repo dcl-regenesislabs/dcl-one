@@ -233,13 +233,11 @@ impl AssetLoader for SceneJsLoader {
     ) -> Result<Self::Asset, Self::Error> {
         let mut bytes = Vec::default();
         reader.read_to_end(&mut bytes).await?;
-        Ok(SceneJsFile(Arc::new(String::from_utf8(bytes).map_err(
-            |e| std::io::Error::new(ErrorKind::InvalidData, e),
-        )?)))
+        SceneJsFile::from_bytes(bytes).map_err(|e| std::io::Error::new(ErrorKind::InvalidData, e))
     }
 
     fn extensions(&self) -> &[&str] {
-        &["js"]
+        &["js", "wasm"]
     }
 }
 

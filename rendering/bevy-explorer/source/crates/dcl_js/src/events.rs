@@ -168,14 +168,14 @@ pub fn op_unsubscribe(state: &mut impl State, id: &str) {
 
 #[derive(Serialize)]
 pub struct Event {
-    generic: EventGeneric,
+    pub(crate) generic: EventGeneric,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct EventGeneric {
-    event_id: String,
-    event_data: String,
+pub(crate) struct EventGeneric {
+    pub(crate) event_id: String,
+    pub(crate) event_data: String,
 }
 
 pub fn op_send_batch(state: &mut impl State) -> Vec<Event> {

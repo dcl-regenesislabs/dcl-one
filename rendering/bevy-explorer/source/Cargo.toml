@@ -135,6 +135,7 @@ particle_system = { path = "crates/particle_system" }
 livestream_manager = { path = "crates/livestream_manager" }
 media = { path = "crates/media" }
 perf_output = { path = "crates/perf_output" }
+intl_host = { path = "crates/intl_host" }
 
 bevy = { version = "0.16.1", default-features = false, features = [
   "animation",
@@ -283,6 +284,13 @@ bevy_simple_text_input = { git = "https://github.com/robtfm/bevy_simple_text_inp
 ], branch = "0.16" }
 directories = "6"
 sys-locale = "0.3"
+# `Intl` for a scene in the interpreter guest, native only (crates/intl_host): ICU4X for the
+# locale data, on the 2.1 line the lock already holds for `url`, and jiff for time zones
+icu = { version = "2.1", features = ["experimental"] }
+icu_provider = "2.1"
+fixed_decimal = "0.7"
+writeable = "0.6"
+jiff = "0.2"
 sysinfo = { version = "0.34.2", default-features = false, features = [
   "system",
 ] }

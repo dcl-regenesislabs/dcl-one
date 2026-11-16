@@ -14,31 +14,31 @@ use super::State;
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshots {
-    face256: String,
-    body: String,
+    pub face256: String,
+    pub body: String,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AvatarForUserData {
-    body_shape: String,
-    skin_color: String,
-    hair_color: String,
-    eye_color: String,
-    wearables: Vec<String>,
-    snapshots: Option<Snapshots>,
+    pub body_shape: String,
+    pub skin_color: String,
+    pub hair_color: String,
+    pub eye_color: String,
+    pub wearables: Vec<String>,
+    pub snapshots: Option<Snapshots>,
 }
 
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct UserData {
-    display_name: String,
+    pub display_name: String,
     pub public_key: Option<String>,
-    has_connected_web3: bool,
-    user_id: String,
-    version: i64,
-    avatar: Option<AvatarForUserData>,
-    has_claimed_name: bool,
+    pub has_connected_web3: bool,
+    pub user_id: String,
+    pub version: i64,
+    pub avatar: Option<AvatarForUserData>,
+    pub has_claimed_name: bool,
 }
 
 pub struct UserEthAddress(pub String);

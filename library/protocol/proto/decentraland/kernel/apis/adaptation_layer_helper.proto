@@ -1,0 +1,25 @@
+syntax = "proto3";
+package decentraland.kernel.apis;
+
+// What the SDK's adaptation layer asks of the explorer to run older scenes.
+
+message GetTextureSizeRequest {
+  // the texture: a file of the scene's content
+  string src = 1;
+}
+
+message TextureSize {
+  float width = 1;
+  float height = 2;
+}
+
+message GetTextureSizeResponse {
+  // the request's `src`
+  string src = 1;
+  // in pixels; 1 by 1 when the texture cannot be loaded
+  TextureSize size = 2;
+}
+
+service AdaptationLayerHelperService {
+  rpc GetTextureSize(GetTextureSizeRequest) returns (GetTextureSizeResponse) {}
+}

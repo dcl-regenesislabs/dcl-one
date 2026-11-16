@@ -29,9 +29,13 @@ pub mod comms_api;
 pub mod ethereum_controller;
 pub mod events;
 pub mod fetch;
+pub mod guest_api;
+pub mod http;
+pub mod intl;
 pub mod player;
 pub mod system_api;
 pub mod testing;
+pub mod web_socket;
 
 // signal that the scene should exit. set cooperatively by the ops (renderer channel
 // closed, contract-breach policy kills) or externally by the scene host (watchdog

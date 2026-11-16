@@ -1,0 +1,19 @@
+{
+  "name": "js-scene",
+  "version": "1.0.0",
+  "description": "An ordinary SDK7 scene, run by the QuickJS guest",
+  "scripts": {
+    "build": "sdk-commands build"
+  },
+  "devDependencies": {
+    "@dcl/ecs": "7.24.2",
+    "@dcl/js-runtime": "7.24.2",
+    "@dcl/react-ecs": "7.24.2",
+    "@dcl/sdk": "7.24.2",
+    "@dcl/sdk-commands": "7.24.2"
+  },
+  "engines": {
+    "node": ">=16.0.0",
+    "npm": ">=6.0.0"
+  }
+}

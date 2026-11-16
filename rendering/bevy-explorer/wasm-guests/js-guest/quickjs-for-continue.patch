@@ -1,0 +1,31 @@
+--- a/quickjs/quickjs.c	2026-11-12 13:47:41
++++ b/quickjs/quickjs.c	2026-11-12 13:47:41
+@@ -29600,6 +29600,7 @@
+     case TOK_FOR:
+         {
+             int label_cont, label_break, label_body, label_test;
++            int label_close;
+             int pos_cont, pos_body, block_scope_level;
+             int for_scope_level;
+             BlockEnv break_entry;
+@@ -29756,13 +29757,19 @@
+             if (js_parse_expect(s, ')'))
+                 goto fail;
+ 
++            /* dcl: `continue` went straight to the next iteration, past the closing
++               below, so a closure made before it in the body kept the loop's own
++               variable rather than this iteration's. Send it by way of the closing. */
++            label_close = new_label(s);
++            break_entry.label_cont = label_close;
++
+             pos_body = s->cur_func->byte_code.size;
+             emit_label(s, label_body);
+             if (js_parse_statement(s))
+                 goto fail;
+ 
+             /* close the closures before the next iteration */
+-            /* XXX: check continue case */
++            emit_label(s, label_close);
+             close_scopes(s, s->cur_func->scope_level, block_scope_level);
+ 
+             if (label_test != label_body && label_cont != label_test) {

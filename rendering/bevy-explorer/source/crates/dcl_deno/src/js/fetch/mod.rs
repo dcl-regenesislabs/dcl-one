@@ -3,6 +3,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 #[cfg(test)]
 mod cancel_tests;
 mod fetch_response_body_resource;
+pub(crate) mod guest;
 mod request_budget;
 
 use bevy::{asset::AsyncReadExt, prelude::debug};
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use fetch_response_body_resource::FetchResponseBodyResource;
 use request_budget::SceneRequestBudget;
 
+use dcl_js::State;
 use dcl_types::{interface::crdt_context::CrdtContext, RpcCalls, SceneResourceCounters};
 
 // We have to provide these perm structs for the deno extensions even though the ops we
@@ -130,23 +132,8 @@ where
     debug!("op_fetch");
     // TODO scene permissions
 
-    let is_storage = deno_core::url::Url::parse(&url)
-        .ok()
-        .and_then(|u| {
-            u.host_str().map(|h| {
-                h.strip_prefix("storage.decentraland.")
-                    .is_some_and(|tld| !tld.contains('.'))
-            })
-        })
-        .unwrap_or(false);
-
-    {
-        let counters = state.borrow_mut::<SceneResourceCounters>();
-        counters.fetch_started += 1;
-        if is_storage {
-            counters.storage_requests += 1;
-        }
-    }
+    let is_storage = is_storage_url(&url);
+    count_started(state.borrow_mut::<SceneResourceCounters>(), is_storage);
 
     // Deno transfers ownership of a streaming upload to op_fetch. Take its RID
     // before any fallible setup so rejection and cancellation close the JS producer.
@@ -180,19 +167,108 @@ where
         }
     };
 
+    let upload_size = request_body.as_ref().and_then(|body| {
+        let (size, upper) = body.0.size_hint();
+        (size > 0 && upper == Some(size)).then_some(size)
+    });
+    let (request, range_request) =
+        scene_request(&client, &method, &url, headers, has_body, upload_size)?;
+
+    debug!("request {url}");
+    let cancel = CancelHandle::new_rc();
+    let cancel_handle_rid = state.resource_table.add(FetchCancelHandle(cancel.clone()));
+    let request_rid = state.resource_table.add(FetchRequestResource {
+        cancel,
+        body_bytes,
+        request_body,
+        request,
+        url,
+        is_storage,
+        range_request,
+    });
+
+    debug!("returning {:?}", request_rid);
+    Ok(IsahcFetchReturn {
+        request_rid,
+        cancel_handle_rid: Some(cancel_handle_rid),
+    })
+}
+
+/// URL host is the world-storage service (`storage.decentraland.*`).
+fn is_storage_url(url: &str) -> bool {
+    deno_core::url::Url::parse(url)
+        .ok()
+        .and_then(|u| {
+            u.host_str().map(|h| {
+                h.strip_prefix("storage.decentraland.")
+                    .is_some_and(|tld| !tld.contains('.'))
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn count_started(counters: &mut SceneResourceCounters, is_storage: bool) {
+    counters.fetch_started += 1;
+    if is_storage {
+        counters.storage_requests += 1;
+    }
+}
+
+/// `status` is `None` for a request that failed.
+fn count_finished(
+    counters: &mut SceneResourceCounters,
+    status: Option<u16>,
+    is_storage: bool,
+    started: std::time::Instant,
+) {
+    counters.fetch_duration_us += started.elapsed().as_micros() as u64;
+    match status {
+        Some(status) => {
+            counters.fetch_completed += 1;
+            match status {
+                200..=299 => counters.fetch_status_2xx += 1,
+                300..=399 => counters.fetch_status_3xx += 1,
+                400..=499 => counters.fetch_status_4xx += 1,
+                500..=599 => counters.fetch_status_5xx += 1,
+                _ => {}
+            }
+            if is_storage {
+                counters.storage_completed += 1;
+                if matches!(status, 401 | 403) {
+                    counters.storage_unauthorized += 1;
+                }
+            }
+        }
+        None => {
+            counters.fetch_failed += 1;
+            if is_storage {
+                counters.storage_failed += 1;
+            }
+        }
+    }
+}
+
+/// A scene's request as the scene client sends it: the method and headers checked, the ones a
+/// scene may not set dropped, and the explorer's user agent. `upload_size` is the exact size of
+/// a streamed body. Also answers whether it asks for a range.
+fn scene_request(
+    client: &reqwest::Client,
+    method: &str,
+    url: &str,
+    headers: Vec<(String, String)>,
+    has_body: bool,
+    upload_size: Option<u64>,
+) -> Result<(reqwest::RequestBuilder, bool), AnyError> {
     if method.len() > 50 {
         debug!("bad method {}", method.len());
         anyhow::bail!("nope");
     }
 
     let method = Method::from_bytes(method.as_bytes())?;
-    let mut request = client.request(method.clone(), &url);
+    let mut request = client.request(method.clone(), url);
 
-    if let Some(body) = &request_body {
-        let (size, upper) = body.0.size_hint();
-        if size > 0 && upper == Some(size) {
-            request = request.header(CONTENT_LENGTH, HeaderValue::from(size));
-        }
+    if let Some(size) = upload_size {
+        request = request.header(CONTENT_LENGTH, HeaderValue::from(size));
     } else if !has_body && matches!(method, Method::POST | Method::PUT) {
         request = request.header(CONTENT_LENGTH, HeaderValue::from(0));
     }
@@ -216,25 +292,7 @@ where
     }
 
     request = request.header("User-Agent", "DCLExplorer/0.1");
-
-    debug!("request {url}");
-    let cancel = CancelHandle::new_rc();
-    let cancel_handle_rid = state.resource_table.add(FetchCancelHandle(cancel.clone()));
-    let request_rid = state.resource_table.add(FetchRequestResource {
-        cancel,
-        body_bytes,
-        request_body,
-        request,
-        url,
-        is_storage,
-        range_request,
-    });
-
-    debug!("returning {:?}", request_rid);
-    Ok(IsahcFetchReturn {
-        request_rid,
-        cancel_handle_rid: Some(cancel_handle_rid),
-    })
+    Ok((request, range_request))
 }
 
 #[derive(Serialize)]
@@ -266,33 +324,12 @@ pub async fn op_fetch_send(
         .unwrap_or(false);
     let started = std::time::Instant::now();
     let result = fetch_send_inner(state.clone(), rid).await;
-    let mut op_state = state.borrow_mut();
-    let counters = op_state.borrow_mut::<SceneResourceCounters>();
-    counters.fetch_duration_us += started.elapsed().as_micros() as u64;
-    match &result {
-        Ok(response) => {
-            counters.fetch_completed += 1;
-            match response.status {
-                200..=299 => counters.fetch_status_2xx += 1,
-                300..=399 => counters.fetch_status_3xx += 1,
-                400..=499 => counters.fetch_status_4xx += 1,
-                500..=599 => counters.fetch_status_5xx += 1,
-                _ => {}
-            }
-            if is_storage {
-                counters.storage_completed += 1;
-                if matches!(response.status, 401 | 403) {
-                    counters.storage_unauthorized += 1;
-                }
-            }
-        }
-        Err(_) => {
-            counters.fetch_failed += 1;
-            if is_storage {
-                counters.storage_failed += 1;
-            }
-        }
-    }
+    count_finished(
+        state.borrow_mut().borrow_mut::<SceneResourceCounters>(),
+        result.as_ref().ok().map(|response| response.status),
+        is_storage,
+        started,
+    );
     result
 }
 
@@ -322,10 +359,29 @@ async fn send_with_permission(
     state: Rc<RefCell<OpState>>,
     request: FetchRequestResource,
 ) -> Result<FetchResponse, AnyError> {
+    let url = request.url.clone();
+    let sender = state.clone();
+    permitted(&state, url, move |is_server, allow_private| {
+        send_request(sender, request, is_server, allow_private)
+    })
+    .await
+}
+
+/// Asks the engine whether the scene may fetch `url`, then sends it (`send`, given whether this
+/// is the server and whether the scene may reach the local network) in one of the scene's
+/// slots, within the server's deadline. The call counts as outstanding throughout.
+async fn permitted<S: State, T, F>(
+    state: &Rc<RefCell<S>>,
+    url: String,
+    send: impl FnOnce(bool, bool) -> F,
+) -> Result<T, AnyError>
+where
+    F: Future<Output = Result<T, AnyError>>,
+{
     let (budget, is_server, allow_private) = {
         let mut op_state = state.borrow_mut();
         let is_server = op_state.borrow::<CrdtContext>().is_server;
-        let allow_private = allow_private_network(&op_state);
+        let allow_private = allow_private_network(&*op_state);
         if op_state.try_borrow::<Rc<SceneRequestBudget>>().is_none() {
             op_state.put(Rc::new(SceneRequestBudget::for_scene(is_server)));
         }
@@ -343,7 +399,7 @@ async fn send_with_permission(
         .borrow_mut::<RpcCalls>()
         .push(RpcCall::RequestGenericPermission {
             ty: common::structs::PermissionType::Fetch,
-            message: Some(request.url.clone()),
+            message: Some(url),
             response: sx,
         })?;
     let permit = rx.await?;
@@ -352,7 +408,7 @@ async fn send_with_permission(
     }
 
     budget
-        .run(send_request(state, request, is_server, allow_private))
+        .run(send(is_server, allow_private))
         .await
         .map_err(|_| type_error("fetch request timed out"))?
 }
@@ -386,7 +442,7 @@ async fn send_request(
     } else {
         request
     };
-    let mut res = request
+    let res = request
         .send()
         .await
         .map_err(|err| type_error(err.to_string()))?;
@@ -398,7 +454,44 @@ async fn send_request(
     }
 
     let content_length = res.content_length();
+    let chunk = read_body(res, is_server, range_request, &url).await?;
 
+    state
+        .borrow_mut()
+        .borrow_mut::<SceneResourceCounters>()
+        .fetch_bytes_down += chunk.len() as u64;
+
+    let response_rid = state
+        .borrow_mut()
+        .resource_table
+        .add(FetchResponseBodyResource {
+            data: AsyncRefCell::new(chunk),
+            cancel: CancelHandle::default(),
+            size: content_length,
+        });
+
+    debug!("request response [{:?} bytes]", content_length);
+    Ok(FetchResponse {
+        status: status.as_u16(),
+        status_text: status.canonical_reason().unwrap_or("").to_string(),
+        headers,
+        url,
+        response_rid,
+        content_length,
+        remote_addr_ip: None,
+        remote_addr_port: None,
+        error: None,
+    })
+}
+
+/// A response's whole body, within the server's caps.
+async fn read_body(
+    mut res: reqwest::Response,
+    is_server: bool,
+    range_request: bool,
+    url: &str,
+) -> Result<bytes::Bytes, AnyError> {
+    let content_length = res.content_length();
     let body_cap = if is_server {
         Some(if range_request {
             SERVER_MAX_ASSET_BYTES
@@ -435,33 +528,7 @@ async fn send_request(
     } else {
         res.bytes().await?
     };
-
-    state
-        .borrow_mut()
-        .borrow_mut::<SceneResourceCounters>()
-        .fetch_bytes_down += chunk.len() as u64;
-
-    let response_rid = state
-        .borrow_mut()
-        .resource_table
-        .add(FetchResponseBodyResource {
-            data: AsyncRefCell::new(chunk),
-            cancel: CancelHandle::default(),
-            size: content_length,
-        });
-
-    debug!("request response [{:?} bytes]", content_length);
-    Ok(FetchResponse {
-        status: status.as_u16(),
-        status_text: status.canonical_reason().unwrap_or("").to_string(),
-        headers,
-        url,
-        response_rid,
-        content_length,
-        remote_addr_ip: None,
-        remote_addr_port: None,
-        error: None,
-    })
+    Ok(chunk)
 }
 
 // copy out the args struct so we can access the members...
@@ -497,7 +564,7 @@ impl deno_core::Resource for ClientResource {}
 /// on the server, redirects are disabled too.
 struct SceneHttpClient(reqwest::Client);
 
-fn allow_private_network(state: &OpState) -> bool {
+fn allow_private_network(state: &impl State) -> bool {
     let context = state.borrow::<CrdtContext>();
     // The renderer gives this sender only to its bundled HUD or an operator-selected
     // system scene. Hosted scenes never inherit that native privilege.

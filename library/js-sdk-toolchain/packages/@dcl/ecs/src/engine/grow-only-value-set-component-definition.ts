@@ -1,12 +1,19 @@
 import { ISchema } from '../schemas'
 import { ReadWriteByteBuffer } from '../serialization/ByteBuffer'
-import { AppendValueMessageBody, AppendValueOperation, CrdtMessageType } from '../serialization/crdt'
-import { ComponentType, GrowOnlyValueSetComponentDefinition } from './component'
+import {
+  AppendValueMessageBody,
+  AppendValueOperation,
+  CrdtMessageType,
+  ProcessMessageResultType
+} from '../serialization/crdt'
+import type { NativeCore, NativeInput } from '../systems/crdt/types'
+import { ComponentType, GrowOnlyValueSetComponentDefinition, ValidateCallback } from './component'
 import { __DEV__ } from '../runtime/invariant'
 import { Entity } from './entity'
 import { DeepReadonly, DeepReadonlySet } from './readonly'
 
 const emptyReadonlySet = freezeSet(new Set())
+const __GLOBAL_ENTITY = '__GLOBAL_ENTITY' as any as Entity
 
 function frozenError() {
   throw new Error('The set is frozen')
@@ -50,6 +57,12 @@ export function createValueSetComponentDefinitionFromSchema<T>(
   const dirtyIterator = new Set<Entity>()
   const queuedCommands: AppendValueMessageBody[] = []
   const onChangeCallbacks = new Map<Entity, ((data: T | undefined) => void)[]>()
+  const validateCallbacks = new Map<Entity, ValidateCallback<T>>()
+
+  // A host's native core counts the pointer results as they arrive (`NativeInput`): it is told
+  // of each value appended and each entity that goes. It neither keeps nor sends the values.
+  let core: NativeCore | undefined
+  let input: NativeInput | undefined
 
   // only sort the array if the latest (N) element has a timestamp <= N-1
   function shouldSort(row: InternalDatastructure) {
@@ -93,6 +106,7 @@ export function createValueSetComponentDefinitionFromSchema<T>(
       Object.freeze(usedValue)
     }
     row.raw.push({ value: usedValue, timestamp })
+    input?.result(entity, usedValue)
     return { set: gotUpdated(entity), value: usedValue }
   }
 
@@ -113,6 +127,7 @@ export function createValueSetComponentDefinitionFromSchema<T>(
     },
     entityDeleted(entity: Entity): void {
       data.delete(entity)
+      input?.deleted(entity)
     },
     get(entity: Entity): DeepReadonlySet<T> {
       const values = data.get(entity)
@@ -180,6 +195,63 @@ export function createValueSetComponentDefinitionFromSchema<T>(
       for (const cb of cbs) {
         cb(value)
       }
+    },
+    __dry_run_updateFromCrdt(_body) {
+      return ProcessMessageResultType.StateUpdatedData
+    },
+    validateBeforeChange(entityOrCb: Entity | ValidateCallback<T>, cb?: ValidateCallback<T>): void {
+      if (arguments.length === 1) {
+        // Second overload: just callback (global validation)
+        validateCallbacks.set(__GLOBAL_ENTITY, entityOrCb as ValidateCallback<T>)
+      } else {
+        if (cb) {
+          validateCallbacks.set(entityOrCb as Entity, cb)
+        }
+      }
+    },
+    __run_validateBeforeChange(entity, newValue, senderAddress, createdBy): boolean {
+      const cb = entity && validateCallbacks.get(entity)
+      const globalCb = validateCallbacks.get(__GLOBAL_ENTITY)
+      const currentValue = [...this.get(entity).values()]
+
+      const value = { entity, currentValue: currentValue as T, newValue, senderAddress, createdBy }
+
+      const globalResult = globalCb?.(value) ?? true
+      const entityResult = (globalResult && cb?.(value)) ?? true
+
+      return globalResult && entityResult
+    },
+    getCrdtState(entity: Entity): { data: Uint8Array; timestamp: number } | null {
+      const row = data.get(entity)
+      if (!row || row.raw.length === 0) {
+        return null
+      }
+
+      // For GrowOnlySet, we need to return the complete CRDT messages for all values
+      // This is complex because GrowOnlySet uses APPEND messages, not a single PUT
+      // For now, return null to indicate this component type doesn't support simple corrections
+      return null
+    },
+    __forceUpdateFromCrdt(_msg) {
+      // GrowOnlySet doesn't support authoritative corrections in the same way as LWW
+      // since it uses APPEND_VALUE messages instead of PUT_COMPONENT messages
+      return [null, undefined]
+    },
+    __useNativeCore(offered) {
+      const description = schema.jsonSchema as { protocolBuffer?: string }
+      if (!input && offered.input && description.protocolBuffer === 'PBPointerEventsResult') {
+        core = offered
+        input = offered.input
+        // whatever arrived before the core did
+        for (const [entity, row] of data) {
+          for (const it of row.raw) input.result(entity, it.value)
+        }
+      }
+      // the values are still this component's to send
+      return false
+    },
+    __nativeCore() {
+      return core
     }
   }
 

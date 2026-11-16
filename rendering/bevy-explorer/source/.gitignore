@@ -14,6 +14,8 @@ config.json
 /deploy/web/sidebar-icons
 /deploy/web/modules
 /deploy/web/engine/pkg
+/deploy/web/engine/pkg-guest
+/deploy/web/engine/pkg-rewrite
 /deploy/web/engine/pkg-scene
 /deploy/web/bridge-scene
 /deploy/web/.env

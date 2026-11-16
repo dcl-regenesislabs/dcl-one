@@ -155,6 +155,11 @@ globalThis.setImmediate = (fn) => Promise.resolve().then(fn)
 globalThis.require = require;
 globalThis.console = console;
 globalThis.self = {};
+// Node's name for the global object, which libraries written for more than browsers write
+// their polyfills to when a browser's own global is missing (`global.FormData = class {}`).
+// An empty object: such a write lands where nothing reads it, and the scene's globals stay
+// what they were.
+globalThis.global = {};
 
 // this does NOT seem like the nicest way to do re-exports but i can't figure out how to do it otherwise
 // Fetch's AbortSignal uses the DOMException global when a caller aborts or times out.

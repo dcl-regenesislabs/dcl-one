@@ -20,6 +20,7 @@ message UserData {
     optional string public_key = 2;
     bool has_connected_web3 = 3;
     string user_id = 4;
-    int32 version = 5;
+    int64 version = 5;
     AvatarForUserData avatar = 6;
+    bool has_claimed_name = 7;
 }

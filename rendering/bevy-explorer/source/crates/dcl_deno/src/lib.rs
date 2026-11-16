@@ -1,4 +1,5 @@
 pub mod js;
+mod wasm_guest;
 
 use std::{
     panic::{self, AssertUnwindSafe},
@@ -22,7 +23,8 @@ use dcl_types::{
 
 use crate::js::scene_thread;
 
-pub(crate) static VM_HANDLES: Lazy<Mutex<HashMap<SceneId, (IsolateHandle, KillFlag)>>> =
+// a wasm scene has no isolate: its kill flag alone stops it (see `wasm_guest`)
+pub(crate) static VM_HANDLES: Lazy<Mutex<HashMap<SceneId, (Option<IsolateHandle>, KillFlag)>>> =
     Lazy::new(Default::default);
 
 /// interrupt the scene's isolate even if it is stuck in a JS loop, so the scene
@@ -36,7 +38,9 @@ pub fn terminate_scene(scene_id: SceneId) {
     if let Some((handle, kill_flag)) = VM_HANDLES.lock().unwrap().get(&scene_id) {
         bevy::log::warn!("[{scene_id:?}] scene thread still running after kill; force-terminating");
         kill_flag.kill();
-        handle.terminate_execution();
+        if let Some(handle) = handle {
+            handle.terminate_execution();
+        }
     }
 }
 

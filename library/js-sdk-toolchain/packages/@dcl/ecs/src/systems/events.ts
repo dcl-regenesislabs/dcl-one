@@ -6,6 +6,7 @@ import * as components from '../components'
 import { IEngine } from '../engine/types'
 import { Entity, EntityState } from '../engine/entity'
 import { IInputSystem } from '../engine/input'
+import type { NativeInput } from './crdt/types'
 import { __DEV__, checkNotThenable } from '../runtime/invariant'
 
 /**
@@ -321,8 +322,72 @@ export function createPointerEventsSystem(engine: IEngine, inputSystem: IInputSy
     event.delete(key)
   }
 
+  // With a host's native core (`NativeInput`) the system does not go through every registration
+  // every tick. The loop below does two things with one: it forgets it if its entity has been
+  // removed, and it calls its callbacks if the entity has a result in the frame. The core says
+  // which entities have been deleted, and the input system (with the core) which have results,
+  // so the loop is given the registrations it would do something with and no others, in the
+  // order it has them in.
+  const PointerEventsResult = components.PointerEventsResult(engine)
+  let native: NativeInput | undefined
+  // this system's number with the core
+  let asker = 0
+  function nativeInput() {
+    // an input system that is not the SDK's own cannot say which entities have results
+    if (!native && inputSystem.__canHave && (native = PointerEventsResult.__nativeCore?.()?.input)) {
+      asker = native.asks(1)
+    }
+    return native
+  }
+  // Entities on their way out: deleted, or found with registrations while not in use, and not
+  // yet removed. One deleted in a tick is removed by the end of it.
+  const leaving = new Set<Entity>()
+  // every registration is to be looked at, and how many entities had any when they last all were
+  let lookAtAll = true
+  let registered = 0
+  const none: [Entity, EventMapType][] = []
+
+  function registrationsToLookAt(input: NativeInput): Iterable<[Entity, EventMapType]> {
+    const deleted = input.deletions(asker)
+    if (deleted === true) {
+      lookAtAll = true
+    } else if (deleted) {
+      for (const entity of deleted) leaving.add(entity as Entity)
+    }
+    for (const entity of leaving) {
+      const state = engine.getEntityState(entity)
+      if (state === EntityState.Removed) {
+        leaving.delete(entity)
+        if (eventsMap.has(entity)) lookAtAll = true
+      } else if (state !== EntityState.Unknown) {
+        leaving.delete(entity)
+      }
+    }
+    // an entity registered for the first time may be one that was removed long ago
+    if (eventsMap.size !== registered) lookAtAll = true
+    if (!lookAtAll && !inputSystem.__canHave!()) return none
+    return registrationsWith(input)
+  }
+
+  function* registrationsWith(input: NativeInput): Iterable<[Entity, EventMapType]> {
+    const size = eventsMap.size
+    const everyOne = lookAtAll
+    let all = lookAtAll
+    for (const registration of eventsMap) {
+      // a callback may register, and may remove an entity: from then on every one is looked at
+      all ||= eventsMap.size !== size || input.deleting(asker)
+      // one whose entity is neither in use nor removed yet is looked at again once it is
+      if (everyOne && engine.getEntityState(registration[0]) === EntityState.Unknown) leaving.add(registration[0])
+      if (all || inputSystem.__canHave!(registration[0])) yield registration
+    }
+    // not reached if a callback throws: what was to be looked at still is, the next time
+    lookAtAll = false
+    registered = eventsMap.size
+  }
+
   engine.addSystem(function PointerEventSystem() {
-    for (const [entity, event] of eventsMap) {
+    const input = native ?? nativeInput()
+    for (const [entity, event] of input ? registrationsToLookAt(input) : eventsMap) {
       if (engine.getEntityState(entity) === EntityState.Removed) {
         eventsMap.delete(entity)
         continue

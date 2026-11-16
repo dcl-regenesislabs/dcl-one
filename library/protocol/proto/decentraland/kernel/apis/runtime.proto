@@ -13,7 +13,8 @@ message GetRealmResponse {
 }
 
 message GetWorldTimeResponse {
-  int32 seconds = 1;
+  // seconds since midnight, with a fraction
+  float seconds = 1;
 }
 
 message GetRealmRequest {}
@@ -52,6 +53,12 @@ message GetExplorerInformationResponse {
   map<string, string> configurations = 3;
 }
 
+message GetCameraFovRequest {}
+message GetCameraFovResponse {
+  // vertical field of view of the active camera, in radians
+  float fov = 1;
+}
+
 service RuntimeService {
   // Provides information about the current realm
   rpc GetRealm(GetRealmRequest) returns (GetRealmResponse) {}
@@ -68,4 +75,8 @@ service RuntimeService {
 
   // Provides information about the explorer
   rpc GetExplorerInformation(GetExplorerInformationRequest) returns (GetExplorerInformationResponse) {}
+
+  // Provides the active camera's vertical field of view, to project world points to the screen
+  // with the camera's transform
+  rpc GetCameraFov(GetCameraFovRequest) returns (GetCameraFovResponse) {}
 }

@@ -6,9 +6,10 @@ import { ISchema } from '../schemas/ISchema'
 import { MapResult, Spec } from '../schemas/Map'
 import { ByteBuffer } from '../serialization/ByteBuffer'
 import { crdtSceneSystem, OnChangeFunction } from '../systems/crdt'
+import type { BuiltWith, NativeCore, Transport } from '../systems/crdt/types'
 import { ComponentDefinition } from './component'
 import { createComponentDefinitionFromSchema } from './lww-element-set-component-definition'
-import { Entity, EntityState, EntityUtils, createEntityContainer } from './entity'
+import { Entity, EntityState, EntityUtils, MAX_U16, createEntityContainer } from './entity'
 import { ReadonlyComponentSchema } from './readonly'
 import { SystemItem, SystemContainer, SystemFn, SYSTEMS_REGULAR_PRIORITY } from './systems'
 import type {
@@ -32,12 +33,20 @@ export { Entity, ByteBuffer, SystemItem, OnChangeFunction }
 /** RootEntity 0, PlayerEntity 1, CameraEntity 2 — see the engineInstance fields below. */
 const NAMED_STATIC_ENTITIES = 3
 
-function preEngine(options?: IEngineOptions): PreEngine {
+function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
   const entityContainer = options?.entityContainer ?? createEntityContainer()
   const componentsDefinition = new Map<number, ComponentDefinition<unknown>>()
   const systems = SystemContainer()
 
   let sealed = false
+  let nativeCore: NativeCore | undefined
+
+  function useNativeCore(core: NativeCore) {
+    nativeCore = core
+    for (const component of componentsDefinition.values()) {
+      component.__useNativeCore?.(core)
+    }
+  }
 
   function addSystem(fn: SystemFn, priority: number = SYSTEMS_REGULAR_PRIORITY, name?: string) {
     systems.add(fn, priority, name)
@@ -64,7 +73,13 @@ function preEngine(options?: IEngineOptions): PreEngine {
       entityNumber >= NAMED_STATIC_ENTITIES && entityContainer.getEntityState(entity) === EntityState.Reserved
 
     const released = entityContainer.removeEntity(entity)
+    nativeCore?.receiving?.removed(entity)
     if (isAvatarEntity) return released
+    // An entity that was not in use is removed at once, and every earlier version of it with
+    // it. Those are not told: a native core that is told of removals is told there were some.
+    if (nativeCore?.input && entity > MAX_U16 && entityContainer.getEntityState(entity) === EntityState.Removed) {
+      nativeCore.input.deleted()
+    }
 
     for (const [, component] of componentsDefinition) {
       // TODO: hack for the moment.
@@ -123,9 +138,11 @@ function preEngine(options?: IEngineOptions): PreEngine {
     const newComponent: LastWriteWinElementSetComponentDefinition<T> = createComponentDefinitionFromSchema<T>(
       componentName,
       componentId,
-      schema
+      schema,
+      builtWith
     )
     componentsDefinition.set(componentId, newComponent)
+    if (nativeCore) newComponent.__useNativeCore?.(nativeCore)
     return newComponent as components.LastWriteWinElementSetComponentDefinition<T>
   }
 
@@ -144,6 +161,7 @@ function preEngine(options?: IEngineOptions): PreEngine {
     if (sealed) throw new Error('Engine is already sealed. No components can be added at this stage')
     const newComponent = createValueSetComponentDefinitionFromSchema<T>(componentName, componentId, schema, options)
     componentsDefinition.set(componentId, newComponent)
+    if (nativeCore) newComponent.__useNativeCore?.(nativeCore)
     return newComponent as components.GrowOnlyValueSetComponentDefinition<T>
   }
 
@@ -161,7 +179,7 @@ function preEngine(options?: IEngineOptions): PreEngine {
     if (sealed) throw new Error('Engine is already sealed. No components can be added at this stage')
 
     const schemaSpec = Schemas.Map(mapSpec, constructorDefault)
-    const def = createComponentDefinitionFromSchema<MapResult<T>>(componentName, componentId, schemaSpec)
+    const def = createComponentDefinitionFromSchema<MapResult<T>>(componentName, componentId, schemaSpec, builtWith)
     const newComponent: MapComponentDefinition<MapResult<T>> = {
       ...def,
       create(entity: Entity, val?: Partial<MapResult<T>>) {
@@ -173,6 +191,9 @@ function preEngine(options?: IEngineOptions): PreEngine {
     }
 
     componentsDefinition.set(componentId, newComponent)
+    // (a core that keeps the stores takes every component's: one that only writes them has
+    // no use for a component of a scene's own, and declines it whenever it is offered)
+    if (nativeCore?.store) newComponent.__useNativeCore?.(nativeCore)
     return newComponent
   }
 
@@ -198,12 +219,23 @@ function preEngine(options?: IEngineOptions): PreEngine {
     )
   }
 
-  function* getEntitiesWith<T extends [ComponentDefinition<any>, ...ComponentDefinition<any>[]]>(
+  function* iterateEntitiesWith<T extends [ComponentDefinition<any>, ...ComponentDefinition<any>[]]>(
     ...components: T
   ): Iterable<[Entity, ...ReadonlyComponentSchema<T>]> {
     for (const [entity, ...groupComp] of getComponentDefGroup(...components)) {
       yield [entity, ...groupComp.map((c) => c.get(entity))] as [Entity, ...ReadonlyComponentSchema<T>]
     }
+  }
+
+  function getEntitiesWith<T extends [ComponentDefinition<any>, ...ComponentDefinition<any>[]]>(
+    ...components: T
+  ): Iterable<[Entity, ...ReadonlyComponentSchema<T>]> {
+    // A native core that keeps the components' stores goes through them itself, when every
+    // component here is one it keeps: the same entities in the same order, each with what its
+    // components' `get` answers. Otherwise it says so, and they are gone through as ever.
+    const native = nativeCore?.store?.query(components)
+    if (native) return native as Iterable<[Entity, ...ReadonlyComponentSchema<T>]>
+    return iterateEntitiesWith(...components)
   }
 
   function getEntityOrNullByName<T = string>(value: T) {
@@ -289,16 +321,20 @@ function preEngine(options?: IEngineOptions): PreEngine {
     registerComponentDefinition,
     entityContainer,
     componentsIter,
-    seal
+    seal,
+    useNativeCore
   }
 }
 /**
  * Internal constructor of new engines, this is an internal API
+ *
+ * `builtWith` is for an engine given to a bundle of another SDK in place of the bundle's own:
+ * what that SDK does that this one does not, for the engine to do as it did.
  * @public
  * @deprecated Prevent manual usage prefer "engine" for scene development
  */
-export function Engine(options?: IEngineOptions): IEngine {
-  const partialEngine = preEngine(options)
+export function Engine(options?: IEngineOptions, builtWith?: BuiltWith): IEngine {
+  const partialEngine = preEngine(options, builtWith)
   const onChangeFunction: OnChangeFunction = (entity, operation, component, componentValue) => {
     if (operation === CrdtMessageType.DELETE_ENTITY) {
       for (const component of partialEngine.componentsIter()) {
@@ -309,7 +345,9 @@ export function Engine(options?: IEngineOptions): IEngine {
     }
     return options?.onChangeFunction(entity, operation, component, componentValue)
   }
-  const crdtSystem = crdtSceneSystem(partialEngine, onChangeFunction)
+  // A core is taken only from the first transport, and not by an engine whose every change is
+  // watched: the core's point is that most changes are never looked at from here.
+  const crdtSystem = crdtSceneSystem(partialEngine, onChangeFunction, !options?.onChangeFunction, builtWith)
 
   async function update(dt: number) {
     await crdtSystem.receiveMessages()

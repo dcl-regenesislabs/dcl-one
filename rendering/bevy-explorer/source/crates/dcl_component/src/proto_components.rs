@@ -19,6 +19,11 @@ pub mod sdk {
     pub mod development {
         include!(concat!(env!("OUT_DIR"), "/decentraland.sdk.development.rs"));
     }
+
+    #[allow(clippy::all)]
+    pub mod ecs6 {
+        include!(concat!(env!("OUT_DIR"), "/decentraland.sdk.ecs6.rs"));
+    }
 }
 
 pub mod kernel {
@@ -49,6 +54,10 @@ pub mod kernel {
 #[allow(clippy::all)]
 pub mod common {
     include!(concat!(env!("OUT_DIR"), "/decentraland.common.rs"));
+
+    pub mod sdk {
+        include!(concat!(env!("OUT_DIR"), "/decentraland.common.sdk.rs"));
+    }
 }
 
 #[allow(clippy::all)]

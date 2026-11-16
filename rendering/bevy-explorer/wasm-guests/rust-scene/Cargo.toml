@@ -1,0 +1,18 @@
+[package]
+name = "rust-scene"
+version = "0.1.0"
+edition = "2021"
+
+# A scene compiled straight to wasm. It has no dependencies and is not a member of the engine's
+# workspace: build it with
+#   cargo build --release --target wasm32-unknown-unknown
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true

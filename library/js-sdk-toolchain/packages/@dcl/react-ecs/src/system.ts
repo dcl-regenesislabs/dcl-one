@@ -3,6 +3,7 @@ import * as ecsComponents from '@dcl/ecs/dist/components'
 import React from 'react'
 import type { ReactEcs } from './react-ecs'
 import { createReconciler } from './reconciler'
+import { createNativeRenderer } from './reconciler/native'
 import {
   getUiScaleFactor,
   resetInteractableArea,
@@ -159,7 +160,12 @@ export interface ReactBasedUiSystem {
  * @public
  */
 export function createReactBasedUiSystem(engine: IEngine, pointerSystem: PointerEventsSystem): ReactBasedUiSystem {
-  const renderer = createReconciler(engine, pointerSystem)
+  const reactRenderer = createReconciler(engine, pointerSystem)
+  // A host's native core renders in React's place when it has one for the user interface. It is
+  // there once the engine has its transports, so the choice is made at the first render.
+  let renderer:
+    | (Pick<typeof reactRenderer, 'getEntities'> & { update(component: ReactEcs.JSX.ReactNode): unknown })
+    | undefined
   let uiComponent: UiComponent | undefined = undefined
   let mainOptions: UiRendererOptions | undefined = undefined
   const additionalRenderers = new Map<Entity, { ui: UiComponent; options?: UiRendererOptions; order?: number }>()
@@ -290,6 +296,7 @@ export function createReactBasedUiSystem(engine: IEngine, pointerSystem: Pointer
   }
 
   function ReactBasedUiSystem() {
+    renderer ??= createNativeRenderer(engine, pointerSystem) ?? reactRenderer
     const components: React.ReactNode[] = []
     if (uiComponent !== undefined && mainOrder === undefined) mainOrder = nextOrder++
     let mainPushed = uiComponent === undefined
@@ -388,7 +395,7 @@ export function createReactBasedUiSystem(engine: IEngine, pointerSystem: Pointer
       resetUiScaleFactor(uiScaleFactorOwner)
       resetScreenInsetArea(screenInsetAreaOwner)
       resetInteractableArea(interactableAreaOwner)
-      for (const entity of renderer.getEntities()) {
+      for (const entity of (renderer ?? reactRenderer).getEntities()) {
         engine.removeEntity(entity)
       }
     },

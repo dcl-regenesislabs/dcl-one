@@ -1,0 +1,99 @@
+--- a/quickjs/quickjs.c	2026-11-13 15:01:20
++++ b/quickjs/quickjs.c	2026-11-13 15:07:21
+@@ -64914,8 +64914,96 @@
+     va_end(ap);
+ 
+     return rv;
++}
++
++/* An ordinary object's own properties as they are kept: the list of them in its shape
++   (each one's name and flags, eight bytes) and their values. For a host that has made
++   something from an object's fields and wants to know later, without reading them again,
++   whether any of them is what it was. */
++
++_Static_assert(sizeof(JSShapeProperty) == 8, "an entry of a shape's property list");
++_Static_assert(sizeof(JSProperty) == sizeof(JSValue), "a property's value");
++_Static_assert(sizeof(JSProperty) % sizeof(uint64_t) == 0, "a property's value, in words");
++
++/* How many own properties the object has a place for (ones that were deleted included),
++   or -1 if it is not an object or any of them is not plain data: a getter or setter, a
++   variable reference, a value made when first asked for. */
++int JS_PlainFieldCount(JSValueConst obj)
++{
++    JSObject *p;
++    JSShape *sh;
++    JSShapeProperty *prs;
++    int i;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
++        return -1;
++    p = JS_VALUE_GET_OBJ(obj);
++    sh = p->shape;
++    for (i = 0, prs = get_shape_prop(sh); i < sh->prop_count; i++, prs++) {
++        if ((prs->flags & JS_PROP_TMASK) != JS_PROP_NORMAL)
++            return -1;
++    }
++    return sh->prop_count;
++}
++
++/* The object's property list into `names` and their values into `values`, each of
++   JS_PlainFieldCount(obj) entries. The values are the caller's to free. */
++void JS_ReadPlainFields(JSContext *ctx, JSValueConst obj, uint64_t *names, JSValue *values)
++{
++    JSObject *p = JS_VALUE_GET_OBJ(obj);
++    JSShape *sh = p->shape;
++    int i;
++
++    memcpy(names, get_shape_prop(sh), sh->prop_count * sizeof(JSShapeProperty));
++    for (i = 0; i < sh->prop_count; i++)
++        values[i] = JS_DupValue(ctx, p->prop[i].u.value);
++}
++
++static bool same_words(const void *one, const void *other, size_t count)
++{
++    const uint64_t *a = one, *b = other;
++    size_t i;
++
++    for (i = 0; i < count; i++) {
++        if (a[i] != b[i])
++            return false;
++    }
++    return true;
+ }
+ 
++static bool same_half_words(const void *one, const void *other, size_t count)
++{
++    const uint32_t *a = one, *b = other;
++    size_t i;
++
++    for (i = 0; i < count; i++) {
++        if (a[i] != b[i])
++            return false;
++    }
++    return true;
++}
++
++/* Whether the object's property list and values are, bit for bit, the `count` that
++   JS_ReadPlainFields read. Then every own property has the name, the flags and the very
++   value it had. (Not the converse: an equal string that is another string, or a list that
++   was laid out again, is not the same bits.) */
++bool JS_SamePlainFields(JSValueConst obj, int count, const uint64_t *names, const JSValue *values)
++{
++    JSObject *p;
++    JSShape *sh;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
++        return false;
++    p = JS_VALUE_GET_OBJ(obj);
++    sh = p->shape;
++    if (sh->prop_count != count)
++        return false;
++    /* (a word at a time, as each is laid out: these are a few words, and the C library's
++       memcmp here goes a byte at a time) */
++    return same_half_words(get_shape_prop(sh), names, count * 2)
++        && same_words(p->prop, values, count * (sizeof(JSProperty) / sizeof(uint64_t)));
++}
++
+ #undef malloc
+ #undef free
+ #undef realloc

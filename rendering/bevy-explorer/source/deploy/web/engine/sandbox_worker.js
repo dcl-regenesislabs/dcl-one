@@ -5,6 +5,8 @@
 import initSceneRuntime, * as sceneRuntimeExports from "./pkg-scene/dcl_scene_wasm.js";
 import { relayCopyWasm } from "./relay_copy.js";
 import { createSceneFetch } from "./scene_fetch.js";
+import { createWasmGuest, GuestFatal } from "./scene_guest.js";
+import { rewriteScene } from "./scene_rewrite.js";
 
 // The capability the trusted super-user scene is given below. Captured before the scrub so the
 // constructor survives while the global does not.
@@ -99,6 +101,9 @@ var jsProxy = undefined;
 var jsPreamble = undefined;
 // Per-boot bridge session id from engine.js (INIT_WORKER payload); see the isSuper block below.
 var bridgeSession = undefined;
+// PROOF OF CONCEPT measurement: set when the page asked for it (`sceneProfile`).
+let tickProfile;
+
 function createJsContext(wasmApi, context) {
   const isSuper = wasmApi.is_super(context);
 
@@ -189,8 +194,18 @@ function createJsContext(wasmApi, context) {
         configurable: false,
         get() {
           return (...args) => {
+            if (tickProfile && exportName === "op_crdt_send_to_renderer" && !tickProfile.sent) {
+              tickProfile.sent = performance.now();
+            }
             // wrap ops to inject context arg
             const result = wasmApi[exportName](context, ...args);
+            if (tickProfile && exportName === "op_crdt_recv_from_renderer") {
+              // attached before the scene's own continuation, so it runs first
+              result.then(
+                () => (tickProfile.replied = performance.now()),
+                () => {}
+              );
+            }
             if (result && typeof result.then === "function") {
               // async op: track it while its future is live, so the teardown drain can
               // name what is still holding scene state if it fails to drain.
@@ -734,17 +749,53 @@ self.onmessage = async (event) => {
       createJsContext(sceneApi, wasmContext);
       const ops = jsContext.Deno.core.ops;
 
-      // preload modules
-      await preloadModules(wasmContext, sceneApi.builtin_module);
+      // PROOF OF CONCEPT measurement (the `sceneProfile` page parameter): the scene's own time
+      // in a tick, split where it hands its CRDT over, logged every hundred ticks. The two
+      // marks are taken in the ops wrapper (createJsContext).
+      if (event.data.payload.profile) {
+        tickProfile = { entered: 0, sent: 0, replied: 0, beforeSend: 0, afterReply: 0, ticks: 0 };
+      }
 
-      const sceneCode = wasmContext.get_source();
-      let module = await runWithScope(sceneCode);
+      // a wasm scene (proof of concept) is driven through the same loop as a javascript one
+      const guestModule = ops.op_guest_module();
+      // set when the page asked for javascript scenes to run in the interpreter guest: the
+      // system scene too, unless the page asked for that one to stay here
+      const interpreter = event.data.payload.interpreterModule;
+      const isSystem = sceneApi.is_super(wasmContext);
+      let module;
+      if (guestModule) {
+        module = await createWasmGuest(guestModule, ops);
+      } else if (interpreter && (!isSystem || event.data.payload.systemInGuest)) {
+        let source = wasmContext.get_source();
+        // set when the page asked for scenes to be rewritten onto the guest's native core
+        const rewriter = event.data.payload.rewriter;
+        if (rewriter) {
+          try {
+            const done = rewriteScene(rewriter, source);
+            console.log(`[Sandbox Worker] scene ${sceneId}: ${done.said}`);
+            source = done.source;
+          } catch (e) {
+            console.error(`[Sandbox Worker] scene ${sceneId}: the rewrite failed, so it runs as it is`, e);
+          }
+        }
+        // the system scene's channel to the page is the one it has here (createJsContext)
+        module = await createWasmGuest(interpreter, ops, source, isSystem ? jsContext.BroadcastChannel : undefined);
+      } else {
+        // preload modules
+        await preloadModules(wasmContext, sceneApi.builtin_module);
 
-      // send any initial rpc requests
-      ops.op_crdt_send_to_renderer([]);
+        const sceneCode = wasmContext.get_source();
+        module = await runWithScope(sceneCode);
+      }
 
-      // the initial send drew on the tick's send allowance; give onStart a full one
-      ops.op_set_elapsed(0);
+      // a wasm guest's host sends these itself, once the guest has run enough to have any
+      if (!module.sendsFirstMessage) {
+        // send any initial rpc requests
+        ops.op_crdt_send_to_renderer([]);
+
+        // the initial send drew on the tick's send allowance; give onStart a full one
+        ops.op_set_elapsed(0);
+      }
 
       await module.onStart();
       // drop onStart's handshake round trips from the first onUpdate's dt (dcl_js::end_start)
@@ -759,9 +810,16 @@ self.onmessage = async (event) => {
         // engine-time dt from the previous tick's renderer response, capped (dcl_js::begin_tick)
         const dt = ops.op_begin_tick();
         var err = undefined;
+        if (tickProfile) {
+          tickProfile.sent = 0;
+          tickProfile.replied = 0;
+          tickProfile.entered = performance.now();
+        }
         try {
           await module.onUpdate(dt);
         } catch (e) {
+          // a wasm scene's trap or contract breach ends it; only its own errors are survivable
+          if (e instanceof GuestFatal) throw e;
           err = e;
           reportedErrors += 1;
           if (reportedErrors <= 10) {
@@ -773,6 +831,22 @@ self.onmessage = async (event) => {
             if (reportedErrors == 10) {
               console.error("[Sandbox worker] not logging any further uncaught errors.");
             }
+          }
+        }
+
+        if (tickProfile) {
+          const left = performance.now();
+          if (tickProfile.sent) tickProfile.beforeSend += tickProfile.sent - tickProfile.entered;
+          if (tickProfile.replied) tickProfile.afterReply += left - tickProfile.replied;
+          tickProfile.ticks += 1;
+          if (tickProfile.ticks === 100) {
+            ops.op_log(
+              `worker profile: before send ${(tickProfile.beforeSend / 100).toFixed(3)} ms, ` +
+                `after reply ${(tickProfile.afterReply / 100).toFixed(3)} ms`
+            );
+            tickProfile.beforeSend = 0;
+            tickProfile.afterReply = 0;
+            tickProfile.ticks = 0;
           }
         }
 

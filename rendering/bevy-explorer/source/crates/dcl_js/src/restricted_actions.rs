@@ -248,7 +248,7 @@ pub async fn op_open_explorer_ui(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiFocusResult {
-    element_id: Option<String>,
+    pub element_id: Option<String>,
 }
 
 pub async fn op_ui_focus(

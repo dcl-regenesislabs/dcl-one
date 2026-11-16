@@ -1,0 +1,15 @@
+{
+  "ecs7": true,
+  "runtimeVersion": "7",
+  "display": {
+    "title": "ui bench",
+    "description": "A react-ecs user interface of a chosen size, for timing"
+  },
+  "main": "bin/index.js",
+  "scene": {
+    "parcels": ["2,0"],
+    "base": "2,0"
+  },
+  "requiredPermissions": [],
+  "ui": { "rows": 50, "changing": 5 }
+}

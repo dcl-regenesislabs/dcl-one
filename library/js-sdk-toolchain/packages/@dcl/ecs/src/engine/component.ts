@@ -1,6 +1,12 @@
 import { ISchema } from '../schemas'
 import { ByteBuffer } from '../serialization/ByteBuffer'
-import { CrdtMessageBody, DeleteComponentMessageBody, PutComponentMessageBody } from '../serialization/crdt'
+import {
+  CrdtMessageBody,
+  DeleteComponentMessageBody,
+  ProcessMessageResultType,
+  PutComponentMessageBody
+} from '../serialization/crdt'
+import type { NativeCore } from '../systems/crdt/types'
 import { Entity } from './entity'
 import { DeepReadonly, DeepReadonlySet } from './readonly'
 
@@ -38,14 +44,32 @@ export interface BaseComponent<T> {
    * @public
    */
   updateFromCrdt(body: CrdtMessageBody): [null | ConflictResolutionMessage, T | undefined]
+  /**
+   * @internal
+   * Take the message's value and timestamp whatever is here: what an authoritative put does.
+   *
+   * This and four more (`__dry_run_updateFromCrdt`, `validateBeforeChange`,
+   * `__run_validateBeforeChange`, `getCrdtState`) are what the SDK for scenes with an
+   * authoritative server gives a component, for its own code that takes changes from peers.
+   * Every component this SDK makes has them; they are optional here for one made by hand.
+   */
+  __forceUpdateFromCrdt?(body: CrdtMessageBody): [null, T | undefined]
+  /**
+   * @internal
+   * What `updateFromCrdt` would make of the message, with nothing changed.
+   */
+  __dry_run_updateFromCrdt?(body: CrdtMessageBody): ProcessMessageResultType
 
   /**
    * This function returns an iterable with all the CRDT updates that need to be
    * broadcasted to other actors in the system. After returning, this function
    * clears the internal dirty state. Updates are produced only once.
+   *
+   * A component whose changes a native core writes may be asked for those of `only` some
+   * entities, the rest being the core's to send; any other component yields them all.
    * @public
    */
-  getCrdtUpdates(): Iterable<CrdtMessageBody>
+  getCrdtUpdates(only?: Set<Entity>): Iterable<CrdtMessageBody>
 
   /**
    * This function writes the whole state of the component into a ByteBuffer
@@ -104,7 +128,63 @@ export interface BaseComponent<T> {
    * If the value is undefined, the component was deleted.
    */
   onChange(entity: Entity, cb: (value: T | undefined) => void): void
+
+  /**
+   * @public
+   * Keep a callback that says whether a change to the component is to be let through: for one
+   * entity, or with the callback alone for every entity. The engine does not ask it; whoever
+   * takes changes from peers does, with `__run_validateBeforeChange`.
+   */
+  validateBeforeChange?(entity: Entity, cb: ValidateCallback<T>): void
+  validateBeforeChange?(cb: ValidateCallback<T>): void
+  /**
+   * @internal
+   */
+  __run_validateBeforeChange?(
+    entity: Entity,
+    newValue: T | undefined,
+    senderAddress: string,
+    createdBy: string
+  ): boolean
+
+  /**
+   * Get the CRDT state for an entity (serialized data and timestamp)
+   * @param entity - Entity to get the CRDT state for
+   * @returns Object with serialized data and timestamp, or null if entity doesn't have the component
+   * @public
+   */
+  getCrdtState?(entity: Entity): { data: Uint8Array; timestamp: number } | null
+
+  /**
+   * @internal
+   * Hand what this component sends to the host's native core. True if the core took it.
+   */
+  __useNativeCore?(core: NativeCore): boolean
+
+  /**
+   * @internal
+   * The native core that has taken this component, if one has.
+   */
+  __nativeCore?(): NativeCore | undefined
+
+  /**
+   * @internal
+   * The native core that has taken this component also holds values of it that it writes
+   * itself (a user interface's), so `has`, `get` and `getOrNull` are to ask it for those.
+   */
+  __nativeCoreHoldsValues?(): void
 }
+
+/**
+ * @public
+ */
+export type ValidateCallback<T> = (value: {
+  entity: Entity // The entity being validated
+  currentValue: T | undefined // Current value of the component (undefined if component doesn't exist)
+  newValue: T | undefined // New value being set (undefined if component is being deleted)
+  senderAddress: string // Peer address/sender of the change
+  createdBy: string // Address of the user who created the change
+}) => boolean
 
 /**
  * @public

@@ -1,9 +1,11 @@
-import { Transport, TransportMessage } from '@dcl/ecs'
+import { NativeCore, Transport, TransportMessage } from '@dcl/ecs'
 import { MAX_STATIC_COMPONENT } from '@dcl/ecs/dist/components/component-number'
 import type { CrdtSendToRendererRequest, CrdtSendToResponse } from '~system/EngineApi'
 
 export type EngineApiForTransport = {
   crdtSendToRenderer(body: CrdtSendToRendererRequest): Promise<CrdtSendToResponse>
+  /** a host's native core for the engine's bookkeeping, when it has one */
+  ecs?: NativeCore
 }
 
 export function createRendererTransport(engineApi: EngineApiForTransport): Transport {
@@ -41,7 +43,11 @@ export function createRendererTransport(engineApi: EngineApiForTransport): Trans
       }
       return !!message
     },
-    type: 'renderer'
+    type: 'renderer',
+    // The renderer is the authority for the entities it reserves (the root, the player, the
+    // camera and the avatars): it is the only transport allowed to change or delete them.
+    allowReservedEntities: true,
+    core: engineApi.ecs
   }
 
   return rendererTransport

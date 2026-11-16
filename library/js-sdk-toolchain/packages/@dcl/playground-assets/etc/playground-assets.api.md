@@ -137,6 +137,29 @@ export interface AudioStreamComponentDefinitionExtended extends LastWriteWinElem
 }
 
 // @public (undocumented)
+export type AuthoritativePutComponentMessage = CrdtMessageHeader & AuthoritativePutComponentMessageBody;
+
+// Warning: (tsdoc-escape-greater-than) The ">" character should be escaped using a backslash to avoid confusion with an HTML tag
+//
+// @public
+export type AuthoritativePutComponentMessageBody = {
+    type: CrdtMessageType.AUTHORITATIVE_PUT_COMPONENT;
+    entityId: Entity;
+    componentId: number;
+    timestamp: number;
+    data: Uint8Array;
+};
+
+// @public (undocumented)
+export namespace AuthoritativePutComponentOperation {
+    const // (undocumented)
+    MESSAGE_HEADER_LENGTH = 16;
+    // (undocumented)
+    export function read(buf: ByteBuffer): AuthoritativePutComponentMessage | null;
+    export function write(entity: Entity, timestamp: number, componentId: number, data: Uint8Array, buf: ByteBuffer): void;
+}
+
+// @public (undocumented)
 export const enum AvatarAnchorPointType {
     // (undocumented)
     AAPT_HEAD = 4,
@@ -337,12 +360,19 @@ export interface BaseComponent<T> {
     dumpCrdtStateToBuffer(buffer: ByteBuffer, filterEntity?: (entity: Entity) => boolean): void;
     entityDeleted(entity: Entity, markAsDirty: boolean): void;
     get(entity: Entity): any;
-    getCrdtUpdates(): Iterable<CrdtMessageBody>;
+    getCrdtState?(entity: Entity): {
+        data: Uint8Array;
+        timestamp: number;
+    } | null;
+    getCrdtUpdates(only?: Set<Entity>): Iterable<CrdtMessageBody>;
     has(entity: Entity): boolean;
     onChange(entity: Entity, cb: (value: T | undefined) => void): void;
     // (undocumented)
     readonly schema: ISchema<T>;
     updateFromCrdt(body: CrdtMessageBody): [null | ConflictResolutionMessage, T | undefined];
+    validateBeforeChange?(entity: Entity, cb: ValidateCallback<T>): void;
+    // (undocumented)
+    validateBeforeChange?(cb: ValidateCallback<T>): void;
 }
 
 // @public (undocumented)
@@ -392,6 +422,11 @@ export namespace BorderRect {
     // (undocumented)
     export function encode(message: BorderRect, writer?: _m0.Writer): _m0.Writer;
 }
+
+// @public
+export type BuiltWith = {
+    authoritativePuts?: boolean;
+};
 
 // Warning: (tsdoc-undefined-tag) The TSDoc tag "@category" is not defined in this configuration
 //
@@ -1021,10 +1056,10 @@ export type Coords = {
 export const CRDT_MESSAGE_HEADER_LENGTH = 8;
 
 // @public (undocumented)
-export type CrdtMessage = PutComponentMessage | DeleteComponentMessage | AppendValueMessage | DeleteEntityMessage | PutNetworkComponentMessage | DeleteComponentNetworkMessage | DeleteEntityNetworkMessage;
+export type CrdtMessage = PutComponentMessage | AuthoritativePutComponentMessage | DeleteComponentMessage | AppendValueMessage | DeleteEntityMessage | PutNetworkComponentMessage | DeleteComponentNetworkMessage | DeleteEntityNetworkMessage;
 
 // @public (undocumented)
-export type CrdtMessageBody = PutComponentMessageBody | DeleteComponentMessageBody | DeleteEntityMessageBody | AppendValueMessageBody | CrdtNetworkMessageBody;
+export type CrdtMessageBody = PutComponentMessageBody | AuthoritativePutComponentMessageBody | DeleteComponentMessageBody | DeleteEntityMessageBody | AppendValueMessageBody | CrdtNetworkMessageBody;
 
 // @public
 export type CrdtMessageHeader = {
@@ -1045,6 +1080,8 @@ export enum CrdtMessageType {
     // (undocumented)
     APPEND_VALUE = 4,
     // (undocumented)
+    AUTHORITATIVE_PUT_COMPONENT = 8,
+    // (undocumented)
     DELETE_COMPONENT = 2,
     // (undocumented)
     DELETE_COMPONENT_NETWORK = 6,
@@ -1053,7 +1090,7 @@ export enum CrdtMessageType {
     // (undocumented)
     DELETE_ENTITY_NETWORK = 7,
     // (undocumented)
-    MAX_MESSAGE_TYPE = 8,
+    MAX_MESSAGE_TYPE = 9,
     // (undocumented)
     PUT_COMPONENT = 1,
     // (undocumented)
@@ -1298,7 +1335,7 @@ export const enum EmoteState {
 }
 
 // @public @deprecated
-export function Engine(options?: IEngineOptions): IEngine;
+export function Engine(options?: IEngineOptions, builtWith?: BuiltWith): IEngine;
 
 // Warning: (tsdoc-at-sign-in-word) The "@" character looks like part of a TSDoc tag; use a backslash to escape it
 // Warning: (tsdoc-escape-right-brace) The "}" character should be escaped using a backslash to avoid confusion with a TSDoc inline tag
@@ -2347,6 +2384,106 @@ export interface NameType {
     // (undocumented)
     value: string;
 }
+
+// @alpha
+export type NativeCore = {
+    sendTouched?: boolean;
+    component(componentId: number, kind: string, data: Map<number, unknown>, dirty: Set<number>, resend: Set<number>): boolean;
+    updates(componentId: number, only?: Set<number>): CrdtMessageBody[];
+    receive(componentId: number, put: boolean, entity: number, timestamp: number, data: Uint8Array | undefined): [number, number?, Uint8Array?];
+    timestamps(componentId: number): [number, number][];
+    notify(componentId: number): void;
+    flush(deleted: number[], extra: Uint8Array): {
+        received: Promise<Uint8Array>;
+        written: number[];
+    };
+    hold?(resume?: boolean, only?: number): number[];
+    bytes(componentId: number, entity: number): Uint8Array | undefined;
+    differs(componentId: number, entity: number, bytes: Uint8Array): boolean;
+    builtWith?(sdk: BuiltWith): void;
+    force?(componentId: number, entity: number, timestamp: number, data: Uint8Array): void;
+    ui?: NativeUi;
+    input?: NativeInput;
+    tween?: NativeTween;
+    store?: NativeStore;
+    receiving?: NativeReceiving;
+};
+
+// @alpha
+export type NativeInput = {
+    asks(system: number): number;
+    result(entity: number, value: unknown): void;
+    deleted(entity?: number): void;
+    frame(asker: number, previous: number): number;
+    has(asker: number, entity?: number, state?: number, button?: number): boolean;
+    deletions(asker: number): number[] | boolean;
+    deleting(asker: number): boolean;
+};
+
+// @alpha
+export type NativeReceiving = {
+    start(networkEntity: number, syncComponents: number): void;
+    decoder(componentId: number, decode: (bytes: Uint8Array) => unknown): void;
+    mark(count: number): void;
+    used(entity: number): void;
+    removed(entity: number): void;
+    next(alone: boolean): number | Uint8Array | undefined;
+};
+
+// @alpha
+export type NativeStore = {
+    absent: unknown;
+    take(componentId: number, kind: string | undefined, data: Map<number, unknown>, dirty: Set<number>, definition: {
+        iterator: unknown;
+        has: unknown;
+        get: unknown;
+    }, copy: (value: any) => unknown): NativeTable | undefined;
+    query(components: unknown[]): Iterable<[number, ...unknown[]]> | undefined;
+};
+
+// @alpha
+export type NativeTable = {
+    written: boolean;
+    data: Map<number, unknown>;
+    dirty: Set<number>;
+    resend: Set<number>;
+    has(entity: number): boolean;
+    get(entity: number): unknown;
+    getOrNull(entity: number): unknown;
+    getMutableOrNull(entity: number): unknown;
+    iterator(): Iterable<[number, unknown]>;
+    dirtyIterator(): Iterable<number>;
+    unchanged?(): boolean;
+};
+
+// @alpha
+export type NativeTween = {
+    asks(tween: number, tweenState: number, tweenSequence: number): number | undefined;
+    look(asker: number): number[] | boolean;
+    completed(asker: number, entity: number, completed: boolean): void;
+    sequences(asker: number): number[] | boolean;
+};
+
+// @alpha
+export type NativeUi = {
+    start(components: number[], host: NativeUiHost, sdk?: unknown[]): number | undefined;
+    render(renderer: number, root: unknown, screen?: number[]): void;
+    mark(what: number): void;
+    callback(entity: number, name: string, of?: string): ((...args: any[]) => void) | undefined;
+    reported(entity: number, value: string | undefined): void;
+};
+
+// @alpha
+export type NativeUiHost = {
+    call(type: (props: unknown) => unknown, props: unknown, id: number): unknown;
+    addEntity(): number;
+    removeEntity(entity: number): void;
+    listen(entity: number, listener: number, on: boolean): void;
+    results(entity: number, dropdown: boolean): void;
+    provide(provider: unknown, value: unknown): unknown;
+    restore(provider: unknown, value: unknown): void;
+    effects(before: number[], after: number[]): void;
+};
 
 // @alpha
 export const NetworkEntity: INetowrkEntity;
@@ -5891,6 +6028,8 @@ export type Transport = {
     onmessage?(message: Uint8Array): void;
     filter(message: Omit<TransportMessage, 'messageBuffer'>): boolean;
     type?: string;
+    allowReservedEntities?: boolean;
+    core?: NativeCore;
 };
 
 // @public (undocumented)
@@ -6234,6 +6373,15 @@ export interface UiTransformProps {
 
 // @public (undocumented)
 export type Unpacked<T> = T extends (infer U)[] ? U : T;
+
+// @public (undocumented)
+export type ValidateCallback<T> = (value: {
+    entity: Entity;
+    currentValue: T | undefined;
+    newValue: T | undefined;
+    senderAddress: string;
+    createdBy: string;
+}) => boolean;
 
 // @public (undocumented)
 export type ValueSetOptions<T> = {

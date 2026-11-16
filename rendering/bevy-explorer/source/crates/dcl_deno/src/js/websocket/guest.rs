@@ -7,7 +7,10 @@
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
-    sync::{atomic::AtomicUsize, Arc},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
 };
 
 use common::rpc::{RpcCall, RpcResultSender};
@@ -17,7 +20,7 @@ use dcl_js::{
     },
     State,
 };
-use dcl_types::RpcCalls;
+use dcl_types::{RpcCalls, SceneResourceCounters};
 use futures_util::{stream, StreamExt};
 use tokio::{
     sync::{mpsc, Notify},
@@ -41,7 +44,11 @@ pub(crate) fn client<S: State + 'static>(
     network: Option<WebSocketClient>,
 ) -> WebSocketClient {
     let scene = Rc::downgrade(state);
-    let network = network.unwrap_or_else(|| self::network(scene.clone()));
+    let network = network.unwrap_or_else(|| {
+        let slots = Slots::default();
+        state.borrow_mut().put(slots.clone());
+        self::network(scene.clone(), slots.0)
+    });
     WebSocketClient::new(move |url, protocols| {
         let origin = scene
             .upgrade()
@@ -54,15 +61,21 @@ pub(crate) fn client<S: State + 'static>(
             });
         let origin = match origin {
             Ok(origin) => origin,
-            Err(error) => return refused(error),
+            Err(error) => {
+                count(&scene, |c| c.ws_refused += 1);
+                return refused(error);
+            }
         };
         let scene = scene.clone();
         let network = network.clone();
         let opened = Rc::new(RefCell::new(None));
         let control = Rc::new(Opened(opened.clone()));
         let events = stream::once(async move {
-            let scene = scene.upgrade().ok_or("the scene has ended")?;
-            ask_permission(&scene, origin).await?;
+            let asked = scene.upgrade().ok_or("the scene has ended")?;
+            if let Err(denied) = ask_permission(&asked, origin).await {
+                count(&scene, |c| c.ws_refused += 1);
+                return Err(denied);
+            }
             Ok(network.open(url, protocols))
         })
         .flat_map(
@@ -102,6 +115,26 @@ async fn ask_permission(scene: &Rc<RefCell<impl State>>, origin: String) -> Resu
     }
 }
 
+/// The sockets the scene holds of its allowance: connecting, open, and closing.
+#[derive(Clone, Default)]
+struct Slots(Arc<AtomicUsize>);
+
+/// The scene's sockets held, for its statistics.
+pub(crate) fn open_sockets(state: &impl State) -> u64 {
+    state
+        .try_borrow::<Slots>()
+        .map_or(0, |slots| slots.0.load(Ordering::SeqCst) as u64)
+}
+
+// Counts in the scene's statistics, while there is a scene.
+fn count<S: State>(scene: &Weak<RefCell<S>>, f: impl FnOnce(&mut SceneResourceCounters)) {
+    if let Some(scene) = scene.upgrade() {
+        if let Some(counters) = scene.borrow_mut().try_borrow_mut::<SceneResourceCounters>() {
+            f(counters);
+        }
+    }
+}
+
 // The socket `network` opened, once the permission is given.
 struct Opened(Rc<RefCell<Option<Rc<dyn SocketControl>>>>);
 
@@ -125,10 +158,16 @@ impl SocketControl for Opened {
 
 /// What carries a permitted socket's frames: a connection of `transport`, one of the sockets
 /// this scene may hold at once.
-fn network<S: State + 'static>(scene: Weak<RefCell<S>>) -> WebSocketClient {
-    let slots = Arc::new(AtomicUsize::new(0));
+fn network<S: State + 'static>(
+    scene: Weak<RefCell<S>>,
+    slots: Arc<AtomicUsize>,
+) -> WebSocketClient {
     WebSocketClient::new(move |url, protocols| {
-        let socket = Rc::new(Socket::default());
+        let socket = Rc::new(Socket {
+            scene: scene.clone(),
+            link: RefCell::new(None),
+            closing: Cell::new(false),
+        });
         let first = Step::Connect(scene.clone(), slots.clone(), url, protocols);
         let events = stream::unfold((first, socket.clone()), move |(step, socket)| async move {
             let (events, next) = match step {
@@ -158,8 +197,8 @@ enum Step<S> {
 
 /// One socket, as the scene sees it: its connection once there is one, and whether the scene
 /// has started closing it.
-#[derive(Default)]
-struct Socket {
+struct Socket<S> {
+    scene: Weak<RefCell<S>>,
     link: RefCell<Option<Link>>,
     closing: Cell<bool>,
 }
@@ -180,22 +219,29 @@ impl Drop for Link {
     }
 }
 
-impl SocketControl for Socket {
+impl<S: State> SocketControl for Socket<S> {
     fn send(&self, data: Outgoing) -> Result<(), String> {
         let link = self.link.borrow();
         let link = link.as_ref().ok_or("WebSocket is not open")?;
         if self.closing.get() {
             return Err("WebSocket is closing".to_owned());
         }
-        let queued = match data {
-            Outgoing::Text(text) => queue(&link.outbound, &link.backlog, text.len(), || {
-                Message::text(text)
-            }),
-            Outgoing::Binary(bytes) => queue(&link.outbound, &link.backlog, bytes.len(), || {
-                Message::binary(bytes)
-            }),
+        let len = match &data {
+            Outgoing::Text(text) => text.len(),
+            Outgoing::Binary(bytes) => bytes.len(),
         };
-        queued.map(|_| ()).map_err(|error| error.to_string())
+        let queued = queue(&link.outbound, &link.backlog, len, || match data {
+            Outgoing::Text(text) => Message::text(text),
+            Outgoing::Binary(bytes) => Message::binary(bytes),
+        })
+        .map_err(|error| error.to_string())?;
+        if queued {
+            count(&self.scene, |c| {
+                c.ws_msgs_out += 1;
+                c.ws_bytes_out += len as u64;
+            });
+        }
+        Ok(())
     }
 
     // Starts the closing handshake, or, before there is a connection, has `open` abandon it.
@@ -215,13 +261,17 @@ impl SocketControl for Socket {
 // The connection, within the scene's allowance and the handshake's deadline, and the task that
 // moves its frames: the open event, or why there is none.
 async fn open<S: State>(
-    socket: &Socket,
+    socket: &Socket<S>,
     scene: Weak<RefCell<S>>,
     slots: Arc<AtomicUsize>,
     url: String,
     protocols: Vec<String>,
 ) -> (Events, Step<S>) {
     let failed = |error: String| (vec![Err(error)], Step::Done);
+    let refuse = |error: String| {
+        count(&socket.scene, |c| c.ws_refused += 1);
+        failed(error)
+    };
     let Some(scene) = scene.upgrade() else {
         return failed("the scene has ended".to_owned());
     };
@@ -235,16 +285,18 @@ async fn open<S: State>(
     drop(scene);
     let target = match parse_target(&url, &protocols.join(", "), allow_private) {
         Ok(target) => target,
-        Err(error) => return failed(error.to_string()),
+        Err(error) => return refuse(error.to_string()),
     };
     let slot = match take_slot(&slots) {
         Ok(slot) => slot,
-        Err(error) => return failed(error.to_string()),
+        Err(error) => return refuse(error.to_string()),
     };
     let connected = match connect(target, &net, allow_private).await {
         Ok(connected) => connected,
-        Err(ConnectError::Refused(error) | ConnectError::Failed(error)) => {
-            return failed(error.to_string())
+        Err(ConnectError::Refused(error)) => return refuse(error.to_string()),
+        Err(ConnectError::Failed(error)) => {
+            count(&socket.scene, |c| c.ws_failed += 1);
+            return failed(error.to_string());
         }
     };
     if socket.closing.get() {
@@ -270,6 +322,7 @@ async fn open<S: State>(
         pump,
         slot,
     });
+    count(&socket.scene, |c| c.ws_opened += 1);
     let open = SocketEvent::Open {
         protocol: connected.protocol,
         // none is offered, so none is agreed
@@ -280,7 +333,16 @@ async fn open<S: State>(
 
 // The next message, or the socket's end, as `websocket.js` dispatches them: a close is clean
 // unless the connection ended without one.
-async fn read<S>(socket: &Socket, mut inbound: mpsc::Receiver<Inbound>) -> (Events, Step<S>) {
+async fn read<S: State>(
+    socket: &Socket<S>,
+    mut inbound: mpsc::Receiver<Inbound>,
+) -> (Events, Step<S>) {
+    let received = |len: usize| {
+        count(&socket.scene, |c| {
+            c.ws_msgs_in += 1;
+            c.ws_bytes_in += len as u64;
+        })
+    };
     let abnormal = || SocketEvent::Close {
         code: CLOSE_ABNORMAL,
         reason: String::new(),
@@ -288,10 +350,12 @@ async fn read<S>(socket: &Socket, mut inbound: mpsc::Receiver<Inbound>) -> (Even
     };
     let events = match inbound.recv().await {
         Some(Inbound::Text(text)) => {
-            return (vec![Ok(SocketEvent::Text(text))], Step::Read(inbound))
+            received(text.len());
+            return (vec![Ok(SocketEvent::Text(text))], Step::Read(inbound));
         }
         Some(Inbound::Binary(bytes)) => {
-            return (vec![Ok(SocketEvent::Binary(bytes))], Step::Read(inbound))
+            received(bytes.len());
+            return (vec![Ok(SocketEvent::Binary(bytes))], Step::Read(inbound));
         }
         Some(Inbound::Close(code, reason)) => vec![Ok(SocketEvent::Close {
             code,

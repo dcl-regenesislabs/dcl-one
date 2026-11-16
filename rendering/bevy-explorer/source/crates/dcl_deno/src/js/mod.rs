@@ -5,7 +5,7 @@ use bevy::log::{debug, error, info_span};
 use common::structs::GlobalCrdtStateUpdate;
 use dcl_js::{
     begin_tick, end_start, engine::crdt_send_to_renderer, init_state, CommunicatedWithRenderer,
-    CrdtSendsThisTick, FilteredCrdtStore, KillFlag, SuperUserScene,
+    CrdtSendsThisTick, KillFlag, SuperUserScene,
 };
 use dcl_types::{
     interface::{crdt_context::CrdtContext, CrdtComponentInterfaces, CrdtStore},
@@ -27,7 +27,7 @@ use common::structs::SceneJsFile;
 
 #[cfg(feature = "inspect")]
 use crate::js::inspector::InspectorServer;
-use crate::VM_HANDLES;
+use crate::{stats, VM_HANDLES};
 #[cfg(feature = "inspect")]
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 #[cfg(not(feature = "inspect"))]
@@ -411,51 +411,17 @@ pub(crate) fn scene_thread(
         }
         // Only completed work publishes a sample. A hung update leaves a gap.
         // Sample heap and retained payloads together; these walks run at most every 5s.
-        if last_stats.elapsed() >= Duration::from_secs(5) {
+        if last_stats.elapsed() >= stats::INTERVAL {
             let mut heap = v8::HeapStatistics::default();
             runtime.v8_isolate().get_heap_statistics(&mut heap);
+            let memory = stats::Memory {
+                used: heap.used_heap_size() as u64,
+                limit: heap.heap_size_limit() as u64,
+                external: heap.external_memory() as u64,
+            };
             let mut guard = state.borrow_mut();
-            let stores = [
-                guard.borrow::<CrdtStore>(),
-                &guard.borrow::<FilteredCrdtStore>().0,
-            ];
-            let store_bytes = stores
-                .iter()
-                .map(|store| store.retained_data_bytes() as u64)
-                .sum();
-            let mut entities = std::collections::HashSet::new();
-            let mut components = 0u64;
-            for store in stores {
-                for component in store.lww.values() {
-                    entities.extend(component.last_write.keys().copied());
-                    components += component.last_write.len() as u64;
-                }
-                for component in store.go.values() {
-                    entities.extend(component.0.keys().copied());
-                    components += component.0.len() as u64;
-                }
-            }
-            let outstanding = fetch::outstanding_calls(&*guard);
             let open = websocket::open_sockets(&guard);
-            let counters = guard.borrow_mut::<SceneResourceCounters>();
-            counters.heap_used = heap.used_heap_size() as u64;
-            counters.heap_limit = heap.heap_size_limit() as u64;
-            counters.external_memory = heap.external_memory() as u64;
-            counters.crdt_store_bytes = store_bytes;
-            counters.crdt_entities = entities.len() as u64;
-            counters.crdt_components = components;
-            counters.fetch_in_flight = outstanding;
-            counters.ws_open = open;
-            counters.sample_seq += 1;
-            counters.sample_elapsed_us = metrics_started.elapsed().as_micros() as u64;
-            counters.sample_timestamp_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            let snapshot = counters.clone();
-            let _ = guard
-                .borrow::<SceneResponseSender>()
-                .try_send(SceneResponse::Stats(snapshot));
+            stats::report(&mut *guard, memory, open, metrics_started);
             last_stats = std::time::Instant::now();
         }
 

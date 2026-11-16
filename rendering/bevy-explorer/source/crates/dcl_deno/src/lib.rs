@@ -1,4 +1,5 @@
 pub mod js;
+mod stats;
 mod wasm_guest;
 
 use std::{

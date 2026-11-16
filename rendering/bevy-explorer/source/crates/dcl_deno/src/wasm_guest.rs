@@ -48,7 +48,7 @@ use wasmtime::{
 
 use crate::{
     js::{fetch, thread_cpu_us, websocket},
-    VM_HANDLES,
+    stats, VM_HANDLES,
 };
 
 const ABI_VERSION: i32 = 1;
@@ -671,6 +671,7 @@ fn intl_from_icu(defaults: Option<intl_host::Defaults>) -> IntlHost {
 
 struct Guest {
     store: Store<Host>,
+    memory: Option<wasmtime::Memory>,
     on_start: TypedFunc<(), i32>,
     on_update: TypedFunc<f64, i32>,
     resume: TypedFunc<(), i32>,
@@ -754,12 +755,25 @@ impl Guest {
             bail!("the scene is built for container version {version}; this is {ABI_VERSION}");
         }
         Ok(Self {
+            memory: instance.get_memory(&mut store, "memory"),
             on_start: instance.get_typed_func(&mut store, "dcl_on_start")?,
             on_update: instance.get_typed_func(&mut store, "dcl_on_update")?,
             resume: instance.get_typed_func(&mut store, "dcl_resume")?,
             store,
             kill_flag,
         })
+    }
+
+    /// The guest's memory, for the scene's statistics: all of it counts as used, since what the
+    /// guest's own allocator has free inside it is not the host's to see.
+    fn memory(&self) -> stats::Memory {
+        stats::Memory {
+            used: self
+                .memory
+                .map_or(0, |memory| memory.data_size(&self.store) as u64),
+            limit: MAX_GUEST_MEMORY_BYTES as u64,
+            external: 0,
+        }
     }
 
     /// Run one entry point to completion, resuming the guest each time something it waits for
@@ -870,6 +884,10 @@ pub(crate) fn scene_thread(
         .unwrap();
     let _in_runtime = runtime.enter();
 
+    // The first interval includes every startup operation counted below.
+    let metrics_started = Instant::now();
+    let mut last_stats = metrics_started;
+
     let mut guest = match Guest::new(code, state.clone(), kill_flag.clone()) {
         Ok(guest) => guest,
         Err(e) => return fail(format!("wasm scene failed to load: {e:?}")),
@@ -904,6 +922,14 @@ pub(crate) fn scene_thread(
             counters.updates_completed += 1;
             counters.update_errors += u64::from(!matches!(result, Ok(false)));
             counters.record_update_cpu(cpu_us);
+        }
+        // Only completed work publishes a sample. A hung update leaves a gap.
+        if last_stats.elapsed() >= stats::INTERVAL {
+            let memory = guest.memory();
+            let mut guard = state.borrow_mut();
+            let open = websocket::guest::open_sockets(&*guard);
+            stats::report(&mut *guard, memory, open, metrics_started);
+            last_stats = Instant::now();
         }
 
         if kill_flag.killed() {
@@ -989,6 +1015,8 @@ mod tests {
         /// What the scene ended with, if it ended (which only an engine that `expects_an_end`
         /// lets pass).
         ended: Option<String>,
+        /// Each report of its statistics the scene made.
+        stats: Vec<SceneResourceCounters>,
     }
 
     /// Every component the SDK defines, so that nothing a scene sends is set aside as unknown.
@@ -1252,6 +1280,7 @@ mod tests {
         let mut times = Vec::new();
         let mut sent = Vec::new();
         let mut ended = None;
+        let mut stats = Vec::new();
         let mut asked = Instant::now();
         let mut answered_a_call = false;
         while times.len() < ticks {
@@ -1297,8 +1326,8 @@ mod tests {
                     break;
                 }
                 SceneResponse::Error(error) => panic!("the scene ended: {error}\n{logs:#?}"),
-                // a V8 scene reports its resource counters every so often
-                SceneResponse::Stats(..) => {}
+                // a scene reports its resource counters every so often
+                SceneResponse::Stats(counters) => stats.push(counters),
                 other => panic!("unexpected response: {other:?}"),
             }
         }
@@ -1311,6 +1340,7 @@ mod tests {
             times,
             sent,
             ended,
+            stats,
         }
     }
 
@@ -2026,6 +2056,42 @@ mod tests {
         assert!(logged("world time: 0 s"), "{logs:#?}");
         assert!(logged("read scene.json: 25 bytes"), "{logs:#?}");
         assert!(logged("player at"), "{logs:#?}");
+    }
+
+    // A scene in the guest reports what a scene always has, as often: its memory, and what it
+    // has done and holds.
+    #[test]
+    #[ignore = "needs the guest built: see wasm-guests/README.md"]
+    fn a_scene_in_the_guest_reports_its_statistics() {
+        // a socket the scene may not have, and updates slow enough for a report to fall due
+        let source = r#"
+            const { crdtSendToRenderer } = require('~system/EngineApi');
+            module.exports.onStart = async function () {
+                new WebSocket('ws://echo.example/').onerror = () => {};
+            };
+            module.exports.onUpdate = async function () {
+                const start = Date.now();
+                while (Date.now() - start < 30) {}
+                await crdtSendToRenderer({ data: new Uint8Array(0) });
+            };
+        "#;
+        let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+            .expect("build the interpreter guest first");
+        let module = Module::new(&ENGINE, wasm).unwrap();
+        let scene_js = SceneJsFile(std::sync::Arc::new(source.to_owned()));
+        let played = play_against(
+            Engine::with_files(&[]),
+            run_in_container(Code::Interpreter(module), scene_js),
+            200,
+            0,
+        );
+
+        let last = played.stats.last().expect("no report in six seconds");
+        assert_eq!(last.sample_seq, played.stats.len() as u64);
+        assert!(last.heap_used > 0 && last.heap_used <= last.heap_limit);
+        assert_eq!(last.heap_limit, MAX_GUEST_MEMORY_BYTES as u64);
+        assert!(last.updates_completed > 0);
+        assert_eq!((last.ws_refused, last.ws_open), (1, 0));
     }
 
     // What the interpreter gives a script beyond the language: timers that fire on a tick (the

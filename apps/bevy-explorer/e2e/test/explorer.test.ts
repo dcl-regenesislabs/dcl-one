@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { ConsoleError, FakeConsole, commandOf, redactLine } from '../driver/console.ts'
-import { type CommandRecord, Explorer, type WorldState } from '../driver/explorer.ts'
+import { type CommandRecord, Explorer, parseLiveScenes, parsePortables, parseSmartWearables, type WorldState } from '../driver/explorer.ts'
 import { enterWorld } from '../driver/session.ts'
 
 function world(overrides: Partial<WorldState> = {}): string {
@@ -24,6 +24,17 @@ const control = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({ found: true, role: 'button', name: 'Backpack', text: 'Backpack', disabled: false, visible: true, actionable: true, x: 10, y: 20, width: 40, height: 30, ...extra })
 
 describe('Explorer', () => {
+  test('connectivity reads safe status and requests immediate engine recovery', async () => {
+    const fake = new FakeConsole({
+      connectivity_state: JSON.stringify({ connectionLost: true, probing: false, everConnected: true, suppressed: false, rooms: [{ scope: 'scene', state: 'denied', retryAt: null }] }),
+      connectivity_retry: 'Recovery requested'
+    })
+    const explorer = new Explorer(fake)
+    assert.equal((await explorer.connectivity()).rooms[0]?.state, 'denied')
+    await explorer.retryConnectivity()
+    assert.deepEqual(fake.lines, ['/connectivity_state', '/connectivity_retry'])
+  })
+
   test('teleport waits for a new arrival in the world', async () => {
     let arrivals = 1
     let teleported = false
@@ -69,6 +80,39 @@ describe('Explorer', () => {
     assert.equal(state.sent, 2)
   })
 
+  test('ban and block commands: the state, the lookup, and the block and unblock lines', async () => {
+    const other = '0x' + '2'.repeat(40)
+    const fake = new FakeConsole({
+      ban_block_state: (line) =>
+        JSON.stringify({
+          address: '0x' + '1'.repeat(40),
+          blocks: { state: 'live', reason: null, blocked: [other], blockedBy: [] },
+          platformBan: { state: 'checked', isBanned: false, source: null, reason: null, matchedOn: null, customMessage: null, expiresAt: null, checkedAgoSecs: 3, error: null },
+          sceneAdmission: { state: 'allowed', scope: null, message: null, sceneId: 'scene-1' },
+          sceneRoom: { state: 'connected', sceneId: 'scene-1', bannedAddresses: [], sceneAdmins: [] },
+          lookup: line.endsWith(other) ? { address: other, isBlockedEitherWay: true, direction: 'local_user_blocked_them', bannedInScene: false, adminPermissions: 'not_admin' } : null,
+          unavailable: line.endsWith(other) ? {} : { lookup: 'no address given' }
+        }),
+      block_user: 'block requested',
+      unblock_user: 'unblock requested'
+    })
+    const explorer = new Explorer(fake)
+    const state = await explorer.banBlockState()
+    assert.equal(state.blocks.state, 'live')
+    assert.deepEqual(state.blocks.blocked, [other])
+    assert.equal(state.platformBan.isBanned, false)
+    assert.equal(state.lookup, null)
+    assert.equal(state.unavailable.lookup, 'no address given')
+    const lookup = await explorer.banBlockState(other)
+    assert.equal(lookup.lookup?.direction, 'local_user_blocked_them')
+    assert.equal(lookup.sceneRoom.state, 'connected')
+    await explorer.blockUser(other)
+    await explorer.unblockUser(other)
+    assert.deepEqual(fake.sent('ban_block_state'), ['/ban_block_state', `/ban_block_state ${other}`])
+    assert.deepEqual(fake.sent('block_user'), [`/block_user ${other}`])
+    assert.deepEqual(fake.sent('unblock_user'), [`/unblock_user ${other}`])
+  })
+
   test('a JSON reply that is text is an error naming the command', async () => {
     const fake = new FakeConsole({ world_state: 'oops' })
     await assert.rejects(new Explorer(fake).worldState(), /`\/world_state` did not reply JSON: oops/)
@@ -83,6 +127,50 @@ describe('Explorer', () => {
     assert.deepEqual(await explorer.userData(), { name: 'Jane Doe', address: '0x1111111111111111111111111111111111111111', version: 7, web3: false })
     assert.equal(await explorer.profileVersion(), 7)
     assert.deepEqual(await explorer.position(), { x: 8, y: 0.5, z: -3 })
+  })
+
+  test('the voice chat actions compose their lines', async () => {
+    const fake = new FakeConsole({ voice: 'queued' })
+    const explorer = new Explorer(fake)
+    await explorer.voice('call', '0xabc')
+    await explorer.voice('accept')
+    await explorer.voice('end')
+    await explorer.voice('join', 'c1')
+    await explorer.voice('close')
+    await explorer.voice('hand', 'up')
+    await explorer.voice('mic', 'off')
+    await explorer.voice('deny', '0xabc')
+    assert.deepEqual(fake.lines, ['/voice call 0xabc', '/voice accept', '/voice end', '/voice join c1', '/voice close', '/voice hand up', '/voice mic off', '/voice deny 0xabc'])
+  })
+
+  test('voiceState carries the call', async () => {
+    const fake = new FakeConsole({
+      voice_state: JSON.stringify({
+        mic: { available: true, enabled: false, sceneBlocked: false },
+        livekit: true,
+        connected: true,
+        rooms: [],
+        speakers: [],
+        call: { status: 'receivedCall', kind: 'private', callId: 'c1', communityId: null, peer: '0xabc', connection: 'none', participants: [], micEnabled: false, localSpeaker: false, localRole: 'none', localRequestingToSpeak: false, error: null, errorIsNotice: false }
+      })
+    })
+    const state = await new Explorer(fake).voiceState()
+    assert.equal(state.call?.status, 'receivedCall')
+    assert.equal(state.call?.peer, '0xabc')
+  })
+
+  test('nearbyMute sends the switch then the address, and nearbyMutes reads the list', async () => {
+    const fake = new FakeConsole({
+      nearby_mute: 'Muted',
+      nearby_mutes: JSON.stringify({ account: '0xme', load: 'loaded', count: 1, muted: ['0xabc'], unavailable: { account: 'Not signed in' } })
+    })
+    const explorer = new Explorer(fake)
+    await explorer.nearbyMute('0xabc', true)
+    await explorer.nearbyMute('0xabc', false)
+    assert.deepEqual(fake.lines, ['/nearby_mute on 0xabc', '/nearby_mute off 0xabc'])
+    const mutes = await explorer.nearbyMutes()
+    assert.equal(mutes.load, 'loaded')
+    assert.deepEqual(mutes.muted, ['0xabc'])
   })
 
   test('photoMode and takePhoto parse the JSON replies and wait for the mode', async () => {
@@ -116,15 +204,16 @@ describe('Explorer', () => {
     const explorer = new Explorer(fake)
     const records: CommandRecord[] = []
     explorer.onCommand((record) => records.push(record))
-    await explorer.loginIdentity('eyJhIjoxfQ==', { name: 'tester', look: 3, guest: true })
-    assert.deepEqual(fake.lines, ['/login_identity eyJhIjoxfQ== --guest --name tester --look 3'])
+    await explorer.loginIdentity('eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0=', { name: 'tester', look: 3, guest: true })
+    assert.deepEqual(fake.lines, ['/login_identity eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0= --guest --name tester --look 3'])
     assert.equal(records[0]!.line, '/login_identity <redacted> --guest --name tester --look 3')
     assert.equal(records[0]!.reply, 'logged in with identity')
   })
 
-  test('redactLine leaves other lines alone', () => {
+  test('redactLine leaves other lines alone, and words that are no identity', () => {
     assert.equal(redactLine('/hud_click Backpack'), '/hud_click Backpack')
-    assert.equal(redactLine('/login_identity abc'), '/login_identity <redacted>')
+    assert.equal(redactLine('/login_identity abc'), '/login_identity abc')
+    assert.equal(redactLine('/login_identity eyJwcml2YXRlS2V5IjoiMHhzZWNyZXQifQ=='), '/login_identity <redacted>')
   })
 
   test('a failed login keeps its payload out of the error, the record and the stack', async () => {
@@ -150,7 +239,7 @@ describe('Explorer', () => {
   })
 
   test("a transport's own error that quotes the line is scrubbed before it is rethrown", async () => {
-    const payload = 'c2VjcmV0LWtleQ=='
+    const payload = 'eyJwcml2YXRlS2V5IjoiMHhzZWNyZXQifQ=='
     const fake = new FakeConsole({
       login_identity: (line) => {
         throw new Error(`${line} did not finish within 5 ms`)
@@ -162,7 +251,7 @@ describe('Explorer', () => {
     await assert.rejects(explorer.run(`/login_identity ${payload}`), (error: unknown) => {
       assert.ok(error instanceof Error)
       assert.equal(error.message, '/login_identity <redacted> did not finish within 5 ms')
-      assert.doesNotMatch(error.stack ?? '', /c2VjcmV0/)
+      assert.doesNotMatch(error.stack ?? '', /eyJwcml2/)
       return true
     })
     assert.equal(records[0]!.error, '/login_identity <redacted> did not finish within 5 ms')
@@ -309,6 +398,26 @@ describe('Explorer', () => {
     assert.deepEqual(fake.lines, ['/press_key KeyB', '/press_key ShiftLeft --state down', '/press_key Escape', '/click_at 1 2', '/click_at 1 2 --button right'])
   })
 
+  test('hoverEntity, clickEntity, raycast and scene log commands compose the lines', async () => {
+    const report = JSON.stringify({ hit: null, entries: [], events: [], diagnosis: 'blocked by entity 9' })
+    const fake = new FakeConsole({ hover_entity: report, click_entity: report, raycast_stats: JSON.stringify({ budgetMs: 1.67, ran: 1, deferred: 0, spentMs: 0.1, uncappedRan: 2, uncappedSpentMs: 0.2 }), raycast_budget: 'raycast budget: 0.00 ms (override)', scene_logs: '[1.00] Info: a\n[2.00] Info: b' })
+    const explorer = new Explorer(fake)
+    assert.equal((await explorer.hoverEntity(512, { bounds: true, frames: 10 })).diagnosis, 'blocked by entity 9')
+    await explorer.clickEntity('512', { button: 'primary', event: 'down', timeoutFrames: 60 })
+    await explorer.clearPointer()
+    assert.equal((await explorer.raycastStats()).budgetMs, 1.67)
+    assert.equal(await explorer.raycastBudget(0), 0)
+    assert.deepEqual(await explorer.sceneLogs(50), ['[1.00] Info: a', '[2.00] Info: b'])
+    assert.deepEqual(fake.lines, [
+      '/hover_entity 512 --bounds --frames 10',
+      '/click_entity 512 --button primary --event down --timeout-frames 60',
+      '/hover_entity --clear',
+      '/raycast_stats',
+      '/raycast_budget 0',
+      '/scene_logs 50'
+    ])
+  })
+
   test("profileDeployWindow waits out the catalyst's window after the own profile changed, and only then", async () => {
     let version = 3
     const fake = new FakeConsole({ get_user_data: () => `tester (0x${'a'.repeat(40)}): v${version}, web3=true` })
@@ -345,36 +454,128 @@ describe('Explorer', () => {
   })
 })
 
+describe('smart wearables and live scenes', () => {
+  const urn = 'urn:decentraland:off-chain:e2e:smart-wearable'
+
+  test('parseLiveScenes reads the title, the hash and the flags', () => {
+    assert.deepEqual(parseLiveScenes('no scenes loaded'), [])
+    assert.deepEqual(parseLiveScenes('Genesis Plaza [bafyabc]\nSmart Wearable Fixture [e2e123, portable, smart wearable]\nOld [b1, portable, broken]'), [
+      { title: 'Genesis Plaza', hash: 'bafyabc', portable: false, smartWearable: false, broken: false },
+      { title: 'Smart Wearable Fixture', hash: 'e2e123', portable: true, smartWearable: true, broken: false },
+      { title: 'Old', hash: 'b1', portable: true, smartWearable: false, broken: true }
+    ])
+    assert.throws(() => parseLiveScenes('no brackets here'), /unparseable live_scenes line/)
+  })
+
+  test('parseSmartWearables reads the header and each entry, with or without a reason', () => {
+    assert.deepEqual(parseSmartWearables('no smart wearables'), { currentSceneAllows: null, entries: [] })
+    assert.deepEqual(parseSmartWearables(`current scene allows: false\n${urn} running\nurn:a blocked [scene disables portable experiences]\nurn:b failed no scene.json`), {
+      currentSceneAllows: false,
+      entries: [
+        { urn, state: 'running' },
+        { urn: 'urn:a', state: 'blocked', reason: 'scene disables portable experiences' },
+        { urn: 'urn:b', state: 'failed', reason: 'no scene.json' }
+      ]
+    })
+    assert.deepEqual(parseSmartWearables('current scene allows: true\nurn:c stopped\nurn:d notSmart'), {
+      currentSceneAllows: true,
+      entries: [
+        { urn: 'urn:c', state: 'stopped' },
+        { urn: 'urn:d', state: 'notSmart' }
+      ]
+    })
+    assert.throws(() => parseSmartWearables('urn:a running'), /unparseable smart_wearables header/)
+    // the states of the up-front authorization are gone
+    assert.throws(() => parseSmartWearables('current scene allows: true\nurn:a awaitingAuthorization'), /unparseable smart_wearables line/)
+    assert.throws(() => parseSmartWearables('current scene allows: true\nurn:a killed'), /unparseable smart_wearables line/)
+  })
+
+  test('parsePortables reads the name, the hash or none, the kind and the state', () => {
+    assert.deepEqual(parsePortables('no portables'), [])
+    assert.deepEqual(parsePortables('Smart Wearable Fixture [e2e123-sw-male, smartWearable, running]\nRadio [bafyabc, scene, blocked]\nJetpack [-, smart wearable, stopped]'), [
+      { name: 'Smart Wearable Fixture', hash: 'e2e123-sw-male', kind: 'smartWearable', state: 'running' },
+      { name: 'Radio', hash: 'bafyabc', kind: 'scene', state: 'blocked' },
+      { name: 'Jetpack', hash: null, kind: 'smartWearable', state: 'stopped' }
+    ])
+    assert.throws(() => parsePortables('Radio [bafyabc, scene]'), /unparseable portables line/)
+    assert.throws(() => parsePortables('Radio [bafyabc, startup, running]'), /unparseable portables line/)
+    assert.throws(() => parsePortables('Radio [bafyabc, scene, killed]'), /unparseable portables line/)
+  })
+
+  test('stopPortable checks the reply', async () => {
+    const fake = new FakeConsole({ stop_portable: (line) => (line.endsWith(' gone') ? 'not a listed portable: gone' : `stopped ${line.split(' ')[1]}`) })
+    const explorer = new Explorer(fake)
+    await explorer.stopPortable('e2e123-sw-male')
+    assert.deepEqual(fake.sent('stop_portable'), ['/stop_portable e2e123-sw-male'])
+    await assert.rejects(explorer.stopPortable('gone'), /replied: not a listed portable: gone/)
+  })
+
+  test('smartWearableAction checks the reply and smartWearable finds the entry', async () => {
+    const fake = new FakeConsole({
+      smart_wearable: (line) => (line.startsWith('/smart_wearable kill') ? `not running: ${urn}` : `running ${urn}`),
+      smart_wearables: `current scene allows: true\n${urn} running`
+    })
+    const explorer = new Explorer(fake)
+    await explorer.smartWearableAction('run', urn)
+    assert.deepEqual(fake.sent('smart_wearable'), [`/smart_wearable run ${urn}`])
+    await assert.rejects(explorer.smartWearableAction('kill', urn), /replied: not running/)
+    assert.deepEqual(await explorer.smartWearable(urn), { urn, state: 'running' })
+    assert.equal(await explorer.smartWearable('urn:other'), undefined)
+  })
+
+  test('setScene, sceneLogs and uiTexts read the targeted scene', async () => {
+    const fake = new FakeConsole({
+      set_scene: "active scene set to 'Smart Wearable Fixture'",
+      scene_logs: '(+3 older entries not retained)\n[1.25] Log: smart wearable fixture started\n[1.50] Warn: careful',
+      scene_entities: '512\n513',
+      inspect_component: (line) => (line.includes(' 512 ') ? JSON.stringify({ value: 'Smart wearable running', fontSize: 20 }) : JSON.stringify({ value: 'other' }))
+    })
+    const explorer = new Explorer(fake)
+    await explorer.setScene('e2e123')
+    await explorer.setScene()
+    assert.deepEqual(fake.sent('set_scene'), ['/set_scene e2e123', '/set_scene'])
+    assert.deepEqual(await explorer.sceneLogs(50), ['(+3 older entries not retained)', '[1.25] Log: smart wearable fixture started', '[1.50] Warn: careful'])
+    assert.deepEqual(fake.sent('scene_logs'), ['/scene_logs 50'])
+    assert.deepEqual(await explorer.uiTexts(), ['Smart wearable running', 'other'])
+    assert.deepEqual(fake.sent('scene_entities'), ['/scene_entities UiText'])
+    assert.deepEqual(fake.sent('inspect_component'), ['/inspect_component 512 UiText', '/inspect_component 513 UiText'])
+  })
+
+  test('sceneLogs is empty on the no-logs text', async () => {
+    assert.deepEqual(await new Explorer(new FakeConsole({ scene_logs: '(no logs)' })).sceneLogs(), [])
+  })
+})
+
 describe('hudLogin', () => {
   test('composes the flags, parses the reply and redacts the payload in the record', async () => {
     const fake = new FakeConsole({ hud_login: '{"address":"0xabc","guest":true,"phase":"entering"}' })
     const explorer = new Explorer(fake)
     const records: CommandRecord[] = []
     explorer.onCommand((record) => records.push(record))
-    const reply = await explorer.hudLogin('eyJhIjoxfQ==', { name: 'tester', look: 3, guest: true, realm: 'https://realm.example', position: '10,-20' })
+    const reply = await explorer.hudLogin('eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0=', { name: 'tester', look: 3, guest: true, realm: 'https://realm.example', position: '10,-20' })
     assert.deepEqual(reply, { address: '0xabc', guest: true, phase: 'entering' })
-    assert.deepEqual(fake.lines, ['/hud_login eyJhIjoxfQ== --name tester --look 3 --guest --realm https://realm.example --position 10,-20'])
+    assert.deepEqual(fake.lines, ['/hud_login eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0= --name tester --look 3 --guest --realm https://realm.example --position 10,-20'])
     assert.equal(records[0]!.line, '/hud_login <redacted> --name tester --look 3 --guest --realm https://realm.example --position 10,-20')
   })
 
   test("the credentials of the lines run are replaced in text that quotes them, for the page's console", async () => {
     const fake = new FakeConsole({ hud_login: '{"address":"0xabc","guest":false,"phase":"lobby"}', login_identity: 'logged in with identity' })
     const explorer = new Explorer(fake)
-    assert.equal(explorer.redactSecrets('nothing yet eyJhIjoxfQ=='), 'nothing yet eyJhIjoxfQ==')
-    await explorer.hudLogin('eyJhIjoxfQ==')
-    await explorer.loginIdentity('eyJiIjoyfQ==')
-    assert.equal(explorer.redactSecrets('[login] failed: eyJhIjoxfQ== and eyJiIjoyfQ== again eyJhIjoxfQ=='), '[login] failed: <redacted> and <redacted> again <redacted>')
+    assert.equal(explorer.redactSecrets('nothing yet eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0='), 'nothing yet eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0=')
+    await explorer.hudLogin('eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0=')
+    await explorer.loginIdentity('eyJlcGhlbWVyYWxJZGVudGl0eSI6Mn0=')
+    assert.equal(explorer.redactSecrets('[login] failed: eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0= and eyJlcGhlbWVyYWxJZGVudGl0eSI6Mn0= again eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0='), '[login] failed: <redacted> and <redacted> again <redacted>')
   })
 
   test('a flag value with whitespace is refused before the line is sent', async () => {
     const fake = new FakeConsole({ hud_login: '{}' })
-    await assert.rejects(new Explorer(fake).hudLogin('eyJhIjoxfQ==', { name: 'two words', look: 1 }), /a \/hud_login --name takes no whitespace: "two words"/)
+    await assert.rejects(new Explorer(fake).hudLogin('eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0=', { name: 'two words', look: 1 }), /a \/hud_login --name takes no whitespace: "two words"/)
     assert.deepEqual(fake.lines, [])
   })
 
   test('a reply that is not JSON fails the command, the payload redacted before the reply is cut', async () => {
     // longer than the cut, so a cut before the redaction would leave a part of it
-    const payload = 'eyJ' + 'A'.repeat(400) + '='
+    const payload = Buffer.from(JSON.stringify({ privateKey: '0x' + '56'.repeat(150) })).toString('base64')
     const fake = new FakeConsole({ hud_login: `signed in with ${payload}` })
     const explorer = new Explorer(fake)
     const records: CommandRecord[] = []
@@ -388,7 +589,7 @@ describe('hudLogin', () => {
   })
 
   test('fails with the sign-in error the HUD reports, the payload redacted', async () => {
-    const payload = 'eyJhIjoxfQ=='
+    const payload = 'eyJlcGhlbWVyYWxJZGVudGl0eSI6MX0='
     const fake = new FakeConsole({
       hud_login: (line) => {
         throw new ConsoleError(line, `profile fetch failed for ${payload}: 503`)

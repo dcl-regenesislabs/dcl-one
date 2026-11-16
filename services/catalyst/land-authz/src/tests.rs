@@ -26,10 +26,11 @@ use tower::ServiceExt;
 
 use super::events::*;
 use super::indexer::{
-    self, Rpc, begin_replay, cursor, fold, insert_events, mark_folded, set_cursor,
+    self, ReplayStart, begin_replay, cursor, fold, insert_events, mark_folded, set_cursor,
 };
 use super::routes::SOURCE_HEADER;
 use super::*;
+use crate::chain_index::rpc::{HEADER_BATCH, Rpc, hex_to_i64};
 use crate::jobs::{JobContext, Jobs};
 
 const LAND: &str = LAND_REGISTRY_MAINNET;
@@ -251,8 +252,12 @@ async fn insert(pool: &PgPool, events: &[AuthzEvent]) -> usize {
     insert_events(&mut conn, events).await.unwrap()
 }
 
+/// The rebuild fold, under the cursor of the configured registries that a
+/// pass always holds before it folds (created here when the test has none).
 async fn fold_all(pool: &PgPool) -> indexer::FoldCounts {
-    fold(pool, &Settings::for_tests(), None).await.unwrap()
+    let settings = Settings::for_tests();
+    indexer::ensure_cursor(pool, &settings).await.unwrap();
+    fold(pool, &settings, None).await.unwrap()
 }
 
 async fn token_leg(pool: &PgPool, token: &str, column: &str) -> Option<String> {
@@ -762,6 +767,7 @@ async fn folding_twice_is_idempotent_and_the_incremental_fold_matches_the_rebuil
         return;
     };
     let settings = Settings::for_tests();
+    indexer::ensure_cursor(&db.pool, &settings).await.unwrap();
     insert(
         &db.pool,
         &[
@@ -1318,12 +1324,16 @@ async fn update_operator_page_carries_the_total() {
 }
 
 async fn present(pool: &PgPool) -> bool {
-    indexer::ready_cursor(pool, NETWORK_MAINNET).await.is_some()
+    indexer::ready_cursor(pool, NETWORK_MAINNET, LAND, ESTATE)
+        .await
+        .is_some()
 }
 
 async fn set(pool: &PgPool, block: i64) {
     let mut conn = pool.acquire().await.unwrap();
-    set_cursor(&mut conn, NETWORK_MAINNET, block).await.unwrap();
+    set_cursor(&mut conn, &Settings::for_tests(), block)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1346,14 +1356,14 @@ async fn local_rights_are_used_only_after_a_recent_complete_fold() {
         "an unfolded cursor cannot grant rights"
     );
     assert!(
-        !mark_folded(pool, NETWORK_MAINNET, (base + 101) as u64)
+        !mark_folded(pool, &Settings::for_tests(), (base + 101) as u64)
             .await
             .unwrap(),
         "partial sync cannot publish readiness"
     );
     assert!(!present(pool).await);
     assert!(
-        !mark_folded(pool, NETWORK_MAINNET, (base + 100) as u64)
+        !mark_folded(pool, &Settings::for_tests(), (base + 100) as u64)
             .await
             .unwrap(),
         "an existing cursor does not prove its full history was scanned"
@@ -1385,7 +1395,7 @@ async fn local_rights_are_used_only_after_a_recent_complete_fold() {
         "repair must disable stale rights immediately"
     );
     assert!(
-        !mark_folded(pool, NETWORK_MAINNET, (base + 100) as u64)
+        !mark_folded(pool, &Settings::for_tests(), (base + 100) as u64)
             .await
             .unwrap()
     );
@@ -1395,7 +1405,7 @@ async fn local_rights_are_used_only_after_a_recent_complete_fold() {
         .await
         .unwrap();
     assert!(
-        mark_folded(pool, NETWORK_MAINNET, (base + 100) as u64)
+        mark_folded(pool, &Settings::for_tests(), (base + 100) as u64)
             .await
             .unwrap()
     );
@@ -1404,7 +1414,7 @@ async fn local_rights_are_used_only_after_a_recent_complete_fold() {
     set(pool, base + 101).await;
     assert!(!present(pool).await, "backfill invalidates the old fold");
     assert!(
-        mark_folded(pool, NETWORK_MAINNET, (base + 101) as u64)
+        mark_folded(pool, &Settings::for_tests(), (base + 101) as u64)
             .await
             .unwrap()
     );
@@ -1637,7 +1647,7 @@ async fn rpc(
     chain.requests.fetch_add(1, Ordering::SeqCst);
     if let Some(batch) = body.as_array() {
         if batch.iter().any(|request| {
-            indexer::hex_to_i64(request["params"][0].as_str().unwrap()).unwrap() as u64
+            hex_to_i64(request["params"][0].as_str().unwrap()).unwrap() as u64
                 >= chain.header_block_from.load(Ordering::SeqCst)
         }) {
             chain.header_started.notify_one();
@@ -1651,10 +1661,10 @@ async fn rpc(
         }
         let mut replies: Vec<Value> = batch
             .iter()
-            .filter(|request| indexer::hex_to_i64(request["params"][0].as_str().unwrap()).unwrap() as u64 != chain.batch_omit.load(Ordering::SeqCst))
+            .filter(|request| hex_to_i64(request["params"][0].as_str().unwrap()).unwrap() as u64 != chain.batch_omit.load(Ordering::SeqCst))
             .take(chain.batch_limit.load(Ordering::SeqCst))
             .map(|request| {
-                let number = indexer::hex_to_i64(request["params"][0].as_str().unwrap()).unwrap();
+                let number = hex_to_i64(request["params"][0].as_str().unwrap()).unwrap();
                 json!({"jsonrpc": "2.0", "id": request["id"], "result": {
                     "number": format!("0x{number:x}"), "hash": format!("0x{:064x}", number),
                     "timestamp": format!("0x{:x}", if chain.header_time.load(Ordering::SeqCst) == u64::MAX { 1_500_000_000 + number as u64 * 12 } else { chain.header_time.load(Ordering::SeqCst) })
@@ -1673,7 +1683,7 @@ async fn rpc(
             if chain.headers_missing.load(Ordering::SeqCst) {
                 return reply(Value::Null).into_response();
             }
-            let number = indexer::hex_to_i64(body["params"][0].as_str().unwrap()).unwrap();
+            let number = hex_to_i64(body["params"][0].as_str().unwrap()).unwrap();
             if number as u64 >= chain.header_block_from.load(Ordering::SeqCst) {
                 chain.header_started.notify_one();
                 chain.header_release.notified().await;
@@ -2305,6 +2315,508 @@ async fn the_indexer_catches_up_under_a_budget_resumes_after_a_kill_and_publishe
     db.drop().await;
 }
 
+#[tokio::test]
+async fn a_full_replay_rebinds_a_cursor_indexed_from_other_registries() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let (chain, _) = fixture_chain();
+    let url = serve(chain.clone()).await;
+    let configured = |replay_from_block: Option<u64>| Settings {
+        rpc_url: Some(url.clone()),
+        index_enabled: true,
+        requests_per_pass: 50,
+        replay_from_block,
+        ..Settings::for_tests()
+    };
+    let (_jobs, ctx) = job_ctx().await;
+
+    // A published index of other registries (a testnet stack before a
+    // redeploy), holding an estate link the configured estate registry never
+    // made: LAND (37, 55) in estate 500, which that registry gives ALICE.
+    const OLD_LAND: &str = "0x00000000000000000000000000000000000000aa";
+    const OLD_ESTATE: &str = "0x00000000000000000000000000000000000000bb";
+    let old = Settings {
+        land_registry: OLD_LAND.into(),
+        estate_registry: OLD_ESTATE.into(),
+        ..configured(None)
+    };
+    let old_last = (START + 5_000) as i64;
+    indexer::ensure_cursor(pool, &old).await.unwrap();
+    sqlx::query(
+        "UPDATE land_authz.index_cursor SET last_block = $2, folded_block = $2, \
+         folded_at = timezone('UTC', now()), history_timestamps_ready = true WHERE network = $1",
+    )
+    .bind(NETWORK_MAINNET)
+    .bind(old_last)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO land_authz.estate_land (land_token_id, estate_token_id, updated_block, updated_log) \
+         VALUES ($1::numeric, 500, $2, 0)",
+    )
+    .bind(TOKEN_37_55)
+    .bind(old_last - 1)
+    .execute(pool)
+    .await
+    .unwrap();
+    // A pass of the old registries synced that link's event and stopped
+    // before its fold (it resumes below, after the rebind).
+    insert(
+        pool,
+        &[AuthzEvent {
+            token_address: OLD_ESTATE.to_string(),
+            ..estate_ev(old_last - 1, 0, KIND_ADD_LAND, "500", TOKEN_37_55)
+        }],
+    )
+    .await;
+    let links = || async {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT land_token_id::text, estate_token_id::text FROM land_authz.estate_land ORDER BY 1",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    };
+    let kept = |why: &'static str| async move {
+        let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                row.land_registry.as_str(),
+                row.estate_registry.as_str(),
+                row.last_block
+            ),
+            (OLD_LAND, OLD_ESTATE, old_last),
+            "{why}"
+        );
+        assert_eq!(links().await.len(), 1, "{why}");
+    };
+
+    // Without a replay, or with a partial one, the configured registries are
+    // refused with the remedy named, and nothing is rewound or consumed.
+    for replay_from_block in [None, Some(START + 100)] {
+        let state = state_over(pool.clone(), configured(replay_from_block), None);
+        let err = format!("{:#}", indexer::run_pass(&state, &ctx).await.unwrap_err());
+        assert!(
+            err.contains(&format!("LAND_AUTHZ_REPLAY_FROM_BLOCK={START}")),
+            "{err}"
+        );
+        assert!(!state.replay_requested.load(Ordering::SeqCst));
+        kept("a refused pass rewinds nothing").await;
+    }
+
+    // A full replay whose rewind fails is not consumed: the same state
+    // retries it, and the failed write changed nothing.
+    let full = state_over(pool.clone(), configured(Some(START)), None);
+    sqlx::query(
+        "CREATE FUNCTION land_authz.refuse_cursor_update() RETURNS trigger LANGUAGE plpgsql \
+         AS $$ BEGIN RAISE EXCEPTION 'cursor write refused by the test'; END $$",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER refuse_cursor_update BEFORE UPDATE ON land_authz.index_cursor \
+         FOR EACH ROW EXECUTE FUNCTION land_authz.refuse_cursor_update()",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let err = format!("{:#}", indexer::run_pass(&full, &ctx).await.unwrap_err());
+    assert!(err.contains("cursor write refused by the test"), "{err}");
+    assert!(!full.replay_requested.load(Ordering::SeqCst));
+    kept("the failed rewind changed nothing").await;
+    sqlx::query("DROP TRIGGER refuse_cursor_update ON land_authz.index_cursor")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("DROP FUNCTION land_authz.refuse_cursor_update()")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    // The retry rebinds the cursor to the configured registries, re-reads
+    // their log from the start and publishes; the old estate link is gone
+    // and only the configured estate registry's own link is folded.
+    let out = indexer::run_pass(&full, &ctx).await.unwrap();
+    assert!(out.published, "{out:?}");
+    assert!(full.replay_requested.load(Ordering::SeqCst));
+    let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+    assert_eq!(
+        (
+            row.land_registry.as_str(),
+            row.estate_registry.as_str(),
+            row.last_block
+        ),
+        (LAND, ESTATE, (START + 1_000) as i64)
+    );
+    assert_eq!(links().await, vec![(land_token(2, 2), "500".to_string())]);
+    assert_eq!(
+        token_leg(pool, TOKEN_37_55, "owner").await.as_deref(),
+        Some(ALICE)
+    );
+    // The decisions at LAND (37, 55), which ALICE holds directly; DANA
+    // manages ALICE's estates, not her LAND. A stale link from it into estate
+    // 500 would turn both into Unknown, locking the owner out.
+    let at_37_55 = || async {
+        let mut verdicts = Vec::new();
+        for actor in [ALICE, DANA] {
+            let decision = can_deploy(&full, (37, 55), actor).await.unwrap();
+            assert!(
+                matches!(decision.source, DecisionSource::Index { .. }),
+                "{:?}",
+                decision.source
+            );
+            verdicts.push(decision.verdict);
+        }
+        verdicts
+    };
+    let decisions = vec![Verdict::Granted(LandRightLeg::Owner), Verdict::Denied];
+    assert_eq!(at_37_55().await, decisions);
+
+    // The old pass resumes its fold: the cursor no longer names its
+    // registries, so it writes nothing, publishes nothing, and the new
+    // authorization stands.
+    let stale = fold(pool, &old, None).await;
+    assert_eq!(links().await, vec![(land_token(2, 2), "500".to_string())]);
+    assert_eq!(at_37_55().await, decisions);
+    assert!(matches!(stale, Err(sqlx::Error::RowNotFound)), "{stale:?}");
+    assert!(!mark_folded(pool, &old, old_last as u64).await.unwrap());
+    let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+    assert_eq!(row.folded_block, Some((START + 1_000) as i64));
+
+    // A node still configured with the old registries (a rolling deploy)
+    // never reads the published index as its own: its rights rows are of
+    // the old registries, the estate links of the new one. It falls back
+    // (here there is no fallback reader), and its status shows why.
+    assert!(full.ready().await.is_some());
+    let stale_reader = state_over(pool.clone(), old.clone(), None);
+    assert!(stale_reader.ready().await.is_none());
+    let answer = can_deploy(&stale_reader, (37, 55), ALICE).await;
+    assert!(matches!(answer, Err(Unavailable::NoSource)), "{answer:?}");
+    let (_, _, body) = get_json(&router(stale_reader), "/lambdas/land-authz/status").await;
+    assert_eq!(body["ready"], false);
+    assert_eq!(
+        (
+            body["landRegistry"].as_str(),
+            body["cursor"]["landRegistry"].as_str(),
+            body["cursor"]["estateRegistry"].as_str(),
+        ),
+        (Some(OLD_LAND), Some(LAND), Some(ESTATE))
+    );
+    let (_, _, body) = get_json(&router(full.clone()), "/lambdas/land-authz/status").await;
+    assert_eq!(body["ready"], true);
+    db.drop().await;
+}
+
+/// The other order: an old registries' fold already running when a full
+/// replay rebinds the cursor. Its transaction holds the cursor row, so the
+/// rebind waits for it, and the links it wrote are deleted after it.
+#[tokio::test]
+async fn a_fold_in_flight_holds_the_rebind_until_it_commits_and_its_links_are_dropped() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings::for_tests();
+    let old = Settings {
+        land_registry: "0x00000000000000000000000000000000000000aa".into(),
+        estate_registry: "0x00000000000000000000000000000000000000bb".into(),
+        ..Settings::for_tests()
+    };
+    indexer::ensure_cursor(pool, &old).await.unwrap();
+    insert(
+        pool,
+        &[AuthzEvent {
+            token_address: old.estate_registry.clone(),
+            ..estate_ev((START + 10) as i64, 0, KIND_ADD_LAND, "500", TOKEN_37_55)
+        }],
+    )
+    .await;
+    let links = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM land_authz.estate_land")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+
+    let mut folding = pool.begin().await.unwrap();
+    let fold_pid = backend_pid(&mut folding).await;
+    let counts = indexer::fold_in_tx(&mut folding, &old, None).await.unwrap();
+    assert_eq!(counts.estate_lands, 1);
+    // The cursor's ordinary writers do not wait on a running fold (one left
+    // by a lost lease can run for many minutes).
+    let advanced = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut conn = pool.acquire().await.unwrap();
+        set_cursor(&mut conn, &old, (START + 20) as i64).await
+    })
+    .await;
+    assert!(
+        matches!(advanced, Ok(Ok(()))),
+        "set_cursor waited on the fold: {advanced:?}"
+    );
+    let rebind = {
+        let (pool, configured) = (pool.clone(), configured.clone());
+        tokio::spawn(async move { begin_replay(&pool, &configured, START).await })
+    };
+    wait_until_blocked_by(pool, fold_pid).await;
+    assert!(!rebind.is_finished(), "the rebind waits for the fold");
+    folding.commit().await.unwrap();
+    assert_eq!(rebind.await.unwrap().unwrap(), ReplayStart::Begun);
+
+    // The rebind's deletion landed after the old link, and the old
+    // registries can no longer fold.
+    assert_eq!(links().await, 0);
+    let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+    assert_eq!(
+        (row.land_registry.as_str(), row.estate_registry.as_str()),
+        (LAND, ESTATE)
+    );
+    let stale = fold(pool, &old, None).await;
+    assert_eq!(links().await, 0);
+    assert!(matches!(stale, Err(sqlx::Error::RowNotFound)), "{stale:?}");
+    db.drop().await;
+}
+
+/// A request of a node still configured with the old registries that
+/// checked readiness before a rebind, then stalled while the new registries
+/// were rebound, folded and published, answers from the old registries'
+/// coherent state when it resumes, never from their rights joined to the
+/// new registries' estate links.
+#[tokio::test]
+async fn a_reader_that_checked_before_a_rebind_answers_from_its_registries_alone() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let (chain, _) = fixture_chain();
+    let url = serve(chain.clone()).await;
+    let configured = Settings {
+        rpc_url: Some(url.clone()),
+        index_enabled: true,
+        requests_per_pass: 50,
+        replay_from_block: Some(START),
+        ..Settings::for_tests()
+    };
+    let old = Settings {
+        land_registry: "0x00000000000000000000000000000000000000aa".into(),
+        estate_registry: "0x00000000000000000000000000000000000000bb".into(),
+        ..Settings::for_tests()
+    };
+    let (_jobs, ctx) = job_ctx().await;
+
+    // The old registries' published index: CARL holds LAND (2, 2) directly,
+    // and BOB holds their estate 500, which holds no LAND.
+    indexer::ensure_cursor(pool, &old).await.unwrap();
+    let old_block = (START + 10) as i64;
+    insert(
+        pool,
+        &[
+            AuthzEvent {
+                token_address: old.land_registry.clone(),
+                ..ev(
+                    old_block - 2,
+                    0,
+                    KIND_TRANSFER,
+                    Some(&land_token(2, 2)),
+                    Some(CARL),
+                    None,
+                    None,
+                )
+            },
+            AuthzEvent {
+                token_address: old.estate_registry.clone(),
+                ..ev(
+                    old_block - 1,
+                    0,
+                    KIND_TRANSFER,
+                    Some("500"),
+                    Some(BOB),
+                    None,
+                    None,
+                )
+            },
+        ],
+    )
+    .await;
+    fold(pool, &old, None).await.unwrap();
+    sqlx::query(
+        "UPDATE land_authz.index_cursor SET last_block = $2, folded_block = $2, \
+         folded_at = timezone('UTC', now()) WHERE network = $1",
+    )
+    .bind(NETWORK_MAINNET)
+    .bind(old_block)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // The old node's request passes readiness and stalls there.
+    let stale = state_over(pool.clone(), old.clone(), None);
+    let mut held = stale
+        .ready_snapshot()
+        .await
+        .expect("the old registries' index is published");
+
+    // Meanwhile the configured node rebinds, folds its registries (its
+    // estate 500 holds LAND (2, 2)) and publishes.
+    let full = state_over(pool.clone(), configured, None);
+    let out = indexer::run_pass(&full, &ctx).await.unwrap();
+    assert!(out.published, "{out:?}");
+
+    // The stalled request resumes on its snapshot: CARL holds the LAND
+    // directly, as the old registries say, and BOB holds nothing on it.
+    let rights = stale
+        .store()
+        .deploy_rights_batch_on(&mut held.tx, &[(2, 2)])
+        .await
+        .unwrap()
+        .pop()
+        .flatten()
+        .expect("the old registries' LAND (2, 2)");
+    assert_eq!(
+        (
+            rights.subject.belongs_to_estate,
+            rights.subject.owner.as_str()
+        ),
+        (false, CARL)
+    );
+    assert_eq!(
+        rights.deploy_flags_for(CARL).granting_leg(),
+        Some(LandRightLeg::Owner)
+    );
+    assert_eq!(rights.deploy_flags_for(BOB).granting_leg(), None);
+    drop(held);
+
+    // A new request of the old node is not ready, and the configured node
+    // answers from its own registries.
+    let answer = can_deploy(&stale, (2, 2), BOB).await;
+    assert!(matches!(answer, Err(Unavailable::NoSource)), "{answer:?}");
+    assert_eq!(
+        can_deploy(&full, (2, 2), ALICE).await.unwrap().verdict,
+        Verdict::Granted(LandRightLeg::Owner)
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn a_registry_switch_starts_the_new_log_at_its_start_and_a_partial_rewind_never_crosses_one()
+{
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings::for_tests();
+    let other = Settings {
+        land_registry: "0x00000000000000000000000000000000000000aa".into(),
+        estate_registry: "0x00000000000000000000000000000000000000bb".into(),
+        ..Settings::for_tests()
+    };
+    let base = START as i64;
+    let row = || async { cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap() };
+    let timestamps_ready = || async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT history_timestamps_ready FROM land_authz.index_cursor WHERE network = $1",
+        )
+        .bind(NETWORK_MAINNET)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+
+    // Another registries' cursor standing BEFORE the configured start: a
+    // switch still starts the new log exactly at the start, owes the
+    // timestamps again and drops the estate links.
+    indexer::ensure_cursor(pool, &other).await.unwrap();
+    sqlx::query(
+        "UPDATE land_authz.index_cursor SET last_block = $2, history_timestamps_ready = true WHERE network = $1",
+    )
+    .bind(NETWORK_MAINNET)
+    .bind(base - 50)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO land_authz.estate_land (land_token_id, estate_token_id, updated_block, updated_log) \
+         VALUES ($1::numeric, 7, 1, 0)",
+    )
+    .bind(TOKEN_37_55)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        begin_replay(pool, &configured, START).await.unwrap(),
+        ReplayStart::Begun
+    );
+    let r = row().await;
+    assert_eq!(
+        (
+            r.land_registry.as_str(),
+            r.estate_registry.as_str(),
+            r.last_block,
+            r.folded_block
+        ),
+        (LAND, ESTATE, base - 1, None)
+    );
+    assert!(r.full_replay_started);
+    assert!(
+        !timestamps_ready().await,
+        "the new registries' timestamps are owed"
+    );
+    let estate_links: i64 = sqlx::query_scalar("SELECT count(*) FROM land_authz.estate_land")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(estate_links, 0);
+
+    // On the same registries a rewind never moves the cursor forward, and the
+    // timestamps already repaired stay so.
+    sqlx::query("UPDATE land_authz.index_cursor SET history_timestamps_ready = true")
+        .execute(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        begin_replay(pool, &configured, START + 95).await.unwrap(),
+        ReplayStart::Begun
+    );
+    assert_eq!(
+        row().await.last_block,
+        base - 1,
+        "a later rewind skips no block"
+    );
+    set(pool, base + 500).await;
+    assert_eq!(
+        begin_replay(pool, &configured, START + 95).await.unwrap(),
+        ReplayStart::Begun
+    );
+    assert_eq!(
+        row().await.last_block,
+        base + 94,
+        "a rewind goes back to the block asked"
+    );
+    assert!(timestamps_ready().await);
+
+    // A partial rewind for other registries writes nothing.
+    assert_eq!(
+        begin_replay(pool, &other, START + 95).await.unwrap(),
+        ReplayStart::Refused
+    );
+    let r = row().await;
+    assert_eq!((r.land_registry.as_str(), r.last_block), (LAND, base + 94));
+
+    // Nor can a pass for other registries advance or publish this cursor.
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(matches!(
+        set_cursor(&mut conn, &other, base + 900).await,
+        Err(sqlx::Error::RowNotFound)
+    ));
+    drop(conn);
+    assert!(!mark_folded(pool, &other, (base + 94) as u64).await.unwrap());
+    assert_eq!(row().await.last_block, base + 94);
+    db.drop().await;
+}
+
 async fn serve_marketplace_subgraph(nfts: Value) -> String {
     async fn graphql(State(nfts): State<Arc<Value>>) -> axum::Json<Value> {
         axum::Json(json!({ "data": { "nfts": *nfts } }))
@@ -2496,10 +3008,18 @@ async fn live_rpc_reads_and_decodes_the_first_land_logs() {
     };
     let http = crate::http::Outbound::new(crate::http::HttpClientCfg::default()).unwrap();
     let settings = Settings::for_tests();
-    let rpc = Rpc::new(&http, &url, &settings);
+    let rpc = Rpc::at(&http, &url);
     let head = rpc.head_block().await.unwrap();
     assert!(head > START + 1_000_000, "head {head}");
-    let (logs, reached, requests) = rpc.get_logs(START, START + 20_000).await.unwrap();
+    let (logs, reached, requests) = rpc
+        .get_logs_matching(
+            START,
+            START + 20_000,
+            &json!([settings.land_registry, settings.estate_registry]),
+            &json!([ALL_TOPICS]),
+        )
+        .await
+        .unwrap();
     assert!(
         reached >= START && requests <= 3,
         "reached {reached} in {requests} requests"
@@ -2988,7 +3508,7 @@ async fn repair_uses_spare_batches_scopes_registries_and_never_starves_live_head
     settings.requests_per_pass = 1;
     indexer::ensure_cursor(&db.pool, &settings).await.unwrap();
     let mut conn = db.pool.acquire().await.unwrap();
-    set_cursor(&mut conn, NETWORK_MAINNET, START as i64 + 204)
+    set_cursor(&mut conn, &Settings::for_tests(), START as i64 + 204)
         .await
         .unwrap();
     drop(conn);
@@ -3196,7 +3716,9 @@ async fn published_history_survives_unrelated_ingest_and_revokes_pending_subject
         !allowed(pool, entity_time).await,
         "fold commit alone is not publication"
     );
-    mark_folded(pool, NETWORK_MAINNET, 103).await.unwrap();
+    mark_folded(pool, &Settings::for_tests(), 103)
+        .await
+        .unwrap();
     assert!(allowed(pool, entity_time).await);
     let mut recent_membership = estate_ev(104, 0, KIND_ADD_LAND, "43", &token);
     recent_membership.block_time = cutoff;
@@ -3206,7 +3728,9 @@ async fn published_history_survives_unrelated_ingest_and_revokes_pending_subject
         .await
         .unwrap();
     fold_all(pool).await;
-    mark_folded(pool, NETWORK_MAINNET, 104).await.unwrap();
+    mark_folded(pool, &Settings::for_tests(), 104)
+        .await
+        .unwrap();
     assert!(
         !allowed(pool, entity_time).await,
         "membership timestamp independently revokes at the strict boundary"
@@ -3230,7 +3754,9 @@ async fn published_history_survives_unrelated_ingest_and_revokes_pending_subject
         "even an old timestamp cannot bypass the pending estate transfer fence"
     );
     fold_all(pool).await;
-    mark_folded(pool, NETWORK_MAINNET, 105).await.unwrap();
+    mark_folded(pool, &Settings::for_tests(), 105)
+        .await
+        .unwrap();
     assert!(allowed(pool, entity_time).await);
     let mut transferred = ev(
         106,
@@ -3263,7 +3789,7 @@ async fn readiness_and_status_use_database_freshness_boundaries() {
     indexer::ensure_cursor(&db.pool, &settings).await.unwrap();
     sqlx::query("UPDATE land_authz.index_cursor SET last_block=100, folded_block=100, folded_at=timezone('UTC',now())").execute(&db.pool).await.unwrap();
     assert!(
-        indexer::ready_cursor(&db.pool, NETWORK_MAINNET)
+        indexer::ready_cursor(&db.pool, NETWORK_MAINNET, LAND, ESTATE)
             .await
             .is_some()
     );
@@ -3284,7 +3810,7 @@ async fn readiness_and_status_use_database_freshness_boundaries() {
     .await
     .unwrap();
     assert!(
-        indexer::ready_cursor(&db.pool, NETWORK_MAINNET)
+        indexer::ready_cursor(&db.pool, NETWORK_MAINNET, LAND, ESTATE)
             .await
             .is_none()
     );
@@ -3295,7 +3821,7 @@ async fn readiness_and_status_use_database_freshness_boundaries() {
     for (minutes, expected) in [(29, true), (31, false)] {
         sqlx::query("UPDATE land_authz.index_cursor SET folded_at=timezone('UTC',now())-make_interval(mins=>$1)").bind(minutes).execute(&db.pool).await.unwrap();
         assert_eq!(
-            indexer::ready_cursor(&db.pool, NETWORK_MAINNET)
+            indexer::ready_cursor(&db.pool, NETWORK_MAINNET, LAND, ESTATE)
                 .await
                 .is_some(),
             expected
@@ -3348,7 +3874,7 @@ async fn transient_partial_batches_recover_without_restarting_the_indexer() {
         assert_eq!(out.requests, 2);
     }
     let recovered = indexer::run_pass(&state, &ctx).await.unwrap();
-    assert_eq!(recovered.events_written, indexer::HEADER_BATCH);
+    assert_eq!(recovered.events_written, HEADER_BATCH);
     assert_eq!(
         recovered.requests, 2,
         "batch throughput recovers on the same state"
@@ -3462,7 +3988,7 @@ async fn slow_repair_publishes_first_and_keeps_committed_chunks_on_cancel_or_dea
         )
         .await
         .unwrap();
-        let published = indexer::ready_cursor(&db.pool, NETWORK_MAINNET)
+        let published = indexer::ready_cursor(&db.pool, NETWORK_MAINNET, LAND, ESTATE)
             .await
             .unwrap();
         assert_eq!(
@@ -3510,4 +4036,525 @@ async fn slow_repair_publishes_first_and_keeps_committed_chunks_on_cancel_or_dea
         jobs.shutdown(std::time::Duration::from_secs(1)).await;
         db.drop().await;
     }
+}
+
+async fn backend_pid(conn: &mut sqlx::PgConnection) -> i32 {
+    sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(conn)
+        .await
+        .unwrap()
+}
+
+/// Until a backend of `pool` waits on a lock `holder` (a backend pid) holds.
+async fn wait_until_blocked_by(pool: &PgPool, holder: i32) {
+    for _ in 0..500 {
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+        )
+        .bind(holder)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if blocked {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("nothing waited on backend {holder}");
+}
+
+/// A fold of the old registries left running (by a lost lease, say) holds
+/// their cursor row: a switch waits for it at most `REBIND_LOCK_TIMEOUT`,
+/// then defers without writing, and the pass ends without an error, so it
+/// is retried at the next interval, not after the error backoff. A rewind
+/// on the same registries never waits for the fold.
+#[tokio::test]
+async fn a_switch_defers_behind_a_fold_left_running_and_a_same_registries_rewind_never_waits() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings {
+        // Never asked: a deferred replay ends the pass before any request.
+        rpc_url: Some("http://127.0.0.1:9".into()),
+        index_enabled: true,
+        replay_from_block: Some(START),
+        ..Settings::for_tests()
+    };
+    let old = Settings {
+        land_registry: "0x00000000000000000000000000000000000000aa".into(),
+        estate_registry: "0x00000000000000000000000000000000000000bb".into(),
+        ..Settings::for_tests()
+    };
+    let (_jobs, ctx) = job_ctx().await;
+    indexer::ensure_cursor(pool, &old).await.unwrap();
+    insert(
+        pool,
+        &[AuthzEvent {
+            token_address: old.estate_registry.clone(),
+            ..estate_ev((START + 10) as i64, 0, KIND_ADD_LAND, "500", TOKEN_37_55)
+        }],
+    )
+    .await;
+    let links = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM land_authz.estate_land")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    let registries = || async {
+        let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+        (row.land_registry, row.estate_registry)
+    };
+    let old_registries = (old.land_registry.clone(), old.estate_registry.clone());
+
+    let mut folding = pool.begin().await.unwrap();
+    indexer::fold_in_tx(&mut folding, &old, None).await.unwrap();
+
+    // A rewind on the same registries completes beside it.
+    let rewound = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        begin_replay(pool, &old, START + 5),
+    )
+    .await;
+    assert!(
+        matches!(rewound, Ok(Ok(ReplayStart::Begun))),
+        "the rewind waited on the fold: {rewound:?}"
+    );
+
+    // The switch gives up after the lock timeout and writes nothing.
+    let asked = std::time::Instant::now();
+    assert_eq!(
+        begin_replay(pool, &configured, START).await.unwrap(),
+        ReplayStart::Deferred
+    );
+    // It waited out the lock timeout (no other branch deferred it at once),
+    // and no longer than that.
+    let waited = asked.elapsed();
+    assert!(
+        waited >= std::time::Duration::from_secs(5) && waited < std::time::Duration::from_secs(30),
+        "{waited:?}"
+    );
+    assert_eq!(registries().await, old_registries);
+
+    // A pass asked for that switch ends without an error and keeps the
+    // replay requested.
+    let state = state_over(pool.clone(), configured.clone(), None);
+    let out = indexer::run_pass(&state, &ctx).await.unwrap();
+    assert!(!out.published && out.folded.is_none(), "{out:?}");
+    assert!(!state.replay_requested.load(Ordering::SeqCst));
+    assert_eq!(registries().await, old_registries);
+
+    // Once the fold commits, its link stands, and the switch goes through.
+    folding.commit().await.unwrap();
+    assert_eq!(links().await, 1);
+    assert_eq!(
+        begin_replay(pool, &configured, START).await.unwrap(),
+        ReplayStart::Begun
+    );
+    assert_eq!(
+        registries().await,
+        (
+            configured.land_registry.clone(),
+            configured.estate_registry.clone()
+        )
+    );
+    assert_eq!(links().await, 0);
+    db.drop().await;
+}
+
+/// A rewind on the same registries takes no lock, so a switch can commit
+/// between its read and its write: the write then matches no row of its
+/// registries, and the switch, links deleted, is never undone.
+#[tokio::test]
+async fn a_same_registries_rewind_never_undoes_a_switch_committed_under_it() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings::for_tests();
+    let other = (
+        "0x00000000000000000000000000000000000000aa",
+        "0x00000000000000000000000000000000000000bb",
+    );
+    indexer::ensure_cursor(pool, &configured).await.unwrap();
+
+    let mut switching = pool.begin().await.unwrap();
+    let switch_pid = backend_pid(&mut switching).await;
+    sqlx::query(
+        "UPDATE land_authz.index_cursor SET land_registry = $2, estate_registry = $3 WHERE network = $1",
+    )
+    .bind(NETWORK_MAINNET)
+    .bind(other.0)
+    .bind(other.1)
+    .execute(&mut *switching)
+    .await
+    .unwrap();
+    let rewind = {
+        let (pool, configured) = (pool.clone(), configured.clone());
+        tokio::spawn(async move { begin_replay(&pool, &configured, START + 95).await })
+    };
+    wait_until_blocked_by(pool, switch_pid).await;
+    switching.commit().await.unwrap();
+    assert_eq!(rewind.await.unwrap().unwrap(), ReplayStart::Deferred);
+    let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+    assert_eq!(
+        (row.land_registry.as_str(), row.estate_registry.as_str()),
+        other
+    );
+    db.drop().await;
+}
+
+/// `estate_land` holds one network's links (it is keyed by the LAND token
+/// alone), so a switch refuses to run beside another network's cursor,
+/// whose links it would delete; the pass names why.
+#[tokio::test]
+async fn a_switch_refuses_a_database_shared_with_another_network() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings {
+        rpc_url: Some("http://127.0.0.1:9".into()),
+        index_enabled: true,
+        replay_from_block: Some(START),
+        ..Settings::for_tests()
+    };
+    let old = Settings {
+        land_registry: "0x00000000000000000000000000000000000000aa".into(),
+        estate_registry: "0x00000000000000000000000000000000000000bb".into(),
+        ..Settings::for_tests()
+    };
+    let (_jobs, ctx) = job_ctx().await;
+    indexer::ensure_cursor(pool, &old).await.unwrap();
+    sqlx::query(
+        "INSERT INTO land_authz.index_cursor (network, land_registry, estate_registry, last_block, full_replay_started) \
+         VALUES ($1, $2, $3, 1, false)",
+    )
+    .bind(NETWORK_SEPOLIA)
+    .bind("0x00000000000000000000000000000000000000cc")
+    .bind("0x00000000000000000000000000000000000000dd")
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO land_authz.estate_land (land_token_id, estate_token_id, updated_block, updated_log) \
+         VALUES ($1::numeric, 7, 1, 0)",
+    )
+    .bind(TOKEN_37_55)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    assert_eq!(
+        begin_replay(pool, &configured, START).await.unwrap(),
+        ReplayStart::SharedDatabase {
+            other: NETWORK_SEPOLIA.to_string()
+        }
+    );
+    let state = state_over(pool.clone(), configured.clone(), None);
+    let refused = indexer::run_pass(&state, &ctx).await.unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("shares this database"),
+        "{refused:#}"
+    );
+    assert!(!state.replay_requested.load(Ordering::SeqCst));
+    let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+    assert_eq!(row.land_registry, old.land_registry);
+    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM land_authz.estate_land")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(links, 1, "the other network's links are kept");
+    db.drop().await;
+}
+
+/// The networks whose cursor this database holds, in order.
+async fn cursor_networks(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("SELECT network FROM land_authz.index_cursor ORDER BY network")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// Until a backend of this test's database waits on an advisory lock.
+async fn wait_until_an_advisory_lock_is_awaited(pool: &PgPool) {
+    for _ in 0..500 {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory')",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("nothing waited on an advisory lock");
+}
+
+/// A switch admitted to the database, and still waiting on the old
+/// registries' fold, holds the admission: another network's cursor created
+/// meanwhile waits for it, then is refused, so the switch never deletes a
+/// link of a network that joined under it.
+#[tokio::test]
+async fn a_network_created_while_a_switch_waits_is_refused_once_the_switch_lands() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings::for_tests();
+    let old = Settings {
+        land_registry: "0x00000000000000000000000000000000000000aa".into(),
+        estate_registry: "0x00000000000000000000000000000000000000bb".into(),
+        ..Settings::for_tests()
+    };
+    let sepolia = Settings::for_network("sepolia", None).unwrap();
+    indexer::ensure_cursor(pool, &old).await.unwrap();
+    insert(
+        pool,
+        &[AuthzEvent {
+            token_address: old.estate_registry.clone(),
+            ..estate_ev((START + 10) as i64, 0, KIND_ADD_LAND, "500", TOKEN_37_55)
+        }],
+    )
+    .await;
+
+    let mut folding = pool.begin().await.unwrap();
+    let fold_pid = backend_pid(&mut folding).await;
+    indexer::fold_in_tx(&mut folding, &old, None).await.unwrap();
+    let switch = {
+        let (pool, configured) = (pool.clone(), configured.clone());
+        tokio::spawn(async move { begin_replay(&pool, &configured, START).await })
+    };
+    wait_until_blocked_by(pool, fold_pid).await;
+    let create = {
+        let (pool, sepolia) = (pool.clone(), sepolia.clone());
+        tokio::spawn(async move { indexer::ensure_cursor(&pool, &sepolia).await })
+    };
+    wait_until_an_advisory_lock_is_awaited(pool).await;
+    assert!(!create.is_finished(), "the creation waits on the switch");
+
+    folding.commit().await.unwrap();
+    assert_eq!(switch.await.unwrap().unwrap(), ReplayStart::Begun);
+    let refused = create.await.unwrap().unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("shares this database"),
+        "{refused:#}"
+    );
+    assert_eq!(
+        cursor_networks(pool).await,
+        vec![NETWORK_MAINNET.to_string()]
+    );
+    let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+    assert_eq!(row.land_registry, configured.land_registry);
+    db.drop().await;
+}
+
+/// Two networks creating the first cursor of an empty database: whichever
+/// is admitted first holds it, and the other, whether through
+/// `ensure_cursor` or a replay that would create it, is refused.
+#[tokio::test]
+async fn the_first_cursor_of_an_empty_database_admits_one_network() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings::for_tests();
+    let sepolia = Settings::for_network("sepolia", None).unwrap();
+
+    // Mainnet's creation is admitted and holds the admission until it commits.
+    let mut creating = pool.begin().await.unwrap();
+    let creating_pid = backend_pid(&mut creating).await;
+    assert_eq!(
+        indexer::admit_network(&mut creating, NETWORK_MAINNET)
+            .await
+            .unwrap(),
+        None
+    );
+    sqlx::query(
+        "INSERT INTO land_authz.index_cursor (network, land_registry, estate_registry, last_block, full_replay_started) \
+         VALUES ($1, $2, $3, $4, true)",
+    )
+    .bind(NETWORK_MAINNET)
+    .bind(&configured.land_registry)
+    .bind(&configured.estate_registry)
+    .bind(START as i64 - 1)
+    .execute(&mut *creating)
+    .await
+    .unwrap();
+
+    let create = {
+        let (pool, sepolia) = (pool.clone(), sepolia.clone());
+        tokio::spawn(async move { indexer::ensure_cursor(&pool, &sepolia).await })
+    };
+    let replay = {
+        let (pool, sepolia) = (pool.clone(), sepolia.clone());
+        tokio::spawn(async move { begin_replay(&pool, &sepolia, sepolia.start_block).await })
+    };
+    wait_until_blocked_by(pool, creating_pid).await;
+    creating.commit().await.unwrap();
+
+    let refused = create.await.unwrap().unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("shares this database"),
+        "{refused:#}"
+    );
+    assert_eq!(
+        replay.await.unwrap().unwrap(),
+        ReplayStart::SharedDatabase {
+            other: NETWORK_MAINNET.to_string()
+        }
+    );
+    assert_eq!(
+        cursor_networks(pool).await,
+        vec![NETWORK_MAINNET.to_string()]
+    );
+    db.drop().await;
+}
+
+/// A pass whose network has no cursor yet waits on another pass's
+/// admission at most the lock timeout, then ends without an error (no
+/// error backoff), and creates the cursor once the admission is free.
+#[tokio::test]
+async fn a_pass_whose_new_cursor_waits_on_the_admission_ends_without_an_error() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings {
+        // Never asked: the pass ends before any request.
+        rpc_url: Some("http://127.0.0.1:9".into()),
+        index_enabled: true,
+        ..Settings::for_tests()
+    };
+    let (_jobs, ctx) = job_ctx().await;
+    let mut admitting = pool.begin().await.unwrap();
+    assert_eq!(
+        indexer::admit_network(&mut admitting, NETWORK_MAINNET)
+            .await
+            .unwrap(),
+        None
+    );
+
+    let state = state_over(pool.clone(), configured.clone(), None);
+    let out = indexer::run_pass(&state, &ctx).await.unwrap();
+    assert!(!out.published && out.folded.is_none(), "{out:?}");
+    assert!(cursor(pool, NETWORK_MAINNET).await.unwrap().is_none());
+
+    admitting.rollback().await.unwrap();
+    let row = indexer::ensure_cursor(pool, &configured).await.unwrap();
+    assert_eq!(row.land_registry, configured.land_registry);
+    db.drop().await;
+}
+
+/// Two nodes overlapping after a lost lease both ask for the same switch.
+/// The second, admitted after the first committed, finds the cursor already
+/// of its registries under the row lock: it begins the replay without a
+/// second rewind, and keeps the links the first one's replay rebuilt.
+#[tokio::test]
+async fn a_switch_another_pass_already_made_is_begun_without_a_second_rewind() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings::for_tests();
+    let old = Settings {
+        land_registry: "0x00000000000000000000000000000000000000aa".into(),
+        estate_registry: "0x00000000000000000000000000000000000000bb".into(),
+        ..Settings::for_tests()
+    };
+    indexer::ensure_cursor(pool, &old).await.unwrap();
+    let progressed = (START + 50) as i64;
+
+    // The first node is admitted and switches: the cursor of the configured
+    // registries, its replay already past its start, and a link of theirs.
+    let mut first = pool.begin().await.unwrap();
+    let first_pid = backend_pid(&mut first).await;
+    assert_eq!(
+        indexer::admit_network(&mut first, NETWORK_MAINNET)
+            .await
+            .unwrap(),
+        None
+    );
+    sqlx::query(
+        "UPDATE land_authz.index_cursor SET land_registry = $2, estate_registry = $3, last_block = $4, \
+         folded_block = NULL, folded_at = NULL, full_replay_started = true WHERE network = $1",
+    )
+    .bind(NETWORK_MAINNET)
+    .bind(&configured.land_registry)
+    .bind(&configured.estate_registry)
+    .bind(progressed)
+    .execute(&mut *first)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO land_authz.estate_land (land_token_id, estate_token_id, updated_block, updated_log) \
+         VALUES ($1::numeric, 7, 1, 0)",
+    )
+    .bind(TOKEN_37_55)
+    .execute(&mut *first)
+    .await
+    .unwrap();
+
+    // The second node read the old registries and waits for the admission.
+    let second = {
+        let (pool, configured) = (pool.clone(), configured.clone());
+        tokio::spawn(async move { begin_replay(&pool, &configured, START).await })
+    };
+    wait_until_blocked_by(pool, first_pid).await;
+    first.commit().await.unwrap();
+    assert_eq!(second.await.unwrap().unwrap(), ReplayStart::Begun);
+
+    let row = cursor(pool, NETWORK_MAINNET).await.unwrap().unwrap();
+    assert_eq!(
+        (row.land_registry.as_str(), row.last_block),
+        (configured.land_registry.as_str(), progressed),
+        "no second rewind"
+    );
+    let links: i64 = sqlx::query_scalar("SELECT count(*) FROM land_authz.estate_land")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(links, 1, "the first replay's link is kept");
+    db.drop().await;
+}
+
+/// A lock timeout on the replay's write, not only on its admission or the
+/// cursor row, defers it: here the cursor it creates waits behind another
+/// writer's uncommitted row of the same network.
+#[tokio::test]
+async fn a_replay_whose_write_waits_past_the_lock_timeout_defers() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let pool = &db.pool;
+    let configured = Settings::for_tests();
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO land_authz.index_cursor (network, land_registry, estate_registry, last_block, full_replay_started) \
+         VALUES ($1, $2, $3, $4, true)",
+    )
+    .bind(NETWORK_MAINNET)
+    .bind(&configured.land_registry)
+    .bind(&configured.estate_registry)
+    .bind(START as i64 - 1)
+    .execute(&mut *writer)
+    .await
+    .unwrap();
+
+    let asked = std::time::Instant::now();
+    assert_eq!(
+        begin_replay(pool, &configured, START).await.unwrap(),
+        ReplayStart::Deferred
+    );
+    assert!(
+        asked.elapsed() >= std::time::Duration::from_secs(5),
+        "{:?}",
+        asked.elapsed()
+    );
+    writer.rollback().await.unwrap();
+    assert!(cursor(pool, NETWORK_MAINNET).await.unwrap().is_none());
+    db.drop().await;
 }

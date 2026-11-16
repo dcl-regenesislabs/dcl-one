@@ -1,37 +1,36 @@
 {
-  "schema": 1,
-  "lockHash": "3bb2c85dc8a49465f0bfc4cee02276047f323b2a9e90065cf33fda437eb66ad2",
+  "schema": 2,
+  "portInputHash": "99696ecc004a4ca0bb5209bd16fd5cfc9fcee63506fcbb3da6169b764a0ff68e",
   "fdsRevision": "9c6dfbe61b2c218ff0b820841aac722df4ebd8aa",
   "snapshotRevision": "9c6dfbe61b2c218ff0b820841aac722df4ebd8aa",
-  "figmaTree": "7e1bf46247d289dadbe6ff4e38fef602eafa35b6",
   "checks": {
     "fetch-source": {
       "result": "pass",
-      "detail": "verified existing cache: 544 files match the pinned revision and digest table"
+      "detail": "Verified 544 cache files against the pinned revision and digest table"
     },
     "deviations": {
       "result": "pass",
-      "detail": "439 tooling files and 39 public foundation files match pinned bytes and origins"
+      "detail": "466 tooling pins, 39 foundation origins and 2 component outputs pass the common guard"
     },
     "diff": {
       "result": "pass",
-      "detail": "run on this tree: 0 added, 0 changed, 0 removed, no ledger issues"
+      "detail": "Fresh diff reports 0 added, 0 changed, 0 removed and no ledger issues"
     },
     "check-mappings": {
       "result": "pass",
-      "detail": "run on this tree: 0 public mappings, internal NavBar mapping omitted"
+      "detail": "Fresh check passes with 15 public mappings and no errors"
     },
     "review-manifest": {
       "result": "pass",
-      "detail": "run on this tree: 46 components, 561 variants, catalog unchanged"
+      "detail": "Fresh catalog regeneration is byte-identical, 46 components"
     },
     "navbar-bounds": {
       "result": "pass",
-      "detail": "run on this tree: 19 gallery bounds checks pass, internal source control holds remain"
+      "detail": "Fresh gallery build passes 19 bounds checks"
     },
     "install": {
       "result": "pass",
-      "detail": "39 foundation files reproduced with no-op repeat, 9-file internal component plan is deterministic"
+      "detail": "Private and canonical installs reproduce 39 foundation and 2 component files with no-op repeats"
     }
   }
 }

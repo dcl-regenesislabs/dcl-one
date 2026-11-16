@@ -56,6 +56,7 @@
 
 # sdk
 # UNASSIGNED /library/js-sdk-toolchain/
+# UNASSIGNED /library/hashing/
 # UNASSIGNED /.github/workflows/sdk.yml
 
 # database
@@ -99,12 +100,21 @@
 /apps/ui3/src/editor/ @decentraland/web-applications
 /apps/ui3/editor-scene/ @decentraland/web-applications
 /apps/creator-hub/ @decentraland/web-applications
+/.github/workflows/creator-hub-*.yml @decentraland/web-applications
+/.github/actions/creator-hub-*/ @decentraland/web-applications
 
 # explorer-client
 /rendering/bevy-explorer/ @decentraland/client
+/library/ui/apps/hud/ @decentraland/client
+/library/explorer-core/ @decentraland/client
 /apps/bevy-explorer/ @decentraland/client
 /.github/workflows/bevy-explorer-*.yml @decentraland/client
 /.github/actions/bevy-explorer-*/ @decentraland/client
+/tooling/bevy-*.py @decentraland/client
+/tooling/patched-sources.py @decentraland/client
+/tooling/vendor-provenance.py @decentraland/client
+/tooling/tests/test_bevy_*.py @decentraland/client
+/infra/packages/bevy-explorer.nix @decentraland/client
 
 # explorer-rust
 /rendering/bevy-explorer/source/crates/ @robtfm
@@ -116,9 +126,8 @@
 /rendering/bevy-explorer/source/local-harness/benchmark/ @robtfm
 /rendering/bevy-explorer/source/local-harness/presence/harness-util/ @robtfm
 /rendering/bevy-explorer/source/vendor/ @robtfm
-/rendering/bevy-explorer/bevy/ @robtfm
-/rendering/bevy-explorer/cargo-patches.toml @robtfm
-/rendering/bevy-explorer/forks.toml @robtfm
+/rendering/bevy-explorer/vendor/ @robtfm
+/rendering/bevy-explorer/patches/ @robtfm
 
 # uuav-native
 /library/uuav/ @decentraland/client
@@ -132,20 +141,6 @@
 
 # documentation
 /docs/ @decentraland/infra
-
-# ui-provenance
-/library/ui/upstream.lock.json @decentraland/web-applications
-/library/ui/port-verification.json @decentraland/web-applications
-/library/ui/figma/lock-digests.mjs @decentraland/web-applications
-/library/ui/figma/port-verification.mjs @decentraland/web-applications
-/library/ui/figma/public-foundations.mjs @decentraland/web-applications
-/library/ui/figma/src/public-foundations.test.ts @decentraland/web-applications
-/library/ui/test/foundations-source.test.ts @decentraland/web-applications
-/library/ui/test/foundations.test.tsx @decentraland/web-applications
-/library/ui/foundations/source.json @decentraland/web-applications
-/library/ui/foundations/typography/font-source.json @decentraland/web-applications
-/library/ui/figma/src/install.ts @decentraland/web-applications
-/library/ui/figma/src/install.test.ts @decentraland/web-applications
 
 # ui-library-workflow
 /.github/workflows/ui-library.yml @decentraland/web-applications @decentraland/infra

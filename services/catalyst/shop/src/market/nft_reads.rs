@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use super::catalog::{
     ACCESSORY_CATEGORIES, Builder, HEAD_CATEGORIES, escape_like, unified_trades_cte,
@@ -37,7 +37,10 @@ use super::nfts::{
 use super::orders::Order;
 use super::wire::{ApiError, Histogram, Network, NftCategory, consolidate, fix_urn};
 use super::{MarketplaceState, Source, unavailable};
-use crate::land_authz::{ESTATE_REGISTRY_MAINNET, LAND_REGISTRY_MAINNET};
+use crate::land_authz::indexer::ReadySnapshot;
+use crate::land_authz::{
+    ESTATE_REGISTRY_MAINNET, LAND_MAINNET, LAND_REGISTRY_MAINNET, LandNetwork,
+};
 
 /// The deepest window the index serves (`first + skip`); the total is an
 /// exact count up to this bound and the bound past it.
@@ -104,12 +107,112 @@ fn collection_networks(f: &NftFilters) -> Vec<ChainNet> {
     }
 }
 
-/// The land_authz index is the LAND/estate source: published and recent.
-pub async fn land_ready(pool: &PgPool) -> bool {
-    crate::land_authz::indexer::ready_cursor(pool, crate::land_authz::NETWORK_MAINNET)
-        .await
-        .is_some()
+/// The land_authz index is the LAND/estate source: published, recent, and
+/// indexed from `net`'s registries. A yes/no for the gates only: a read of
+/// the index runs on [`land_snapshot`].
+pub async fn land_ready(pool: &PgPool, net: LandNetwork) -> bool {
+    crate::land_authz::indexer::ready_cursor(
+        pool,
+        net.network,
+        net.land_registry,
+        net.estate_registry,
+    )
+    .await
+    .is_some()
 }
+
+/// [`land_ready`] as the snapshot the LAND/estate reads run on: the check
+/// and every read see one state
+/// ([`crate::land_authz::indexer::ReadySnapshot`]), so a rebind of the
+/// cursor between them cannot join `net`'s rights to another registry's
+/// estate links. A database error reads as not ready.
+pub async fn land_snapshot(pool: &PgPool, net: LandNetwork) -> Option<ReadySnapshot> {
+    match crate::land_authz::indexer::ready_snapshot(
+        pool,
+        net.network,
+        net.land_registry,
+        net.estate_registry,
+    )
+    .await
+    {
+        Ok(snapshot) => snapshot,
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot open the land-authz index snapshot");
+            None
+        }
+    }
+}
+
+pub(crate) fn land_unavailable() -> Response {
+    unavailable(
+        Source::LandAuthzIndex,
+        "LAND and estate ownership reads the land-authz index, which is not published yet",
+    )
+}
+
+/// Where a read of [`Sources`] runs: on the land snapshot when it reads
+/// LAND ([`land_snapshot`]), else on a pool connection.
+enum ReadConn {
+    Land(ReadySnapshot),
+    Pool(sqlx::pool::PoolConnection<sqlx::Postgres>),
+}
+
+impl std::ops::Deref for ReadConn {
+    type Target = PgConnection;
+    fn deref(&self) -> &PgConnection {
+        match self {
+            Self::Land(snapshot) => &snapshot.tx,
+            Self::Pool(conn) => conn,
+        }
+    }
+}
+
+impl std::ops::DerefMut for ReadConn {
+    fn deref_mut(&mut self) -> &mut PgConnection {
+        match self {
+            Self::Land(snapshot) => &mut snapshot.tx,
+            Self::Pool(conn) => conn,
+        }
+    }
+}
+
+/// Why no connection was opened for a read of [`Sources`].
+enum ReadConnError {
+    /// It reads LAND, and the land-authz index is not ready.
+    LandUnavailable,
+    Pool(sqlx::Error),
+}
+
+/// The connection a read of `sources` runs on: the land snapshot when it
+/// reads LAND, else a pool connection.
+async fn open_read_conn(pool: &PgPool, sources: Sources) -> Result<ReadConn, ReadConnError> {
+    if sources.land {
+        return land_snapshot(pool, LAND_MAINNET)
+            .await
+            .map(ReadConn::Land)
+            .ok_or(ReadConnError::LandUnavailable);
+    }
+    pool.acquire()
+        .await
+        .map(ReadConn::Pool)
+        .map_err(ReadConnError::Pool)
+}
+
+/// [`open_read_conn`] for a route: a LAND read whose index is not ready
+/// answers its unavailable envelope.
+async fn read_conn(pool: &PgPool, sources: Sources) -> Result<ReadConn, Response> {
+    open_read_conn(pool, sources).await.map_err(|e| match e {
+        ReadConnError::LandUnavailable => land_unavailable(),
+        ReadConnError::Pool(e) => ApiError::internal(e.to_string()).into_response(),
+    })
+}
+
+/// [`nft_prices`]'s error when the LAND index stopped being ready after
+/// [`require_prices_sources`] passed. It is a string because the prices memo
+/// shares errors as strings; the route answers [`land_unavailable`] for it,
+/// the envelope `/v1/nfts` answers in the same state.
+pub(crate) const NFT_PRICES_LAND_UNAVAILABLE: &str =
+    "the nft prices read LAND, and the land-authz index is not published";
 
 /// `Err(envelope)` unless every index `sources` needs for `f` is published.
 pub async fn require_ready(
@@ -138,11 +241,8 @@ pub async fn require_ready(
             ));
         }
     }
-    if sources.land && !land_ready(pool).await {
-        return Err(unavailable(
-            Source::LandAuthzIndex,
-            "LAND and estate ownership reads the land-authz index, which is not published yet",
-        ));
+    if sources.land && !land_ready(pool, LAND_MAINNET).await {
+        return Err(land_unavailable());
     }
     Ok(())
 }
@@ -701,6 +801,7 @@ fn row_to_result(
         chain_id: network.chain_id(),
         issued_id: r.get("issued_text"),
         trade_id: Some(String::new()),
+        payee: None,
     });
     let nft = Nft {
         active_order_id: order.as_ref().map(|o| o.id.clone()),
@@ -737,8 +838,8 @@ fn row_to_result(
 }
 
 /// The member parcels of the page's estates, in one statement.
-async fn estate_parcels(
-    pool: &PgPool,
+pub(super) async fn estate_parcels(
+    conn: &mut PgConnection,
     estate_ids: &[String],
 ) -> Result<std::collections::HashMap<String, Vec<EstateParcel>>, sqlx::Error> {
     let mut out: std::collections::HashMap<String, Vec<EstateParcel>> =
@@ -751,7 +852,7 @@ async fn estate_parcels(
          FROM land_authz.estate_land el WHERE el.estate_token_id = ANY($1::numeric[]) ORDER BY el.estate_token_id, x, y",
     )
     .bind(estate_ids)
-    .fetch_all(pool)
+    .fetch_all(conn)
     .await?;
     for r in rows {
         out.entry(r.get("estate")).or_default().push(EstateParcel {
@@ -778,15 +879,17 @@ pub async fn list_nfts(
     }
     let sources = sources_for(f);
     require_sources(state, f, sources).await?;
+    // The page, its total and the estates' parcels read one state.
+    let mut conn = read_conn(&state.pool, sources).await?;
     let now_ms = Utc::now().timestamp_millis();
     let ((page_sql, page_args), (total_sql, total_args)) =
         build_nfts_query(f, sources, first, skip, now_ms, trades_since(state));
     let rows = sqlx::query_with(sqlx::AssertSqlSafe(page_sql), page_args)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| ApiError::internal(e.to_string()).into_response())?;
     let total: i64 = sqlx::query_scalar_with(sqlx::AssertSqlSafe(total_sql), total_args)
-        .fetch_one(&state.pool)
+        .fetch_one(&mut *conn)
         .await
         .map_err(|e| ApiError::internal(e.to_string()).into_response())?;
     let estates: Vec<String> = rows
@@ -794,7 +897,7 @@ pub async fn list_nfts(
         .filter(|r| r.get::<String, _>("category") == "estate")
         .map(|r| r.get::<String, _>("token_text"))
         .collect();
-    let parcels = estate_parcels(&state.pool, &estates)
+    let parcels = estate_parcels(&mut conn, &estates)
         .await
         .map_err(|e| ApiError::internal(e.to_string()).into_response())?;
     Ok((
@@ -828,13 +931,17 @@ pub async fn require_prices_sources(
 /// The nft leg of `/v1/prices`: the order price of every nft on sale that
 /// matches (upstream reads the nfts query with `isOnSale` for LAND, estates
 /// and names); `category` narrows the sources as `/v1/nfts` does. Read
-/// only after [`require_prices_sources`].
-pub async fn nft_prices(
-    state: &MarketplaceState,
-    f: &NftFilters,
-) -> Result<Histogram, sqlx::Error> {
+/// only after [`require_prices_sources`]; if the LAND index stops being
+/// ready meanwhile, the error is [`NFT_PRICES_LAND_UNAVAILABLE`].
+pub async fn nft_prices(state: &MarketplaceState, f: &NftFilters) -> Result<Histogram, String> {
     let f = on_sale(f);
     let sources = sources_for(&f);
+    let mut conn = open_read_conn(&state.pool, sources)
+        .await
+        .map_err(|e| match e {
+            ReadConnError::LandUnavailable => NFT_PRICES_LAND_UNAVAILABLE.to_string(),
+            ReadConnError::Pool(e) => format!("acquiring a connection for the nft prices: {e}"),
+        })?;
     let mut b = Builder::new();
     let ctes = build_candidates(
         &mut b,
@@ -850,8 +957,9 @@ pub async fn nft_prices(
         wheres.join(" AND ")
     ));
     let rows = sqlx::query_with(sqlx::AssertSqlSafe(b.sql), b.args)
-        .fetch_all(&state.pool)
-        .await?;
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(consolidate(
         rows.iter()
             .filter_map(|r| r.get::<Option<String>, _>("price")),
@@ -871,6 +979,7 @@ pub async fn estate_sizes(state: &MarketplaceState, f: &NftFilters) -> Result<Hi
         ..Default::default()
     };
     require_sources(state, &f, sources).await?;
+    let mut conn = read_conn(&state.pool, sources).await?;
     let mut b = Builder::new();
     let ctes = build_candidates(
         &mut b,
@@ -887,7 +996,7 @@ pub async fn estate_sizes(state: &MarketplaceState, f: &NftFilters) -> Result<Hi
         sort_sql(f.sort_by)
     ));
     let sizes: Vec<Option<i32>> = sqlx::query_scalar_with(sqlx::AssertSqlSafe(b.sql), b.args)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| ApiError::internal(e.to_string()).into_response())?;
     Ok(consolidate(

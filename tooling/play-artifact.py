@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import io
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,18 +13,22 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = 'rendering/bevy-explorer/upstream.lock.json'
 SOURCE = 'rendering/bevy-explorer/source/'
-# The vendored Bevy the engine compiles (rendering/bevy-explorer/docs/guidelines/bevy-fork.md).
-BEVY = 'rendering/bevy-explorer/bevy/'
+# The upstream references and patch series of Bevy and the forked crates the engine compiles.
+# They decide the rebuilt trees, which are not tracked.
+PATCHES = 'rendering/bevy-explorer/patches/'
+# The crates the engine compiles from tracked bytes.
+VENDOR = 'rendering/bevy-explorer/vendor/'
 PROTO = 'library/protocol/proto/'
 HUD = SOURCE + 'react-web/src/'
-# Sources the HUD compiles from outside react-web: its aliases (react-web/vite.shared.ts, with the
-# matching tsconfig.json paths). They build into the HUD, never the engine. They are not part of the
-# Sites HUD review (`hud_inputs`) either: /play compiles these same files, so there is no adaptation of
-# them to review. tooling/bevy-ci.py reads them from here; infra/packages/play.nix lists them too, and a test
-# keeps it and the HUD's aliases together with this.
-HUD_SHARED = ('library/shop/', 'library/catalyst-api/')
+# The ts-rs bindings both HUD hosts compile (scripts/gen-ts-bindings.sh writes them; tracked).
+BINDINGS = 'library/explorer-core/engine/generated'
+# Shared inputs come from the checked compiler/resolver graph, never a directory allowlist.
+_SPEC = importlib.util.spec_from_file_location('hud_shared_inputs', Path(__file__).with_name('hud_shared_inputs.py'))
+shared_inputs = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(shared_inputs)
+
+
 MANIFEST = 'sites-play.json'
 PARTS = ('engine', 'bridge-scene', 'service_worker.js', 'preview_realm.js')
 # Source is maintained here. Hash its tracked files directly, alongside the build tools and
@@ -33,7 +38,7 @@ INPUTS = ('apps/bevy-explorer/build-web.py',
           'apps/bevy-explorer/install-web-tools.py',
           'apps/bevy-explorer/install-linux-deps.py', 'apps/bevy-explorer/install-tools.sh',
           '.github/actions/bevy-explorer-tools/action.yml', 'flake.lock', 'infra/packages/default.nix', 'infra/packages/tools.nix',
-          'tooling/play-artifact.py',
+          'tooling/play-artifact.py', 'tooling/hud_shared_inputs.py', 'tooling/patched-sources.py',
           '.github/workflows/bevy-explorer-ci.yml')
 TOOLCHAINS = ('rust-toolchain', 'rust-toolchain.toml')
 # Compiled into the engine (option_env!): a value change must miss the engine cache like a source
@@ -46,7 +51,7 @@ REQUIRED = ('engine/pkg/webgpu_build_bg.wasm', 'engine/pkg/webgpu_build.js',
 ENGINE_PARTS = {
     'pkg': SOURCE + 'deploy/web/engine/pkg',
     'pkg-scene': SOURCE + 'deploy/web/engine/pkg-scene',
-    'bindings': HUD + 'engine/generated',
+    'bindings': BINDINGS,
 }
 ENGINE_REQUIRED = ('pkg/webgpu_build_bg.wasm', 'pkg/webgpu_build.js',
                    'pkg/manifest.json', 'pkg-scene/dcl_scene_wasm_bg.wasm',
@@ -65,18 +70,23 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
-def input_files(root=ROOT, revision=None, hud_only=False, engine_only=False):
+def input_files(root=ROOT, revision=None, engine_only=False):
+    shared = shared_inputs.input_hashes(root, revision) if not engine_only else {}
     def selected(path):
-        if hud_only:
-            return path.startswith(HUD)
-        # Native npm packaging is not consumed by the web builder or WASM.
-        if path.startswith(SOURCE + 'deploy/headless/'):
+        # Native npm packaging is not consumed by the web builder or WASM. The tracked bindings are not
+        # either: the build regenerates them from crates/system_api_types, and verify() compares the
+        # tracked copy with the ones it built.
+        if path.startswith((SOURCE + 'deploy/headless/', BINDINGS + '/')):
             return False
-        if engine_only and (path.startswith((SOURCE + 'react-web/', *HUD_SHARED)) or path in (
+        if engine_only and (path.startswith(SOURCE + 'react-web/') or path in (
                 SOURCE + 'deploy/web/package.json', SOURCE + 'deploy/web/package-lock.json')):
             # Web npm metadata still invalidates the assembled artifact, not WASM.
             return False
-        return (path.startswith((SOURCE, BEVY, PROTO, '.cargo/', *HUD_SHARED)) or path in INPUTS or path in TOOLCHAINS)
+        return (path.startswith((SOURCE, PATCHES, VENDOR, PROTO, '.cargo/')) or path in shared or path in INPUTS
+                # bevy-ci.py selects the web lane for these paths and drops markdown.
+                or (not engine_only and ((path.startswith('library/hashing/') and not path.endswith('.md'))
+                                        or path == 'tooling/check-local-hashing.mjs'))
+                or path in TOOLCHAINS)
     if revision:
         tree = subprocess.check_output(['git', 'ls-tree', '-rz', revision], cwd=root, text=True)
         entries = []
@@ -90,7 +100,7 @@ def input_files(root=ROOT, revision=None, hud_only=False, engine_only=False):
                     raise ValueError(f'Unsupported Explorer source input: {path}')
                 entries.append((path, oid))
         names = {path for path, _ in entries}
-        if not hud_only and not set(INPUTS).issubset(names):
+        if not set(INPUTS).issubset(names):
             # Historical runs before this contract cannot supply an artifact;
             # reject them before loading the full Explorer source.
             raise ValueError('Incomplete Explorer source inputs')
@@ -112,9 +122,15 @@ def input_files(root=ROOT, revision=None, hud_only=False, engine_only=False):
             tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root, text=True).split('\0')
         else:
             # Nix's filtered contract has no .git and contains only tracked inputs.
-            tracked = [p.relative_to(root).as_posix() for base in (SOURCE, BEVY, PROTO, '.cargo', *HUD_SHARED)
-                       for p in (root / base).rglob('*') if p.is_file()]
-            tracked += list(INPUTS)
+            tracked = [p.relative_to(root).as_posix() for base in (SOURCE, PATCHES, VENDOR, PROTO, '.cargo')
+                       for p in ([root / base] if (root / base).is_file() else (root / base).rglob('*'))
+                       if p.is_file()]
+            tracked += list(INPUTS) + list(shared)
+            if not engine_only:
+                tracked += [p.relative_to(root).as_posix() for p in (root / 'library/hashing').rglob('*')
+                            if p.is_file()]
+                if (root / 'tooling/check-local-hashing.mjs').is_file():
+                    tracked.append('tooling/check-local-hashing.mjs')
             tracked += [name for name in TOOLCHAINS if (root / name).is_file()]
         hashes = {}
         for path in sorted(set(filter(selected, tracked))):
@@ -122,20 +138,16 @@ def input_files(root=ROOT, revision=None, hud_only=False, engine_only=False):
             if source.is_symlink() or not source.is_file():
                 raise ValueError(f'Missing or linked Explorer source input: {path}')
             hashes[path] = digest(source.read_bytes())
-    required = () if hud_only else INPUTS
-    if not any(path.startswith(HUD if hud_only else SOURCE) for path in hashes) or any(
-            path not in hashes for path in required):
+    if not any(path.startswith(SOURCE) for path in hashes) or any(
+            path not in hashes for path in INPUTS):
         raise ValueError('Incomplete Explorer source inputs')
+    hashes.update(shared)
     return hashes
 
 
 def inputs(root=ROOT, revision=None):
     """Identical files give identical keys across commits; no timestamp or branch key."""
     return digest(json.dumps(input_files(root, revision), sort_keys=True).encode())
-
-
-def hud_inputs(root=ROOT):
-    return digest(json.dumps(input_files(root, hud_only=True), sort_keys=True).encode())
 
 
 def engine_inputs(root=ROOT, revision=None):
@@ -227,7 +239,7 @@ def restore_engine(directory, root=ROOT, allow_unoptimized=True):
 
 
 def verify_build(directory, root=ROOT, allow_unoptimized=True, producer=None, trust_inputs=False):
-    """Validate producer bytes independently of the Sites HUD adaptation.
+    """Validate producer bytes independently of the Sites bindings check.
 
     The build's inputs must be the tree's, or, for a change that touches no engine
     input, those of `producer` (the main commit that built it). `trust_inputs` also
@@ -263,23 +275,20 @@ def record_producer_validation(directory, producer, root=ROOT):
 
 
 def verify(directory, root=ROOT, allow_unoptimized=True, producer=None, trust_inputs=False):
-    """Sites additionally requires its reviewed HUD and bindings to match the tree, whatever built the engine."""
+    """Sites additionally requires the build's bindings to match the tracked ones, whatever built the engine."""
     meta = verify_build(directory, root, allow_unoptimized, producer, trust_inputs)
-    lock = read_json(root / LOCK)
-    if lock.get('hud_source_sha256') != hud_inputs(root):
-        raise ValueError('Sites HUD adaptation must be reviewed against the current Explorer HUD source')
-    bindings = root / 'apps/ui3/src/play/engine/generated'
+    bindings = root / BINDINGS
     expected = {p.relative_to(bindings).as_posix(): digest(p.read_bytes())
                 for p in bindings.rglob('*.ts')}
     actual = {p.removeprefix('bindings/'): h for p, h in meta['files'].items() if p.startswith('bindings/')}
     if not expected or expected != actual:
-        raise ValueError('Sites engine bindings differ from this build; regenerate with tooling/play-bindings.sh')
+        raise ValueError('Sites engine bindings differ from this build; regenerate with rendering/bevy-explorer/source/scripts/gen-ts-bindings.sh')
     return meta
 
 
 def pack(directory, root=ROOT, optimized=True):
     info = read_json(directory / 'build-info.json')
-    source = root / 'rendering/bevy-explorer/source/react-web/src/engine/generated'
+    source = root / BINDINGS
     target = directory / 'bindings'
     if target.exists():
         shutil.rmtree(target)
@@ -295,7 +304,7 @@ def pack(directory, root=ROOT, optimized=True):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('pack', 'verify', 'inputs', 'hud-inputs',
+    parser.add_argument('command', choices=('pack', 'verify', 'inputs',
                                            'engine-inputs', 'engine-cache-key', 'verify-engine'))
     parser.add_argument('directory', type=Path, nargs='?')
     parser.add_argument('--root', type=Path, default=ROOT)
@@ -308,8 +317,6 @@ def main():
         parser.error('--trust-inputs is never allowed with --production')
     if args.command == 'inputs':
         print(inputs(args.root))
-    elif args.command == 'hud-inputs':
-        print(hud_inputs(args.root))
     elif args.command == 'engine-inputs':
         print(engine_inputs(args.root))
     elif args.command == 'engine-cache-key':

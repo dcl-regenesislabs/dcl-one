@@ -45,7 +45,7 @@ futures-util = { workspace = true }
 getrandom = { workspace = true }
 # a wasm scene's sockets: deno's connection rebuilt over what it uses (js/websocket/guest.rs)
 fastwebsockets_08 = { package = "fastwebsockets", version = "0.8", features = ["upgrade", "unstable-split"] }
-deno_tls = { git = "https://github.com/robtfm/deno", branch = "1_46_hotfix" }
+deno_tls = "0.155"
 http-body-util = { workspace = true }
 hyper1 = { package = "hyper", version = "1" }
 # a scene's `Intl` in the interpreter guest, which carries no locale data

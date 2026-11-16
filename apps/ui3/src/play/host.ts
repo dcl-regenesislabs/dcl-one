@@ -1,0 +1,40 @@
+// The HUD host module (`@hud-host`) for the Sites /play host: the shared HUD in library/ui/apps/hud
+// reads these through the contract in its hostContract.ts.
+import type { HudHost } from '@explorer-core/hostContract'
+import { BASE_DOMAIN, DEFAULT_REALM, ONE_GATEWAY_HOST, serviceUrl, siteUrl } from './lib/baseDomain'
+import { bootMode, isNativeHud } from './lib/bootMode'
+import { acceptedEntryParams, entryRealm, unrecognisedEntryParams } from './lib/entryParams'
+import { untrustedLaunchParams } from './lib/launchGate'
+import { PAGE_DIR, publicUrl } from './lib/publicUrl'
+import { engineLaunch, seedBridgeSession } from './lib/engineLaunch'
+import { IN_WORLD_SHOP } from './features/shop/entry'
+import { donations } from './lib/donations'
+
+/** Sites loads profile images as given: it has no native image proxy. */
+const nativeProfileImage = (raw: string | undefined): string | undefined => raw
+/** dcl-one's Shop serves a collection item at /shop/item/<contract>/<item>; the Foundation's
+ *  deployments (`?baseDomain=decentraland.org`) keep the marketplace's own page. */
+const ownShopItemUrl = (contract: string, item: string): string | null =>
+  BASE_DOMAIN === ONE_GATEWAY_HOST ? siteUrl(`/shop/item/${contract}/${item}`) : null
+
+/** /play has no benchmark run. */
+const unattendedRun: HudHost['unattendedRun'] = () => null
+
+/** /play's engine never ends its own run: it has no benchmark. */
+const engineExited = (): boolean => false
+
+/** /play acts on no params of its own beyond the shared ones. */
+const hostEntryParams = (): string[] => []
+
+/** The commit Sites built /play from (apps/sites/vite.config.ts `define`), null without one. */
+declare const __PLAY_BUILD__: string | undefined
+const BUILD_VERSION: string | null = (typeof __PLAY_BUILD__ !== 'undefined' && __PLAY_BUILD__) || null
+
+/** The gate's Exit leaves for the Sites page this HUD is served from, whatever `?baseDomain=` the link
+ *  carries. */
+const exitUrl = (): string => `${window.location.origin}/`
+
+export { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, donations, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, siteUrl, unattendedRun }
+
+const host: HudHost = { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, donations, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, siteUrl, unattendedRun }
+void host

@@ -7,7 +7,19 @@ let
     printf 'root:x:0:\nfoundation:x:1000:\n' > "$out/etc/group"
     printf 'hosts: files dns\npasswd: files\ngroup: files\n' > "$out/etc/nsswitch.conf"
   '';
-  image = name: package: config: pkgs.dockerTools.buildLayeredImage {
+  # Sites for a deployment whose Shop settles credits through dcl-one's own CreditsManager on
+  # Polygon (services/catalyst/shop/src/policy_entry.rs DCL_ONE_POLYGON_MANAGER); the plain
+  # `sites` keeps the registry's manager. Defined here, not in infra/packages, so the plain
+  # build and the Bevy artifact's inputs stay as they are.
+  sitesPolygonCredits = sites.override {
+    shopSettlement = { chainId = 137; creditsManager = "0xe21289022b9324f9b9145a91ee59297ceb040c06"; };
+  };
+  labels = {
+    "org.opencontainers.image.source" = "https://github.com/decentraland/dcl-one";
+    "org.opencontainers.image.revision" = revision;
+    "org.opencontainers.image.licenses" = "AGPL-3.0";
+  };
+  layered = build: name: package: config: build {
     inherit name;
     tag = "nix";
     contents = [ package pkgs.cacert accounts ];
@@ -21,24 +33,23 @@ let
       User = "1000:1000";
       WorkingDir = "/data";
       Env = [ "HOME=/data" "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt" ];
-      Labels = {
-        "org.opencontainers.image.source" = "https://github.com/decentraland/dcl-one";
-        "org.opencontainers.image.revision" = revision;
-        "org.opencontainers.image.licenses" = "AGPL-3.0";
-      };
+      Labels = labels;
     } // config;
   };
-in {
-  image-gateway = image "foundation-gateway" gateway {
-    Entrypoint = [ "${lib.getExe gateway}" ];
+  # The published archive, and the same layers written to stdout for `docker load`: a pull
+  # request's smoke test has no archive to compress, copy back or upload.
+  image = layered pkgs.dockerTools.buildLayeredImage;
+  stream = layered pkgs.dockerTools.streamLayeredImage;
+  sitesConfig = package: {
+    Entrypoint = [ "${lib.getExe package}" ];
     Env = [
       "HOME=/data" "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
-      "PATH=${lib.makeBinPath [ pkgs.python3 pkgs.nginx ]}"
+      "PATH=${lib.makeBinPath [ pkgs.nodejs-slim_26 ]}:/bin"
+      "HOST=0.0.0.0" "PORT=5212" "NODE_ENV=production" "SITES_STATE_DIR=/data"
     ];
-    ExposedPorts."8080/tcp" = { };
-    StopSignal = "SIGQUIT";
+    ExposedPorts."5212/tcp" = { };
   };
-  image-apis = image "foundation-apis" catalyst {
+  apis = build: build "foundation-apis" catalyst {
     Entrypoint = [ "${lib.getExe catalyst}" ];
     Cmd = [ "serve" ];
     Env = [
@@ -49,13 +60,32 @@ in {
     ];
     ExposedPorts."5210/tcp" = { };
   };
-  image-sites = image "foundation-sites" sites {
-    Entrypoint = [ "${lib.getExe sites}" ];
+  web = build: build "foundation-sites" sites (sitesConfig sites);
+  # The same Sites image built for dcl-one's Polygon CreditsManager (`sitesPolygonCredits` above),
+  # labelled with the settlement it carries.
+  webPolygonCredits = build: build "foundation-sites-polygon-credits" sitesPolygonCredits
+    (sitesConfig sitesPolygonCredits // {
+      Labels = labels // {
+        "org.decentraland.shop.settlement-chain-id" = toString sitesPolygonCredits.shopSettlement.chainId;
+        "org.decentraland.shop.credits-manager" = sitesPolygonCredits.shopSettlement.creditsManager;
+      };
+    });
+in {
+  image-gateway = image "foundation-gateway" gateway {
+    Entrypoint = [ "${lib.getExe gateway}" ];
     Env = [
       "HOME=/data" "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
-      "PATH=${lib.makeBinPath [ pkgs.nodejs-slim_26 ]}:/bin"
-      "HOST=0.0.0.0" "PORT=5212" "NODE_ENV=production" "SITES_STATE_DIR=/data"
+      "PATH=${lib.makeBinPath [ pkgs.python3 pkgs.nginx ]}"
     ];
-    ExposedPorts."5212/tcp" = { };
+    ExposedPorts."8080/tcp" = { };
+    StopSignal = "SIGQUIT";
   };
+  image-apis = apis image;
+  image-sites = web image;
+  image-sites-polygon-credits = webPolygonCredits image;
+  image-apis-stream = apis stream;
+  image-sites-stream = web stream;
+  image-sites-polygon-credits-stream = webPolygonCredits stream;
+  # Its compiled app, saved with the plain one in the `sites-app` image cache (tooling/image-cache.py).
+  sites-app-polygon-credits = sitesPolygonCredits.app;
 }

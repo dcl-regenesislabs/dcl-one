@@ -6,9 +6,8 @@ Apache-2.0, building in `source/target`. App builds, workflows and the
 ([npm packages](../../apps/bevy-explorer/README.md#npm-packages)). Support links point at
 [public Decentraland support](https://decentraland.org/help/).
 
-Pins: `upstream.lock.json` `hud_source_sha256` fingerprints the source HUD reviewed for Sites
-(required by the Sites importer and Nix package, not by Explorer builds or npm); the engine artifact
-is identified by its producer commit in `/play/sites-play.json` (no npm engine pin).
+Pins: the engine artifact is identified by its producer commit in `/play/sites-play.json` (no npm
+engine pin). Sites runs the same shared HUD as the Explorer, so it has no separate HUD review pin.
 
 ## What runs where
 
@@ -18,57 +17,83 @@ is identified by its producer commit in `/play/sites-play.json` (no npm engine p
 - `/play/engine/`, `/play/bridge-scene/`, `/play/service_worker.js`, `/play/preview_realm.js`: the
   web artifact imported by `tooling/fetch-play.py` into `.cache/play/<manifest-hash>` (production:
   `build/client/play`, described by `/play/sites-play.json`).
-- `apps/ui3/src/play/engine/generated`: bindings from `crates/system_api_types`; regenerate with
-  `tooling/play-bindings.sh`.
+- `library/explorer-core/engine/generated`: bindings from `crates/system_api_types`, which both HUD
+  hosts compile; regenerate with `source/scripts/gen-ts-bindings.sh` and commit the result.
 
 ## The HUD
 
-`apps/ui3/src/play` adapts `source/react-web/src` with these changes:
+The HUD both hosts share lives in `library/ui/apps/hud` (`@hud/*`, the UI) and `library/explorer-core`
+(`@explorer-core/*`, the page's core with no React); where they differ, it reads
+the behaviour from `@hud-host`, each host's `host.ts` (`docs/ui-standards.md`, "Explorer HUD
+transition"). Each host's `App.tsx` renders the shared `HudApp` with its own drivers and Shop page.
+The rest of `apps/ui3/src/play` adapts `source/react-web/src` with these changes:
 
 - `main.tsx` → `mount.tsx` (`mountPlayApp`), `shell/main.ts` → `shell/mount.ts` (`mountPlayShell`).
-- Same-origin paths resolve against `/play/`: `features/engine/EngineHost.tsx`, `lib/systemScene.ts`
-  (no `sdk-commands` live preview), `lib/publicUrl.ts` (`apps/ui3/public/play`).
+- Same-origin paths resolve against `/play/`: `lib/engineLaunch.ts` (the engine artifact under
+  `/play/engine`), `lib/systemScene.ts` (no `sdk-commands` live preview), `lib/publicUrl.ts`
+  (`apps/ui3/public/play`).
 - Off `decentraland.org`, service URLs come from the gateway's prefix table (`lib/baseDomain.ts`);
   `?baseDomain=decentraland.org` selects the Foundation deployments.
 - `lib/editorEmbed.ts`: the Creator Hub editor frames `/play/` with its trusted scene, the session
   fragment becomes the sandbox channel suffix, the engine runs with `editor`, and no bridge is
   reported. The shell mounts its app once per document.
 - The native CEF HUD and its SDK bridge receive gateway service URLs from the desktop engine.
-  CEF routes eligible snapshot images when displaying profiles and notifications. Sites uses its
-  web service configuration and the snapshot URLs returned by its backend.
-- The Shop's query cache: `react-web` wraps its Shop page in `features/shop/ShopQueries.tsx` (one
-  client per account, remounted and emptied when another account or a sign-out replaces it); `/play`
-  keeps the app-wide `QueryClientProvider` its in-world Shop uses until that Shop moves to `react-web`.
-- Tests that import bridge-scene sources or `deploy/web` were not moved; the rest run with `pnpm test`
-  in `apps/ui3` under `tsconfig.play.json`. `?native=1` is not built.
-- The benchmark's unattended run is not carried: the `autopilot` boot mode (`lib/bootMode.ts`) and
-  its sign-in in `features/session/useEngineSession.ts`, the shell's local guest
-  (`shell/localGuest.ts`) and the stream params (`perfStream`, `perfCsv`). `/play` never runs the
-  benchmark: `features/engine/EngineHost.tsx` keeps `autopilot` out of the engine's launch options
+  CEF routes eligible snapshot images when displaying profiles and notifications (`@hud-host`'s
+  `nativeProfileImage`, `react-web/src/host.ts`). Sites uses its web service configuration and the
+  snapshot URLs returned by its backend (`apps/ui3/src/play/host.ts` returns them as given).
+- The shared UI foundations: `react-web` loads `@dcl/one-ui/foundations.css` in `main.tsx`; `/play`
+  does not load them yet (`docs/ui-standards.md`, "Explorer HUD transition").
+- The Shop page and its query cache, each host's `App.tsx`: `react-web` renders the catalogue inside
+  `features/shop/ShopQueries.tsx` (one client per account, remounted and emptied when another account
+  or a sign-out replaces it); `/play` renders its in-world Shop, with the app-wide
+  `QueryClientProvider` it uses, until that Shop moves to `react-web`.
+- Tests of the shared HUD live once, in `library/ui/apps/hud` and `library/explorer-core`, and
+  `react-web`'s `pnpm test` runs them; `/play` keeps the tests of its own files, run with `pnpm test` in `apps/ui3` under
+  `tsconfig.play.json`. `?native=1` is not built.
+- The benchmark's unattended run is not carried. The shared session only knows that a host may
+  have an unattended run (`@hud-host`'s `bootMode` and `unattendedRun`); react-web's `host.ts`
+  supplies the autopilot's (`?autopilot` read by `lib/bootMode.ts`, the local guest's sign-in, the
+  run's failure report and its Genesis landing), `/play`'s supplies none. Nor are the shell's local
+  guest (`shell/localGuest.ts`) and the stream params (`perfStream`, `perfCsv`). `/play` never runs the
+  benchmark: its `lib/engineLaunch.ts` keeps `autopilot` out of the engine's launch options
   on every host (the key is absent, not `false`, so an engine that predates the field still
   launches), and `perfStream` and `perfCsv` are never read. Neither HUD's `lib/launchGate.ts` has
   an entry for these switches: the Explorer's HUD ignores them except on loopback hosts and in
   native, `/play` ignores them everywhere, and `lib/entryParams.ts` does not list `autopilot`
   among the parameters a link can set. Nothing else of the run is carried either, because nothing in
-  `/play` calls it: the drivers' `loginLocalGuest` and `autopilotFailed` (`engine/driver.ts`,
-  `engine/EngineDriver.ts`, `engine/bridge.ts`), the shell's `createLocalGuest` with the root key it
-  keeps (`shell/login.ts`, `features/auth/sso.ts`) and the helpers `features/auth/guest.ts` splits
-  out for it, `lib/loopbackHost.ts`, the `__bevyPerfStream` page switch (`EngineHost.tsx`) and the
-  bridge channel's `__engineExited` exemption (`engine/bridgeChannel.ts`; `boot.js` sets it only
-  when the engine ends its own run under the autopilot, which `/play` never starts).
+  `/play` calls it: react-web's autopilot drivers (`engine/autopilot.ts`, extending the shared ones
+  with `loginLocalGuest` and `autopilotFailed`), the shell's `createLocalGuest` with the root key it
+  keeps (`shell/login.ts`, `shell/localGuest.ts`), `lib/loopbackHost.ts`, the `__bevyPerfStream` page
+  switch (react-web's `lib/engineLaunch.ts`) and the bridge channel's `__engineExited` exemption
+  (`@hud-host`'s `engineExited`; `boot.js` sets it only when the engine ends its own run under the
+  autopilot, which `/play` never starts, so `/play`'s host answers false).
 
-Open: `features/auth/sso.ts` expects the Foundation auth site's `/auth/login`, which Sites does not
+Open: `library/explorer-core/features/auth/sso.ts` expects the Foundation auth site's `/auth/login`, which Sites does not
 serve; guest sessions work.
 
 ## Forks and drift
 
-`tooling/upstream-forks.py` writes `forks.toml` (git sources, locked revisions, crates; ahead/behind
-with `--check-upstream`) and `cargo-patches.toml` (`[patch.crates-io]` pins for
-`cargo --config rendering/bevy-explorer/cargo-patches.toml …`) from `source/Cargo.lock`;
-`--check` fails on drift, `--verify` resolves a lock copy. The daily
-`bevy-explorer-upstream.yml` runs it, opens the `upstream/forks` PR and uploads the drift page
-(`tooling/upstream-drift.py`, `tooling/upstream-drift-site.py`). Bevy is not among these forks:
-it is vendored at `bevy/` and changed in place ([the bevy fork](docs/guidelines/bevy-fork.md)).
+Bevy and 17 forked sources are tracked as an upstream commit and a patch series under
+`patches/<name>/` ([ADR](../../docs/adr/2026-11-14-explorer-sources-as-patches.md)).
+`python3 tooling/patched-sources.py materialise` writes the rebuilt trees at `bevy/` and
+`forks/<name>/`, which git ignores. Run it before any `cargo` command;
+[the bevy fork](docs/guidelines/bevy-fork.md#changing-bevy) has `export`, the options and the
+stale-tree check. `bevy_dui`, `boimp` and `rpc-rust` (package `dcl-rpc`) are exact upstream bytes
+under `vendor/`.
+
+Licences: each `patches/<name>/source.toml` records the licence of its source in `license`, and
+each crate under `vendor/` records its own in its `Cargo.toml`.
+
+The Nix build (`infra/packages/bevy-explorer.nix`, `nix build .#bevy-explorer`) makes one
+derivation per source: it fetches `commit` with the `nix_hash` of `source.toml`, then runs the
+same tool offline. `nix_hash` is the hash of a checkout of `commit` without submodules, and each
+`[[submodule]]` has its own. CI does not build the Nix package, so nothing there proves
+`nix_hash`: after a change of `commit`, run `nix build .#bevy-explorer.sources`, which fails with
+the hash to record.
+
+`python3 tooling/upstream-drift.py check` compares each source's pinned commit with its upstream
+ref. The daily `bevy-explorer-upstream.yml` runs it and uploads the drift page
+(`tooling/upstream-drift.py collect`, `tooling/upstream-drift-site.py`).
 
 ## Native builds and HUD updates
 
@@ -77,10 +102,10 @@ Build from `rendering/bevy-explorer/source` per its README (`just wasm` for the 
 or `python3 tooling/fetch-play.py` (main CI artifact); see the
 [container build contract](../../infra/containers/README.md#sites-explorer-build-input).
 
-When the source HUD changes: review it against `apps/ui3/src/play`, keep every adaptation listed in
-"The HUD", regenerate bindings, run UI3 tests and typechecks, then record
-`python3 tooling/play-artifact.py hud-inputs` as `hud_source_sha256`, rebuild the engine and repeat
-the UI3 tests and typechecks. Record browser and multiplayer acceptance evidence for the target
+When the HUD changes: regenerate the bindings and the shared inputs
+(`pnpm --dir rendering/bevy-explorer/source/react-web run gen:shared-inputs`), then run both hosts'
+tests and typechecks (`pnpm test` in react-web and in `apps/ui3`, whose `play-shared`
+project runs the shared HUD against `/play`'s host). Record browser and multiplayer acceptance evidence for the target
 revision in the task report; a matching fingerprint alone does not establish acceptance.
 
 ## Benchmark

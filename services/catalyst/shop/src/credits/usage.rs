@@ -9,7 +9,7 @@
 //! `land_authz` pattern:
 //! - `eth_getLogs` over `CREDITS_MANAGER_CONTRACT` and the CreditUsed topic
 //!   on the collections chain (`RPC_ENDPOINT_POLYGON`, `COLLECTIONS_CHAIN_ID`)
-//!   through the land_authz JSON-RPC log client (`land_authz::indexer::Rpc`,
+//!   through the shared JSON-RPC log client (`chain_index::rpc::Rpc`,
 //!   over the ONE guarded client), up to the chain's `finalized` block
 //!   (Polygon milestones: a few blocks behind the head; an endpoint without
 //!   the tag gets head - [`FALLBACK_CONFIRMATIONS`]), so a reorg never
@@ -56,10 +56,10 @@ use sqlx::{PgConnection, PgPool};
 use super::errors::ApiError;
 use super::reconcile::CreditUsageDiff;
 use super::store::Credits;
+pub use crate::chain_index::rpc::{Rpc, RpcLog};
+use crate::chain_index::rpc::{RpcError, hex_to_i64};
 use crate::http::Outbound;
 use crate::jobs::JobContext;
-use crate::land_authz::indexer::{IndexError as RpcError, hex_to_i64};
-pub use crate::land_authz::indexer::{Rpc, RpcLog};
 
 pub const JOB_NAME: &str = "credits-usage-index";
 /// The source a refusal names, and the variable that attaches the job.
@@ -200,14 +200,10 @@ fn is_word(s: &str) -> bool {
     s.len() == 66 && s.starts_with("0x") && s[2..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn is_address(s: &str) -> bool {
-    s.len() == 42 && s.starts_with("0x") && s[2..].bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 /// A 0x-prefixed 20-byte address, lowercased; `None` for anything else.
 pub fn normalize_address(raw: &str) -> Option<String> {
     let lower = raw.trim().to_ascii_lowercase();
-    is_address(&lower).then_some(lower)
+    crate::types::is_hex_address(&lower).then_some(lower)
 }
 
 pub fn decode_log(log: &RpcLog) -> Result<Usage, String> {
@@ -688,13 +684,39 @@ impl UsageIndex {
         Ok(())
     }
 
+    /// The `credits-usage-index` job's pass ([`super::State::spawn_jobs`]):
+    /// [`Self::run_pass`], folding only when `gate` lets this pass write. The
+    /// gate is asked as the pass starts, so `OPS_WRITES_ENABLED` and the
+    /// restore stamps the process installed decide each pass; a held pass
+    /// reports why in the job's progress (the switch, or which stamp).
+    pub(super) async fn gated_pass(
+        &self,
+        ctx: Option<&JobContext>,
+        gate: &crate::shared::writes::PassGate,
+        writes_enabled: bool,
+    ) -> anyhow::Result<PassOutcome> {
+        let refusal = gate.check(writes_enabled);
+        let outcome = self.run_pass(ctx, refusal.is_none()).await?;
+        if let (Some(refusal), Some(ctx)) = (&refusal, ctx) {
+            ctx.progress(format!(
+                "indexed to {}; not folded, not published: {}",
+                outcome.indexed_to,
+                refusal.message(
+                    "operator-plane",
+                    crate::shared::writes::WRITES_DISABLED_MESSAGE
+                )
+            ));
+        }
+        Ok(outcome)
+    }
+
     /// One pass: replay if asked, catch up to the finalized block under the
     /// request budget, fold the new usages, publish when still at the head.
     /// With `fold_enabled` false (`OPS_WRITES_ENABLED` off or held by the
     /// restore stamps: the fold debits the ledger) the pass indexes the log
     /// and stops before the fold, so nothing is published and the authorize
     /// lane stays closed.
-    pub async fn run_pass(
+    pub(super) async fn run_pass(
         &self,
         ctx: Option<&JobContext>,
         fold_enabled: bool,

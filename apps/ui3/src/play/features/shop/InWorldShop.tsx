@@ -19,23 +19,23 @@ import { defaultWorn, wornUrns } from '@shop/discovery/lib/outfit'
 import { BASE_FEMALE, BASE_MALE, type BodyShapeUrn } from '@shop/detail/lib/bodyShape'
 import { hostOr } from '../../../shop/discovery/flags'
 import { REMOTE_FLAG } from '../../../shop/discovery/lib/remoteFlags'
-import { NAME_MAX_LENGTH, NAME_MIN_LENGTH, sanitizeNameInput } from '../../../shop/names/names'
-import { Button, Chip, ChevronDown, ChevronLeft, EmptyState, MaskIcon, OptionMenu, Pager, ScrollThumb, SearchField, showConfirm, showToast, Spinner, Tabs, type TabItem } from '../../design'
-import { resolveNameColor, userNameColor } from '../../engine/nameColor'
-import { addressSuffix } from '../../engine/profileEdit'
-import type { PreviewFocus, Wearable } from '../../engine/protocol'
-import { registerCancelLayer } from '../../lib/cancelLayers'
-import { splitName } from '../../lib/identity'
-import { subscribeHudScale } from '../../lib/hudScale'
-import { AvatarDragSurface } from '../engine/AvatarDragSurface'
-import { EngineViewport } from '../engine/EngineViewport'
-import { MainMenuShell } from '../menu/MainMenuShell'
-import type { ProfileState, ShopState } from '../session/useEngineSession'
-import allIcon from '../../assets/category-icons/all.png'
-import upperBodyIcon from '../../assets/category-icons/upper_body.png'
-import emotesIcon from '../../assets/backpack/icon-emotes.webp'
-import filterIcon from '../../assets/backpack/icon-filter.webp'
-import emptySearchArt from '../../assets/backpack/empty-search.webp'
+import { NAME_MAX_LENGTH, NAME_MIN_LENGTH, sanitizeNameInput } from '@shop/names/name'
+import { Button, Chip, ChevronDown, ChevronLeft, EmptyState, MaskIcon, OptionMenu, Pager, ScrollThumb, SearchField, showConfirm, showToast, Spinner, Tabs, type TabItem } from '@hud/design'
+import { resolveNameColor, userNameColor } from '@explorer-core/engine/nameColor'
+import { addressSuffix } from '@explorer-core/engine/profileEdit'
+import type { EngineViewportRegion, PreviewFocus, Wearable } from '@explorer-core/engine/protocol'
+import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
+import { splitName } from '@explorer-core/lib/identity'
+import { subscribeHudScale } from '@explorer-core/lib/hudScale'
+import { AvatarDragSurface } from '@hud/features/engine/AvatarDragSurface'
+import { EngineViewport } from '@hud/features/engine/EngineViewport'
+import { MainMenuShell } from '@hud/features/menu/MainMenuShell'
+import type { ProfileState, ShopState } from '@hud/features/session/useEngineSession'
+import allIcon from '@hud/assets/category-icons/all.png'
+import upperBodyIcon from '@hud/assets/category-icons/upper_body.png'
+import emotesIcon from '@hud/assets/backpack/icon-emotes.webp'
+import filterIcon from '@hud/assets/backpack/icon-filter.webp'
+import emptySearchArt from '@hud/assets/backpack/empty-search.webp'
 import cartIcon from '../../assets/shop/cart.svg'
 import namesIcon from '../../assets/shop/names/names-tab.svg'
 import { cartRequestLines, cartUnits, inWorldCart, inWorldCartInputFor, useInWorldCart } from './cartStore'
@@ -48,7 +48,7 @@ import { purchaseQueries, useCreditsBalance, useShopPurchase } from './purchaseQ
 import { categoryGlyph, CreatorName, SelectedItemPanel, ShopCard } from './ShopItems'
 import { AvatarNametag, CreditsPill, EmoteControls, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopFilters, ShopHome, ShopItemSkeleton, ShopNameCard, ShopNames, type PressedWith, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
 import styles from './InWorldShop.module.css'
-import { inShell } from '../../lib/shell'
+import { inShell } from '@explorer-core/lib/shell'
 
 type Section = 'all' | 'wearables' | 'emotes' | 'names'
 const SECTIONS: TabItem<Section>[] = [
@@ -76,7 +76,7 @@ export interface InWorldShopProps {
   shop: ShopState
   profile: ProfileState
   onNavigate: (page: string) => void
-  setEngineViewport: (region: 'map' | 'avatarPreview' | 'lobby', rect: { x: number; y: number; width: number; height: number } | null) => void
+  setEngineViewport: (region: EngineViewportRegion, rect: { x: number; y: number; width: number; height: number } | null) => void
   /** The look the avatar wears now (empty until the engine has sent it): try-on swaps one category of it. */
   equipped: Wearable[]
   /** The Backpack's preview: a wearable set on the preview avatar, never saved; null restores the look. */

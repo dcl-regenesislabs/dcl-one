@@ -4,11 +4,11 @@
 import type { CatalogItem } from '@shop/discovery/lib/catalogItem'
 import { itemUrn } from '@shop/detail/lib/urn'
 import { landChainId } from '../../../shop/land/chain'
-import { landNetwork } from '../../../shop/land/contracts'
+import { landNetwork } from '@shop/land/contracts'
 import { CHAIN } from '@shop/model/chain'
-import { nameTokenIdOf } from '../../../shop/names/names'
-import { siteUrl } from '../../lib/baseDomain'
-import { withUtm } from '../../lib/utm'
+import { nameTokenIdOf } from '@shop/names/name'
+import { siteUrl } from '@hud-host'
+import { withUtm } from '@explorer-core/lib/utm'
 
 /** The item a try-on puts on: its own URN, else its collections-v2 URN where one exists (Polygon). */
 export function tryOnUrn(item: CatalogItem): string | null {

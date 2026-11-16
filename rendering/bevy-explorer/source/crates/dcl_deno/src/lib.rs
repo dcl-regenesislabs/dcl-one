@@ -1,6 +1,4 @@
 pub mod js;
-mod stats;
-mod wasm_guest;
 
 use std::{
     panic::{self, AssertUnwindSafe},
@@ -24,10 +22,8 @@ use dcl_types::{
 
 use crate::js::scene_thread;
 
-// a wasm scene has no isolate: its kill flag alone stops it (see `wasm_guest`)
-type VmHandles = HashMap<SceneId, (Option<IsolateHandle>, KillFlag)>;
-
-pub(crate) static VM_HANDLES: Lazy<Mutex<VmHandles>> = Lazy::new(Default::default);
+pub(crate) static VM_HANDLES: Lazy<Mutex<HashMap<SceneId, (IsolateHandle, KillFlag)>>> =
+    Lazy::new(Default::default);
 
 /// interrupt the scene's isolate even if it is stuck in a JS loop, so the scene
 /// thread unwinds and exits. no-op if the scene thread has already exited, or
@@ -40,9 +36,7 @@ pub fn terminate_scene(scene_id: SceneId) {
     if let Some((handle, kill_flag)) = VM_HANDLES.lock().unwrap().get(&scene_id) {
         bevy::log::warn!("[{scene_id:?}] scene thread still running after kill; force-terminating");
         kill_flag.kill();
-        if let Some(handle) = handle {
-            handle.terminate_execution();
-        }
+        handle.terminate_execution();
     }
 }
 
@@ -54,9 +48,9 @@ pub fn init_runtime() {
 /// The test harness runs each test on its own thread. V8's default platform lets an isolate run
 /// only on the thread that started V8 and on that thread's children, so on a host with memory
 /// protection keys the second test that builds a runtime stops the process. The tests start V8
-/// with the unprotected platform, which has no such rule.
-#[cfg(test)]
-pub(crate) fn test_platform() {
+/// with the unprotected platform, which has no such rule. Public for the tests of
+/// `dcl_wasmtime`, which run a scene here to compare a guest with.
+pub fn test_platform() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
         deno_core::JsRuntime::init_platform(
@@ -64,6 +58,11 @@ pub(crate) fn test_platform() {
             false,
         );
     });
+}
+
+/// V8's own command-line flags, for a measurement that wants them (`--jitless`).
+pub fn set_v8_flags(flags: &str) {
+    deno_core::v8::V8::set_flags_from_string(flags);
 }
 
 #[allow(clippy::too_many_arguments)]

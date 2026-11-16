@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use dcl_js::{FilteredCrdtStore, State};
 use dcl_types::{interface::CrdtStore, SceneResourceCounters, SceneResponse, SceneResponseSender};
 
-use crate::js::fetch;
+use crate::fetch;
 
 /// How often a scene reports. The walks in `report` run no more often than this.
 pub(crate) const INTERVAL: Duration = Duration::from_secs(5);

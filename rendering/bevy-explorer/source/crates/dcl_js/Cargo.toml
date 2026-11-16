@@ -7,6 +7,8 @@ edition = "2021"
 
 [features]
 span_scene_loop = []
+# the scene state as V8's host keeps it (dcl_deno)
+deno = ["dep:deno_core"]
 
 [dependencies]
 common = { workspace = true }
@@ -27,4 +29,4 @@ alloy-rpc-client = { workspace = true, features = ["ws-ring"] }
 anyhow = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-deno_core = { version = "0.307" }
+deno_core = { version = "0.307", optional = true }

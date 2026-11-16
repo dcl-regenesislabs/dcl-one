@@ -10,7 +10,7 @@ common = { workspace = true }
 dcl_js = { workspace = true }
 dcl_types = { workspace = true }
 dcl_component = { workspace = true }
-dcl_deno = { workspace = true }
+dcl_wasmtime = { workspace = true }
 system_bridge = { workspace = true }
 platform = { workspace = true }
 

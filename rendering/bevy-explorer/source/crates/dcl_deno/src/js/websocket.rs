@@ -31,7 +31,9 @@ use self::transport::{
     Outbound, SlotGuard, CLOSE_ABNORMAL, INBOUND_QUEUE,
 };
 
-pub(crate) mod guest;
+// what carries a scene's sockets, whichever engine runs it: shared with `dcl_wasmtime`
+#[allow(dead_code)]
+#[path = "../../../dcl_wasmtime/src/websocket/transport.rs"]
 mod transport;
 
 const KIND_TEXT: u16 = 0;

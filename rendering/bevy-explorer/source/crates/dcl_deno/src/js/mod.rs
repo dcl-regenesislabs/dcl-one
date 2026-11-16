@@ -5,7 +5,7 @@ use bevy::log::{debug, error, info_span};
 use common::structs::GlobalCrdtStateUpdate;
 use dcl_js::{
     begin_tick, end_start, engine::crdt_send_to_renderer, init_state, CommunicatedWithRenderer,
-    CrdtSendsThisTick, KillFlag, SuperUserScene,
+    CrdtSendsThisTick, FilteredCrdtStore, KillFlag, SuperUserScene,
 };
 use dcl_types::{
     interface::{crdt_context::CrdtContext, CrdtComponentInterfaces, CrdtStore},
@@ -27,7 +27,7 @@ use common::structs::SceneJsFile;
 
 #[cfg(feature = "inspect")]
 use crate::js::inspector::InspectorServer;
-use crate::{stats, VM_HANDLES};
+use crate::VM_HANDLES;
 #[cfg(feature = "inspect")]
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 #[cfg(not(feature = "inspect"))]
@@ -226,7 +226,7 @@ pub struct StorageRoot(pub String);
 
 // main scene processing thread - constructs an isolate and runs the scene
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn scene_thread(
+pub fn scene_thread(
     initial_crdt_store: CrdtStore,
     scene_context: CrdtContext,
     storage_root: String,
@@ -239,39 +239,6 @@ pub(crate) fn scene_thread(
     super_user: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
     scene_origin: bevy::prelude::Vec3,
 ) {
-    // A wasm scene always runs in the container. A javascript one does when an interpreter
-    // guest is configured: the system scene too, unless `DCL_SCENE_SYSTEM_V8` keeps it here,
-    // which is for telling the two apart while the guest is a proof of concept.
-    let guest = match scene_js.wasm_module() {
-        Some(wasm) => Some(crate::wasm_guest::Code::Scene(wasm)),
-        None if super_user.is_some() && std::env::var_os("DCL_SCENE_SYSTEM_V8").is_some() => None,
-        None => crate::wasm_guest::interpreter().map(crate::wasm_guest::Code::Interpreter),
-    };
-    if let Some(code) = guest {
-        let scene_js = match &code {
-            crate::wasm_guest::Code::Interpreter(_) => {
-                crate::wasm_guest::for_the_interpreter(scene_js, &scene_context)
-            }
-            crate::wasm_guest::Code::Scene(_) => scene_js,
-        };
-        return crate::wasm_guest::scene_thread(
-            code,
-            initial_crdt_store,
-            scene_context,
-            storage_root,
-            scene_js,
-            crdt_component_interfaces,
-            thread_sx,
-            thread_rx,
-            global_update_receiver,
-            super_user,
-            scene_origin,
-            None,
-            None,
-            None,
-        );
-    }
-
     let scene_id = scene_context.scene_id;
     let kill_flag = KillFlag::default();
     let (mut runtime, inspector) = create_runtime(
@@ -284,7 +251,7 @@ pub(crate) fn scene_thread(
     // store handle
     let vm_handle = runtime.v8_isolate().thread_safe_handle();
     let mut guard = VM_HANDLES.lock().unwrap();
-    guard.insert(scene_id, (Some(vm_handle), kill_flag.clone()));
+    guard.insert(scene_id, (vm_handle, kill_flag.clone()));
     drop(guard);
 
     let state = runtime.op_state();
@@ -411,17 +378,51 @@ pub(crate) fn scene_thread(
         }
         // Only completed work publishes a sample. A hung update leaves a gap.
         // Sample heap and retained payloads together; these walks run at most every 5s.
-        if last_stats.elapsed() >= stats::INTERVAL {
+        if last_stats.elapsed() >= Duration::from_secs(5) {
             let mut heap = v8::HeapStatistics::default();
             runtime.v8_isolate().get_heap_statistics(&mut heap);
-            let memory = stats::Memory {
-                used: heap.used_heap_size() as u64,
-                limit: heap.heap_size_limit() as u64,
-                external: heap.external_memory() as u64,
-            };
             let mut guard = state.borrow_mut();
+            let stores = [
+                guard.borrow::<CrdtStore>(),
+                &guard.borrow::<FilteredCrdtStore>().0,
+            ];
+            let store_bytes = stores
+                .iter()
+                .map(|store| store.retained_data_bytes() as u64)
+                .sum();
+            let mut entities = std::collections::HashSet::new();
+            let mut components = 0u64;
+            for store in stores {
+                for component in store.lww.values() {
+                    entities.extend(component.last_write.keys().copied());
+                    components += component.last_write.len() as u64;
+                }
+                for component in store.go.values() {
+                    entities.extend(component.0.keys().copied());
+                    components += component.0.len() as u64;
+                }
+            }
+            let outstanding = fetch::outstanding_calls(&*guard);
             let open = websocket::open_sockets(&guard);
-            stats::report(&mut *guard, memory, open, metrics_started);
+            let counters = guard.borrow_mut::<SceneResourceCounters>();
+            counters.heap_used = heap.used_heap_size() as u64;
+            counters.heap_limit = heap.heap_size_limit() as u64;
+            counters.external_memory = heap.external_memory() as u64;
+            counters.crdt_store_bytes = store_bytes;
+            counters.crdt_entities = entities.len() as u64;
+            counters.crdt_components = components;
+            counters.fetch_in_flight = outstanding;
+            counters.ws_open = open;
+            counters.sample_seq += 1;
+            counters.sample_elapsed_us = metrics_started.elapsed().as_micros() as u64;
+            counters.sample_timestamp_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let snapshot = counters.clone();
+            let _ = guard
+                .borrow::<SceneResponseSender>()
+                .try_send(SceneResponse::Stats(snapshot));
             last_stats = std::time::Instant::now();
         }
 

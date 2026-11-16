@@ -67,7 +67,8 @@ fn as_the_system_scene(code: Code, scene_js: SceneJsFile) -> impl FnOnce(Channel
 
 fn as_the_system_scene_in_v8(scene_js: SceneJsFile) -> impl FnOnce(Channels) + Send {
     move |(context, sender, renderer_rx, global_rx)| {
-        crate::js::scene_thread(
+        dcl_deno::test_platform();
+        dcl_deno::js::scene_thread(
             CrdtStore::default(),
             context,
             "test-wasm-scene".to_owned(),

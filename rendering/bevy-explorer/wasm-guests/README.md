@@ -4,7 +4,7 @@ A scene whose `main` is a wasm module runs in the scene container instead of a J
 engine. The host keeps the loop; the guest exports `dcl_abi_version`, `dcl_on_start`,
 `dcl_on_update(dt)` and `dcl_resume`, and reaches the engine only through the `dcl` imports.
 
-- Native host: `source/crates/dcl_deno/src/wasm_guest.rs` (wasmtime, in the scene sidecar).
+- Native host: `source/crates/dcl_wasmtime/src/wasm_guest.rs` (wasmtime, in the scene sidecar).
 - Web host: `source/deploy/web/engine/scene_guest.js` (in the sandbox worker).
 - Methods behind `dcl.call`: `source/crates/dcl_js/src/guest_api/`, shared by both hosts. One
   file per service of `library/protocol/proto/decentraland/kernel/apis`; a method is
@@ -199,13 +199,17 @@ npx sdk-commands build --skip-install
 
 ### Running JavaScript scenes in the guest
 
-- Native: start the client with `DCL_SCENE_INTERPRETER` set to the path of `poc/js_guest.wasm`.
+- Native: nothing to set. The guest is the only engine the native client has: `just
+  scene-runtime` (in `source`) builds it into `source/assets/scene-runtime/js_guest.wasm`, and
+  `just native-debug` does that where it has not been done. `DCL_SCENE_INTERPRETER` names
+  another build of the guest to run in its place.
 - Web: add `sceneInterpreter` to the page's parameters. `poc/build_web.sh` copies the guest to
   `source/deploy/web/engine/pkg-guest/js_guest.wasm`, where the page fetches it.
 
 Every JavaScript scene then runs in the guest, the movement scene included. On native that
-includes the system scene too (set `DCL_SCENE_SYSTEM_V8` as well to keep that one in V8, for
-telling the two apart); on web the system scene still runs in the worker's own engine.
+includes the system scene too; on web the system scene still runs in the worker's own engine.
+V8 is no longer in the native client: `source/crates/dcl_deno` is kept for the guest's tests
+(`source/crates/dcl_wasmtime`) to compare with.
 
 The system scene's API (`~system/BevyExplorerApi`) is the module V8 runs
 (`source/crates/dcl_js/src/modules/SystemApi.js`), run by the guest as it is: the guest gives it
@@ -217,7 +221,7 @@ in the guest and in V8 and compare what each sends:
 
 ```sh
 DCL_BRIDGE_SCENE=<the script under source/assets/bridge-scene> \
-  cargo test -p dcl_deno -- bevy_explorer_api --include-ignored --nocapture
+  cargo test -p dcl_wasmtime -- bevy_explorer_api --include-ignored --nocapture
 ```
 
 ### Rewriting a scene onto the guest's native core
@@ -227,8 +231,10 @@ the rewrite switched on as well, a scene of an SDK the rewrite has a table for h
 replaced, as it starts, by a library that works with the guest's native core
 (`scene-preprocess`); any other scene runs as it is. Each scene logs which it was.
 
-- Native: also set `DCL_SCENE_TABLES` to the folder of tables (`scene-preprocess learn` writes
-  one) and `DCL_SCENE_LIBRARY` to the library's file.
+- Native: nothing to set. `just scene-runtime` packs the tables and builds the library into
+  `source/assets/scene-runtime` (`tables.txt`, `library.js`). `DCL_SCENE_TABLES` (a folder of
+  tables, as `scene-preprocess learn` writes one) and `DCL_SCENE_LIBRARY` (the library's file),
+  set together, are used in their place.
   The tables learnt so far are in `scene-preprocess/tables`, a folder for each SDK build. The
   library is what a rewritten scene is given in place of its SDK's engine: this repository's
   cooperative `@dcl/ecs` engine and a little around it (`coop-engine/lib`), built into
@@ -243,13 +249,13 @@ replaced, as it starts, by a library that works with the guest's native core
 From `source/`, with both guests and both scenes built:
 
 ```bash
-cargo test -p dcl_deno wasm_guest -- --include-ignored \
+cargo test -p dcl_wasmtime wasm_guest -- --include-ignored \
     --skip timing_of --skip where_the --skip stack_samples --skip floor_for
 ```
 
 Most of these run a script in the guest and in V8 against the same fake engine and fail unless
 both send the engine the same things and log the same lines (`compare_with_v8`): the two scene
-bundles, and one script per service in `crates/dcl_deno/src/wasm_guest/tests/`. Which tick an
+bundles, and one script per service in `crates/dcl_wasmtime/src/wasm_guest/tests/`. Which tick an
 answer lands in depends on scheduling, so a pair of runs that differs is tried again, three
 times in all.
 
@@ -278,7 +284,7 @@ a grow-only component, `put` a last-write-wins value with its timestamp), and
 makes its entities in its first tick, so `n` is 2 or more: an entity number the engine names
 before the scene has made it is one the scene then skips.
 
-`DCL_LOOK_CASE=<case> cargo test -p dcl_deno look_at_an_input_case -- --ignored --nocapture`
+`DCL_LOOK_CASE=<case> cargo test -p dcl_wasmtime look_at_an_input_case -- --ignored --nocapture`
 prints what one of those cases logs against its engine (`DCL_LOOK_IN=v8` for V8,
 `DCL_LOOK_SENT=1` for what each tick sent).
 
@@ -370,7 +376,7 @@ errors, against a test engine with a player and a camera: the quick way to an er
 scene otherwise shows only in a client.
 
 ```bash
-DCL_LOOK_AT=<scene folder> cargo test -p dcl_deno look_at_a_scene -- --ignored --nocapture
+DCL_LOOK_AT=<scene folder> cargo test -p dcl_wasmtime look_at_a_scene -- --ignored --nocapture
 ```
 
 `DCL_LOOK_TICKS` sets how long it runs, `DCL_LOOK_IN=v8` runs it in V8 instead,
@@ -524,8 +530,8 @@ far the rest have got, and three hundred entities with a pointer callback of whi
 a result a tick. Their engines are in the measurements that time them:
 
 ```bash
-cargo test --release -p dcl_deno timing_of_tweens -- --ignored --nocapture
-cargo test --release -p dcl_deno timing_of_input -- --ignored --nocapture
+cargo test --release -p dcl_wasmtime timing_of_tweens -- --ignored --nocapture
+cargo test --release -p dcl_wasmtime timing_of_input -- --ignored --nocapture
 ```
 
 each of which prints the time of a tick in the guest, or with `DCL_LOOK_IN=v8` in V8;
@@ -546,7 +552,7 @@ tick of `js-scene` in the guest and in V8, with 0 to 2000 moving entities, again
 that answers at once.
 
 ```bash
-cargo test --release -p dcl_deno timing_of -- --ignored --nocapture
+cargo test --release -p dcl_wasmtime timing_of -- --ignored --nocapture
 ```
 
 ## Missed frames
@@ -584,8 +590,8 @@ python3 poc/bench_frames.py native 150
 From `source/`. Both print; neither tests anything.
 
 ```bash
-cargo test --release -p dcl_deno where_the -- --ignored --nocapture
-cargo test --release -p dcl_deno stack_samples -- --ignored --nocapture
+cargo test --release -p dcl_wasmtime where_the -- --ignored --nocapture
+cargo test --release -p dcl_wasmtime stack_samples -- --ignored --nocapture
 ```
 
 The first splits a tick into time inside the guest and inside the byte-copying imports, for a
@@ -606,7 +612,7 @@ another build of the guest.
 ## The floor
 
 ```bash
-cargo test --release -p dcl_deno floor_for -- --ignored --nocapture
+cargo test --release -p dcl_wasmtime floor_for -- --ignored --nocapture
 ```
 
 prints the mover load's tick with no SDK in the scene: a hand-written scene that hands its

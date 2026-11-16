@@ -62,15 +62,38 @@ _bundle-native-if-stale:
         just bundle-native
     fi
 
+# build what scenes run in on native into assets/scene-runtime/: the interpreter guest
+# (js_guest.wasm), and what a deployed scene is rewritten onto its native core with (tables.txt,
+# library.js). The guest needs the wasm32-unknown-unknown target and a C compiler that targets
+# wasm32 (see ../wasm-guests/build_js_guest.sh); the library needs node and the SDK's packages
+# installed in library/js-sdk-toolchain (see ../wasm-guests/coop-engine/build.js).
+scene-runtime:
+    sh ../wasm-guests/build_js_guest.sh
+    mkdir -p assets/scene-runtime
+    cp ../wasm-guests/poc/js_guest.wasm assets/scene-runtime/js_guest.wasm
+    cargo run --release --manifest-path ../wasm-guests/scene-preprocess/Cargo.toml -- pack ../wasm-guests/scene-preprocess/tables assets/scene-runtime/tables.txt
+    node ../wasm-guests/coop-engine/build.js
+    cp ../wasm-guests/coop-engine/out/coop-engine.lib.js assets/scene-runtime/library.js
+
+# build the scene runtime only where it has not been built (just scene-runtime to rebuild)
+_scene-runtime-if-missing:
+    #!/usr/bin/env sh
+    set -eu
+    if [ -f assets/scene-runtime/js_guest.wasm ] && [ -f assets/scene-runtime/tables.txt ] \
+       && [ -f assets/scene-runtime/library.js ]; then
+        exit 0
+    fi
+    just scene-runtime
+
 # build + run the native app (debug) with the CEF react HUD. extra args pass through, e.g.
 #   just native-debug --realm https://realm-provider-ea.decentraland.org/main
-native-debug *ARGS: _sources _bundle-native-if-stale
+native-debug *ARGS: _sources _bundle-native-if-stale _scene-runtime-if-missing
     cargo build --package dcl_deno_ipc
     cargo build --bin decentra-bevy-cef
     {{nixos_vulkan}} cargo run --bin decentra-bevy -- "$@"
 
 # build + run the native app (release) with the CEF react HUD
-native-release *ARGS: _sources _bundle-native-if-stale
+native-release *ARGS: _sources _bundle-native-if-stale _scene-runtime-if-missing
     cargo build --release --package dcl_deno_ipc
     cargo build --release --bin decentra-bevy-cef
     {{nixos_vulkan}} cargo run --release --bin decentra-bevy -- "$@"

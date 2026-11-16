@@ -8,7 +8,7 @@
 // call that cannot answer at once returns a handle; its result is queued as an event and the
 // guest is resumed to collect it. A call that answers as a stream gets items on its handle, then
 // the stream's end, until it ends or the guest cancels it. The native host is
-// crates/dcl_deno/src/wasm_guest.rs.
+// crates/dcl_wasmtime/src/wasm_guest.rs.
 
 const ABI_VERSION = 1;
 

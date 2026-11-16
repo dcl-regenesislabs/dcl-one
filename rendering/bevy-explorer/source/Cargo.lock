@@ -4552,18 +4552,14 @@ dependencies = [
  "deno_webstorage",
  "fastwebsockets",
  "futures-util",
- "getrandom 0.3.4",
  "http 1.5.0",
  "hyper 0.14.32",
- "intl_host",
  "libc",
  "multihash-codetable",
  "native-tls",
  "once_cell",
  "platform",
- "prost 0.11.9",
  "reqwest",
- "scene-preprocess",
  "serde",
  "serde_json",
  "system_bridge",
@@ -4572,7 +4568,6 @@ dependencies = [
  "tokio-tungstenite",
  "url",
  "uuid",
- "wasmtime",
 ]
 
 [[package]]
@@ -4585,9 +4580,9 @@ dependencies = [
  "bevy",
  "common",
  "dcl_component",
- "dcl_deno",
  "dcl_js",
  "dcl_types",
+ "dcl_wasmtime",
  "fastrand",
  "futures-util",
  "http 1.5.0",
@@ -4684,6 +4679,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "dcl_wasmtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bevy",
+ "bytes",
+ "common",
+ "dcl_component",
+ "dcl_deno",
+ "dcl_js",
+ "dcl_types",
+ "futures-util",
+ "getrandom 0.3.4",
+ "http 1.5.0",
+ "intl_host",
+ "libc",
+ "native-tls",
+ "once_cell",
+ "platform",
+ "prost 0.11.9",
+ "reqwest",
+ "scene-preprocess",
+ "serde_json",
+ "system_bridge",
+ "tokio",
+ "tokio-native-tls",
+ "tokio-tungstenite",
+ "url",
+ "wasmtime",
+]
+
+[[package]]
 name = "ddsfile"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4736,7 +4763,6 @@ dependencies = [
  "copypwasmta",
  "crc",
  "dcl_component",
- "dcl_deno",
  "dcl_deno_ipc",
  "dcl_types",
  "dcl_wasm",

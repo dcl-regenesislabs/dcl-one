@@ -12,7 +12,7 @@ inspect = ["fastwebsockets", "hyper", "uuid"]
 [dependencies]
 common = { workspace = true }
 dcl_component = { workspace = true }
-dcl_js = { workspace = true, features = ["span_scene_loop"] }
+dcl_js = { workspace = true, features = ["span_scene_loop", "deno"] }
 dcl_types = { workspace = true }
 system_bridge = { workspace = true }
 platform = { workspace = true }
@@ -41,17 +41,10 @@ deno_webstorage = "0.163"
 
 bytes = "1.11.1"
 
-# wasm scenes (proof of concept)
-wasmtime = { version = "47", default-features = false, features = ["runtime", "cranelift", "std", "anyhow", "profiling"] }
+# a scene's requests and sockets, whichever engine runs it (shared with dcl_wasmtime)
 futures-util = { workspace = true }
-getrandom = { workspace = true }
-# a scene's sockets, whichever engine runs it (js/websocket/transport.rs)
 anyhow = { workspace = true }
 url = { workspace = true }
-# a scene's `Intl` in the interpreter guest, which carries no locale data
-intl_host = { workspace = true }
-# a deployed scene's bundle rewritten onto the interpreter guest's native core
-scene-preprocess = { path = "../../../wasm-guests/scene-preprocess" }
 
 # inspector requirements
 fastwebsockets = { version = "0.4.4", optional = true, features = ["upgrade"] }
@@ -61,12 +54,6 @@ hyper = { version = "0.14.26", features = [
   "server",
 ], optional = true }
 uuid = { workspace = true, optional = true }
-
-[dev-dependencies]
-# the host tests write their guests as text
-wasmtime = { version = "47", default-features = false, features = ["wat"] }
-# and build the engine components a method reads
-prost = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

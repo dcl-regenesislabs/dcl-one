@@ -48,9 +48,6 @@ fn main() -> Result<()> {
 
     let (recv_half, send_half) = stream.split();
 
-    // init engine
-    dcl_deno::init_runtime();
-
     // init context
     let (close_sx, close_rx) = tokio::sync::mpsc::unbounded_channel();
     let (scene_sx, scene_rx) = tokio::sync::mpsc::channel(1000);
@@ -133,7 +130,10 @@ async fn scene_ipc_in(
                 let global_sx = global_senders
                     .entry(new_scene_info.presence_context)
                     .or_insert_with(|| tokio::sync::broadcast::channel(1000).0);
-                let response_sx = dcl_deno::spawn_scene(
+                if new_scene_info.inspect {
+                    warn!("scene inspection is not available in the native client: run the scene in the web client to debug it");
+                }
+                let response_sx = dcl_wasmtime::spawn_scene(
                     new_scene_info.initial_crdt_store,
                     new_scene_info.scene_context,
                     common::structs::SceneJsFile(Arc::new(new_scene_info.scene_js)),
@@ -144,7 +144,6 @@ async fn scene_ipc_in(
                     ),
                     global_sx.subscribe(),
                     new_scene_info.storage_root,
-                    new_scene_info.inspect,
                     new_scene_info.is_super.then(|| system_api_sx.clone()),
                     new_scene_info.scene_origin,
                 );
@@ -158,7 +157,7 @@ async fn scene_ipc_in(
                 // a grace period (wedged in js, or stuck awaiting something external)
                 tokio::spawn(async move {
                     tokio::time::sleep(KILL_GRACE_PERIOD).await;
-                    dcl_deno::terminate_scene(dcl_types::SceneId(
+                    dcl_wasmtime::terminate_scene(dcl_types::SceneId(
                         bevy::ecs::entity::Entity::from_bits(id),
                     ));
                 });

@@ -1,12 +1,12 @@
-//! PROOF OF CONCEPT. Runs a scene in a wasm guest: a scene that is a wasm module, or a
-//! javascript scene inside the interpreter guest when `DCL_SCENE_INTERPRETER` names one.
+//! Runs a scene in a wasm guest: a scene that is a wasm module, or a javascript scene inside
+//! the interpreter guest (`DCL_SCENE_INTERPRETER`).
 //!
 //! The loop stays here, in the host: the guest only exports `dcl_on_start`, `dcl_on_update` and
 //! `dcl_resume`, each returning done, waiting or done-with-a-scene-error, and reaches the engine
 //! through the `dcl` imports below. A call that cannot answer at once returns a handle; its
 //! result is queued as an event, and the guest is resumed to collect it. A call that answers as
 //! a stream gets items on its handle, then the stream's end, until it ends or the guest cancels
-//! it. The tick contract is the one `js::scene_thread` enforces for a javascript scene.
+//! it. The tick contract is the one `dcl_deno` enforces for a javascript scene in V8.
 
 use std::{
     any::{Any, TypeId},
@@ -46,10 +46,7 @@ use wasmtime::{
     StoreLimits, StoreLimitsBuilder, TypedFunc, UpdateDeadline,
 };
 
-use crate::{
-    js::{fetch, thread_cpu_us, websocket},
-    stats, VM_HANDLES,
-};
+use crate::{fetch, stats, thread_cpu_us, websocket, KILL_FLAGS};
 
 const ABI_VERSION: i32 = 1;
 
@@ -162,11 +159,37 @@ pub(crate) enum Code {
     Interpreter(Module),
 }
 
-/// The guest javascript scenes run in, when `DCL_SCENE_INTERPRETER` is the path of one. It is
-/// compiled once for the process.
+/// A file of the scene runtime (`just scene-runtime` builds them into `assets/scene-runtime`),
+/// looked for where the client's other built assets are: under the working directory for a
+/// packaged run, the checkout for a `cargo run` from anywhere, and beside the executable.
+fn runtime_file(name: &str) -> Option<std::path::PathBuf> {
+    let mut roots = vec![
+        std::path::PathBuf::from("."),
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
+    ];
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+    {
+        roots.push(dir);
+    }
+    roots
+        .into_iter()
+        .map(|root| root.join("assets/scene-runtime").join(name))
+        .find(|file| file.is_file())
+}
+
+/// The guest javascript scenes run in: the scene runtime's `js_guest.wasm`, or the file
+/// `DCL_SCENE_INTERPRETER` names in its place. It is compiled once for the process.
 pub(crate) fn interpreter() -> Option<Module> {
     static INTERPRETER: Lazy<Option<Module>> = Lazy::new(|| {
-        let path = std::env::var_os("DCL_SCENE_INTERPRETER")?;
+        let Some(path) = std::env::var_os("DCL_SCENE_INTERPRETER")
+            .map(std::path::PathBuf::from)
+            .or_else(|| runtime_file("js_guest.wasm"))
+        else {
+            error!("no interpreter guest (assets/scene-runtime/js_guest.wasm): build it with `just scene-runtime`");
+            return None;
+        };
         let module = std::fs::read(&path)
             .map_err(wasmtime::Error::from)
             .and_then(|wasm| Module::new(&ENGINE, wasm));
@@ -185,16 +208,37 @@ pub(crate) fn interpreter() -> Option<Module> {
 }
 
 /// What rewrites a deployed scene's javascript onto the interpreter guest's native core
-/// (`wasm-guests/scene-preprocess`), when `DCL_SCENE_TABLES` is the folder of what it has
-/// learnt of each SDK and `DCL_SCENE_LIBRARY` the library it puts in an SDK's place. Read
-/// once for the process.
+/// (`wasm-guests/scene-preprocess`): from the scene runtime's `tables.txt`, what it has learnt
+/// of each SDK, and `library.js`, the library it puts in an SDK's place; or, in their place,
+/// from the folder of tables `DCL_SCENE_TABLES` names and the library `DCL_SCENE_LIBRARY`
+/// does. Read once for the process.
 fn rewriter() -> Option<&'static scene_preprocess::Rewriter> {
     static REWRITER: Lazy<Option<scene_preprocess::Rewriter>> = Lazy::new(|| {
-        let tables = std::env::var("DCL_SCENE_TABLES").ok()?;
-        let library = std::env::var("DCL_SCENE_LIBRARY").ok()?;
-        match scene_preprocess::Rewriter::open(&tables, &library) {
+        let named = std::env::var("DCL_SCENE_TABLES")
+            .ok()
+            .zip(std::env::var("DCL_SCENE_LIBRARY").ok());
+        let (opened, from) = match named {
+            Some((tables, library)) => (
+                scene_preprocess::Rewriter::open(&tables, &library),
+                format!("{tables}, {library}"),
+            ),
+            None => {
+                let files = runtime_file("tables.txt").zip(runtime_file("library.js"));
+                let Some((tables, library)) = files else {
+                    info!("javascript scenes run as they are: there are no tables and library to rewrite them with (`just scene-runtime` builds them)");
+                    return None;
+                };
+                let read = |file: &std::path::Path| {
+                    std::fs::read_to_string(file).map_err(|error| format!("{file:?}: {error}"))
+                };
+                let opened = read(&tables)
+                    .and_then(|tables| scene_preprocess::Rewriter::of(&tables, &read(&library)?));
+                (opened, format!("{tables:?}, {library:?}"))
+            }
+        };
+        match opened {
             Ok(rewriter) => {
-                info!("javascript scenes are rewritten onto the native core ({tables}, {library})");
+                info!("javascript scenes are rewritten onto the native core ({from})");
                 Some(rewriter)
             }
             Err(e) => {
@@ -843,10 +887,10 @@ pub(crate) fn scene_thread(
 ) {
     let scene_id = scene_context.scene_id;
     let kill_flag = KillFlag::default();
-    VM_HANDLES
+    KILL_FLAGS
         .lock()
         .unwrap()
-        .insert(scene_id, (None, kill_flag.clone()));
+        .insert(scene_id, kill_flag.clone());
 
     let state = Rc::new(RefCell::new(GuestState::default()));
     init_state(
@@ -1405,7 +1449,8 @@ mod tests {
 
     fn run_in_v8(scene_js: SceneJsFile) -> impl FnOnce(Channels) + Send {
         move |(context, sender, renderer_rx, global_rx)| {
-            crate::js::scene_thread(
+            dcl_deno::test_platform();
+            dcl_deno::js::scene_thread(
                 CrdtStore::default(),
                 context,
                 "test-wasm-scene".to_owned(),
@@ -1698,7 +1743,7 @@ mod tests {
         // DCL_V8_FLAGS are V8's own, e.g. `--jitless` for what its interpreter alone does
         let played = if std::env::var("DCL_LOOK_IN").as_deref() == Ok("v8") {
             if let Ok(flags) = std::env::var("DCL_V8_FLAGS") {
-                deno_core::v8::V8::set_flags_from_string(&flags);
+                dcl_deno::set_v8_flags(&flags);
             }
             play_against(engine, run_in_v8(scene_js), ticks, 0)
         } else {
@@ -2092,6 +2137,69 @@ mod tests {
         assert_eq!(last.heap_limit, MAX_GUEST_MEMORY_BYTES as u64);
         assert!(last.updates_completed > 0);
         assert_eq!((last.ws_refused, last.ws_open), (1, 0));
+    }
+
+    // A javascript scene is given to the sidecar as it is, and told nothing of where the scene
+    // runtime is: it runs in the interpreter guest `just scene-runtime` built.
+    #[test]
+    #[ignore = "needs the scene runtime built: `just scene-runtime`"]
+    fn a_spawned_javascript_scene_runs_in_the_built_scene_runtime() {
+        let source = r#"
+            const { crdtSendToRenderer } = require('~system/EngineApi');
+            let updates = 0;
+            module.exports.onUpdate = async function () {
+                updates += 1;
+                console.log('update ' + updates);
+                await crdtSendToRenderer({ data: new Uint8Array(0) });
+            };
+        "#;
+        let scene_id = SceneId(bevy::prelude::Entity::from_raw(7));
+        let (response_sx, mut response_rx) = scene_response_channel();
+        let (_global_sx, global_rx) = tokio::sync::broadcast::channel(8);
+        let context = CrdtContext::new(
+            scene_id,
+            "hash".to_owned(),
+            "title".to_owned(),
+            false,
+            false,
+            false,
+        );
+        let renderer_sx = crate::spawn_scene(
+            CrdtStore::default(),
+            context,
+            SceneJsFile(std::sync::Arc::new(source.to_owned())),
+            every_component(),
+            SceneResponseSender::new(scene_id, response_sx),
+            global_rx,
+            "test-wasm-scene".to_owned(),
+            None,
+            bevy::prelude::Vec3::ZERO,
+        );
+
+        let mut engine = Engine::with_files(&[]);
+        let mut logs = Vec::new();
+        for tick in 0..3 {
+            match response_rx
+                .blocking_recv()
+                .expect("the scene closed its channel")
+            {
+                (_, SceneResponse::Ok(_, _, _, tick_logs, _)) => {
+                    logs.extend(tick_logs.into_iter().map(|log| log.message));
+                    let (store, census) = engine.tells_with(tick);
+                    renderer_sx
+                        .send(RendererResponse::Ok(store, census, 1.0))
+                        .unwrap();
+                }
+                (_, other) => panic!("unexpected response: {other:?}"),
+            }
+        }
+        // closing the engine's end is how a scene is asked to stop: wait until it has
+        drop(renderer_sx);
+        while response_rx.blocking_recv().is_some() {}
+        assert!(
+            logs.iter().any(|line| line.contains("update 2")),
+            "{logs:#?}"
+        );
     }
 
     // What the interpreter gives a script beyond the language: timers that fire on a tick (the

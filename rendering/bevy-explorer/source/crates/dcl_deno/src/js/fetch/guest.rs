@@ -8,17 +8,14 @@ use std::{
     time::Instant,
 };
 
+use anyhow::anyhow;
 use dcl_js::{
     http::{HttpClient, HttpRequest, HttpResponse},
     State,
 };
 use dcl_types::{interface::crdt_context::CrdtContext, SceneResourceCounters};
-use deno_core::{
-    anyhow::anyhow,
-    error::{type_error, AnyError},
-};
 
-use super::{
+use super::transport::{
     allow_private_network, build_scene_client, count_finished, count_started, is_storage_url,
     permitted, read_body, scene_request,
 };
@@ -91,7 +88,7 @@ async fn send(
     request: HttpRequest,
     is_server: bool,
     allow_private: bool,
-) -> Result<HttpResponse, AnyError> {
+) -> Result<HttpResponse, anyhow::Error> {
     let (builder, range_request) = scene_request(
         client,
         &request.method,
@@ -108,7 +105,7 @@ async fn send(
     let res = builder
         .send()
         .await
-        .map_err(|err| type_error(err.to_string()))?;
+        .map_err(|err| anyhow!(err.to_string()))?;
 
     let status = res.status();
     // header values are bytes; a JavaScript scene gets them a byte to a character

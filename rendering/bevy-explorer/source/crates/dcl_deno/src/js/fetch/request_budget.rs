@@ -50,7 +50,7 @@ impl Drop for OutstandingCall<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use deno_core::futures::{future::join_all, poll};
+    use futures_util::{future::join_all, poll};
     use std::future::{pending, ready};
 
     async fn saturate(budget: &SceneRequestBudget, sends: &Cell<usize>) {

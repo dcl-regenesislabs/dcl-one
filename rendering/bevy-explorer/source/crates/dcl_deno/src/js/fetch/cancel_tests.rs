@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use super::*;
-use dcl_types::SceneId;
+use common::rpc::{RpcCall, RpcResultSender};
+use dcl_types::{RpcCalls, SceneId};
 use deno_core::JsRuntime;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -57,7 +60,7 @@ async fn accept(listener: &TcpListener) -> (String, TcpStream) {
 fn assert_released(runtime: &mut JsRuntime) {
     let state = runtime.op_state();
     let state = state.borrow();
-    assert_eq!(outstanding_calls(&state), 0);
+    assert_eq!(outstanding_calls(&*state), 0);
     assert!(!state
         .resource_table
         .names()
@@ -161,7 +164,7 @@ async fn abort_while_awaiting_permission_releases_the_call_before_a_reply() {
         .unwrap();
     let evaluated = runtime.mod_evaluate(script);
     let waiting = permissions(&mut runtime, 1);
-    assert_eq!(outstanding_calls(&runtime.op_state().borrow()), 1);
+    assert_eq!(outstanding_calls(&*runtime.op_state().borrow()), 1);
     runtime
         .execute_script("<test>", "controller.abort()")
         .unwrap();
@@ -239,7 +242,7 @@ async fn abort_skips_a_queued_fetch_and_releases_an_active_body_read() {
         .run_event_loop(Default::default())
         .now_or_never()
         .is_none());
-    assert_eq!(outstanding_calls(&runtime.op_state().borrow()), 7);
+    assert_eq!(outstanding_calls(&*runtime.op_state().borrow()), 7);
     let aborted = runtime
         .execute_script("<test>", "queued.abort(); cancelled")
         .unwrap();
@@ -251,7 +254,7 @@ async fn abort_skips_a_queued_fetch_and_releases_an_active_body_read() {
     .await
     .expect("queued abort must settle while all five slots are held")
     .unwrap();
-    assert_eq!(outstanding_calls(&runtime.op_state().borrow()), 6);
+    assert_eq!(outstanding_calls(&*runtime.op_state().borrow()), 6);
     runtime
         .execute_script("<test>", "controllers[0].abort()")
         .unwrap();

@@ -435,7 +435,7 @@ pub(crate) fn scene_thread(
                     components += component.0.len() as u64;
                 }
             }
-            let outstanding = fetch::outstanding_calls(&guard);
+            let outstanding = fetch::outstanding_calls(&*guard);
             let open = websocket::open_sockets(&guard);
             let counters = guard.borrow_mut::<SceneResourceCounters>();
             counters.heap_used = heap.used_heap_size() as u64;

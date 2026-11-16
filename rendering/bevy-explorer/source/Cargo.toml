@@ -582,7 +582,6 @@ deno_ops = { path = "../forks/deno_core/ops" }
 deno_console = { path = "../forks/deno/ext/console" }
 deno_fetch = { path = "../forks/deno/ext/fetch" }
 deno_net = { path = "../forks/deno/ext/net" }
-deno_tls = { path = "../forks/deno/ext/tls" }
 deno_url = { path = "../forks/deno/ext/url" }
 deno_webidl = { path = "../forks/deno/ext/webidl" }
 deno_web = { path = "../forks/deno/ext/web" }

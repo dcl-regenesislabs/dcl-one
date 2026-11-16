@@ -4534,6 +4534,7 @@ dependencies = [
 name = "dcl_deno"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "bevy",
  "bytes",
@@ -4545,23 +4546,19 @@ dependencies = [
  "deno_core",
  "deno_fetch",
  "deno_net",
- "deno_tls",
  "deno_url",
  "deno_web",
  "deno_webidl",
- "deno_websocket",
  "deno_webstorage",
- "fastwebsockets 0.4.4",
- "fastwebsockets 0.8.1",
+ "fastwebsockets",
  "futures-util",
  "getrandom 0.3.4",
  "http 1.5.0",
- "http-body-util",
  "hyper 0.14.32",
- "hyper 1.8.1",
  "intl_host",
  "libc",
  "multihash-codetable",
+ "native-tls",
  "once_cell",
  "platform",
  "prost 0.11.9",
@@ -4571,6 +4568,9 @@ dependencies = [
  "serde_json",
  "system_bridge",
  "tokio",
+ "tokio-native-tls",
+ "tokio-tungstenite",
+ "url",
  "uuid",
  "wasmtime",
 ]
@@ -4996,27 +4996,6 @@ name = "deno_webidl"
 version = "0.168.0"
 dependencies = [
  "deno_core",
-]
-
-[[package]]
-name = "deno_websocket"
-version = "0.173.0"
-dependencies = [
- "bytes",
- "deno_core",
- "deno_net",
- "deno_permissions",
- "deno_tls",
- "fastwebsockets 0.8.1",
- "h2",
- "http 1.5.0",
- "http-body-util",
- "hyper 1.8.1",
- "hyper-util",
- "once_cell",
- "rustls-tokio-stream",
- "serde",
- "tokio",
 ]
 
 [[package]]
@@ -5719,24 +5698,6 @@ checksum = "9e6185b6dc9dddc4db0dedd2e213047e93bcbf7a0fb092abc4c4e4f3195efdb4"
 dependencies = [
  "base64 0.21.7",
  "hyper 0.14.32",
- "pin-project",
- "rand 0.8.8",
- "sha1",
- "simdutf8",
- "thiserror 1.0.69",
- "tokio",
- "utf-8",
-]
-
-[[package]]
-name = "fastwebsockets"
-version = "0.8.1"
-dependencies = [
- "base64 0.21.7",
- "bytes",
- "http-body-util",
- "hyper 1.8.1",
- "hyper-util",
  "pin-project",
  "rand 0.8.8",
  "sha1",

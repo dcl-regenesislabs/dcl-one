@@ -297,7 +297,7 @@ fn web_socket() {
             "server close 4000 bye true 3",
             "failure after open: error connection reset, close 1006 false",
             "open that fails: error failed to connect to WebSocket: Connection refused, close 1006 false 3",
-            "refused: User denied fetch request",
+            "refused: User denied the WebSocket",
             "closed while connecting 2",
             "then error 3",
             "ftp://echo.example/ SyntaxError",
@@ -324,9 +324,10 @@ fn web_socket() {
             .all(|ask| ask.starts_with(&format!("{:?} ", PermissionType::Websocket))),
         "{asked:#?}"
     );
+    // the prompt names where the socket goes, not the whole URL
     assert_eq!(
         asked.first().map(String::as_str),
-        Some("Websocket wss://echo.example/room?x=1")
+        Some("Websocket wss://echo.example:443")
     );
 }
 
@@ -358,13 +359,14 @@ fn the_network_refuses_what_a_scene_socket_may_not_reach() {
     );
     let asked = Rc::new(RefCell::new(Vec::new()));
     let logs = run_script(&script, engine(asked.clone()), None, 60);
-    let refused = "failed to connect to WebSocket: request to a non-public address is not allowed";
+    let scheme = "WebSocket URL scheme must be `wss`";
+    let refused = "request to a non-public address is not allowed";
     assert_logged(
         &logs,
         &[
-            "ws://echo.example/ URL scheme must be `wss` 1006",
+            &format!("ws://echo.example/ {scheme} 1006"),
             &format!("wss://127.0.0.1/ {refused} 1006"),
-            &format!("ws://127.0.0.1:9/ {refused} 1006"),
+            &format!("ws://127.0.0.1:9/ {scheme} 1006"),
             &format!("wss://10.0.0.1/ {refused} 1006"),
             &format!("wss://192.168.1.1/ {refused} 1006"),
             &format!("wss://169.254.169.254/latest/meta-data/ {refused} 1006"),
@@ -377,5 +379,5 @@ fn the_network_refuses_what_a_scene_socket_may_not_reach() {
         !asked.iter().any(|ask| ask.contains("echo.example")),
         "{asked:#?}"
     );
-    assert_eq!(asked.len(), 6, "{asked:#?}");
+    assert_eq!(asked.len(), 5, "{asked:#?}");
 }

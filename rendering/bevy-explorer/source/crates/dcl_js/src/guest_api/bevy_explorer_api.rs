@@ -37,6 +37,13 @@ const ANSWERED_AT_ONCE: &[&str] = &[
     "op_close_dm_user_state_stream",
     "op_delete_dm_history",
     "op_set_community_channels",
+    "op_close_connectivity_stream",
+    "op_retry_connectivity",
+    "op_get_voice_chat_state_stream",
+    "op_close_voice_chat_state_stream",
+    "op_get_community_voice_update_stream",
+    "op_close_community_voice_update_stream",
+    "op_voice_chat_action",
 ];
 
 /// The ops that answer later.
@@ -120,6 +127,15 @@ const ANSWERED_LATER: &[&str] = &[
     "op_read_community_connectivity_stream",
     "op_get_block_update_stream",
     "op_read_block_update_stream",
+    "op_set_nearby_muted",
+    "op_get_nearby_mute_stream",
+    "op_read_nearby_mute_stream",
+    "op_get_connectivity_stream",
+    "op_read_connectivity_stream",
+    "op_get_portables_stream",
+    "op_read_portables_stream",
+    "op_read_voice_chat_state_stream",
+    "op_read_community_voice_update_stream",
 ];
 
 #[derive(Serialize)]
@@ -495,6 +511,62 @@ async fn op(state: Rc<RefCell<impl State>>, name: &str, args: Vec<Value>) -> Rep
         "op_read_block_update_stream" => {
             let (rid,) = given(args, 1)?;
             answered(system_api::op_read_block_update_stream(state, rid).await)
+        }
+        "op_set_nearby_muted" => {
+            let (address, muted) = given(args, 2)?;
+            answered(system_api::op_set_nearby_muted(state, address, muted).await)
+        }
+        "op_get_nearby_mute_stream" => answer(system_api::op_get_nearby_mute_stream(state).await),
+        "op_read_nearby_mute_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_nearby_mute_stream(state, rid).await)
+        }
+        "op_get_connectivity_stream" => answer(system_api::op_get_connectivity_stream(state).await),
+        "op_read_connectivity_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_connectivity_stream(state, rid).await)
+        }
+        "op_close_connectivity_stream" => {
+            let (rid,) = given(args, 1)?;
+            system_api::op_close_connectivity_stream(state, rid);
+            done()
+        }
+        "op_retry_connectivity" => {
+            system_api::op_retry_connectivity(state);
+            done()
+        }
+        "op_get_portables_stream" => answer(system_api::op_get_portables_stream(state).await),
+        "op_read_portables_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_portables_stream(state, rid).await)
+        }
+        "op_get_voice_chat_state_stream" => {
+            answer(system_api::op_get_voice_chat_state_stream(state))
+        }
+        "op_read_voice_chat_state_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_voice_chat_state_stream(state, rid).await)
+        }
+        "op_close_voice_chat_state_stream" => {
+            let (rid,) = given(args, 1)?;
+            system_api::op_close_voice_chat_state_stream(state, rid);
+            done()
+        }
+        "op_get_community_voice_update_stream" => {
+            answer(system_api::op_get_community_voice_update_stream(state))
+        }
+        "op_read_community_voice_update_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_community_voice_update_stream(state, rid).await)
+        }
+        "op_close_community_voice_update_stream" => {
+            let (rid,) = given(args, 1)?;
+            system_api::op_close_community_voice_update_stream(state, rid);
+            done()
+        }
+        "op_voice_chat_action" => {
+            let (action,) = given(args, 1)?;
+            answered(system_api::op_voice_chat_action(state, action))
         }
         _ => Err(format!("{name} is not an op of BevyExplorerApi")),
     }

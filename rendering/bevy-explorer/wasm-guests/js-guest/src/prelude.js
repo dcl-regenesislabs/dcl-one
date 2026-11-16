@@ -63,6 +63,45 @@
                 return dcl.callMethod('Runtime/GetCameraFov', {}, true).fov;
             },
         },
+        // Topic pub/sub answers as V8's module does: with nothing, and with the messages as an
+        // array rather than the protocol's `{ messages }`, which is how scenes already read it.
+        '~system/CommsApi': {
+            async publishData(body) {
+                await dcl.callMethod('CommsApi/PublishData', body, false);
+            },
+            async subscribeToTopic(body) {
+                await dcl.callMethod('CommsApi/SubscribeToTopic', body, false);
+            },
+            async unsubscribeFromTopic(body) {
+                await dcl.callMethod('CommsApi/UnsubscribeFromTopic', body, false);
+            },
+            async consumeMessages(body) {
+                return (await dcl.callMethod('CommsApi/ConsumeMessages', body, false)).messages;
+            },
+        },
+        // the enums V8's module carries beside its functions
+        '~system/RestrictedActions': {
+            ExplorerUi: enumOf([
+                ['EU_SETTINGS', 0],
+                ['EU_MAP', 1],
+                ['EU_BACKPACK', 2],
+                ['EU_CAMERA_REEL', 3],
+                ['EU_COMMUNITIES', 4],
+                ['EU_PLACES', 5],
+                ['EU_EVENTS', 6],
+                ['EU_ITEM_PURCHASE', 7],
+                ['UNRECOGNIZED', -1],
+            ]),
+            OpenExplorerUiResult: enumOf([
+                ['UNSPECIFIED', 0],
+                ['OPENED', 1],
+                ['WAS_ALREADY_OPEN', 2],
+                ['REJECTED_NOT_CURRENT_SCENE', 3],
+                ['REJECTED_FEATURE_DISABLED', 4],
+                ['REJECTED_NO_USER_GESTURE', 5],
+                ['UNRECOGNIZED', -1],
+            ]),
+        },
         // The host strips, signs and sends; the response's headers are a `Headers` here, as
         // they are from V8's module.
         '~system/SignedFetch': {
@@ -75,6 +114,16 @@
             },
         },
     };
+
+    // an enum as generated code has it: each name to its number, and each number to its name
+    function enumOf(entries) {
+        const result = {};
+        for (const [name, value] of entries) {
+            result[name] = value;
+            result[value] = name;
+        }
+        return result;
+    }
 
     // A signed request's fields are checked as V8's module checks them, rather than converted
     // as a method's argument is: what is signed has to be what the scene meant to send. Its

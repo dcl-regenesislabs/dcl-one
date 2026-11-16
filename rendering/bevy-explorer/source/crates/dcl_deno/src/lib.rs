@@ -24,8 +24,9 @@ use dcl_types::{
 use crate::js::scene_thread;
 
 // a wasm scene has no isolate: its kill flag alone stops it (see `wasm_guest`)
-pub(crate) static VM_HANDLES: Lazy<Mutex<HashMap<SceneId, (Option<IsolateHandle>, KillFlag)>>> =
-    Lazy::new(Default::default);
+type VmHandles = HashMap<SceneId, (Option<IsolateHandle>, KillFlag)>;
+
+pub(crate) static VM_HANDLES: Lazy<Mutex<VmHandles>> = Lazy::new(Default::default);
 
 /// interrupt the scene's isolate even if it is stuck in a JS loop, so the scene
 /// thread unwinds and exits. no-op if the scene thread has already exited, or

@@ -36,10 +36,18 @@ pub async fn call(state: Rc<RefCell<impl State>>, method: &str, request: &[u8]) 
     require_body_hash(&signed, init.body.is_some())?;
 
     match method {
-        "GetHeaders" => Ok(proto::GetHeadersResponse {
-            headers: signed.into_iter().collect(),
+        "GetHeaders" => {
+            // the scene's own headers and then the signature's: of a name given twice, in
+            // whatever case, the later stands, under the name as it was then given
+            let mut merged = HashMap::<String, (String, String)>::new();
+            for (name, value) in headers.into_iter().chain(signed) {
+                merged.insert(name.to_ascii_lowercase(), (name, value));
+            }
+            Ok(proto::GetHeadersResponse {
+                headers: merged.into_values().collect(),
+            }
+            .encode_to_vec())
         }
-        .encode_to_vec()),
         "SignedFetch" => {
             headers.extend(signed);
             let response = client::fetch(

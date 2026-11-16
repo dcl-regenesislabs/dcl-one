@@ -4,7 +4,7 @@ use super::prelude::*;
 use crate::portables;
 
 pub const METHODS: &[&str] = &["Spawn", "Kill", "Exit", "GetPortableExperiencesLoaded"];
-pub const SYNC: &[&str] = &["Exit"];
+pub const SYNC: &[&str] = &[];
 
 pub async fn call(state: Rc<RefCell<impl State>>, method: &str, request: &[u8]) -> Reply {
     match method {
@@ -23,12 +23,8 @@ pub async fn call(state: Rc<RefCell<impl State>>, method: &str, request: &[u8]) 
             Ok(proto::KillResponse { status }.encode_to_vec())
         }
         "Exit" => {
-            // the request has no fields, so it logs as the empty object
-            crate::op_error(
-                state,
-                "ERROR \"PortableExperiences::exit not implemented\" Object {}".to_owned(),
-            );
-            Ok(proto::ExitResponse::default().encode_to_vec())
+            let status = portables::op_portable_exit(state).await.map_err(text)?;
+            Ok(proto::ExitResponse { status }.encode_to_vec())
         }
         "GetPortableExperiencesLoaded" => {
             let loaded = portables::op_portable_list(state).await.map_err(text)?;

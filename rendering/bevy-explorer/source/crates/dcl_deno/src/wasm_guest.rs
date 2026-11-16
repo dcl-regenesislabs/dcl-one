@@ -141,6 +141,7 @@ pub(crate) mod profile {
     }
 
     /// The five figures, in the order above, reset as they are read.
+    #[cfg(test)]
     pub fn take() -> [u64; 5] {
         [
             &IN_GUEST,

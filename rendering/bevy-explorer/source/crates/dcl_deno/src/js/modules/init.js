@@ -155,11 +155,12 @@ globalThis.setImmediate = (fn) => Promise.resolve().then(fn)
 globalThis.require = require;
 globalThis.console = console;
 globalThis.self = {};
-// Node's name for the global object, which libraries written for more than browsers write
-// their polyfills to when a browser's own global is missing (`global.FormData = class {}`).
-// An empty object: such a write lands where nothing reads it, and the scene's globals stay
-// what they were.
-globalThis.global = {};
+// A browser has `FormData`, and a library written for more than browsers writes its own where
+// there is none, to Node's name for the global object (`global.FormData = class {}`), which a
+// scene does not have. An empty class is what such a library would have made. There is no
+// `global`: an SDK 6 scene's module loader puts `define` on one when it finds it, and its
+// modules look for it on `self`, which is where the loader puts it otherwise.
+globalThis.FormData = class FormData {};
 
 // this does NOT seem like the nicest way to do re-exports but i can't figure out how to do it otherwise
 // Fetch's AbortSignal uses the DOMException global when a caller aborts or times out.

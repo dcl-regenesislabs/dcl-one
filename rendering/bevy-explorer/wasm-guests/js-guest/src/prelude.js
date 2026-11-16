@@ -367,8 +367,8 @@
     };
     globalThis.require = require;
     globalThis.self = {};
-    // as V8 on native has it: somewhere for a library's polyfill to be written, and nothing more
-    globalThis.global = {};
+    // as V8 on native has it: what a library's polyfill would have made, and no `global`
+    globalThis.FormData = class FormData {};
     globalThis.setImmediate =(callback) => Promise.resolve().then(callback);
     globalThis.setTimeout = (callback, delay, ...args) => addTimer(callback, delay, false, args);
     globalThis.setInterval = (callback, delay, ...args) => addTimer(callback, delay, true, args);

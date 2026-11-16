@@ -945,6 +945,11 @@ pub(crate) fn scene_thread(
         .borrow_mut::<SceneResourceCounters>()
         .run_us += thread_cpu_us().saturating_sub(run_start);
     end_start(&mut *state.borrow_mut());
+    // a scene unloaded while it starts is stopped by its kill flag, which is not a failure
+    if kill_flag.killed() {
+        debug!("[{scene_id:?}] scene loop exiting");
+        return;
+    }
     if let Err(e) = result {
         return fail(format!("on_start: {e:?}"));
     }
@@ -1700,7 +1705,13 @@ mod tests {
             return;
         };
         let read = |file: &str| std::fs::read(format!("{folder}/{file}")).unwrap();
-        let bundle = String::from_utf8(read("bin/index.js")).unwrap();
+        // DCL_LOOK_BUNDLE: what runs in place of the folder's `bin/index.js`, for a scene that
+        // is run by another bundle (an SDK 6 scene, by the adapter)
+        let bundle = match std::env::var("DCL_LOOK_BUNDLE") {
+            Ok(bundle) => std::fs::read(bundle).unwrap(),
+            Err(_) => read("bin/index.js"),
+        };
+        let bundle = String::from_utf8(bundle).unwrap();
         // what a scene takes for granted of an engine: a player and a camera, both somewhere
         let mut tells = CrdtStore::default();
         let floats = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
@@ -1729,8 +1740,13 @@ mod tests {
             Ok(case) => format!("{{\"case\":\"{case}\"}}").into_bytes(),
             Err(_) => read("scene.json"),
         };
+        // DCL_LOOK_FILES: the scene can also read these files of its folder, a comma apart
+        let mut files = vec![("scene.json".to_owned(), scene)];
+        if let Ok(more) = std::env::var("DCL_LOOK_FILES") {
+            files.extend(more.split(',').map(|file| (file.to_owned(), read(file))));
+        }
         let engine = Engine {
-            files: vec![("scene.json".to_owned(), scene)],
+            files,
             tells: Some(tells),
             ..Default::default()
         };
@@ -2256,7 +2272,12 @@ mod tests {
     }
 
     fn run_guest(wat: &str) -> String {
-        let scene_id = SceneId(bevy::prelude::Entity::from_raw(8));
+        run_guest_as(SceneId(bevy::prelude::Entity::from_raw(8)), wat, false)
+    }
+
+    /// `run_guest`, as the scene `scene_id`; with `kill`, the scene is killed once it has a
+    /// thread, as one unloaded is.
+    fn run_guest_as(scene_id: SceneId, wat: &str, kill: bool) -> String {
         let (response_sx, mut response_rx) = scene_response_channel();
         let (renderer_sx, renderer_rx) = tokio::sync::mpsc::unbounded_channel();
         let (_global_sx, global_rx) = tokio::sync::broadcast::channel(8);
@@ -2287,6 +2308,12 @@ mod tests {
                 Some(intl::defaults()),
             )
         });
+        if kill {
+            while !KILL_FLAGS.lock().unwrap().contains_key(&scene_id) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            crate::terminate_scene(scene_id);
+        }
         let error = loop {
             match response_rx.blocking_recv() {
                 Some((_, SceneResponse::Error(error))) => break error,
@@ -2379,5 +2406,21 @@ mod tests {
                 (func (export "dcl_on_update") (param f64) (result i32) (i32.const 0)))"#
         ));
         assert!(error.contains("on_start"), "{error}");
+    }
+
+    // A scene killed while it starts, as one unloaded is, ends without reporting a failure.
+    #[test]
+    fn a_guest_killed_while_starting_ends_without_an_error() {
+        let ended = run_guest_as(
+            SceneId(bevy::prelude::Entity::from_raw(9)),
+            &format!(
+                r#"(module
+                    {EXPORTS}
+                    (func (export "dcl_on_start") (result i32) (loop (br 0)) unreachable)
+                    (func (export "dcl_on_update") (param f64) (result i32) (i32.const 0)))"#
+            ),
+            true,
+        );
+        assert_eq!(ended, "the scene ended without an error");
     }
 }

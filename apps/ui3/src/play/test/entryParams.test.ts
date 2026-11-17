@@ -16,6 +16,7 @@ describe('acceptedEntryParams', () => {
     expect(names).toContain('guest')
     expect(names).toContain('fps')
     expect(names).toContain('pulseCertificateHash')
+    expect(names).toContain('sceneJs')
     // host-forced and debug switches are known, not advertised
     for (const internal of ['native', 'hud', 'mock', 'gate', 'simerror']) expect(names).not.toContain(internal)
   })

@@ -27,6 +27,10 @@ prost = { workspace = true }
 
 alloy-rpc-client = { workspace = true, features = ["ws-ring"] }
 anyhow = { workspace = true }
+# a scene's allowance of requests and sockets (request_policy, socket_policy)
+url = { workspace = true }
+http = { workspace = true }
+async-std = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 deno_core = { version = "0.307", optional = true }

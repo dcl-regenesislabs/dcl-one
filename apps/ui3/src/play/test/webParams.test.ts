@@ -158,6 +158,21 @@ describe('untrustedLaunchParams', () => {
     }
   })
 
+  it('gates scenes run outside the scene container, with a value or without, native exempt', () => {
+    for (const url of ['/?sceneJs', '/?sceneJs=1']) {
+      window.history.replaceState(null, '', url)
+      try {
+        const [p, ...rest] = untrustedLaunchParams({ native: false })
+        expect(rest).toEqual([])
+        expect(p.name).toBe('sceneJs')
+        expect(p.warning).toMatch(/scene container/)
+        expect(untrustedLaunchParams({ native: true })).toEqual([])
+      } finally {
+        window.history.replaceState(null, '', '/')
+      }
+    }
+  })
+
   it('gates an authority service by its host like the rest', () => {
     window.history.replaceState(null, '', '/?pulseServer=pulse-server.decentraland.zone:7777')
     try {

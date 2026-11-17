@@ -700,16 +700,16 @@ self.onmessage = async (event) => {
 
       // a wasm scene (proof of concept) is driven through the same loop as a javascript one
       const guestModule = ops.op_guest_module();
-      // set when the page asked for javascript scenes to run in the interpreter guest: the
-      // system scene too, unless the page asked for that one to stay here
+      // the interpreter guest javascript scenes run in, the system scene too: unset where the
+      // page asked for them to run here (`sceneJs`)
       const interpreter = event.data.payload.interpreterModule;
       const isSystem = sceneApi.is_super(wasmContext);
       let module;
       if (guestModule) {
         module = await createWasmGuest(guestModule, ops);
-      } else if (interpreter && (!isSystem || event.data.payload.systemInGuest)) {
+      } else if (interpreter) {
         let source = wasmContext.get_source();
-        // set when the page asked for scenes to be rewritten onto the guest's native core
+        // what rewrites a scene onto the guest's native core
         const rewriter = event.data.payload.rewriter;
         if (rewriter) {
           try {

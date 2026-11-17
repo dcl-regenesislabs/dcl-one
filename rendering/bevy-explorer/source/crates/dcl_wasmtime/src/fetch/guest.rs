@@ -1,63 +1,18 @@
-//! PROOF OF CONCEPT. The native host's HTTP client for a scene in a wasm guest
-//! (`dcl_js::http`): what `op_fetch` and `op_fetch_send` do for a JavaScript scene, through the
-//! same functions, with the response buffered whole.
+//! PROOF OF CONCEPT. What sends the requests of a scene in a wasm guest on native
+//! (`dcl_js::http`), once `dcl_js::request_policy` has permitted them: what `op_fetch` and
+//! `op_fetch_send` do for a JavaScript scene, through the same functions, with the response
+//! buffered whole.
 
-use std::{
-    cell::{OnceCell, RefCell},
-    rc::Weak,
-    time::Instant,
-};
+use std::cell::OnceCell;
 
 use anyhow::anyhow;
 use dcl_js::{
     http::{HttpClient, HttpRequest, HttpResponse},
     State,
 };
-use dcl_types::{interface::crdt_context::CrdtContext, SceneResourceCounters};
+use dcl_types::interface::crdt_context::CrdtContext;
 
-use super::transport::{
-    allow_private_network, build_scene_client, count_finished, count_started, is_storage_url,
-    permitted, read_body, scene_request,
-};
-
-/// The scene's side of a request: counted as a JavaScript scene's is, asked of the engine as
-/// the Fetch permission, then handed to `network` in one of the scene's slots and within the
-/// server's deadline. The scene's state is held weakly: the client lives in it.
-pub(crate) fn client<S: State + 'static>(
-    state: Weak<RefCell<S>>,
-    network: HttpClient,
-) -> HttpClient {
-    HttpClient::new(move |request: HttpRequest| {
-        let state = state.clone();
-        let network = network.clone();
-        async move {
-            let state = state.upgrade().ok_or("the scene has ended")?;
-            let is_storage = is_storage_url(&request.url);
-            count_started(
-                state.borrow_mut().borrow_mut::<SceneResourceCounters>(),
-                is_storage,
-            );
-            let started = Instant::now();
-            let url = request.url.clone();
-            let result = permitted(&state, url, move |_, _| async move {
-                network.send(request).await.map_err(|error| anyhow!(error))
-            })
-            .await;
-            let mut guard = state.borrow_mut();
-            let counters = guard.borrow_mut::<SceneResourceCounters>();
-            if let Ok(response) = &result {
-                counters.fetch_bytes_down += response.body.len() as u64;
-            }
-            count_finished(
-                counters,
-                result.as_ref().ok().map(|response| response.status),
-                is_storage,
-                started,
-            );
-            result.map_err(|error| error.to_string())
-        }
-    })
-}
+use super::transport::{allow_private_network, build_scene_client, read_body, scene_request};
 
 /// What sends a permitted request: the client a JavaScript scene's requests go through (the
 /// resolver that only dials public addresses, the redirect policy, the connect timeout), the

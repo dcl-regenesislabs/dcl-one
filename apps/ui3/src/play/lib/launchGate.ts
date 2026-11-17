@@ -115,6 +115,16 @@ GATES.pulseCertificateHash = {
   read: (native) => (native ? null : new URLSearchParams(location.search).get('pulseCertificateHash')),
   isTrusted: () => false
 }
+// Another PAGE param: scenes run in the worker's own javascript engine, where the browser's
+// debugger can step through one, and not in the scene container that confines them. A developer
+// debugging a scene clicks through once; no link is trusted to ask. Read by its presence: it
+// takes no value.
+GATES.sceneJs = {
+  warning:
+    'Runs every scene directly in the browser’s JavaScript engine, for debugging one, instead of inside the Explorer’s scene container. Scenes are less tightly confined there.',
+  read: (native) => (native || !new URLSearchParams(location.search).has('sceneJs') ? null : 'on'),
+  isTrusted: () => false
+}
 
 /** The gated params whose entry-url value this front-end doesn't recognise. Empty = boot. */
 export function untrustedLaunchParams({ native }: { native: boolean }): UntrustedParam[] {

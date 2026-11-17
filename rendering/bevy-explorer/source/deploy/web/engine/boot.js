@@ -12,6 +12,11 @@
 //                            base64) of a self-signed Pulse server's certificate, pinned in the
 //                            wasm before the engine can connect (not a launch option: a page-only
 //                            switch, like ?guest=)
+//                          window.__bevySceneJs — OPTIONAL: true has javascript scenes run in the
+//                            sandbox worker's own javascript engine, for the browser's debugger,
+//                            not in the interpreter guest (the entry url's ?sceneJs, which a host
+//                            puts to the user before it boots; engine.js hands it to the sandbox
+//                            host)
 //                          window.__bevyPerfStream — OPTIONAL: { path, csv }, the benchmark stream
 //                            (the entry url's ?perfStream and ?perfCsv), which only a host that
 //                            acts on the benchmark's switches sets: `path` is a path on this

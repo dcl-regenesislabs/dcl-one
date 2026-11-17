@@ -83,7 +83,11 @@ fn main() {
     // args first, so --help and a bad flag answer without spawning the scene runtime
     let exit_code = match decentraland_app_config() {
         Ok(decentraland_app_config) => {
-            // initialize v8 runtime from main thread
+            // start the scene host, running scenes in V8 where asked to
+            dcl_deno_ipc::SCENES_IN_V8.store(
+                decentraland_app_config.arguments.v8,
+                std::sync::atomic::Ordering::SeqCst,
+            );
             init_runtime().unwrap();
             // the autopilot ends its run with a code, success or failure
             let exit = decentraland_app.build(decentraland_app_config).run();

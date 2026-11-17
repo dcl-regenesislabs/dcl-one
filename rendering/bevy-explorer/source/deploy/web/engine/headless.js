@@ -78,6 +78,8 @@ export async function startHeadless(compiledModule, options) {
     compiledModule,
     sharedMemory,
     role: "server",
+    // the client page's switch (EngineHost.tsx): the server runs its scenes as the client does
+    sceneJs: window.parent.__bevySceneJs === true,
     onWorkerCrash: (e) => console.error("[headless] sandbox worker crashed", e),
   });
   window.terminate_sandbox = sandboxes.terminate;

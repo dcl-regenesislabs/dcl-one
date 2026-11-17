@@ -61,6 +61,7 @@ fn as_the_system_scene(code: Code, scene_js: SceneJsFile) -> impl FnOnce(Channel
             None,
             None,
             Some(intl::defaults()),
+            Some(dcl_js::local_storage::LocalStorage::new(None, |_| {})),
         )
     }
 }

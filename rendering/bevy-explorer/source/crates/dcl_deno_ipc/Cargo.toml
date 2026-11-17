@@ -5,12 +5,18 @@ edition = "2021"
 
 [lib]
 
+[features]
+# V8 beside the wasm container, for debugging a scene's javascript: a sidecar started with
+# `--v8` runs every scene in it, where a debugger can attach
+v8 = ["dep:dcl_deno", "dcl_deno/inspect"]
+
 [dependencies]
 common = { workspace = true }
 dcl_js = { workspace = true }
 dcl_types = { workspace = true }
 dcl_component = { workspace = true }
 dcl_wasmtime = { workspace = true }
+dcl_deno = { workspace = true, optional = true }
 system_bridge = { workspace = true }
 platform = { workspace = true }
 

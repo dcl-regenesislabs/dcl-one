@@ -59,6 +59,16 @@ desktop may use `ws://` and reach loopback and LAN addresses; every other scene,
 every non-preview scene on the authoritative server, needs `wss://` to a public address. Link-local and metadata addresses stay blocked in every mode. TLS
 certificates are checked against the operating system's trust store.
 
+On web, a scene's Fetch and WebSocket go through the same permission, the same limits (five
+requests and thirty-two sockets a scene, the caps on what a socket buffers and receives, and on
+a scene server the request deadline and response size) and the same `wss://` rule. The browser
+resolves names and makes the connections, so the address rule covers what a URL itself says:
+an address written in it, or `localhost`, is refused where native would refuse it. A name
+that resolves to a private address, and an address a redirect leads to, are left to the
+browser's own local-network protection. A request carries no cookies and no referrer. The
+client follows redirects; a scene server fails a request that is redirected. None of this
+applies to a page opened with `sceneJs`, which runs scenes outside the scene container.
+
 Use HTTPS for remote deployments. Plain HTTP sends signed headers and any request
 credentials in cleartext.
 

@@ -1,14 +1,12 @@
-//! A scene's WebSocket connection, whichever engine runs the scene: the rules for its URL and
-//! the addresses it dials, the opening handshake, the task that moves its frames, and the caps
-//! on what a scene may hold. Nothing here knows how the scene is told of any of it.
+//! A scene's WebSocket connection on native, whichever engine runs the scene: the addresses it
+//! dials, the opening handshake and the task that moves its frames. The rules for its URL and
+//! the caps on what a scene may hold are `dcl_js::socket_policy`'s, named here for what
+//! carries the frames. Nothing here knows how the scene is told of any of it.
 
 use std::{
     net::SocketAddr,
     rc::Rc,
-    sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, OnceLock,
-    },
+    sync::{atomic::Ordering, Arc, OnceLock},
     time::Duration,
 };
 
@@ -37,18 +35,18 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 
-pub(crate) const MAX_OPEN_SOCKETS: usize = 32;
-pub(crate) const MAX_WS_BUFFERED_BYTES: usize = 8 * 1024 * 1024;
-/// Charged per queued message on top of its payload, so empty sends also fill the cap.
-pub(crate) const MESSAGE_OVERHEAD: usize = 64;
-/// Inbound messages of this size or more, per frame or reassembled from fragments, close the
-/// socket before the payload is buffered.
-pub(crate) const MAX_INBOUND_MESSAGE_BYTES: usize = 1024 * 1024;
+// The scene's allowance, which is the same on either platform.
+#[allow(unused_imports)]
+pub(crate) use dcl_js::socket_policy::{
+    add_within, parse_target, take_slot, Backlog, SlotGuard, WsTarget, CLOSE_ABNORMAL,
+    HANDSHAKE_TIMEOUT, MAX_INBOUND_MESSAGE_BYTES, MAX_OPEN_SOCKETS, MAX_PROTOCOLS_BYTES,
+    MAX_URL_BYTES, MAX_WS_BUFFERED_BYTES, MESSAGE_OVERHEAD,
+};
+
 /// Received events waiting for the scene to read them. The reader stops reading the socket
 /// while this is full, so a socket holds at most this many decoded messages plus the one
 /// waiting to be queued.
 pub(crate) const INBOUND_QUEUE: usize = 1;
-pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Response heads larger than this fail the handshake.
 pub(crate) const MAX_RESPONSE_HEAD_BYTES: usize = 64 * 1024;
 /// How long a socket waits for the peer's close frame, from when its own close frame is
@@ -57,11 +55,8 @@ pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long `close()` waits for queued sends and the close frame to be written before the
 /// socket is dropped, so a peer that stops reading still frees the slot.
 pub(crate) const CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
-pub(crate) const MAX_URL_BYTES: usize = 8 * 1024;
-pub(crate) const MAX_PROTOCOLS_BYTES: usize = 4 * 1024;
 
 pub(crate) const CLOSE_NO_STATUS: u16 = 1005;
-pub(crate) const CLOSE_ABNORMAL: u16 = 1006;
 
 /// Looks up the addresses a socket may dial. Every answer is vetted again with
 /// [`common::util::validate_public_addrs`] before anything is dialled.
@@ -110,136 +105,6 @@ impl Default for WsNet {
     }
 }
 
-/// One of a scene's [`MAX_OPEN_SOCKETS`]. Shared by the resource and the task that owns the
-/// stream, and released by whichever lets go first: closing the resource frees it at once,
-/// while an aborted task drops its stream only when the runtime next polls it.
-pub(crate) struct SlotGuard {
-    slots: Arc<AtomicUsize>,
-    released: AtomicBool,
-}
-
-impl SlotGuard {
-    pub(crate) fn release(&self) {
-        if !self.released.swap(true, Ordering::SeqCst) {
-            self.slots.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
-}
-
-impl Drop for SlotGuard {
-    fn drop(&mut self) {
-        self.release();
-    }
-}
-
-/// One more of the sockets counted in `slots`, unless the scene holds [`MAX_OPEN_SOCKETS`].
-pub(crate) fn take_slot(slots: &Arc<AtomicUsize>) -> Result<Arc<SlotGuard>, anyhow::Error> {
-    if !add_within(slots, 1, MAX_OPEN_SOCKETS) {
-        anyhow::bail!("WebSocket refused: the scene already holds {MAX_OPEN_SOCKETS} sockets");
-    }
-    Ok(Arc::new(SlotGuard {
-        slots: slots.clone(),
-        released: AtomicBool::new(false),
-    }))
-}
-
-/// Adds `add` unless the total would pass `max`.
-pub(crate) fn add_within(counter: &AtomicUsize, add: usize, max: usize) -> bool {
-    let mut current = counter.load(Ordering::SeqCst);
-    loop {
-        let Some(next) = current.checked_add(add).filter(|next| *next <= max) else {
-            return false;
-        };
-        match counter.compare_exchange(current, next, Ordering::SeqCst, Ordering::SeqCst) {
-            Ok(_) => return true,
-            Err(actual) => current = actual,
-        }
-    }
-}
-
-pub(crate) struct WsTarget {
-    pub(crate) uri: http::Uri,
-    /// `scheme://host:port`, what the permission prompt shows.
-    pub(crate) origin: String,
-    /// The URL host as the resolver takes it, with IPv6 literals bracketed.
-    pub(crate) resolve_host: String,
-    /// The host for TLS server-name checks, without brackets; `None` for `ws`.
-    pub(crate) tls_host: Option<String>,
-    pub(crate) port: u16,
-    pub(crate) protocols: Vec<String>,
-}
-
-pub(crate) fn parse_target(
-    url: &str,
-    protocols: &str,
-    allow_private: bool,
-) -> Result<WsTarget, anyhow::Error> {
-    if url.len() > MAX_URL_BYTES {
-        anyhow::bail!("WebSocket URL is longer than {MAX_URL_BYTES} bytes");
-    }
-    let mut parsed = url::Url::parse(url)?;
-    let secure = match parsed.scheme() {
-        "wss" => true,
-        "ws" => false,
-        _ => anyhow::bail!("WebSocket URL must use ws:// or wss://"),
-    };
-    if !secure && !allow_private {
-        anyhow::bail!("WebSocket URL scheme must be `wss`");
-    }
-    if parsed.fragment().is_some() {
-        anyhow::bail!("WebSocket URL must not have a fragment");
-    }
-    let host = parsed
-        .host_str()
-        .filter(|host| !host.is_empty())
-        .ok_or_else(|| anyhow!("WebSocket URL has no host"))?
-        .to_owned();
-    let port = parsed
-        .port_or_known_default()
-        .filter(|port| *port != 0)
-        .ok_or_else(|| anyhow!("WebSocket URL has no usable port"))?;
-    // credentials in the URL are never sent
-    let _ = parsed.set_username("");
-    let _ = parsed.set_password(None);
-    let uri: http::Uri = parsed.as_str().parse()?;
-    let origin = format!("{}://{host}:{port}", parsed.scheme());
-
-    if protocols.len() > MAX_PROTOCOLS_BYTES {
-        anyhow::bail!("WebSocket protocols are longer than {MAX_PROTOCOLS_BYTES} bytes");
-    }
-    let protocols: Vec<String> = if protocols.is_empty() {
-        Vec::new()
-    } else {
-        protocols.split(", ").map(str::to_owned).collect()
-    };
-    for (i, protocol) in protocols.iter().enumerate() {
-        if protocol.is_empty() || !protocol.bytes().all(is_token_byte) {
-            anyhow::bail!("invalid WebSocket protocol `{protocol}`");
-        }
-        if protocols[..i]
-            .iter()
-            .any(|other| other.eq_ignore_ascii_case(protocol))
-        {
-            anyhow::bail!("WebSocket protocol `{protocol}` is repeated");
-        }
-    }
-
-    let tls_host = secure.then(|| common::util::strip_ipv6_brackets(&host).to_owned());
-    Ok(WsTarget {
-        uri,
-        origin,
-        resolve_host: host,
-        tls_host,
-        port,
-        protocols,
-    })
-}
-
-// RFC 9110 tchar
-fn is_token_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
-}
-
 pub(crate) enum ConnectError {
     /// Policy: the user, the address policy or the scene's limits.
     Refused(anyhow::Error),
@@ -264,23 +129,6 @@ pub(crate) enum Inbound {
     Binary(Vec<u8>),
     Close(u16, String),
     Error(String),
-}
-
-/// Outbound messages queued but not yet written.
-#[derive(Default)]
-pub(crate) struct Backlog {
-    /// Payload bytes, as `bufferedAmount` reports them.
-    pub(crate) bytes: AtomicUsize,
-    /// Payload bytes plus [`MESSAGE_OVERHEAD`] per message, held under the cap.
-    pub(crate) charged: AtomicUsize,
-}
-
-impl Backlog {
-    pub(crate) fn release(&self, len: usize) {
-        self.bytes.fetch_sub(len, Ordering::SeqCst);
-        self.charged
-            .fetch_sub(len + MESSAGE_OVERHEAD, Ordering::SeqCst);
-    }
 }
 
 /// The connection to `target`, made within the handshake's deadline.

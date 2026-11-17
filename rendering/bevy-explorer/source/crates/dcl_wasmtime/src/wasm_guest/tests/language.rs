@@ -136,7 +136,7 @@ fn a_scene_has_form_data_and_no_global() {
 }
 
 /// A script and its `run`, as a scene for both engines to run.
-fn as_a_scene(script: &str) -> String {
+pub(super) fn as_a_scene(script: &str) -> String {
     format!(
         r#"
         const {{ crdtSendToRenderer }} = require('~system/EngineApi');

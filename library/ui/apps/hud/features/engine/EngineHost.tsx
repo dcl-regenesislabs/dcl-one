@@ -51,6 +51,9 @@ function injectEngine(): void {
   // space; base64 has no spaces, so each one was a `+`.
   const pulseCertificateHash = params.get('pulseCertificateHash')?.replaceAll(' ', '+')
   if (pulseCertificateHash) window.__bevyPulseCertificateHash = pulseCertificateHash
+  // Another page switch, gated the same way: engine.js hands it to the scene sandboxes, which
+  // then run scenes in their own javascript engine, for the browser's debugger.
+  if (params.has('sceneJs')) window.__bevySceneJs = true
 
   // The engine's signer for an identity whose key the web shell holds (crates/wallet remote_signer):
   // the ephemeral address and the message to sign, answered with the signature's hex.
@@ -80,6 +83,9 @@ declare global {
     // The SHA-256 (hex or base64) of a self-signed Pulse server's certificate to pin the
     // WebTransport connection to; boot.js passes it to engine_set_pulse_certificate_hash.
     __bevyPulseCertificateHash?: string
+    // Has the scene sandboxes run scenes in their own javascript engine, not the scene container
+    // (deploy/web/engine/sandbox_host.js `sceneJs`).
+    __bevySceneJs?: boolean
     __signMessage?: (signer: string, message: string) => Promise<string>
   }
 }

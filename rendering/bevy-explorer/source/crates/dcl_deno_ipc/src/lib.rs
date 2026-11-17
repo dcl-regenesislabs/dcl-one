@@ -84,6 +84,14 @@ pub static NEW_SCENE_SENDER: Lazy<
 /// and for tests, which build a fresh runtime per app and must not kill the process.
 pub static EXIT_ON_SIDECAR_LOSS: AtomicBool = AtomicBool::new(false);
 
+/// Set before `init_runtime` to have the sidecar run every scene's javascript in V8 instead
+/// of the wasm container. Only a sidecar built with the `v8` feature can: any other says so
+/// and runs them in the container.
+pub static SCENES_IN_V8: AtomicBool = AtomicBool::new(false);
+
+/// What the sidecar is started with, after its socket's name, to run scenes in V8.
+pub const V8_ARGUMENT: &str = "--v8";
+
 // A fresh runtime is created for each test app. A 16-bit random suffix can
 // collide with a previous runtime that is still shutting down in this process.
 // The random starting point also separates endpoints after a PID is reused.
@@ -143,6 +151,9 @@ pub fn init_runtime() -> anyhow::Result<()> {
             .arg(name_str)
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
+        if SCENES_IN_V8.load(Ordering::SeqCst) {
+            command.arg(V8_ARGUMENT);
+        }
         // A console-subsystem child spawned by the GUI-subsystem app has no console to
         // inherit, so windows pops a visible one; suppress it. The inherited handles
         // still carry output to the parent's console when it has one (console builds).

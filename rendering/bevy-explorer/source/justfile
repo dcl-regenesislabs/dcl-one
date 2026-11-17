@@ -15,7 +15,7 @@ nixos_vulkan := if path_exists("/run/opengl-driver/share") == "true" { 'XDG_DATA
 
 # build the wasm engine into deploy/web/engine/pkg, then serve the react-web page (which hosts
 # the engine + live bridge-scene preview) and open a browser at the vite dev server.
-wasm: ts-bindings
+wasm: ts-bindings _web-scene-runtime
     RUSTUP_TOOLCHAIN={{wasm_toolchain}} wasm-pack build --target web --out-dir ./deploy/web/engine/pkg --no-default-features --features="livekit,social"
     rm -f ./deploy/web/engine/pkg/.gitignore
     WASM_SIZE=$(wc -c < ./deploy/web/engine/pkg/webgpu_build_bg.wasm) && echo "{\"wasmSize\":${WASM_SIZE}}" > ./deploy/web/engine/pkg/manifest.json
@@ -85,18 +85,36 @@ _scene-runtime-if-missing:
     fi
     just scene-runtime
 
+# put what scenes run in on web where the page fetches it: the interpreter guest (pkg-guest), and
+# the rewrite of a deployed scene onto its native core as a module of its own, with its tables
+# and its library (pkg-rewrite). The module is built from its own folder: built from here it
+# would take the engine's wasm flags (threads, a memory handed in).
+_web-scene-runtime: _scene-runtime-if-missing
+    mkdir -p deploy/web/engine/pkg-guest deploy/web/engine/pkg-rewrite
+    cp assets/scene-runtime/js_guest.wasm deploy/web/engine/pkg-guest/js_guest.wasm
+    cd ../wasm-guests/scene-preprocess && cargo build --release --lib --target wasm32-unknown-unknown
+    cp ../wasm-guests/scene-preprocess/target/wasm32-unknown-unknown/release/scene_preprocess.wasm deploy/web/engine/pkg-rewrite/scene_preprocess.wasm
+    cp assets/scene-runtime/tables.txt deploy/web/engine/pkg-rewrite/tables.txt
+    cp assets/scene-runtime/library.js deploy/web/engine/pkg-rewrite/library.js
+
+# `just v8=true native-debug --v8 --inspect <scene hash>` builds V8 into the scene host and the
+# inspect button into the app; `--v8` then runs every scene's javascript in V8, to debug it
+v8 := "false"
+host_features := if v8 == "true" { "--features v8" } else { "" }
+app_features := if v8 == "true" { "--features inspect" } else { "" }
+
 # build + run the native app (debug) with the CEF react HUD. extra args pass through, e.g.
 #   just native-debug --realm https://realm-provider-ea.decentraland.org/main
 native-debug *ARGS: _sources _bundle-native-if-stale _scene-runtime-if-missing
-    cargo build --package dcl_deno_ipc
+    cargo build --package dcl_deno_ipc {{host_features}}
     cargo build --bin decentra-bevy-cef
-    {{nixos_vulkan}} cargo run --bin decentra-bevy -- "$@"
+    {{nixos_vulkan}} cargo run --bin decentra-bevy {{app_features}} -- "$@"
 
 # build + run the native app (release) with the CEF react HUD
 native-release *ARGS: _sources _bundle-native-if-stale _scene-runtime-if-missing
-    cargo build --release --package dcl_deno_ipc
+    cargo build --release --package dcl_deno_ipc {{host_features}}
     cargo build --release --bin decentra-bevy-cef
-    {{nixos_vulkan}} cargo run --release --bin decentra-bevy -- "$@"
+    {{nixos_vulkan}} cargo run --release --bin decentra-bevy {{app_features}} -- "$@"
 
 # cargo reads bevy and the forked crates from ../bevy and ../forks, which are not tracked: write the
 # ones that are missing or stale from ../patches. scripts/gen-ts-bindings.sh calls the same script

@@ -1,5 +1,5 @@
 // The rewrite of a deployed scene's javascript onto the interpreter guest's native core
-// (wasm-guests/scene-preprocess), for the `sceneRewrite` page parameter: the scene's own copy
+// (wasm-guests/scene-preprocess): the scene's own copy
 // of the SDK's engine is found by what was learnt of each SDK, and a library that works with
 // the guest's core is put in its place. A bundle of no SDK the tables know is run as it is.
 

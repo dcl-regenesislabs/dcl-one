@@ -18,35 +18,27 @@ const compileSceneRuntime = () =>
     throw e;
   }));
 
-// PROOF OF CONCEPT. With `sceneInterpreter` in the page's parameters, javascript scenes run in
-// the interpreter guest (wasm-guests/js-guest) instead of the worker's own javascript engine.
-// Read from the entry url: the page rewrites its query string later, without this parameter.
-const interpreterAsked = new URLSearchParams(globalThis.location?.search).has("sceneInterpreter");
-// The system scene runs in the guest too, unless `sceneSystemJs` keeps it in the worker's own
-// engine, which is for telling the two apart.
-const systemInGuest =
-  interpreterAsked && !new URLSearchParams(globalThis.location?.search).has("sceneSystemJs");
 // PROOF OF CONCEPT measurement: `sceneProfile` has each worker log its scene's time per tick.
 const profileAsked = new URLSearchParams(globalThis.location?.search).has("sceneProfile");
+
+// The interpreter guest (wasm-guests/js-guest) that javascript scenes run in, the system scene
+// too, compiled once for every worker. A host made with `sceneJs` runs them in the worker's own
+// javascript engine instead, where the browser's debugger can step through a scene, and fetches
+// none of this.
 let interpreterModule;
 const compileInterpreter = () =>
-  interpreterAsked
-    ? (interpreterModule ??= WebAssembly.compileStreaming(
-        fetch(new URL("./pkg-guest/js_guest.wasm", import.meta.url))
-      ).catch((e) => {
-        interpreterModule = undefined;
-        throw e;
-      }))
-    : undefined;
+  (interpreterModule ??= WebAssembly.compileStreaming(
+    fetch(new URL("./pkg-guest/js_guest.wasm", import.meta.url))
+  ).catch((e) => {
+    interpreterModule = undefined;
+    throw e;
+  }));
 
-// PROOF OF CONCEPT. With `sceneRewrite` as well, a scene's javascript is first rewritten onto
-// the guest's native core (scene_rewrite.js), where it is of an SDK the rewrite knows. What
-// that needs is fetched once: its module, its tables as one text, and the library it puts in.
-const rewriteAsked =
-  interpreterAsked && new URLSearchParams(globalThis.location?.search).has("sceneRewrite");
+// A scene's javascript is first rewritten onto the guest's native core (scene_rewrite.js), where
+// it is of an SDK the rewrite knows. What that needs is fetched once: its module, its tables as
+// one text, and the library it puts in.
 let rewriterLoaded;
 const loadRewriter = () => {
-  if (!rewriteAsked) return undefined;
   const text = async (name) => {
     const response = await fetch(new URL(`./pkg-rewrite/${name}`, import.meta.url));
     if (!response.ok) throw new Error(`pkg-rewrite/${name}: ${response.status}`);
@@ -69,10 +61,12 @@ const loadRewriter = () => {
 /**
  * @param {{ compiledModule: WebAssembly.Module, sharedMemory: WebAssembly.Memory,
  *           bridgeSession?: string, onWorkerCrash: (e: ErrorEvent) => void,
- *           role?: "server" }} engine
+ *           role?: "server", sceneJs?: boolean }} engine
+ *   `sceneJs`: run javascript scenes in the worker's own engine, not the interpreter guest (the
+ *   host page's `sceneJs` switch, which it puts to the user first)
  * @returns {{ spawn: () => Promise<void>, terminate: (sceneId: bigint) => void }}
  */
-export function createSandboxHost({ compiledModule, sharedMemory, bridgeSession, onWorkerCrash, role }) {
+export function createSandboxHost({ compiledModule, sharedMemory, bridgeSession, onWorkerCrash, role, sceneJs }) {
   // Live sandbox workers by scene id (BigInt), for kill escalation — see terminate_sandbox.
   // Entries are added on SCENE_READY (a worker reports which scene it popped from the shared
   // queue) and removed on SHUTDOWN_COMPLETE (the worker's dying ack, posted on every exit
@@ -166,8 +160,10 @@ export function createSandboxHost({ compiledModule, sharedMemory, bridgeSession,
     // the engine waits on this for its queued scene, so keep trying rather than fail it
     while (!sceneModule) {
       try {
-        interpreter = await compileInterpreter();
-        rewriter = await loadRewriter();
+        if (!sceneJs) {
+          interpreter = await compileInterpreter();
+          rewriter = await loadRewriter();
+        }
         sceneModule = await compileSceneRuntime();
       } catch (e) {
         console.error("[Main JS] scene runtime failed to load; retrying", e);
@@ -226,7 +222,6 @@ export function createSandboxHost({ compiledModule, sharedMemory, bridgeSession,
             shutdownToken,
             sceneModule,
             interpreterModule: interpreter,
-            systemInGuest,
             rewriter,
             profile: profileAsked,
             sceneRoutes: routes,

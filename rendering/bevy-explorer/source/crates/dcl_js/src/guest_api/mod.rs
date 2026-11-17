@@ -136,6 +136,7 @@ services! {
     "WebSocket" => web_socket with stream,
     "Intl" => intl,
     "BevyExplorerApi" => bevy_explorer_api,
+    "LocalStorage" => local_storage,
 }
 
 const METHODS_PER_SERVICE: i32 = 256;

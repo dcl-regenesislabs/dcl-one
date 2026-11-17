@@ -750,8 +750,8 @@ pub fn is_forbidden_ip(ip: &std::net::IpAddr) -> bool {
 /// non-public (defeats a literal private IP and static-DNS pointers to internal hosts).
 /// `allow_private` permits the local network for preview and trusted native system scenes,
 /// while excluding link-local and cloud metadata addresses.
-/// Native-only: it is invoked exclusively from the native request-executing ops; the
-/// wasm/web client relies on the browser's own network sandbox.
+/// Native-only: it resolves the host. A browser resolves and dials by itself, so the web
+/// client checks what a URL says without a resolver ([`assert_public_literal`]).
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn assert_public_url(url_str: &str, allow_private: bool) -> Result<(), anyhow::Error> {
     let url = url::Url::parse(url_str)?;
@@ -771,11 +771,35 @@ pub async fn assert_public_url(url_str: &str, allow_private: bool) -> Result<(),
     Ok(())
 }
 
+/// The part of [`assert_public_url`] that needs no resolver, which every scene request and
+/// socket passes on either platform: the scheme, and a host that is an address or a name for
+/// this machine (`localhost`), held to the same rule as a resolved address. Any other name
+/// passes here: natively the resolver vets what it resolves to, and in a browser nothing can.
+pub fn assert_public_literal(url_str: &str, allow_private: bool) -> Result<(), anyhow::Error> {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    let url = url::Url::parse(url_str)?;
+    match url.scheme() {
+        "https" | "http" | "wss" | "ws" => {}
+        other => anyhow::bail!("scheme `{other}` is not allowed"),
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow::anyhow!("request URL has no host"))?
+        .trim_end_matches('.');
+    let ip = match strip_ipv6_brackets(host).parse::<IpAddr>() {
+        Ok(ip) => ip,
+        Err(_) if host == "localhost" || host.ends_with(".localhost") => {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        }
+        Err(_) => return Ok(()),
+    };
+    validate_public_addrs(&[SocketAddr::new(ip, 0)], allow_private)
+}
+
 /// True for addresses on this machine or its local network: loopback and RFC1918 / IPv6
 /// unique-local. Deliberately EXCLUDES link-local (`169.254/16`, `fe80::/10`) so cloud
 /// metadata (`169.254.169.254` and `fd00:ec2::254`) stays unreachable even where local
 /// network access is permitted. This is the set that `allow_private` opens up.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn is_private_lan(ip: &std::net::IpAddr) -> bool {
     use std::net::IpAddr;
     match ip {
@@ -793,25 +817,21 @@ pub fn is_private_lan(ip: &std::net::IpAddr) -> bool {
 
 /// The error [`validate_public_addrs`] returns, so callers can tell a policy refusal from a
 /// network failure.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub struct NonPublicAddress;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl std::fmt::Display for NonPublicAddress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("request to a non-public address is not allowed")
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl std::error::Error for NonPublicAddress {}
 
 /// Reject the set unless EVERY address is public (or, under `allow_private`, on the local
 /// network) with [`NonPublicAddress`]. Whole-set rejection is deliberate — see
 /// [`resolve_public_addrs`]. This is the pure validation step, shared by the fetch resolver
 /// and the scene WebSocket, which re-validates its resolver's answer before dialling it.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn validate_public_addrs(
     addrs: &[std::net::SocketAddr],
     allow_private: bool,
@@ -983,6 +1003,61 @@ mod tests {
         let pubip: IpAddr = "8.8.8.8".parse().unwrap();
         assert!(!is_private_lan(&pubip));
         assert!(!is_forbidden_ip(&pubip));
+    }
+
+    /// What a URL says without resolving anything: an address in any of the forms a URL can
+    /// write one, and a name for this machine, are held to the address rule; a name that has
+    /// to be resolved passes, as does a public address.
+    #[test]
+    fn a_url_naming_a_non_public_address_is_refused_without_a_resolver() {
+        let refused = [
+            "http://127.0.0.1/",
+            "https://127.0.0.1:8443/path",
+            "http://2130706433/",
+            "http://0x7f.1/",
+            "http://[::1]/",
+            "http://[::ffff:10.0.0.1]/",
+            "ws://10.0.0.1/",
+            "wss://192.168.1.1/",
+            "http://100.64.0.1/",
+            "http://localhost/",
+            "http://LOCALHOST./",
+            "https://scene.localhost:3000/",
+        ];
+        for url in refused {
+            assert!(assert_public_literal(url, false).is_err(), "{url}");
+            // the local network is the privileged scene's to reach
+            assert!(
+                assert_public_literal(url, true).is_ok() || url.contains("100.64"),
+                "{url}"
+            );
+        }
+        // link-local and metadata stay refused for a privileged scene too
+        for url in [
+            "http://169.254.169.254/latest/meta-data",
+            "http://[fd00:ec2::254]/",
+            "http://[fe80::1]/",
+            "http://100.64.0.1/",
+        ] {
+            assert!(assert_public_literal(url, false).is_err(), "{url}");
+            assert!(assert_public_literal(url, true).is_err(), "{url}");
+        }
+        for url in [
+            "https://example.org/",
+            "http://8.8.8.8/",
+            "wss://echo.example:443/socket",
+            "https://localhost.example/",
+        ] {
+            assert!(assert_public_literal(url, false).is_ok(), "{url}");
+        }
+        for url in [
+            "file:///etc/passwd",
+            "data:text/plain,hi",
+            "ftp://example.org/",
+            "nonsense",
+        ] {
+            assert!(assert_public_literal(url, true).is_err(), "{url}");
+        }
     }
 
     /// End-to-end on the shared primitive both the fetch resolver and the scene WebSocket

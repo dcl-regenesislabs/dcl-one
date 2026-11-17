@@ -5,9 +5,6 @@ mod cancel_tests;
 mod fetch_response_body_resource;
 // what sends a scene's requests, whichever engine runs it: shared with `dcl_wasmtime`
 #[allow(dead_code)]
-#[path = "../../../../dcl_wasmtime/src/fetch/request_budget.rs"]
-mod request_budget;
-#[allow(dead_code)]
 #[path = "../../../../dcl_wasmtime/src/fetch/transport.rs"]
 mod transport;
 

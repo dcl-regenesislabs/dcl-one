@@ -1,26 +1,20 @@
-//! PROOF OF CONCEPT. The native host's WebSocket client for a scene in a wasm guest
-//! (`dcl_js::web_socket`): the connection a JavaScript scene's `WebSocket` gets (`transport`),
-//! through the same checks. The URL and protocols and then the Websocket permission, as
-//! `op_ws_create` has them; then the scene's allowance of sockets, the addresses dialled, the
-//! handshake's deadline, and the caps on what is buffered and received.
+//! PROOF OF CONCEPT. What carries the sockets of a scene in a wasm guest on native
+//! (`dcl_js::web_socket`), once `dcl_js::socket_policy` has permitted them: the connection a
+//! JavaScript scene's `WebSocket` gets (`transport`). The scene's allowance of sockets, the
+//! addresses dialled, the handshake's deadline, and the caps on what is buffered and received.
 
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    },
+    sync::{atomic::AtomicUsize, Arc},
 };
 
-use common::rpc::{RpcCall, RpcResultSender};
+pub(crate) use dcl_js::socket_policy::open_sockets;
 use dcl_js::{
-    web_socket::{
-        refused, Connection, Outgoing, SocketControl, SocketEvent, SocketEvents, WebSocketClient,
-    },
+    socket_policy::{count, SocketSlots},
+    web_socket::{Connection, Outgoing, SocketControl, SocketEvent, WebSocketClient},
     State,
 };
-use dcl_types::{RpcCalls, SceneResourceCounters};
 use futures_util::{stream, StreamExt};
 use tokio::{
     sync::{mpsc, Notify},
@@ -36,124 +30,18 @@ use super::{
     },
 };
 
-/// The scene's side of a socket: what its URL and protocols are refused for, then the
-/// Websocket permission, then `network` (the network itself when `None`). The scene's state is
-/// held weakly: the client lives in it.
+/// The scene's client (`dcl_js::socket_policy`), over `network`: the network itself when
+/// `None`, as one of the sockets this scene may hold at once.
 pub(crate) fn client<S: State + 'static>(
     state: &Rc<RefCell<S>>,
     network: Option<WebSocketClient>,
 ) -> WebSocketClient {
-    let scene = Rc::downgrade(state);
     let network = network.unwrap_or_else(|| {
-        let slots = Slots::default();
+        let slots = SocketSlots::default();
         state.borrow_mut().put(slots.clone());
-        self::network(scene.clone(), slots.0)
+        self::network(Rc::downgrade(state), slots.0)
     });
-    WebSocketClient::new(move |url, protocols| {
-        let origin = scene
-            .upgrade()
-            .ok_or_else(|| "the scene has ended".to_owned())
-            .and_then(|scene| {
-                let allow_private = allow_private_network(&*scene.borrow());
-                parse_target(&url, &protocols.join(", "), allow_private)
-                    .map(|target| target.origin)
-                    .map_err(|error| error.to_string())
-            });
-        let origin = match origin {
-            Ok(origin) => origin,
-            Err(error) => {
-                count(&scene, |c| c.ws_refused += 1);
-                return refused(error);
-            }
-        };
-        let scene = scene.clone();
-        let network = network.clone();
-        let opened = Rc::new(RefCell::new(None));
-        let control = Rc::new(Opened(opened.clone()));
-        let events = stream::once(async move {
-            let asked = scene.upgrade().ok_or("the scene has ended")?;
-            if let Err(denied) = ask_permission(&asked, origin).await {
-                count(&scene, |c| c.ws_refused += 1);
-                return Err(denied);
-            }
-            Ok(network.open(url, protocols))
-        })
-        .flat_map(
-            move |connection: Result<Connection, String>| -> SocketEvents {
-                match connection {
-                    Ok(connection) => {
-                        *opened.borrow_mut() = Some(connection.control);
-                        connection.events
-                    }
-                    Err(error) => Box::pin(stream::iter([Err(error)])),
-                }
-            },
-        );
-        Connection {
-            events: Box::pin(events),
-            control,
-        }
-    })
-}
-
-// The user's answer for a socket to `origin`, which is what the prompt shows.
-async fn ask_permission(scene: &Rc<RefCell<impl State>>, origin: String) -> Result<(), String> {
-    let (sx, rx) = RpcResultSender::channel();
-    scene
-        .borrow_mut()
-        .borrow_mut::<RpcCalls>()
-        .push(RpcCall::RequestGenericPermission {
-            ty: common::structs::PermissionType::Websocket,
-            message: Some(origin),
-            response: sx,
-        })
-        .map_err(|error| error.to_string())?;
-    match rx.await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err("User denied the WebSocket".to_owned()),
-        Err(_) => Err("the WebSocket permission request was dropped".to_owned()),
-    }
-}
-
-/// The sockets the scene holds of its allowance: connecting, open, and closing.
-#[derive(Clone, Default)]
-struct Slots(Arc<AtomicUsize>);
-
-/// The scene's sockets held, for its statistics.
-pub(crate) fn open_sockets(state: &impl State) -> u64 {
-    state
-        .try_borrow::<Slots>()
-        .map_or(0, |slots| slots.0.load(Ordering::SeqCst) as u64)
-}
-
-// Counts in the scene's statistics, while there is a scene.
-fn count<S: State>(scene: &Weak<RefCell<S>>, f: impl FnOnce(&mut SceneResourceCounters)) {
-    if let Some(scene) = scene.upgrade() {
-        if let Some(counters) = scene.borrow_mut().try_borrow_mut::<SceneResourceCounters>() {
-            f(counters);
-        }
-    }
-}
-
-// The socket `network` opened, once the permission is given.
-struct Opened(Rc<RefCell<Option<Rc<dyn SocketControl>>>>);
-
-impl Opened {
-    fn socket(&self) -> Result<Rc<dyn SocketControl>, String> {
-        self.0
-            .borrow()
-            .clone()
-            .ok_or_else(|| "the socket is not open".to_owned())
-    }
-}
-
-impl SocketControl for Opened {
-    fn send(&self, data: Outgoing) -> Result<(), String> {
-        self.socket()?.send(data)
-    }
-    fn close(&self, code: Option<u16>, reason: Option<String>) -> Result<(), String> {
-        self.socket()?.close(code, reason)
-    }
+    dcl_js::socket_policy::client(state, network)
 }
 
 /// What carries a permitted socket's frames: a connection of `transport`, one of the sockets

@@ -2,7 +2,6 @@
 //! reaches it through (`guest`).
 
 pub(crate) mod guest;
-mod request_budget;
 mod transport;
 
 pub(crate) use transport::{allow_private_network, outstanding_calls};

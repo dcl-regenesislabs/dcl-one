@@ -256,8 +256,13 @@ pub struct DecentralandArguments {
     /// Echo scene logs to the console
     #[arg(long = "scene_log_to_console", help_heading = DEBUG)]
     pub scene_log_to_console: bool,
-    /// Deprecated: native scenes no longer run in an engine a debugger can attach to. Debug a
-    /// scene's javascript in the web client
+    /// Run every scene's javascript in V8 instead of the wasm container, where a debugger can
+    /// attach (`--inspect`). Needs a scene host built with `--features v8`
+    #[cfg(not(target_arch = "wasm32"))]
+    #[arg(long, help_heading = DEBUG)]
+    pub v8: bool,
+    /// Pause that scene's js runtime until a debugger (e.g. chrome://inspect) attaches. Needs
+    /// `--v8`
     #[arg(long, value_name = "scene_hash", help_heading = DEBUG)]
     pub inspect: Option<String>,
     /// Target fps (default 60; overridden by the refresh rate when vsync is on). Also `/fps`

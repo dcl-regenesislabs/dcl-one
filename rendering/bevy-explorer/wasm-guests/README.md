@@ -199,17 +199,25 @@ npx sdk-commands build --skip-install
 
 ### Running JavaScript scenes in the guest
 
-- Native: nothing to set. The guest is the only engine the native client has: `just
-  scene-runtime` (in `source`) builds it into `source/assets/scene-runtime/js_guest.wasm`, and
-  `just native-debug` does that where it has not been done. `DCL_SCENE_INTERPRETER` names
-  another build of the guest to run in its place.
-- Web: add `sceneInterpreter` to the page's parameters. `poc/build_web.sh` copies the guest to
+- Native: nothing to set. `just scene-runtime` (in `source`) builds the guest into
+  `source/assets/scene-runtime/js_guest.wasm`, and `just native-debug` does that where it has
+  not been done. `DCL_SCENE_INTERPRETER` names another build of the guest to run in its place.
+- Web: nothing to set. `just wasm` copies the guest to
   `source/deploy/web/engine/pkg-guest/js_guest.wasm`, where the page fetches it.
 
-Every JavaScript scene then runs in the guest, the movement scene included. On native that
-includes the system scene too; on web the system scene still runs in the worker's own engine.
-V8 is no longer in the native client: `source/crates/dcl_deno` is kept for the guest's tests
-(`source/crates/dcl_wasmtime`) to compare with.
+Every JavaScript scene runs in the guest, the movement scene and the system scene included.
+
+To debug a scene's JavaScript, run scenes outside the guest:
+
+- Native: V8 is behind a feature of the scene host (`source/crates/dcl_deno_ipc`, `v8`), which
+  the default build leaves out. `just v8=true native-debug --v8` builds it in and runs every
+  JavaScript scene in V8; add `--inspect <scene hash>` to hold that scene until a debugger
+  attaches. Without `--v8` the same build runs scenes in the guest. `source/crates/dcl_deno` is
+  also what the guest's tests (`source/crates/dcl_wasmtime`) compare with.
+- Web: add `sceneJs` to the page's parameters. Scenes then run in the sandbox worker's own
+  JavaScript engine, where the browser's debugger can step through them. A scene is less
+  tightly confined there, so the page asks before it starts, as it does for the other
+  parameters a link must not set unseen.
 
 The system scene's API (`~system/BevyExplorerApi`) is the module V8 runs
 (`source/crates/dcl_js/src/modules/SystemApi.js`), run by the guest as it is: the guest gives it
@@ -224,12 +232,23 @@ DCL_BRIDGE_SCENE=<the script under source/assets/bridge-scene> \
   cargo test -p dcl_wasmtime -- bevy_explorer_api --include-ignored --nocapture
 ```
 
+A scene's `localStorage` is the host's to keep (`source/crates/dcl_js/src/local_storage.rs`),
+out of the scene's reach: the guest's object (`js-guest/src/prelude.js`) asks for each
+operation by name (`LocalStorage/Op`, `source/crates/dcl_js/src/guest_api/local_storage.rs`).
+An entry is kept by the player it was stored for, the store holds 10 MiB at the most, and the
+whole of it is one JSON object, saved at each change: on native to `local_storage.json` in the
+folder the scene's storage has always had (`LocalStorage/<digest of its storage root>` in the
+app's local data, which the engine's command to clear a scene's storage removes), and on web
+to the scene's file in the page's private file system, the one a scene run with `sceneJs`
+keeps its own in. What a scene stored on native while it ran in V8 is in that engine's own
+database in the same folder, and is not read. Keys are listed in sorted order.
+
 ### Rewriting a scene onto the guest's native core
 
-A deployed scene carries its own copy of the SDK's engine, which the guest interprets. With
-the rewrite switched on as well, a scene of an SDK the rewrite has a table for has that engine
-replaced, as it starts, by a library that works with the guest's native core
-(`scene-preprocess`); any other scene runs as it is. Each scene logs which it was.
+A deployed scene carries its own copy of the SDK's engine, which the guest interprets. A
+scene of an SDK the rewrite has a table for has that engine replaced, as it starts, by a
+library that works with the guest's native core (`scene-preprocess`); any other scene runs as
+it is. Each scene logs which it was.
 
 - Native: nothing to set. `just scene-runtime` packs the tables and builds the library into
   `source/assets/scene-runtime` (`tables.txt`, `library.js`). `DCL_SCENE_TABLES` (a folder of
@@ -240,9 +259,9 @@ replaced, as it starts, by a library that works with the guest's native core
   cooperative `@dcl/ecs` engine and a little around it (`coop-engine/lib`), built into
   `coop-engine/out/coop-engine.lib.js` by `node coop-engine/build.js` (Node 24, with the
   SDK's packages installed, since the build uses their esbuild).
-- Web: also add `sceneRewrite` to the page's parameters. With the same two variables set,
-  `poc/build_web.sh` builds the rewrite as a module of its own and puts it, the tables as one
-  file and the library in `source/deploy/web/engine/pkg-rewrite`, where the page fetches them.
+- Web: nothing to set. `just wasm` builds the rewrite as a module of its own and puts it, the
+  packed tables and the library in `source/deploy/web/engine/pkg-rewrite`, where the page
+  fetches them.
 
 ## Host tests
 
@@ -571,7 +590,8 @@ python3 poc/serve_realm.py 8765 poc/js-bench
 ```
 
 Web, with `npm run dev` running in `source/react-web` and node 24. It opens a Chrome window,
-which has to stay on screen. Add `&sceneInterpreter` to the URL for the guest:
+which has to stay on screen. Add `&sceneJs` to the URL for the browser's own engine, and
+accept the page's warning:
 
 ```bash
 node poc/bench_web.mjs "http://localhost:5173/?guest=1&realm=http://127.0.0.1:8765&position=1,0" 170 /tmp/web.json

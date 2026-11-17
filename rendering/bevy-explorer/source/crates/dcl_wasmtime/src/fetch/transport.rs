@@ -1,85 +1,23 @@
-//! A scene's HTTP requests, whichever engine runs it: the request as the scene client sends it,
-//! the Fetch permission and the scene's allowance of requests, the client that only dials
-//! addresses the scene may reach, the caps on a response, and what is counted of each.
+//! A scene's HTTP requests on native, whichever engine runs it: the request as the scene client
+//! sends it, the client that only dials addresses the scene may reach, and the caps on a
+//! response. The Fetch permission, the scene's allowance of requests and what is counted of
+//! each are `dcl_js::request_policy`'s, named here for what sends the requests.
 
-use std::{cell::RefCell, future::Future, rc::Rc, time::Duration};
+use std::time::Duration;
 
 use anyhow::anyhow;
 use bevy::prelude::debug;
-use common::rpc::{RpcCall, RpcResultSender};
-use dcl_js::State;
-use dcl_types::{interface::crdt_context::CrdtContext, RpcCalls, SceneResourceCounters};
 use http::{
     header::{ACCEPT_ENCODING, CONTENT_LENGTH, HOST, RANGE},
     HeaderName, HeaderValue, Method,
 };
 
-use super::request_budget::SceneRequestBudget;
-
-// DoS caps for the multi-tenant authoritative server, enforced only in is_server mode.
-const SERVER_MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
-const SERVER_MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
-
-/// Counts Fetch calls waiting for permission, queued for a slot, or transferring.
-pub(crate) fn outstanding_calls(state: &impl State) -> u64 {
-    state
-        .try_borrow::<Rc<SceneRequestBudget>>()
-        .map_or(0, |budget| budget.outstanding())
-}
-
-/// URL host is the world-storage service (`storage.decentraland.*`).
-pub(super) fn is_storage_url(url: &str) -> bool {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|u| {
-            u.host_str().map(|h| {
-                h.strip_prefix("storage.decentraland.")
-                    .is_some_and(|tld| !tld.contains('.'))
-            })
-        })
-        .unwrap_or(false)
-}
-
-pub(super) fn count_started(counters: &mut SceneResourceCounters, is_storage: bool) {
-    counters.fetch_started += 1;
-    if is_storage {
-        counters.storage_requests += 1;
-    }
-}
-
-/// `status` is `None` for a request that failed.
-pub(super) fn count_finished(
-    counters: &mut SceneResourceCounters,
-    status: Option<u16>,
-    is_storage: bool,
-    started: std::time::Instant,
-) {
-    counters.fetch_duration_us += started.elapsed().as_micros() as u64;
-    match status {
-        Some(status) => {
-            counters.fetch_completed += 1;
-            match status {
-                200..=299 => counters.fetch_status_2xx += 1,
-                300..=399 => counters.fetch_status_3xx += 1,
-                400..=499 => counters.fetch_status_4xx += 1,
-                500..=599 => counters.fetch_status_5xx += 1,
-                _ => {}
-            }
-            if is_storage {
-                counters.storage_completed += 1;
-                if matches!(status, 401 | 403) {
-                    counters.storage_unauthorized += 1;
-                }
-            }
-        }
-        None => {
-            counters.fetch_failed += 1;
-            if is_storage {
-                counters.storage_failed += 1;
-            }
-        }
-    }
-}
+// The scene's allowance, which is the same on either platform.
+pub(crate) use dcl_js::request_policy::{allow_private_network, outstanding_calls};
+#[allow(unused_imports)]
+pub(super) use dcl_js::request_policy::{
+    count_finished, count_started, is_storage_url, permitted, server_body_cap,
+};
 
 /// A scene's request as the scene client sends it: the method and headers checked, the ones a
 /// scene may not set dropped, and the explorer's user agent. `upload_size` is the exact size of
@@ -128,52 +66,6 @@ pub(super) fn scene_request(
     Ok((request, range_request))
 }
 
-/// Asks the engine whether the scene may fetch `url`, then sends it (`send`, given whether this
-/// is the server and whether the scene may reach the local network) in one of the scene's
-/// slots, within the server's deadline. The call counts as outstanding throughout.
-pub(super) async fn permitted<S: State, T, F>(
-    state: &Rc<RefCell<S>>,
-    url: String,
-    send: impl FnOnce(bool, bool) -> F,
-) -> Result<T, anyhow::Error>
-where
-    F: Future<Output = Result<T, anyhow::Error>>,
-{
-    let (budget, is_server, allow_private) = {
-        let mut op_state = state.borrow_mut();
-        let is_server = op_state.borrow::<CrdtContext>().is_server;
-        let allow_private = allow_private_network(&*op_state);
-        if op_state.try_borrow::<Rc<SceneRequestBudget>>().is_none() {
-            op_state.put(Rc::new(SceneRequestBudget::for_scene(is_server)));
-        }
-        (
-            op_state.borrow::<Rc<SceneRequestBudget>>().clone(),
-            is_server,
-            allow_private,
-        )
-    };
-    let _call = budget.track_call();
-
-    let (sx, rx) = RpcResultSender::channel();
-    state
-        .borrow_mut()
-        .borrow_mut::<RpcCalls>()
-        .push(RpcCall::RequestGenericPermission {
-            ty: common::structs::PermissionType::Fetch,
-            message: Some(url),
-            response: sx,
-        })?;
-    let permit = rx.await?;
-    if !permit {
-        anyhow::bail!("User denied fetch request");
-    }
-
-    budget
-        .run(send(is_server, allow_private))
-        .await
-        .map_err(|_| anyhow!("fetch request timed out"))?
-}
-
 /// A response's whole body, within the server's caps.
 pub(super) async fn read_body(
     mut res: reqwest::Response,
@@ -182,15 +74,7 @@ pub(super) async fn read_body(
     url: &str,
 ) -> Result<bytes::Bytes, anyhow::Error> {
     let content_length = res.content_length();
-    let body_cap = if is_server {
-        Some(if range_request {
-            SERVER_MAX_ASSET_BYTES
-        } else {
-            SERVER_MAX_BODY_BYTES
-        })
-    } else {
-        None
-    };
+    let body_cap = server_body_cap(is_server, range_request);
 
     if let (Some(cap), Some(declared)) = (body_cap, content_length) {
         if declared > cap {
@@ -219,15 +103,6 @@ pub(super) async fn read_body(
         res.bytes().await?
     };
     Ok(chunk)
-}
-
-pub(crate) fn allow_private_network(state: &impl State) -> bool {
-    // The renderer gives this sender only to its bundled HUD or an operator-selected
-    // system scene. Hosted scenes never inherit that native privilege. No context fails
-    // closed.
-    state.try_borrow::<CrdtContext>().is_some_and(|context| {
-        context.preview || (!context.is_server && state.has::<dcl_js::SuperUserScene>())
-    })
 }
 
 /// DNS resolver that only ever hands back public addresses.

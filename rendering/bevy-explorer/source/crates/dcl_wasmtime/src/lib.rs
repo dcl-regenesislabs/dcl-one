@@ -2,6 +2,7 @@
 //! javascript scene inside the interpreter guest.
 
 mod fetch;
+mod local_storage;
 mod stats;
 mod wasm_guest;
 mod websocket;
@@ -85,6 +86,7 @@ pub fn spawn_scene(
                     global_update_receiver,
                     super_user,
                     scene_origin,
+                    None,
                     None,
                     None,
                     None,

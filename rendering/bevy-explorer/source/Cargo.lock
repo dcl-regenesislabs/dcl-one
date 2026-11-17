@@ -4580,6 +4580,7 @@ dependencies = [
  "bevy",
  "common",
  "dcl_component",
+ "dcl_deno",
  "dcl_js",
  "dcl_types",
  "dcl_wasmtime",
@@ -4605,12 +4606,14 @@ version = "0.1.0"
 dependencies = [
  "alloy-rpc-client",
  "anyhow",
+ "async-std",
  "bevy",
  "common",
  "dcl_component",
  "dcl_types",
  "deno_core",
  "futures-lite",
+ "http 1.5.0",
  "prost 0.11.9",
  "serde",
  "serde_json",
@@ -4618,6 +4621,7 @@ dependencies = [
  "strum 0.27.2",
  "system_bridge",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -4683,6 +4687,7 @@ name = "dcl_wasmtime"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bevy",
  "bytes",
  "common",
@@ -4695,6 +4700,7 @@ dependencies = [
  "http 1.5.0",
  "intl_host",
  "libc",
+ "multihash-codetable",
  "native-tls",
  "once_cell",
  "platform",

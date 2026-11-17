@@ -276,6 +276,89 @@
         },
     });
 
+    // ---- localStorage ----
+
+    // What a scene stores is kept by the host, for the player it is stored for: each call here
+    // is one ask of it (`LocalStorage/Op`), the operation's name and what it takes as JSON,
+    // answered before the call returns. A key can also be read, written, deleted and listed as
+    // a property of the object, as a browser's can.
+    function localStorage() {
+        const ask = (...asked) =>
+            JSON.parse(dcl.decode(dcl.callRaw('LocalStorage/Op', dcl.encode(JSON.stringify(asked)), true)));
+        class Storage {
+            get length() {
+                return ask('length');
+            }
+            key(index) {
+                return ask('key', Number(index) >>> 0);
+            }
+            getItem(key) {
+                return ask('get', String(key));
+            }
+            setItem(key, value) {
+                if (!ask('set', String(key), String(value))) {
+                    const error = new Error('Exceeded maximum storage size');
+                    error.name = 'QuotaExceededError';
+                    throw error;
+                }
+            }
+            removeItem(key) {
+                ask('remove', String(key));
+            }
+            clear() {
+                ask('clear');
+            }
+        }
+        // a name the object has itself (a method, `length`) is never a stored key's
+        return new Proxy(new Storage(), {
+            get(target, key) {
+                if (typeof key === 'symbol' || key in target) {
+                    const value = target[key];
+                    return typeof value === 'function' ? value.bind(target) : value;
+                }
+                return target.getItem(key) ?? undefined;
+            },
+            set(target, key, value) {
+                if (typeof key === 'symbol') return Reflect.defineProperty(target, key, { value, configurable: true });
+                target.setItem(key, value);
+                return true;
+            },
+            defineProperty(target, key, descriptor) {
+                if (typeof key === 'symbol') return Reflect.defineProperty(target, key, descriptor);
+                target.setItem(key, descriptor.value);
+                return true;
+            },
+            deleteProperty(target, key) {
+                if (typeof key === 'symbol') return Reflect.deleteProperty(target, key);
+                target.removeItem(key);
+                return true;
+            },
+            has(target, key) {
+                return key in target || (typeof key === 'string' && target.getItem(key) !== null);
+            },
+            ownKeys() {
+                return ask('keys');
+            },
+            getOwnPropertyDescriptor(target, key) {
+                if (typeof key === 'symbol' || key in target) return undefined;
+                const value = target.getItem(key);
+                return value === null ? undefined : { value, enumerable: true, configurable: true, writable: true };
+            },
+        });
+    }
+    // made when it is first looked for, as the channel above is
+    Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        get() {
+            const made = localStorage();
+            Object.defineProperty(globalThis, 'localStorage', { value: made, writable: true, configurable: true });
+            return made;
+        },
+        set(value) {
+            Object.defineProperty(globalThis, 'localStorage', { value, writable: true, configurable: true });
+        },
+    });
+
     function require(name) {
         if (name === '~system/BevyExplorerApi' && !modules[name] && systemScene()) {
             const module = { exports: {} };

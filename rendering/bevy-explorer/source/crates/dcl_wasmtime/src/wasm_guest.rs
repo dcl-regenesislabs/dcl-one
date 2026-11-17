@@ -27,6 +27,7 @@ use dcl_js::{
     http::HttpClient,
     init_state,
     intl::{IntlFailure, IntlHost},
+    local_storage::LocalStorage,
     web_socket::WebSocketClient,
     CommunicatedWithRenderer, CrdtSendsThisTick, KillFlag, State,
 };
@@ -884,8 +885,11 @@ pub(crate) fn scene_thread(
     sockets: Option<WebSocketClient>,
     // the locale and time zone the scene's `Intl` falls back on: the user's own when `None`
     intl_defaults: Option<intl_host::Defaults>,
+    // what the scene's `localStorage` keeps: its file's when `None`
+    storage: Option<LocalStorage>,
 ) {
     let scene_id = scene_context.scene_id;
+    let storage = storage.unwrap_or_else(|| crate::local_storage::of_scene(&storage_root));
     let kill_flag = KillFlag::default();
     KILL_FLAGS
         .lock()
@@ -908,11 +912,12 @@ pub(crate) fn scene_thread(
         kill_flag.clone(),
     );
     let network = network.unwrap_or_else(|| fetch::guest::network(&*state.borrow()));
-    let http = fetch::guest::client(Rc::downgrade(&state), network);
+    let http = dcl_js::request_policy::client(Rc::downgrade(&state), network);
     state.borrow_mut().put(http);
     let web_socket = websocket::guest::client(&state, sockets);
     state.borrow_mut().put(web_socket);
     state.borrow_mut().put(intl_from_icu(intl_defaults));
+    state.borrow_mut().put(storage);
     let fail = |message: String| {
         error!("[{scene_id:?}] {message}: shutting down");
         let _ = state
@@ -1448,6 +1453,8 @@ mod tests {
                 network.map(|network| network()),
                 sockets.map(|sockets| sockets()),
                 Some(intl_defaults),
+                // a test's scene starts with nothing stored, and leaves nothing behind
+                Some(LocalStorage::new(None, |_| {})),
             )
         }
     }
@@ -1624,6 +1631,7 @@ mod tests {
     mod input;
     mod intl;
     mod language;
+    mod local_storage;
     mod players;
     mod portable_experiences;
     mod receive;
@@ -2306,6 +2314,7 @@ mod tests {
                 None,
                 None,
                 Some(intl::defaults()),
+                Some(LocalStorage::new(None, |_| {})),
             )
         });
         if kill {

@@ -1,4 +1,5 @@
 use super::prelude::*;
+use crate::host_proto as proto;
 use crate::http::{self as client, HttpRequest, HttpResponse, Redirect};
 
 pub const METHODS: &[&str] = &["Fetch"];

@@ -1,5 +1,5 @@
 //! Runs a scene in a wasm guest: a scene that is a wasm module, or a javascript scene inside
-//! the interpreter guest (`DCL_SCENE_INTERPRETER`).
+//! the interpreter guest.
 //!
 //! The loop stays here, in the host: the guest only exports `dcl_on_start`, `dcl_on_update` and
 //! `dcl_resume`, each returning done, waiting or done-with-a-scene-error, and reaches the engine
@@ -68,9 +68,9 @@ const MAX_GUEST_STACK_BYTES: usize = 4 * 1024 * 1024;
 // How often a running guest is interrupted to check its kill flag.
 const EPOCH_INTERVAL: Duration = Duration::from_millis(100);
 
-// PROOF OF CONCEPT measurement: with `DCL_GUEST_PROFILE` naming a file, a guest's stack is
-// sampled every millisecond it runs and written there, in the Firefox profiler's format, when
-// its scene ends. A guest built without its names stripped gives readable frames.
+// For finding where a guest's time goes: with `DCL_GUEST_PROFILE` naming a file, a guest's
+// stack is sampled every millisecond it runs and written there, in the Firefox profiler's
+// format, when its scene ends. A guest built without its names stripped gives readable frames.
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(1);
 
 fn sampling() -> Option<std::path::PathBuf> {
@@ -117,41 +117,6 @@ static ENGINE: Lazy<Engine> = Lazy::new(|| {
     engine
 });
 
-/// PROOF OF CONCEPT measurement: where the time of every guest in this process went since the
-/// figures were last taken.
-pub(crate) mod profile {
-    use std::{
-        sync::atomic::{AtomicU64, Ordering},
-        time::Instant,
-    };
-
-    /// Nanoseconds inside the guest's entry points, imports included.
-    pub static IN_GUEST: AtomicU64 = AtomicU64::new(0);
-    /// Nanoseconds of that inside `crdt_send`: reading the bytes out and the engine taking them.
-    pub static IN_CRDT_SEND: AtomicU64 = AtomicU64::new(0);
-    /// Nanoseconds of that inside `event_take`: copying a reply in.
-    pub static IN_EVENT_TAKE: AtomicU64 = AtomicU64::new(0);
-    pub static BYTES_OUT: AtomicU64 = AtomicU64::new(0);
-    pub static BYTES_IN: AtomicU64 = AtomicU64::new(0);
-
-    pub fn since(counter: &AtomicU64, start: Instant) {
-        counter.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    }
-
-    /// The five figures, in the order above, reset as they are read.
-    #[cfg(test)]
-    pub fn take() -> [u64; 5] {
-        [
-            &IN_GUEST,
-            &IN_CRDT_SEND,
-            &IN_EVENT_TAKE,
-            &BYTES_OUT,
-            &BYTES_IN,
-        ]
-        .map(|counter| counter.swap(0, Ordering::Relaxed))
-    }
-}
-
 /// What a scene thread runs.
 pub(crate) enum Code {
     /// The scene itself is a wasm module.
@@ -166,7 +131,10 @@ pub(crate) enum Code {
 fn runtime_file(name: &str) -> Option<std::path::PathBuf> {
     let mut roots = vec![
         std::path::PathBuf::from("."),
-        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
+        std::path::PathBuf::from(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/rendering/bevy-explorer/source"
+        )),
     ];
     if let Some(dir) = std::env::current_exe()
         .ok()
@@ -180,14 +148,11 @@ fn runtime_file(name: &str) -> Option<std::path::PathBuf> {
         .find(|file| file.is_file())
 }
 
-/// The guest javascript scenes run in: the scene runtime's `js_guest.wasm`, or the file
-/// `DCL_SCENE_INTERPRETER` names in its place. It is compiled once for the process.
+/// The guest javascript scenes run in: the scene runtime's `js_guest.wasm`, compiled once for
+/// the process.
 pub(crate) fn interpreter() -> Option<Module> {
     static INTERPRETER: Lazy<Option<Module>> = Lazy::new(|| {
-        let Some(path) = std::env::var_os("DCL_SCENE_INTERPRETER")
-            .map(std::path::PathBuf::from)
-            .or_else(|| runtime_file("js_guest.wasm"))
-        else {
+        let Some(path) = runtime_file("js_guest.wasm") else {
             error!("no interpreter guest (assets/scene-runtime/js_guest.wasm): build it with `just scene-runtime`");
             return None;
         };
@@ -209,37 +174,24 @@ pub(crate) fn interpreter() -> Option<Module> {
 }
 
 /// What rewrites a deployed scene's javascript onto the interpreter guest's native core
-/// (`wasm-guests/scene-preprocess`): from the scene runtime's `tables.txt`, what it has learnt
-/// of each SDK, and `library.js`, the library it puts in an SDK's place; or, in their place,
-/// from the folder of tables `DCL_SCENE_TABLES` names and the library `DCL_SCENE_LIBRARY`
-/// does. Read once for the process.
-fn rewriter() -> Option<&'static scene_preprocess::Rewriter> {
-    static REWRITER: Lazy<Option<scene_preprocess::Rewriter>> = Lazy::new(|| {
-        let named = std::env::var("DCL_SCENE_TABLES")
-            .ok()
-            .zip(std::env::var("DCL_SCENE_LIBRARY").ok());
-        let (opened, from) = match named {
-            Some((tables, library)) => (
-                scene_preprocess::Rewriter::open(&tables, &library),
-                format!("{tables}, {library}"),
-            ),
-            None => {
-                let files = runtime_file("tables.txt").zip(runtime_file("library.js"));
-                let Some((tables, library)) = files else {
-                    info!("javascript scenes run as they are: there are no tables and library to rewrite them with (`just scene-runtime` builds them)");
-                    return None;
-                };
-                let read = |file: &std::path::Path| {
-                    std::fs::read_to_string(file).map_err(|error| format!("{file:?}: {error}"))
-                };
-                let opened = read(&tables)
-                    .and_then(|tables| scene_preprocess::Rewriter::of(&tables, &read(&library)?));
-                (opened, format!("{tables:?}, {library:?}"))
-            }
+/// (`scene-runtime/scene_rewrite`): from the scene runtime's `tables.txt`, what it has learnt
+/// of each SDK, and `library.js`, the library it puts in an SDK's place. Read once for the
+/// process.
+fn rewriter() -> Option<&'static scene_rewrite::Rewriter> {
+    static REWRITER: Lazy<Option<scene_rewrite::Rewriter>> = Lazy::new(|| {
+        let files = runtime_file("tables.txt").zip(runtime_file("library.js"));
+        let Some((tables, library)) = files else {
+            info!("javascript scenes run as they are: there are no tables and library to rewrite them with (`just scene-runtime` builds them)");
+            return None;
         };
+        let read = |file: &std::path::Path| {
+            std::fs::read_to_string(file).map_err(|error| format!("{file:?}: {error}"))
+        };
+        let opened =
+            read(&tables).and_then(|tables| scene_rewrite::Rewriter::of(&tables, &read(&library)?));
         match opened {
             Ok(rewriter) => {
-                info!("javascript scenes are rewritten onto the native core ({from})");
+                info!("javascript scenes are rewritten onto the native core ({tables:?}, {library:?})");
                 Some(rewriter)
             }
             Err(e) => {
@@ -575,14 +527,10 @@ fn imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
         "dcl",
         "crdt_send",
         |mut caller: Caller<'_, Host>, ptr: i32, len: i32| -> wasmtime::Result<i32> {
-            let start = Instant::now();
             let (data, host) = memory(&mut caller)?;
             host.first_message();
             crdt_send_to_renderer(host.state.clone(), read(data, ptr, len)?);
-            let handle = host.receive();
-            profile::since(&profile::IN_CRDT_SEND, start);
-            profile::BYTES_OUT.fetch_add(len as u32 as u64, std::sync::atomic::Ordering::Relaxed);
-            Ok(handle)
+            Ok(host.receive())
         },
     )?;
     linker.func_wrap("dcl", "crdt_recv", |mut caller: Caller<'_, Host>| {
@@ -617,14 +565,8 @@ fn imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
             if !fits {
                 return Ok(-1);
             }
-            let start = Instant::now();
             let event = host.events.pop_front().unwrap();
             write(data, ptr, &event.payload)?;
-            profile::since(&profile::IN_EVENT_TAKE, start);
-            profile::BYTES_IN.fetch_add(
-                event.payload.len() as u64,
-                std::sync::atomic::Ordering::Relaxed,
-            );
             Ok(event.payload.len() as i32)
         },
     )?;
@@ -693,7 +635,7 @@ fn engine_imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
 /// engine has, and for the time zone, it gets `defaults`, or the user's own, as the system has
 /// them, when there are none.
 fn intl_from_icu(defaults: Option<intl_host::Defaults>) -> IntlHost {
-    use dcl_component::proto_components::kernel::apis::IntlError;
+    use dcl_js::host_proto::IntlError;
     let defaults = defaults.unwrap_or_else(|| intl_host::Defaults {
         locale: platform::system_language().unwrap_or("en-US".to_owned()),
         time_zone: intl_host::system_time_zone(),
@@ -830,9 +772,7 @@ impl Guest {
     ) -> wasmtime::Result<bool> {
         // results that arrived since the last entry are there for the guest from the start
         self.store.data_mut().collect_finished();
-        let start = Instant::now();
         let mut status = enter(self)?;
-        profile::since(&profile::IN_GUEST, start);
         loop {
             self.store.data_mut().first_message();
             match status {
@@ -856,9 +796,7 @@ impl Guest {
                         }
                     }
                     host.collect_finished();
-                    let start = Instant::now();
                     status = self.resume.call(&mut self.store, ())?;
-                    profile::since(&profile::IN_GUEST, start);
                 }
                 other => bail!("the scene returned status {other}"),
             }
@@ -866,28 +804,55 @@ impl Guest {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn scene_thread(
-    code: Code,
-    initial_crdt_store: CrdtStore,
-    scene_context: CrdtContext,
-    storage_root: String,
-    scene_js: SceneJsFile,
-    crdt_component_interfaces: CrdtComponentInterfaces,
-    thread_sx: SceneResponseSender,
-    thread_rx: UnboundedReceiver<RendererResponse>,
-    global_update_receiver: tokio::sync::broadcast::Receiver<GlobalCrdtStateUpdate>,
-    super_user: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
-    scene_origin: bevy::prelude::Vec3,
-    // what the scene's permitted requests are sent through: the network when `None`
-    network: Option<HttpClient>,
-    // what the scene's permitted sockets are opened through: the network when `None`
-    sockets: Option<WebSocketClient>,
-    // the locale and time zone the scene's `Intl` falls back on: the user's own when `None`
-    intl_defaults: Option<intl_host::Defaults>,
-    // what the scene's `localStorage` keeps: its file's when `None`
-    storage: Option<LocalStorage>,
-) {
+/// A scene for a thread to run: its code, what the engine knows of it, and the channels
+/// between the two.
+pub(crate) struct SceneStart {
+    pub code: Code,
+    pub initial_crdt_store: CrdtStore,
+    pub scene_context: CrdtContext,
+    pub storage_root: String,
+    pub scene_js: SceneJsFile,
+    pub crdt_component_interfaces: CrdtComponentInterfaces,
+    pub thread_sx: SceneResponseSender,
+    pub thread_rx: UnboundedReceiver<RendererResponse>,
+    pub global_update_receiver: tokio::sync::broadcast::Receiver<GlobalCrdtStateUpdate>,
+    pub super_user: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
+    pub scene_origin: bevy::prelude::Vec3,
+}
+
+/// What a scene reaches outside the engine, for a test to put its own in the place of.
+#[derive(Default)]
+pub(crate) struct Outside {
+    /// what the scene's permitted requests are sent through: the network when `None`
+    pub network: Option<HttpClient>,
+    /// what the scene's permitted sockets are opened through: the network when `None`
+    pub sockets: Option<WebSocketClient>,
+    /// the locale and time zone the scene's `Intl` falls back on: the user's own when `None`
+    pub intl_defaults: Option<intl_host::Defaults>,
+    /// what the scene's `localStorage` keeps: its file's when `None`
+    pub storage: Option<LocalStorage>,
+}
+
+pub(crate) fn scene_thread(start: SceneStart, outside: Outside) {
+    let SceneStart {
+        code,
+        initial_crdt_store,
+        scene_context,
+        storage_root,
+        scene_js,
+        crdt_component_interfaces,
+        thread_sx,
+        thread_rx,
+        global_update_receiver,
+        super_user,
+        scene_origin,
+    } = start;
+    let Outside {
+        network,
+        sockets,
+        intl_defaults,
+        storage,
+    } = outside;
     let scene_id = scene_context.scene_id;
     let storage = storage.unwrap_or_else(|| crate::local_storage::of_scene(&storage_root));
     let kill_flag = KillFlag::default();
@@ -1028,9 +993,11 @@ mod tests {
     use common::rpc::{ReadFileResponse, RpcCall};
     use dcl_types::{scene_response_channel, SceneCensus, SceneId};
 
-    // The guests in `wasm-guests`, built and copied to where the proof-of-concept realm serves
-    // them from.
-    const SCENES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wasm-guests/poc");
+    // Where the guests and the scenes these tests run are: each is built there first.
+    const GUESTS: &str = concat!(
+        env!("DCL_ONE_ROOT"),
+        "/rendering/bevy-explorer/scene-runtime"
+    );
 
     type Channels = (
         CrdtContext,
@@ -1047,17 +1014,7 @@ mod tests {
         files: &[(&str, Vec<u8>)],
         ticks: usize,
     ) -> (Vec<String>, Vec<Duration>) {
-        play_engine_from(run, files, ticks, 0)
-    }
-
-    /// As `play_engine_for`, starting the `profile` figures afresh once `warm_up` ticks are in.
-    fn play_engine_from(
-        run: impl FnOnce(Channels) + Send + 'static,
-        files: &[(&str, Vec<u8>)],
-        ticks: usize,
-        warm_up: usize,
-    ) -> (Vec<String>, Vec<Duration>) {
-        let played = play(run, files, ticks, warm_up);
+        let played = play(run, files, ticks);
         (played.logs, played.times)
     }
 
@@ -1296,16 +1253,14 @@ mod tests {
         run: impl FnOnce(Channels) + Send + 'static,
         files: &[(&str, Vec<u8>)],
         ticks: usize,
-        warm_up: usize,
     ) -> Played {
-        play_against(Engine::with_files(files), run, ticks, warm_up)
+        play_against(Engine::with_files(files), run, ticks)
     }
 
     fn play_against(
         mut engine: Engine,
         run: impl FnOnce(Channels) + Send + 'static,
         ticks: usize,
-        warm_up: usize,
     ) -> Played {
         let scene_id = SceneId(bevy::prelude::Entity::from_raw(7));
         let (response_sx, mut response_rx) = scene_response_channel();
@@ -1348,9 +1303,6 @@ mod tests {
             match response {
                 SceneResponse::Ok(census, crdt, _, tick_logs, calls) => {
                     times.push(asked.elapsed());
-                    if times.len() == warm_up {
-                        profile::take();
-                    }
                     sent.push(sent_lines(&census, &crdt, &calls));
                     answered_a_call |= engine.answers_ahead_of_the_tick && !calls.is_empty();
                     for call in calls {
@@ -1439,22 +1391,26 @@ mod tests {
         move |(context, sender, renderer_rx, global_rx)| {
             let code = code;
             scene_thread(
-                code.0,
-                CrdtStore::default(),
-                context,
-                "test-wasm-scene".to_owned(),
-                scene_js,
-                every_component(),
-                sender,
-                renderer_rx,
-                global_rx,
-                None,
-                bevy::prelude::Vec3::ZERO,
-                network.map(|network| network()),
-                sockets.map(|sockets| sockets()),
-                Some(intl_defaults),
-                // a test's scene starts with nothing stored, and leaves nothing behind
-                Some(LocalStorage::new(None, |_| {})),
+                SceneStart {
+                    code: code.0,
+                    initial_crdt_store: CrdtStore::default(),
+                    scene_context: context,
+                    storage_root: "test-wasm-scene".to_owned(),
+                    scene_js,
+                    crdt_component_interfaces: every_component(),
+                    thread_sx: sender,
+                    thread_rx: renderer_rx,
+                    global_update_receiver: global_rx,
+                    super_user: None,
+                    scene_origin: bevy::prelude::Vec3::ZERO,
+                },
+                Outside {
+                    network: network.map(|network| network()),
+                    sockets: sockets.map(|sockets| sockets()),
+                    intl_defaults: Some(intl_defaults),
+                    // a test's scene starts with nothing stored, and leaves nothing behind
+                    storage: Some(LocalStorage::new(None, |_| {})),
+                },
             )
         }
     }
@@ -1488,20 +1444,9 @@ mod tests {
     /// scheduling in either runtime. A difference of that kind does not come back, so a pair
     /// of runs that differs is tried again, and the comparison fails when three pairs have.
     fn compare_with_v8(source: &str, engine: impl Fn() -> Engine, ticks: usize, exact: bool) {
-        compare_guest_with_v8("js_guest.wasm", source, engine, ticks, exact)
-    }
-
-    /// `compare_with_v8`, for another build of the guest: a file in the guests' folder.
-    fn compare_guest_with_v8(
-        guest: &str,
-        source: &str,
-        engine: impl Fn() -> Engine,
-        ticks: usize,
-        exact: bool,
-    ) {
         let mut difference = String::new();
         for _ in 0..3 {
-            match differences_from_v8(guest, source, &engine, ticks, exact) {
+            match differences_from_v8(source, &engine, ticks, exact) {
                 Ok(()) => return,
                 Err(found) => difference = found,
             }
@@ -1510,23 +1455,21 @@ mod tests {
     }
 
     fn differences_from_v8(
-        guest: &str,
         source: &str,
         engine: &impl Fn() -> Engine,
         ticks: usize,
         exact: bool,
     ) -> Result<(), String> {
-        let wasm =
-            std::fs::read(format!("{SCENES}/{guest}")).expect("build the interpreter guest first");
+        let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
+            .expect("build the interpreter guest first");
         let module = Module::new(&ENGINE, wasm).unwrap();
         let scene_js = || SceneJsFile(std::sync::Arc::new(source.to_owned()));
         let guest = play_against(
             engine(),
             run_in_container(Code::Interpreter(module), scene_js()),
             ticks,
-            0,
         );
-        let v8 = play_against(engine(), run_in_v8(scene_js()), ticks, 0);
+        let v8 = play_against(engine(), run_in_v8(scene_js()), ticks);
         for (tick, (guest, v8)) in guest.sent.iter().zip(&v8.sent).enumerate() {
             let only = |these: &[String], those: &[String]| {
                 these
@@ -1582,9 +1525,9 @@ mod tests {
 
     // The same bundle has to drive the engine the same way in the guest as in V8.
     #[test]
-    #[ignore = "needs the guest and the scene built: see wasm-guests/README.md"]
+    #[ignore = "needs the guest and the scene built: see scene-runtime/README.md"]
     fn the_interpreter_guest_sends_what_v8_sends() {
-        let bundle = std::fs::read_to_string(format!("{SCENES}/../js-scene/bin/index.js"))
+        let bundle = std::fs::read_to_string(format!("{GUESTS}/scenes/js-scene/bin/index.js"))
             .expect("build the js scene first");
         let files = [("scene.json", b"{\"bench\":{\"entities\":20}}".to_vec())];
         compare_with_v8(&bundle, || Engine::with_files(&files), 30, false);
@@ -1593,10 +1536,10 @@ mod tests {
     // The same scene built against the SDK in this repository, which hands its components to
     // the guest's native core. V8 has no core, so this is the core against the SDK's own code.
     #[test]
-    #[ignore = "needs the guest and js-scene-local-sdk built: see wasm-guests/README.md"]
+    #[ignore = "needs the guest and js-scene-local-sdk built: see scene-runtime/README.md"]
     fn the_native_core_sends_what_the_sdk_sends() {
         let bundle =
-            std::fs::read_to_string(format!("{SCENES}/../js-scene-local-sdk/bin/index.js"))
+            std::fs::read_to_string(format!("{GUESTS}/scenes/js-scene-local-sdk/bin/index.js"))
                 .expect("build js-scene-local-sdk first");
         let files = [("scene.json", b"{\"bench\":{\"entities\":20}}".to_vec())];
         compare_with_v8(&bundle, || Engine::with_files(&files), 30, false);
@@ -1660,9 +1603,9 @@ mod tests {
     const SCENE_JSON: &[u8] = b"{\"main\":\"bin/scene.wasm\"}";
 
     #[test]
-    #[ignore = "needs the guest built: see wasm-guests/README.md"]
+    #[ignore = "needs the guest built: see scene-runtime/README.md"]
     fn rust_scene_runs_through_the_container() {
-        let wasm = std::fs::read(format!("{SCENES}/rust-scene/bin/scene.wasm"))
+        let wasm = std::fs::read(format!("{GUESTS}/scenes/rust-scene/bin/scene.wasm"))
             .expect("build the rust scene first");
         let scene_js = SceneJsFile::from_bytes(wasm.clone()).unwrap();
         assert_eq!(scene_js.wasm_module().as_deref(), Some(wasm.as_slice()));
@@ -1678,7 +1621,7 @@ mod tests {
     }
 
     fn interpret(source: String, files: &[(&str, Vec<u8>)], ticks: usize) -> Vec<String> {
-        let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+        let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
             .expect("build the interpreter guest first");
         let module = Module::new(&ENGINE, wasm).unwrap();
         let scene_js = SceneJsFile(std::sync::Arc::new(source));
@@ -1687,7 +1630,7 @@ mod tests {
 
     /// What a script logs in the interpreter guest, against `engine`.
     fn interpret_against(engine: Engine, source: String, ticks: usize) -> Vec<String> {
-        let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+        let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
             .expect("build the interpreter guest first");
         let module = Module::new(&ENGINE, wasm).unwrap();
         let scene_js = SceneJsFile(std::sync::Arc::new(source));
@@ -1695,7 +1638,6 @@ mod tests {
             engine,
             run_in_container(Code::Interpreter(module), scene_js),
             ticks,
-            0,
         )
         .logs
     }
@@ -1705,7 +1647,7 @@ mod tests {
     // shows in a client. `DCL_LOOK_AT=<the scene's folder>`, with its `bin/index.js` built.
     // With `DCL_GUEST_PROFILE=<file>` and the guest that keeps its names, it is also where a
     // real scene's tick goes inside the interpreter.
-    //     DCL_LOOK_AT=... cargo test -p dcl_deno look_at_a_scene -- --ignored --nocapture
+    //     DCL_LOOK_AT=... cargo test -p dcl_wasmtime look_at_a_scene -- --ignored --nocapture
     #[test]
     #[ignore = "for looking at a scene; needs the guest built"]
     fn look_at_a_scene() {
@@ -1763,17 +1705,13 @@ mod tests {
         let guest = std::env::var("DCL_TIMING_GUEST").unwrap_or("js_guest.wasm".to_owned());
         let ticks = std::env::var("DCL_LOOK_TICKS").map_or(20, |ticks| ticks.parse().unwrap());
         let scene_js = SceneJsFile(std::sync::Arc::new(bundle));
-        // DCL_LOOK_IN=v8 runs it in V8 instead, for the same figures from the other engine;
-        // DCL_V8_FLAGS are V8's own, e.g. `--jitless` for what its interpreter alone does
+        // DCL_LOOK_IN=v8 runs it in V8 instead, for the same figures from the other engine
         let played = if std::env::var("DCL_LOOK_IN").as_deref() == Ok("v8") {
-            if let Ok(flags) = std::env::var("DCL_V8_FLAGS") {
-                dcl_deno::set_v8_flags(&flags);
-            }
-            play_against(engine, run_in_v8(scene_js), ticks, 0)
+            play_against(engine, run_in_v8(scene_js), ticks)
         } else {
             let guest = match guest.starts_with('/') {
                 true => guest,
-                false => format!("{SCENES}/{guest}"),
+                false => format!("{GUESTS}/built/{guest}"),
             };
             let wasm = std::fs::read(guest).expect("build the guest first");
             let module = Module::new(&ENGINE, wasm).unwrap();
@@ -1781,7 +1719,6 @@ mod tests {
                 engine,
                 run_in_container(Code::Interpreter(module), scene_js),
                 ticks,
-                0,
             )
         };
         for line in &played.logs {
@@ -1809,16 +1746,17 @@ mod tests {
     /// half of the run.
     fn time_a_case(engine: Engine, ticks: usize) -> Played {
         let bundle = std::env::var("DCL_TIMING_BUNDLE")
-            .unwrap_or(format!("{SCENES}/../ui-compare/bin/index.js"));
-        let bundle = std::fs::read_to_string(bundle).expect("build wasm-guests/ui-compare first");
+            .unwrap_or(format!("{GUESTS}/scenes/ui-compare/bin/index.js"));
+        let bundle =
+            std::fs::read_to_string(bundle).expect("build scene-runtime/scenes/ui-compare first");
         let scene_js = SceneJsFile(std::sync::Arc::new(bundle));
         let played = if std::env::var("DCL_LOOK_IN").as_deref() == Ok("v8") {
-            play_against(engine, run_in_v8(scene_js), ticks, 0)
+            play_against(engine, run_in_v8(scene_js), ticks)
         } else {
             let guest = std::env::var("DCL_TIMING_GUEST").unwrap_or("js_guest.wasm".to_owned());
             let guest = match guest.starts_with('/') {
                 true => guest,
-                false => format!("{SCENES}/{guest}"),
+                false => format!("{GUESTS}/built/{guest}"),
             };
             let wasm = std::fs::read(guest).expect("build the guest first");
             let module = Module::new(&ENGINE, wasm).unwrap();
@@ -1826,7 +1764,6 @@ mod tests {
                 engine,
                 run_in_container(Code::Interpreter(module), scene_js),
                 ticks,
-                0,
             )
         };
         for line in &played.logs {
@@ -1842,22 +1779,22 @@ mod tests {
 
     // Not a test of anything: prints how long the same SDK7 bundle takes per tick in the
     // interpreter guest and in V8, against an engine that answers at once.
-    //     cargo test --release -p dcl_deno timing -- --ignored --nocapture
+    //     cargo test --release -p dcl_wasmtime timing -- --ignored --nocapture
     #[test]
     #[ignore = "a measurement; needs the guest and the scene built"]
     fn timing_of_the_interpreter_guest_against_v8() {
         const TICKS: usize = 400;
         const WARM_UP: usize = 100;
-        // DCL_TIMING_BUNDLE names another bundle of the scene, in the same folder as the guests
+        // DCL_TIMING_BUNDLE names another bundle of the scene, by its whole path
         let bundle = match std::env::var("DCL_TIMING_BUNDLE") {
-            Ok(name) => std::fs::read_to_string(format!("{SCENES}/{name}")),
-            Err(_) => std::fs::read_to_string(format!("{SCENES}/../js-scene/bin/index.js")),
+            Ok(path) => std::fs::read_to_string(path),
+            Err(_) => std::fs::read_to_string(format!("{GUESTS}/scenes/js-scene/bin/index.js")),
         }
         .expect("build the js scene first");
         // DCL_TIMING_GUEST names another build of the guest to time
         let guest = std::env::var("DCL_TIMING_GUEST").unwrap_or("js_guest.wasm".to_owned());
-        let wasm =
-            std::fs::read(format!("{SCENES}/{guest}")).expect("build the interpreter guest first");
+        let wasm = std::fs::read(format!("{GUESTS}/built/{guest}"))
+            .expect("build the interpreter guest first");
         let compile = Instant::now();
         let module = Module::new(&ENGINE, wasm).unwrap();
         println!("compiling the guest: {:?}", compile.elapsed());
@@ -1892,231 +1829,11 @@ mod tests {
         }
     }
 
-    // Not a test of anything: prints where a tick of the interpreter guest goes, for a load that
-    // changes every entity and one that only reads them, for the guest as built and for two
-    // variants if they are there: `js_guest_nogc.wasm` (built with `--features no-cycle-gc`)
-    // and `js_guest_maphash.wasm` (QuickJS's `Map` hash patched: see wasm-guests/README.md).
-    //     cargo test --release -p dcl_deno where_the -- --ignored --nocapture
-    #[test]
-    #[ignore = "a measurement; needs both guest builds and the scene built"]
-    fn where_the_interpreter_guests_time_goes() {
-        const TICKS: usize = 300;
-        const WARM_UP: usize = 100;
-        let bundle = std::fs::read_to_string(format!("{SCENES}/../js-scene/bin/index.js"))
-            .expect("build the js scene first");
-        for guest in [
-            "js_guest.wasm",
-            "js_guest_nogc.wasm",
-            "js_guest_maphash.wasm",
-        ] {
-            if !std::path::Path::new(&format!("{SCENES}/{guest}")).exists() {
-                continue;
-            }
-            let wasm = std::fs::read(format!("{SCENES}/{guest}")).expect("build both guests");
-            let module = Module::new(&ENGINE, wasm).unwrap();
-            for mode in ["write", "read"] {
-                for entities in [100, 500, 2000] {
-                    let scene_json = format!(
-                        "{{\"bench\":{{\"entities\":{entities},\"mode\":\"{mode}\",\"profile\":true}}}}"
-                    )
-                    .into_bytes();
-                    let files = [("scene.json", scene_json)];
-                    let scene_js = SceneJsFile(std::sync::Arc::new(bundle.clone()));
-                    let code = Code::Interpreter(module.clone());
-                    let (logs, mut times) =
-                        play_engine_from(run_in_container(code, scene_js), &files, TICKS, WARM_UP);
-                    let [in_guest, in_send, in_take, out, back] = profile::take();
-                    let measured = (TICKS - WARM_UP) as f64;
-                    let ms = |nanos: u64| nanos as f64 / 1e6 / measured;
-                    let mut steady = times.split_off(WARM_UP);
-                    steady.sort();
-                    println!(
-                        "{guest:<19} {mode:<5} {entities:>5}: tick median {:>8.2?}, in guest {:.3} ms of which crdt_send {:.3} ms and event_take {:.3} ms; {} B out, {} B in",
-                        steady[steady.len() / 2],
-                        ms(in_guest),
-                        ms(in_send),
-                        ms(in_take),
-                        out / measured as u64,
-                        back / measured as u64,
-                    );
-                    for needle in ["guest profile:", "scene profile:"] {
-                        if let Some(line) = logs.iter().rev().find(|line| line.contains(needle)) {
-                            println!("    {}", line.trim_matches('"'));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Not a test of anything: samples the interpreter guest's own stack while it runs the load,
-    // and leaves a Firefox-profiler file per mode in the temp folder (`js_guest_names.wasm` is
-    // the guest built with its names kept). Run it alone: the sampling is set for the process.
-    //     cargo test --release -p dcl_deno stack_samples -- --ignored --nocapture
-    #[test]
-    #[ignore = "a measurement; needs the guest built with names and the scene built"]
-    fn stack_samples_of_the_interpreter_guest() {
-        let bundle = std::fs::read_to_string(format!("{SCENES}/../js-scene/bin/index.js"))
-            .expect("build the js scene first");
-        // DCL_TIMING_GUEST names another build of the guest to sample
-        let guest = std::env::var("DCL_TIMING_GUEST").unwrap_or("js_guest_names.wasm".to_owned());
-        let wasm = std::fs::read(format!("{SCENES}/{guest}")).expect("build the guest with names");
-        for mode in ["write", "read"] {
-            let out = std::env::temp_dir().join(format!("wasm-poc-guest-profile-{mode}.json"));
-            std::env::set_var("DCL_GUEST_PROFILE", &out);
-            let module = Module::new(&ENGINE, &wasm).unwrap();
-            let scene_json =
-                format!("{{\"bench\":{{\"entities\":2000,\"mode\":\"{mode}\"}}}}").into_bytes();
-            let files = [("scene.json", scene_json)];
-            let scene_js = SceneJsFile(std::sync::Arc::new(bundle.clone()));
-            play_engine(Code::Interpreter(module), scene_js, &files, 150);
-            println!("{mode}: {}", out.display());
-        }
-    }
-
-    // Not a test of anything: prints what a tick of the mover load costs in the interpreter
-    // guest when the scene carries no SDK and its transforms are written by native code in the
-    // guest (`~system/PocNativeSink`): one call per entity ("numbers"), one call per tick
-    // that reads the scene's objects ("objects"), or the latter behind stores and accessors
-    // written as the SDK's are ("accessors").
-    //     cargo test --release -p dcl_deno floor_for -- --ignored --nocapture
-    #[test]
-    #[ignore = "a measurement; needs the guest built"]
-    fn floor_for_a_scene_without_an_interpreted_sdk() {
-        const TICKS: usize = 400;
-        const WARM_UP: usize = 100;
-        const SCENE: &str = r#"
-            const sink = require('~system/PocNativeSink');
-            const N = __N__;
-            const MODE = '__MODE__';
-            const FIRST = 512;
-            const objects = [];
-            // the arithmetic of the SDK's Quaternion.fromEulerDegrees
-            function fromEulerDegrees(x, y, z) {
-                const halfYaw = (y * Math.PI) / 360;
-                const halfPitch = (x * Math.PI) / 360;
-                const halfRoll = (z * Math.PI) / 360;
-                const c1 = Math.cos(halfPitch), s1 = Math.sin(halfPitch);
-                const c2 = Math.cos(halfYaw), s2 = Math.sin(halfYaw);
-                const c3 = Math.cos(halfRoll), s3 = Math.sin(halfRoll);
-                return {
-                    x: c2 * s1 * c3 + s2 * c1 * s3,
-                    y: s2 * c1 * c3 - c2 * s1 * s3,
-                    z: c2 * c1 * s3 - s2 * s1 * c3,
-                    w: c2 * c1 * c3 + s2 * s1 * s3,
-                };
-            }
-            // "accessors": the SDK's own stores and accessors, as its source has them (a Map
-            // and a dirty Set per component, a frozen copy from `get`, a generator for
-            // `getEntitiesWith`), with only the end-of-tick flush done natively
-            const deepReadonly = (value) => Object.freeze({ ...value });
-            function component() {
-                const data = new Map();
-                const dirty = new Set();
-                return {
-                    data,
-                    dirty,
-                    create: (entity, value) => (dirty.add(entity), data.set(entity, value), value),
-                    has: (entity) => data.has(entity),
-                    get(entity) {
-                        const value = data.get(entity);
-                        if (!value) throw new Error('no component');
-                        return deepReadonly(value);
-                    },
-                    getMutable(entity) {
-                        const value = data.get(entity);
-                        if (!value) throw new Error('no component');
-                        dirty.add(entity);
-                        return value;
-                    },
-                    *iterator() {
-                        for (const [entity, value] of data) yield [entity, value];
-                    },
-                };
-            }
-            function* getEntitiesWith(first, ...rest) {
-                for (const [entity] of first.iterator()) {
-                    if (rest.every((other) => other.has(entity))) {
-                        yield [entity, first.get(entity), ...rest.map((other) => other.get(entity))];
-                    }
-                }
-            }
-            const Transform = component();
-            const Mover = component();
-            let time = 0;
-            module.exports.onStart = async function () {
-                for (let i = 0; i < N; i++) {
-                    const transform = {
-                        position: { x: 1 + (i % 14), y: 0.25, z: 1 + (Math.floor(i / 14) % 14) },
-                        rotation: { x: 0, y: 0, z: 0, w: 1 },
-                        scale: { x: 0.2, y: 0.2, z: 0.2 },
-                    };
-                    objects.push(transform);
-                    Transform.create(FIRST + i, transform);
-                    Mover.create(FIRST + i, { phase: i });
-                }
-            };
-            module.exports.onUpdate = async function (dt) {
-                time += dt;
-                if (MODE === 'accessors') {
-                    for (const [entity, mover] of getEntitiesWith(Mover)) {
-                        const transform = Transform.getMutable(entity);
-                        transform.position.y = 0.25 + Math.abs(Math.sin(time + mover.phase));
-                        transform.rotation = fromEulerDegrees(0, (time * 90 + mover.phase * 10) % 360, 0);
-                    }
-                    // every entity is dirty, in the order they were made
-                    const changed = [];
-                    for (const entity of Transform.dirty) changed.push(Transform.data.get(entity));
-                    Transform.dirty.clear();
-                    sink.putTransformObjects(FIRST, changed);
-                    await sink.flush();
-                    return;
-                }
-                for (let i = 0; i < N; i++) {
-                    const transform = objects[i];
-                    transform.position.y = 0.25 + Math.abs(Math.sin(time + i));
-                    transform.rotation = fromEulerDegrees(0, (time * 90 + i * 10) % 360, 0);
-                    if (MODE === 'numbers') {
-                        const p = transform.position, r = transform.rotation, s = transform.scale;
-                        sink.putTransform(FIRST + i, p.x, p.y, p.z, r.x, r.y, r.z, r.w, s.x, s.y, s.z);
-                    }
-                }
-                if (MODE === 'objects') {
-                    sink.putTransformObjects(FIRST, objects);
-                }
-                await sink.flush();
-            };
-        "#;
-        // DCL_TIMING_GUEST names another build of the guest to time
-        let guest = std::env::var("DCL_TIMING_GUEST").unwrap_or("js_guest.wasm".to_owned());
-        for mode in ["numbers", "objects", "accessors"] {
-            for entities in [100, 500, 2000] {
-                let source = SCENE
-                    .replace("__N__", &entities.to_string())
-                    .replace("__MODE__", mode);
-                let wasm = std::fs::read(format!("{SCENES}/{guest}")).expect("build the guest");
-                let module = Module::new(&ENGINE, wasm).unwrap();
-                let scene_js = SceneJsFile(std::sync::Arc::new(source));
-                let run = run_in_container(Code::Interpreter(module), scene_js);
-                let (_, mut times) = play_engine_from(run, &[], TICKS, WARM_UP);
-                let [_, _, _, out, _] = profile::take();
-                let mut steady = times.split_off(WARM_UP);
-                steady.sort();
-                println!(
-                    "floor {mode:<8} {entities:>5} entities: tick median {:>9.1?}  p95 {:>9.1?}  {} B out",
-                    steady[steady.len() / 2],
-                    steady[steady.len() * 95 / 100],
-                    out / (TICKS - WARM_UP) as u64,
-                );
-            }
-        }
-    }
-
     // An ordinary SDK7 bundle, run by the interpreter guest.
     #[test]
-    #[ignore = "needs the guest and the scene built: see wasm-guests/README.md"]
+    #[ignore = "needs the guest and the scene built: see scene-runtime/README.md"]
     fn js_scene_runs_in_the_interpreter_guest() {
-        let bundle = std::fs::read_to_string(format!("{SCENES}/../js-scene/bin/index.js"))
+        let bundle = std::fs::read_to_string(format!("{GUESTS}/scenes/js-scene/bin/index.js"))
             .expect("build the js scene first");
         let logs = interpret(bundle, &[("scene.json", SCENE_JSON.to_vec())], 8);
 
@@ -2130,7 +1847,7 @@ mod tests {
     // A scene in the guest reports what a scene always has, as often: its memory, and what it
     // has done and holds.
     #[test]
-    #[ignore = "needs the guest built: see wasm-guests/README.md"]
+    #[ignore = "needs the guest built: see scene-runtime/README.md"]
     fn a_scene_in_the_guest_reports_its_statistics() {
         // a socket the scene may not have, and updates slow enough for a report to fall due
         let source = r#"
@@ -2144,7 +1861,7 @@ mod tests {
                 await crdtSendToRenderer({ data: new Uint8Array(0) });
             };
         "#;
-        let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+        let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
             .expect("build the interpreter guest first");
         let module = Module::new(&ENGINE, wasm).unwrap();
         let scene_js = SceneJsFile(std::sync::Arc::new(source.to_owned()));
@@ -2152,7 +1869,6 @@ mod tests {
             Engine::with_files(&[]),
             run_in_container(Code::Interpreter(module), scene_js),
             200,
-            0,
         );
 
         let last = played.stats.last().expect("no report in six seconds");
@@ -2231,7 +1947,7 @@ mod tests {
     // modules it does not have yet failing only when called, and recursion that ends in an
     // error the script can catch.
     #[test]
-    #[ignore = "needs the guest built: see wasm-guests/README.md"]
+    #[ignore = "needs the guest built: see scene-runtime/README.md"]
     fn the_interpreter_guest_keeps_a_script_within_bounds() {
         let source = r#"
             const { crdtSendToRenderer } = require('~system/EngineApi');
@@ -2300,21 +2016,24 @@ mod tests {
         let wasm = wat.as_bytes().to_vec();
         let thread = std::thread::spawn(move || {
             scene_thread(
-                Code::Scene(wasm),
-                CrdtStore::default(),
-                context,
-                "test-wasm-scene".to_owned(),
-                SceneJsFile(Default::default()),
-                CrdtComponentInterfaces::default(),
-                SceneResponseSender::new(scene_id, response_sx),
-                renderer_rx,
-                global_rx,
-                None,
-                bevy::prelude::Vec3::ZERO,
-                None,
-                None,
-                Some(intl::defaults()),
-                Some(LocalStorage::new(None, |_| {})),
+                SceneStart {
+                    code: Code::Scene(wasm),
+                    initial_crdt_store: CrdtStore::default(),
+                    scene_context: context,
+                    storage_root: "test-wasm-scene".to_owned(),
+                    scene_js: SceneJsFile(Default::default()),
+                    crdt_component_interfaces: CrdtComponentInterfaces::default(),
+                    thread_sx: SceneResponseSender::new(scene_id, response_sx),
+                    thread_rx: renderer_rx,
+                    global_update_receiver: global_rx,
+                    super_user: None,
+                    scene_origin: bevy::prelude::Vec3::ZERO,
+                },
+                Outside {
+                    intl_defaults: Some(intl::defaults()),
+                    storage: Some(LocalStorage::new(None, |_| {})),
+                    ..Default::default()
+                },
             )
         });
         if kill {

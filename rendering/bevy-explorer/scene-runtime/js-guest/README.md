@@ -1,0 +1,127 @@
+# js-guest
+
+The guest the engine runs JavaScript scenes in: QuickJS (the `rquickjs` crate), with
+`require`, `console`, timers and `localStorage` defined in `src/prelude.js`. It imports `dcl`
+like any guest, plus `dcl_engine`, through which the host hands it the scene's bundle. How
+the hosts run it and what it can call is in
+[the scene container guideline](../../docs/guidelines/scene-container.md).
+
+- `src/api.rs`: every function of every `~system` module, from the services' descriptors. It
+  turns the object a scene passes into the request message and the reply into an object, so a
+  new method on the host needs nothing here but a rebuild.
+  The host's own services (`Http`, `WebSocket`, `Intl`, `LocalStorage`) are called the same
+  way by this runtime, and a scene is given no module for them.
+- `src/ecs.rs`, `src/component_bytes.rs`: the native core an SDK built from
+  `library/js-sdk-toolchain` hands its components to (`ecs` on `~system/EngineApi`; `NativeCore`
+  in `@dcl/ecs`). An SDK that does not look for it runs as before.
+- `src/store.rs`: the components' own collections, kept by that core (`store` on it;
+  `NativeStore` in `@dcl/ecs`). Every last-write-wins component's values and its set of changed
+  entities are tables here, a scene's own components included, and the accessors a scene calls
+  most (`has`, `get`, `getOrNull`, `getMutableOrNull`, `iterator`, `dirtyIterator`, and
+  `engine.getEntitiesWith` when every component it is given is one of these) are functions over
+  them. Everything else the SDK does with a component (`create`, `deleteFrom`, writing a
+  component the core cannot write, receiving) is the SDK's own code, run over the tables in
+  place of its `Map` and `Set`. A table is in a `Map`'s order and is changed while it is gone
+  through as a `Map` is; a key that is no entity number is kept apart as a `Map` keeps it; and
+  `get` answers with what the SDK's own copy would be, made here for a plain object and by the
+  SDK's function for anything else. An SDK from before this hands the core nothing: the core
+  no longer reads an SDK's own collections (`component` answers no).
+- `src/copies.rs`: `get` answers with the copy it made last time when the value's own fields
+  are, one for one and in order, what they were then. That is found out first by comparing
+  the object as the interpreter keeps it, bit for bit, with how it was (three functions added
+  to QuickJS by `quickjs-plain-fields.patch`), and by reading the fields when that does not
+  settle it. A scene can tell by one thing: two `get`s of an unchanged value are the same
+  object, where the SDK's are two that are equal.
+- `src/receive.rs`: what the engine sends back, kept and gone through by that core
+  (`receiving` on it; `NativeReceiving` in `@dcl/ecs`). A put or a delete of a component the
+  core writes, for an entity the SDK has said is in use, is dealt with there, its value made
+  by the core where it is sure (`src/decode.rs`) and by the SDK's decoder otherwise; any other
+  message is handed back as bytes for the SDK's own code, in the order everything arrived.
+  `counts()` says, for tests, how many messages it dealt with, how many times it handed
+  messages back, how many values the core and the SDK's decoder each made, and how many
+  messages it handed back for failing to apply them.
+- An engine may be one for a bundle of another SDK, which is to do as that SDK did (`BuiltWith`
+  in `@dcl/ecs`), and three functions of the core in `src/ecs.rs` are for that. `builtWith`
+  says what that SDK does; with `authoritativePuts` (the SDK for scenes with an authoritative
+  server) a value that arrives is no longer kept as what was last sent, and a message the core
+  fails to apply is handed back, as it arrived and with nothing changed, for the SDK to fail on
+  and log. `force` sets an entity's timestamp to an authoritative put's, whatever it was.
+  `hold` writes every component's changes at once and keeps them for the next `flush`: an SDK
+  that waits for another transport before the engine's writes them when it works out its own
+  messages, so that what a scene changes during the wait is the next tick's.
+- `src/decode.rs`: a value's object made by the core from the bytes the engine sent, for
+  Transform, TweenState and Material, where it is sure to make the object the SDK's decoder
+  makes: the generated type's base object, every key in declared order at its default, a
+  `oneof` as `{ $case, member }`, the last value read winning. Anything else is "not mine" and
+  the SDK's decoder is called as before: a component that is not listed; a message with a
+  list, a map, a 64-bit number, bytes, a double or a fixed or zigzag integer in it; a
+  Transform of fewer than forty-four bytes; a key of 0, a group, a field cut short or running
+  past the message it is in; a 32-bit number in more than five bytes (which is how an encoder
+  writes one below zero); a known field written as another kind; text that is not UTF-8. The
+  messages' descriptors are the guest's own, as the writer's are: an SDK whose generated types
+  have a field the guest does not know would read a value without it, and nothing checks.
+- `src/ui.rs`, `src/ui_props.rs`: the user interface rendered by that core (`ui` on it;
+  `NativeUi` in `@dcl/ecs`), which `@dcl/react-ecs` uses in place of React's reconciler when it
+  is there. `ui.rs` is what a scene's JavaScript needs: it matches React's elements against
+  the last tree, calls the components, and keeps callbacks. The SDK's own components
+  (`UiEntity`, `Label`, `Button`, `Input`, `Dropdown`, `ScreenInsetArea`, `InteractableArea`,
+  which the SDK hands over when it starts a renderer) are not called: `ui_props.rs` reads an
+  element's props as the creator wrote them (`'10px'`, `'4px 8px'`, `'flex-start'`, only the
+  keys that are there) into the node layer's types. Under both is the node layer, `../ui-nodes`.
+- `src/input.rs`: the pointer results a scene is sent, counted by that core as they arrive
+  (`input` on it; `NativeInput` in `@dcl/ecs`). The SDK keeps the results and still works out
+  every answer that is not "nothing". What is here is enough to say "nothing that could match
+  has arrived" without looking, which is what nearly every question a scene polls with, and
+  every one the SDK's pointer events ask each tick, comes to: for each entity, the button and
+  state of each result in an input system's current frame, and the entities deleted since a
+  pointer-event system last looked. A scene may have several of each (the Creator Hub's asset
+  packs make their own beside the SDK's), and each asks under a number of its own. Where the
+  core cannot be sure (a result that is not made of numbers, more than 1024 results kept, an
+  input system made late, whose first frame is everything there has been) it says "it may",
+  and the SDK's own code runs as it does without a core.
+- `src/tween.rs`: which tweens a tween system has anything to look at (`tween` on that core;
+  `NativeTween` in `@dcl/ecs`). The SDK keeps a record of every tween for
+  `tweenSystem.tweenCompleted` and steps a `TweenSequence` itself, and for both goes through
+  every entity with a `Tween` every tick. The record, the steps and every decision stay with the
+  SDK. The core writes and receives `Tween`, `TweenState` and `TweenSequence`, so it knows
+  which entities' values were marked as changed or arrived (`watch` and `touched` in
+  `ecs.rs`), and names those: the SDK's loops run for them alone, unchanged. A state the
+  engine sends is news only if it may be a completed one, which the core reads from its bytes;
+  a moving tween is sent a state every frame. An entity named for nothing costs a look that
+  changes nothing; where the core cannot name what changed (an entity that is not a whole
+  number, more changes than it keeps, a tween system's first look) it says "all of them". Each
+  tween system asks under a number of its own. What the core cannot know is a value changed
+  through a reference a scene kept, with nothing said to the component: see
+  the `tween-stale-reference` case of `ui-compare`.
+- `src/web.js`: what a scene expects of a browser, over the `Http` and `WebSocket` services:
+  `fetch`, `Headers`, `Request`, `Response`, `AbortController`, `URL`, `URLSearchParams`, `atob`,
+  `btoa` and `WebSocket`. A socket is a call that answers with a stream of events.
+- `src/intl.js`, `src/intl.rs`: `Intl`, which QuickJS does not have, and the locale-sensitive
+  methods of `Number`, `BigInt`, `Date` and `String`. The guest carries no locale data: each
+  answer is asked of the host through one method that answers before it returns (`Intl/Ask`:
+  a request as JSON text, written down at the top of `intl.js`, and the result as JSON text or
+  the error to throw). The native host answers from ICU4X (`../../source/crates/intl_host`), with
+  the user's locale and time zone where a scene names none; the web host answers from the
+  browser's own `Intl` (`../../source/crates/dcl_wasm/src/intl_host.js`). With a host that has no
+  such method a scene has no `Intl`, as before. `Intl.Segmenter`, `DisplayNames`,
+  `DurationFormat`, `Locale`, `supportedValuesOf` and the range methods are left undefined.
+
+## Building
+
+```bash
+sh ../build_js_guest.sh
+```
+
+builds it, and `ui-nodes` with it, to `../built/js_guest.wasm`, over a copy of `rquickjs-sys` with
+the patches in this folder applied: `quickjs-map-hash.patch` (QuickJS's `Map` puts
+small-integer keys in one or two buckets, and scenes key their maps by entity number),
+`quickjs-for-continue.patch` (`continue` in a `for (let ...; ...; ...)` loop left closures
+sharing the loop's variable), `quickjs-time-zone.patch` (`Date` read local time as UTC; it now
+reads it in the user's time zone, which the guest asks of the host as it asks for `Intl`),
+`quickjs-plain-fields.patch` (three functions that tell whether an object's own fields are
+what they were, for `src/copies.rs`) and `quickjs-json-plain.patch` (`JSON.stringify` with no
+replacer and no gap writes ordinary objects and arrays from how the interpreter keeps them).
+The copy is made again whenever a patch changes. `rquickjs` builds QuickJS for
+`wasm32-unknown-unknown` against a libc it carries, so the build needs only a C compiler that
+targets wasm32 and `protoc`. Apple's clang does not target wasm32; the script uses Homebrew's
+`llvm` unless `CC_wasm32_unknown_unknown` says otherwise.

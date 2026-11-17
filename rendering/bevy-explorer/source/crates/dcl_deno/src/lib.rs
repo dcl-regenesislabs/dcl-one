@@ -60,11 +60,6 @@ pub fn test_platform() {
     });
 }
 
-/// V8's own command-line flags, for a measurement that wants them (`--jitless`).
-pub fn set_v8_flags(flags: &str) {
-    deno_core::v8::V8::set_flags_from_string(flags);
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_scene(
     initial_crdt_store: CrdtStore,

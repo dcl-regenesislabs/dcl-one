@@ -29,13 +29,22 @@ pub mod comms_api;
 pub mod ethereum_controller;
 pub mod events;
 pub mod fetch;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fetch_transport;
 pub mod guest_api;
+/// The messages of the scene host's own services (`proto/`), which a guest's runtime calls and
+/// a scene does not.
+pub mod host_proto {
+    include!(concat!(env!("OUT_DIR"), "/explorer.scene_host.rs"));
+}
 pub mod http;
 pub mod intl;
 pub mod local_storage;
 pub mod player;
 pub mod request_policy;
 pub mod socket_policy;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod socket_transport;
 pub mod system_api;
 pub mod testing;
 pub mod web_socket;

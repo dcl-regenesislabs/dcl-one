@@ -1,4 +1,4 @@
-//! PROOF OF CONCEPT. What carries the sockets of a scene in a wasm guest on native
+//! What carries the sockets of a scene in a wasm guest on native
 //! (`dcl_js::web_socket`), once `dcl_js::socket_policy` has permitted them: the connection a
 //! JavaScript scene's `WebSocket` gets (`transport`). The scene's allowance of sockets, the
 //! addresses dialled, the handshake's deadline, and the caps on what is buffered and received.

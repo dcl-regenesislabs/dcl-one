@@ -15,7 +15,7 @@ fn engine() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn user_action_module() {
     let script = r#"
         const { requestTeleport } = require('~system/UserActionModule');

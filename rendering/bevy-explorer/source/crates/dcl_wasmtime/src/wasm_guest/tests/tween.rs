@@ -1,6 +1,6 @@
 //! Tweens: the states an engine says of them, and what the SDK's tween systems make of those,
 //! from the guest against from V8. The scenes are the `tween-*` cases of
-//! `wasm-guests/ui-compare`; the engine's half of each is here, a state at a time at a tick of
+//! `scene-runtime/scenes/ui-compare`; the engine's half of each is here, a state at a time at a tick of
 //! its choosing, and the same for both runs.
 //!
 //! In V8 the SDK's two tween systems go through every entity with a tween every tick. In the
@@ -21,8 +21,8 @@ use dcl_component::{
 use TweenStateStatus::*;
 
 fn bundle() -> String {
-    std::fs::read_to_string(format!("{SCENES}/../ui-compare/bin/index.js"))
-        .expect("build wasm-guests/ui-compare first")
+    std::fs::read_to_string(format!("{GUESTS}/scenes/ui-compare/bin/index.js"))
+        .expect("build scene-runtime/scenes/ui-compare first")
 }
 
 /// The entity a scene made with that number.
@@ -153,15 +153,15 @@ fn played(engine: Engine, ticks: usize, in_v8: bool) -> Played {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let scene_js = SceneJsFile(std::sync::Arc::new(bundle()));
     if in_v8 {
-        return play_against(engine, run_in_v8(scene_js), ticks, 0);
+        return play_against(engine, run_in_v8(scene_js), ticks);
     }
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm")).expect("build the guest first");
+    let wasm =
+        std::fs::read(format!("{GUESTS}/built/js_guest.wasm")).expect("build the guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     play_against(
         engine,
         run_in_container(Code::Interpreter(module), scene_js),
         ticks,
-        0,
     )
 }
 
@@ -430,7 +430,7 @@ const MANY_TICKS: usize = 60;
 /// Whether the engine completes the `n`th tween of `tween-many` in that tick: five or so do in
 /// every tick from the fourth, until a few before the last.
 fn completes_at(n: u16, tick: usize) -> bool {
-    (4..MANY_TICKS - 6).contains(&tick) && (n as usize * 7 + tick * 13) % 61 == 0
+    (4..MANY_TICKS - 6).contains(&tick) && (n as usize * 7 + tick * 13).is_multiple_of(61)
 }
 
 /// The case `tween-many`: its entities are 512 to 811.
@@ -443,7 +443,7 @@ fn many() -> Engine {
         for n in 0..MANY {
             if completes_at(n, tick) {
                 tweens.says(tick, 512 + n, TsCompleted);
-            } else if completes_at(n, tick - 1) || (n as usize + tick) % 3 == 0 {
+            } else if completes_at(n, tick - 1) || (n as usize + tick).is_multiple_of(3) {
                 // active again after it completed, and a third of the rest say how far they
                 // have got
                 tweens.says(tick, 512 + n, TsActive);
@@ -544,7 +544,7 @@ fn case(name: &str) -> (Engine, usize) {
 
 // Not a test of anything: prints what one of the cases above logs against its engine, in the
 // guest or (`DCL_LOOK_IN=v8`) in V8, and with `DCL_LOOK_SENT` what each tick sent the engine.
-//     DCL_LOOK_CASE=tween-one cargo test -p dcl_deno look_at_a_tween_case -- --ignored --nocapture
+//     DCL_LOOK_CASE=tween-one cargo test -p dcl_wasmtime look_at_a_tween_case -- --ignored --nocapture
 #[test]
 #[ignore = "for looking at a case; needs the guest and ui-compare built"]
 fn look_at_a_tween_case() {
@@ -581,7 +581,7 @@ fn place(logs: &[String], line: &str) -> usize {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn one_tween_is_told_once() {
     compare(one, 18);
     // every "yes" there is: in the tick the completed state arrives, to both of a system's
@@ -612,7 +612,7 @@ fn one_tween_is_told_once() {
 // the core says which may from the bytes: these are the states it has to say that of without
 // being able to read them as an engine writes them.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn completed_states_however_they_are_written() {
     let logs = logged(one(), 18);
     assert_heard(
@@ -629,7 +629,7 @@ fn completed_states_however_they_are_written() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn a_tween_that_changes() {
     compare(changed, 16);
     let logs = logged(changed(), 16);
@@ -728,7 +728,7 @@ fn a_tween_that_changes() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn sequences_step_as_tweens_complete() {
     compare(sequences, 22);
     let logs = logged(sequences(), 22);
@@ -808,7 +808,7 @@ fn sequences_step_as_tweens_complete() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn several_complete_in_one_tick_in_order() {
     compare(order, 26);
     let logs = logged(order(), 26);
@@ -875,7 +875,7 @@ fn several_complete_in_one_tick_in_order() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn entities_go_while_they_have_a_tween() {
     compare(removed, 14);
     let logs = logged(removed(), 14);
@@ -905,7 +905,7 @@ fn entities_go_while_they_have_a_tween() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn hundreds_of_tweens_and_a_few_completing() {
     compare(many, MANY_TICKS);
     let logs = logged(many(), MANY_TICKS);
@@ -926,7 +926,7 @@ fn hundreds_of_tweens_and_a_few_completing() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn tweens_and_states_that_are_not_what_the_typings_allow() {
     compare(odd_values, 14);
     assert_eq!(
@@ -948,7 +948,7 @@ fn tweens_and_states_that_are_not_what_the_typings_allow() {
 // one fails: the core's `differs` took an entity for a number, and a tween on an entity that is
 // a string threw from the SDK's system in every tick.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn tweens_on_entities_that_are_not_numbers() {
     compare(odd_entities, 18);
     let played = played(odd_entities(), 18, false);
@@ -985,7 +985,7 @@ fn tweens_on_entities_that_are_not_numbers() {
 // The fraction by itself: beside the string, every tween is looked at whenever either changes,
 // and a core that took 512.5 for 512 would not be found out.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn a_tween_on_an_entity_that_is_a_fraction() {
     compare(odd_fraction, 16);
     assert_eq!(
@@ -995,7 +995,7 @@ fn a_tween_on_an_entity_that_is_a_fraction() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn more_than_one_tween_system() {
     compare(two_systems, 16);
     let logs = logged(two_systems(), 16);
@@ -1039,7 +1039,7 @@ fn more_than_one_tween_system() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn a_tween_that_cannot_be_turned_round_ends_the_scene() {
     compare(yoyo_throws, 20);
     for in_v8 in [false, true] {
@@ -1058,7 +1058,7 @@ fn a_tween_that_cannot_be_turned_round_ends_the_scene() {
 // not seen until the scene asks `tweenCompleted` about the entity. (With a guest whose core
 // has no `tween`, the two runs are the same, and this fails.)
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn a_tween_changed_through_a_kept_reference() {
     let sdk = played(stale_reference(), 14, true);
     assert_eq!(
@@ -1129,7 +1129,7 @@ fn busy(ticks: usize) -> Engine {
 // Not a test of anything: prints the time of a tick in which tweens complete, where the scenes
 // timed otherwise are sent no states at all. In the guest, or with `DCL_LOOK_IN=v8` in V8;
 // `time_a_case` has the rest.
-//     cargo test --release -p dcl_deno timing_of_tweens -- --ignored --nocapture
+//     cargo test --release -p dcl_wasmtime timing_of_tweens -- --ignored --nocapture
 #[test]
 #[ignore = "a measurement; needs the guest and ui-compare built"]
 fn timing_of_tweens_as_they_complete() {

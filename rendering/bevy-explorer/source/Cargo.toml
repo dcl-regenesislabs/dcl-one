@@ -148,6 +148,9 @@ livestream_manager = { path = "crates/livestream_manager" }
 media = { path = "crates/media" }
 perf_output = { path = "crates/perf_output" }
 intl_host = { path = "crates/intl_host" }
+# the rewrite of a deployed scene onto the interpreter guest's native core, which is also built
+# as a module of its own for the web
+scene_rewrite = { path = "../scene-runtime/scene_rewrite" }
 pipeline_test = { path = "crates/pipeline_test" }
 
 bevy = { version = "0.16.1", default-features = false, features = [
@@ -252,6 +255,7 @@ bimap = "0.6.3"
 bitflags = "2"
 emojis = "0.8"
 prost = "0.11.8"
+prost-build = "0.11.8"
 prost-reflect = "0.11"
 clap = "4.6"
 once_cell = "1.16.0"
@@ -307,6 +311,14 @@ icu_provider = "2.1"
 fixed_decimal = "0.7"
 writeable = "0.6"
 jiff = "0.2"
+# what runs a scene's wasm on native (crates/dcl_wasmtime)
+wasmtime = { version = "47", default-features = false, features = [
+  "runtime",
+  "cranelift",
+  "std",
+  "anyhow",
+  "profiling",
+] }
 sysinfo = { version = "0.34.2", default-features = false, features = [
   "system",
 ] }
@@ -520,7 +532,7 @@ web-fs = { workspace = true }
 async-std = { workspace = true }
 
 [build-dependencies]
-prost-build = "0.11.8"
+prost-build = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = { workspace = true }

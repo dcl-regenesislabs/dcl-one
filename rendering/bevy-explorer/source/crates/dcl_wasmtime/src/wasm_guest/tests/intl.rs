@@ -89,7 +89,7 @@ const LOOP: &str = r#"
 // clock formatted every tick. Nothing here is a call ICU4X is known to answer otherwise than
 // V8's ICU: those are in `what_differs_from_v8`.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn intl_answers_what_v8_answers() {
     if !pinned("intl_answers_what_v8_answers") {
         return;
@@ -247,7 +247,7 @@ fn answers(logs: &[String]) -> Vec<&str> {
 // here lists plural categories in an order the specification has since changed, and the
 // interpreter's own `Date` writes its time zone as an offset without the zone's name.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn what_differs_from_v8() {
     if !pinned("what_differs_from_v8") {
         return;
@@ -278,7 +278,7 @@ fn what_differs_from_v8() {
         ]
     );
     let scene_js = SceneJsFile(std::sync::Arc::new(source));
-    let v8 = play_against(Engine::default(), run_in_v8(scene_js), 3, 0).logs;
+    let v8 = play_against(Engine::default(), run_in_v8(scene_js), 3).logs;
     assert_eq!(
         answers(&v8),
         [
@@ -298,7 +298,7 @@ fn what_differs_from_v8() {
 // cannot tell from the ones a host falls back on itself. The guest alone, with a host whose
 // defaults are neither.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn a_scene_gets_its_hosts_locale_and_time_zone() {
     let script = r#"
         t('locale', () => new Intl.NumberFormat().resolvedOptions().locale);
@@ -308,7 +308,7 @@ fn a_scene_gets_its_hosts_locale_and_time_zone() {
         t('named', () => (1234567.891).toLocaleString('en-US') + ' | ' + november.toLocaleString('en-US', { timeZone: 'UTC' }));
         t('clock', () => [november.getHours(), november.getDate(), november.getTimezoneOffset(), new Date(2026, 10, 15, 3, 5, 9).getTime() === november.getTime()]);
     "#;
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+    let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
         .expect("build the interpreter guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     let scene_js = SceneJsFile(std::sync::Arc::new([HEAD, script, LOOP].concat()));
@@ -317,7 +317,7 @@ fn a_scene_gets_its_hosts_locale_and_time_zone() {
         time_zone: "Asia/Tokyo".to_owned(),
     };
     let run = run_with_intl(Code::Interpreter(module), scene_js, None, None, host);
-    let logs = play_against(Engine::default(), run, 3, 0).logs;
+    let logs = play_against(Engine::default(), run, 3).logs;
     assert_eq!(
         answers(&logs),
         [
@@ -333,7 +333,7 @@ fn a_scene_gets_its_hosts_locale_and_time_zone() {
 
 /// What a script of `HEAD`'s logs in the guest with a host in a time zone.
 fn in_the_zone(time_zone: &str, script: &str) -> Vec<String> {
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+    let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
         .expect("build the interpreter guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     let scene_js = SceneJsFile(std::sync::Arc::new([HEAD, script, LOOP].concat()));
@@ -342,7 +342,7 @@ fn in_the_zone(time_zone: &str, script: &str) -> Vec<String> {
         time_zone: time_zone.to_owned(),
     };
     let run = run_with_intl(Code::Interpreter(module), scene_js, None, None, host);
-    play_against(Engine::default(), run, 3, 0).logs
+    play_against(Engine::default(), run, 3).logs
 }
 
 // The days a zone changes its clocks, far from UTC, where a local time taken for a UTC one is
@@ -351,7 +351,7 @@ fn in_the_zone(time_zone: &str, script: &str) -> Vec<String> {
 // (02:30 as they go forward) is read as the hour after, and one they pass twice (as they go
 // back) is the first of the two.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn the_days_the_clocks_change_are_read_as_v8_reads_them() {
     let script = |days: &str| {
         format!(
@@ -419,7 +419,7 @@ fn the_days_the_clocks_change_are_read_as_v8_reads_them() {
 // `getExplorerInformation` too), and follows a change of it. Before that it gets its host's.
 // The guest alone: V8's default locale is its process's.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn a_scene_names_no_locale_and_gets_the_players_language() {
     use dcl_component::{
         proto_components::sdk::components::PbExplorerConfiguration, CrdtType, DclReader,
@@ -472,7 +472,7 @@ fn a_scene_names_no_locale_and_gets_the_players_language() {
         Some(&mut DclReader::new(&language("ja"))),
     );
 
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+    let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
         .expect("build the interpreter guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     let scene_js = SceneJsFile(std::sync::Arc::new([HEAD, script].concat()));
@@ -481,7 +481,7 @@ fn a_scene_names_no_locale_and_gets_the_players_language() {
         time_zone: "Asia/Tokyo".to_owned(),
     };
     let run = run_with_intl(Code::Interpreter(module), scene_js, None, None, host);
-    let logs = play_against(engine, run, 8, 0).logs;
+    let logs = play_against(engine, run, 8).logs;
     assert_eq!(
         answers(&logs),
         [

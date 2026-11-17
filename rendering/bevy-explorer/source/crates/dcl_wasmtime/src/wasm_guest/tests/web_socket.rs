@@ -125,7 +125,7 @@ fn run_script(
     sockets: Option<fn() -> WebSocketClient>,
     ticks: usize,
 ) -> Vec<String> {
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+    let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
         .expect("build the interpreter guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     let source = format!(
@@ -146,7 +146,7 @@ fn run_script(
     );
     let scene_js = SceneJsFile(std::sync::Arc::new(source));
     let run = run_with_clients(Code::Interpreter(module), scene_js, None, sockets);
-    play_against(engine, run, ticks, 0).logs
+    play_against(engine, run, ticks).logs
 }
 
 // Waiting on a socket, for the scripts below.
@@ -156,7 +156,7 @@ const UNTIL: &str = r#"
 "#;
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn web_socket() {
     let script = format!(
         r#"{UNTIL}
@@ -336,7 +336,7 @@ fn web_socket() {
 // anything is dialled. (Every address here is a literal, so nothing is looked up either. An
 // IPv6 literal is not: deno's handshake, and this one, hand the resolver its brackets.)
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn the_network_refuses_what_a_scene_socket_may_not_reach() {
     let script = format!(
         r#"{UNTIL}

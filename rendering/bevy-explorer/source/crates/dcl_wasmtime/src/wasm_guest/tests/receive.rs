@@ -1,5 +1,5 @@
 //! What an engine sends back, and what a scene then reads, from the guest against from V8. The
-//! scenes are the `receive-*` cases of `wasm-guests/ui-compare`; the engine's half of each is
+//! scenes are the `receive-*` cases of `scene-runtime/scenes/ui-compare`; the engine's half of each is
 //! here.
 //!
 //! In V8 the SDK reads every message of a reply and deals with each. In the guest the reply
@@ -19,8 +19,8 @@ use dcl_component::{
 };
 
 fn bundle() -> String {
-    std::fs::read_to_string(format!("{SCENES}/../ui-compare/bin/index.js"))
-        .expect("build wasm-guests/ui-compare first")
+    std::fs::read_to_string(format!("{GUESTS}/scenes/ui-compare/bin/index.js"))
+        .expect("build scene-runtime/scenes/ui-compare first")
 }
 
 fn entity(id: u16) -> SceneEntityId {
@@ -115,13 +115,13 @@ fn played(engine: Engine, ticks: usize) -> Played {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let scene_js = SceneJsFile(std::sync::Arc::new(bundle()));
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm")).expect("build the guest first");
+    let wasm =
+        std::fs::read(format!("{GUESTS}/built/js_guest.wasm")).expect("build the guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     play_against(
         engine,
         run_in_container(Code::Interpreter(module), scene_js),
         ticks,
-        0,
     )
 }
 
@@ -136,7 +136,7 @@ fn assert_logged(played: &Played, lines: &[&str]) {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn what_the_engine_says_again_and_again() {
     {
         let _turn = ui::ONE_AT_A_TIME
@@ -172,7 +172,7 @@ fn what_the_engine_says_again_and_again() {
 // to the SDK, and cannot tell that the core deals with any: this fails with a guest whose
 // core does not receive, and with one that hands everything back.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn the_messages_the_core_deals_with() {
     let played = played(common("receive-dealt"), 14);
     // Seven of the case's own: a's second, the next version's second, d's three before c has

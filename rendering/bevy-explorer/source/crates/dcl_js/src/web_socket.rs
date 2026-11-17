@@ -1,4 +1,4 @@
-//! PROOF OF CONCEPT. A scene's own WebSocket connections, for a scene with no `WebSocket` of its
+//! A scene's own WebSocket connections, for a scene with no `WebSocket` of its
 //! own (a wasm guest). As for HTTP (`http`), the two hosts have different network stacks, so
 //! each puts its client into the scene's state, and `WebSocket/*` go through it.
 

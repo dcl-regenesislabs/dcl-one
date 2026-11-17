@@ -29,7 +29,6 @@ impl Plugin for ReadCommandsPlugin {
     fn build(&self, app: &mut App) {
         app.add_console_command::<SetSceneCommand, _>(set_scene_cmd);
         app.add_console_command::<SceneStatsCommand, _>(scene_stats_cmd);
-        app.add_console_command::<SceneFramesCommand, _>(scene_frames_cmd);
         app.add_console_command::<SceneTargetCommand, _>(scene_target_cmd);
         app.add_console_command::<SceneLogsCommand, _>(scene_logs_cmd);
         app.add_console_command::<SceneEntitiesCommand, _>(scene_entities_cmd);
@@ -116,25 +115,6 @@ fn scene_stats_cmd(mut input: ConsoleCommand<SceneStatsCommand>, resolver: Scene
                     ctx.title, ctx.hash, ctx.tick_number, entity_count, blocked, ctx.broken(), ctx.in_flight(),
                 ));
             }
-        }
-    }
-}
-
-/// PROOF OF CONCEPT measurement. The active scene's tick count against the engine's frames:
-/// `{ tick, frames, missed }`, where `missed` counts the frames that began while the scene was
-/// still running its previous tick.
-#[derive(clap::Parser, ConsoleCommand)]
-#[command(name = "/scene_frames")]
-struct SceneFramesCommand;
-
-fn scene_frames_cmd(mut input: ConsoleCommand<SceneFramesCommand>, resolver: SceneResolver) {
-    if let Some(Ok(_)) = input.take() {
-        match resolver.resolve() {
-            Err(e) => input.reply_failed(e),
-            Ok((_, ctx)) => input.reply_ok(format!(
-                "{{\"tick\":{},\"frames\":{},\"missed\":{}}}",
-                ctx.tick_number, ctx.frames, ctx.frames_missed
-            )),
         }
     }
 }

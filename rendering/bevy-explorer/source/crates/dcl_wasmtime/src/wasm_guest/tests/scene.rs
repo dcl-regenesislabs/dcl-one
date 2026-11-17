@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn scene() {
     let script = r#"
         const scene = require('~system/Scene');

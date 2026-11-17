@@ -1,0 +1,4 @@
+# what the build scripts here write
+/built/
+/rewrite-library/out/
+/scenes/rust-scene/bin/

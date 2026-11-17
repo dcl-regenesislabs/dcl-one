@@ -1,9 +1,11 @@
 //! A deployed bundle given the native core by rewriting it: what a production bundle built
 //! with the stock `@dcl/sdk` 7.24.3 sends the engine from V8, against what the same bundle
 //! sends from the guest once its `Engine` factory has been replaced by the cooperative one
-//! (`sdk-retrofit-probe/core-rewrite/rewrite-core.js`, which says how).
+//! (`scene-runtime/scene_rewrite`).
 //!
-//! The bundles are builds of one scene, `wasm-guests/ui-compare` at SDK 7.24.3:
+//! The bundles are builds of one scene, `scene-runtime/scenes/ui-compare`, with other builds of the
+//! SDK. `scene-runtime/tools/build_rewrite_inputs.sh` makes them, into
+//! `scene-runtime/built/rewrite`, from what `scene-runtime/rewrite-inputs` says:
 //!
 //! - `ui-compare-7.24.3.prod.js`, the original: what `sdk-commands build --production` of
 //!   SDK 7.24.3 makes of it;
@@ -34,13 +36,13 @@
 //!   `ui-compare-7.26.1-96e9a29.prod.js`, the same scene built with three older builds of that
 //!   branch which deployed scenes carry (`7.27.1-33533530571.commit-451d001`,
 //!   `7.26.1-32860802198.commit-dae48fb`, `7.26.1-31714079767.commit-96e9a29`), each with its
-//!   `.core.js`. Those SDKs are not installed in any scene: the bundles are built from the
-//!   published packages (`sdk-retrofit-probe/rust-checks/fetch-build.sh`).
+//!   `.core.js`.
 //! - `ui-compare-rel-<release>.prod.js` and `.core.js`, the same scene built with a published
-//!   release of the SDK, 7.7.2 to 7.33.0 (`rust-checks/release-scene.sh`).
+//!   release of the SDK, 7.7.2 to 7.33.0.
 //!
-//! And Genesis Plaza's central scene, `../../out/central-plaza.prod.js` (SDK 7.24.3 too) and
-//! `central-plaza.core.js`, for where its entities are numbered from.
+//! And Genesis Plaza's central scene (SDK 7.24.3 too), `central-plaza.prod.js` and
+//! `central-plaza.core.js` in the folder `DCL_RETROFIT_PLAZA` names, for where its entities are
+//! numbered from. That scene is not in this repository.
 //!
 //! In V8 the original is the SDK it was built with and nothing else. In the guest the
 //! rewritten one has the cooperative engine, its crdt system and its component definitions,
@@ -66,15 +68,11 @@ use dcl_component::{
     SceneComponentId, SceneEntityId,
 };
 
-/// Where the two bundles are: `DCL_RETROFIT_OUT`, or the probe's folder on the machine this
-/// was written on.
+/// One of the builds above.
 fn bundle(name: &str) -> String {
-    let folder = std::env::var("DCL_RETROFIT_OUT").unwrap_or(
-        "/Users/robertmacdonald/decentraland/claude-work/sdk-retrofit-probe/core-rewrite/out"
-            .to_owned(),
-    );
-    std::fs::read_to_string(format!("{folder}/{name}")).unwrap_or_else(|_| {
-        panic!("{folder}/{name}: build it first (core-rewrite/rewrite-core.js)")
+    let file = format!("{GUESTS}/built/rewrite/{name}");
+    std::fs::read_to_string(&file).unwrap_or_else(|_| {
+        panic!("{file}: build it first (scene-runtime/tools/build_rewrite_inputs.sh)")
     })
 }
 
@@ -114,16 +112,15 @@ enum In {
 fn play_in(place: In, source: &str, engine: Engine, ticks: usize) -> Played {
     let scene_js = SceneJsFile(std::sync::Arc::new(source.to_owned()));
     match place {
-        In::V8 => play_against(engine, run_in_v8(scene_js), ticks, 0),
+        In::V8 => play_against(engine, run_in_v8(scene_js), ticks),
         In::Guest => {
-            let wasm =
-                std::fs::read(format!("{SCENES}/js_guest.wasm")).expect("build the guest first");
+            let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
+                .expect("build the guest first");
             let module = Module::new(&ENGINE, wasm).unwrap();
             play_against(
                 engine,
                 run_in_container(Code::Interpreter(module), scene_js),
                 ticks,
-                0,
             )
         }
     }
@@ -911,7 +908,7 @@ fn names(differing: &[(String, Vec<String>)]) -> Vec<&str> {
 // SDK's to write here, and the SDK's components are the core's: what an `onChange` callback
 // of either changes of the other is sent in the tick the original sends it in.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_rewritten_bundle_sends_what_the_original_sends() {
     let (original, rewritten) = (original(), rewritten());
     for cases in [&[quiet("changed-by-a-callback", 20)], CASES] {
@@ -928,7 +925,7 @@ fn a_rewritten_bundle_sends_what_the_original_sends() {
 // A control: the stock bundle as it is, in the guest, where no SDK of its own looks for a
 // core and it runs on its own code. It sends what it sends in V8.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn the_original_bundle_in_the_guest_sends_what_it_sends_in_v8() {
     let original = original();
     let differing = compare(
@@ -944,7 +941,7 @@ fn the_original_bundle_in_the_guest_sends_what_it_sends_in_v8() {
 // the SDK's own code. It still sends what the original sends: where it does not (below), the
 // difference is between two SDKs' JavaScript and none of the core's doing.
 #[test]
-#[ignore = "needs the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the rewrite inputs built"]
 fn the_rewritten_bundle_without_a_core_sends_what_the_original_sends() {
     let (original, rewritten) = (original(), rewritten());
     let differing = compare(
@@ -961,7 +958,7 @@ fn the_rewritten_bundle_without_a_core_sends_what_the_original_sends() {
 // there is nothing but the two engines' JavaScript to differ. (It fails when the two come to
 // agree, which is when the list is to be looked at again.)
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn where_the_cooperative_engine_is_not_sdk_7_24_3s() {
     let (original, rewritten) = (original(), rewritten());
     let every: Vec<String> = ENGINES_DIFFER.iter().map(Case::label).collect();
@@ -988,7 +985,7 @@ fn where_the_cooperative_engine_is_not_sdk_7_24_3s() {
 // `UiText`'s). A `UiTransform` whose `rightOf` the adapter left undefined is the same bytes:
 // 7.24.3's encoder writes it as a 0, and so does the core for a value a scene stored.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn the_core_writes_a_user_interface_as_other_bytes() {
     let (original, rewritten) = (original(), rewritten_with_the_core_writing_the_interface());
     let differing = compare(
@@ -1037,7 +1034,7 @@ const WITH_A_COMPOSITE: &[Case] = &[
 // gives it to the library, whose own container then starts after it: this fails with a rewrite
 // that does not (the test after this one).
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_bundle_with_a_composite_sends_what_the_original_sends() {
     let original = bundle("ui-compare-composite-7.24.3.prod.js");
     let rewritten = bundle("ui-compare-composite-7.24.3.core.js");
@@ -1070,7 +1067,7 @@ fn a_bundle_with_a_composite_sends_what_the_original_sends() {
 // (`--no-composite-number`). The library's entity container then knows of no composite, so
 // the scene's entities are numbered from 512, which are the composite's.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn not_told_of_its_composite_a_scene_takes_its_composites_entities() {
     let original = bundle("ui-compare-composite-7.24.3.prod.js");
     let rewritten = bundle("ui-compare-composite-7.24.3.core-no-composite-number.js");
@@ -1105,13 +1102,21 @@ fn not_told_of_its_composite_a_scene_takes_its_composites_entities() {
 // numbered from 518, in the original and in the rewritten bundle. (Nothing else of the plaza
 // is compared: against this engine it is not the same from one run to the next.)
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe"]
+#[ignore = "needs the guest built, and DCL_RETROFIT_PLAZA"]
 fn the_plazas_entities_are_numbered_after_its_composites() {
+    let Ok(folder) = std::env::var("DCL_RETROFIT_PLAZA") else {
+        println!("DCL_RETROFIT_PLAZA is not set: nothing played");
+        return;
+    };
+    let read = |name: &str| {
+        std::fs::read_to_string(format!("{folder}/{name}"))
+            .unwrap_or_else(|error| panic!("{folder}/{name}: {error}"))
+    };
     let _turn = ui::ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let original = bundle("../../out/central-plaza.prod.js");
-    let rewritten = bundle("central-plaza.core.js");
+    let original = read("central-plaza.prod.js");
+    let rewritten = read("central-plaza.core.js");
     // what a scene takes for granted of an engine, as `look_at_a_scene` has it: a player and a
     // camera, both somewhere
     let engine = || {
@@ -1146,7 +1151,7 @@ fn the_plazas_entities_are_numbered_after_its_composites() {
 // rewrite's: a number a scene leaves out of a value of a component the core writes. A scene
 // built with 7.24.3 meets it once it is on the core, whoever put it there.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_number_left_out_is_written_as_other_bytes() {
     let (original, rewritten) = (original(), rewritten());
     let differing = compare(
@@ -1190,7 +1195,7 @@ fn dealt(played: &Played) -> u32 {
 // those whose every component's store it was given, and whether `engine.getEntitiesWith` hands
 // back the core's own iterator.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn the_rewritten_bundle_is_on_the_core_and_the_original_is_not() {
     let _turn = ui::ONE_AT_A_TIME
         .lock()
@@ -1266,7 +1271,7 @@ const OLDER: &[Case] = &[
 // knows which kind of SDK the bundle has (learnt from the reference build's code) and says so
 // in the config; the engine then forgets what it last sent of a component as it is taken.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_bundle_of_an_sdk_that_sent_whatever_was_touched_still_does() {
     let original = bundle("ui-compare-7.21.1c.prod.js");
     let rewritten = bundle("ui-compare-7.21.1c.core.js");
@@ -1292,7 +1297,7 @@ fn a_bundle_of_an_sdk_that_sent_whatever_was_touched_still_does() {
 // the two kinds of SDK apart at all: the scene built with 7.24.3 does not send what the one
 // built with the older SDK sends.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn without_being_told_an_older_bundle_sends_only_what_changed() {
     let case = &[quiet("touched", 14)];
     let original = bundle("ui-compare-7.21.1c.prod.js");
@@ -1362,7 +1367,7 @@ fn for_an_authoritative_server() -> (String, String) {
 // from the reference build's crdt system) and says so in the config; the library's engine is
 // then that SDK's in all of those, and the core is told what of it is the core's to do.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_bundle_of_the_sdk_for_an_authoritative_server_does_as_that_sdk_does() {
     let (original, rewritten) = for_an_authoritative_server();
     let differing = compare(
@@ -1403,7 +1408,7 @@ const NEWER: &[Case] = &[
 // of `ENGINES_DIFFER`, which this SDK does as the cooperative engine does (it has what 7.28
 // fixed, and a network entity's removal is the bundle's own code's to write).
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_bundle_for_an_authoritative_server_sends_what_the_original_sends_in_every_other_case() {
     let (original, rewritten) = for_an_authoritative_server();
     for cases in [CASES, ENGINES_DIFFER, NEWER] {
@@ -1425,7 +1430,7 @@ fn a_bundle_for_an_authoritative_server_sends_what_the_original_sends_in_every_o
 // components during that wait, which are the next tick's messages: the core writes its
 // components' changes when the SDK works out its own (`hold`), and not when it comes to send.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn with_a_transport_for_peers_ahead_of_the_engines_the_bundle_still_does_as_its_sdk_does() {
     let original = bundle("ui-compare-peers-first-7.30.2c.prod.js");
     let rewritten = bundle("ui-compare-peers-first-7.30.2c.core.js");
@@ -1461,7 +1466,7 @@ fn with_a_transport_for_peers_ahead_of_the_engines_the_bundle_still_does_as_its_
 // 97: with this transport the SDK works out a tick's messages and the core is asked for its
 // own (`hold`) as it does, component by component.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn what_a_scene_changes_while_a_send_is_waited_for_is_the_next_ticks_to_send() {
     let original = bundle("ui-compare-peers-first-7.24.3.prod.js");
     let rewritten = bundle("ui-compare-peers-first-7.24.3.core.js");
@@ -1498,7 +1503,7 @@ fn what_a_scene_changes_while_a_send_is_waited_for_is_the_next_ticks_to_send() {
 // What the renderer itself says of those entities is never dropped: `reserved-from-the-engine`
 // is the same in both, and on the core the later messages are the core's own to take.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_rewritten_bundle_guards_the_entities_the_renderer_reserves_whatever_its_sdk_did() {
     let (original, rewritten) = (original(), rewritten());
     let guarded = &[told("reserved-entities", where_the_player_is, 16)];
@@ -1600,7 +1605,7 @@ fn a_rewritten_bundle_guards_the_entities_the_renderer_reserves_whatever_its_sdk
 // (`reserved-entities` still does, though both guard those entities: the camera is spoken of
 // there with authoritative puts.)
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn without_being_told_a_bundle_for_an_authoritative_server_gets_another_sdks_engine() {
     let original = bundle("ui-compare-7.30.2c.prod.js");
     let rewritten = bundle("ui-compare-7.30.2c.core-no-authoritative-puts.js");
@@ -1629,7 +1634,7 @@ fn without_being_told_a_bundle_for_an_authoritative_server_gets_another_sdks_eng
 // a core that sends alone has written them itself by then, and the newcomer is sent nothing
 // of that tick. Without a core the library's engine does as that SDK does.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_transport_added_as_a_tick_is_sent_is_not_sent_what_the_core_wrote() {
     let (original, rewritten) = for_an_authoritative_server();
     let case = &[quiet("differs: added while sending", 4)];
@@ -1675,7 +1680,7 @@ fn dealt_and_given_back(played: &Played) -> (u32, u32) {
 // likewise: the core begins on the two values it cannot read and hands each back for the SDK
 // to fail on and log, and deals with the two that follow.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn the_bundle_for_an_authoritative_server_is_on_the_core_once_rewritten() {
     let _turn = ui::ONE_AT_A_TIME
         .lock()
@@ -1779,7 +1784,10 @@ for(var i=1;i<n;i++)r=e.hypot(r,+arguments[i]);return r}}}})();"
 #[test]
 #[ignore = "needs the guest built, and DCL_RETROFIT_CENSUS"]
 fn what_deployed_scenes_send_once_rewritten() {
-    let list = std::env::var("DCL_RETROFIT_CENSUS").expect("DCL_RETROFIT_CENSUS: a list of scenes");
+    let Ok(list) = std::env::var("DCL_RETROFIT_CENSUS") else {
+        println!("DCL_RETROFIT_CENSUS is not set: nothing played");
+        return;
+    };
     let ticks = std::env::var("DCL_RETROFIT_TICKS")
         .ok()
         .and_then(|ticks| ticks.parse().ok())
@@ -2100,7 +2108,7 @@ const UNGUARDED_AND_FALSE_VALUES: &[&str] = &[
 // fixed. Each is held to the cases that tell, and to no others: the third's older entity
 // container shows in none of them.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn an_older_bundle_for_an_authoritative_server_differs_only_where_its_sdk_was_since_fixed() {
     let mut found = Vec::new();
     for (build, _) in OLDER_FOR_AN_AUTHORITATIVE_SERVER {
@@ -2146,8 +2154,8 @@ fn an_older_bundle_for_an_authoritative_server_differs_only_where_its_sdk_was_si
 }
 
 /// Published releases of the SDK, the first of each run of releases that the rewrite knows by
-/// one table (`sdk-retrofit-probe/rust-checks/releases.tsv`) and the newest, each with the
-/// source its scene was built from (`release-scene.sh`): `new` has the cases of `NEWER`, and
+/// one table and the newest, each with the source its scene was built from
+/// (`rewrite-inputs/flavours.tsv`): `new` has the cases of `NEWER`, and
 /// `oldest` looks for `Tags` as it runs, which an SDK from before 7.10.4 does not have.
 const RELEASES: &[(&str, &str)] = &[
     ("7.7.2", "oldest"),
@@ -2183,9 +2191,10 @@ fn fixed_since(name: &str) -> Vec<String> {
 // those: the original in V8 and the rewritten in the guest send and log the same in every
 // case, but in those its SDK was since fixed for. `DCL_RETROFIT_RELEASES` names a file with
 // other releases to play, one to a line with the source its scene was built from, a tab
-// between (`release-scene.sh` writes such lines): every release there is, for one.
+// between: `rewrite-inputs/releases.tsv` is every release there is, once
+// `build_rewrite_inputs.sh --releases` has built them.
 #[test]
-#[ignore = "needs the guest built, and the bundles of sdk-retrofit-probe/core-rewrite"]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_bundle_of_a_published_release_differs_only_where_its_sdk_was_since_fixed() {
     let releases: Vec<(String, String)> = match std::env::var("DCL_RETROFIT_RELEASES") {
         Ok(list) => std::fs::read_to_string(&list)

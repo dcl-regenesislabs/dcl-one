@@ -103,8 +103,6 @@ var jsProxy = undefined;
 var jsPreamble = undefined;
 // Per-boot bridge session id from engine.js (INIT_WORKER payload); see the isSuper block below.
 var bridgeSession = undefined;
-// PROOF OF CONCEPT measurement: set when the page asked for it (`sceneProfile`).
-let tickProfile;
 
 function createJsContext(wasmApi, context) {
   const isSuper = wasmApi.is_super(context);
@@ -196,19 +194,8 @@ function createJsContext(wasmApi, context) {
         configurable: false,
         get() {
           return (...args) => {
-            if (tickProfile && exportName === "op_crdt_send_to_renderer" && !tickProfile.sent) {
-              tickProfile.sent = performance.now();
-            }
             // wrap ops to inject context arg
-            const result = wasmApi[exportName](context, ...args);
-            if (tickProfile && exportName === "op_crdt_recv_from_renderer") {
-              // attached before the scene's own continuation, so it runs first
-              result.then(
-                () => (tickProfile.replied = performance.now()),
-                () => {}
-              );
-            }
-            return result;
+            return wasmApi[exportName](context, ...args);
           };
         },
       });
@@ -691,14 +678,7 @@ self.onmessage = async (event) => {
       createJsContext(sceneApi, wasmContext);
       const ops = jsContext.Deno.core.ops;
 
-      // PROOF OF CONCEPT measurement (the `sceneProfile` page parameter): the scene's own time
-      // in a tick, split where it hands its CRDT over, logged every hundred ticks. The two
-      // marks are taken in the ops wrapper (createJsContext).
-      if (event.data.payload.profile) {
-        tickProfile = { entered: 0, sent: 0, replied: 0, beforeSend: 0, afterReply: 0, ticks: 0 };
-      }
-
-      // a wasm scene (proof of concept) is driven through the same loop as a javascript one
+      // a wasm scene is driven through the same loop as a javascript one
       const guestModule = ops.op_guest_module();
       // the interpreter guest javascript scenes run in, the system scene too: unset where the
       // page asked for them to run here (`sceneJs`)
@@ -752,11 +732,6 @@ self.onmessage = async (event) => {
         // engine-time dt from the previous tick's renderer response, capped (dcl_js::begin_tick)
         const dt = ops.op_begin_tick();
         var err = undefined;
-        if (tickProfile) {
-          tickProfile.sent = 0;
-          tickProfile.replied = 0;
-          tickProfile.entered = performance.now();
-        }
         try {
           await module.onUpdate(dt);
         } catch (e) {
@@ -773,22 +748,6 @@ self.onmessage = async (event) => {
             if (reportedErrors == 10) {
               console.error("[Sandbox worker] not logging any further uncaught errors.");
             }
-          }
-        }
-
-        if (tickProfile) {
-          const left = performance.now();
-          if (tickProfile.sent) tickProfile.beforeSend += tickProfile.sent - tickProfile.entered;
-          if (tickProfile.replied) tickProfile.afterReply += left - tickProfile.replied;
-          tickProfile.ticks += 1;
-          if (tickProfile.ticks === 100) {
-            ops.op_log(
-              `worker profile: before send ${(tickProfile.beforeSend / 100).toFixed(3)} ms, ` +
-                `after reply ${(tickProfile.afterReply / 100).toFixed(3)} ms`
-            );
-            tickProfile.beforeSend = 0;
-            tickProfile.afterReply = 0;
-            tickProfile.ticks = 0;
           }
         }
 

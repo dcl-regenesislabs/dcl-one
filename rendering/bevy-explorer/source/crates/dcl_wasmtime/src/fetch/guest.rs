@@ -1,4 +1,4 @@
-//! PROOF OF CONCEPT. What sends the requests of a scene in a wasm guest on native
+//! What sends the requests of a scene in a wasm guest on native
 //! (`dcl_js::http`), once `dcl_js::request_policy` has permitted them: what `op_fetch` and
 //! `op_fetch_send` do for a JavaScript scene, through the same functions, with the response
 //! buffered whole.

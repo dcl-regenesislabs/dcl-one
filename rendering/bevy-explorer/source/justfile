@@ -65,15 +65,15 @@ _bundle-native-if-stale:
 # build what scenes run in on native into assets/scene-runtime/: the interpreter guest
 # (js_guest.wasm), and what a deployed scene is rewritten onto its native core with (tables.txt,
 # library.js). The guest needs the wasm32-unknown-unknown target and a C compiler that targets
-# wasm32 (see ../wasm-guests/build_js_guest.sh); the library needs node and the SDK's packages
-# installed in library/js-sdk-toolchain (see ../wasm-guests/coop-engine/build.js).
+# wasm32 (see ../scene-runtime/build_js_guest.sh); the library needs node and the SDK's packages
+# installed in library/js-sdk-toolchain (see ../scene-runtime/rewrite-library/build.js).
 scene-runtime:
-    sh ../wasm-guests/build_js_guest.sh
+    sh ../scene-runtime/build_js_guest.sh
     mkdir -p assets/scene-runtime
-    cp ../wasm-guests/poc/js_guest.wasm assets/scene-runtime/js_guest.wasm
-    cargo run --release --manifest-path ../wasm-guests/scene-preprocess/Cargo.toml -- pack ../wasm-guests/scene-preprocess/tables assets/scene-runtime/tables.txt
-    node ../wasm-guests/coop-engine/build.js
-    cp ../wasm-guests/coop-engine/out/coop-engine.lib.js assets/scene-runtime/library.js
+    cp ../scene-runtime/built/js_guest.wasm assets/scene-runtime/js_guest.wasm
+    cargo run --release --manifest-path ../scene-runtime/scene_rewrite/Cargo.toml -- pack ../scene-runtime/scene_rewrite/tables assets/scene-runtime/tables.txt
+    node ../scene-runtime/rewrite-library/build.js
+    cp ../scene-runtime/rewrite-library/out/library.js assets/scene-runtime/library.js
 
 # build the scene runtime only where it has not been built (just scene-runtime to rebuild)
 _scene-runtime-if-missing:
@@ -92,8 +92,8 @@ _scene-runtime-if-missing:
 _web-scene-runtime: _scene-runtime-if-missing
     mkdir -p deploy/web/engine/pkg-guest deploy/web/engine/pkg-rewrite
     cp assets/scene-runtime/js_guest.wasm deploy/web/engine/pkg-guest/js_guest.wasm
-    cd ../wasm-guests/scene-preprocess && cargo build --release --lib --target wasm32-unknown-unknown
-    cp ../wasm-guests/scene-preprocess/target/wasm32-unknown-unknown/release/scene_preprocess.wasm deploy/web/engine/pkg-rewrite/scene_preprocess.wasm
+    cd ../scene-runtime/scene_rewrite && cargo build --release --lib --target wasm32-unknown-unknown
+    cp ../scene-runtime/scene_rewrite/target/wasm32-unknown-unknown/release/scene_rewrite.wasm deploy/web/engine/pkg-rewrite/scene_rewrite.wasm
     cp assets/scene-runtime/tables.txt deploy/web/engine/pkg-rewrite/tables.txt
     cp assets/scene-runtime/library.js deploy/web/engine/pkg-rewrite/library.js
 

@@ -1,7 +1,7 @@
 // The functions of `Math` the guest's interpreter takes from its C library, exported one by
 // one and linked against that same library: what `Math` gives in the guest, as a module V8
 // can run (`GUEST_MATH` in retrofit.rs). Built to guest_math.wasm, after the guest (whose
-// build unpacks the library), from wasm-guests/js-guest:
+// build unpacks the library), from scene-runtime/js-guest:
 //
 //   libc=target/patched-rquickjs-sys/vendor/wasi-libc
 //   clang --target=wasm32-unknown-unknown -O2 -isystem$libc/include -c guest_math.c -o guest_math.o

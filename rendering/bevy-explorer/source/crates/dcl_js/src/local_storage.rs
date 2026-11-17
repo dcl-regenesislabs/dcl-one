@@ -1,7 +1,7 @@
 //! `localStorage` for a scene whose runtime has none of its own (a scene in the interpreter
 //! guest). What the scene stores is kept here, in the scene's state and out of the scene's
 //! reach, by the player it is stored for; the host says where it is read from and saved to,
-//! and `LocalStorage/Op` goes through it.
+//! and the `LocalStorage` service's methods go through it.
 
 use std::collections::BTreeMap;
 

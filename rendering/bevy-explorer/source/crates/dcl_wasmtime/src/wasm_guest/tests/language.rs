@@ -11,7 +11,7 @@ use super::{
 /// (`quickjs-for-continue.patch`): Genesis Plaza's market stands fill their shelves from such a
 /// loop, a timer apart, and every timer found the index past the end.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn a_loop_closure_keeps_its_own_iteration() {
     let script = r#"
         const read = (later) => later.map((f) => f()).join(',');
@@ -89,7 +89,7 @@ fn a_loop_closure_keeps_its_own_iteration() {
 /// `define` on it, where the scene's modules, run by the adapter with its own object as `self`
 /// and in scope, do not look: the scenes at 31,44 and 32,44 never started.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn a_scene_has_form_data_and_no_global() {
     let script = r#"
         async function run() {
@@ -158,7 +158,7 @@ pub(super) fn as_a_scene(script: &str) -> String {
 /// case here is one where reading an object that way could differ from asking it for its
 /// properties by name.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn json_stringify_writes_what_v8_writes() {
     let script = r#"
         const show = (label, make) => {
@@ -358,7 +358,7 @@ fn json_stringify_writes_what_v8_writes() {
 /// size, the ones of few digits that scenes are full of, and the ones around where the way a
 /// number is written changes; V8 is held to the same by the sum of all that was written.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn a_number_in_json_is_written_as_a_number_is() {
     let script = r#"
         async function run() {

@@ -32,5 +32,19 @@ url = { workspace = true }
 http = { workspace = true }
 async-std = { workspace = true }
 
+[build-dependencies]
+# the scene host's own services (proto/)
+prost-build = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 deno_core = { version = "0.307", optional = true }
+# what sends a scene's requests and carries its sockets on native, whichever engine runs the
+# scene (fetch_transport, socket_transport)
+platform = { workspace = true }
+reqwest = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+native-tls = { workspace = true }
+tokio-native-tls = { workspace = true }
+tokio-tungstenite = { workspace = true }
+tokio = { workspace = true, features = ["net", "time", "io-util"] }

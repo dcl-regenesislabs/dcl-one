@@ -5,7 +5,7 @@ use super::*;
 // the body hashed and the request signed by the engine, then sent with the engine's headers
 // as any request of the scene's is.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn signed_fetch() {
     let script = r#"
         const { signedFetch, getHeaders } = require('~system/SignedFetch');

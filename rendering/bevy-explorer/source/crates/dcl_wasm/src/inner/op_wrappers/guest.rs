@@ -1,4 +1,4 @@
-//! PROOF OF CONCEPT. What the sandbox worker needs to host a wasm scene: the module itself and
+//! What the sandbox worker needs to host a wasm scene: the module itself and
 //! the shared method dispatcher (`dcl_js::guest_api`).
 
 use std::{
@@ -11,7 +11,7 @@ use std::{
 
 use crate::{inner::gotham_state::GothamState, WasmError, WorkerContext};
 use common::structs::SceneJsFile;
-use dcl_component::proto_components::kernel::apis::IntlError;
+use dcl_js::host_proto::IntlError;
 use dcl_js::{
     guest_api::Items,
     http::{HttpClient, HttpRequest, HttpResponse},
@@ -44,7 +44,7 @@ pub fn op_guest_method(_state: &WorkerContext, name: &str) -> i32 {
 /// The scene's state, with the scene's HTTP client in it for `Http/Fetch` and `SignedFetch`
 /// and its WebSocket client for `WebSocket/*` (each the scene's allowance, `request_policy`
 /// and `socket_policy`, over what the worker sends and opens), the browser's `Intl` for
-/// `Intl/Ask`, and the scene's stored file for `LocalStorage/Op`.
+/// `Intl/Ask`, and the scene's stored file for `LocalStorage`.
 fn guest_state(context: &WorkerContext) -> Rc<RefCell<GothamState>> {
     let state = context.rc();
     if !state.borrow().has::<HttpClient>() {

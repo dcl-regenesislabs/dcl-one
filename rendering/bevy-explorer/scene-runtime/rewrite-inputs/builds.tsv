@@ -1,0 +1,36 @@
+# The builds of ui-compare that tools/build_rewrite_inputs.sh makes, one to a line, tabs between:
+#
+#   build     its name: the bundles are built/rewrite/ui-compare-<build>.prod.js and .core.js
+#   sdk       the version of @dcl/sdk, @dcl/ecs, @dcl/react-ecs and @dcl/js-runtime it is built with
+#   install   the SDK installed whole (installs/<install>) whose sdk-commands builds it. Where
+#             that install is of another version, the four packages above are unpacked over it.
+#   flavour   the source that SDK can bundle (flavours.tsv)
+#   with      a folder here whose files are laid over the scene, or -
+#   variants  flags of `scene_rewrite rewrite`, spaces between, or -: each makes one more
+#             rewritten bundle, .core-<flag>.js (a flag's own leading `core-` is not repeated)
+#
+# 7.24.3 and 7.21.1c are built with their own sdk-commands, which puts @dcl/asset-packs in
+# every bundle, as deployed scenes of those SDKs have it. 7.21.1c is an SDK from before
+# 7.22.3, which sends every component a scene takes to change. 7.30.2c is the SDK for scenes
+# with an authoritative server, and the three builds after the two for peers are older builds
+# of it that deployed scenes carry. A rel-<release> is a published release: the first of each
+# run of releases the rewrite knows by one table, and the newest.
+7.24.3	7.24.3	7.24.3	mid	-	core-writes-ui
+composite-7.24.3	7.24.3	7.24.3	mid	composite	no-composite-number
+7.21.1c	7.21.1-22917715332.commit-e5d969d	7.21.1c	old	-	takes-the-fix
+7.30.2c	7.30.2-38470202470.commit-ee06955	7.30.2c	new	-	no-authoritative-puts
+peers-first-7.30.2c	7.30.2-38470202470.commit-ee06955	7.30.2c	new	peers-first	-
+peers-first-7.24.3	7.24.3	7.24.3	mid	peers-first	-
+7.27.1-451d001	7.27.1-33533530571.commit-451d001	7.30.2c	new	-	-
+7.26.1-dae48fb	7.26.1-32860802198.commit-dae48fb	7.30.2c	new	-	-
+7.26.1-96e9a29	7.26.1-31714079767.commit-96e9a29	7.30.2c	new	-	-
+rel-7.7.2	7.7.2	7.30.2c	oldest	-	-
+rel-7.8.5	7.8.5	7.30.2c	oldest	-	-
+rel-7.8.16	7.8.16	7.30.2c	oldest	-	-
+rel-7.10.4	7.10.4	7.30.2c	old	-	-
+rel-7.20.4	7.20.4	7.30.2c	old	-	-
+rel-7.22.0	7.22.0	7.30.2c	old	-	-
+rel-7.22.3	7.22.3	7.30.2c	mid	-	-
+rel-7.27.0	7.27.0	7.30.2c	new	-	-
+rel-7.28.0	7.28.0	7.30.2c	new	-	-
+rel-7.33.0	7.33.0	7.30.2c	new	-	-

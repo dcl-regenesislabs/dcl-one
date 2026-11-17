@@ -1,0 +1,101 @@
+# The scene container
+
+A scene is code the Explorer did not write. It runs as a wasm guest: the host keeps the loop,
+and the guest reaches the engine only through the imports the host gives it. The decision and
+its reasons are in the
+[ADR](../../../../docs/adr/2026-11-17-explorer-scene-container.md); this page is how it is
+put together and how to work on it. `../scene-runtime` is the folder beside `source/` with the
+guest, the rewrite, the test scenes and the tools ([its README](../../scene-runtime/README.md)
+has how each is built).
+
+## The two hosts
+
+- Native: `crates/dcl_wasmtime` (wasmtime), in the scene sidecar (`crates/dcl_deno_ipc`).
+- Web: `deploy/web/engine/scene_guest.js`, in the scene's sandbox worker.
+
+A guest exports `dcl_abi_version`, `dcl_on_start`, `dcl_on_update(dt)` and `dcl_resume`, and
+imports `dcl`. A scene whose `main` is a wasm module is its own guest. That is not a supported
+scene format yet: the imports and the method ids may change without notice.
+
+A JavaScript scene runs in the interpreter guest (`../scene-runtime/js-guest`: QuickJS built
+to wasm), which also imports `dcl_engine`, through which the host hands it the scene's
+bundle. A scene's own module that imports `dcl_engine` never starts. Every JavaScript scene
+runs there, the movement scene and the system scene included.
+
+## What a scene can call
+
+The methods behind `dcl.call` are `crates/dcl_js/src/guest_api`, shared by both hosts: one
+file to a service, a method named `<service>/<rpc>` (`Runtime/ReadFile`), a request and a
+reply that are protobuf messages.
+
+- A service a scene calls through a `~system` module is one of
+  `library/protocol/proto/decentraland/kernel/apis`, and its messages are the ones generated
+  from those files. The interpreter guest makes every `~system` module from the same
+  descriptors, so a new method needs the host's implementation and a rebuild of the guest.
+- `Http`, `WebSocket`, `Intl` and `LocalStorage` are the host's own: the interpreter guest's
+  runtime calls them to give a scene `fetch`, `WebSocket`, `Intl` and `localStorage`, and no
+  scene calls them. Their messages are `crates/dcl_js/proto` (package `explorer.scene_host`),
+  which is not part of the protocol, so the SDK has no module for them.
+- `BevyExplorerApi` is the system scene's. It has no messages: the guest runs the module V8
+  runs (`crates/dcl_js/src/modules/SystemApi.js`) as it is, and each op it calls goes to the
+  host by name with its arguments and result as JSON
+  (`crates/dcl_js/src/guest_api/bevy_explorer_api.rs`). The host refuses any scene but the
+  system scene. Its channel to the page is a `BroadcastChannel` over the same three ops V8 has
+  it over on native.
+
+A method's id is its service's place in `guest_api/mod.rs` and its own place in the service's
+`METHODS`: add at the end.
+
+## The network, storage and `Intl`
+
+- A scene's requests and sockets go through the same permission, allowance and limits on both
+  platforms (`crates/dcl_js/src/request_policy.rs`, `socket_policy.rs`; see
+  [security](security.md) and [running](running.md)). On native what sends and carries them
+  is `crates/dcl_js/src/fetch_transport.rs` and `socket_transport.rs`, whichever engine runs
+  the scene.
+- A scene's `localStorage` is the host's to keep (`crates/dcl_js/src/local_storage.rs`), out
+  of the scene's reach. An entry is kept by the player it was stored for, the store holds
+  10 MiB at the most, and the whole of it is one JSON object, saved at each change: on native
+  to `local_storage.json` in the scene's storage folder (`LocalStorage/<digest of its storage
+  root>` in the app's local data, which the engine's command to clear a scene's storage
+  removes), and on web to the scene's file in the page's private file system. Keys are listed
+  in sorted order. What a scene stored on native while it ran in V8 is in that engine's own
+  database in the same folder, and is not read.
+- The interpreter guest carries no locale data: its `Intl` asks the host, which answers from
+  ICU4X on native (`crates/intl_host`), with the user's locale and time zone where a scene
+  names none, and from the browser's own `Intl` on web (`crates/dcl_wasm/src/intl_host.js`).
+
+## Deployed scenes and the native core
+
+The interpreter guest has a native core that an SDK built from `library/js-sdk-toolchain`
+hands its components, stores and user interface to. A deployed scene carries its own copy of
+an older SDK's engine, which the guest would interpret. Where the rewrite
+(`../scene-runtime/scene_rewrite`) has a table for that SDK build, the scene's engine is
+replaced as it starts by a library that works with the core; any other scene runs as it is.
+Each scene logs which it was.
+
+## What a client needs built
+
+`just scene-runtime` builds the interpreter guest, the rewrite's packed tables and its library
+into `assets/scene-runtime` (`js_guest.wasm`, `tables.txt`, `library.js`); `just native-debug`
+does that where it has not been done, and `just wasm` copies them to
+`deploy/web/engine/pkg-guest` and `pkg-rewrite`, where the page fetches them, with the rewrite
+built as a module of its own. Without them no JavaScript scene starts.
+
+## Debugging a scene's JavaScript
+
+Run scenes outside the container:
+
+- Native: V8 is behind a feature of the scene sidecar (`crates/dcl_deno_ipc`, `v8`), which the
+  default build leaves out. `just v8=true native-debug --v8` builds it in and runs every
+  JavaScript scene in V8; add `--inspect <scene hash>` to hold that scene until a debugger
+  attaches. Without `--v8` the same build runs scenes in the container. `crates/dcl_deno` is
+  also what the container's tests compare the guest with.
+- Web: add `sceneJs` to the page's parameters. Scenes then run in the sandbox worker's own
+  JavaScript engine, where the browser's debugger can step through them. A scene is less
+  tightly confined there, so the page asks before it starts, as it does for the other
+  parameters a link must not set unseen.
+
+To see what a scene's bundle logs and sends over a few ticks without a client, and to profile
+a tick, see
+[the tests](../../source/crates/dcl_wasmtime/src/wasm_guest/tests/README.md).

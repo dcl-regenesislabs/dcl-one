@@ -1,4 +1,4 @@
-//! PROOF OF CONCEPT. The system scene's API, for a guest: the ops behind
+//! The system scene's API, for a guest: the ops behind
 //! `~system/BevyExplorerApi` (`modules/SystemApi.js`), each called by its name with its
 //! arguments as JSON and answered with its result as JSON. The guest runs that module as it
 //! is, over these, so what the module does around its ops is not written twice.

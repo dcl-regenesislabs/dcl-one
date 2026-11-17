@@ -28,7 +28,7 @@ fn engine() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn communications_controller() {
     let script = r#"
         const comms = require('~system/CommunicationsController');
@@ -86,7 +86,7 @@ fn communications_controller() {
 // when such a call is made, what awaits it still goes on before the update is over, and not
 // with the next one (ticks 2 and 5).
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn a_call_answered_at_once_comes_back_settled() {
     let script = r#"
         const comms = require('~system/CommunicationsController');

@@ -18,10 +18,7 @@ const compileSceneRuntime = () =>
     throw e;
   }));
 
-// PROOF OF CONCEPT measurement: `sceneProfile` has each worker log its scene's time per tick.
-const profileAsked = new URLSearchParams(globalThis.location?.search).has("sceneProfile");
-
-// The interpreter guest (wasm-guests/js-guest) that javascript scenes run in, the system scene
+// The interpreter guest (scene-runtime/js-guest) that javascript scenes run in, the system scene
 // too, compiled once for every worker. A host made with `sceneJs` runs them in the worker's own
 // javascript engine instead, where the browser's debugger can step through a scene, and fetches
 // none of this.
@@ -46,7 +43,7 @@ const loadRewriter = () => {
   };
   return (rewriterLoaded ??= Promise.all([
     WebAssembly.compileStreaming(
-      fetch(new URL("./pkg-rewrite/scene_preprocess.wasm", import.meta.url))
+      fetch(new URL("./pkg-rewrite/scene_rewrite.wasm", import.meta.url))
     ),
     text("tables.txt"),
     text("library.js"),
@@ -223,7 +220,6 @@ export function createSandboxHost({ compiledModule, sharedMemory, bridgeSession,
             sceneModule,
             interpreterModule: interpreter,
             rewriter,
-            profile: profileAsked,
             sceneRoutes: routes,
           },
         });

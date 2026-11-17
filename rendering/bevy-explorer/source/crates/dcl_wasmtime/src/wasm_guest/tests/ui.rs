@@ -1,4 +1,4 @@
-//! A scene's user interface: what `wasm-guests/ui-compare` sends the engine from the guest
+//! A scene's user interface: what `scene-runtime/scenes/ui-compare` sends the engine from the guest
 //! against what it sends from V8, a case at a time. Each case is a react-ecs interface that
 //! changes with the tick count alone.
 //!
@@ -14,8 +14,8 @@ use dcl_component::{
 };
 
 fn bundle() -> String {
-    std::fs::read_to_string(format!("{SCENES}/../ui-compare/bin/index.js"))
-        .expect("build wasm-guests/ui-compare first")
+    std::fs::read_to_string(format!("{GUESTS}/scenes/ui-compare/bin/index.js"))
+        .expect("build scene-runtime/scenes/ui-compare first")
 }
 
 /// An engine for the case called `name`, which says nothing of itself.
@@ -93,67 +93,67 @@ fn compare(name: &'static str, ticks: usize) {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn subtrees_mount_and_unmount() {
     compare("mount", 32);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn a_keyed_list_is_reordered() {
     compare("keyed", 40);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn an_unkeyed_list_grows_and_shrinks() {
     compare("unkeyed", 30);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn conditional_children() {
     compare("conditional", 30);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn props_of_entities_labels_and_buttons() {
     compare("props", 40);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn props_under_a_scale_factor() {
     compare_against(|| engine_with_a_canvas("props"), 40);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn pointer_listeners_come_and_go() {
     compare("listeners", 30);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn props_of_inputs_and_dropdowns() {
     compare("inputs", 36);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn state_and_effects() {
     compare("hooks", 40);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn hooks_imported_from_react() {
     compare("hooks-from-react", 30);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn more_than_one_renderer() {
     compare_against(|| engine_with_a_canvas("renderers"), 32);
     // and the scene did hear how big the canvas is
@@ -165,13 +165,13 @@ fn more_than_one_renderer() {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn more_than_one_ui_system() {
     compare("systems", 30);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn entity_elements_written_directly() {
     compare("raw", 26);
 }
@@ -181,61 +181,61 @@ fn entity_elements_written_directly() {
 // the canvas, and with one: a scale factor on what is given in pixels, a size for `vw` and
 // `vh`, and areas that are not zero.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_prop_of_a_transform() {
     compare("sweep-transform", 98);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_prop_of_a_transform_under_a_scale_factor() {
     compare_against(|| engine_with_a_canvas("sweep-transform"), 98);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_prop_of_a_background() {
     compare("sweep-background", 36);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_prop_of_a_background_under_a_scale_factor() {
     compare_against(|| engine_with_a_canvas("sweep-background"), 36);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_prop_of_a_text_and_a_button() {
     compare("sweep-text", 48);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_prop_of_a_text_and_a_button_under_a_scale_factor() {
     compare_against(|| engine_with_a_canvas("sweep-text"), 48);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_prop_of_an_input_and_a_dropdown() {
     compare("sweep-inputs", 30);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_prop_of_an_input_and_a_dropdown_under_a_scale_factor() {
     compare_against(|| engine_with_a_canvas("sweep-inputs"), 30);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn areas_and_children() {
     compare("sweep-areas", 24);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn areas_and_children_under_a_scale_factor() {
     compare_against(|| engine_with_a_canvas("sweep-areas"), 24);
 }
@@ -244,13 +244,13 @@ fn areas_and_children_under_a_scale_factor() {
 // is not what they plainly say: the `UiTransform` component's own field names, a string that is
 // none of a prop's choices, a border given whole as a string.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn props_left_to_the_sdks_components() {
     compare("sweep-left-to-the-sdk", 20);
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn props_left_to_the_sdks_components_under_a_scale_factor() {
     compare_against(|| engine_with_a_canvas("sweep-left-to-the-sdk"), 20);
 }
@@ -259,7 +259,7 @@ fn props_left_to_the_sdks_components_under_a_scale_factor() {
 // `nine-slices` of it. The SDK's encoder writes that 0 out and the core leaves it to be
 // understood, so the two are compared by what their bytes mean and not byte for byte.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn an_unknown_texture_mode_means_what_the_sdks_component_makes_of_it() {
     use dcl_component::proto_components::sdk::components::{BackgroundTextureMode, PbUiBackground};
     use prost::Message;
@@ -288,21 +288,16 @@ fn an_unknown_texture_mode_means_what_the_sdks_component_makes_of_it() {
         };
         played.sent.iter().map(of_tick).collect::<Vec<_>>()
     };
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm")).expect("build the guest first");
+    let wasm =
+        std::fs::read(format!("{GUESTS}/built/js_guest.wasm")).expect("build the guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     let scene_js = || SceneJsFile(std::sync::Arc::new(bundle()));
     let guest = play_against(
         engine("unknown-texture-mode"),
         run_in_container(Code::Interpreter(module), scene_js()),
         TICKS,
-        0,
     );
-    let v8 = play_against(
-        engine("unknown-texture-mode"),
-        run_in_v8(scene_js()),
-        TICKS,
-        0,
-    );
+    let v8 = play_against(engine("unknown-texture-mode"), run_in_v8(scene_js()), TICKS);
     let (guest, v8) = (backgrounds(&guest), backgrounds(&v8));
     assert_eq!(guest, v8);
     // and the scene did send some, `nine-slices` among them
@@ -321,7 +316,7 @@ fn an_unknown_texture_mode_means_what_the_sdks_component_makes_of_it() {
 // value the core does not send does not move its timestamp on, so the timestamps are left out
 // of what is compared.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn text_that_is_not_text_in_a_user_interface() {
     const TICKS: usize = 12;
     // the case's texts: each is its name and, when it is not text, the first half of a pair
@@ -367,7 +362,8 @@ fn text_that_is_not_text_in_a_user_interface() {
         lines
     };
 
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm")).expect("build the guest first");
+    let wasm =
+        std::fs::read(format!("{GUESTS}/built/js_guest.wasm")).expect("build the guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     let scene_js = || SceneJsFile(std::sync::Arc::new(bundle()));
     let case = "differs: not text in the ui";
@@ -375,9 +371,8 @@ fn text_that_is_not_text_in_a_user_interface() {
         engine(case),
         run_in_container(Code::Interpreter(module), scene_js()),
         TICKS,
-        0,
     );
-    let v8 = play_against(engine(case), run_in_v8(scene_js()), TICKS, 0);
+    let v8 = play_against(engine(case), run_in_v8(scene_js()), TICKS);
 
     let sent: Vec<_> = guest
         .sent
@@ -407,7 +402,7 @@ fn text_that_is_not_text_in_a_user_interface() {
 // interface to hear it, so the scene writes those components itself: a scene's callbacks hear
 // of a result the scene wrote as they do of one that arrived.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn a_player_types_chooses_and_presses() {
     compare("interaction", 20);
     // and the scene's callbacks did hear of each

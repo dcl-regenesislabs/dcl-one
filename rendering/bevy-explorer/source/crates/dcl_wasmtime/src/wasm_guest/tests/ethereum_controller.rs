@@ -21,7 +21,7 @@ fn engine() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn ethereum_controller() {
     let script = r#"
         const ethereum = require('~system/EthereumController');

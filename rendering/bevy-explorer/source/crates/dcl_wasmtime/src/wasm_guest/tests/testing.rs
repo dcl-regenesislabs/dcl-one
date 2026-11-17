@@ -3,7 +3,7 @@ use super::*;
 
 // A scene that is not run as a test, as every scene here is: its testing functions do nothing.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn testing() {
     let script = r#"
         const testing = require('~system/Testing');

@@ -75,21 +75,20 @@ pub fn spawn_scene(
                     },
                 };
                 wasm_guest::scene_thread(
-                    code,
-                    initial_crdt_store,
-                    scene_context,
-                    storage_root,
-                    scene_js,
-                    crdt_component_interfaces,
-                    renderer_sender,
-                    thread_rx,
-                    global_update_receiver,
-                    super_user,
-                    scene_origin,
-                    None,
-                    None,
-                    None,
-                    None,
+                    wasm_guest::SceneStart {
+                        code,
+                        initial_crdt_store,
+                        scene_context,
+                        storage_root,
+                        scene_js,
+                        crdt_component_interfaces,
+                        thread_sx: renderer_sender,
+                        thread_rx,
+                        global_update_receiver,
+                        super_user,
+                        scene_origin,
+                    },
+                    wasm_guest::Outside::default(),
                 )
             }));
 

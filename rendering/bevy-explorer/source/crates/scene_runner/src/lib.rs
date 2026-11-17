@@ -567,12 +567,6 @@ fn update_scene_priority(
     // slot, so a wedged scene worker can't hold a scene thread forever
     let elapsed = time.elapsed_secs_f64();
     for (ent, _, mut context, _) in scenes.iter_mut() {
-        if context.tick_number > 0 || context.in_flight() {
-            let in_flight = context.in_flight();
-            let context = context.bypass_change_detection();
-            context.frames += 1;
-            context.frames_missed += u64::from(in_flight);
-        }
         if context.in_flight()
             && !context.inspected
             && elapsed - context.last_sent

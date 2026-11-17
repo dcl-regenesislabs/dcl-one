@@ -3,10 +3,6 @@ use std::{cell::RefCell, rc::Rc};
 #[cfg(test)]
 mod cancel_tests;
 mod fetch_response_body_resource;
-// what sends a scene's requests, whichever engine runs it: shared with `dcl_wasmtime`
-#[allow(dead_code)]
-#[path = "../../../../dcl_wasmtime/src/fetch/transport.rs"]
-mod transport;
 
 use bevy::{asset::AsyncReadExt, prelude::debug};
 use deno_core::{
@@ -21,6 +17,8 @@ use deno_net::NetPermissions;
 use deno_web::TimersPermission;
 use serde::{Deserialize, Serialize};
 
+// what sends a scene's requests, whichever engine runs it
+use dcl_js::fetch_transport as transport;
 use fetch_response_body_resource::FetchResponseBodyResource;
 pub(crate) use transport::{allow_private_network, outstanding_calls};
 use transport::{

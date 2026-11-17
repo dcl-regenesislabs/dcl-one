@@ -44,7 +44,7 @@ pub(super) fn engine() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn environment_api() {
     let script = r#"
         const environment = require('~system/EnvironmentApi');

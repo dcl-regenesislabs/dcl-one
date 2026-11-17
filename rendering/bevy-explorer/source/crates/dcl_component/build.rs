@@ -166,9 +166,6 @@ fn gen_sdk_components() -> Result<()> {
         "testing",
         "user_action_module",
         "user_identity",
-        "http",
-        "web_socket",
-        "intl",
     ] {
         sources.push(shared(&format!("decentraland/kernel/apis/{api}.proto")));
     }

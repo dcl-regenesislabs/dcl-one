@@ -1,6 +1,6 @@
 //! What a player does: the pointer results an engine sends a scene, and what the scene makes of
 //! them, from the guest against from V8. The scenes are the `pointer-*` and `input-*` cases of
-//! `wasm-guests/ui-compare`; the engine's half of each is here, a result at a time at a tick of
+//! `scene-runtime/scenes/ui-compare`; the engine's half of each is here, a result at a time at a tick of
 //! its choosing, and the same for both runs.
 //!
 //! In V8 the SDK's own input system answers every question a scene or the SDK's pointer events
@@ -25,8 +25,8 @@ use InputAction::*;
 use PointerEventType::*;
 
 fn bundle() -> String {
-    std::fs::read_to_string(format!("{SCENES}/../ui-compare/bin/index.js"))
-        .expect("build wasm-guests/ui-compare first")
+    std::fs::read_to_string(format!("{GUESTS}/scenes/ui-compare/bin/index.js"))
+        .expect("build scene-runtime/scenes/ui-compare first")
 }
 
 /// The entity a scene made with that number.
@@ -230,7 +230,7 @@ fn callbacks() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn every_pointer_callback_hears_its_results() {
     compare(callbacks, 36);
     let logs = logged(callbacks(), 36);
@@ -346,7 +346,7 @@ fn registrations() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn registrations_change_while_results_arrive() {
     compare(registrations, 52);
     let logs = logged(registrations(), 52);
@@ -492,7 +492,7 @@ fn polling() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn many_entities_polled_and_few_hit() {
     compare(polling, 50);
     let logs = logged(polling(), 50);
@@ -631,7 +631,7 @@ fn interface() -> Engine {
 // The gap `ui.rs` left with `a_player_types_chooses_and_presses`, where the scene had to write
 // the results itself: here they arrive.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn an_interface_hears_what_the_engine_reports() {
     compare(interface, 26);
     let logs = logged(interface(), 26);
@@ -673,7 +673,7 @@ fn odd_values() -> Engine {
 // Whatever the SDK makes of a result that is not one, or of a question that is not one, it
 // makes of it with a native core too.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn results_and_questions_that_are_not_what_the_typings_allow() {
     compare(odd_values, 24);
     let logs = logged(odd_values(), 24);
@@ -708,7 +708,7 @@ fn flood() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn more_results_in_a_tick_than_a_player_makes() {
     compare(flood, 16);
     let logs = logged(flood(), 16);
@@ -752,7 +752,7 @@ fn two_systems() -> Engine {
 // for each pointer-event system, and a scene with several gets what it gets without a core:
 // each hears every result, and each forgets a removed entity's registrations.
 #[test]
-#[ignore = "needs the guest and ui-compare built: see wasm-guests/README.md"]
+#[ignore = "needs the guest and ui-compare built: see scene-runtime/README.md"]
 fn more_than_one_input_system() {
     compare(two_systems, 20);
     let logs = logged(two_systems(), 20);
@@ -790,7 +790,7 @@ fn more_than_one_input_system() {
 
 // Not a test of anything: prints what one of the cases above logs against its engine, in the
 // guest or (`DCL_LOOK_IN=v8`) in V8, and with `DCL_LOOK_SENT` what each tick sent the engine.
-//     DCL_LOOK_CASE=pointer-callbacks cargo test -p dcl_deno look_at_an_input_case -- --ignored --nocapture
+//     DCL_LOOK_CASE=pointer-callbacks cargo test -p dcl_wasmtime look_at_an_input_case -- --ignored --nocapture
 #[test]
 #[ignore = "for looking at a case; needs the guest and ui-compare built"]
 fn look_at_an_input_case() {
@@ -809,15 +809,15 @@ fn look_at_an_input_case() {
     };
     let scene_js = SceneJsFile(std::sync::Arc::new(bundle()));
     let played = if std::env::var("DCL_LOOK_IN").as_deref() == Ok("v8") {
-        play_against(engine, run_in_v8(scene_js), ticks, 0)
+        play_against(engine, run_in_v8(scene_js), ticks)
     } else {
-        let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm")).expect("build the guest first");
+        let wasm =
+            std::fs::read(format!("{GUESTS}/built/js_guest.wasm")).expect("build the guest first");
         let module = Module::new(&ENGINE, wasm).unwrap();
         play_against(
             engine,
             run_in_container(Code::Interpreter(module), scene_js),
             ticks,
-            0,
         )
     };
     for line in &played.logs {
@@ -852,7 +852,7 @@ fn busy(ticks: usize) -> Engine {
 // Not a test of anything: prints the time of a tick in which pointer results arrive, where the
 // scenes timed otherwise are sent none. In the guest, or with `DCL_LOOK_IN=v8` in V8;
 // `time_a_case` has the rest.
-//     cargo test --release -p dcl_deno timing_of_input -- --ignored --nocapture
+//     cargo test --release -p dcl_wasmtime timing_of_input -- --ignored --nocapture
 #[test]
 #[ignore = "a measurement; needs the guest and ui-compare built"]
 fn timing_of_input_as_it_arrives() {

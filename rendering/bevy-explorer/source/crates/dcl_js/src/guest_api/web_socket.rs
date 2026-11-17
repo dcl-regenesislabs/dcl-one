@@ -3,8 +3,9 @@ use std::{collections::HashMap, rc::Weak};
 use futures_lite::StreamExt;
 
 use super::prelude::*;
+use crate::host_proto as proto;
 use crate::web_socket::{Connection, Outgoing, SocketControl, SocketEvent, WebSocketClient};
-use proto::web_socket_event::{Close, Event, Open};
+use crate::host_proto::web_socket_event::{Close, Event, Open};
 
 pub const METHODS: &[&str] = &["Open", "Send", "Close"];
 pub const SYNC: &[&str] = &["Send", "Close"];

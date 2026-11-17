@@ -1,5 +1,5 @@
 //! The object a scene reads when an engine has sent a value as bytes, from the guest against
-//! from V8. The scenes are the `decode-*` cases of `wasm-guests/ui-compare`; the engine's half
+//! from V8. The scenes are the `decode-*` cases of `scene-runtime/scenes/ui-compare`; the engine's half
 //! of each is here: a table of byte strings for Transform, for TweenState and for Material.
 //!
 //! In V8 the SDK's own decoder makes every value's object: the generated `decode` of a protobuf
@@ -18,8 +18,8 @@ use super::*;
 use dcl_component::{SceneComponentId, SceneEntityId};
 
 fn bundle() -> String {
-    std::fs::read_to_string(format!("{SCENES}/../ui-compare/bin/index.js"))
-        .expect("build wasm-guests/ui-compare first")
+    std::fs::read_to_string(format!("{GUESTS}/scenes/ui-compare/bin/index.js"))
+        .expect("build scene-runtime/scenes/ui-compare first")
 }
 
 /// Who is to make the object for a value's bytes when the core deals with the message: the
@@ -108,6 +108,9 @@ fn transform(floats: [f32; 10], parent: u32) -> Vec<u8> {
 }
 
 const AT_REST: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+// 0.7071068 is the float after the nearest to the square root of a half, and the expected lines
+// below have it written out
+#[allow(clippy::approx_constant)]
 const MOVED: [f32; 10] = [
     1.5, -2.25, 3.0, 0.1, 0.7071068, -0.3, 0.7071068, 2.0, 0.5, 4.0,
 ];
@@ -882,15 +885,15 @@ fn played(engine: Engine, in_v8: bool) -> Played {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let scene_js = SceneJsFile(std::sync::Arc::new(bundle()));
     if in_v8 {
-        return play_against(engine, run_in_v8(scene_js), TICKS, 0);
+        return play_against(engine, run_in_v8(scene_js), TICKS);
     }
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm")).expect("build the guest first");
+    let wasm =
+        std::fs::read(format!("{GUESTS}/built/js_guest.wasm")).expect("build the guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     play_against(
         engine,
         run_in_container(Code::Interpreter(module), scene_js),
         TICKS,
-        0,
     )
 }
 
@@ -911,7 +914,7 @@ fn assert_logged(played: &Played, lines: &[&str]) {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn transforms_the_engine_sends() {
     let [transform, ..] = swept();
     compare(|| transform.engine(false, false));
@@ -934,7 +937,7 @@ fn transforms_the_engine_sends() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn tween_states_the_engine_sends() {
     let [_, tween_state, _] = swept();
     compare(|| tween_state.engine(false, false));
@@ -956,7 +959,7 @@ fn tween_states_the_engine_sends() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn materials_the_engine_sends() {
     let [.., material] = swept();
     compare(|| material.engine(false, false));
@@ -977,7 +980,7 @@ fn materials_the_engine_sends() {
 // The values the two engines read alike and do not write alike (`odd_transforms`,
 // `odd_materials`), in a case that only reads them.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn values_that_are_read_and_not_written() {
     for swept in swept() {
         compare(|| swept.engine(true, false));
@@ -1109,15 +1112,15 @@ fn played_for(engine: Engine, ticks: usize, in_v8: bool) -> Played {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let scene_js = SceneJsFile(std::sync::Arc::new(bundle()));
     if in_v8 {
-        return play_against(engine, run_in_v8(scene_js), ticks, 0);
+        return play_against(engine, run_in_v8(scene_js), ticks);
     }
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm")).expect("build the guest first");
+    let wasm =
+        std::fs::read(format!("{GUESTS}/built/js_guest.wasm")).expect("build the guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     play_against(
         engine,
         run_in_container(Code::Interpreter(module), scene_js),
         ticks,
-        0,
     )
 }
 
@@ -1156,7 +1159,7 @@ fn under_a_changed_prototype() -> Engine {
 
 // A scene with fields of its own on `Object.prototype`, under the names of a value's fields.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn values_made_under_a_changed_prototype() {
     compare(under_a_changed_prototype);
     let played = played(under_a_changed_prototype(), false);
@@ -1187,7 +1190,7 @@ fn said(played: &Played) -> Vec<&String> {
 // has run, sends nothing, and is run again by the scene's host, by when the message is gone:
 // so the scene goes on, the value is what it was, and the timestamp is the message's.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn bytes_a_decoder_throws_on() {
     let ticks = throws("decode-throws").1;
     let played = played_for(throws("decode-throws").0, ticks, false);
@@ -1220,7 +1223,7 @@ fn bytes_a_decoder_throws_on() {
 //   was last sent before the value is made; the SDK after. So a value read to be written and
 //   left as it was (`getMutable`) is written out again by the core and not by the SDK.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn what_differs_when_a_decoder_throws() {
     let wrote_b_again = |played: &Played| {
         played
@@ -1251,10 +1254,13 @@ fn what_differs_when_a_decoder_throws() {
     assert!(!wrote_b_again(&sdk), "{:#?}", sdk.sent);
 }
 
+/// A component's name, what its `-counted` case says the core did, and what its table says.
+type Counted = (&'static str, [Option<usize>; 3], [usize; 2]);
+
 /// What the `-counted` case of each component says the core did, in the guest: how many
 /// messages it dealt with itself, how many of their values it made itself and how many it had
 /// the SDK's decoder make. With the table: how many values it has for each of the two.
-fn counted() -> Vec<(&'static str, [Option<usize>; 3], [usize; 2])> {
+fn counted() -> Vec<Counted> {
     swept()
         .iter()
         .map(|swept| {
@@ -1282,7 +1288,7 @@ fn counted() -> Vec<(&'static str, [Option<usize>; 3], [usize; 2])> {
 // guest whose core does not receive. Every value of a table is sent to each of the groups at
 // 3, and to one group again at 5, and all of those are the core's to deal with.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn the_core_deals_with_every_value_swept() {
     for (case, [dealt, ..], [core, sdk]) in counted() {
         assert_eq!(dealt, Some((GROUPS + 1) * (core + sdk)), "{case}");
@@ -1294,7 +1300,7 @@ fn the_core_deals_with_every_value_swept() {
 // value the table says is the core's to make, it made; every other, and no more, it had the
 // SDK's decoder make.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn the_core_makes_the_values_it_is_sure_of() {
     for (case, [_, itself, by_sdk], [core, sdk]) in counted() {
         assert_eq!(
@@ -1309,7 +1315,7 @@ fn the_core_makes_the_values_it_is_sure_of() {
 // And that it makes them for those three components alone: a Billboard is a message the core
 // could read as well as any, and is not one it has been held to the SDK on.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn the_core_makes_no_value_of_a_component_that_is_not_listed() {
     let table: Table = vec![(Sdk, vec![]), (Sdk, int(1, 1)), (Sdk, int(1, 2))];
     let engine = sweep(
@@ -1329,7 +1335,7 @@ fn the_core_makes_no_value_of_a_component_that_is_not_listed() {
 // Not a test of anything: prints what one of the cases above logs against its engine, in the
 // guest or (`DCL_LOOK_IN=v8`) in V8, and with `DCL_LOOK_SENT` what each tick sent the engine.
 // `DCL_LOOK_ODD` is the case's table of values that are only read.
-//     DCL_LOOK_CASE=decode-material cargo test -p dcl_deno look_at_a_decode_case -- --ignored --nocapture
+//     DCL_LOOK_CASE=decode-material cargo test -p dcl_wasmtime look_at_a_decode_case -- --ignored --nocapture
 #[test]
 #[ignore = "for looking at a case; needs the guest and ui-compare built"]
 fn look_at_a_decode_case() {

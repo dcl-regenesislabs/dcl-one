@@ -2,6 +2,7 @@
 //! the scene's state (`crate::intl`).
 
 use super::prelude::*;
+use crate::host_proto as proto;
 use crate::intl::IntlHost;
 
 pub const METHODS: &[&str] = &["Ask"];

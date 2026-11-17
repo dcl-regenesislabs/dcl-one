@@ -102,7 +102,7 @@ pub(super) fn compare_calls_with_v8(source: &str, engine: impl Fn() -> Engine, t
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn restricted_actions() {
     let script = r#"
         const actions = require('~system/RestrictedActions');

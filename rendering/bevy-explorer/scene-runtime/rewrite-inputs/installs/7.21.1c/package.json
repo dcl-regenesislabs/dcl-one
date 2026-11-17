@@ -1,0 +1,10 @@
+{
+  "name": "rewrite-inputs-sdk-7.21.1c",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An SDK from before 7.22.3 installed whole for tools/build_rewrite_inputs.sh: a scene built with this SDK's own sdk-commands has @dcl/asset-packs in its bundle, as deployed scenes of this SDK have.",
+  "devDependencies": {
+    "@dcl/js-runtime": "7.22.2",
+    "@dcl/sdk": "7.21.1-22917715332.commit-e5d969d"
+  }
+}

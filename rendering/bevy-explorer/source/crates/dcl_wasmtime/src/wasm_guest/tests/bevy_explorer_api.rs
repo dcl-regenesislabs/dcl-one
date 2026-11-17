@@ -47,21 +47,24 @@ fn as_the_system_scene(code: Code, scene_js: SceneJsFile) -> impl FnOnce(Channel
     move |(context, sender, renderer_rx, global_rx)| {
         let code = code;
         scene_thread(
-            code.0,
-            CrdtStore::default(),
-            context,
-            "test-wasm-scene".to_owned(),
-            scene_js,
-            every_component(),
-            sender,
-            renderer_rx,
-            global_rx,
-            Some(system_engine()),
-            bevy::prelude::Vec3::ZERO,
-            None,
-            None,
-            Some(intl::defaults()),
-            Some(dcl_js::local_storage::LocalStorage::new(None, |_| {})),
+            SceneStart {
+                code: code.0,
+                initial_crdt_store: CrdtStore::default(),
+                scene_context: context,
+                storage_root: "test-wasm-scene".to_owned(),
+                scene_js,
+                crdt_component_interfaces: every_component(),
+                thread_sx: sender,
+                thread_rx: renderer_rx,
+                global_update_receiver: global_rx,
+                super_user: Some(system_engine()),
+                scene_origin: bevy::prelude::Vec3::ZERO,
+            },
+            Outside {
+                intl_defaults: Some(intl::defaults()),
+                storage: Some(dcl_js::local_storage::LocalStorage::new(None, |_| {})),
+                ..Default::default()
+            },
         )
     }
 }
@@ -86,7 +89,7 @@ fn as_the_system_scene_in_v8(scene_js: SceneJsFile) -> impl FnOnce(Channels) + S
 }
 
 fn guest() -> Code {
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+    let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
         .expect("build the interpreter guest first");
     Code::Interpreter(Module::new(&ENGINE, wasm).unwrap())
 }
@@ -95,7 +98,7 @@ fn guest() -> Code {
 // answer at once, ops that answer later, a stream read to its end, and the channel to the page.
 // Everything is awaited as the scene starts, so that no answer's tick is a matter of timing.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn the_system_scene_has_its_api() {
     let script = r#"
         const api = require('~system/BevyExplorerApi');
@@ -135,14 +138,8 @@ fn the_system_scene_has_its_api() {
         Engine::default(),
         as_the_system_scene(guest(), scene_js()),
         3,
-        0,
     );
-    let v8 = play_against(
-        Engine::default(),
-        as_the_system_scene_in_v8(scene_js()),
-        3,
-        0,
-    );
+    let v8 = play_against(Engine::default(), as_the_system_scene_in_v8(scene_js()), 3);
     assert_eq!(guest.logs, v8.logs);
     assert!(
         guest.logs.iter().any(
@@ -156,7 +153,7 @@ fn the_system_scene_has_its_api() {
 // Any other scene has neither the module nor the channel: the host refuses to describe the API
 // to it.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn another_scene_has_no_system_api() {
     let script = r#"
         const { crdtSendToRenderer } = require('~system/EngineApi');
@@ -174,7 +171,7 @@ fn another_scene_has_no_system_api() {
         };
     "#;
     let scene_js = SceneJsFile(std::sync::Arc::new(script.to_owned()));
-    let played = play_against(Engine::default(), run_in_container(guest(), scene_js), 2, 0);
+    let played = play_against(Engine::default(), run_in_container(guest(), scene_js), 2);
     assert_eq!(
         played.logs,
         [
@@ -189,7 +186,7 @@ fn another_scene_has_no_system_api() {
 // the same from the guest as from V8, tick by tick. What it logs is not compared: with most of
 // its requests dropped it logs each retry, and how many fit in a run is a matter of timing.
 #[test]
-#[ignore = "needs the guest built and DCL_BRIDGE_SCENE: see wasm-guests/README.md"]
+#[ignore = "needs the guest built and DCL_BRIDGE_SCENE: see scene-runtime/README.md"]
 fn the_bridge_scene_plays_as_in_v8() {
     let Ok(path) = std::env::var("DCL_BRIDGE_SCENE") else {
         println!("DCL_BRIDGE_SCENE is not set: nothing played");
@@ -205,13 +202,11 @@ fn the_bridge_scene_plays_as_in_v8() {
         Engine::default(),
         as_the_system_scene(guest(), scene_js()),
         ticks,
-        0,
     );
     let v8 = play_against(
         Engine::default(),
         as_the_system_scene_in_v8(scene_js()),
         ticks,
-        0,
     );
     println!(
         "guest logged {} lines, v8 {}",

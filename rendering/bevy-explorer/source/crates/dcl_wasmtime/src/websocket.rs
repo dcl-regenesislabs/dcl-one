@@ -1,5 +1,6 @@
-//! A scene's sockets: what carries them (`transport`), and the client a scene in a guest
-//! reaches it through (`guest`).
+//! A scene's sockets: what carries them (`dcl_js::socket_transport`), and the client a scene in
+//! a guest reaches it through (`guest`).
 
 pub(crate) mod guest;
-mod transport;
+
+use dcl_js::socket_transport as transport;

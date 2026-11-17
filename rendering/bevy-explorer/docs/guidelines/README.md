@@ -5,6 +5,7 @@ in these pages are relative to `source/`, the engine workspace.
 
 - [Architecture](architecture.md): the two dataflow diagrams, native and web, and how to read them.
 - [Security](security.md): the trust model and the rules that follow from it. Read first.
+- [The scene container](scene-container.md): how a scene runs as a wasm guest on native and web, what it can call, and how to debug one.
 - [Contributing](contributing.md): scope, diffs, tests, PR descriptions, dependencies (never `cargo update`), review.
 - [Scheduling](scheduling.md): the frame, the scene loop, PostUpdate, and where a new system goes.
 - [Code style](code-style.md): lean into the ECS; state, cleanup, async, errors, logging.

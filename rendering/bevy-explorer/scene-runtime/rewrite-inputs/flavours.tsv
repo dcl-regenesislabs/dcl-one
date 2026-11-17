@@ -1,0 +1,13 @@
+# The source each generation of the SDK can bundle: scenes/ui-compare/src with some of its cases
+# left out of main.ts, a flavour to a line, tabs between. A case is named by its module under
+# src/cases; `-` leaves none out. <flavour>.patch, where there is one, is then applied to src.
+# A bundle is not built of a module that imports a name its SDK has not got.
+#
+#   new     every case: 7.24.4 and later
+#   mid     without the cases that import a component 7.24.3 and earlier have not got
+#   old     and without the case that imports what 7.22.1 and earlier have not got
+#   oldest  the same, for 7.10.2 and earlier, which export no `Tags` (oldest.patch)
+new	-
+mid	sweep-areas sweep-left-to-the-sdk
+old	sweep-areas sweep-left-to-the-sdk pointer-registrations
+oldest	sweep-areas sweep-left-to-the-sdk pointer-registrations

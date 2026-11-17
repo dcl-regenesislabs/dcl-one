@@ -18,7 +18,7 @@ fn engine() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn adaptation_layer_helper() {
     let script = r#"
         const { getTextureSize } = require('~system/AdaptationLayerHelper');

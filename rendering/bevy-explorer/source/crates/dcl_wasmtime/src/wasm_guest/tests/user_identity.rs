@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn user_identity() {
     let script = r#"
         const identity = require('~system/UserIdentity');
@@ -31,7 +31,7 @@ fn user_identity() {
 // being there by their first update: the call has to leave with the scene's first message, not
 // with its first tick's.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn a_call_made_as_the_scene_loads_is_answered_before_its_first_update() {
     let script = r#"
         const { crdtGetState, crdtSendToRenderer } = require('~system/EngineApi');

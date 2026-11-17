@@ -1,6 +1,6 @@
-// PROOF OF CONCEPT. The web host of the interpreter guest's `Intl`, which carries no locale
+// The web host of the interpreter guest's `Intl`, which carries no locale
 // data and asks its host instead (the requests are written down at the top of
-// wasm-guests/js-guest/src/intl.js). A browser has an `Intl` of its own, so every request is
+// scene-runtime/js-guest/src/intl.js). A browser has an `Intl` of its own, so every request is
 // answered with that. The native host answers the same requests from ICU4X (crates/intl_host).
 //
 // `answer(request)` takes one request as JSON text and gives the result as JSON text, or

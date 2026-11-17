@@ -4534,7 +4534,6 @@ dependencies = [
 name = "dcl_deno"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "base64 0.22.1",
  "bevy",
  "bytes",
@@ -4551,7 +4550,6 @@ dependencies = [
  "deno_webidl",
  "deno_webstorage",
  "fastwebsockets",
- "futures-util",
  "http 1.5.0",
  "hyper 0.14.32",
  "libc",
@@ -4564,9 +4562,7 @@ dependencies = [
  "serde_json",
  "system_bridge",
  "tokio",
- "tokio-native-tls",
  "tokio-tungstenite",
- "url",
  "uuid",
 ]
 
@@ -4608,19 +4604,27 @@ dependencies = [
  "anyhow",
  "async-std",
  "bevy",
+ "bytes",
  "common",
  "dcl_component",
  "dcl_types",
  "deno_core",
  "futures-lite",
+ "futures-util",
  "http 1.5.0",
+ "native-tls",
+ "platform",
  "prost 0.11.9",
+ "prost-build 0.11.9",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2",
  "strum 0.27.2",
  "system_bridge",
  "tokio",
+ "tokio-native-tls",
+ "tokio-tungstenite",
  "url",
 ]
 
@@ -4689,7 +4693,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bevy",
- "bytes",
  "common",
  "dcl_component",
  "dcl_deno",
@@ -4701,18 +4704,15 @@ dependencies = [
  "intl_host",
  "libc",
  "multihash-codetable",
- "native-tls",
  "once_cell",
  "platform",
  "prost 0.11.9",
  "reqwest",
- "scene-preprocess",
+ "scene_rewrite",
  "serde_json",
  "system_bridge",
  "tokio",
- "tokio-native-tls",
  "tokio-tungstenite",
- "url",
  "wasmtime",
 ]
 
@@ -12249,13 +12249,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "scene-preprocess"
-version = "0.1.0"
-dependencies = [
- "oxc",
-]
-
-[[package]]
 name = "scene_inspector"
 version = "0.1.0"
 dependencies = [
@@ -12288,6 +12281,13 @@ dependencies = [
  "naga_oil",
  "nonmax",
  "pipeline_test",
+]
+
+[[package]]
+name = "scene_rewrite"
+version = "0.1.0"
+dependencies = [
+ "oxc",
 ]
 
 [[package]]

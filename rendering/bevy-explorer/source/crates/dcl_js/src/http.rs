@@ -1,4 +1,4 @@
-//! PROOF OF CONCEPT. A scene's own HTTP requests, for a scene with no `fetch` of its own (a wasm
+//! A scene's own HTTP requests, for a scene with no `fetch` of its own (a wasm
 //! guest). The two hosts have different HTTP stacks, so each puts its client into the scene's
 //! state, and `Http/Fetch` and `SignedFetch` go through it.
 

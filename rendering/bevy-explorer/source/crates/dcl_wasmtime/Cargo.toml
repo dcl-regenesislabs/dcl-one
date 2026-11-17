@@ -18,27 +18,23 @@ tokio = { workspace = true, features = ["net", "time"] }
 once_cell = { workspace = true }
 reqwest = { workspace = true }
 http = { workspace = true }
-bytes = { workspace = true }
 futures-util = { workspace = true }
 getrandom = { workspace = true }
 anyhow = { workspace = true }
-url = { workspace = true }
-native-tls = { workspace = true }
-tokio-native-tls = { workspace = true }
 tokio-tungstenite = { workspace = true }
 # the name of the folder a scene's storage is kept in
 base64 = { workspace = true }
 multihash-codetable = { workspace = true }
 
-wasmtime = { version = "47", default-features = false, features = ["runtime", "cranelift", "std", "anyhow", "profiling"] }
+wasmtime = { workspace = true }
 # a scene's `Intl` in the interpreter guest, which carries no locale data
 intl_host = { workspace = true }
 # a deployed scene's bundle rewritten onto the interpreter guest's native core
-scene-preprocess = { path = "../../../wasm-guests/scene-preprocess" }
+scene_rewrite = { workspace = true }
 
 [dev-dependencies]
 # the host tests write their guests as text
-wasmtime = { version = "47", default-features = false, features = ["wat"] }
+wasmtime = { workspace = true, features = ["wat"] }
 # and build the engine components a method reads
 prost = { workspace = true }
 serde_json = { workspace = true }

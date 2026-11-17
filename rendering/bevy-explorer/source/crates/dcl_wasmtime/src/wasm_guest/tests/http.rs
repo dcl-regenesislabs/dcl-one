@@ -93,7 +93,7 @@ pub(super) fn run_script(
     network: Option<fn() -> HttpClient>,
     ticks: usize,
 ) -> Vec<String> {
-    let wasm = std::fs::read(format!("{SCENES}/js_guest.wasm"))
+    let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
         .expect("build the interpreter guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     let source = format!(
@@ -113,7 +113,7 @@ pub(super) fn run_script(
     );
     let scene_js = SceneJsFile(std::sync::Arc::new(source));
     let run = run_with_network(Code::Interpreter(module), scene_js, network);
-    play_against(engine, run, ticks, 0).logs
+    play_against(engine, run, ticks).logs
 }
 
 /// Each `expected` line is logged, in order, and the script got to its end.
@@ -134,7 +134,7 @@ pub(super) fn assert_logged(logs: &[String], expected: &[&str]) {
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn fetch() {
     let script = r#"
         async function run() {
@@ -242,7 +242,7 @@ fn fetch() {
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn url_and_base64() {
     let script = r#"
         async function run() {
@@ -293,7 +293,7 @@ fn url_and_base64() {
 // loopback, private, link-local or CGNAT address, or another scheme, is refused before anything
 // is dialled. (Every address here is a literal, so nothing is looked up either.)
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn the_network_refuses_non_public_addresses() {
     let script = r#"
         async function run() {

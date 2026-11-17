@@ -26,7 +26,7 @@ fn engine() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn engine_api() {
     let script = r#"
         const engine = require('~system/EngineApi');

@@ -23,6 +23,9 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::Message;
 
+// what carries a scene's sockets, whichever engine runs it
+use dcl_js::socket_transport as transport;
+
 pub(super) use self::transport::WsNet;
 #[cfg(test)]
 pub(super) use self::transport::WsResolver;
@@ -30,11 +33,6 @@ use self::transport::{
     close_frame, connect, parse_target, pump, queue, Backlog, ConnectError, Connected, Inbound,
     Outbound, SlotGuard, CLOSE_ABNORMAL, INBOUND_QUEUE,
 };
-
-// what carries a scene's sockets, whichever engine runs it: shared with `dcl_wasmtime`
-#[allow(dead_code)]
-#[path = "../../../dcl_wasmtime/src/websocket/transport.rs"]
-mod transport;
 
 const KIND_TEXT: u16 = 0;
 const KIND_BINARY: u16 = 1;

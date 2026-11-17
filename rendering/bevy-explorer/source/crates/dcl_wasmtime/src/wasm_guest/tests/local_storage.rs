@@ -1,5 +1,5 @@
 //! `localStorage` in the interpreter guest (`js-guest/src/prelude.js`), kept by the host
-//! (`LocalStorage/Op`).
+//! (the `LocalStorage` service).
 
 use super::{
     compare_with_v8,
@@ -12,7 +12,7 @@ use super::{
 /// and listed as a property of it. Keys are sorted before they are logged, and `key` is asked
 /// of a store of one, because the order of a store's keys is each engine's own.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn local_storage_is_what_v8_gives_a_scene() {
     let script = r#"
         async function run() {
@@ -82,7 +82,7 @@ fn local_storage_is_what_v8_gives_a_scene() {
 
 /// A store that is full takes no more, and says so with the error a browser's does.
 #[test]
-#[ignore = "needs the guest built: see wasm-guests/README.md"]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
 fn a_full_store_refuses_with_a_quota_error() {
     let script = r#"
         async function run() {

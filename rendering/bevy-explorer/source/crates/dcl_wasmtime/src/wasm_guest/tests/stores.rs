@@ -1,6 +1,6 @@
 //! The components' stores: what every accessor of a component answers, the order a component
 //! has its entities in and sends them in, and what `engine.getEntitiesWith` goes through, from
-//! the guest against from V8. The scenes are the `store-*` cases of `wasm-guests/ui-compare`.
+//! the guest against from V8. The scenes are the `store-*` cases of `scene-runtime/scenes/ui-compare`.
 //!
 //! In V8 a component's values are a `Map` of the SDK's, its changed entities a `Set`, and every
 //! accessor is the SDK's JavaScript over the two. In the guest both are tables of the native
@@ -15,8 +15,8 @@ use dcl_component::{
 };
 
 fn bundle() -> String {
-    std::fs::read_to_string(format!("{SCENES}/../ui-compare/bin/index.js"))
-        .expect("build wasm-guests/ui-compare first")
+    std::fs::read_to_string(format!("{GUESTS}/scenes/ui-compare/bin/index.js"))
+        .expect("build scene-runtime/scenes/ui-compare first")
 }
 
 fn of(case: &str) -> Engine {
@@ -41,21 +41,15 @@ fn played_in(engine: Engine, ticks: usize, in_v8: bool) -> Played {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let scene_js = SceneJsFile(std::sync::Arc::new(bundle()));
     if in_v8 {
-        return play_against(engine, run_in_v8(scene_js), ticks, 0);
+        return play_against(engine, run_in_v8(scene_js), ticks);
     }
-    played_with("js_guest.wasm", engine, ticks)
-}
-
-/// What a case logs and sends in a build of the guest: a file in the guests' folder.
-fn played_with(guest: &str, engine: Engine, ticks: usize) -> Played {
-    let scene_js = SceneJsFile(std::sync::Arc::new(bundle()));
-    let wasm = std::fs::read(format!("{SCENES}/{guest}")).expect("build the guest first");
+    let wasm =
+        std::fs::read(format!("{GUESTS}/built/js_guest.wasm")).expect("build the guest first");
     let module = Module::new(&ENGINE, wasm).unwrap();
     play_against(
         engine,
         run_in_container(Code::Interpreter(module), scene_js),
         ticks,
-        0,
     )
 }
 
@@ -79,7 +73,7 @@ fn assert_logged(played: &Played, lines: &[&str]) {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn the_order_a_component_keeps() {
     compare(|| of("store-order"), 14);
     let played = played(of("store-order"), 14);
@@ -95,7 +89,7 @@ fn the_order_a_component_keeps() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn a_component_changed_while_it_is_gone_through() {
     compare(|| of("store-loops"), 16);
     let played = played(of("store-loops"), 16);
@@ -113,7 +107,7 @@ fn a_component_changed_while_it_is_gone_through() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn queries_of_several_components() {
     compare(|| of("store-queries"), 11);
     let played = played(of("store-queries"), 11);
@@ -129,7 +123,7 @@ fn queries_of_several_components() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn entities_that_are_not_entity_numbers() {
     compare(|| of("store-odd-keys"), 13);
     let played = played(of("store-odd-keys"), 13);
@@ -143,7 +137,7 @@ fn entities_that_are_not_entity_numbers() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn what_an_accessor_hands_back() {
     compare(|| of("store-values"), 13);
     let played = played(of("store-values"), 13);
@@ -162,7 +156,7 @@ fn what_an_accessor_hands_back() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn the_errors_a_component_throws() {
     compare(|| of("store-errors"), 6);
     let played = played(of("store-errors"), 6);
@@ -178,7 +172,7 @@ fn the_errors_a_component_throws() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn a_getter_that_calls_back_into_the_components() {
     compare(|| of("store-getter"), 12);
     let played = played(of("store-getter"), 12);
@@ -200,7 +194,7 @@ fn a_getter_that_calls_back_into_the_components() {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn values_from_before_the_core_arrived() {
     compare(|| of("store-before-core"), 7);
     let played = played(of("store-before-core"), 7);
@@ -223,7 +217,7 @@ fn values_from_before_the_core_arrived() {
 // writes its components in the order they were defined, and stops after one with callbacks
 // for them to be called before the next is written.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn what_a_callback_changes_is_sent_in_the_tick_an_sdk_sends_it_in() {
     compare(|| of("changed-by-a-callback"), 20);
 }
@@ -276,7 +270,7 @@ fn received() -> Engine {
 }
 
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn values_the_engine_sends() {
     compare(received, 13);
     let played = played(received(), 13);
@@ -302,7 +296,7 @@ fn values_the_engine_sends() {
 // whoever answers it; this holds the core to answering the ones it is meant to, which those
 // cannot tell. It fails with a guest whose core has no stores.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn the_queries_the_core_answers() {
     let played = played(of("store-which"), 3);
     assert_logged(
@@ -330,7 +324,7 @@ fn the_queries_the_core_answers() {
 // do as the SDK's own does (`store-differs.ts` has each), held to what each engine does. It
 // fails with a guest whose core has no stores, where there are none.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn what_differs_from_the_sdk() {
     let v8 = played_in(of("differs: stores"), 3, true);
     assert_logged(
@@ -358,7 +352,7 @@ fn what_differs_from_the_sdk() {
 // sends nothing for such a value, and the scene goes on. It fails with a guest whose core
 // throws on such text, which ends the scene.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn text_that_is_not_text_is_not_sent() {
     // what was sent for an entity's component over the whole run, in order
     let sent = |played: &Played, entity: u32, component: u32| -> Vec<String> {
@@ -449,7 +443,7 @@ fn text_that_is_not_text_is_not_sent() {
 // entity has, while the entity's value is not text. The entity's bytes for the rule between
 // equals are what it was last sent, and no tick throws.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn text_that_is_not_text_meets_a_message_of_its_age() {
     let mut engine = of("not-text-tie");
     for (id, text) in [(512, "two"), (513, "an")] {
@@ -502,7 +496,7 @@ fn shared_with_peers() -> Engine {
 // engine is sent, in what order, and what the other transport is sent (which the case logs)
 // are held to the SDK alone.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn what_is_sent_with_peers_to_tell() {
     compare(shared_with_peers, 14);
     let played = played(shared_with_peers(), 14);
@@ -524,7 +518,7 @@ fn what_is_sent_with_peers_to_tell() {
 // what it would make of a message without taking it. With a core the last two ask the core
 // for the timestamps, and for the bytes a value is compared by.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn what_a_component_says_of_its_state_and_of_a_message() {
     compare(|| of("validated"), 11);
     compare(|| of("crdt-state"), 11);
@@ -548,7 +542,7 @@ fn what_a_component_says_of_its_state_and_of_a_message() {
 // puts among messages this SDK's engine passes over, and `sent-to-another` with what the
 // transport is sent.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn what_is_sent_with_a_transport_that_wants_everything() {
     compare(|| of("sent-to-another"), 8);
     compare(|| of("authoritative-put"), 14);
@@ -600,7 +594,7 @@ fn says_where(case: &str, entities: &[SceneEntityId], said: &[(usize, f32)]) -> 
 // engine alone, where the core takes the later messages itself: what the renderer says is
 // never dropped.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn a_reserved_entity_is_the_renderers_to_change() {
     let beside = || {
         says_where(
@@ -640,23 +634,15 @@ fn a_reserved_entity_is_the_renderers_to_change() {
     );
 }
 
-/// The guest built with `reuse-copies` (`js-guest/src/copies.rs`, a trial): `get` answers with
-/// the copy it made last time when the value's own fields are what they were then.
-const REUSE: &str = "js_guest_reuse.wasm";
-
-// `store-reuse` says what every `get` answers with and never which object that is, so the
-// guest that hands copies back again is held to V8 by it, as the guest that does not is.
+// `get` answers with the copy it made last time when the value's own fields are what they
+// were then (`js-guest/src/copies.rs`). `store-reuse` says what every `get` answers with and
+// never which object that is, so the guest is held to V8 by it.
 #[test]
-#[ignore = "needs both guests and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn copies_handed_back_again_say_what_the_sdk_says() {
     compare(|| of("store-reuse"), 16);
-    let _turn = ui::ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    compare_guest_with_v8(REUSE, &bundle(), || of("store-reuse"), 16, true);
-    let played = played_with(REUSE, of("store-reuse"), 16);
     assert_logged(
-        &played,
+        &played(of("store-reuse"), 16),
         &[
             "t2 a value: {\"n\":5,\"m\":2} [n+m] | {\"billboardMode\":2} [billboardMode] | earlier {\"n\":1,\"m\":2}",
             "t4 another field, of nothing: {\"n\":1,\"j\":\"undefined\"} [n+j] true false",
@@ -669,22 +655,19 @@ fn copies_handed_back_again_say_what_the_sdk_says() {
 }
 
 // Not a comparison: which object a `get` answers with (`differs: reuse`), the one thing a
-// scene can tell the guest that hands copies back again by. V8 and the guest as it is
-// usually built make a new copy every time.
+// scene can tell the guest's copies by. V8 makes a new copy every time.
 #[test]
-#[ignore = "needs both guests and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn which_object_a_get_answers_with() {
-    let new_every_time = [
-        "the same object: asked twice false, by getOrNull false, in a query false, one the core writes false, said to have changed false, an equal value in its place false",
-        "not the same object: changed false, changed back false, a list false, sixty-five fields false",
-    ];
-    assert_logged(&played_in(of("differs: reuse"), 3, true), &new_every_time);
-    assert_logged(&played(of("differs: reuse"), 3), &new_every_time);
-    let _turn = ui::ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     assert_logged(
-        &played_with(REUSE, of("differs: reuse"), 3),
+        &played_in(of("differs: reuse"), 3, true),
+        &[
+            "the same object: asked twice false, by getOrNull false, in a query false, one the core writes false, said to have changed false, an equal value in its place false",
+            "not the same object: changed false, changed back false, a list false, sixty-five fields false",
+        ],
+    );
+    assert_logged(
+        &played(of("differs: reuse"), 3),
         &[
             "the same object: asked twice true, by getOrNull true, in a query true, one the core writes true, said to have changed true, an equal value in its place true",
             // a copy is of the value as it was read: one that has changed, or has more
@@ -698,32 +681,16 @@ fn which_object_a_get_answers_with() {
 // (`store-churn.ts`), which the guest says every hundred ticks. The core keeps a value for as
 // long as a component has it, a key that is not an entity for as long as a component has a
 // value or a change under it, and an iterator's place for as long as the iterator is there:
-// kept any longer, each of those is fifty or more objects a tick here.
+// kept any longer, each of those is fifty or more objects a tick here. The last copy `get`
+// made of a value is kept for as long as the component has the value.
 #[test]
-#[ignore = "needs the guest and wasm-guests/ui-compare built"]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn nothing_is_kept_of_what_is_gone() {
-    nothing_is_kept_by("js_guest.wasm");
-}
-
-// And the guest that hands copies back again, which keeps the last copy of a value for as
-// long as the component has the value.
-#[test]
-#[ignore = "needs both guests and wasm-guests/ui-compare built"]
-fn no_copy_is_kept_of_what_is_gone() {
-    nothing_is_kept_by(REUSE);
-}
-
-fn nothing_is_kept_by(guest: &str) {
-    let played = {
-        let _turn = ui::ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        played_with(guest, of("store-churn"), 620)
-    };
+    let played = played(of("store-churn"), 620);
     let objects: Vec<i64> = played
         .logs
         .iter()
-        .filter(|line| line.contains("guest profile:"))
+        .filter(|line| line.contains("guest memory:"))
         .filter_map(|line| {
             let before = line.split(" objects").next()?;
             before.rsplit(' ').next()?.parse().ok()

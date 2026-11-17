@@ -1,0 +1,60 @@
+syntax = "proto3";
+package explorer.scene_host;
+
+// A scene's `localStorage`, for a runtime that keeps none of its own (a scene in a wasm
+// guest). The explorer keeps what is stored, out of the scene's reach, by the player it was
+// stored for. Every method is answered before the call returns.
+
+message StorageLengthRequest {}
+message StorageLengthResponse {
+  uint32 length = 1;
+}
+
+message StorageKeyRequest {
+  uint32 index = 1;
+}
+message StorageKeyResponse {
+  // absent when there are not that many keys
+  optional string key = 1;
+}
+
+message StorageKeysRequest {}
+message StorageKeysResponse {
+  // in sorted order
+  repeated string keys = 1;
+}
+
+message StorageGetItemRequest {
+  string key = 1;
+}
+message StorageGetItemResponse {
+  // absent when nothing is stored under the key
+  optional string value = 1;
+}
+
+message StorageSetItemRequest {
+  string key = 1;
+  string value = 2;
+}
+message StorageSetItemResponse {
+  // false when the store is full, and the value was not stored
+  bool stored = 1;
+}
+
+message StorageRemoveItemRequest {
+  string key = 1;
+}
+message StorageRemoveItemResponse {}
+
+message StorageClearRequest {}
+message StorageClearResponse {}
+
+service LocalStorageService {
+  rpc Length(StorageLengthRequest) returns (StorageLengthResponse) {}
+  rpc Key(StorageKeyRequest) returns (StorageKeyResponse) {}
+  rpc Keys(StorageKeysRequest) returns (StorageKeysResponse) {}
+  rpc GetItem(StorageGetItemRequest) returns (StorageGetItemResponse) {}
+  rpc SetItem(StorageSetItemRequest) returns (StorageSetItemResponse) {}
+  rpc RemoveItem(StorageRemoveItemRequest) returns (StorageRemoveItemResponse) {}
+  rpc Clear(StorageClearRequest) returns (StorageClearResponse) {}
+}

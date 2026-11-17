@@ -2411,8 +2411,8 @@ pub struct DmPrivacyOf {
 pub struct SceneJsFile(pub Arc<String>);
 
 impl SceneJsFile {
-    // PROOF OF CONCEPT: scene code travels as a `String` through the asset, the sidecar pipe
-    // and the web relay, so a wasm scene rides along as this marker plus base64.
+    // Scene code travels as a `String` through the asset, the sidecar pipe and the web relay,
+    // so a wasm scene rides along as this marker plus base64.
     const WASM_MARKER: &'static str = "\0asm:";
 
     /// A scene's main file as loaded: javascript source, or a wasm module.

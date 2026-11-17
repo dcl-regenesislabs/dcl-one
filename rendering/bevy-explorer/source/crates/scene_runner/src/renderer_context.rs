@@ -115,11 +115,6 @@ pub struct RendererSceneContext {
     pub total_runtime: f64,
     // scene tick number
     pub tick_number: u32,
-    // PROOF OF CONCEPT measurement: engine frames since the scene's first tick was sent, and
-    // how many of them began while the scene was still running its previous tick, so it could
-    // not be given that frame
-    pub frames: u64,
-    pub frames_missed: u64,
     // last tick delta
     pub last_update_dt: f64,
 
@@ -252,8 +247,6 @@ impl RendererSceneContext {
             blocked: Default::default(),
             total_runtime: 0.0,
             tick_number: 0,
-            frames: 0,
-            frames_missed: 0,
             last_update_dt: 0.0,
             logs: RingBuffer::new(1000, 100),
             log_to_stdout,

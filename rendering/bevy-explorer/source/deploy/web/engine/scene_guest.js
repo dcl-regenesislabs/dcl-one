@@ -1,4 +1,4 @@
-// PROOF OF CONCEPT. Hosts a scene in a wasm guest: a scene that is a wasm module, or a
+// Hosts a scene in a wasm guest: a scene that is a wasm module, or a
 // javascript scene inside the interpreter guest.
 //
 // The loop stays in sandbox_worker.js: this wraps the guest as the `{ onStart, onUpdate }` the

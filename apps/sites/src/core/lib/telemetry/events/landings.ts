@@ -1,15 +1,21 @@
 export type LandingsEvents = {
+  cast_connection_lost: {
+    room_id?: string;
+  };
   cast_devices_selected: {
     camera: string;
     mic: string;
     speaker: string;
   };
   cast_ended: {
-    stub: true;
+    stub: boolean;
   };
   cast_ending: Record<string, never>;
   cast_invalid_token: {
     reason: string;
+  };
+  cast_join_failed: {
+    reason?: string;
   };
   cast_join_requested: Record<string, never>;
   cast_not_found_go_home: {
@@ -29,39 +35,36 @@ export type LandingsEvents = {
   cast_preview_ready: Record<string, never>;
   cast_screenshare_failed: {
     room_id?: string;
-    stub: true;
+    stub: boolean;
   };
   cast_screenshare_started: {
     room_id?: string;
-    stub: true;
+    stub: boolean;
   };
   cast_token_checked: Record<string, never>;
   cast_token_valid: {
     is_world?: boolean;
     place_name?: string;
   };
-  cast_watch_access_expired: {
-    location: string;
-  };
   cast_watch_chat_opened: Record<string, never>;
   cast_watch_joined: {
     place_name: string;
     room_id: string;
-    stub: true;
+    stub: boolean;
   };
   cast_watch_left: Record<string, never>;
-  cast_watch_muted: Record<string, never>;
-  cast_watch_no_stream: {
-    location: string;
+  cast_watch_lost: {
+    reason: string;
   };
-  cast_watch_opened: {
-    is_world: boolean;
-    location: string;
+  cast_watch_muted: Record<string, never>;
+  cast_watch_refused: {
+    kind: "error" | "waiting";
+    reason: string;
   };
   cast_watch_unmuted: Record<string, never>;
   cast_went_live: {
     room_id?: string;
-    stub: true;
+    stub: boolean;
   };
   jump_in_completed: {
     launch_url: string;
@@ -74,25 +77,6 @@ export type LandingsEvents = {
   jump_in_started: {
     place_id: string;
   };
-  landings_subscription_edited: {
-    enabled: boolean;
-    notification_type: string;
-  };
-  landings_subscription_error: {
-    kind: "subscribe" | "unsubscribe";
-    message?: string;
-  };
-  landings_subscription_signed_in: Record<string, never>;
-  landings_subscription_signin_required: Record<string, never>;
-  landings_subscription_started: Record<string, never>;
-  landings_subscription_submitting: {
-    enabled_count: number;
-  };
-  landings_subscription_subscribed: {
-    enabled_count: number;
-  };
-  landings_subscription_unsubscribed: Record<string, never>;
-  landings_subscription_unsubscribing: Record<string, never>;
   lp_blog_post_clicked: {
     slug: string;
   };
@@ -178,21 +162,6 @@ export type LandingsEvents = {
     button: string;
   };
   lp_help_viewed: Record<string, never>;
-  lp_home_download_clicked: {
-    placement: string;
-    store: string;
-  };
-  lp_home_rail_clicked: {
-    rail: string;
-    target: string;
-  };
-  lp_home_rail_viewed: {
-    rail: string;
-  };
-  lp_home_viewed: {
-    live_rail: boolean;
-    rails: number;
-  };
   lp_invite_referrer_resolved: {
     referrer_handle: string;
     resolved: boolean;
@@ -208,11 +177,11 @@ export type LandingsEvents = {
     resolved: boolean;
   };
   lp_legal_section_clicked: {
-    doc: "brand" | "content" | "credits" | "ethics" | "privacy" | "referral" | "rewards" | "security" | "terms";
+    doc: "brand" | "content" | "creatorFund" | "credits" | "ethics" | "privacy" | "referral" | "rewards" | "security" | "terms";
     section: string;
   };
   lp_legal_viewed: {
-    doc: "brand" | "content" | "credits" | "ethics" | "privacy" | "referral" | "rewards" | "security" | "terms";
+    doc: "brand" | "content" | "creatorFund" | "credits" | "ethics" | "privacy" | "referral" | "rewards" | "security" | "terms";
   };
   lp_rsvp_cancelled: {
     count: number;
@@ -243,31 +212,6 @@ export type LandingsEvents = {
   };
   lp_rsvp_submitting: {
     event_id: string;
-  };
-  lp_schedule_created: {
-    active?: boolean;
-    editing: boolean;
-    schedule_id?: string;
-  };
-  lp_schedule_gate_viewed: Record<string, never>;
-  lp_schedule_list_viewed: {
-    count: number;
-    source: "empty" | "error" | "live";
-  };
-  lp_schedule_review_reached: Record<string, never>;
-  lp_schedule_started: {
-    editing: boolean;
-  };
-  lp_schedule_step_completed: {
-    from: "authGate" | "basics" | "created" | "dates" | "review" | "submitting";
-    to: "authGate" | "basics" | "created" | "dates" | "review" | "submitting";
-  };
-  lp_schedule_submit_attempted: {
-    editing: boolean;
-    theme: null | string;
-  };
-  lp_schedule_submit_failed: {
-    error?: string;
   };
   lp_whatson_viewed: {
     filter: null | string;

@@ -9,6 +9,7 @@ import { PAGE_DIR, publicUrl } from './lib/publicUrl'
 import { engineLaunch, seedBridgeSession } from './lib/engineLaunch'
 import { IN_WORLD_SHOP } from './features/shop/entry'
 import { donations } from './lib/donations'
+import { gifting } from './lib/gifting'
 
 /** Sites loads profile images as given: it has no native image proxy. */
 const nativeProfileImage = (raw: string | undefined): string | undefined => raw
@@ -26,15 +27,19 @@ const engineExited = (): boolean => false
 /** /play acts on no params of its own beyond the shared ones. */
 const hostEntryParams = (): string[] => []
 
-/** The commit Sites built /play from (apps/sites/vite.config.ts `define`), null without one. */
+/** The commit Sites built /play from (apps/sites/vite.config.ts `define`), else the image's `COMMIT_HASH`, null without either. */
 declare const __PLAY_BUILD__: string | undefined
-const BUILD_VERSION: string | null = (typeof __PLAY_BUILD__ !== 'undefined' && __PLAY_BUILD__) || null
+const BUILD_VERSION: string | null = (typeof __PLAY_BUILD__ !== 'undefined' && __PLAY_BUILD__)
+  || window.__DCL_PUBLIC__?.commitHash?.replace(/^([0-9a-f]{9})[0-9a-f]{31}/, '$1') || null
 
 /** The gate's Exit leaves for the Sites page this HUD is served from, whatever `?baseDomain=` the link
  *  carries. */
 const exitUrl = (): string => `${window.location.origin}/`
 
-export { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, donations, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, siteUrl, unattendedRun }
+const siteRevision: HudHost['siteRevision'] = () =>
+  typeof window.__DCL_PUBLIC__ === 'object' ? window.__DCL_PUBLIC__.commitHash ?? '' : null
 
-const host: HudHost = { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, donations, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, siteUrl, unattendedRun }
+export { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, donations, gifting, siteRevision, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, siteUrl, unattendedRun }
+
+const host: HudHost = { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, donations, gifting, siteRevision, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, siteUrl, unattendedRun }
 void host

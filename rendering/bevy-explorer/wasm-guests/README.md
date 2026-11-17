@@ -260,7 +260,11 @@ answer lands in depends on scheduling, so a pair of runs that differs is tried a
 times in all.
 
 `tests/language.rs` is for the interpreter itself, where it has run a scene's JavaScript
-wrongly.
+wrongly, and where it is patched to run one faster: `JSON.stringify` with no replacer and no
+gap writes ordinary objects and arrays from how the interpreter keeps them
+(`js-guest/quickjs-json-plain.patch`), and is held to V8's over the cases where that could
+show (`json_stringify_writes_what_v8_writes`) and over a third of a million numbers
+(`a_number_in_json_is_written_as_a_number_is`).
 
 `tests/intl.rs` holds the guest's `Intl` to V8's: one script of the calls scenes make, each
 answer logged. V8 reads its default locale and time zone from the environment, so each of

@@ -11,9 +11,13 @@
 #    has no zones. It now asks the guest, which asks the host, and a local time is turned to
 #    UTC as the specification has it on the days a zone changes its clocks
 #    (`quickjs-time-zone.patch`).
-# and with one addition, which changes nothing QuickJS does: three functions that tell whether
+# with one addition, which changes nothing QuickJS does: three functions that tell whether
 # an object's own fields are what they were, from how the interpreter keeps them
-# (`quickjs-plain-fields.patch`, for `src/copies.rs`).
+# (`quickjs-plain-fields.patch`, for `src/copies.rs`),
+# and with `JSON.stringify` made quicker where it has no replacer and no gap, writing what it
+# wrote before: ordinary objects and arrays from how the interpreter keeps them, and a number
+# of few digits by the guest (`quickjs-json-plain.patch`, which calls `src/number.rs`). An
+# SDK 6 scene writes every component every frame to see whether it changed.
 # The copy is made under `js-guest/target`, again whenever the patches change.
 #
 # `rquickjs-sys` builds QuickJS for wasm32 against a libc it carries, so all it needs is a C

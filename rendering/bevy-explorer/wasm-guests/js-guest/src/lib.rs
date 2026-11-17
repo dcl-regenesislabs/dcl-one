@@ -65,6 +65,7 @@ mod decode;
 mod ecs;
 mod input;
 mod intl;
+mod number;
 mod receive;
 mod store;
 mod tween;

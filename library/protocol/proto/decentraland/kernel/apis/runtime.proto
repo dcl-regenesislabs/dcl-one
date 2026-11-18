@@ -13,8 +13,7 @@ message GetRealmResponse {
 }
 
 message GetWorldTimeResponse {
-  // seconds since midnight, with a fraction
-  float seconds = 1;
+  int32 seconds = 1;
 }
 
 message GetRealmRequest {}

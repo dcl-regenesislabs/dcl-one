@@ -77,7 +77,8 @@ pub async fn call(state: Rc<RefCell<impl State>>, method: &str, _request: &[u8])
         }
         .encode_to_vec()),
         "GetDecentralandTime" => {
-            let seconds = state.borrow().borrow::<TimeOfDay>().time;
+            // the message has whole seconds
+            let seconds = state.borrow().borrow::<TimeOfDay>().time as i32;
             Ok(proto::GetDecentralandTimeResponse { seconds }.encode_to_vec())
         }
         _ => unreachable!("a method in METHODS and not here"),

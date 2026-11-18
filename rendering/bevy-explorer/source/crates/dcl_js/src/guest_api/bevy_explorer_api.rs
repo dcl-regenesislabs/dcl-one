@@ -26,6 +26,7 @@ const ANSWERED_AT_ONCE: &[&str] = &[
     "op_set_home_scene",
     "op_send_chat",
     "op_send_chat_reaction",
+    "op_set_chat_bubble_text",
     "op_bridge_to_page",
     "op_quit",
     "op_set_single_permission",
@@ -136,6 +137,8 @@ const ANSWERED_LATER: &[&str] = &[
     "op_read_portables_stream",
     "op_read_voice_chat_state_stream",
     "op_read_community_voice_update_stream",
+    "op_get_texture_optimization_stream",
+    "op_read_texture_optimization_stream",
 ];
 
 #[derive(Serialize)]
@@ -278,6 +281,13 @@ async fn op(state: Rc<RefCell<impl State>>, name: &str, args: Vec<Value>) -> Rep
             let (channel, message_id, emoji, remove) = given(args, 4)?;
             {
                 system_api::op_send_chat_reaction(state, channel, message_id, emoji, remove);
+                done()
+            }
+        }
+        "op_set_chat_bubble_text" => {
+            let (message_id, message) = given(args, 2)?;
+            {
+                system_api::op_set_chat_bubble_text(state, message_id, message);
                 done()
             }
         }
@@ -501,9 +511,9 @@ async fn op(state: Rc<RefCell<impl State>>, name: &str, args: Vec<Value>) -> Rep
             answered(system_api::op_read_community_connectivity_stream(state, rid).await)
         }
         "op_set_community_channels" => {
-            let (ids,) = given(args, 1)?;
+            let (communities,) = given(args, 1)?;
             {
-                system_api::op_set_community_channels(state, ids);
+                system_api::op_set_community_channels(state, communities);
                 done()
             }
         }
@@ -567,6 +577,13 @@ async fn op(state: Rc<RefCell<impl State>>, name: &str, args: Vec<Value>) -> Rep
         "op_voice_chat_action" => {
             let (action,) = given(args, 1)?;
             answered(system_api::op_voice_chat_action(state, action))
+        }
+        "op_get_texture_optimization_stream" => {
+            answer(system_api::op_get_texture_optimization_stream(state).await)
+        }
+        "op_read_texture_optimization_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_texture_optimization_stream(state, rid).await)
         }
         _ => Err(format!("{name} is not an op of BevyExplorerApi")),
     }

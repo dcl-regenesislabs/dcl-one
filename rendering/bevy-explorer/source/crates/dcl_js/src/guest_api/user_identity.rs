@@ -33,7 +33,8 @@ pub(super) fn user_data(data: UserData) -> sdk::UserData {
         public_key: data.public_key,
         has_connected_web3: data.has_connected_web3,
         user_id: data.user_id,
-        version: data.version,
+        // the message has 32 bits for it: a version beyond them is given as the most they hold
+        version: data.version.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
         avatar: data.avatar.map(|avatar| sdk::AvatarForUserData {
             body_shape: avatar.body_shape,
             skin_color: avatar.skin_color,

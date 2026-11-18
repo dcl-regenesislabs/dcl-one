@@ -44,7 +44,7 @@ pub fn op_guest_method(_state: &WorkerContext, name: &str) -> i32 {
 /// The scene's state, with the scene's HTTP client in it for `Http/Fetch` and `SignedFetch`
 /// and its WebSocket client for `WebSocket/*` (each the scene's allowance, `request_policy`
 /// and `socket_policy`, over what the worker sends and opens), the browser's `Intl` for
-/// `Intl/Ask`, and the scene's stored file for `LocalStorage`.
+/// `Intl/Ask`. The scene's stored file, for `LocalStorage`, is `storage_ready`'s to put there.
 fn guest_state(context: &WorkerContext) -> Rc<RefCell<GothamState>> {
     let state = context.rc();
     if !state.borrow().has::<HttpClient>() {
@@ -70,11 +70,23 @@ fn guest_state(context: &WorkerContext) -> Rc<RefCell<GothamState>> {
     if !state.borrow().has::<IntlHost>() {
         state.borrow_mut().put(IntlHost::new(web_intl));
     }
+    state
+}
+
+/// Before a `LocalStorage` call: the store is put in the scene's state once the player's file
+/// is open, which it is not until they have signed in, and the call fails until then as the
+/// worker's own storage ops do. The file is one player's for the scene's life.
+fn storage_ready(context: &WorkerContext, method: i32) -> Result<(), WasmError> {
+    if dcl_js::guest_api::service(method) != Some("LocalStorage") {
+        return Ok(());
+    }
+    crate::inner::local_storage::address(context)?;
+    let state = context.rc();
     if !state.borrow().has::<dcl_js::local_storage::LocalStorage>() {
         let storage = crate::inner::local_storage::for_guest(context);
         state.borrow_mut().put(storage);
     }
-    state
+    Ok(())
 }
 
 // The browser's own `Intl` (src/intl_host.js), which is where the locale data is on web.
@@ -506,6 +518,9 @@ fn error_text(error: &JsValue) -> String {
 /// next, rather than once the guest has given up the thread.
 #[wasm_bindgen]
 pub fn op_guest_call(state: &WorkerContext, method: i32, request: Vec<u8>) -> js_sys::Promise {
+    if let Err(error) = storage_ready(state, method) {
+        return js_sys::Promise::reject(&JsValue::from(error));
+    }
     let state = guest_state(state);
     let mut call = Box::pin(async move {
         dcl_js::guest_api::call(state, method, request)
@@ -526,6 +541,7 @@ pub fn op_guest_call_sync(
     method: i32,
     request: Vec<u8>,
 ) -> Result<Vec<u8>, WasmError> {
+    storage_ready(state, method)?;
     dcl_js::guest_api::call_sync(guest_state(state), method, request)
         .map_err(|e| WasmError::from(anyhow::anyhow!(e)))
 }

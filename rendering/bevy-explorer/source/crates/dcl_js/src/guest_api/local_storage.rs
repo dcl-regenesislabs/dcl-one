@@ -1,6 +1,7 @@
 //! `localStorage` for a guest that has none: its object's calls, answered by the store the
 //! host put in the scene's state (`crate::local_storage`). A key is the player's own: the
-//! store keeps it by their address.
+//! store keeps it by their address (`crate::storage_address`), so there is no storage on a
+//! scene server, nor until the player has signed in.
 
 use super::prelude::*;
 use crate::host_proto as proto;
@@ -19,12 +20,10 @@ pub const SYNC: &[&str] = METHODS;
 
 pub async fn call(state: Rc<RefCell<impl State>>, method: &str, request: &[u8]) -> Reply {
     let mut state = state.borrow_mut();
-    let address = crate::player_identity(&*state)
-        .map(|identity| identity.address)
-        .unwrap_or_default();
+    let address = crate::storage_address(&*state).map_err(text)?;
     let storage = state
         .try_borrow_mut::<LocalStorage>()
-        .ok_or("this host has no localStorage")?;
+        .ok_or("localStorage is not available: the player's storage is not open")?;
     Ok(match method {
         "Length" => proto::StorageLengthResponse {
             length: storage.keys(&address).count() as u32,

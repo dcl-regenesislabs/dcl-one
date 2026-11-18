@@ -55,10 +55,10 @@ impl Scene {
             Some(method) => match abi::call_method_sync(method, &[]) {
                 Ok(response) => {
                     let seconds = proto::fields(&response).find_map(|field| match field {
-                        (1, Field::Fixed32(bits)) => Some(f32::from_bits(bits)),
+                        (1, Field::Varint(seconds)) => Some(seconds),
                         _ => None,
                     });
-                    abi::log_info(&format!("world time: {} s", seconds.unwrap_or(0.0)));
+                    abi::log_info(&format!("world time: {} s", seconds.unwrap_or(0)));
                 }
                 Err(error) => abi::log_error(&format!("GetWorldTime failed: {error}")),
             },

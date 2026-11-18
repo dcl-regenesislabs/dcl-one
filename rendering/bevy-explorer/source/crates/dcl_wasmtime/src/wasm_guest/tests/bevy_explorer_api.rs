@@ -44,12 +44,12 @@ fn as_the_system_scene(code: Code, scene_js: SceneJsFile) -> impl FnOnce(Channel
     struct Sendable(Code);
     unsafe impl Send for Sendable {}
     let code = Sendable(code);
-    move |(context, sender, renderer_rx, global_rx)| {
+    move |(context, sender, renderer_rx, global_rx, starts_with)| {
         let code = code;
         scene_thread(
             SceneStart {
                 code: code.0,
-                initial_crdt_store: CrdtStore::default(),
+                initial_crdt_store: starts_with,
                 scene_context: context,
                 storage_root: "test-wasm-scene".to_owned(),
                 scene_js,
@@ -70,10 +70,10 @@ fn as_the_system_scene(code: Code, scene_js: SceneJsFile) -> impl FnOnce(Channel
 }
 
 fn as_the_system_scene_in_v8(scene_js: SceneJsFile) -> impl FnOnce(Channels) + Send {
-    move |(context, sender, renderer_rx, global_rx)| {
+    move |(context, sender, renderer_rx, global_rx, starts_with)| {
         dcl_deno::test_platform();
         dcl_deno::js::scene_thread(
-            CrdtStore::default(),
+            starts_with,
             context,
             "test-wasm-scene".to_owned(),
             scene_js,

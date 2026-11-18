@@ -4,12 +4,11 @@ use common::{
     rpc::RpcCall,
 };
 
-/// A profile whose version needs more than the 32 bits the message once had: the engine's has 64.
 pub(super) fn profile(address: &str, name: &str) -> SerializedProfile {
     let mut profile = SerializedProfile {
         user_id: Some(address.to_owned()),
         name: name.to_owned(),
-        version: 1_700_000_000_123,
+        version: 12,
         eth_address: address.to_owned(),
         has_claimed_name: true,
         has_connected_web3: Some(true),

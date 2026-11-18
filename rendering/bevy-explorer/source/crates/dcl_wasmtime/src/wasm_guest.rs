@@ -1004,6 +1004,8 @@ mod tests {
         SceneResponseSender,
         UnboundedReceiver<RendererResponse>,
         tokio::sync::broadcast::Receiver<GlobalCrdtStateUpdate>,
+        // the scene's copy of the engine's components, as it starts
+        CrdtStore,
     );
 
     /// Plays the engine's part for the scene thread `run` starts: answers each tick and the
@@ -1156,6 +1158,9 @@ mod tests {
     struct Engine {
         /// The scene's files, for `readFile`.
         files: Vec<(String, Vec<u8>)>,
+        /// What the scene's copy of the engine's components holds as the scene starts, for
+        /// what a scene may read before its first tick: the player, when one has signed in.
+        starts_with: Option<CrdtStore>,
         /// What the engine tells the scene with its first answer: the realm, the player and
         /// whatever else a method reads from the scene's copy of the engine's components.
         tells: Option<CrdtStore>,
@@ -1275,10 +1280,11 @@ mod tests {
             false,
         );
         let sender = SceneResponseSender::new(scene_id, response_sx);
+        let starts_with = engine.starts_with.take().unwrap_or_default();
         // the stack a scene thread has
         let thread = std::thread::Builder::new()
             .stack_size(8 * 1024 * 1024)
-            .spawn(move || run((context, sender, renderer_rx, global_rx)))
+            .spawn(move || run((context, sender, renderer_rx, global_rx, starts_with)))
             .unwrap();
 
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1388,12 +1394,12 @@ mod tests {
         struct Sendable(Code);
         unsafe impl Send for Sendable {}
         let code = Sendable(code);
-        move |(context, sender, renderer_rx, global_rx)| {
+        move |(context, sender, renderer_rx, global_rx, starts_with)| {
             let code = code;
             scene_thread(
                 SceneStart {
                     code: code.0,
-                    initial_crdt_store: CrdtStore::default(),
+                    initial_crdt_store: starts_with,
                     scene_context: context,
                     storage_root: "test-wasm-scene".to_owned(),
                     scene_js,
@@ -1416,10 +1422,10 @@ mod tests {
     }
 
     fn run_in_v8(scene_js: SceneJsFile) -> impl FnOnce(Channels) + Send {
-        move |(context, sender, renderer_rx, global_rx)| {
+        move |(context, sender, renderer_rx, global_rx, starts_with)| {
             dcl_deno::test_platform();
             dcl_deno::js::scene_thread(
-                CrdtStore::default(),
+                starts_with,
                 context,
                 "test-wasm-scene".to_owned(),
                 scene_js,

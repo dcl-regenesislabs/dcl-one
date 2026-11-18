@@ -183,7 +183,8 @@ fn write(state: &WorkerContext) {
 }
 
 /// The store of a scene in the interpreter guest (`dcl_js::local_storage`), over the same
-/// file: it begins with what `init` read, and each change is written as the worker's own are.
+/// file: it begins with what was read of the player's file, and each change is written as the
+/// worker's own are. For once `address` says the file is open.
 pub fn for_guest(state: &WorkerContext) -> dcl_js::local_storage::LocalStorage {
     let stored = state
         .state
@@ -200,7 +201,9 @@ pub fn for_guest(state: &WorkerContext) -> dcl_js::local_storage::LocalStorage {
     })
 }
 
-fn address(state: &WorkerContext) -> Result<String, WasmError> {
+/// The player the scene's storage is partitioned by, once their file is open; the error a call
+/// is to fail with until then.
+pub(crate) fn address(state: &WorkerContext) -> Result<String, WasmError> {
     let address = storage_address(&*state.state.borrow())?;
     let open_for_player =
         FILE.with(|file| file.borrow().as_ref().map(|(player, _)| *player == address));

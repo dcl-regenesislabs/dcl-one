@@ -174,6 +174,12 @@ fn method(id: i32) -> Result<(&'static Service, &'static str), String> {
     found().ok_or_else(|| format!("no method with id {id}"))
 }
 
+/// The service a method is one of, for a host that makes something ready for that service's
+/// calls alone.
+pub fn service(id: i32) -> Option<&'static str> {
+    method(id).ok().map(|(service, _)| service.name)
+}
+
 /// Whether a method's handle receives a stream (`stream`) rather than one result (`call`).
 pub fn is_stream(id: i32) -> bool {
     method(id).is_ok_and(|(service, method)| service.streams.contains(&method))

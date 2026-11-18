@@ -1,0 +1,1 @@
+Dfunction(L0){let L1=L0.uiText&&{uiText:{...L0.uiText,...F0(L0.uiText.font),...F1(L0.uiText.textAlign),...F2(L0.uiText.fontSize),...F3(L0.uiText.textWrap)}};return F4.createElement(`entity`,{...F5(L0),...L1})}

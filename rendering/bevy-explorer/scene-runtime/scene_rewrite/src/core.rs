@@ -1,11 +1,18 @@
 //! A bundle that carries a stock SDK, rewritten to run on the cooperative `Engine`, and so on
 //! a host's native core when the host has one.
 //!
-//! One function of the bundle changes: the SDK's `Engine` factory
+//! One function of the bundle has to change: the SDK's `Engine` factory
 //! (`@dcl/ecs/dist/engine/index.js`). Its body becomes a call of the same factory in a
 //! library that is put ahead of the bundle, given the function's own argument, a way to ask
 //! the host for its core, and a config: what the library is to know of this bundle. The rest
 //! of the bundle's SDK is still there, and what the engine used of it is no longer called.
+//!
+//! Others change where the bundle has them as a learnt SDK does, each on its own account. The
+//! factories of the tween system, the input system and the pointer-event system become calls
+//! of the library's. The factory of react-ecs's adapter of React keeps its body, which the
+//! library is given along with what the bundle has of React and of react-ecs's components:
+//! the library renders the user interface with the core where the host's core can, and with
+//! the bundle's adapter where it cannot (`user_interface`).
 //!
 //! The config has the last entity the scene's composites use, after which the scene's own are
 //! numbered. The SDK's build writes that number into the bundle's `createEntityContainer`;
@@ -76,6 +83,42 @@ const INPUT: &str = "createInputSystem";
 const INPUT_MODULE: &str = "@dcl/ecs/dist/engine/input.js";
 const POINTER: &str = "createPointerEventsSystem";
 const POINTER_MODULE: &str = "@dcl/ecs/dist/systems/events.js";
+/// The function that makes react-ecs's adapter of React to the engine. A bundle's is kept, and
+/// is given to the library, which renders with the core instead where the host's core can.
+const RECONCILER: &str = "createReconciler";
+const RECONCILER_MODULE: &str = "@dcl/react-ecs/dist/reconciler/index.js";
+/// What an adapter has that the core's renderer does not do: drag listeners (the Explorer's own
+/// SDK builds). Such an adapter is not learnt, and a bundle with one keeps it.
+const DRAGS: &str = "onMouseDrag";
+/// The components of react-ecs the core reads the props of and does not call, in the order the
+/// library has them in.
+const UI_COMPONENTS: [(&str, &str); 5] = [
+    ("UiEntity", "@dcl/react-ecs/dist/components/index.js"),
+    ("Label", "@dcl/react-ecs/dist/components/Label/index.js"),
+    ("Button", "@dcl/react-ecs/dist/components/Button/index.js"),
+    ("Input", "@dcl/react-ecs/dist/components/Input/index.js"),
+    (
+        "Dropdown",
+        "@dcl/react-ecs/dist/components/Dropdown/index.js",
+    ),
+];
+/// The function every one of those components sizes its text with, which names react-ecs's
+/// scale factor where there is one (SDK 7.18.0).
+const FONT_SIZE: &str = "getFontSize";
+const FONT_SIZE_MODULE: &str = "@dcl/react-ecs/dist/components/Label/utils.js";
+/// The function that says what the scale factor is.
+const SCALE: &str = "getUiScaleFactor";
+/// The file that says which of `getFontSize`'s names from the script around it that is: empty
+/// for an SDK with no scale factor.
+const SCALE_AT: &str = "getFontSize.getUiScaleFactor";
+/// The function that makes a length of a part of the canvas (`vw`, `vh`).
+const VIEWPORT: &str = "calcOnViewport";
+const VIEWPORT_MODULE: &str = "@dcl/react-ecs/dist/components/utils.js";
+/// What its print has where it divides the canvas by the device's pixel ratio (SDKs before
+/// 7.26.0): a property, which no build renames.
+const BY_RATIO: &str = "ratio:";
+/// Where a bundle's React defines its internals, which have the dispatcher its hooks call.
+const REACT_INTERNALS: &str = ".__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED";
 
 /// What the checks of the rewrite itself ask for; a bundle to be run is rewritten with neither.
 #[derive(Clone, Copy, Default)]
@@ -200,9 +243,36 @@ pub fn learn(reference: &str, version: &str, tables: &str) -> Result<(), String>
     let input = learnt(INPUT_MODULE, INPUT)?;
     let pointer = learnt(POINTER_MODULE, POINTER)?;
 
+    // What of its react-ecs the library's renderer for a core's user interface is given, and
+    // nothing of what a reference does not have.
+    let reconciler = learnt(RECONCILER_MODULE, RECONCILER)
+        .ok()
+        .filter(|print| !print.contains(DRAGS))
+        .unwrap_or_default();
+    let ui_components =
+        UI_COMPONENTS.map(|(name, module)| learnt(module, name).unwrap_or_default());
+    let font_size = only(&reference, FONT_SIZE_MODULE, FONT_SIZE).ok();
+    let scale_at = font_size
+        .and_then(|index| {
+            reference.prints[index]
+                .free
+                .iter()
+                .position(|name| name == SCALE)
+        })
+        .map(|at| at.to_string())
+        .unwrap_or_default();
+    let font_size = font_size
+        .map(|index| reference.prints[index].text.clone())
+        .unwrap_or_default();
+    let viewport = learnt(VIEWPORT_MODULE, VIEWPORT).unwrap_or_default();
+
     let directory = Path::new(tables).join(version);
     std::fs::create_dir_all(&directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
+    let ui_files = UI_COMPONENTS
+        .iter()
+        .zip(ui_components)
+        .map(|((name, _), print)| (*name, print));
     let files = [
         (FACTORY, reference.prints[factory].text.clone()),
         (UPDATE, reference.prints[update].text.clone()),
@@ -215,13 +285,17 @@ pub fn learn(reference: &str, version: &str, tables: &str) -> Result<(), String>
         (TWEEN, tween.clone()),
         (INPUT, input),
         (POINTER, pointer),
+        (RECONCILER, reconciler.clone()),
+        (FONT_SIZE, font_size),
+        (SCALE_AT, scale_at),
+        (VIEWPORT, viewport),
     ];
-    for (name, text) in files {
+    for (name, text) in files.into_iter().chain(ui_files) {
         let path = directory.join(name);
         std::fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))?;
     }
     println!(
-        "sdk {version}: learnt; {CONTAINER} is {BEFORE}'s name {container} and has {}; config `{config}`; {}",
+        "sdk {version}: learnt; {CONTAINER} is {BEFORE}'s name {container} and has {}; config `{config}`; {}; {}",
         if has_number {
             "a place for the composites' last entity"
         } else {
@@ -231,6 +305,11 @@ pub fn learn(reference: &str, version: &str, tables: &str) -> Result<(), String>
             "it has no tween system"
         } else {
             "its tween system is learnt"
+        },
+        if reconciler.is_empty() {
+            "its adapter of React is not learnt"
+        } else {
+            "its adapter of React is learnt"
         }
     );
     Ok(())
@@ -253,18 +332,15 @@ struct Known {
     /// its input system's print, and its pointer-event system's
     input: String,
     pointer: String,
-}
-
-fn tween_of(known: &Known) -> &str {
-    &known.tween
-}
-
-fn input_of(known: &Known) -> &str {
-    &known.input
-}
-
-fn pointer_of(known: &Known) -> &str {
-    &known.pointer
+    /// its react-ecs's adapter of React: empty for one that is not learnt
+    reconciler: String,
+    /// its react-ecs's components, as `UI_COMPONENTS` has them
+    ui_components: [String; UI_COMPONENTS.len()],
+    /// its `getFontSize`, and which name of it is the scale factor's function, if any is
+    font_size: String,
+    scale_at: Option<usize>,
+    /// its `calcOnViewport`
+    viewport: String,
 }
 
 impl Known {
@@ -293,7 +369,7 @@ impl Tables {
         let mut packed = String::new();
         for known in known(tables)? {
             let directory = Path::new(tables).join(&known.version);
-            for name in FILES {
+            for name in files() {
                 let path = directory.join(name);
                 let text = std::fs::read_to_string(&path)
                     .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -340,7 +416,7 @@ impl Tables {
 }
 
 /// The files of an SDK's table.
-const FILES: [&str; 11] = [
+const FILES: [&str; 15] = [
     FACTORY,
     UPDATE,
     BEFORE,
@@ -352,7 +428,18 @@ const FILES: [&str; 11] = [
     TWEEN,
     INPUT,
     POINTER,
+    RECONCILER,
+    FONT_SIZE,
+    SCALE_AT,
+    VIEWPORT,
 ];
+
+/// Those, and one of each of the components of react-ecs.
+fn files() -> impl Iterator<Item = &'static str> {
+    FILES
+        .into_iter()
+        .chain(UI_COMPONENTS.into_iter().map(|(name, _)| name))
+}
 
 /// What is known of one SDK, from its table's files.
 fn one(version: String, file: impl Fn(&str) -> Result<String, String>) -> Result<Known, String> {
@@ -371,6 +458,21 @@ fn one(version: String, file: impl Fn(&str) -> Result<String, String>) -> Result
         tween: file(TWEEN)?,
         input: file(INPUT)?,
         pointer: file(POINTER)?,
+        reconciler: file(RECONCILER)?,
+        ui_components: {
+            let [entity, label, button, input, dropdown] =
+                UI_COMPONENTS.map(|(name, _)| file(name));
+            [entity?, label?, button?, input?, dropdown?]
+        },
+        font_size: file(FONT_SIZE)?,
+        scale_at: match file(SCALE_AT)?.trim() {
+            "" => None,
+            at => Some(
+                at.parse()
+                    .map_err(|_| format!("sdk {version}: {SCALE_AT} is not a number"))?,
+            ),
+        },
+        viewport: file(VIEWPORT)?,
         version,
     })
 }
@@ -386,6 +488,8 @@ pub struct Rewritten {
     pub tween: bool,
     /// its input system and its pointer-event system are now the library's
     pub pointer: bool,
+    /// its adapter of React is now given to the library, which renders with a core that can
+    pub ui: bool,
 }
 
 fn known(tables: &str) -> Result<Vec<Known>, String> {
@@ -491,6 +595,109 @@ fn found(bundle: &Script, version: &Known) -> Result<Option<Found>, String> {
         }))
 }
 
+/// The bundle's one function that is any learnt SDK's function of a name, whichever SDK its
+/// engine is (the SDK's parts changed at other releases than its engine did), where it is a
+/// plain function declaration. A bundle with none, with more than one, or with one that is
+/// anything else has nothing here.
+fn the_one<'a>(
+    bundle: &Script,
+    known: &'a [Known],
+    print_of: impl Fn(&'a Known) -> &'a str,
+) -> Option<usize> {
+    let places = (0..bundle.prints.len())
+        .filter(|&index| {
+            let print = bundle.prints[index].text.as_str();
+            known
+                .iter()
+                .any(|version| !print_of(version).is_empty() && print_of(version) == print)
+        })
+        .collect::<Vec<_>>();
+    let [only] = places[..] else {
+        return None;
+    };
+    let function = &bundle.read.functions[only];
+    (function.form == Form::Declaration && !function.is_async && !function.generator)
+        .then_some(only)
+}
+
+/// What is put in a bundle for the library to render its user interface with a core: where
+/// each goes, and what goes there. Nothing for a bundle whose react-ecs is not, in what the
+/// library's renderer takes the place of, one that was learnt.
+///
+/// The bundle's `createReconciler` keeps its body, as a function the library is given with
+/// what the bundle gave it. The library is also told of the bundle's React, where the bundle
+/// defines its internals; of each component of react-ecs the bundle has, after the component;
+/// and of react-ecs's scale factor, after the function that names it.
+fn user_interface(bundle: &Script, known: &[Known]) -> Option<Vec<(u32, u32, String)>> {
+    let text = &bundle.text;
+    let functions = &bundle.read.functions;
+
+    let reconciler = &functions[the_one(bundle, known, |version| &version.reconciler)?];
+    let (start, end) = reconciler.block?;
+    let takes = &text[reconciler.start as usize..start as usize];
+    let takes = takes[takes.find('(')?..].trim_end();
+
+    // the one place the bundle's React is given its internals
+    let mut defined = text.match_indices(REACT_INTERNALS).filter_map(|(at, _)| {
+        let after = &text[at + REACT_INTERNALS.len()..];
+        let value = after.trim_start_matches(' ').strip_prefix('=')?;
+        (!value.starts_with('=')).then_some((text.len() - value.len()) as u32)
+    });
+    let (Some(internals), None) = (defined.next(), defined.next()) else {
+        return None;
+    };
+
+    let viewport = the_one(bundle, known, |version| &version.viewport)?;
+    let by_ratio = bundle.prints[viewport].text.contains(BY_RATIO);
+    let font_size = the_one(bundle, known, |version| &version.font_size)?;
+    let print = &bundle.prints[font_size];
+    let scale = known
+        .iter()
+        .find(|version| version.font_size == print.text)
+        .and_then(|version| version.scale_at)
+        .and_then(|at| print.free.get(at));
+
+    let mut puts = vec![
+        (
+            start,
+            start,
+            format!("{{return {LIBRARY}.{RECONCILER}(function{takes}"),
+        ),
+        (
+            end,
+            end,
+            format!(
+                ",arguments,{{{}}})}}",
+                if by_ratio { "canvasByRatio:true" } else { "" }
+            ),
+        ),
+        (internals, internals, format!("{LIBRARY}.ui.react=")),
+    ];
+    // A name is what it was to the function it is put after: that is where the function is.
+    if let Some(name) = scale {
+        let after = functions[font_size].end;
+        puts.push((after, after, format!(";{LIBRARY}.ui.scale={name};")));
+    }
+    for at in 0..UI_COMPONENTS.len() {
+        let Some(component) = the_one(bundle, known, |version| &version.ui_components[at]) else {
+            continue;
+        };
+        let component = &functions[component];
+        let Some((from, to)) = component.id else {
+            continue;
+        };
+        puts.push((
+            component.end,
+            component.end,
+            format!(
+                ";{LIBRARY}.ui.components[{at}]={};",
+                &text[from as usize..to as usize]
+            ),
+        ));
+    }
+    Some(puts)
+}
+
 pub fn rewrite(
     bundle: &str,
     tables: &str,
@@ -594,6 +801,35 @@ pub fn rewritten(
         ));
     }
 
+    // The SDK's systems the library has too: a bundle's one function that is any learnt SDK's
+    // function of that name, whichever SDK its engine is (they changed at other releases than
+    // the engine did). Each is a plain function, and is given what it was given; a bundle with
+    // none of one, with more than one, or with one that is anything else keeps its own.
+    let system = |print_of: fn(&Known) -> &str, name: &str, takes: usize| {
+        let (start, end) = bundle.read.functions[the_one(bundle, known, print_of)?].block?;
+        let given = (0..takes)
+            .map(|at| format!("arguments[{at}]"))
+            .collect::<Vec<_>>()
+            .join(",");
+        Some((start, end, format!("{{return {LIBRARY}.{name}({given})}}")))
+    };
+    let tween = system(|version| &version.tween, TWEEN, 1);
+    // The input system and the pointer-event system go together or not at all: the library's
+    // pointer-event system asks its input system what a bundle's own does not answer.
+    let pointer = match (
+        system(|version| &version.input, INPUT, 1),
+        system(|version| &version.pointer, POINTER, 2),
+    ) {
+        (Some(input), Some(pointer)) => vec![input, pointer],
+        _ => Vec::new(),
+    };
+
+    // The user interface is the library's to render only with the library's pointer-event
+    // system, which is what its renderer is made to work with.
+    let ui = (!pointer.is_empty())
+        .then(|| user_interface(bundle, known))
+        .flatten();
+
     let mut config = Vec::new();
     if !odd.no_composite_number {
         config.push(format!("maxCompositeEntity:{}", is.composites_end));
@@ -608,9 +844,10 @@ pub fn rewritten(
             .filter(|entry| !entry.is_empty() && !left_out(entry))
             .map(str::to_owned),
     );
+    // (a core that renders the user interface writes it)
     config.push(format!(
         "writtenByTheBundle:{}",
-        if odd.core_writes_ui {
+        if odd.core_writes_ui || ui.is_some() {
             "[]"
         } else {
             WRITTEN_BY_THE_BUNDLE
@@ -621,45 +858,11 @@ pub fn rewritten(
         config.join(",")
     );
 
-    // The SDK's systems the library has too: a bundle's one function that is any learnt SDK's
-    // function of that name, whichever SDK its engine is (they changed at other releases than
-    // the engine did). Each is a plain function, and is given what it was given; a bundle with
-    // none of one, with more than one, or with one that is anything else keeps its own.
-    let system = |print_of: fn(&Known) -> &str, name: &str, takes: usize| {
-        let places = (0..bundle.prints.len())
-            .filter(|&index| {
-                let print = bundle.prints[index].text.as_str();
-                known
-                    .iter()
-                    .any(|version| !print_of(version).is_empty() && print_of(version) == print)
-            })
-            .collect::<Vec<_>>();
-        let [only] = places[..] else {
-            return None;
-        };
-        let function = &bundle.read.functions[only];
-        let plain = function.form == Form::Declaration && !function.is_async && !function.generator;
-        let (true, Some((start, end))) = (plain, function.block) else {
-            return None;
-        };
-        let given = (0..takes)
-            .map(|at| format!("arguments[{at}]"))
-            .collect::<Vec<_>>()
-            .join(",");
-        Some((start, end, format!("{{return {LIBRARY}.{name}({given})}}")))
-    };
-    let tween = system(tween_of, TWEEN, 1);
-    // The input system and the pointer-event system go together or not at all: the library's
-    // pointer-event system asks its input system what a bundle's own does not answer.
-    let pointer = match (system(input_of, INPUT, 1), system(pointer_of, POINTER, 2)) {
-        (Some(input), Some(pointer)) => vec![input, pointer],
-        _ => Vec::new(),
-    };
-
     // what is put in the bundle, last first, so that no place moves before it is written to
     let mut puts = vec![(start, end, body.clone())];
     puts.extend(tween.clone());
     puts.extend(pointer.iter().cloned());
+    puts.extend(ui.iter().flatten().cloned());
     puts.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
     let mut changed = text.clone();
     for (start, end, with) in &puts {
@@ -672,7 +875,7 @@ pub fn rewritten(
     }
     rewritten.push_str(&changed);
     let said = format!(
-        "Engine of sdk {} at {}..{} as `{}`\nbody {} bytes -> {} bytes: {body}\ntween system: {}\ninput and pointer-event systems: {}\n{} bytes -> {} bytes",
+        "Engine of sdk {} at {}..{} as `{}`\nbody {} bytes -> {} bytes: {body}\ntween system: {}\ninput and pointer-event systems: {}\nuser interface: {}\n{} bytes -> {} bytes",
         versions.join(", "),
         function.start,
         function.end,
@@ -692,6 +895,17 @@ pub fn rewritten(
                 .collect::<Vec<_>>()
                 .join("; ")
         },
+        match &ui {
+            Some(puts) => format!(
+                "its adapter of React given to the library, with {}",
+                puts.iter()
+                    .skip(2)
+                    .map(|(.., with)| with.trim_matches(';'))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
+            None => "left as it is".to_owned(),
+        },
         text.len(),
         rewritten.len()
     );
@@ -701,5 +915,6 @@ pub fn rewritten(
         said,
         tween: tween.is_some(),
         pointer: !pointer.is_empty(),
+        ui: ui.is_some(),
     })
 }

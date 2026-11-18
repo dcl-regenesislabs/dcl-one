@@ -38,9 +38,24 @@ const generatedHaveNoSideEffects = {
   }
 }
 
+// The renderer for a core's user interface is @dcl/react-ecs's, which takes @dcl/ecs as a
+// package. The package's index makes a second engine as it loads (see lib/library.ts), and its
+// `dist` is a build of the source the rest of the library is built from. So the package is
+// lib/ecs.ts here, and a file of its `dist` is the file of its source.
+const ECS_SOURCE = TOOLCHAIN + '/packages/@dcl/ecs/src'
+const ecsFromItsSource = {
+  name: 'ecs-from-its-source',
+  setup(build) {
+    build.onResolve({ filter: /^@dcl\/ecs$/ }, () => ({ path: path.join(__dirname, 'lib/ecs.ts') }))
+    build.onResolve({ filter: /^@dcl\/ecs\/dist\// }, (args) =>
+      build.resolve('./' + args.path.slice('@dcl/ecs/dist/'.length), { kind: args.kind, resolveDir: ECS_SOURCE })
+    )
+  }
+}
+
 async function build(outfile, minify) {
   const result = await esbuild.build({
-    plugins: [generatedHaveNoSideEffects],
+    plugins: [ecsFromItsSource, generatedHaveNoSideEffects],
     entryPoints: [path.join(__dirname, 'lib/library.ts')],
     // DCL_MAX_COMPOSITE_ENTITY, wherever the SDK reads it, is the variable of this file
     inject: [path.join(__dirname, 'lib/composite-entities.ts')],

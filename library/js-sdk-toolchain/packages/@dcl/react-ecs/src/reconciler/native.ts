@@ -10,10 +10,7 @@ import {
   PointerEventsSystem
 } from '@dcl/ecs'
 import * as components from '@dcl/ecs/dist/components'
-import React from 'react'
-import { Button, Dropdown, Input, InteractableArea, Label, ScreenInsetArea, UiEntity } from '../components'
-import { getInteractableArea, getScaleCtx, getScreenInsetArea, getUiScaleFactor } from '../components/utils'
-import { ReactEcs } from '../react-ecs'
+import type { ReactEcs } from '../react-ecs'
 
 // What a hook tells the core about the component being rendered (`NativeUi.mark`).
 const HAS_HOOKS = 1
@@ -34,6 +31,31 @@ function sameDeps(next: Deps, previous: Deps): boolean {
 }
 
 /**
+ * What the renderer is given of the React and the react-ecs whose elements it renders. They are
+ * this SDK's own (`./native-sdk`) for a scene built with it, and a scene's own where the
+ * renderer is put under a scene that carries another build of them.
+ * @internal
+ */
+export type NativeRendererOf = {
+  /**
+   * That React's `ReactCurrentDispatcher`: its hooks call whichever dispatcher is there.
+   */
+  dispatchers: { current: unknown }
+  /**
+   * The components the core reads the props of and does not call: `UiEntity`, `Label`,
+   * `Button`, `Input`, `Dropdown`, `ScreenInsetArea` and `InteractableArea`, in that order. One
+   * that is left undefined is called, as any other component is.
+   */
+  components: unknown[]
+  /**
+   * What those components read of the screen as they run, written into `into` for a render:
+   * the scale factor; the canvas's width and height (NaN without a canvas); the top, left,
+   * right and bottom of the screen inset area, and of the interactable area.
+   */
+  screen(into: number[]): void
+}
+
+/**
  * The renderer for a host whose native core renders the user interface (`NativeUi`), or
  * undefined when the host has none: on this engine's `UiTransform`, which is where a core that
  * the engine accepted is found.
@@ -48,7 +70,7 @@ function sameDeps(next: Deps, previous: Deps): boolean {
  * at the end of the render that brought them, not later; and a component function runs once a
  * render.
  *
- * The SDK's own components (`../components`) are handed to the core, which does not call
+ * The SDK's own components (`of.components`) are handed to the core, which does not call
  * them: it reads an element's props as the creator gave them and writes what the component
  * would have made of them. What those components read of the screen as they run (the scale
  * factor, the canvas, the two areas) goes to the core with each render instead.
@@ -56,7 +78,8 @@ function sameDeps(next: Deps, previous: Deps): boolean {
  */
 export function createNativeRenderer(
   engine: Pick<IEngine, 'getComponent' | 'addEntity' | 'removeEntity' | 'defineComponentFromSchema'>,
-  pointerEvents: PointerEventsSystem
+  pointerEvents: PointerEventsSystem,
+  of: NativeRendererOf
 ) {
   const UiTransform = components.UiTransform(engine)
   const UiText = components.UiText(engine)
@@ -99,7 +122,11 @@ export function createNativeRenderer(
     return list[cursor++] as T
   }
 
-  function useReducer(reducer: (state: any, action: any) => unknown, initialArg: unknown, init?: (arg: any) => unknown) {
+  function useReducer(
+    reducer: (state: any, action: any) => unknown,
+    initialArg: unknown,
+    init?: (arg: any) => unknown
+  ) {
     const owner = rendering
     const state = hook<StateHook>(() => {
       const made: StateHook = {
@@ -242,10 +269,10 @@ export function createNativeRenderer(
           if (!dropdown) ui.reported(entity, value?.value as string | undefined)
           if ((value as PBUiInputResult)?.isSubmit) {
             const onSubmit = ui.callback(entity, 'onSubmit', of)
-            onSubmit && onSubmit(value?.value)
+            if (onSubmit) onSubmit(value?.value)
           }
           const onChange = ui.callback(entity, 'onChange', of)
-          onChange && onChange(value?.value)
+          if (onChange) onChange(value?.value)
         })
     },
     provide(provider, value) {
@@ -295,7 +322,7 @@ export function createNativeRenderer(
       UiInputBinding.componentId
     ],
     host,
-    [UiEntity, Label, Button, Input, Dropdown, ScreenInsetArea, InteractableArea]
+    of.components
   )
   if (renderer === undefined) return undefined
   // a UI entity's value of these is the core's from here on, and is read from it
@@ -305,28 +332,14 @@ export function createNativeRenderer(
 
   // React's hooks call the dispatcher its internals point at, which is how the reconciler
   // itself gives them a component to work on.
-  const dispatchers: { current: unknown } = (React as any).__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED
-    .ReactCurrentDispatcher
+  const dispatchers = of.dispatchers
 
   // What the core is told of the screen with each render: one array, filled again each time.
   const screen: number[] = [1, NaN, NaN, 0, 0, 0, 0, 0, 0, 0, 0]
 
   return {
     update: function (component: ReactEcs.JSX.ReactNode) {
-      const canvas = getScaleCtx()
-      const inset = getScreenInsetArea()
-      const interactable = getInteractableArea()
-      screen[0] = getUiScaleFactor()
-      screen[1] = canvas ? canvas.width : NaN
-      screen[2] = canvas ? canvas.height : NaN
-      screen[3] = inset.top
-      screen[4] = inset.left
-      screen[5] = inset.right
-      screen[6] = inset.bottom
-      screen[7] = interactable.top
-      screen[8] = interactable.left
-      screen[9] = interactable.right
-      screen[10] = interactable.bottom
+      of.screen(screen)
       const before = dispatchers.current
       dispatchers.current = dispatcher
       try {

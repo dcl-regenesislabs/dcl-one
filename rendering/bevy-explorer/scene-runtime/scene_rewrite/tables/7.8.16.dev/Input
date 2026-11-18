@@ -1,0 +1,1 @@
+Dfunction(L0){const{uiTransform:L1,uiBackground:L2,onMouseDown:L3,onMouseUp:L4,onMouseEnter:L5,onMouseLeave:L6,...L7}=L0;const L8=F0(L7);const L9=F1({uiTransform:L1,uiBackground:L2,onMouseDown:L3,onMouseUp:L4,onMouseEnter:L5,onMouseLeave:L6});return F2.createElement(`entity`,{...L9,uiInput:L8})}

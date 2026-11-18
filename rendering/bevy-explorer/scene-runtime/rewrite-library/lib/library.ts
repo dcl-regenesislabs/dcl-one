@@ -21,9 +21,14 @@ export { createTweenSystem } from '../../../../../library/js-sdk-toolchain/packa
 // pair: this pointer-event system asks its input system what no other SDK's input system answers.
 export { createInputSystem } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/input'
 export { createPointerEventsSystem } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/events'
+// The renderer of the cooperative @dcl/react-ecs for a host whose core renders the user interface,
+// in place of the bundle's own adapter of React (`createReconciler` below).
+import { createNativeRenderer } from '../../../../../library/js-sdk-toolchain/packages/@dcl/react-ecs/src/reconciler/native'
+import * as components from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/components'
 import { startAfter } from './composite-entities'
 import type { IEngine, IEngineOptions } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/types'
 import type { NativeCore, Transport } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/crdt/types'
+import type { PointerEventsSystem } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/events'
 
 // how many engines were made here, and how many of them were handed a core: for a test to tell
 export const made = { engines: 0, withCore: 0 }
@@ -111,4 +116,86 @@ export function Engine(
     return addTransport(transport)
   }
   return engine
+}
+
+/**
+ * What a rewritten bundle puts here as it loads, of the React and the react-ecs it carries: the
+ * rewrite writes each into the bundle where the bundle defines it (scene_rewrite/src/core.rs).
+ */
+export const ui: {
+  /** its React's internals, where the dispatcher its hooks call is kept */
+  react?: { ReactCurrentDispatcher?: { current: unknown } }
+  /** its `UiEntity`, `Label`, `Button`, `Input` and `Dropdown`, in that order: those it has */
+  components: unknown[]
+  /** its `getUiScaleFactor`, when its react-ecs has a scale factor (SDK 7.18.0) */
+  scale?: () => number
+} = { components: [] }
+
+/** What react-ecs's UI system has of its adapter of React to the engine, in every SDK. */
+type Renderer = { update(component: any): unknown; getEntities(): unknown[] }
+
+/** What a rewritten bundle says of its react-ecs. */
+export type UiConfig = {
+  /**
+   * Its viewport units (`vw`, `vh`) are of the canvas divided by the device's pixel ratio (SDKs
+   * before 7.26.0).
+   */
+  canvasByRatio?: boolean
+}
+
+/**
+ * A bundle's `createReconciler`, with the core rendering the user interface where the host's core
+ * has one. `original` is the bundle's own, given `args` as it was: its adapter is made as it
+ * always was, and is what renders on a host without such a core.
+ *
+ * The choice is made at the first render, when the engine has its transports and so its core. The
+ * core reads the props of the bundle's own `UiEntity`, `Label`, `Button`, `Input` and `Dropdown`
+ * and calls none of them, so those do as the cooperative SDK's do. The bundle's two area
+ * components are called, as a scene's own components are.
+ */
+export function createReconciler(
+  original: (...args: any[]) => Renderer,
+  args: ArrayLike<unknown>,
+  config: UiConfig = {}
+): Renderer {
+  const engine = args[0] as IEngine
+  const pointerEvents = args[1] as PointerEventsSystem
+  const adapter = original(...Array.from(args))
+  // What the core's renderer needs that an older adapter did not define, while the engine still
+  // takes components. An engine that takes no more is left to the adapter.
+  let canvasOf: ReturnType<typeof components.UiCanvasInformation> | undefined
+  try {
+    components.UiInputBinding(engine)
+    canvasOf = components.UiCanvasInformation(engine)
+  } catch {
+    canvasOf = undefined
+  }
+
+  function native(): Renderer | undefined {
+    const dispatchers = ui.react?.ReactCurrentDispatcher
+    if (!dispatchers || !canvasOf) return undefined
+    const UiCanvasInformation = canvasOf
+    const scale = ui.scale
+    return createNativeRenderer(engine, pointerEvents, {
+      dispatchers,
+      components: [0, 1, 2, 3, 4, 5, 6].map((at) => (at < 5 ? ui.components[at] : undefined)),
+      // the areas (the last eight) are left as they are: nothing the core is handed reads them
+      screen(into) {
+        const canvas = UiCanvasInformation.getOrNull(engine.RootEntity)
+        const by = config.canvasByRatio && canvas ? canvas.devicePixelRatio : 1
+        into[0] = scale ? scale() : 1
+        into[1] = canvas ? canvas.width / by : NaN
+        into[2] = canvas ? canvas.height / by : NaN
+      }
+    })
+  }
+
+  let renderer: Renderer | undefined
+  return {
+    update(component) {
+      renderer ??= native() ?? adapter
+      return renderer.update(component)
+    },
+    getEntities: () => (renderer ?? adapter).getEntities()
+  }
 }

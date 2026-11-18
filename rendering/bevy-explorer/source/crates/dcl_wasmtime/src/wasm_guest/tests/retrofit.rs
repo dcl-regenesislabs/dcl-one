@@ -1,8 +1,8 @@
 //! A deployed bundle given the native core by rewriting it: what a production bundle built
 //! with the stock `@dcl/sdk` 7.24.3 sends the engine from V8, against what the same bundle
 //! sends from the guest once its `Engine` factory, its tween system, its input system and its
-//! pointer-event system have been replaced by the cooperative SDK's
-//! (`scene-runtime/scene_rewrite`).
+//! pointer-event system have been replaced by the cooperative SDK's, and its user interface
+//! is rendered by the core (`scene-runtime/scene_rewrite`).
 //!
 //! The bundles are builds of one scene, `scene-runtime/scenes/ui-compare`, with other builds of the
 //! SDK. `scene-runtime/tools/build_rewrite_inputs.sh` makes them, into
@@ -11,9 +11,10 @@
 //! - `ui-compare-7.24.3.prod.js`, the original: what `sdk-commands build --production` of
 //!   SDK 7.24.3 makes of it;
 //! - `ui-compare-7.24.3.core.js`, the rewritten: the original with those four functions'
-//!   bodies replaced and the cooperative SDK's ahead of it;
-//! - `ui-compare-7.24.3.core-writes-ui.js`, the same with nothing held back from the core
-//!   (`--core-writes-ui`), which is known to send other bytes and is held to that below;
+//!   bodies replaced, its adapter of React given to the library, and the cooperative SDK's
+//!   ahead of it;
+//! - `ui-compare-7.24.3.core-writes-ui.js`, rewritten with nothing held back from the core
+//!   (`--core-writes-ui`), which a bundle whose adapter is given to the library is already;
 //! - `ui-compare-composite-7.24.3.prod.js` and `.core.js`, the scene with a `main.composite`
 //!   of three entities beside it, original and rewritten, and
 //!   `.core-no-composite-number.js`, rewritten without telling the library where the
@@ -50,10 +51,13 @@
 //! which take the guest's core: the stores, the sending and the receiving are the core's. Its
 //! tween system, input system and pointer-event system are the cooperative SDK's too, which ask
 //! the core for what they would otherwise look through every entity for, and which are not
-//! 7.24.3's in everything (`SYSTEMS_DIFFER`). What stays the bundle's own, in both: React and
-//! the SDK's adapter for the user interface, every schema and every component's decoder, which
-//! are 7.24.3's and know nothing of a core. The five components the adapter writes are kept by
-//! the core and still written by the bundle's own encoders.
+//! 7.24.3's in everything (`SYSTEMS_DIFFER`). Its user interface is the core's to render: the
+//! bundle's React makes the elements and runs the hooks, and the core does what 7.24.3's
+//! adapter and its components did, as the cooperative SDK's do it (`INTERFACE_DIFFERS`). The
+//! core writes the five components of a user interface, and not as the bytes 7.24.3's encoders
+//! write, so those five are compared by value (`by_value`). What stays the bundle's own, in
+//! both: React, every schema and every component's decoder, which are 7.24.3's and know
+//! nothing of a core.
 //!
 //! The engine's half of a case is the case's own test's (`tests/stores.rs`, `receive.rs`,
 //! `tween.rs`, `input.rs`), written out again here where there is one: those are private to
@@ -65,7 +69,8 @@ use dcl_component::{
         common::Vector3,
         sdk::components::{
             common::{InputAction, PointerEventType, RaycastHit},
-            PbBillboard, PbPointerEventsResult, PbTweenState, TweenStateStatus,
+            PbBillboard, PbPointerEventsResult, PbTweenState, PbUiBackground, PbUiDropdown,
+            PbUiInput, PbUiText, PbUiTransform, TweenStateStatus,
         },
     },
     SceneComponentId, SceneEntityId,
@@ -127,6 +132,42 @@ fn play_in(place: In, source: &str, engine: Engine, ticks: usize) -> Played {
             )
         }
     }
+}
+
+/// A line that puts one of the components a user interface is made of, with its value as this
+/// build of the component writes that value. Two writers of one value do not write the same
+/// bytes (a zero is written by one and left out by another), and what a user interface is held
+/// to is its values: the engine reads a value, and reads the two alike. A field this build has
+/// not is left out, as the engine leaves it. So are a `UiTransform`'s opacity of 1 and z-index
+/// of 0, which an older SDK's adapter does not write: the engine reads none as those.
+fn by_value(line: &str) -> String {
+    fn again<M: prost::Message + Default>(bytes: &[u8]) -> Option<Vec<u8>> {
+        Some(M::decode(bytes).ok()?.encode_to_vec())
+    }
+    fn layout(bytes: &[u8]) -> Option<Vec<u8>> {
+        let mut value = <PbUiTransform as prost::Message>::decode(bytes).ok()?;
+        value.opacity = value.opacity.filter(|opacity| *opacity != 1.0);
+        value.z_index = value.z_index.filter(|z_index| *z_index != 0);
+        Some(prost::Message::encode_to_vec(&value))
+    }
+    let written = || {
+        let (head, hex) = line.strip_prefix("put ")?.rsplit_once(": ")?;
+        let (_, component) = head.split_once(" component ")?;
+        let bytes = (0..hex.len() / 2)
+            .map(|at| u8::from_str_radix(hex.get(2 * at..2 * at + 2)?, 16).ok())
+            .collect::<Option<Vec<u8>>>()?;
+        let value = match component.split_once(" at ")?.0 {
+            "1050" => layout(&bytes),
+            "1052" => again::<PbUiText>(&bytes),
+            "1053" => again::<PbUiBackground>(&bytes),
+            "1093" => again::<PbUiInput>(&bytes),
+            "1094" => again::<PbUiDropdown>(&bytes),
+            _ => None,
+        }?;
+        let hex: String = value.iter().map(|byte| format!("{byte:02x}")).collect();
+        Some(format!("put {head}: {hex}"))
+    };
+    written().unwrap_or_else(|| line.to_owned())
 }
 
 /// The first thing two runs differ in: a tick's messages, a logged line, or how far they got.
@@ -832,6 +873,53 @@ fn differing_for_its_systems(sdk: Sdk, cases: &[Case]) -> Vec<String> {
         .collect()
 }
 
+/// Later than any release: for what no published SDK does.
+const NO_RELEASE: Sdk = (u32::MAX, 0, 0);
+
+/// The cases in which a rewritten bundle's user interface is not the original's on a core,
+/// which renders it as the adapter of React of the SDK in this repository does. As
+/// `SYSTEMS_DIFFER`, each is with the release whose adapter does the same; without a core the
+/// bundle's own adapter renders it, and none of these differs.
+///
+/// - 7.22.3: an SDK from before it sends every component a scene takes to change, changed or
+///   not, and its adapter takes a `UiTransform` to change that it then leaves as it was. The
+///   core sends a user interface's components when their values change.
+/// - 7.24.2: the older adapter dropped an optional prop that an element was given for the first
+///   time after it was made.
+/// - 7.29.0: the roots of the renderers a scene adds are laid out one after another, each
+///   `rightOf` the one before; the older adapter gave no root an order.
+/// - no release: props that no published SDK's adapter has a field for and the core writes (a
+///   `UiTransform`'s `elementId` and scroll position, a `UiText`'s outline, a `UiInput`'s
+///   `multiLine`), and for an older release those its adapter has not yet.
+const INTERFACE_DIFFERS: &[(Sdk, &[&str])] = &[
+    ((7, 22, 3), &["keyed", "hooks"]),
+    ((7, 24, 2), &["props", "inputs", "sweep-background"]),
+    ((7, 29, 0), &["renderers"]),
+    (
+        NO_RELEASE,
+        &["sweep-transform", "sweep-text", "sweep-inputs"],
+    ),
+];
+
+/// Whether a bundle of the SDK `sdk` plays a case otherwise once rewritten and on a core, by
+/// `SYSTEMS_DIFFER` and `INTERFACE_DIFFERS`.
+fn differs_on_a_core(sdk: Sdk, case: &Case) -> bool {
+    let interface = INTERFACE_DIFFERS
+        .iter()
+        .any(|(since, cases)| sdk < *since && cases.contains(&case.name));
+    interface || systems_differ(sdk, case)
+}
+
+/// The cases of `cases` that it plays otherwise there, as they are labelled and in the order
+/// they are played.
+fn differing_on_a_core(sdk: Sdk, cases: &[Case]) -> Vec<String> {
+    cases
+        .iter()
+        .filter(|case| differs_on_a_core(sdk, case))
+        .map(Case::label)
+        .collect()
+}
+
 /// The cases with a user interface, for the bundle whose interface the core writes.
 const INTERFACES: &[Case] = &[
     quiet("mount", 32),
@@ -884,6 +972,11 @@ fn play_both(
                         *line = as_both_word_it(line);
                     }
                 }
+            }
+        }
+        for played in [&mut ours, &mut theirs] {
+            for line in played.sent.iter_mut().flatten() {
+                *line = by_value(line);
             }
         }
         match first_difference((left.0, &ours), (right.0, &theirs)) {
@@ -976,8 +1069,9 @@ fn names(differing: &[(String, Vec<String>)]) -> Vec<&str> {
 
 // The claim: the stock bundle in V8 and the rewritten one in the guest send the engine the
 // same things tick for tick and log the same lines, but in the cases 7.24.3's own tween, input
-// and pointer-event systems play otherwise than the library's (`SYSTEMS_DIFFER`), to which
-// the rewritten one is held.
+// and pointer-event systems play otherwise than the library's (`SYSTEMS_DIFFER`) and those its
+// adapter of React renders otherwise than the core (`INTERFACE_DIFFERS`), to which the
+// rewritten one is held.
 //
 // `changed-by-a-callback` is here and in the scene with a transport for peers, and not in
 // `CASES`: only those two scenes were built again with it. A scene's own component is the
@@ -995,10 +1089,7 @@ fn a_rewritten_bundle_sends_what_the_original_sends() {
             cases,
         );
         if std::env::var("DCL_RETROFIT_CASE").is_err() {
-            assert_eq!(
-                names(&differing),
-                differing_for_its_systems(ORIGINALS_SDK, cases)
-            );
+            assert_eq!(names(&differing), differing_on_a_core(ORIGINALS_SDK, cases));
         }
     }
 }
@@ -1067,10 +1158,10 @@ fn where_the_cooperative_engine_is_not_sdk_7_24_3s() {
 
 // NOT THE SAME EITHER, and held to that: the bundle rewritten with nothing held back from the
 // core (`--core-writes-ui`). The two cases that give an element props 7.24.3 has no field for
-// then send other bytes than the original, and only for the components 7.24.3's React adapter
+// then send other values than the original, and only for the components 7.24.3's React adapter
 // writes: the core has those fields and writes them (a `UiTransform`'s `elementId`, and a
-// `UiText`'s). A `UiTransform` whose `rightOf` the adapter left undefined is the same bytes:
-// 7.24.3's encoder writes it as a 0, and so does the core for a value a scene stored.
+// `UiText`'s). So does the one with several renderers, whose roots the core lays out one after
+// another (`INTERFACE_DIFFERS`).
 //
 // The cases of `SYSTEMS_DIFFER` among these differ as they do for any rewritten bundle of
 // 7.24.3: in a `PointerEvents` (1062) written again when a callback is taken away.
@@ -1102,7 +1193,13 @@ fn the_core_writes_a_user_interface_as_other_bytes() {
     if std::env::var("DCL_RETROFIT_CASE").is_err() {
         assert_eq!(
             names(&differing),
-            ["listeners", "raw", "sweep-transform", "sweep-text"]
+            [
+                "listeners",
+                "renderers (with a canvas)",
+                "raw",
+                "sweep-transform",
+                "sweep-text"
+            ]
         );
     }
 }
@@ -1139,7 +1236,12 @@ fn a_bundle_with_a_composite_sends_what_the_original_sends() {
         ("the rewritten in the guest", In::Guest, &rewritten),
         WITH_A_COMPOSITE,
     );
-    assert!(differing.is_empty(), "{:#?}", names(&differing));
+    if std::env::var("DCL_RETROFIT_CASE").is_err() {
+        assert_eq!(
+            names(&differing),
+            differing_on_a_core(ORIGINALS_SDK, WITH_A_COMPOSITE)
+        );
+    }
 
     // and the entities are numbered from past the composite's 514, in both
     let _turn = ui::ONE_AT_A_TIME
@@ -1446,6 +1548,9 @@ const AUTHORITATIVE: &[Case] = &[
 /// SDK in this repository.
 const SAME_FOR_ANY_SDK: &[&str] = &["validated", "sent-to-another", "reserved-from-the-engine"];
 
+/// The release that SDK's build was made towards.
+const FOR_AN_AUTHORITATIVE_SERVER: Sdk = (7, 30, 2);
+
 fn for_an_authoritative_server() -> (String, String) {
     (
         bundle("ui-compare-7.30.2c.prod.js"),
@@ -1501,7 +1606,8 @@ const NEWER: &[Case] = &[
 
 // The same bundle in the cases the other SDKs' bundles are held to: those of `CASES`, and those
 // of `ENGINES_DIFFER`, which this SDK does as the cooperative engine does (it has what 7.28
-// fixed, and a network entity's removal is the bundle's own code's to write).
+// fixed, and a network entity's removal is the bundle's own code's to write). Its user
+// interface is the core's as any rewritten bundle's is (`INTERFACE_DIFFERS`).
 #[test]
 #[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_bundle_for_an_authoritative_server_sends_what_the_original_sends_in_every_other_case() {
@@ -1513,7 +1619,12 @@ fn a_bundle_for_an_authoritative_server_sends_what_the_original_sends_in_every_o
             ("the rewritten in the guest", In::Guest, &rewritten),
             cases,
         );
-        assert!(differing.is_empty(), "{:#?}", names(&differing));
+        if std::env::var("DCL_RETROFIT_CASE").is_err() {
+            assert_eq!(
+                names(&differing),
+                differing_on_a_core(FOR_AN_AUTHORITATIVE_SERVER, cases)
+            );
+        }
     }
 }
 
@@ -1536,7 +1647,12 @@ fn with_a_transport_for_peers_ahead_of_the_engines_the_bundle_still_does_as_its_
             ("the rewritten in the guest", In::Guest, &rewritten),
             cases,
         );
-        assert!(differing.is_empty(), "{:#?}", names(&differing));
+        if std::env::var("DCL_RETROFIT_CASE").is_err() {
+            assert_eq!(
+                names(&differing),
+                differing_on_a_core(FOR_AN_AUTHORITATIVE_SERVER, cases)
+            );
+        }
     }
     // and the core is the one to deal with what the engine says, beside that transport
     let _turn = ui::ONE_AT_A_TIME
@@ -1559,8 +1675,8 @@ fn with_a_transport_for_peers_ahead_of_the_engines_the_bundle_still_does_as_its_
 // waited for, which are the next tick's messages, in V8 and in the guest alike; the rewritten
 // bundle is held to both. And `changed-by-a-callback`, which is the most visited scenes' rank
 // 97: with this transport the SDK works out a tick's messages and the core is asked for its
-// own (`hold`) as it does, component by component. The cases of `SYSTEMS_DIFFER` differ here as
-// they do without that transport.
+// own (`hold`) as it does, component by component. The cases of `SYSTEMS_DIFFER` and of
+// `INTERFACE_DIFFERS` differ here as they do without that transport.
 #[test]
 #[ignore = "needs the guest built, and the rewrite inputs built"]
 fn what_a_scene_changes_while_a_send_is_waited_for_is_the_next_ticks_to_send() {
@@ -1582,7 +1698,7 @@ fn what_a_scene_changes_while_a_send_is_waited_for_is_the_next_ticks_to_send() {
                 ("the rewritten in the guest", In::Guest, &rewritten),
                 cases,
             ));
-            for_its_systems.extend(differing_for_its_systems(ORIGINALS_SDK, cases));
+            for_its_systems.extend(differing_on_a_core(ORIGINALS_SDK, cases));
         }
     }
     if std::env::var("DCL_RETROFIT_CASE").is_err() {
@@ -2205,8 +2321,9 @@ const UNGUARDED_AND_FALSE_VALUES: &[&str] = &[
 // own, so the config says the same of them (`authoritativePuts`), and the library's engine has
 // every one of those fixes: a rewritten bundle is the original but where its SDK was since
 // fixed. Each is held to the cases that tell, to those its own tween, input and pointer-event
-// systems play otherwise than the library's (`SYSTEMS_DIFFER`), and to no others: the third's
-// older entity container shows in none of them.
+// systems play otherwise than the library's (`SYSTEMS_DIFFER`), to those its adapter of React
+// renders otherwise than the core (`INTERFACE_DIFFERS`), and to no others: the third's older
+// entity container shows in none of them.
 #[test]
 #[ignore = "needs the guest built, and the rewrite inputs built"]
 fn an_older_bundle_for_an_authoritative_server_differs_only_where_its_sdk_was_since_fixed() {
@@ -2251,7 +2368,7 @@ fn an_older_bundle_for_an_authoritative_server_differs_only_where_its_sdk_was_si
             .iter()
             .flat_map(|cases| cases.iter())
             .filter(|case| {
-                fixed_since.contains(&case.label().as_str()) || systems_differ(sdk, case)
+                fixed_since.contains(&case.label().as_str()) || differs_on_a_core(sdk, case)
             })
             .map(Case::label)
             .collect();
@@ -2288,16 +2405,16 @@ fn release(name: &str) -> Sdk {
 }
 
 /// The cases of `lists` a bundle of a release plays otherwise once rewritten, in the order they
-/// are played: those of `SYSTEMS_DIFFER` for the release, and those of `ENGINES_DIFFER`, which
-/// 7.28.0 fixed, for a release from before it. But for the cases that `ended` in both, where
-/// the scene was over before it came to what differs.
+/// are played: those of `SYSTEMS_DIFFER` and `INTERFACE_DIFFERS` for the release, and those of
+/// `ENGINES_DIFFER`, which 7.28.0 fixed, for a release from before it. But for the cases that
+/// `ended` in both, where the scene was over before it came to what differs.
 fn fixed_since(name: &str, lists: &[&[Case]], ended: &[String]) -> Vec<String> {
     let sdk = release(name);
     let engines = |case: &Case| ENGINES_DIFFER.iter().any(|other| other.name == case.name);
     lists
         .iter()
         .flat_map(|cases| cases.iter())
-        .filter(|case| systems_differ(sdk, case) || (sdk < (7, 28, 0) && engines(case)))
+        .filter(|case| differs_on_a_core(sdk, case) || (sdk < (7, 28, 0) && engines(case)))
         .map(Case::label)
         .filter(|label| !ended.contains(label))
         .collect()

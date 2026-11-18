@@ -1,6 +1,7 @@
 //! A deployed bundle given the native core by rewriting it: what a production bundle built
 //! with the stock `@dcl/sdk` 7.24.3 sends the engine from V8, against what the same bundle
-//! sends from the guest once its `Engine` factory has been replaced by the cooperative one
+//! sends from the guest once its `Engine` factory, its tween system, its input system and its
+//! pointer-event system have been replaced by the cooperative SDK's
 //! (`scene-runtime/scene_rewrite`).
 //!
 //! The bundles are builds of one scene, `scene-runtime/scenes/ui-compare`, with other builds of the
@@ -9,8 +10,8 @@
 //!
 //! - `ui-compare-7.24.3.prod.js`, the original: what `sdk-commands build --production` of
 //!   SDK 7.24.3 makes of it;
-//! - `ui-compare-7.24.3.core.js`, the rewritten: the original with one function's body
-//!   replaced and the cooperative engine ahead of it;
+//! - `ui-compare-7.24.3.core.js`, the rewritten: the original with those four functions'
+//!   bodies replaced and the cooperative SDK's ahead of it;
 //! - `ui-compare-7.24.3.core-writes-ui.js`, the same with nothing held back from the core
 //!   (`--core-writes-ui`), which is known to send other bytes and is held to that below;
 //! - `ui-compare-composite-7.24.3.prod.js` and `.core.js`, the scene with a `main.composite`
@@ -46,11 +47,13 @@
 //!
 //! In V8 the original is the SDK it was built with and nothing else. In the guest the
 //! rewritten one has the cooperative engine, its crdt system and its component definitions,
-//! which take the guest's core: the stores, the sending and the receiving are the core's. What
-//! stays the bundle's own, in both: React and the SDK's adapter for the user interface, the
-//! tween systems, the input and pointer-event systems, every schema and every component's
-//! decoder, which are 7.24.3's and know nothing of a core. The five components the adapter
-//! writes are kept by the core and still written by the bundle's own encoders.
+//! which take the guest's core: the stores, the sending and the receiving are the core's. Its
+//! tween system, input system and pointer-event system are the cooperative SDK's too, which ask
+//! the core for what they would otherwise look through every entity for, and which are not
+//! 7.24.3's in everything (`SYSTEMS_DIFFER`). What stays the bundle's own, in both: React and
+//! the SDK's adapter for the user interface, every schema and every component's decoder, which
+//! are 7.24.3's and know nothing of a core. The five components the adapter writes are kept by
+//! the core and still written by the bundle's own encoders.
 //!
 //! The engine's half of a case is the case's own test's (`tests/stores.rs`, `receive.rs`,
 //! `tween.rs`, `input.rs`), written out again here where there is one: those are private to
@@ -758,6 +761,77 @@ const ENGINES_DIFFER: &[Case] = &[
     told("send-shared", shared_with_peers, 14),
 ];
 
+/// A release of the SDK, by its number.
+type Sdk = (u32, u32, u32);
+
+/// The cases in which a rewritten bundle does not do as the original for having the library's
+/// tween, input and pointer-event systems in place of its own, with a core or without one. Each
+/// is with the release of the SDK that brought what tells the two apart: a bundle of an SDK from
+/// before it plays the case otherwise, and one of that release or a later one plays it the same.
+///
+/// - 7.13.0: the older tween system waited three frames before it said a tween was completed;
+///   the library's says so the frame the engine does.
+/// - 7.22.2: an entry of `PointerEvents` says how its entity is interacted with, a 0 that an
+///   older SDK has no field for. Other bytes with the same meaning; these are the cases in
+///   which nothing else differs.
+/// - 7.28.0: the input system stops reading a frame's commands at the first one from an earlier
+///   frame; the older one read on to the first press or release that was no newer than the one
+///   it held for that button.
+/// - 7.29.0: taking a callback away takes its entry out of `PointerEvents`, which the older
+///   system did only for a callback with a hover text; and a callback is kept by its kind and
+///   by how its entity is interacted with, so that one for the cursor and one for proximity do
+///   not replace each other (`pointer-callbacks`).
+const SYSTEMS_DIFFER: &[(Sdk, &[&str])] = &[
+    (
+        (7, 13, 0),
+        &[
+            "tween-one",
+            "tween-odd-values",
+            "tween-odd-entities",
+            "tween-odd-fraction",
+            "tween-two-systems",
+        ],
+    ),
+    (
+        (7, 22, 2),
+        &["interaction", "input-flood", "input-two-systems"],
+    ),
+    ((7, 28, 0), &["input-odd-values"]),
+    (
+        (7, 29, 0),
+        &[
+            "listeners",
+            "systems",
+            "raw",
+            "sweep-text",
+            "pointer-callbacks",
+            "input-ui",
+            "sweep-areas",
+            "sweep-inputs",
+        ],
+    ),
+];
+
+/// The SDK the original was built with.
+const ORIGINALS_SDK: Sdk = (7, 24, 3);
+
+/// Whether a bundle of the SDK `sdk` plays a case otherwise once rewritten, by `SYSTEMS_DIFFER`.
+fn systems_differ(sdk: Sdk, case: &Case) -> bool {
+    SYSTEMS_DIFFER
+        .iter()
+        .any(|(since, cases)| sdk < *since && cases.contains(&case.name))
+}
+
+/// The cases of `cases` that it plays otherwise, as they are labelled and in the order they
+/// are played.
+fn differing_for_its_systems(sdk: Sdk, cases: &[Case]) -> Vec<String> {
+    cases
+        .iter()
+        .filter(|case| systems_differ(sdk, case))
+        .map(Case::label)
+        .collect()
+}
+
 /// The cases with a user interface, for the bundle whose interface the core writes.
 const INTERFACES: &[Case] = &[
     quiet("mount", 32),
@@ -901,7 +975,9 @@ fn names(differing: &[(String, Vec<String>)]) -> Vec<&str> {
 }
 
 // The claim: the stock bundle in V8 and the rewritten one in the guest send the engine the
-// same things tick for tick and log the same lines.
+// same things tick for tick and log the same lines, but in the cases 7.24.3's own tween, input
+// and pointer-event systems play otherwise than the library's (`SYSTEMS_DIFFER`), to which
+// the rewritten one is held.
 //
 // `changed-by-a-callback` is here and in the scene with a transport for peers, and not in
 // `CASES`: only those two scenes were built again with it. A scene's own component is the
@@ -918,7 +994,12 @@ fn a_rewritten_bundle_sends_what_the_original_sends() {
             ("the rewritten in the guest", In::Guest, &rewritten),
             cases,
         );
-        assert!(differing.is_empty(), "{:#?}", names(&differing));
+        if std::env::var("DCL_RETROFIT_CASE").is_err() {
+            assert_eq!(
+                names(&differing),
+                differing_for_its_systems(ORIGINALS_SDK, cases)
+            );
+        }
     }
 }
 
@@ -938,8 +1019,9 @@ fn the_original_bundle_in_the_guest_sends_what_it_sends_in_v8() {
 }
 
 // Another: the rewritten bundle in V8, which has no core, so the cooperative engine runs as
-// the SDK's own code. It still sends what the original sends: where it does not (below), the
-// difference is between two SDKs' JavaScript and none of the core's doing.
+// the SDK's own code. It still sends what the original sends: where it does not (the cases of
+// `SYSTEMS_DIFFER` here, and those below), the difference is between two SDKs' JavaScript and
+// none of the core's doing.
 #[test]
 #[ignore = "needs the rewrite inputs built"]
 fn the_rewritten_bundle_without_a_core_sends_what_the_original_sends() {
@@ -950,7 +1032,12 @@ fn the_rewritten_bundle_without_a_core_sends_what_the_original_sends() {
         ("the rewritten in V8", In::V8, &rewritten),
         CASES,
     );
-    assert!(differing.is_empty(), "{:#?}", names(&differing));
+    if std::env::var("DCL_RETROFIT_CASE").is_err() {
+        assert_eq!(
+            names(&differing),
+            differing_for_its_systems(ORIGINALS_SDK, CASES)
+        );
+    }
 }
 
 // NOT THE SAME, and held to that: the cases of `ENGINES_DIFFER`, where the cooperative engine
@@ -984,6 +1071,9 @@ fn where_the_cooperative_engine_is_not_sdk_7_24_3s() {
 // writes: the core has those fields and writes them (a `UiTransform`'s `elementId`, and a
 // `UiText`'s). A `UiTransform` whose `rightOf` the adapter left undefined is the same bytes:
 // 7.24.3's encoder writes it as a 0, and so does the core for a value a scene stored.
+//
+// The cases of `SYSTEMS_DIFFER` among these differ as they do for any rewritten bundle of
+// 7.24.3: in a `PointerEvents` (1062) written again when a callback is taken away.
 #[test]
 #[ignore = "needs the guest built, and the rewrite inputs built"]
 fn the_core_writes_a_user_interface_as_other_bytes() {
@@ -1000,15 +1090,20 @@ fn the_core_writes_a_user_interface_as_other_bytes() {
     );
     // UiTransform, UiText, UiBackground, UiInput, UiDropdown
     let adapters = [1050, 1052, 1053, 1093, 1094].map(|id| format!(" component {id} at "));
+    let for_its_systems = differing_for_its_systems(ORIGINALS_SDK, INTERFACES);
     for (case, lines) in &differing {
         assert!(!lines.is_empty(), "{case} differs in something else");
         for line in lines {
-            let written = adapters.iter().any(|component| line.contains(component));
+            let written = adapters.iter().any(|component| line.contains(component))
+                || (for_its_systems.contains(case) && line.contains(" component 1062 at "));
             assert!(line.starts_with("put ") && written, "{case}: {line}");
         }
     }
     if std::env::var("DCL_RETROFIT_CASE").is_err() {
-        assert_eq!(names(&differing), ["sweep-transform", "sweep-text"]);
+        assert_eq!(
+            names(&differing),
+            ["listeners", "raw", "sweep-transform", "sweep-text"]
+        );
     }
 }
 
@@ -1464,13 +1559,14 @@ fn with_a_transport_for_peers_ahead_of_the_engines_the_bundle_still_does_as_its_
 // waited for, which are the next tick's messages, in V8 and in the guest alike; the rewritten
 // bundle is held to both. And `changed-by-a-callback`, which is the most visited scenes' rank
 // 97: with this transport the SDK works out a tick's messages and the core is asked for its
-// own (`hold`) as it does, component by component.
+// own (`hold`) as it does, component by component. The cases of `SYSTEMS_DIFFER` differ here as
+// they do without that transport.
 #[test]
 #[ignore = "needs the guest built, and the rewrite inputs built"]
 fn what_a_scene_changes_while_a_send_is_waited_for_is_the_next_ticks_to_send() {
     let original = bundle("ui-compare-peers-first-7.24.3.prod.js");
     let rewritten = bundle("ui-compare-peers-first-7.24.3.core.js");
-    let mut differing = Vec::new();
+    let (mut differing, mut for_its_systems) = (Vec::new(), Vec::new());
     for (name, place) in [
         ("the original in V8", In::V8),
         ("the original in the guest", In::Guest),
@@ -1486,9 +1582,12 @@ fn what_a_scene_changes_while_a_send_is_waited_for_is_the_next_ticks_to_send() {
                 ("the rewritten in the guest", In::Guest, &rewritten),
                 cases,
             ));
+            for_its_systems.extend(differing_for_its_systems(ORIGINALS_SDK, cases));
         }
     }
-    assert!(differing.is_empty(), "{:#?}", names(&differing));
+    if std::env::var("DCL_RETROFIT_CASE").is_err() {
+        assert_eq!(names(&differing), for_its_systems);
+    }
 }
 
 // NOT THE SAME, ON PURPOSE, and held to that. This one is a decision and not a fault (Rob,
@@ -2105,8 +2204,9 @@ const UNGUARDED_AND_FALSE_VALUES: &[&str] = &[
 // entity container too (the third). Their component function and crdt system are that SDK's
 // own, so the config says the same of them (`authoritativePuts`), and the library's engine has
 // every one of those fixes: a rewritten bundle is the original but where its SDK was since
-// fixed. Each is held to the cases that tell, and to no others: the third's older entity
-// container shows in none of them.
+// fixed. Each is held to the cases that tell, to those its own tween, input and pointer-event
+// systems play otherwise than the library's (`SYSTEMS_DIFFER`), and to no others: the third's
+// older entity container shows in none of them.
 #[test]
 #[ignore = "needs the guest built, and the rewrite inputs built"]
 fn an_older_bundle_for_an_authoritative_server_differs_only_where_its_sdk_was_since_fixed() {
@@ -2146,7 +2246,16 @@ fn an_older_bundle_for_an_authoritative_server_differs_only_where_its_sdk_was_si
     for ((build, fixed_since), (differing, in_the_guest)) in
         OLDER_FOR_AN_AUTHORITATIVE_SERVER.iter().zip(&found)
     {
-        assert_eq!(differing, fixed_since, "{build}");
+        let sdk = release(build);
+        let expected: Vec<String> = [AUTHORITATIVE, CASES, ENGINES_DIFFER, NEWER]
+            .iter()
+            .flat_map(|cases| cases.iter())
+            .filter(|case| {
+                fixed_since.contains(&case.label().as_str()) || systems_differ(sdk, case)
+            })
+            .map(Case::label)
+            .collect();
+        assert_eq!(differing, &expected, "{build}");
         for case in in_the_guest {
             assert!(fixed_since.contains(&case.as_str()), "{build}: {case}");
         }
@@ -2170,21 +2279,28 @@ const RELEASES: &[(&str, &str)] = &[
     ("7.33.0", "new"),
 ];
 
-/// A release's number.
-fn release(name: &str) -> (u32, u32, u32) {
-    let mut parts = name.split('.').map(|part| part.parse().expect(name));
+/// A release's number, or that of the release a build was made towards (`7.27.1-451d001`).
+fn release(name: &str) -> Sdk {
+    let number = name.split('-').next().expect(name);
+    let mut parts = number.split('.').map(|part| part.parse().expect(name));
     let mut next = || parts.next().expect(name);
     (next(), next(), next())
 }
 
-/// The cases a bundle of a release plays otherwise once rewritten: those of `ENGINES_DIFFER`,
-/// which 7.28.0 fixed, for a release from before it.
-fn fixed_since(name: &str) -> Vec<String> {
-    if release(name) < (7, 28, 0) {
-        ENGINES_DIFFER.iter().map(Case::label).collect()
-    } else {
-        Vec::new()
-    }
+/// The cases of `lists` a bundle of a release plays otherwise once rewritten, in the order they
+/// are played: those of `SYSTEMS_DIFFER` for the release, and those of `ENGINES_DIFFER`, which
+/// 7.28.0 fixed, for a release from before it. But for the cases that `ended` in both, where
+/// the scene was over before it came to what differs.
+fn fixed_since(name: &str, lists: &[&[Case]], ended: &[String]) -> Vec<String> {
+    let sdk = release(name);
+    let engines = |case: &Case| ENGINES_DIFFER.iter().any(|other| other.name == case.name);
+    lists
+        .iter()
+        .flat_map(|cases| cases.iter())
+        .filter(|case| systems_differ(sdk, case) || (sdk < (7, 28, 0) && engines(case)))
+        .map(Case::label)
+        .filter(|label| !ended.contains(label))
+        .collect()
 }
 
 // The scene built with a published release of the SDK, for every table the rewrite has of
@@ -2235,7 +2351,7 @@ fn a_bundle_of_a_published_release_differs_only_where_its_sdk_was_since_fixed() 
         // A case that uses what the release's SDK has not is an error of the scene's own,
         // which V8 and the guest word otherwise: such a case is not the same as the original
         // in V8, and is the same as the original in the guest. It is played so, and set apart.
-        let expected = fixed_since(name);
+        let expected = fixed_since(name, lists, &ended);
         let mut worded = Vec::new();
         let differing: Vec<String> = names(&differing)
             .into_iter()
@@ -2280,7 +2396,7 @@ fn a_bundle_of_a_published_release_differs_only_where_its_sdk_was_since_fixed() 
             "RELEASE\t{name}\t{source}\t{differing:?}\tended alike: {ended:?}\tthe scene's own error, worded otherwise: {worded:?}\t{:.0} s",
             began.elapsed().as_secs_f32()
         );
-        found.push(differing);
+        found.push((differing, expected));
     }
     if std::env::var("DCL_RETROFIT_CASE").is_ok() {
         return;
@@ -2288,8 +2404,8 @@ fn a_bundle_of_a_published_release_differs_only_where_its_sdk_was_since_fixed() 
     let wrong: Vec<String> = releases
         .iter()
         .zip(&found)
-        .filter(|((name, _), differing)| **differing != fixed_since(name))
-        .map(|((name, _), differing)| format!("{name}: {differing:?}"))
+        .filter(|(_, (differing, expected))| differing != expected)
+        .map(|((name, _), (differing, _))| format!("{name}: {differing:?}"))
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

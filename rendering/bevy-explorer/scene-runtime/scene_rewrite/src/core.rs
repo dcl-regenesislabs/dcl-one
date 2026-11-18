@@ -67,6 +67,15 @@ const CONFIG: &str = "config";
 /// The entries of that file, each read off the reference's own code.
 const SENDS_TOUCHED: &str = "sendTouched:true";
 const AUTHORITATIVE_PUTS: &str = "authoritativePuts:true";
+/// The function that makes the SDK's tween system, which the library has one of too: every
+/// bundle's is given the library's, whose differences from an older SDK's are taken as fixes.
+const TWEEN: &str = "createTweenSystem";
+const TWEEN_MODULE: &str = "@dcl/ecs/dist/systems/tween.js";
+/// The functions that make the SDK's input system and its pointer-event system, likewise.
+const INPUT: &str = "createInputSystem";
+const INPUT_MODULE: &str = "@dcl/ecs/dist/engine/input.js";
+const POINTER: &str = "createPointerEventsSystem";
+const POINTER_MODULE: &str = "@dcl/ecs/dist/systems/events.js";
 
 /// What the checks of the rewrite itself ask for; a bundle to be run is rewritten with neither.
 #[derive(Clone, Copy, Default)]
@@ -181,6 +190,16 @@ pub fn learn(reference: &str, version: &str, tables: &str) -> Result<(), String>
     .collect::<Vec<_>>()
     .join(",");
 
+    // The tween system's print, and nothing for an SDK from before there was one (7.3.21).
+    let tween = only(&reference, TWEEN_MODULE, TWEEN)
+        .map(|tween| reference.prints[tween].text.clone())
+        .unwrap_or_default();
+    let learnt = |module: &str, name: &str| {
+        only(&reference, module, name).map(|index| reference.prints[index].text.clone())
+    };
+    let input = learnt(INPUT_MODULE, INPUT)?;
+    let pointer = learnt(POINTER_MODULE, POINTER)?;
+
     let directory = Path::new(tables).join(version);
     std::fs::create_dir_all(&directory)
         .map_err(|error| format!("{}: {error}", directory.display()))?;
@@ -193,17 +212,25 @@ pub fn learn(reference: &str, version: &str, tables: &str) -> Result<(), String>
         (COMPONENT, component.text.clone()),
         (SYSTEM, system.text.clone()),
         (CONFIG, config.clone()),
+        (TWEEN, tween.clone()),
+        (INPUT, input),
+        (POINTER, pointer),
     ];
     for (name, text) in files {
         let path = directory.join(name);
         std::fs::write(&path, text).map_err(|error| format!("{}: {error}", path.display()))?;
     }
     println!(
-        "sdk {version}: learnt; {CONTAINER} is {BEFORE}'s name {container} and has {}; config `{config}`",
+        "sdk {version}: learnt; {CONTAINER} is {BEFORE}'s name {container} and has {}; config `{config}`; {}",
         if has_number {
             "a place for the composites' last entity"
         } else {
             "no number for composites"
+        },
+        if tween.is_empty() {
+            "it has no tween system"
+        } else {
+            "its tween system is learnt"
         }
     );
     Ok(())
@@ -221,6 +248,23 @@ struct Known {
     system: String,
     /// what the library is to be told of every bundle of this version
     config: String,
+    /// its tween system's print: empty for an SDK with none
+    tween: String,
+    /// its input system's print, and its pointer-event system's
+    input: String,
+    pointer: String,
+}
+
+fn tween_of(known: &Known) -> &str {
+    &known.tween
+}
+
+fn input_of(known: &Known) -> &str {
+    &known.input
+}
+
+fn pointer_of(known: &Known) -> &str {
+    &known.pointer
 }
 
 impl Known {
@@ -296,7 +340,7 @@ impl Tables {
 }
 
 /// The files of an SDK's table.
-const FILES: [&str; 8] = [
+const FILES: [&str; 11] = [
     FACTORY,
     UPDATE,
     BEFORE,
@@ -305,6 +349,9 @@ const FILES: [&str; 8] = [
     COMPONENT,
     SYSTEM,
     CONFIG,
+    TWEEN,
+    INPUT,
+    POINTER,
 ];
 
 /// What is known of one SDK, from its table's files.
@@ -321,6 +368,9 @@ fn one(version: String, file: impl Fn(&str) -> Result<String, String>) -> Result
         component: file(COMPONENT)?,
         system: file(SYSTEM)?,
         config: file(CONFIG)?.trim().to_owned(),
+        tween: file(TWEEN)?,
+        input: file(INPUT)?,
+        pointer: file(POINTER)?,
         version,
     })
 }
@@ -332,6 +382,10 @@ pub struct Rewritten {
     pub versions: Vec<String>,
     /// where its `Engine` was, and what is there now
     pub said: String,
+    /// its tween system is now the library's
+    pub tween: bool,
+    /// its input system and its pointer-event system are now the library's
+    pub pointer: bool,
 }
 
 fn known(tables: &str) -> Result<Vec<Known>, String> {
@@ -566,22 +620,78 @@ pub fn rewritten(
         "{{return {LIBRARY}.Engine({argument},()=>{HOST}.ecs,{{{}}})}}",
         config.join(",")
     );
-    let mut rewritten = String::with_capacity(library_text.len() + text.len() + body.len() + 1);
+
+    // The SDK's systems the library has too: a bundle's one function that is any learnt SDK's
+    // function of that name, whichever SDK its engine is (they changed at other releases than
+    // the engine did). Each is a plain function, and is given what it was given; a bundle with
+    // none of one, with more than one, or with one that is anything else keeps its own.
+    let system = |print_of: fn(&Known) -> &str, name: &str, takes: usize| {
+        let places = (0..bundle.prints.len())
+            .filter(|&index| {
+                let print = bundle.prints[index].text.as_str();
+                known
+                    .iter()
+                    .any(|version| !print_of(version).is_empty() && print_of(version) == print)
+            })
+            .collect::<Vec<_>>();
+        let [only] = places[..] else {
+            return None;
+        };
+        let function = &bundle.read.functions[only];
+        let plain = function.form == Form::Declaration && !function.is_async && !function.generator;
+        let (true, Some((start, end))) = (plain, function.block) else {
+            return None;
+        };
+        let given = (0..takes)
+            .map(|at| format!("arguments[{at}]"))
+            .collect::<Vec<_>>()
+            .join(",");
+        Some((start, end, format!("{{return {LIBRARY}.{name}({given})}}")))
+    };
+    let tween = system(tween_of, TWEEN, 1);
+    // The input system and the pointer-event system go together or not at all: the library's
+    // pointer-event system asks its input system what a bundle's own does not answer.
+    let pointer = match (system(input_of, INPUT, 1), system(pointer_of, POINTER, 2)) {
+        (Some(input), Some(pointer)) => vec![input, pointer],
+        _ => Vec::new(),
+    };
+
+    // what is put in the bundle, last first, so that no place moves before it is written to
+    let mut puts = vec![(start, end, body.clone())];
+    puts.extend(tween.clone());
+    puts.extend(pointer.iter().cloned());
+    puts.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let mut changed = text.clone();
+    for (start, end, with) in &puts {
+        changed.replace_range(*start as usize..*end as usize, with);
+    }
+    let mut rewritten = String::with_capacity(library_text.len() + changed.len() + 1);
     rewritten.push_str(library_text);
     if !library_text.ends_with('\n') {
         rewritten.push('\n');
     }
-    rewritten.push_str(&text[..start as usize]);
-    rewritten.push_str(&body);
-    rewritten.push_str(&text[end as usize..]);
+    rewritten.push_str(&changed);
     let said = format!(
-        "Engine of sdk {} at {}..{} as `{}`\nbody {} bytes -> {} bytes: {body}\n{} bytes -> {} bytes",
+        "Engine of sdk {} at {}..{} as `{}`\nbody {} bytes -> {} bytes: {body}\ntween system: {}\ninput and pointer-event systems: {}\n{} bytes -> {} bytes",
         versions.join(", "),
         function.start,
         function.end,
         &text[function.start as usize..start as usize],
         end - start,
         body.len(),
+        match &tween {
+            Some((start, end, with)) => format!("body {} bytes -> {} bytes: {with}", end - start, with.len()),
+            None => "left as it is".to_owned(),
+        },
+        if pointer.is_empty() {
+            "left as they are".to_owned()
+        } else {
+            pointer
+                .iter()
+                .map(|(start, end, with)| format!("body {} bytes -> {} bytes: {with}", end - start, with.len()))
+                .collect::<Vec<_>>()
+                .join("; ")
+        },
         text.len(),
         rewritten.len()
     );
@@ -589,5 +699,7 @@ pub fn rewritten(
         versions: versions.into_iter().map(str::to_owned).collect(),
         text: rewritten,
         said,
+        tween: tween.is_some(),
+        pointer: !pointer.is_empty(),
     })
 }

@@ -86,6 +86,14 @@ export type IInputSystem = {
   ) => PBPointerEventsResult | null
 
   /**
+   * @public
+   * Every input command of the last tick-update: those of one entity together, the oldest of
+   * them first.
+   * @returns an iterator over the commands of the last tick-update
+   */
+  getInputCommands: () => Generator<PBPointerEventsResult>
+
+  /**
    * @internal
    * With a host's native core: whether an entity can have a result in this system's frame, or
    * with no entity whether any entity can. It is what the SDK's pointer events go by to leave
@@ -344,12 +352,19 @@ export function createInputSystem(engine: IEngine): IInputSystem {
     return globalState.buttonState.get(inputAction)?.state === PointerEventType.PET_DOWN
   }
 
+  function* getInputCommands(): Generator<PBPointerEventsResult> {
+    for (let i = globalState.thisFrameCommands.length - 1; i >= 0; i--) {
+      yield globalState.thisFrameCommands[i] as PBPointerEventsResult
+    }
+  }
+
   return {
     isPressed,
     getClick,
     getInputCommand,
     isClicked,
     isTriggered,
+    getInputCommands,
     __canHave: canHave
   }
 }

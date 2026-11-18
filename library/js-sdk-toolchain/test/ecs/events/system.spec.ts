@@ -339,4 +339,62 @@ describe('Events System', () => {
     const feedback = PointerEvents.getOrNull(entity)?.pointerEvents
     expect(feedback?.length).toBe(0)
   })
+
+  const drags = [
+    ['onPointerDrag', 'removeOnPointerDrag', PointerEventType.PET_DRAG],
+    ['onPointerDragLocked', 'removeOnPointerDragLocked', PointerEventType.PET_DRAG_LOCKED],
+    ['onPointerDragEnd', 'removeOnPointerDragEnd', PointerEventType.PET_DRAG_END]
+  ] as const
+
+  it.each(drags)('should run default %s', async (on, _remove, eventType) => {
+    const entity = engine.addEntity()
+    const PointerEvents = components.PointerEvents(engine)
+    let counter = 0
+    EventsSystem[on]({ entity }, () => {
+      counter += 1
+    })
+    expect(PointerEvents.get(entity).pointerEvents.map((event) => event.eventType)).toEqual([eventType])
+    // a result of another kind is not this callback's
+    fakePointer(entity, PointerEventType.PET_DOWN)
+    await engine.update(1)
+    expect(counter).toBe(0)
+    fakePointer(entity, eventType)
+    await engine.update(1)
+    expect(counter).toBe(1)
+  })
+
+  it.each(drags)('should remove the callback of %s with %s', async (on, remove, eventType) => {
+    const entity = engine.addEntity()
+    const PointerEvents = components.PointerEvents(engine)
+    let counter = 0
+    EventsSystem[on]({ entity, opts: { hoverText: 'test' } }, () => {
+      counter += 1
+      EventsSystem[remove](entity)
+    })
+    fakePointer(entity, eventType)
+    await engine.update(1)
+    expect(counter).toBe(1)
+
+    fakePointer(entity, eventType)
+    await engine.update(1)
+    expect(counter).toBe(1)
+    expect(PointerEvents.getOrNull(entity)?.pointerEvents.length).toBe(0)
+  })
+
+  it('should give every input command of the tick, an entity at a time and its oldest first', async () => {
+    const [first, second] = [engine.addEntity(), engine.addEntity()]
+    const PointerEventsResult = components.PointerEventsResult(engine)
+    const Input = createInputSystem(engine)
+    expect([...Input.getInputCommands()]).toEqual([])
+
+    PointerEventsResult.addValue(first, createTestPointerDownCommand(first, 1, PointerEventType.PET_DOWN))
+    PointerEventsResult.addValue(second, createTestPointerDownCommand(second, 2, PointerEventType.PET_DRAG))
+    PointerEventsResult.addValue(first, createTestPointerDownCommand(first, 3, PointerEventType.PET_UP))
+    await engine.update(1)
+    expect([...Input.getInputCommands()].map((command) => command.timestamp)).toEqual([2, 1, 3])
+
+    // a tick with nothing new has none
+    await engine.update(1)
+    expect([...Input.getInputCommands()]).toEqual([])
+  })
 })

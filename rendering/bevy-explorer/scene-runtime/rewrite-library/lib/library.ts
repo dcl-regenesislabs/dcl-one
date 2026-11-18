@@ -13,6 +13,14 @@
 // core, where the engine then runs as the cooperative SDK does without one).
 import { Engine as CooperativeEngine } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/index'
 import { componentNumberFromName } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/components/component-number'
+// The tween system of the same @dcl/ecs, in place of the bundle's own where that is the one this
+// was made from (scene_rewrite/src/core.rs says which). It asks the engine's components for the
+// core itself, so it is given nothing but the engine.
+export { createTweenSystem } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/tween'
+// The input system and the pointer-event system of the same @dcl/ecs, likewise, and only as a
+// pair: this pointer-event system asks its input system what no other SDK's input system answers.
+export { createInputSystem } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/input'
+export { createPointerEventsSystem } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/events'
 import { startAfter } from './composite-entities'
 import type { IEngine, IEngineOptions } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/types'
 import type { NativeCore, Transport } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/crdt/types'

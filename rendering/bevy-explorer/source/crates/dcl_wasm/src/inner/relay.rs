@@ -55,8 +55,8 @@ const MAX_MESSAGES_PER_PUMP: usize = 64;
 const MAX_IPC_CHANNELS: usize = 4096;
 // a scene's error message, as forwarded
 const MAX_ERROR_BYTES: usize = 8 * 1024;
-// what a guest noted of where its script's time went: it keeps a mebibyte of stacks at most,
-// and a few numbers with each
+// the stacks a guest noted its script's time under, and a number with each: it keeps a
+// mebibyte of them at most, which grows to two at the most where their places are named by file
 const MAX_PROFILE_BYTES: usize = 4 * 1024 * 1024;
 
 struct Relay {
@@ -479,7 +479,11 @@ pub fn relay_pump() -> u32 {
                         break;
                     }
                     let size = match &profile {
-                        Ok(profile) => profile.noted.len(),
+                        Ok(profile) => profile
+                            .stacks
+                            .iter()
+                            .map(|(_, stack)| 16 + stack.len())
+                            .sum(),
                         Err(refusal) => refusal.len(),
                     };
                     if size > MAX_PROFILE_BYTES {

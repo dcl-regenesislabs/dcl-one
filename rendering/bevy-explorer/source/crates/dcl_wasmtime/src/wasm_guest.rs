@@ -205,10 +205,13 @@ fn rewriter() -> Option<&'static scene_rewrite::Rewriter> {
 
 /// A scene's javascript as the interpreter guest is to run it: rewritten onto the native core
 /// where that is configured and the bundle is of an SDK the rewrite knows, and as it is
-/// otherwise.
-pub(crate) fn for_the_interpreter(scene_js: SceneJsFile, scene: &CrdtContext) -> SceneJsFile {
+/// otherwise. And whether it was rewritten.
+pub(crate) fn for_the_interpreter(
+    scene_js: SceneJsFile,
+    scene: &CrdtContext,
+) -> (SceneJsFile, bool) {
     let Some(rewriter) = rewriter() else {
-        return scene_js;
+        return (scene_js, false);
     };
     let (hash, title) = (&scene.hash, &scene.title);
     let start = Instant::now();
@@ -221,11 +224,11 @@ pub(crate) fn for_the_interpreter(scene_js: SceneJsFile, scene: &CrdtContext) ->
                 scene_js.0.len(),
                 rewritten.text.len()
             );
-            SceneJsFile(std::sync::Arc::new(rewritten.text))
+            (SceneJsFile(std::sync::Arc::new(rewritten.text)), true)
         }
         Err(why) => {
             info!("[{hash}] {title}: {why} ({:?})", start.elapsed());
-            scene_js
+            (scene_js, false)
         }
     }
 }
@@ -848,6 +851,8 @@ pub(crate) struct SceneStart {
     pub scene_context: CrdtContext,
     pub storage_root: String,
     pub scene_js: SceneJsFile,
+    /// `scene_js` is not the scene's javascript as it was built (`for_the_interpreter`)
+    pub rewritten: bool,
     pub crdt_component_interfaces: CrdtComponentInterfaces,
     pub thread_sx: SceneResponseSender,
     pub thread_rx: UnboundedReceiver<RendererResponse>,
@@ -876,6 +881,7 @@ pub(crate) fn scene_thread(start: SceneStart, outside: Outside) {
         scene_context,
         storage_root,
         scene_js,
+        rewritten,
         crdt_component_interfaces,
         thread_sx,
         thread_rx,
@@ -944,7 +950,9 @@ pub(crate) fn scene_thread(start: SceneStart, outside: Outside) {
     };
     debug!("[{scene_id:?}] wasm scene loaded");
     if guest.profile_start.is_some() && guest.profile_stop.is_some() {
-        state.borrow_mut().put(dcl_js::profile::KeepsProfile);
+        state.borrow_mut().put(dcl_js::profile::KeepsProfile {
+            runs_as_built: !rewritten,
+        });
     }
 
     let run_start = thread_cpu_us();
@@ -1461,6 +1469,7 @@ mod tests {
                     scene_context: context,
                     storage_root: "test-wasm-scene".to_owned(),
                     scene_js,
+                    rewritten: false,
                     crdt_component_interfaces: every_component(),
                     thread_sx: sender,
                     thread_rx: renderer_rx,
@@ -1990,25 +1999,12 @@ mod tests {
 
         let profile = played.profile.expect("no profile").expect("refused");
         assert_eq!(profile.ticks, 5);
-        let noted = profile.noted;
-        let time = |at: usize| f64::from_le_bytes(noted[at..at + 8].try_into().unwrap());
-        let number = |at: usize| u32::from_le_bytes(noted[at..at + 4].try_into().unwrap());
-        let (version, counted_ms, unplaced_ms, samples) =
-            (number(0), time(4), time(12), number(20));
-        assert_eq!(version, 1);
         // five updates of about twenty milliseconds, a sample each millisecond of them
+        let counted_ms = profile.counted_ms;
         assert!((90.0..200.0).contains(&counted_ms), "{counted_ms}");
-        assert!(unplaced_ms < 2.0, "{unplaced_ms}");
-        assert!((70..200).contains(&samples), "{samples}");
-        let mut stacks = Vec::new();
-        let mut at = 28;
-        for _ in 0..number(24) {
-            let length = number(at + 8) as usize;
-            let stack = String::from_utf8_lossy(&noted[at + 12..at + 12 + length]).into_owned();
-            stacks.push((time(at), stack));
-            at += 12 + length;
-        }
-        assert_eq!(at, noted.len());
+        assert!(profile.unplaced_ms < 2.0, "{}", profile.unplaced_ms);
+        assert!((70..200).contains(&profile.samples), "{}", profile.samples);
+        let stacks = profile.stacks;
         let under_hot: f64 = stacks
             .iter()
             .filter(|(_, stack)| stack.trim_start().starts_with("at hot ("))
@@ -2024,6 +2020,62 @@ mod tests {
         assert!(
             logged.contains("stack: the scene's own, limit 1"),
             "{logged}"
+        );
+    }
+
+    // A bundle that carries its source map and runs as it was built has its places named by
+    // the files it was built from. `tests/profiled_scene.js` is what esbuild makes, as the SDK
+    // has it make a build that keeps its names (one CommonJS bundle, its map inline), of two
+    // files: `src/hot.ts`, whose `hot(ms)` reads the clock on its second line and loops on its
+    // fourth until `ms` have gone by, and `src/index.ts`, whose `onUpdate` calls `hot(20)` on its
+    // seventh line and sends the engine nothing on its eighth.
+    #[test]
+    #[ignore = "needs the guest built: see scene-runtime/README.md"]
+    fn a_profile_names_places_in_the_files_a_bundle_was_built_from() {
+        let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
+            .expect("build the interpreter guest first");
+        let module = Module::new(&ENGINE, wasm).unwrap();
+        let scene_js = SceneJsFile(std::sync::Arc::new(
+            include_str!("wasm_guest/tests/profiled_scene.js").to_owned(),
+        ));
+        let engine = Engine {
+            profiles: Some((2, 5000)),
+            ..Default::default()
+        };
+        let played = play_against(
+            engine,
+            run_in_container(Code::Interpreter(module), scene_js),
+            14,
+        );
+
+        let profile = played.profile.expect("no profile").expect("refused");
+        let (running, calling): (Vec<_>, Vec<_>) = profile
+            .stacks
+            .iter()
+            .filter_map(|(ms, stack)| {
+                let mut frames = stack.lines().map(str::trim);
+                Some((
+                    (*ms, frames.next()?.to_owned()),
+                    frames.next().unwrap_or_default().to_owned(),
+                ))
+            })
+            .unzip();
+        let in_the_loop: f64 = running
+            .iter()
+            .filter(|(_, frame)| frame.starts_with("at hot (src/hot.ts:4:"))
+            .map(|(ms, _)| ms)
+            .sum();
+        assert!(
+            in_the_loop > 0.9 * profile.counted_ms,
+            "{:#?}",
+            profile.stacks
+        );
+        assert!(
+            calling
+                .iter()
+                .any(|frame| frame.starts_with("at onUpdate (src/index.ts:7:")),
+            "{:#?}",
+            profile.stacks
         );
     }
 
@@ -2170,6 +2222,7 @@ mod tests {
                     scene_context: context,
                     storage_root: "test-wasm-scene".to_owned(),
                     scene_js: SceneJsFile(Default::default()),
+                    rewritten: false,
                     crdt_component_interfaces: CrdtComponentInterfaces::default(),
                     thread_sx: SceneResponseSender::new(scene_id, response_sx),
                     thread_rx: renderer_rx,

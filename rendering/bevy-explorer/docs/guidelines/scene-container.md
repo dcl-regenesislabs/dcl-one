@@ -108,14 +108,21 @@ hosts, deployed or in preview, and costs nothing while no one asks.
 - The request goes to the scene with the engine's other messages
   (`RendererResponse::Profile`), and the reply (`SceneResponse::Profile`) comes after the first
   update past those seconds of the scene's time, so a scene that is not updating does not
-  answer. `crates/dcl_js/src/profile.rs` is what both hosts ask after each update, and
-  `crates/scene_inspector/src/profile.rs` is the command and its table.
+  answer. `crates/dcl_js/src/profile.rs` is what both hosts ask after each update and what
+  reads the guest's account, and `crates/scene_inspector/src/profile.rs` is the command and
+  its table.
 - The interpreter guest notes its script's stack each millisecond of script time
   (`../scene-runtime/js-guest/src/profile.rs`), so the times are the guest's, not V8's: they
   are what the scene costs where it runs.
+- The build to profile is one that keeps its names, made with the SDK in this repository:
+  `sdk-commands build` without `--production`, or a preview. It runs as it was built and
+  carries its source map, so a place in it is named by the file it was built from
+  (`src/systems/doors.ts:12:5`; `crates/dcl_js/src/source_places.rs` reads the map).
+- Any other bundle's places are places in the bundle as it runs (`scene.js:13:73614`). A
+  production build has the minified names and no map. A bundle that was rewritten begins with
+  the rewrite's library and is not the lines it was built as, so its map is not used.
 - A function is its name and file. One with no name counts as one function for each place
-  it made a call from. In a deployed bundle the names are the minified ones and the file is
-  the bundle as it runs, which for a rewritten scene begins with the rewrite's library.
+  it made a call from.
 - A line and column are where the function last made a call, not the line that was running.
 - Time the guest's own code or the host took (the native core, a call that answers at once)
   goes to the script that ran next, which is most often what called it.

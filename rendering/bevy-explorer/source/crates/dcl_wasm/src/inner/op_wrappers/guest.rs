@@ -41,10 +41,14 @@ pub fn op_guest_method(_state: &WorkerContext, name: &str) -> i32 {
     dcl_js::guest_api::method_id(name)
 }
 
-/// The scene's guest notes where its script's time goes when asked to (`dcl_js::profile`).
+/// The scene's guest notes where its script's time goes when asked to (`dcl_js::profile`),
+/// and runs the scene's javascript as it was built, or rewritten.
 #[wasm_bindgen]
-pub fn op_profile_kept(state: &WorkerContext) {
-    state.rc().borrow_mut().put(dcl_js::profile::KeepsProfile);
+pub fn op_profile_kept(state: &WorkerContext, runs_as_built: bool) {
+    state
+        .rc()
+        .borrow_mut()
+        .put(dcl_js::profile::KeepsProfile { runs_as_built });
 }
 
 /// What the worker is to tell that guest after an update: 0 for nothing, 1 to begin, noting

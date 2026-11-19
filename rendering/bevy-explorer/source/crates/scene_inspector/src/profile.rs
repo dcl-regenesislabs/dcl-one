@@ -17,8 +17,6 @@ use crate::active_scene::SceneResolver;
 
 // functions listed each way
 const ROWS: usize = 15;
-// the account's version this reads
-const VERSION: u32 = 1;
 
 pub(super) struct SceneProfilePlugin;
 
@@ -188,50 +186,6 @@ fn scene_profile_state(mut input: ConsoleCommand<SceneProfileState>, profiles: R
     }
 }
 
-// What a guest noted: the time it counted, the time of the samples whose stack it did not keep,
-// the samples, and the time under each stack, which is text as its interpreter writes one.
-struct Noted {
-    counted_ms: f64,
-    unplaced_ms: f64,
-    samples: u32,
-    stacks: Vec<(f64, String)>,
-}
-
-fn noted(mut bytes: &[u8]) -> Option<Noted> {
-    fn take<'a>(bytes: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
-        let (taken, rest) = bytes.split_at_checked(count)?;
-        *bytes = rest;
-        Some(taken)
-    }
-    fn number(bytes: &mut &[u8]) -> Option<u32> {
-        Some(u32::from_le_bytes(take(bytes, 4)?.try_into().ok()?))
-    }
-    fn time(bytes: &mut &[u8]) -> Option<f64> {
-        let time = f64::from_le_bytes(take(bytes, 8)?.try_into().ok()?);
-        (time.is_finite() && time >= 0.0).then_some(time)
-    }
-    if number(&mut bytes)? != VERSION {
-        return None;
-    }
-    let counted_ms = time(&mut bytes)?;
-    let unplaced_ms = time(&mut bytes)?;
-    let samples = number(&mut bytes)?;
-    let count = number(&mut bytes)?;
-    let mut stacks = Vec::new();
-    for _ in 0..count {
-        let ms = time(&mut bytes)?;
-        let length = number(&mut bytes)? as usize;
-        let text = String::from_utf8_lossy(take(&mut bytes, length)?).into_owned();
-        stacks.push((ms, text));
-    }
-    Some(Noted {
-        counted_ms,
-        unplaced_ms,
-        samples,
-        stacks,
-    })
-}
-
 // One line of a stack: the function's name and where in it, `file:line:column`. A function that
 // has made no call yet has no place, and neither has one of the interpreter's own.
 fn frame(line: &str) -> Option<(&str, &str)> {
@@ -284,8 +238,6 @@ impl Function {
 }
 
 fn taken(title: &str, seconds: u32, profile: &SceneProfile) -> Result<Taken, String> {
-    let noted = noted(&profile.noted)
-        .ok_or_else(|| "what the scene's guest noted could not be read".to_owned())?;
     if profile.ticks == 0 {
         return Err(format!("'{title}' completed no update in {seconds} s"));
     }
@@ -294,8 +246,8 @@ fn taken(title: &str, seconds: u32, profile: &SceneProfile) -> Result<Taken, Str
     // A function is its name and file. One without a name is told from the others by where it
     // was, so it counts as one function for each place it made a call from.
     let mut functions: HashMap<String, Function> = HashMap::new();
-    let mut unplaced_ms = noted.unplaced_ms;
-    for (ms, stack) in &noted.stacks {
+    let mut unplaced_ms = profile.unplaced_ms;
+    for (ms, stack) in &profile.stacks {
         let frames: Vec<_> = stack.lines().filter_map(frame).collect();
         if frames.is_empty() {
             unplaced_ms += ms;
@@ -322,7 +274,7 @@ fn taken(title: &str, seconds: u32, profile: &SceneProfile) -> Result<Taken, Str
         }
     }
 
-    let total_ms = noted.counted_ms.max(f64::MIN_POSITIVE);
+    let total_ms = profile.counted_ms.max(f64::MIN_POSITIVE);
     let listed = |by: fn(&Function) -> f64| {
         let mut functions: Vec<_> = functions.values().filter(|f| by(f) > 0.0).collect();
         functions.sort_by(|a, b| {
@@ -346,10 +298,10 @@ fn taken(title: &str, seconds: u32, profile: &SceneProfile) -> Result<Taken, Str
     let own = listed(|function| function.own_ms);
     let all = listed(|function| function.all_ms);
 
-    let ms_per_update = noted.counted_ms / updates;
+    let ms_per_update = profile.counted_ms / updates;
     let mut text = format!(
         "'{title}': {} updates in {seconds} s, {ms_per_update:.3} ms of script an update ({} samples)\n",
-        profile.ticks, noted.samples
+        profile.ticks, profile.samples
     );
     if own.is_empty() {
         text.push_str("the script ran too little to be sampled\n");
@@ -386,29 +338,23 @@ fn taken(title: &str, seconds: u32, profile: &SceneProfile) -> Result<Taken, Str
 mod tests {
     use super::*;
 
-    fn account(counted: f64, unplaced: f64, samples: u32, stacks: &[(f64, &str)]) -> Vec<u8> {
-        let mut out = VERSION.to_le_bytes().to_vec();
-        out.extend(counted.to_le_bytes());
-        out.extend(unplaced.to_le_bytes());
-        out.extend(samples.to_le_bytes());
-        out.extend((stacks.len() as u32).to_le_bytes());
-        for (ms, stack) in stacks {
-            out.extend(ms.to_le_bytes());
-            out.extend((stack.len() as u32).to_le_bytes());
-            out.extend(stack.as_bytes());
+    fn profile(counted_ms: f64, samples: u32, stacks: &[(f64, &str)]) -> SceneProfile {
+        SceneProfile {
+            ticks: 100,
+            counted_ms,
+            unplaced_ms: 0.0,
+            samples,
+            stacks: stacks
+                .iter()
+                .map(|(ms, stack)| (*ms, (*stack).to_owned()))
+                .collect(),
         }
-        out
-    }
-
-    fn profile(noted: Vec<u8>) -> SceneProfile {
-        SceneProfile { ticks: 100, noted }
     }
 
     #[test]
     fn time_is_listed_by_the_function_running_and_by_every_function_on_the_stack() {
-        let noted = account(
+        let noted = profile(
             400.0,
-            0.0,
             400,
             &[
                 (
@@ -425,7 +371,7 @@ mod tests {
                 ),
             ],
         );
-        let taken = taken("a scene", 10, &profile(noted)).unwrap();
+        let taken = taken("a scene", 10, &noted).unwrap();
         assert_eq!(taken.updates, 100);
         assert_eq!(taken.ms_per_update, 4.0);
         // the two places `ek` was at are one function, shown at the heavier
@@ -452,32 +398,30 @@ mod tests {
 
     #[test]
     fn a_function_on_the_stack_twice_is_counted_once() {
-        let noted = account(
+        let noted = profile(
             10.0,
-            0.0,
             10,
             &[(
                 10.0,
                 "    at walk (a.js:3:9)\n    at walk (a.js:3:9)\n    at walk (a.js:7:1)\n",
             )],
         );
-        let taken = taken("a scene", 1, &profile(noted)).unwrap();
+        let taken = taken("a scene", 1, &noted).unwrap();
         assert!(taken.text.contains("0.100 100.0%  walk (a.js:3:9)"));
         assert!(!taken.text.contains("200.0%"));
     }
 
     #[test]
     fn functions_without_a_name_are_told_apart_by_where_they_were() {
-        let noted = account(
+        let noted = profile(
             10.0,
-            0.0,
             10,
             &[
                 (6.0, "    at <anonymous> (a.js:3:9)\n"),
                 (4.0, "    at <anonymous> (a.js:8:2)\n"),
             ],
         );
-        let taken = taken("a scene", 1, &profile(noted)).unwrap();
+        let taken = taken("a scene", 1, &noted).unwrap();
         assert_eq!(
             taken.top,
             [
@@ -488,26 +432,41 @@ mod tests {
     }
 
     #[test]
-    fn what_cannot_be_read_is_refused() {
-        let whole = account(1.0, 0.0, 1, &[(1.0, "    at f (a.js:1:1)\n")]);
-        for cut in 0..whole.len() {
-            assert!(taken("a scene", 1, &profile(whole[..cut].to_vec())).is_err());
-        }
-        let mut another_version = whole.clone();
-        another_version[0] = 2;
-        assert!(taken("a scene", 1, &profile(another_version)).is_err());
-        // a stack longer than what follows it
-        let mut long = whole.clone();
-        let length_at = 4 + 8 + 8 + 4 + 4 + 8;
-        long[length_at..length_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(taken("a scene", 1, &profile(long)).is_err());
-        assert!(taken("a scene", 1, &profile(whole)).is_ok());
+    fn places_named_by_file_are_one_function_to_a_file() {
+        let noted = profile(
+            10.0,
+            10,
+            &[
+                (
+                    6.0,
+                    "    at tick (src/systems/doors.ts:12:5)\n    at update (prelude.js:450:34)\n",
+                ),
+                (
+                    3.0,
+                    "    at tick (src/systems/lifts.ts:40:9)\n    at update (prelude.js:450:34)\n",
+                ),
+                (
+                    1.0,
+                    "    at tick (src/systems/doors.ts:19:3)\n    at update (prelude.js:450:34)\n",
+                ),
+            ],
+        );
+        let taken = taken("a scene", 1, &noted).unwrap();
+        assert_eq!(
+            taken.top,
+            [
+                "0.070 70.0% tick (src/systems/doors.ts:12:5)",
+                "0.030 30.0% tick (src/systems/lifts.ts:40:9)"
+            ]
+        );
     }
 
     #[test]
     fn a_scene_that_completed_no_update_has_no_profile() {
-        let noted = account(0.0, 0.0, 0, &[]);
-        let nothing = SceneProfile { ticks: 0, noted };
+        let nothing = SceneProfile {
+            ticks: 0,
+            ..profile(0.0, 0, &[])
+        };
         assert!(taken("a scene", 5, &nothing).is_err());
     }
 }

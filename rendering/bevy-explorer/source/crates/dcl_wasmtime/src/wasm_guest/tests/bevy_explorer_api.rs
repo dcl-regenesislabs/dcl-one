@@ -53,6 +53,7 @@ fn as_the_system_scene(code: Code, scene_js: SceneJsFile) -> impl FnOnce(Channel
                 scene_context: context,
                 storage_root: "test-wasm-scene".to_owned(),
                 scene_js,
+                rewritten: false,
                 crdt_component_interfaces: every_component(),
                 thread_sx: sender,
                 thread_rx: renderer_rx,

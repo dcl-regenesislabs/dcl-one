@@ -58,8 +58,8 @@ pub fn spawn_scene(
             let thread_result = panic::catch_unwind(AssertUnwindSafe(|| {
                 // A wasm scene is its own guest. A javascript one runs in the interpreter
                 // guest, rewritten onto its native core where the rewrite knows the scene's SDK.
-                let (code, scene_js) = match scene_js.wasm_module() {
-                    Some(wasm) => (wasm_guest::Code::Scene(wasm), scene_js),
+                let (code, (scene_js, rewritten)) = match scene_js.wasm_module() {
+                    Some(wasm) => (wasm_guest::Code::Scene(wasm), (scene_js, false)),
                     None => match wasm_guest::interpreter() {
                         Some(interpreter) => (
                             wasm_guest::Code::Interpreter(interpreter),
@@ -81,6 +81,7 @@ pub fn spawn_scene(
                         scene_context,
                         storage_root,
                         scene_js,
+                        rewritten,
                         crdt_component_interfaces,
                         thread_sx: renderer_sender,
                         thread_rx,

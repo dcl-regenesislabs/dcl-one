@@ -685,6 +685,8 @@ self.onmessage = async (event) => {
       const interpreter = event.data.payload.interpreterModule;
       const isSystem = sceneApi.is_super(wasmContext);
       let module;
+      // the scene's javascript runs as it was built, and not rewritten
+      let runsAsBuilt = true;
       if (guestModule) {
         module = await createWasmGuest(guestModule, ops);
       } else if (interpreter) {
@@ -696,6 +698,7 @@ self.onmessage = async (event) => {
             const done = rewriteScene(rewriter, source);
             console.log(`[Sandbox Worker] scene ${sceneId}: ${done.said}`);
             source = done.source;
+            runsAsBuilt = false;
           } catch (e) {
             console.error(`[Sandbox Worker] scene ${sceneId}: the rewrite failed, so it runs as it is`, e);
           }
@@ -723,7 +726,7 @@ self.onmessage = async (event) => {
       // drop onStart's handshake round trips from the first onUpdate's dt (dcl_js::end_start)
       ops.op_end_start();
       // a guest that notes where its script's time goes is asked to as the engine asks for it
-      if (module.profileStart) ops.op_profile_kept();
+      if (module.profileStart) ops.op_profile_kept(runsAsBuilt);
 
       var count = 0;
       // lifetime uncaught-error count; only gates the log cap

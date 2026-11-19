@@ -14,7 +14,8 @@
 # 7.22.3, which sends every component a scene takes to change. 7.30.2c is the SDK for scenes
 # with an authoritative server, and the three builds after the two for peers are older builds
 # of it that deployed scenes carry. A rel-<release> is a published release: the first of each
-# run of releases the rewrite knows by one table, and the newest.
+# run of releases the rewrite knows by one table, and the newest. 7.28.1c is one of the Explorer's
+# own SDK builds, with the cases only those can bundle laid over the scene (explorer).
 7.24.3	7.24.3	7.24.3	mid	-	core-writes-ui
 composite-7.24.3	7.24.3	7.24.3	mid	composite	no-composite-number
 7.21.1c	7.21.1-22917715332.commit-e5d969d	7.21.1c	old	-	takes-the-fix
@@ -24,6 +25,7 @@ peers-first-7.24.3	7.24.3	7.24.3	mid	peers-first	-
 7.27.1-451d001	7.27.1-33533530571.commit-451d001	7.30.2c	new	-	-
 7.26.1-dae48fb	7.26.1-32860802198.commit-dae48fb	7.30.2c	new	-	-
 7.26.1-96e9a29	7.26.1-31714079767.commit-96e9a29	7.30.2c	new	-	-
+7.28.1c	7.28.1-34901226656.commit-44656ea	7.30.2c	new	explorer	-
 rel-7.7.2	7.7.2	7.30.2c	oldest	-	-
 rel-7.8.5	7.8.5	7.30.2c	oldest	-	-
 rel-7.8.16	7.8.16	7.30.2c	oldest	-	-

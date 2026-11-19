@@ -26,6 +26,7 @@ export { createPointerEventsSystem } from '../../../../../library/js-sdk-toolcha
 import { createNativeRenderer } from '../../../../../library/js-sdk-toolchain/packages/@dcl/react-ecs/src/reconciler/native'
 import * as components from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/components'
 import { startAfter } from './composite-entities'
+import type { Entity } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/entity'
 import type { IEngine, IEngineOptions } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/types'
 import type { NativeCore, Transport } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/crdt/types'
 import type { PointerEventsSystem } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/events'
@@ -152,6 +153,9 @@ export type UiConfig = {
  * core reads the props of the bundle's own `UiEntity`, `Label`, `Button`, `Input` and `Dropdown`
  * and calls none of them, so those do as the cooperative SDK's do. The bundle's two area
  * components are called, as a scene's own components are.
+ *
+ * A bundle of the Explorer's own SDK builds gives a third argument where the tree is one
+ * rendered to a texture: the entity every entity of the tree is a child of.
  */
 export function createReconciler(
   original: (...args: any[]) => Renderer,
@@ -176,18 +180,23 @@ export function createReconciler(
     if (!dispatchers || !canvasOf) return undefined
     const UiCanvasInformation = canvasOf
     const scale = ui.scale
-    return createNativeRenderer(engine, pointerEvents, {
-      dispatchers,
-      components: [0, 1, 2, 3, 4, 5, 6].map((at) => (at < 5 ? ui.components[at] : undefined)),
-      // the areas (the last eight) are left as they are: nothing the core is handed reads them
-      screen(into) {
-        const canvas = UiCanvasInformation.getOrNull(engine.RootEntity)
-        const by = config.canvasByRatio && canvas ? canvas.devicePixelRatio : 1
-        into[0] = scale ? scale() : 1
-        into[1] = canvas ? canvas.width / by : NaN
-        into[2] = canvas ? canvas.height / by : NaN
-      }
-    })
+    return createNativeRenderer(
+      engine,
+      pointerEvents,
+      {
+        dispatchers,
+        components: [0, 1, 2, 3, 4, 5, 6].map((at) => (at < 5 ? ui.components[at] : undefined)),
+        // the areas (the last eight) are left as they are: nothing the core is handed reads them
+        screen(into) {
+          const canvas = UiCanvasInformation.getOrNull(engine.RootEntity)
+          const by = config.canvasByRatio && canvas ? canvas.devicePixelRatio : 1
+          into[0] = scale ? scale() : 1
+          into[1] = canvas ? canvas.width / by : NaN
+          into[2] = canvas ? canvas.height / by : NaN
+        }
+      },
+      args[2] as Entity | undefined
+    )
   }
 
   let renderer: Renderer | undefined

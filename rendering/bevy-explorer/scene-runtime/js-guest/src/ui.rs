@@ -55,7 +55,17 @@ const COMPONENTS: [&str; PARTS] = [
     "uiDropdown",
     "uiInputBinding",
 ];
-const LISTENERS: [&str; 4] = ["onMouseDown", "onMouseUp", "onMouseEnter", "onMouseLeave"];
+const LISTENERS: [&str; 7] = [
+    "onMouseDown",
+    "onMouseUp",
+    "onMouseEnter",
+    "onMouseLeave",
+    "onMouseDrag",
+    "onMouseDragLocked",
+    "onMouseDragEnd",
+];
+// the listeners, each by its place in `LISTENERS`
+const EVERY_LISTENER: [usize; 7] = [0, 1, 2, 3, 4, 5, 6];
 
 // What the SDK's hooks say of the component being rendered (`mark`).
 const HOOKED: u32 = 1;
@@ -182,7 +192,7 @@ struct Names<'js> {
     on_change: Atom<'js>,
     on_submit: Atom<'js>,
     components: [Atom<'js>; PARTS],
-    listeners: [Atom<'js>; 4],
+    listeners: [Atom<'js>; 7],
     element: Value<'js>,
     fragment: Value<'js>,
     provider: Value<'js>,
@@ -196,7 +206,6 @@ impl<'js> Names<'js> {
         let symbol: Function = ctx.globals().get::<_, Object>("Symbol")?.get("for")?;
         let symbol = |name: &str| symbol.call::<_, Value>((name,));
         let [transform, text, background, input, dropdown, binding] = COMPONENTS;
-        let [down, up, enter, leave] = LISTENERS;
         Ok(Self {
             type_of: atom("$$typeof")?,
             kind: atom("type")?,
@@ -214,7 +223,15 @@ impl<'js> Names<'js> {
                 atom(dropdown)?,
                 atom(binding)?,
             ],
-            listeners: [atom(down)?, atom(up)?, atom(enter)?, atom(leave)?],
+            listeners: [
+                atom(LISTENERS[0])?,
+                atom(LISTENERS[1])?,
+                atom(LISTENERS[2])?,
+                atom(LISTENERS[3])?,
+                atom(LISTENERS[4])?,
+                atom(LISTENERS[5])?,
+                atom(LISTENERS[6])?,
+            ],
             element: symbol("react.element")?,
             fragment: symbol("react.fragment")?,
             provider: symbol("react.provider")?,
@@ -846,7 +863,7 @@ impl<'js> Pass<'_, 'js> {
             }
         }
 
-        let mut order = [0, 1, 2, 3];
+        let mut order = EVERY_LISTENER;
         order.sort_by_key(|which| read.listener_at[*which]);
         self.listen(state, listeners, new.then_some(order))?;
         if !state.results {
@@ -901,13 +918,13 @@ impl<'js> Pass<'_, 'js> {
         &mut self,
         state: &mut Entity,
         listeners: u8,
-        order: Option<[usize; 4]>,
+        order: Option<[usize; 7]>,
     ) -> Result<()> {
         let changed = listeners ^ state.listeners;
         if changed == 0 {
             return Ok(());
         }
-        for which in order.unwrap_or([0, 1, 2, 3]) {
+        for which in order.unwrap_or(EVERY_LISTENER) {
             if changed & (1 << which) != 0 {
                 let on = listeners & (1 << which) != 0;
                 self.listen
@@ -987,7 +1004,7 @@ impl<'js> Pass<'_, 'js> {
         let mut order = None;
         if new && (listeners ^ state.listeners).count_ones() > 1 {
             let keys = props.keys::<String>().collect::<Result<Vec<_>>>()?;
-            let mut by_place = [0, 1, 2, 3];
+            let mut by_place = EVERY_LISTENER;
             by_place.sort_by_key(|which| keys.iter().position(|key| key == LISTENERS[*which]));
             order = Some(by_place);
         }

@@ -87,9 +87,6 @@ const POINTER_MODULE: &str = "@dcl/ecs/dist/systems/events.js";
 /// is given to the library, which renders with the core instead where the host's core can.
 const RECONCILER: &str = "createReconciler";
 const RECONCILER_MODULE: &str = "@dcl/react-ecs/dist/reconciler/index.js";
-/// What an adapter has that the core's renderer does not do: drag listeners (the Explorer's own
-/// SDK builds). Such an adapter is not learnt, and a bundle with one keeps it.
-const DRAGS: &str = "onMouseDrag";
 /// The components of react-ecs the core reads the props of and does not call, in the order the
 /// library has them in.
 const UI_COMPONENTS: [(&str, &str); 5] = [
@@ -245,10 +242,7 @@ pub fn learn(reference: &str, version: &str, tables: &str) -> Result<(), String>
 
     // What of its react-ecs the library's renderer for a core's user interface is given, and
     // nothing of what a reference does not have.
-    let reconciler = learnt(RECONCILER_MODULE, RECONCILER)
-        .ok()
-        .filter(|print| !print.contains(DRAGS))
-        .unwrap_or_default();
+    let reconciler = learnt(RECONCILER_MODULE, RECONCILER).unwrap_or_default();
     let ui_components =
         UI_COMPONENTS.map(|(name, module)| learnt(module, name).unwrap_or_default());
     let font_size = only(&reference, FONT_SIZE_MODULE, FONT_SIZE).ok();

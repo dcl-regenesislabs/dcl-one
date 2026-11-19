@@ -244,16 +244,23 @@ pub fn background(background: &Background, out: &mut Vec<u8>) {
     if let Some(texture) = background.texture {
         // a union of the kinds of texture, with the one that it is inside
         writer.nested(2, |writer| {
-            let (field, name, wrap, filter) = match texture {
-                Texture::Image { src, wrap, filter } => (1, src, wrap, filter),
+            let (field, name, player, wrap, filter) = match texture {
+                Texture::Image { src, wrap, filter } => (1, src, 0, wrap, filter),
                 Texture::Avatar {
                     user_id,
                     wrap,
                     filter,
-                } => (2, user_id, wrap, filter),
+                } => (2, user_id, 0, wrap, filter),
+                Texture::Video {
+                    player,
+                    wrap,
+                    filter,
+                } => (3, "", player, wrap, filter),
             };
             writer.nested(field, |writer| {
+                // a file or a player is named, and a video's player is numbered
                 writer.text(1, name);
+                writer.unsigned(1, player);
                 writer.choice(2, wrap);
                 writer.choice(3, filter);
             });
@@ -550,6 +557,17 @@ mod tests {
             hex(&bytes)
         };
         assert_eq!(written(Background::default()), "18012a00");
+        assert_eq!(
+            written(Background {
+                texture: Some(Texture::Video {
+                    player: 515,
+                    wrap: None,
+                    filter: None
+                }),
+                ..Background::default()
+            }),
+            "12051a0308830418012a00"
+        );
         assert_eq!(
             written(Background {
                 color: Some(Color::WHITE),

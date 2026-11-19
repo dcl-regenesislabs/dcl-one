@@ -41,6 +41,9 @@
 //!   `.core.js`.
 //! - `ui-compare-rel-<release>.prod.js` and `.core.js`, the same scene built with a published
 //!   release of the SDK, 7.7.2 to 7.33.0.
+//! - `ui-compare-7.28.1c.prod.js` and `.core.js`, the scene built with one of the Explorer's own
+//!   SDK builds (`7.28.1-34901226656.commit-44656ea`), with the cases only those can bundle
+//!   laid over it (`rewrite-inputs/explorer`).
 //!
 //! And Genesis Plaza's central scene (SDK 7.24.3 too), `central-plaza.prod.js` and
 //! `central-plaza.core.js` in the folder `DCL_RETROFIT_PLAZA` names, for where its entities are
@@ -2525,4 +2528,58 @@ fn a_bundle_of_a_published_release_differs_only_where_its_sdk_was_since_fixed() 
         .map(|((name, _), (differing, _))| format!("{name}: {differing:?}"))
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What the react-ecs of the Explorer's own SDK builds has that a published release has not
+/// (`rewrite-inputs/explorer`): drag listeners, listeners given the event, a video behind an
+/// element, and a tree rendered to a texture.
+const OF_THE_EXPLORERS_BUILDS: &[Case] = &[
+    quiet("explorer-drags", 18),
+    quiet("explorer-video", 12),
+    quiet("explorer-texture", 12),
+];
+
+fn of_the_explorers_build() -> (String, String) {
+    (
+        bundle("ui-compare-7.28.1c.prod.js"),
+        bundle("ui-compare-7.28.1c.core.js"),
+    )
+}
+
+// A bundle of one of the Explorer's own SDK builds has its user interface rendered by the core
+// too: the core's renderer registers the three drag listeners, gives every listener the event,
+// writes a video as a background, and makes a tree rendered to a texture under its entity.
+#[test]
+#[ignore = "needs the guest built, and the rewrite inputs built"]
+fn a_bundle_of_the_explorers_own_sdk_has_its_interface_rendered_by_the_core() {
+    let (original, rewritten) = of_the_explorers_build();
+    let differing = compare(
+        "the claim, for one of the Explorer's own sdk builds",
+        ("the original in V8", In::V8, &original),
+        ("the rewritten in the guest", In::Guest, &rewritten),
+        OF_THE_EXPLORERS_BUILDS,
+    );
+    assert!(differing.is_empty(), "{:#?}", names(&differing));
+    // and it is the core that wrote it: the same values, and not the bytes the bundle's own
+    // adapter writes them as
+    let case = &OF_THE_EXPLORERS_BUILDS[1];
+    let from_v8 = play_in(In::V8, &original, case.engine(), case.ticks).sent;
+    let from_the_guest = play_in(In::Guest, &rewritten, case.engine(), case.ticks).sent;
+    assert_ne!(from_v8, from_the_guest);
+    // a control: the original as it is, in the guest
+    let differing = compare(
+        "a control, for one of the Explorer's own sdk builds",
+        ("the original in V8", In::V8, &original),
+        ("the original in the guest", In::Guest, &original),
+        OF_THE_EXPLORERS_BUILDS,
+    );
+    assert!(differing.is_empty(), "{:#?}", names(&differing));
+    // another: the rewritten in V8, where there is no core and the bundle's own adapter renders
+    let differing = compare(
+        "a control, for one of the Explorer's own sdk builds",
+        ("the original in V8", In::V8, &original),
+        ("the rewritten in V8", In::V8, &rewritten),
+        OF_THE_EXPLORERS_BUILDS,
+    );
+    assert!(differing.is_empty(), "{:#?}", names(&differing));
 }

@@ -74,12 +74,16 @@ export type NativeRendererOf = {
  * them: it reads an element's props as the creator gave them and writes what the component
  * would have made of them. What those components read of the screen as they run (the scale
  * factor, the canvas, the two areas) goes to the core with each render instead.
+ *
+ * With a `rootEntity`, every entity the renderer makes is a child of it: a `UiCanvas` on that
+ * entity then has the tree rendered to a texture and not to the screen.
  * @internal
  */
 export function createNativeRenderer(
   engine: Pick<IEngine, 'getComponent' | 'addEntity' | 'removeEntity' | 'defineComponentFromSchema'>,
   pointerEvents: PointerEventsSystem,
-  of: NativeRendererOf
+  of: NativeRendererOf,
+  rootEntity?: Entity
 ) {
   const UiTransform = components.UiTransform(engine)
   const UiText = components.UiText(engine)
@@ -89,6 +93,7 @@ export function createNativeRenderer(
   const UiDropdown = components.UiDropdown(engine)
   const UiDropdownResult = components.UiDropdownResult(engine)
   const UiInputBinding = components.UiInputBinding(engine)
+  const Transform = components.Transform(engine)
 
   const found = (UiTransform as { __nativeCore?(): NativeCore | undefined }).__nativeCore?.()?.ui
   if (!found) return undefined
@@ -201,10 +206,11 @@ export function createNativeRenderer(
     useMutableSource: refuse('useMutableSource')
   }
 
+  // a listener is given the event, as the engine reported it
   function callbackOf(entity: number, name: string) {
-    return () => {
+    return (event: unknown) => {
       const callback = ui.callback(entity, name)
-      if (callback) callback()
+      if (callback) callback(event)
     }
   }
 
@@ -230,6 +236,9 @@ export function createNativeRenderer(
     },
     addEntity() {
       const entity = engine.addEntity()
+      if (rootEntity !== undefined) {
+        Transform.createOrReplace(entity, { parent: rootEntity })
+      }
       entities.add(entity)
       return entity
     },
@@ -254,9 +263,18 @@ export function createNativeRenderer(
       } else if (listener === 2) {
         if (on) pointerEvents.onPointerHoverEnter(pointerData, callbackOf(entity, 'onMouseEnter'))
         else pointerEvents.removeOnPointerHoverEnter(entity as Entity)
-      } else {
+      } else if (listener === 3) {
         if (on) pointerEvents.onPointerHoverLeave(pointerData, callbackOf(entity, 'onMouseLeave'))
         else pointerEvents.removeOnPointerHoverLeave(entity as Entity)
+      } else if (listener === 4) {
+        if (on) pointerEvents.onPointerDrag(pointerData, callbackOf(entity, 'onMouseDrag'))
+        else pointerEvents.removeOnPointerDrag(entity as Entity)
+      } else if (listener === 5) {
+        if (on) pointerEvents.onPointerDragLocked(pointerData, callbackOf(entity, 'onMouseDragLocked'))
+        else pointerEvents.removeOnPointerDragLocked(entity as Entity)
+      } else {
+        if (on) pointerEvents.onPointerDragEnd(pointerData, callbackOf(entity, 'onMouseDragEnd'))
+        else pointerEvents.removeOnPointerDragEnd(entity as Entity)
       }
     },
     results(entity, dropdown) {

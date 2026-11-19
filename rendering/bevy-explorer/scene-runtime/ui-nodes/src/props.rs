@@ -334,6 +334,12 @@ pub enum Texture<'a> {
         wrap: Option<TextureWrap>,
         filter: Option<TextureFilter>,
     },
+    /// What a video player is showing: the entity the player is on.
+    Video {
+        player: u32,
+        wrap: Option<TextureWrap>,
+        filter: Option<TextureFilter>,
+    },
 }
 
 /// A colour or an image behind an element: `uiBackground`.

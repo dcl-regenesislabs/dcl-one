@@ -32,6 +32,14 @@ impl Writer<'_> {
         }
     }
 
+    /// A whole number that is never below 0, left out at 0.
+    pub fn unsigned(&mut self, field: u32, value: u32) {
+        if value != 0 {
+            self.tag(field, VARINT);
+            self.varint(u64::from(value));
+        }
+    }
+
     /// An `optional` enum or whole number. A negative one is ten bytes: its sign carried out
     /// to 64 bits.
     pub fn int_always(&mut self, field: u32, value: i32) {

@@ -94,7 +94,8 @@ enum Prop {
     Text,
     // an index into `RAW`
     Raw(usize),
-    // 0 `onMouseDown`, 1 `onMouseUp`, 2 `onMouseEnter`, 3 `onMouseLeave`
+    // 0 `onMouseDown`, 1 `onMouseUp`, 2 `onMouseEnter`, 3 `onMouseLeave`, 4 `onMouseDrag`,
+    // 5 `onMouseDragLocked`, 6 `onMouseDragEnd`
     Listener(u8),
     Value,
     Color,
@@ -160,6 +161,7 @@ enum Behind {
     Uvs,
     Texture,
     AvatarTexture,
+    VideoTexture,
 }
 
 type Table<'js, T> = Vec<(Atom<'js>, T)>;
@@ -182,6 +184,7 @@ pub(crate) struct Keys<'js> {
     channels: [Atom<'js>; 4],
     src: Atom<'js>,
     user_id: Atom<'js>,
+    video_player: Atom<'js>,
     wrap_mode: Atom<'js>,
     filter_mode: Atom<'js>,
     value: Atom<'js>,
@@ -239,27 +242,38 @@ pub(crate) struct BackgroundRead<'js> {
         Option<TextureWrap>,
         Option<TextureFilter>,
     )>,
+    // what a video player is showing, where it is neither of those: the player's entity
+    video: Option<(u32, Option<TextureWrap>, Option<TextureFilter>)>,
     uvs: Vec<f32>,
 }
 
 impl BackgroundRead<'_> {
     pub fn view(&self) -> Background<'_> {
         Background {
-            texture: self.texture.as_ref().map(|(avatar, name, wrap, filter)| {
-                let (name, wrap, filter) = (name.as_ref().map_or("", Str::as_str), *wrap, *filter);
-                match avatar {
-                    true => Texture::Avatar {
-                        user_id: name,
-                        wrap,
-                        filter,
-                    },
-                    false => Texture::Image {
-                        src: name,
-                        wrap,
-                        filter,
-                    },
-                }
-            }),
+            texture: self
+                .texture
+                .as_ref()
+                .map(|(avatar, name, wrap, filter)| {
+                    let (name, wrap, filter) =
+                        (name.as_ref().map_or("", Str::as_str), *wrap, *filter);
+                    match avatar {
+                        true => Texture::Avatar {
+                            user_id: name,
+                            wrap,
+                            filter,
+                        },
+                        false => Texture::Image {
+                            src: name,
+                            wrap,
+                            filter,
+                        },
+                    }
+                })
+                .or(self.video.map(|(player, wrap, filter)| Texture::Video {
+                    player,
+                    wrap,
+                    filter,
+                })),
             uvs: &self.uvs,
             ..self.rest
         }
@@ -278,7 +292,7 @@ pub(crate) struct Element<'js> {
     pub raw: [Option<Value<'js>>; 3],
     /// Which listeners it has, a bit each, and where each came among the props.
     pub listeners: u8,
-    pub listener_at: [Option<usize>; 4],
+    pub listener_at: [Option<usize>; 7],
     /// It has an `onChange` or an `onSubmit`, whatever either is.
     pub results: bool,
     pub button: Button,
@@ -631,6 +645,9 @@ impl<'js> Keys<'js> {
                     ("onMouseUp", Prop::Listener(1)),
                     ("onMouseEnter", Prop::Listener(2)),
                     ("onMouseLeave", Prop::Listener(3)),
+                    ("onMouseDrag", Prop::Listener(4)),
+                    ("onMouseDragLocked", Prop::Listener(5)),
+                    ("onMouseDragEnd", Prop::Listener(6)),
                     ("uiText", Prop::Text),
                     ("variant", Prop::Variant),
                     ("disabled", Prop::Disabled),
@@ -664,6 +681,7 @@ impl<'js> Keys<'js> {
                     ("textureSlices", Behind::TextureSlices),
                     ("uvs", Behind::Uvs),
                     ("avatarTexture", Behind::AvatarTexture),
+                    ("videoTexture", Behind::VideoTexture),
                 ],
             )?,
             sides: [atom("top")?, atom("right")?, atom("bottom")?, atom("left")?],
@@ -676,6 +694,7 @@ impl<'js> Keys<'js> {
             channels: [atom("r")?, atom("g")?, atom("b")?, atom("a")?],
             src: atom("src")?,
             user_id: atom("userId")?,
+            video_player: atom("videoPlayerEntity")?,
             wrap_mode: atom("wrapMode")?,
             filter_mode: atom("filterMode")?,
             value: atom("value")?,
@@ -1100,6 +1119,7 @@ impl<'js> Keys<'js> {
         let mut any = before.is_some();
         let mut read = before.unwrap_or_default();
         let mut portrait = None;
+        let mut video = None;
         for entry in object.props::<Atom, Value>() {
             let (key, value) = entry?;
             any = true;
@@ -1143,12 +1163,30 @@ impl<'js> Keys<'js> {
                     }
                 }
                 Some(Behind::AvatarTexture) => portrait = self.texture(&value, &self.user_id)?,
+                Some(Behind::VideoTexture) => {
+                    if let Some(object) = value.as_object() {
+                        let player: Value = object.get(self.video_player.clone())?;
+                        let player = if absent(&player) {
+                            0
+                        } else {
+                            number(&player)? as u32
+                        };
+                        let wrap =
+                            self.choice(&object.get(self.wrap_mode.clone())?, texture_wrap)?;
+                        let filter =
+                            self.choice(&object.get(self.filter_mode.clone())?, texture_filter)?;
+                        video = Some((player, wrap, filter));
+                    }
+                }
                 None => (),
             }
         }
-        // a portrait only where there is no texture
+        // a portrait only where there is no texture, and a video only where there is neither
         if let (None, Some((of, wrap, filter))) = (&read.texture, portrait) {
             read.texture = Some((true, of, wrap, filter));
+        }
+        if read.texture.is_none() {
+            read.video = video;
         }
         Ok(any.then_some(read))
     }

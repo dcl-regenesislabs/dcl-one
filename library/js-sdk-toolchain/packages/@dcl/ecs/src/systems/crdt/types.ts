@@ -419,7 +419,9 @@ export type NativeUiHost = {
   removeEntity(entity: number): void
   /**
    * An entity has gained or lost a pointer listener: 0 `onMouseDown`, 1 `onMouseUp`,
-   * 2 `onMouseEnter`, 3 `onMouseLeave`. The function to call is `callback`'s to say.
+   * 2 `onMouseEnter`, 3 `onMouseLeave`, 4 `onMouseDrag`, 5 `onMouseDragLocked`,
+   * 6 `onMouseDragEnd`. The function to call is `callback`'s to say, and is called with the
+   * event.
    */
   listen(entity: number, listener: number, on: boolean): void
   /** An entity's input (or dropdown) has an `onChange` or `onSubmit` for the first time. */

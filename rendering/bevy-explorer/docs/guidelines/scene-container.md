@@ -20,7 +20,8 @@ scene format yet: the imports and the method ids may change without notice.
 A JavaScript scene runs in the interpreter guest (`../scene-runtime/js-guest`: QuickJS built
 to wasm), which also imports `dcl_engine`, through which the host hands it the scene's
 bundle. A scene's own module that imports `dcl_engine` never starts. Every JavaScript scene
-runs there, the movement scene and the system scene included.
+runs there, the movement scene and the system scene included. That guest also exports
+`dcl_profile_start` and `dcl_profile_stop`, for [`/scene_profile`](#where-a-scenes-script-time-goes).
 
 ## What a scene can call
 
@@ -95,6 +96,33 @@ Run scenes outside the container:
   JavaScript engine, where the browser's debugger can step through them. A scene is less
   tightly confined there, so the page asks before it starts, as it does for the other
   parameters a link must not set unseen.
+
+## Where a scene's script time goes
+
+`/scene_profile [seconds]` in the chat or the console (10 seconds unless told, 60 at the most)
+lists the functions the script of the scene the player stands in spent its time in: first by
+the function that was running, then by every function on the stack, each in milliseconds an
+update and as a share of the script's time. It works on any scene in the container, on both
+hosts, deployed or in preview, and costs nothing while no one asks.
+
+- The request goes to the scene with the engine's other messages
+  (`RendererResponse::Profile`), and the reply (`SceneResponse::Profile`) comes after the first
+  update past those seconds of the scene's time, so a scene that is not updating does not
+  answer. `crates/dcl_js/src/profile.rs` is what both hosts ask after each update, and
+  `crates/scene_inspector/src/profile.rs` is the command and its table.
+- The interpreter guest notes its script's stack each millisecond of script time
+  (`../scene-runtime/js-guest/src/profile.rs`), so the times are the guest's, not V8's: they
+  are what the scene costs where it runs.
+- A function is its name and file. One with no name counts as one function for each place
+  it made a call from. In a deployed bundle the names are the minified ones and the file is
+  the bundle as it runs, which for a rewritten scene begins with the rewrite's library.
+- A line and column are where the function last made a call, not the line that was running.
+- Time the guest's own code or the host took (the native core, a call that answers at once)
+  goes to the script that ran next, which is most often what called it.
+- A scene whose `main` is a wasm module, and a scene run in V8 or in the worker's own
+  JavaScript engine, answers that no profile is kept.
+
+The debug panel's "Scene Script Profile" section runs it and shows what the last one found.
 
 To see what a scene's bundle logs and sends over a few ticks without a client, and to profile
 a tick, see

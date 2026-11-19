@@ -722,6 +722,8 @@ self.onmessage = async (event) => {
       await module.onStart();
       // drop onStart's handshake round trips from the first onUpdate's dt (dcl_js::end_start)
       ops.op_end_start();
+      // a guest that notes where its script's time goes is asked to as the engine asks for it
+      if (module.profileStart) ops.op_profile_kept();
 
       var count = 0;
       // lifetime uncaught-error count; only gates the log cap
@@ -764,6 +766,11 @@ self.onmessage = async (event) => {
         if (silentTicks >= 10) {
           const msg = err !== undefined ? err : "no renderer interaction for 10 consecutive ticks";
           throw `[Sandbox worker] ${msg}: shutting down`;
+        }
+        if (module.profileStart) {
+          const step = ops.op_profile_step();
+          if (step === 1) module.profileStart(ops.op_profile_interval_ms());
+          if (step === 2) ops.op_profile_done(module.profileStop());
         }
         count += 1;
       }

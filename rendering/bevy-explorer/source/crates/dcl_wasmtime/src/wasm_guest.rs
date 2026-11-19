@@ -296,6 +296,8 @@ struct Host {
     limits: StoreLimits,
     started: Instant,
     sampler: Option<Sampler>,
+    // what the guest handed over as it stopped noting where its script's time goes
+    noted: Option<Vec<u8>>,
 }
 
 impl Host {
@@ -626,6 +628,15 @@ fn engine_imports(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
             Ok(source.len() as i32)
         },
     )?;
+    linker.func_wrap(
+        "dcl_engine",
+        "profile_put",
+        |mut caller: Caller<'_, Host>, ptr: i32, len: i32| -> wasmtime::Result<()> {
+            let (data, host) = memory(&mut caller)?;
+            host.noted = Some(read(data, ptr, len)?.to_vec());
+            Ok(())
+        },
+    )?;
     Ok(())
 }
 
@@ -662,6 +673,9 @@ struct Guest {
     on_start: TypedFunc<(), i32>,
     on_update: TypedFunc<f64, i32>,
     resume: TypedFunc<(), i32>,
+    // what begins and ends the guest's noting of where its script's time goes, where it has any
+    profile_start: Option<TypedFunc<f64, ()>>,
+    profile_stop: Option<TypedFunc<(), ()>>,
     kill_flag: KillFlag,
 }
 
@@ -711,6 +725,7 @@ impl Guest {
                     .build(),
                 started: Instant::now(),
                 sampler,
+                noted: None,
             },
         );
         store.limiter(|host| &mut host.limits);
@@ -746,9 +761,30 @@ impl Guest {
             on_start: instance.get_typed_func(&mut store, "dcl_on_start")?,
             on_update: instance.get_typed_func(&mut store, "dcl_on_update")?,
             resume: instance.get_typed_func(&mut store, "dcl_resume")?,
+            profile_start: instance
+                .get_typed_func(&mut store, "dcl_profile_start")
+                .ok(),
+            profile_stop: instance.get_typed_func(&mut store, "dcl_profile_stop").ok(),
             store,
             kill_flag,
         })
+    }
+
+    /// Tells the guest what the engine's request for a profile has come to after an update.
+    fn profile(&mut self, state: &RefCell<GuestState>) -> wasmtime::Result<()> {
+        let step = dcl_js::profile::step(&mut *state.borrow_mut());
+        match (step, &self.profile_start, &self.profile_stop) {
+            (dcl_js::profile::Step::Start, Some(start), _) => {
+                start.call(&mut self.store, dcl_js::profile::INTERVAL_MS)
+            }
+            (dcl_js::profile::Step::Stop, _, Some(stop)) => {
+                stop.call(&mut self.store, ())?;
+                let noted = self.store.data_mut().noted.take();
+                dcl_js::profile::done(&mut *state.borrow_mut(), noted);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The guest's memory, for the scene's statistics: all of it counts as used, since what the
@@ -907,6 +943,9 @@ pub(crate) fn scene_thread(start: SceneStart, outside: Outside) {
         Err(e) => return fail(format!("wasm scene failed to load: {e:?}")),
     };
     debug!("[{scene_id:?}] wasm scene loaded");
+    if guest.profile_start.is_some() && guest.profile_stop.is_some() {
+        state.borrow_mut().put(dcl_js::profile::KeepsProfile);
+    }
 
     let run_start = thread_cpu_us();
     let result = guest.run(&runtime, |guest| guest.on_start.call(&mut guest.store, ()));
@@ -971,6 +1010,9 @@ pub(crate) fn scene_thread(start: SceneStart, outside: Outside) {
             }
             Ok(false) => (),
         }
+        if let Err(e) = guest.profile(&state) {
+            return fail(format!("profile: {e:?}"));
+        }
 
         if state
             .borrow_mut()
@@ -1030,6 +1072,8 @@ mod tests {
         ended: Option<String>,
         /// Each report of its statistics the scene made.
         stats: Vec<SceneResourceCounters>,
+        /// The scene's reply to the engine's request for a profile, if it made one.
+        profile: Option<Result<dcl_types::SceneProfile, String>>,
     }
 
     /// Every component the SDK defines, so that nothing a scene sends is set aside as unknown.
@@ -1181,6 +1225,9 @@ mod tests {
         /// the tick the call left in, which is where the guest has it. For a scene nobody here
         /// wrote, which awaits what it awaits.
         answers_ahead_of_the_tick: bool,
+        /// Ask the scene where its script's time goes, ahead of the answer of that number,
+        /// over that many milliseconds of its time.
+        profiles: Option<(usize, u32)>,
     }
 
     impl Engine {
@@ -1296,6 +1343,7 @@ mod tests {
         let mut sent = Vec::new();
         let mut ended = None;
         let mut stats = Vec::new();
+        let mut profile = None;
         let mut asked = Instant::now();
         let mut answered_a_call = false;
         while times.len() < ticks {
@@ -1323,6 +1371,14 @@ mod tests {
                     }
                     logs.extend(tick_logs.into_iter().map(|log| log.message));
                     asked = Instant::now();
+                    if let Some((_, millis)) = engine
+                        .profiles
+                        .take_if(|(answer, _)| *answer == times.len() - 1)
+                    {
+                        renderer_sx
+                            .send(RendererResponse::Profile { millis })
+                            .unwrap();
+                    }
                     // each answer hands the scene one second
                     let (store, census) = engine.tells_with(times.len() - 1);
                     renderer_sx
@@ -1340,6 +1396,7 @@ mod tests {
                 SceneResponse::Error(error) => panic!("the scene ended: {error}\n{logs:#?}"),
                 // a scene reports its resource counters every so often
                 SceneResponse::Stats(counters) => stats.push(counters),
+                SceneResponse::Profile(taken) => profile = Some(taken),
                 other => panic!("unexpected response: {other:?}"),
             }
         }
@@ -1353,6 +1410,7 @@ mod tests {
             sent,
             ended,
             stats,
+            profile,
         }
     }
 
@@ -1883,6 +1941,90 @@ mod tests {
         assert_eq!(last.heap_limit, MAX_GUEST_MEMORY_BYTES as u64);
         assert!(last.updates_completed > 0);
         assert_eq!((last.ws_refused, last.ws_open), (1, 0));
+    }
+
+    // Asked where its script's time goes, a scene in the guest answers with the stacks its
+    // time was under, which add up to the time its updates took, and its own ideas of what an
+    // `Error` carries are neither used nor disturbed.
+    #[test]
+    #[ignore = "needs the guest built: see scene-runtime/README.md"]
+    fn a_scene_in_the_guest_says_where_its_time_goes() {
+        let source = r#"
+            const { crdtSendToRenderer } = require('~system/EngineApi');
+            Error.stackTraceLimit = 1;
+            Error.prepareStackTrace = () => "the scene's own";
+            function hot() {
+                const start = Date.now();
+                let turns = 0;
+                while (Date.now() - start < 20) turns += 1;
+                return turns;
+            }
+            function quick() {
+                return [1, 2, 3].map((n) => n + 1);
+            }
+            let updates = 0;
+            module.exports.onUpdate = async function () {
+                hot();
+                quick();
+                updates += 1;
+                if (updates === 12) {
+                    console.log("stack: " + new Error("x").stack + ", limit " + Error.stackTraceLimit);
+                }
+                await crdtSendToRenderer({ data: new Uint8Array(0) });
+            };
+        "#;
+        let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
+            .expect("build the interpreter guest first");
+        let module = Module::new(&ENGINE, wasm).unwrap();
+        let scene_js = SceneJsFile(std::sync::Arc::new(source.to_owned()));
+        // each answer hands the scene a second, so this covers five updates
+        let engine = Engine {
+            profiles: Some((2, 5000)),
+            ..Default::default()
+        };
+        let played = play_against(
+            engine,
+            run_in_container(Code::Interpreter(module), scene_js),
+            14,
+        );
+
+        let profile = played.profile.expect("no profile").expect("refused");
+        assert_eq!(profile.ticks, 5);
+        let noted = profile.noted;
+        let time = |at: usize| f64::from_le_bytes(noted[at..at + 8].try_into().unwrap());
+        let number = |at: usize| u32::from_le_bytes(noted[at..at + 4].try_into().unwrap());
+        let (version, counted_ms, unplaced_ms, samples) =
+            (number(0), time(4), time(12), number(20));
+        assert_eq!(version, 1);
+        // five updates of about twenty milliseconds, a sample each millisecond of them
+        assert!((90.0..200.0).contains(&counted_ms), "{counted_ms}");
+        assert!(unplaced_ms < 2.0, "{unplaced_ms}");
+        assert!((70..200).contains(&samples), "{samples}");
+        let mut stacks = Vec::new();
+        let mut at = 28;
+        for _ in 0..number(24) {
+            let length = number(at + 8) as usize;
+            let stack = String::from_utf8_lossy(&noted[at + 12..at + 12 + length]).into_owned();
+            stacks.push((time(at), stack));
+            at += 12 + length;
+        }
+        assert_eq!(at, noted.len());
+        let under_hot: f64 = stacks
+            .iter()
+            .filter(|(_, stack)| stack.trim_start().starts_with("at hot ("))
+            .map(|(ms, _)| ms)
+            .sum();
+        assert!(under_hot > 0.9 * counted_ms, "{stacks:#?}");
+        // a whole stack, whatever limit the scene has set
+        assert!(
+            stacks.iter().any(|(_, stack)| stack.lines().count() >= 2),
+            "{stacks:#?}"
+        );
+        let logged = played.logs.join("\n");
+        assert!(
+            logged.contains("stack: the scene's own, limit 1"),
+            "{logged}"
+        );
     }
 
     // A javascript scene is given to the sidecar as it is, and told nothing of where the scene

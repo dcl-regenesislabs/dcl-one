@@ -41,6 +41,33 @@ pub fn op_guest_method(_state: &WorkerContext, name: &str) -> i32 {
     dcl_js::guest_api::method_id(name)
 }
 
+/// The scene's guest notes where its script's time goes when asked to (`dcl_js::profile`).
+#[wasm_bindgen]
+pub fn op_profile_kept(state: &WorkerContext) {
+    state.rc().borrow_mut().put(dcl_js::profile::KeepsProfile);
+}
+
+/// What the worker is to tell that guest after an update: 0 for nothing, 1 to begin, noting
+/// each `op_profile_interval_ms`, 2 to end and hand what it noted to `op_profile_done`.
+#[wasm_bindgen]
+pub fn op_profile_step(state: &WorkerContext) -> u32 {
+    match dcl_js::profile::step(&mut *state.rc().borrow_mut()) {
+        dcl_js::profile::Step::Nothing => 0,
+        dcl_js::profile::Step::Start => 1,
+        dcl_js::profile::Step::Stop => 2,
+    }
+}
+
+#[wasm_bindgen]
+pub fn op_profile_interval_ms(_state: &WorkerContext) -> f64 {
+    dcl_js::profile::INTERVAL_MS
+}
+
+#[wasm_bindgen]
+pub fn op_profile_done(state: &WorkerContext, noted: Option<Vec<u8>>) {
+    dcl_js::profile::done(&mut *state.rc().borrow_mut(), noted);
+}
+
 /// The scene's state, with the scene's HTTP client in it for `Http/Fetch` and `SignedFetch`
 /// and its WebSocket client for `WebSocket/*` (each the scene's allowance, `request_policy`
 /// and `socket_policy`, over what the worker sends and opens), the browser's `Intl` for

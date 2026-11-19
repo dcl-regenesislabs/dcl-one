@@ -2,8 +2,9 @@
 //! and the scene's bundle handed to it by the host.
 //!
 //! It is a guest like any other: it exports the four entry points and reaches the engine
-//! through the `dcl` imports. The one thing it has that a scene's own binary may not is the
-//! `dcl_engine` import, which is how it is given the scene to run.
+//! through the `dcl` imports. What it has that a scene's own binary may not is the `dcl_engine`
+//! imports, which are how it is given the scene to run and hands over where the scene's time
+//! went (`profile`), which the host starts and stops through two exports of this guest's own.
 //!
 //! Rust owns the interpreter, the bridge between its promises and the container's events, and
 //! the conversion between a call's objects and its messages (`api`). Everything a scene sees
@@ -40,6 +41,8 @@ extern "C" {
 extern "C" {
     /// The scene's JavaScript. Answers with its length, and copies it if `cap` is enough.
     fn source_take(ptr: *mut u8, cap: usize) -> i32;
+    /// What `dcl_profile_stop` has to hand over.
+    fn profile_put(ptr: *const u8, len: usize);
 }
 
 const DONE: i32 = 0;
@@ -65,6 +68,7 @@ mod ecs;
 mod input;
 mod intl;
 mod number;
+mod profile;
 mod receive;
 mod store;
 mod tween;
@@ -420,6 +424,7 @@ fn boot() -> Result<Guest, String> {
     let context = Context::full(&runtime).map_err(|e| e.to_string())?;
     let (start, update) = context
         .with(|ctx| {
+            profile::install(&ctx)?;
             install(&ctx)?;
             let mut options = EvalOptions::default();
             options.filename = Some("prelude.js".to_owned());
@@ -553,6 +558,7 @@ where
         let Some(guest) = guest.as_ref() else {
             return SCENE_ERROR;
         };
+        let _entered = profile::entered();
         guest.context.with(|ctx| {
             let promise = pick(guest)
                 .clone()
@@ -600,7 +606,33 @@ pub extern "C" fn dcl_on_update(dt: f64) -> i32 {
 #[no_mangle]
 pub extern "C" fn dcl_resume() -> i32 {
     GUEST.with(|guest| match guest.borrow().as_ref() {
-        Some(guest) => guest.context.with(|ctx| drive(&ctx)),
+        Some(guest) => {
+            let _entered = profile::entered();
+            guest.context.with(|ctx| drive(&ctx))
+        }
         None => SCENE_ERROR,
+    })
+}
+
+/// Begins noting where the script's time goes: its stack, each `interval_ms` of its time.
+/// Called between entry points.
+#[no_mangle]
+pub extern "C" fn dcl_profile_start(interval_ms: f64) {
+    GUEST.with(|guest| {
+        if let Some(guest) = guest.borrow().as_ref() {
+            guest.context.with(|ctx| profile::start(&ctx, interval_ms));
+        }
+    })
+}
+
+/// Ends that, and hands what was noted to the host (`profile_put`), if it had begun.
+#[no_mangle]
+pub extern "C" fn dcl_profile_stop() {
+    GUEST.with(|guest| {
+        if let Some(guest) = guest.borrow().as_ref() {
+            if let Some(noted) = guest.context.with(|ctx| profile::stop(&ctx)) {
+                unsafe { profile_put(noted.as_ptr(), noted.len()) }
+            }
+        }
     })
 }

@@ -42,6 +42,7 @@ pub mod http;
 pub mod intl;
 pub mod local_storage;
 pub mod player;
+pub mod profile;
 pub mod request_policy;
 pub mod socket_policy;
 #[cfg(not(target_arch = "wasm32"))]

@@ -7,7 +7,9 @@
 // `dcl` imports below, which call the same scene runtime ops the `~system/*` modules call. A
 // call that cannot answer at once returns a handle; its result is queued as an event and the
 // guest is resumed to collect it. A call that answers as a stream gets items on its handle, then
-// the stream's end, until it ends or the guest cancels it. The native host is
+// the stream's end, until it ends or the guest cancels it. A guest that notes where its
+// script's time goes exports what begins and ends that too, and hands what it noted to an
+// import only the engine's own guest has. The native host is
 // crates/dcl_wasmtime/src/wasm_guest.rs.
 
 const ABI_VERSION = 1;
@@ -55,6 +57,8 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
   let lastHandle = 0;
   // the response, or error text, of the last `call_sync`
   let syncResult = new Uint8Array(0);
+  // what the guest handed over as it stopped noting where its script's time goes
+  let noted;
   let memory;
   const started = performance.now();
   const encoder = new TextEncoder();
@@ -270,6 +274,9 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
         if (cap >>> 0 >= text.length) view(ptr, text.length).set(text);
         return text.length;
       },
+      profile_put: (ptr, len) => {
+        noted = view(ptr, len).slice();
+      },
     };
   }
 
@@ -330,5 +337,17 @@ export async function createWasmGuest(code, ops, source, PageChannel) {
     sendsFirstMessage: true,
     onStart: () => run(() => guest.dcl_on_start()),
     onUpdate: (dt) => run(() => guest.dcl_on_update(dt)),
+    // Begins the guest's noting of where its script's time goes, a stack each `intervalMs` of
+    // it, and ends it, answering with what it noted. Both between entry points; neither is
+    // there for a guest that notes nothing.
+    ...(guest.dcl_profile_start &&
+      guest.dcl_profile_stop && {
+        profileStart: (intervalMs) => enter(() => guest.dcl_profile_start(intervalMs)),
+        profileStop: () => {
+          noted = undefined;
+          enter(() => guest.dcl_profile_stop());
+          return noted;
+        },
+      }),
   };
 }

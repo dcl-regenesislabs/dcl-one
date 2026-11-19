@@ -55,6 +55,9 @@ pub enum RendererResponse {
         count: usize,
         explicit_ids: Option<Vec<u32>>,
     },
+    /// Note where the scene's script time goes over the next `millis` of its time. Replies with
+    /// [`SceneResponse::Profile`], once the scene has ticked past them.
+    Profile { millis: u32 },
 }
 
 /// Ceiling on the RpcCalls a scene may enqueue in one tick. RpcCalls are drained into the
@@ -237,6 +240,17 @@ pub enum SceneResponse {
     /// Advisory periodic snapshot of the scene's cumulative resource counters. Dropped
     /// (never blocks) when the channel is full.
     Stats(SceneResourceCounters),
+    /// Response to [`RendererResponse::Profile`], or why there is none to give.
+    Profile(Result<SceneProfile, String>),
+}
+
+/// Where a scene's script time went, as the guest it runs in noted it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SceneProfile {
+    /// the updates the scene completed while it was noted
+    pub ticks: u32,
+    /// the guest's own account (`scene-runtime/js-guest/src/profile.rs`)
+    pub noted: Vec<u8>,
 }
 
 /// Cumulative per-scene resource counters, incremented by the scene-side ops and flushed

@@ -64,7 +64,7 @@ async function build(outfile, minify) {
     bundle: true,
     format: 'iife',
     globalName: GLOBAL_NAME,
-    target: 'es2020',
+    target: 'es2022',
     platform: 'neutral',
     treeShaking: true,
     minify,

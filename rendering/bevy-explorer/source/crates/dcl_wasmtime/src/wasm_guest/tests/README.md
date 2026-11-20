@@ -127,8 +127,8 @@ replaced by a later version of its number, and a callback registered part of the
 messages the core dealt with itself: the comparison cannot tell that it deals with any.
 
 `decode.rs` holds the objects the core makes of a value's bytes (`scene-runtime/js-guest/src/decode.rs`) to the
-SDK's decoder's. Its tables are byte strings written by hand for Transform, TweenState and
-Material, each marked with who is to make its object; the `decode-*` cases of `ui-compare`
+SDK's decoder's. Its tables are byte strings written by hand for Transform, TweenState, Material
+and EngineInfo, each marked with who is to make its object; the `decode-*` cases of `ui-compare`
 log each object as the scene's `src/describe.ts` writes one (every key in order, `undefined` fields, -0,
 frozen or not, which objects two reads share). Every value goes to thirteen groups of
 entities, one for each way a scene reaches a stored value (`iterator()`, `getEntitiesWith`

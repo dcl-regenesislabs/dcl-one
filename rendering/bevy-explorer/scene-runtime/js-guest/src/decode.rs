@@ -18,9 +18,9 @@
 //!
 //! "Not mine" is the answer for:
 //! - a component that is not listed, and a message that has, anywhere in it, something that
-//!   is not read here: a list, a map, a 64-bit number, `bytes`, a double, a fixed or zigzag
-//!   integer, a group, a message inside itself, one of Google's own or of a proto2 file, or
-//!   a name the SDK's generator and this would not spell alike;
+//!   is not read here: a list, a map, a 64-bit integer, `bytes`, a fixed or zigzag integer,
+//!   a group, a message inside itself, one of Google's own or of a proto2 file, or a name
+//!   the SDK's generator and this would not spell alike;
 //! - a Transform of fewer than forty-four bytes, which the SDK's schema throws on;
 //! - bytes that are not a message as a strict reader has it: a key or a length cut short, a
 //!   field that runs past the end of the message it is in, a key of 0, a group or the end of
@@ -48,8 +48,8 @@ use crate::{
 /// The protobuf components whose values the core makes, by the name of the message. A
 /// component is here when the sweep of its values (`decode-*` in `ui-compare`, with
 /// `tests/decode.rs` in the engine's workspace) holds the core's objects to the SDK's.
-/// Transform is the third.
-const LISTED: [&str; 2] = ["PBTweenState", "PBMaterial"];
+/// Transform is the fourth.
+const LISTED: [&str; 3] = ["PBTweenState", "PBMaterial", "PBEngineInfo"];
 
 const VARINT: u32 = 0;
 const FIXED64: u32 = 1;
@@ -96,6 +96,7 @@ enum Read {
     Uint32,
     Bool,
     Float,
+    Double,
     Text,
     Message(Rc<Plan>),
 }
@@ -105,6 +106,7 @@ impl Read {
         match self {
             Read::Int32 | Read::Uint32 | Read::Bool => VARINT,
             Read::Float => FIXED32,
+            Read::Double => FIXED64,
             Read::Text | Read::Message(_) => DELIMITED,
         }
     }
@@ -228,6 +230,7 @@ unsafe fn read_as(
             Kind::Uint32 => Read::Uint32,
             Kind::Bool => Read::Bool,
             Kind::Float => Read::Float,
+            Kind::Double => Read::Double,
             Kind::String => Read::Text,
             Kind::Message(inner) => Read::Message(plan(ctx, &inner, within)?),
             _ => return None,
@@ -253,7 +256,7 @@ unsafe fn read_as(
             None => {
                 let start = match &read {
                     _ if field.supports_presence() => Start::Undefined,
-                    Read::Int32 | Read::Uint32 | Read::Float => Start::Zero,
+                    Read::Int32 | Read::Uint32 | Read::Float | Read::Double => Start::Zero,
                     Read::Bool => Start::False,
                     Read::Text => Start::Empty,
                     Read::Message(_) => Start::Undefined,
@@ -311,6 +314,13 @@ impl<'a> Reader<'a> {
         Ok(f64::from(f32::from_le_bytes([
             bytes[0], bytes[1], bytes[2], bytes[3],
         ])))
+    }
+
+    fn double(&mut self) -> Made<f64> {
+        let bytes = self.take(8)?;
+        Ok(f64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]))
     }
 
     /// A length, and that many bytes.
@@ -374,6 +384,7 @@ unsafe fn value(ctx: Context, names: &Names, read: &Read, reader: &mut Reader) -
             false => qjs::JS_FALSE,
         },
         Read::Float => qjs::JS_NewFloat64(reader.float()?),
+        Read::Double => qjs::JS_NewFloat64(reader.double()?),
         Read::Text => {
             let bytes = reader.delimited()?;
             text(ctx, std::str::from_utf8(bytes).map_err(|_| Stop::NotMine)?)?

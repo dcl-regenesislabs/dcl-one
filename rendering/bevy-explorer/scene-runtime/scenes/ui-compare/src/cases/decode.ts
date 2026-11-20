@@ -1,6 +1,6 @@
 // The object a scene reads when an engine has sent a value as bytes: what a value's bytes are
-// made into, for Transform, TweenState and Material, read through every way a scene has of
-// reaching a stored value. The engine's half is in `tests/decode.rs`: a table of byte strings
+// made into, for Transform, TweenState, Material and EngineInfo, read through every way a scene
+// has of reaching a stored value. The engine's half is in `tests/decode.rs`: a table of byte strings
 // for each component, every one of them sent to an entity of each group below. This half
 // reads them and logs each as `describe.ts` writes a value, which is everything a scene could
 // tell two objects apart by.
@@ -37,7 +37,7 @@
 // `readOnly` in `scene.json` nothing is marked: groups 5 and 6 are not read, and 7 is asked
 // `has` and no more. That is for values the two engines read alike and are known not to
 // write alike, for reasons that are not the decoder's (`tests/decode.rs` has them).
-import { Billboard, Entity, Material, Transform, TweenState, engine } from '@dcl/sdk/ecs'
+import { Billboard, EngineInfo, Entity, Material, Transform, TweenState, engine } from '@dcl/sdk/ecs'
 import * as EngineApi from '~system/EngineApi'
 import { asked, clock } from '../clock'
 import { describer } from '../describe'
@@ -162,11 +162,13 @@ export const decode: Record<string, () => void> = {
   'decode-transform': () => decodeScene(Transform, false),
   'decode-tween-state': () => decodeScene(TweenState, false),
   'decode-material': () => decodeScene(Material, false),
+  'decode-engine-info': () => decodeScene(EngineInfo, false),
   // held to what they say in the guest, not compared
   'decode-transform-counted': () => decodeScene(Transform, true),
   'decode-tween-state-counted': () => decodeScene(TweenState, true),
   'decode-material-counted': () => decodeScene(Material, true),
-  // a component the core does not make the values of, which is every one but those three
+  'decode-engine-info-counted': () => decodeScene(EngineInfo, true),
+  // a component the core does not make the values of, which is every one but those four
   'decode-billboard-counted': () => decodeScene(Billboard, true),
   'decode-throws': decodeThrows,
   'decode-prototype': decodePrototype

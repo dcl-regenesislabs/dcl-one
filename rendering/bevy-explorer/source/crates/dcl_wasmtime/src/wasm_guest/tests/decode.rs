@@ -1,6 +1,7 @@
 //! The object a scene reads when an engine has sent a value as bytes, from the guest against
 //! from V8. The scenes are the `decode-*` cases of `scene-runtime/scenes/ui-compare`; the engine's half
-//! of each is here: a table of byte strings for Transform, for TweenState and for Material.
+//! of each is here: a table of byte strings for Transform, for TweenState, for Material and for
+//! EngineInfo.
 //!
 //! In V8 the SDK's own decoder makes every value's object: the generated `decode` of a protobuf
 //! message, and the Transform schema's `deserialize`. In the guest the native core makes the
@@ -769,6 +770,108 @@ fn first_material() -> Vec<u8> {
     gltf(&[text(1, "first.glb")])
 }
 
+// ---- EngineInfo: `frame_number` (1) and `tick_number` (3), unsigned numbers; `total_runtime`
+// (2, a float); `scene_hidden` (4, a boolean); `total_runtime_f64` (5, a double) ----
+
+fn double(field: u32, value: f64) -> Vec<u8> {
+    fixed64(field, value.to_bits())
+}
+
+fn engine_infos() -> Table {
+    let runtime = |value: f64| double(5, value);
+    vec![
+        // nothing at all
+        (Core, vec![]),
+        // one as an engine writes it each tick
+        (
+            Core,
+            all(&[int(1, 120), float(2, 2.0), int(3, 60), runtime(2.000_000_1)]),
+        ),
+        // each field alone, and all of them with defaults written out
+        (Core, int(1, 1)),
+        (Core, float(2, 0.5)),
+        (Core, int(3, 7)),
+        (Core, int(4, 1)),
+        (Core, runtime(0.5)),
+        (
+            Core,
+            all(&[int(1, 0), float(2, 0.0), int(3, 0), int(4, 0), runtime(0.0)]),
+        ),
+        // out of order, and a field more than once: the last is the value
+        (
+            Core,
+            all(&[
+                runtime(1.0),
+                int(4, 1),
+                int(3, 2),
+                runtime(3.0),
+                int(4, 0),
+                int(1, 5),
+            ]),
+        ),
+        // unsigned numbers: the most there is, one past what a signed number holds, and one
+        // with bits past the thirty-second, which are not the number's
+        (Core, int(1, 0xffff_ffff)),
+        (Core, int(3, 0x8000_0000)),
+        (Core, vec![0x08, 0xff, 0xff, 0xff, 0xff, 0x7f]),
+        // a boolean that is a number other than 0 and 1, one whose only bit is past the
+        // thirty-second, and one in more bytes than it needs
+        (Core, int(4, 2)),
+        (Core, vec![0x20, 0x80, 0x80, 0x80, 0x80, 0x10]),
+        (Core, vec![0x20, 0x80, 0x00]),
+        // doubles a float does not hold, and ones a scene seldom sees
+        (Core, runtime(0.1)),
+        (Core, runtime(1.0 / 3.0)),
+        (Core, runtime(9_007_199_254_740_992.0)),
+        (Core, runtime(130_000.016_666_7)),
+        (Core, runtime(-0.0)),
+        (Core, runtime(f64::NAN)),
+        (Core, runtime(f64::INFINITY)),
+        (Core, runtime(f64::NEG_INFINITY)),
+        (Core, runtime(f64::from_bits(1))),
+        (Core, runtime(f64::MAX)),
+        (Core, runtime(f64::MIN_POSITIVE)),
+        (Core, runtime(-1e300)),
+        // fields nobody knows, one of them of the kind a double is written as
+        (
+            Core,
+            all(&[
+                fixed64(6, u64::MAX),
+                runtime(0.25),
+                text(7, "abc"),
+                int(1, 3),
+            ]),
+        ),
+        // the double written as another kind, and another field written as a double is,
+        // each of which is skipped as the kind it was written as
+        (Sdk, all(&[int(5, 1), int(1, 3)])),
+        (Sdk, all(&[float(5, 1.0), int(1, 3)])),
+        (Sdk, all(&[sub(5, &[0; 8]), int(1, 3)])),
+        (Sdk, all(&[fixed64(1, 5), runtime(0.5)])),
+        (Sdk, all(&[fixed64(2, 5), runtime(0.5)])),
+        (Sdk, all(&[float(4, 1.0), runtime(0.5)])),
+        // an unsigned number in ten bytes
+        (Sdk, all(&[int(1, u64::MAX), runtime(0.5)])),
+    ]
+}
+
+/// As `odd_transforms`: runtimes that are a NaN other than the usual one, as a float and as a
+/// double.
+fn odd_engine_infos() -> Table {
+    let runtime = |bits: u64| double(5, f64::from_bits(bits));
+    vec![
+        (Core, runtime(0xfff8_0000_0000_0000)),
+        (Core, runtime(0x7ff4_0000_0000_0000)),
+        (Core, all(&[int(1, 1), runtime(0x7ff0_0000_0000_0001)])),
+        (Core, runtime(u64::MAX)),
+        (Core, all(&[bits(2, 0xffc0_0000), double(5, 0.5)])),
+    ]
+}
+
+fn first_engine_info() -> Vec<u8> {
+    all(&[int(1, 9), float(2, 0.125), int(3, 4), double(5, 0.125)])
+}
+
 // ---- the engine ----
 
 fn entity(id: usize) -> SceneEntityId {
@@ -818,7 +921,7 @@ fn sweep(
     engine
 }
 
-/// One of the three components that are swept: the component, the first value each entity is
+/// One of the four components that are swept: the component, the first value each entity is
 /// sent, the table, and the table of values that are read and not written.
 struct Swept {
     case: &'static str,
@@ -828,7 +931,7 @@ struct Swept {
     odd: Table,
 }
 
-fn swept() -> [Swept; 3] {
+fn swept() -> [Swept; 4] {
     [
         Swept {
             case: "decode-transform",
@@ -850,6 +953,13 @@ fn swept() -> [Swept; 3] {
             first: first_material(),
             table: materials(),
             odd: odd_materials(),
+        },
+        Swept {
+            case: "decode-engine-info",
+            component: SceneComponentId::ENGINE_INFO,
+            first: first_engine_info(),
+            table: engine_infos(),
+            odd: odd_engine_infos(),
         },
     ]
 }
@@ -939,7 +1049,7 @@ fn transforms_the_engine_sends() {
 #[test]
 #[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn tween_states_the_engine_sends() {
-    let [_, tween_state, _] = swept();
+    let [_, tween_state, ..] = swept();
     compare(|| tween_state.engine(false, false));
     let played = played(tween_state.engine(false, false), false);
     assert_logged(
@@ -961,7 +1071,7 @@ fn tween_states_the_engine_sends() {
 #[test]
 #[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn materials_the_engine_sends() {
-    let [.., material] = swept();
+    let [_, _, material, _] = swept();
     compare(|| material.engine(false, false));
     let played = played(material.engine(false, false), false);
     assert_logged(
@@ -977,6 +1087,27 @@ fn materials_the_engine_sends() {
     );
 }
 
+#[test]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
+fn engine_infos_the_engine_sends() {
+    let [.., engine_info] = swept();
+    compare(|| engine_info.engine(false, false));
+    let played = played(engine_info.engine(false, false), false);
+    assert_logged(
+        &played,
+        &[
+            "t3 get 1: {frameNumber*:120,totalRuntime*:2,tickNumber*:60,sceneHidden*:false,totalRuntimeF64*:2.0000001}!x | again {frameNumber*:120,totalRuntime*:2,tickNumber*:60,sceneHidden*:false,totalRuntimeF64*:2.0000001}!x",
+            "t3 getMutable 9: {frameNumber:4294967295,totalRuntime:0,tickNumber:0,sceneHidden:false,totalRuntimeF64:0} | again #1",
+            "t3 iterator 19: {frameNumber:0,totalRuntime:0,tickNumber:0,sceneHidden:false,totalRuntimeF64:-0} | read {frameNumber*:0,totalRuntime*:0,tickNumber*:0,sceneHidden*:false,totalRuntimeF64*:-0}!x",
+            "t3 deleted 8: {frameNumber:5,totalRuntime:0,tickNumber:2,sceneHidden:false,totalRuntimeF64:3} | has false",
+            "t3 query 12: {frameNumber*:0,totalRuntime*:0,tickNumber*:0,sceneHidden*:true,totalRuntimeF64*:0}!x |",
+            "t6 late 18: {frameNumber*:0,totalRuntime*:0,tickNumber*:0,sceneHidden*:false,totalRuntimeF64*:130000.0166667}!x |",
+            // the value sent at 5 in place of one that was never read: the next of the table
+            "t6 never 23: {frameNumber*:0,totalRuntime*:0,tickNumber*:0,sceneHidden*:false,totalRuntimeF64*:1.7976931348623157e+308}!x |",
+        ],
+    );
+}
+
 // The values the two engines read alike and do not write alike (`odd_transforms`,
 // `odd_materials`), in a case that only reads them.
 #[test]
@@ -985,7 +1116,7 @@ fn values_that_are_read_and_not_written() {
     for swept in swept() {
         compare(|| swept.engine(true, false));
     }
-    let [_, tween_state, material] = swept();
+    let [_, tween_state, material, engine_info] = swept();
     let played = played(tween_state.engine(true, false), false);
     assert_logged(
         &played,
@@ -998,6 +1129,11 @@ fn values_that_are_read_and_not_written() {
             "t3 get 1: {material*:undefined,gltf*:{gltfSrc:\"\\ud800\",name:\"\"}}!x |",
             "t6 late 2: {material*:undefined,gltf*:{gltfSrc:\"\",name:\"a\\udc00b\"}}!x |",
         ],
+    );
+    let played = self::played(engine_info.engine(true, false), false);
+    assert_logged(
+        &played,
+        &["t3 get 2: {frameNumber*:1,totalRuntime*:0,tickNumber*:0,sceneHidden*:false,totalRuntimeF64*:NaN}!x |"],
     );
 }
 
@@ -1312,7 +1448,7 @@ fn the_core_makes_the_values_it_is_sure_of() {
     }
 }
 
-// And that it makes them for those three components alone: a Billboard is a message the core
+// And that it makes them for those four components alone: a Billboard is a message the core
 // could read as well as any, and is not one it has been held to the SDK on.
 #[test]
 #[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]

@@ -50,11 +50,11 @@ handed where the scene's time went. How the hosts run it and what it can call is
   that waits for another transport before the engine's writes them when it works out its own
   messages, so that what a scene changes during the wait is the next tick's.
 - `src/decode.rs`: a value's object made by the core from the bytes the engine sent, for
-  Transform, TweenState and Material, where it is sure to make the object the SDK's decoder
+  Transform, TweenState, Material and EngineInfo, where it is sure to make the object the SDK's decoder
   makes: the generated type's base object, every key in declared order at its default, a
   `oneof` as `{ $case, member }`, the last value read winning. Anything else is "not mine" and
   the SDK's decoder is called as before: a component that is not listed; a message with a
-  list, a map, a 64-bit number, bytes, a double or a fixed or zigzag integer in it; a
+  list, a map, a 64-bit integer, bytes or a fixed or zigzag integer in it; a
   Transform of fewer than forty-four bytes; a key of 0, a group, a field cut short or running
   past the message it is in; a 32-bit number in more than five bytes (which is how an encoder
   writes one below zero); a known field written as another kind; text that is not UTF-8. The

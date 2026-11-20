@@ -124,8 +124,8 @@ hosts, deployed or in preview, and costs nothing while no one asks.
 - A function is its name and file. One with no name counts as one function for each place
   it made a call from.
 - A line and column are where the function last made a call, not the line that was running.
-- Time the guest's own code or the host took (the native core, a call that answers at once)
-  goes to the script that ran next, which is most often what called it.
+- Time in a function that is not the script's (a built-in such as `Array.prototype.sort`, the
+  native core, a call the host answers at once) is its caller's own, at the line of the call.
 - A scene whose `main` is a wasm module, and a scene run in V8 or in the worker's own
   JavaScript engine, answers that no profile is kept.
 

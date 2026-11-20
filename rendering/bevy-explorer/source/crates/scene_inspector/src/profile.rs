@@ -312,8 +312,8 @@ fn taken(title: &str, seconds: u32, profile: &SceneProfile) -> Result<Taken, Str
         text.push_str(&all.join("\n"));
         text.push_str(
             "\n\nA line and column are where the function last made a call, not the line that \
-             was running.\nTime in the engine's own code goes to the script that ran next, most \
-             often its caller.\n",
+             was running.\nTime in a built-in or in the engine's own code is its caller's own, at \
+             the line of the call.\n",
         );
     }
     if unplaced_ms > 0.01 * total_ms {

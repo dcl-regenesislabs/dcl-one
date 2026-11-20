@@ -18,6 +18,9 @@
 # wrote before: ordinary objects and arrays from how the interpreter keeps them, and a number
 # of few digits by the guest (`quickjs-json-plain.patch`, which calls `src/number.rs`). An
 # SDK 6 scene writes every component every frame to see whether it changed.
+# And with one setting, which changes nothing QuickJS does until it is set: how many calls and
+# jumps of a script go by between two calls of the interrupt handler
+# (`quickjs-interrupt-period.patch`, for `src/profile.rs`).
 # The copy is made under `js-guest/target`, again whenever the patches change.
 #
 # `rquickjs-sys` builds QuickJS for wasm32 against a libc it carries, so all it needs is a C

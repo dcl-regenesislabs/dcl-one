@@ -2,10 +2,16 @@
 //! noted each so many milliseconds of script time, and handed over when the host says to stop.
 //!
 //! QuickJS calls the handler below every so many calls and jumps of the script it runs, and the
-//! stack is the one a new `Error` is given. Time counts only inside an entry point, and a note
-//! carries all of it since the one before, so the notes add up to the time the scene took. What
-//! the guest's own code or the host took between two looks goes to the script running at the
-//! second, which is usually what called it.
+//! stack is the one a new `Error` is given. While the host asks, that is every `PERIOD` of them
+//! and as each call of a function that is not a script's returns
+//! (`quickjs-interrupt-period.patch`): often enough that the clock says which look is noted, and
+//! not how many calls and jumps the script running makes. What such a call took is the calling
+//! function's own time, at the line of the call.
+//!
+//! Time counts only inside an entry point. A stack is noted at the first look after each mark,
+//! and carries the time from the mark before to that mark, so the notes add up to the time the
+//! scene took. The marks are a varying time apart, half the interval asked for to half as much
+//! again: updates that are all alike are then not always looked at in the same place.
 //!
 //! A frame's line and column are where that function last made a call, which for the function
 //! on top is not the line being run.
@@ -26,11 +32,27 @@ const MOST_BYTES: usize = 1024 * 1024;
 
 const VERSION: u32 = 1;
 
+// how many calls and jumps of the script go by between two looks
+const PERIOD: c_int = 100;
+
+// `quickjs-interrupt-period.patch`
+extern "C" {
+    fn JS_SetInterruptPeriod(ctx: *mut qjs::JSContext, period: c_int);
+}
+
 struct Profile {
     interval_ms: f64,
+    // how long after the last mark the next one is
+    next_ms: f64,
+    // what the times between marks are drawn from: never 0
+    drawn: u32,
     // when the time not yet counted began: `None` outside an entry point
     since: Option<f64>,
-    // time counted that no note carries yet
+    // the looks since then, and what one takes, which is not the scene's time: it is found as
+    // the host asks, and a script that calls many short functions has a look for each
+    looks: u32,
+    look_ms: f64,
+    // time counted since the last mark
     owed_ms: f64,
     notes: u32,
     // time by stack, as QuickJS writes one
@@ -62,6 +84,7 @@ pub(crate) fn entered() -> Entered {
     PROFILE.with(|profile| {
         if let Some(profile) = profile.borrow_mut().as_mut() {
             profile.since = Some(unsafe { super::now_ms() });
+            profile.looks = 0;
         }
     });
     Entered
@@ -72,27 +95,78 @@ impl Drop for Entered {
         PROFILE.with(|profile| {
             if let Some(profile) = profile.borrow_mut().as_mut() {
                 if let Some(since) = profile.since.take() {
-                    profile.owed_ms += unsafe { super::now_ms() } - since;
+                    profile.owed_ms += profile.gone(unsafe { super::now_ms() }, since);
                 }
             }
         });
     }
 }
 
+impl Profile {
+    // how long after a mark the next one is: half the interval to half as much again
+    fn draw(&mut self) -> f64 {
+        self.drawn ^= self.drawn << 13;
+        self.drawn ^= self.drawn >> 17;
+        self.drawn ^= self.drawn << 5;
+        self.interval_ms * (0.5 + f64::from(self.drawn) / (f64::from(u32::MAX) + 1.0))
+    }
+
+    // the scene's time from `since` to `now`: what the looks in it took is left out
+    fn gone(&self, now: f64, since: f64) -> f64 {
+        now - since - f64::from(self.looks) * self.look_ms
+    }
+}
+
+// how many times looks are timed as the host asks, each for how long, and how many at most
+const TIMINGS: u32 = 4;
+const TIMED_MS: f64 = 0.5;
+const TIMED_LOOKS: u32 = 50_000;
+
 pub(crate) fn start(ctx: &Ctx<'_>, interval_ms: f64) {
+    let raw = ctx.as_raw().as_ptr();
     PROFILE.with(|profile| {
+        // no mark is reached while looks are timed
         *profile.borrow_mut() = Some(Profile {
             interval_ms: interval_ms.max(0.1),
-            since: None,
+            next_ms: f64::INFINITY,
+            drawn: 0x9e37_79b9,
+            since: Some(0.0),
+            looks: 0,
+            look_ms: 0.0,
             owed_ms: 0.0,
             notes: 0,
             stacks: HashMap::new(),
             kept_bytes: 0,
             unplaced_ms: 0.0,
-        })
+        });
     });
-    let raw = ctx.as_raw().as_ptr();
-    unsafe { qjs::JS_SetInterruptHandler(qjs::JS_GetRuntime(raw), Some(look), raw.cast()) };
+    // the least of a few timings: the first are of code the host has yet to make quick
+    let mut look_ms = f64::INFINITY;
+    for _ in 0..TIMINGS {
+        let began = unsafe { super::now_ms() };
+        let (mut now, mut looks) = (began, 0);
+        while now - began < TIMED_MS && looks < TIMED_LOOKS {
+            unsafe { look(std::ptr::null_mut(), raw.cast()) };
+            looks += 1;
+            // (one more reading of the clock for every 64 looks, which each read it once)
+            if looks % 64 == 0 {
+                now = unsafe { super::now_ms() };
+            }
+        }
+        look_ms = look_ms.min((unsafe { super::now_ms() } - began) / f64::from(looks.max(1)));
+    }
+    PROFILE.with(|profile| {
+        if let Some(profile) = profile.borrow_mut().as_mut() {
+            profile.look_ms = look_ms;
+            profile.since = None;
+            profile.looks = 0;
+            profile.next_ms = profile.draw();
+        }
+    });
+    unsafe {
+        qjs::JS_SetInterruptHandler(qjs::JS_GetRuntime(raw), Some(look), raw.cast());
+        JS_SetInterruptPeriod(raw, PERIOD);
+    }
 }
 
 /// Stops, and answers with what was noted: a version, the time counted, the time of the notes
@@ -100,7 +174,10 @@ pub(crate) fn start(ctx: &Ctx<'_>, interval_ms: f64) {
 /// and text. Numbers are little-endian, times `f64` milliseconds, the rest `u32`.
 pub(crate) fn stop(ctx: &Ctx<'_>) -> Option<Vec<u8>> {
     let raw = ctx.as_raw().as_ptr();
-    unsafe { qjs::JS_SetInterruptHandler(qjs::JS_GetRuntime(raw), None, std::ptr::null_mut()) };
+    unsafe {
+        qjs::JS_SetInterruptHandler(qjs::JS_GetRuntime(raw), None, std::ptr::null_mut());
+        JS_SetInterruptPeriod(raw, 0);
+    }
     let profile = PROFILE.with(|profile| profile.borrow_mut().take())?;
     let counted = profile.stacks.values().sum::<f64>() + profile.unplaced_ms + profile.owed_ms;
     let mut out = Vec::with_capacity(32 + profile.kept_bytes + 12 * profile.stacks.len());
@@ -129,11 +206,20 @@ unsafe extern "C" fn look(_runtime: *mut qjs::JSRuntime, opaque: *mut c_void) ->
         let Some(since) = profile.since else {
             return;
         };
-        let ms = profile.owed_ms + unsafe { super::now_ms() } - since;
-        if ms < profile.interval_ms {
+        profile.looks += 1;
+        let mut owed = profile.owed_ms + profile.gone(unsafe { super::now_ms() }, since);
+        if owed < profile.next_ms {
             return;
         }
-        profile.owed_ms = 0.0;
+        // every mark gone by since the last look is this stack's: more than one where what ran
+        // between the two looks took longer than the marks are apart
+        let mut ms = 0.0;
+        while owed >= profile.next_ms {
+            ms += profile.next_ms;
+            owed -= profile.next_ms;
+            profile.next_ms = profile.draw();
+        }
+        profile.owed_ms = owed;
         profile.notes += 1;
         match unsafe { stack(opaque.cast()) } {
             Some(stack) => match profile.stacks.get_mut(&stack) {
@@ -146,8 +232,9 @@ unsafe extern "C" fn look(_runtime: *mut qjs::JSRuntime, opaque: *mut c_void) ->
             },
             None => profile.unplaced_ms += ms,
         }
-        // the look itself is not the scene's time
+        // writing the stack is not the scene's time
         profile.since = Some(unsafe { super::now_ms() });
+        profile.looks = 0;
     });
     0
 }

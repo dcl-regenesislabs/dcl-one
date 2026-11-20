@@ -1965,7 +1965,9 @@ mod tests {
             function hot() {
                 const start = Date.now();
                 let turns = 0;
-                while (Date.now() - start < 20) turns += 1;
+                // (the clock is read now and then: a look is taken as each reading returns,
+                // and what the looks take is not counted)
+                while (Date.now() - start < 20) for (let i = 0; i < 2000; i++) turns += 1;
                 return turns;
             }
             function quick() {
@@ -1999,11 +2001,12 @@ mod tests {
 
         let profile = played.profile.expect("no profile").expect("refused");
         assert_eq!(profile.ticks, 5);
-        // five updates of about twenty milliseconds, a sample each millisecond of them
+        // five updates of about twenty milliseconds, less what looking took of them (which is
+        // more in a host built without optimisation), a sample each millisecond of the rest
         let counted_ms = profile.counted_ms;
-        assert!((90.0..200.0).contains(&counted_ms), "{counted_ms}");
+        assert!((60.0..200.0).contains(&counted_ms), "{counted_ms}");
         assert!(profile.unplaced_ms < 2.0, "{}", profile.unplaced_ms);
-        assert!((70..200).contains(&profile.samples), "{}", profile.samples);
+        assert!((40..200).contains(&profile.samples), "{}", profile.samples);
         let stacks = profile.stacks;
         let under_hot: f64 = stacks
             .iter()
@@ -2020,6 +2023,67 @@ mod tests {
         assert!(
             logged.contains("stack: the scene's own, limit 1"),
             "{logged}"
+        );
+    }
+
+    // The time a script spends in built-in functions is seen as theirs' callers', however few
+    // jumps and calls of its own the script makes meanwhile: `sorts` is last in an update and
+    // nothing but a few long built-in calls, `loops` is nothing but jumps and takes a fraction
+    // of the time, and most of the time is under `sorts`.
+    #[test]
+    #[ignore = "needs the guest built: see scene-runtime/README.md"]
+    fn a_profile_sees_the_time_built_in_functions_take() {
+        let source = r#"
+            const { crdtSendToRenderer } = require('~system/EngineApi');
+            const names = [];
+            for (let i = 0; i < 1500; i++) names.push("name" + (i * 7919) % 1000);
+            function loops() {
+                let sum = 0;
+                for (let i = 0; i < 100000; i++) sum += i;
+                return sum;
+            }
+            function sorts() {
+                let length = 0;
+                for (let i = 0; i < 60; i++) {
+                    length += names.join(",").split(",").length + names.slice().sort().length;
+                }
+                return length;
+            }
+            module.exports.onUpdate = async function () {
+                await crdtSendToRenderer({ data: new Uint8Array(0) });
+                loops();
+                sorts();
+            };
+        "#;
+        let wasm = std::fs::read(format!("{GUESTS}/built/js_guest.wasm"))
+            .expect("build the interpreter guest first");
+        let module = Module::new(&ENGINE, wasm).unwrap();
+        let scene_js = SceneJsFile(std::sync::Arc::new(source.to_owned()));
+        let engine = Engine {
+            profiles: Some((2, 5000)),
+            ..Default::default()
+        };
+        let played = play_against(
+            engine,
+            run_in_container(Code::Interpreter(module), scene_js),
+            14,
+        );
+
+        let profile = played.profile.expect("no profile").expect("refused");
+        assert!(profile.samples > 30, "{}", profile.samples);
+        let under = |name: &str| -> f64 {
+            profile
+                .stacks
+                .iter()
+                .filter(|(_, stack)| stack.contains(&format!("at {name} (")))
+                .map(|(ms, _)| ms)
+                .sum()
+        };
+        let (loops, sorts) = (under("loops"), under("sorts"));
+        assert!(
+            sorts > 0.6 * profile.counted_ms && sorts > 2.0 * loops,
+            "{sorts} under sorts and {loops} under loops, of {}",
+            profile.counted_ms
         );
     }
 

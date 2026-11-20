@@ -97,14 +97,21 @@ handed where the scene's time went. How the hosts run it and what it can call is
   `dcl_profile_start(interval_ms)` and `dcl_profile_stop()`, which a host calls between entry
   points, the running script's stack is noted each `interval_ms` of the time the guest spends
   inside an entry point, and the stop hands the host the time under each stack
-  (`profile_put`, of `dcl_engine`). QuickJS calls a handler every ten thousand calls and jumps
-  of the script it runs, which is where a stack is taken: it is the one a new `Error` would be
-  given, written without the scene's own `Error.prepareStackTrace` or `stackTraceLimit`, both
-  of which are left as the scene has them. A note carries all the time since the one before, so
-  the notes add up to the time the scene's updates took; what the guest's own code or the host
-  took between two looks goes to the script running at the second. A frame's line and column
-  are where that function last made a call. Stacks are kept up to a mebibyte of text. Nothing
-  runs outside those two calls.
+  (`profile_put`, of `dcl_engine`). QuickJS calls a handler every so many calls and jumps of
+  the script it runs, which is where the clock is read and a stack may be taken. Between those
+  two calls that is every hundred of them, and as each call of a function that is not a
+  script's returns (`quickjs-interrupt-period.patch`): a built-in, the native core, a call the
+  host answers. That is often enough for the clock to say where a stack is taken, and what
+  such a call took is its caller's own time, at the line of the call. The stack is the one a
+  new `Error` would be given, written without the scene's own `Error.prepareStackTrace` or
+  `stackTraceLimit`, both of which are left as the scene has them. A stack is taken at the
+  first look after each mark, the marks are from half the interval to half as much again
+  apart, so that updates which are all alike are not always looked at in the same place, and
+  a note carries the time between two marks, so the notes add up to the time the scene's
+  updates took. What a look itself takes is timed as the profile starts and left out. A
+  frame's line and column are where that function last made a call. Stacks are kept up to a
+  mebibyte of text. Outside those two calls QuickJS does as it does unpatched, but for one
+  comparison as such a call returns.
 - `src/web.js`: what a scene expects of a browser, over the `Http` and `WebSocket` services:
   `fetch`, `Headers`, `Request`, `Response`, `AbortController`, `URL`, `URLSearchParams`, `atob`,
   `btoa` and `WebSocket`. A socket is a call that answers with a stream of events.

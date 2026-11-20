@@ -1167,6 +1167,35 @@ pub fn hold(ctx: Ctx<'_>, resume: Opt<bool>, only: Opt<u32>) -> Result<Vec<u32>>
     Ok(written)
 }
 
+/// `pending(holding)`: the numbers of the components the core writes that have anything to
+/// tell, which is what `updates` looks for before it makes anything and what `hold` writes
+/// from: entities changed, entities to send again, values the core wrote itself. An SDK that
+/// goes through its components one by one asks this once and leaves out the rest, where it
+/// would have asked each of them.
+///
+/// With `holding`, what is held is what the next `flush` sends, though nothing has been held
+/// yet: as after a `hold` of one component that found nothing to write.
+pub fn pending(holding: Opt<bool>) -> Vec<u32> {
+    if holding.0 == Some(true) {
+        HELD.with(|held| {
+            held.borrow_mut().get_or_insert_with(Vec::new);
+        });
+    }
+    with(|core| {
+        core.components
+            .iter()
+            .filter(|component| {
+                component.sent.as_ref().is_some_and(|sent| {
+                    !(component.dirty.is_empty()
+                        && component.resend.is_empty()
+                        && sent.own.is_empty())
+                })
+            })
+            .map(|component| component.id)
+            .collect()
+    })
+}
+
 /// `flush(deleted, extra)`: write every component's changes, the caller's own messages after
 /// them and a delete for each removed entity, and send the lot to the engine.
 pub fn flush<'js>(

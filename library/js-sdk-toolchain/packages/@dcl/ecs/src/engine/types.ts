@@ -68,6 +68,8 @@ export type PreEngine = Pick<
   getSystems: () => SystemItem[]
   /** Offer the host's native core to every component, those defined later included. */
   useNativeCore: (core: NativeCore) => void
+  /** A number that is another whenever a component has been defined or taken away. */
+  componentsVersion: () => number
 }
 
 /**

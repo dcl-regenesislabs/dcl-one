@@ -116,6 +116,15 @@ export type NativeCore = {
    */
   hold?(resume?: boolean, only?: number): number[]
   /**
+   * The numbers of the components the core writes that have anything to tell: one of any other
+   * has no `updates` and nothing for `hold` to write. For going through the components one by
+   * one without asking each.
+   *
+   * With `holding`, the next `flush` sends what is held and looks for no others even if
+   * nothing has been held yet, as after a `hold` of one component that had nothing to write.
+   */
+  pending?(holding?: boolean): number[]
+  /**
    * What the component's value for `entity` is written as, as it is now, whether the value is
    * the component's or one the core wrote itself. Undefined: it has none. The entity is the
    * key the component has the value under, which a scene can make something other than a

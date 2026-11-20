@@ -18,8 +18,12 @@ import { LastWriteWinElementSetComponentDefinition, ComponentType, ValidateCallb
 import { Entity } from './entity'
 import { DeepReadonly, deepReadonly } from './readonly'
 
-// what a component with nothing changed has to say of its changes
-const NO_UPDATES: Iterable<CrdtMessageBody> = Object.freeze([] as CrdtMessageBody[])
+/**
+ * What a component with nothing changed has to say of its changes: nothing of a scene's ran
+ * to find that out.
+ * @internal
+ */
+export const NO_UPDATES: Iterable<CrdtMessageBody> = Object.freeze([] as CrdtMessageBody[])
 
 export function incrementTimestamp(entity: Entity, timestamps: Map<Entity, number>): number {
   const newTimestamp = (timestamps.get(entity) || 0) + 1

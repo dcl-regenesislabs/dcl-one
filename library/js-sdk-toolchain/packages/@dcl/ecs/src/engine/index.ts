@@ -40,6 +40,8 @@ function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
 
   let sealed = false
   let nativeCore: NativeCore | undefined
+  // another number whenever a component is defined or taken away (`componentsVersion`)
+  let componentsChanges = 0
 
   function useNativeCore(core: NativeCore) {
     nativeCore = core
@@ -123,6 +125,7 @@ function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
       )
     }
     componentsDefinition.set(componentId, component)
+    componentsChanges += 1
     return component
   }
 
@@ -142,6 +145,7 @@ function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
       builtWith
     )
     componentsDefinition.set(componentId, newComponent)
+    componentsChanges += 1
     if (nativeCore) newComponent.__useNativeCore?.(nativeCore)
     return newComponent as components.LastWriteWinElementSetComponentDefinition<T>
   }
@@ -161,6 +165,7 @@ function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
     if (sealed) throw new Error('Engine is already sealed. No components can be added at this stage')
     const newComponent = createValueSetComponentDefinitionFromSchema<T>(componentName, componentId, schema, options)
     componentsDefinition.set(componentId, newComponent)
+    componentsChanges += 1
     if (nativeCore) newComponent.__useNativeCore?.(nativeCore)
     return newComponent as components.GrowOnlyValueSetComponentDefinition<T>
   }
@@ -191,6 +196,7 @@ function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
     }
 
     componentsDefinition.set(componentId, newComponent)
+    componentsChanges += 1
     // (a core that keeps the stores takes every component's: one that only writes them has
     // no use for a component of a scene's own, and declines it whenever it is offered)
     if (nativeCore?.store) newComponent.__useNativeCore?.(nativeCore)
@@ -291,6 +297,7 @@ function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
     const componentId =
       typeof componentIdOrName === 'number' ? componentIdOrName : componentNumberFromName(componentIdOrName)
     componentsDefinition.delete(componentId)
+    componentsChanges += 1
   }
 
   components.Transform({ defineComponentFromSchema })
@@ -322,7 +329,8 @@ function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
     entityContainer,
     componentsIter,
     seal,
-    useNativeCore
+    useNativeCore,
+    componentsVersion: () => componentsChanges
   }
 }
 /**

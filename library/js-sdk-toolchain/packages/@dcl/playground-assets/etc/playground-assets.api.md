@@ -2433,6 +2433,7 @@ export type NativeCore = {
         written: number[];
     };
     hold?(resume?: boolean, only?: number): number[];
+    pending?(holding?: boolean): number[];
     bytes(componentId: number, entity: number): Uint8Array | undefined;
     differs(componentId: number, entity: number, bytes: Uint8Array): boolean;
     builtWith?(sdk: BuiltWith): void;

@@ -1464,12 +1464,20 @@ const OLDER: &[Case] = &[
     quiet("input-polling", 50),
 ];
 
+/// The SDK that scene is built with.
+const OLDER_SDK: Sdk = (7, 21, 1);
+
 // A bundle of an SDK from before 7.22.3. Such an SDK sends every component a scene takes with
 // `getMutable`, with a newer timestamp each time, changed or not; the library's engine and the
 // core compare with what was last sent and send nothing for one that is the same. An engine
 // applies a newer timestamp whatever the value, so those are two scenes to it. The rewrite
 // knows which kind of SDK the bundle has (learnt from the reference build's code) and says so
 // in the config; the engine then forgets what it last sent of a component as it is taken.
+//
+// Its user interface is the core's to render, as any rewritten bundle's, and differs from the
+// original's in a `UiTransform` where `INTERFACE_DIFFERS` has a case for an SDK this old. In
+// `sweep-transform` that is `scrollPosition` and `scrollVisible`: the sweep gives them as the
+// component has them, which the core writes, and this SDK's adapter reads a name or a point.
 #[test]
 #[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_bundle_of_an_sdk_that_sent_whatever_was_touched_still_does() {
@@ -1481,7 +1489,16 @@ fn a_bundle_of_an_sdk_that_sent_whatever_was_touched_still_does() {
         ("the rewritten in the guest", In::Guest, &rewritten),
         OLDER,
     );
-    assert!(differing.is_empty(), "{:#?}", names(&differing));
+    for (case, lines) in &differing {
+        assert!(!lines.is_empty(), "{case} differs in something else");
+        for line in lines {
+            let written = line.starts_with("put ") && line.contains(" component 1050 at ");
+            assert!(written, "{case}: {line}");
+        }
+    }
+    if std::env::var("DCL_RETROFIT_CASE").is_err() {
+        assert_eq!(names(&differing), differing_on_a_core(OLDER_SDK, OLDER));
+    }
     // a control: the original as it is, in the guest
     let differing = compare(
         "a control, for an older sdk",
@@ -2532,11 +2549,13 @@ fn a_bundle_of_a_published_release_differs_only_where_its_sdk_was_since_fixed() 
 
 /// What the react-ecs of the Explorer's own SDK builds has that a published release has not
 /// (`rewrite-inputs/explorer`): drag listeners, listeners given the event, a video behind an
-/// element, and a tree rendered to a texture.
+/// element, a tree rendered to a texture, and where an element is scrolled to and which of its
+/// bars are shown, as a creator says them.
 const OF_THE_EXPLORERS_BUILDS: &[Case] = &[
     quiet("explorer-drags", 18),
     quiet("explorer-video", 12),
     quiet("explorer-texture", 12),
+    quiet("explorer-scroll", 16),
 ];
 
 fn of_the_explorers_build() -> (String, String) {
@@ -2548,7 +2567,8 @@ fn of_the_explorers_build() -> (String, String) {
 
 // A bundle of one of the Explorer's own SDK builds has its user interface rendered by the core
 // too: the core's renderer registers the three drag listeners, gives every listener the event,
-// writes a video as a background, and makes a tree rendered to a texture under its entity.
+// writes a video as a background, makes a tree rendered to a texture under its entity, and
+// reads a scroll bar's name and an element's name or a point to scroll to.
 #[test]
 #[ignore = "needs the guest built, and the rewrite inputs built"]
 fn a_bundle_of_the_explorers_own_sdk_has_its_interface_rendered_by_the_core() {

@@ -504,6 +504,16 @@ fn overflow(name: &str) -> Option<Overflow> {
     })
 }
 
+fn show_scroll_bar(name: &str) -> Option<ShowScrollBar> {
+    Some(match name {
+        "both" => ShowScrollBar::Both,
+        "vertical" => ShowScrollBar::OnlyVertical,
+        "horizontal" => ShowScrollBar::OnlyHorizontal,
+        "hidden" => ShowScrollBar::Hidden,
+        _ => return None,
+    })
+}
+
 fn pointer_filter(name: &str) -> Option<PointerFilter> {
     Some(match name {
         "none" => PointerFilter::None,
@@ -958,14 +968,43 @@ impl<'js> Keys<'js> {
         })
     }
 
+    // Where to scroll to, as the component has it (`{ value: { $case, .. } }`), or as a creator
+    // says it: the name of an element, or a point.
     fn scroll(&self, value: &Value<'js>) -> Result<Scroll<'js>> {
-        let Some(union) = value
-            .as_object()
-            .map(|object| object.get::<_, Value>(self.value.clone()))
-        else {
+        if value.as_string().is_some_and(filled) {
+            return Ok(Scroll::Reference(self.text(value)?));
+        }
+        let Some(given) = value.as_object() else {
             return Ok(Scroll::Unset);
         };
-        let union = union?;
+        let point = |position: &Value<'js>| -> Result<Scroll<'js>> {
+            let axis = |name: &Atom<'js>| -> Result<f32> {
+                let Some(position) = position.as_object() else {
+                    return Ok(0.0);
+                };
+                let along: Value = position.get(name.clone())?;
+                Ok(if absent(&along) {
+                    0.0
+                } else {
+                    number(&along)? as f32
+                })
+            };
+            Ok(Scroll::Position {
+                x: axis(&self.x)?,
+                y: axis(&self.y)?,
+            })
+        };
+        let union: Value = given.get(self.value.clone())?;
+        if absent(&union) {
+            let along = |name: &Atom<'js>| -> Result<bool> {
+                Ok(!absent(&given.get::<_, Value>(name.clone())?))
+            };
+            return if along(&self.x)? || along(&self.y)? {
+                point(value)
+            } else {
+                Ok(Scroll::Unset)
+            };
+        }
         let Some(union) = union.as_object() else {
             return Ok(Scroll::Unset);
         };
@@ -976,24 +1015,7 @@ impl<'js> Keys<'js> {
             None => return Ok(Scroll::Unset),
         };
         Ok(match case.as_str() {
-            "position" => {
-                let position: Value = union.get(self.position.clone())?;
-                let axis = |name: &Atom<'js>| -> Result<f32> {
-                    let Some(position) = position.as_object() else {
-                        return Ok(0.0);
-                    };
-                    let along: Value = position.get(name.clone())?;
-                    Ok(if absent(&along) {
-                        0.0
-                    } else {
-                        number(&along)? as f32
-                    })
-                };
-                Scroll::Position {
-                    x: axis(&self.x)?,
-                    y: axis(&self.y)?,
-                }
-            }
+            "position" => point(&union.get(self.position.clone())?)?,
             "reference" => Scroll::Reference(self.text(&union.get(self.reference.clone())?)?),
             _ => Scroll::Unset,
         })
@@ -1071,12 +1093,20 @@ impl<'js> Keys<'js> {
                 Layout::BorderColor => transform.border_color = self.border_color(&value)?,
                 Layout::ElementId => read.element_id = Some(self.text(&value)?),
                 Layout::ScrollPosition => read.scroll = Some(self.scroll(&value)?),
+                // by name, as a creator says it, or by number, as the component has it
                 Layout::ScrollVisible => {
-                    transform.scroll_visible = Some(match whole(&value)? {
-                        1 => ShowScrollBar::OnlyVertical,
-                        2 => ShowScrollBar::OnlyHorizontal,
-                        3 => ShowScrollBar::Hidden,
-                        _ => ShowScrollBar::Both,
+                    let named = match value.as_string() {
+                        Some(string) => show_scroll_bar(string.clone().to_cstring()?.as_str()),
+                        None => None,
+                    };
+                    transform.scroll_visible = Some(match named {
+                        Some(named) => named,
+                        None => match whole(&value)? {
+                            1 => ShowScrollBar::OnlyVertical,
+                            2 => ShowScrollBar::OnlyHorizontal,
+                            3 => ShowScrollBar::Hidden,
+                            _ => ShowScrollBar::Both,
+                        },
                     })
                 }
             }

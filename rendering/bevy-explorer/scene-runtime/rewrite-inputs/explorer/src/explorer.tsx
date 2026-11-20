@@ -1,6 +1,7 @@
 // What the react-ecs of the Explorer's own SDK builds has that a published release has not: drag
-// listeners, listeners that are given the event, a video behind an element, and a tree that is
-// rendered to a texture.
+// listeners, listeners that are given the event, a video behind an element, a tree that is
+// rendered to a texture, and props for where an element is scrolled to and which of its bars
+// are shown.
 //
 // As in `cases/interaction`, the scene plays the player: a system writes the results the engine
 // would. The entities of a tree are numbered in the order they are made, children before their
@@ -157,8 +158,37 @@ function texture() {
   }, BEFORE_UI - 1)
 }
 
+const BARS = ['both', 'hidden', 'horizontal', 'vertical'] as const
+const TO = [undefined, 'second', { x: 0.5, y: 1 }, 'first', { x: 0, y: 0 }, { x: 0, y: 0.25 }]
+
+// An element that scrolls: which of its bars are shown, by name, and where it is scrolled to, by
+// the name of an element in it or by a point. Each comes and goes.
+function Scrolls() {
+  const t = clock.t
+  return (
+    <UiEntity
+      uiTransform={{
+        width: 200,
+        height: 100,
+        flexDirection: 'column',
+        overflow: 'scroll',
+        scrollVisible: t < 2 ? undefined : BARS[(t >> 1) % BARS.length],
+        scrollPosition: TO[(t >> 1) % TO.length]
+      }}
+    >
+      <UiEntity uiTransform={{ width: 180, height: 80, elementId: 'first' }} />
+      <UiEntity uiTransform={{ width: 180, height: 80, elementId: 'second' }} />
+    </UiEntity>
+  )
+}
+
+function scroll() {
+  ReactEcsRenderer.setUiRenderer(Scrolls)
+}
+
 export const explorer: Record<string, () => void> = {
   'explorer-drags': drags,
   'explorer-video': video,
-  'explorer-texture': texture
+  'explorer-texture': texture,
+  'explorer-scroll': scroll
 }

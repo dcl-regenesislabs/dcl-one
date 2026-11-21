@@ -124,6 +124,22 @@ fn queries_of_several_components() {
 
 #[test]
 #[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
+fn an_entity_by_its_name() {
+    compare(|| of("store-by-name"), 7);
+    let played = played(of("store-by-name"), 7);
+    assert_logged(
+        &played,
+        &[
+            "t2 one, two, the empty name, none: \"512\" \"513\" \"515\" \"null\"",
+            "t3 two renamed three: \"514\" \"513\"",
+            "t4 and put back: \"514\"",
+            "t5 on the way: 513:three:512:null 515:two:515:516 514:two:515:516 516:late:515:516",
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the guest and scene-runtime/scenes/ui-compare built"]
 fn entities_that_are_not_entity_numbers() {
     compare(|| of("store-odd-keys"), 13);
     let played = played(of("store-odd-keys"), 13);
@@ -333,6 +349,7 @@ fn what_differs_from_the_sdk() {
             "an iterator is [object Generator], [object Generator], [object Generator]",
             // what was deleted is not reached, and what was added is
             "begun before the core at q, with r deleted and 512 added since: s p 512",
+            "a look-up by name reached 515 with rows unpacked",
         ],
     );
     let guest = played_in(of("differs: stores"), 3, false);
@@ -342,6 +359,8 @@ fn what_differs_from_the_sdk() {
             "an iterator is [object Iterator], [object Iterator], [object Iterator]",
             // it goes on through what the component had when the core took it
             "begun before the core at q, with r deleted and 512 added since: r s p",
+            // the core finds the entity itself
+            "a look-up by name reached 515 with no rows unpacked",
         ],
     );
 }

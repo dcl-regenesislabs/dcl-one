@@ -45,6 +45,7 @@ import { tweenStaleReference } from './cases/tween-stale-reference'
 import { storeOrder } from './cases/store-order'
 import { storeLoops } from './cases/store-loops'
 import { storeQueries } from './cases/store-queries'
+import { storeByName } from './cases/store-by-name'
 import { storeOddKeys } from './cases/store-odd-keys'
 import { storeErrors, storeValues } from './cases/store-values'
 import { storeGetter } from './cases/store-getter'
@@ -110,6 +111,7 @@ const cases: Record<string, () => void> = {
   'store-order': storeOrder,
   'store-loops': storeLoops,
   'store-queries': storeQueries,
+  'store-by-name': storeByName,
   'store-odd-keys': storeOddKeys,
   'store-values': storeValues,
   'store-errors': storeErrors,

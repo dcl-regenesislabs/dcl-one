@@ -291,6 +291,9 @@ they are written in shows in the order `onChange` callbacks are called in.
 - `store-queries`: `getEntitiesWith` of several components, a grow-only one and values that are
   a list and a number among them; what a row is made of; components changed as the query goes;
   components with a `get`, `has` or `iterator` of the scene's own; and what is no query.
+- `store-by-name`: `getEntityOrNullByName` with a name two entities have, the empty name and
+  what is no name; a name changed where it is, replaced, removed and put back; and look-ups
+  made in a loop that changes names as it goes.
 - `store-odd-keys`: entities that are not entity numbers (a string, a fraction, `undefined`,
   `null`, NaN, -0, an object and more) through every accessor.
 - `store-values`: which object each accessor hands back (`create` the one it stored, `get` a

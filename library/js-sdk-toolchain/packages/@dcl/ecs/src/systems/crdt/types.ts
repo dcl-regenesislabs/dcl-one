@@ -246,6 +246,12 @@ export type NativeStore = {
    * otherwise (a grow-only component among them, say), and the caller goes through them itself.
    */
   query(components: unknown[]): Iterable<[number, ...unknown[]]> | undefined
+  /**
+   * The entity a loop over `query([component])` comes to first whose value has `value` under
+   * `name` (`===`), or null when it comes to none. Undefined when that query is not the core's
+   * to answer, and the caller goes through the entities itself.
+   */
+  first?(component: unknown, name: string, value: unknown): number | null | undefined
 }
 
 /**

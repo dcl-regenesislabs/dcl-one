@@ -17,9 +17,9 @@ handed where the scene's time went. How the hosts run it and what it can call is
 - `src/store.rs`: the components' own collections, kept by that core (`store` on it;
   `NativeStore` in `@dcl/ecs`). Every last-write-wins component's values and its set of changed
   entities are tables here, a scene's own components included, and the accessors a scene calls
-  most (`has`, `get`, `getOrNull`, `getMutableOrNull`, `iterator`, `dirtyIterator`, and
-  `engine.getEntitiesWith` when every component it is given is one of these) are functions over
-  them. Everything else the SDK does with a component (`create`, `deleteFrom`, writing a
+  most (`has`, `get`, `getOrNull`, `getMutableOrNull`, `iterator`, `dirtyIterator`,
+  `engine.getEntitiesWith` when every component it is given is one of these, and
+  `engine.getEntityOrNullByName`) are functions over them. Everything else the SDK does with a component (`create`, `deleteFrom`, writing a
   component the core cannot write, receiving) is the SDK's own code, run over the tables in
   place of its `Map` and `Set`. A table is in a `Map`'s order and is changed while it is gone
   through as a `Map` is; a key that is no entity number is kept apart as a `Map` keeps it; and

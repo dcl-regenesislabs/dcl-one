@@ -11,7 +11,11 @@
 //   and sees nothing of what comes or goes afterwards. A scene's modules are loaded before the
 //   core arrives and its systems run after, so this takes an iterator made as a module loads
 //   and kept for later.
-import { Entity, engine } from '@dcl/sdk/ecs'
+// - How `engine.getEntityOrNullByName` gets to the entity. The SDK's goes through
+//   `getEntitiesWith`, a row for each entity on the way, and unpacks each with the array's
+//   iterator, which a scene can put its own in the place of. The core finds the entity with no
+//   rows made, so that iterator is not called.
+import { Entity, Name, engine } from '@dcl/sdk/ecs'
 import { Early, Own, entities, inner, say } from '../stores'
 import { firstBeforeTheCore, fromBeforeTheCore } from './store-before-core'
 
@@ -29,4 +33,21 @@ export function storeDiffers() {
   const rest: string[] = []
   for (let step = fromBeforeTheCore.next(); !step.done; step = fromBeforeTheCore.next()) rest.push(letter(step.value[0]))
   say(`begun before the core at ${firstBeforeTheCore}, with r deleted and ${a} added since: ${rest.join(' ')}`)
+
+  // three names, the last of them looked for, with the array's iterator counted meanwhile
+  const named = entities(3)
+  named.forEach((entity, at) => Name.create(entity, { value: `n${at}` }))
+  const unpack = Array.prototype[Symbol.iterator]
+  let unpacked = 0
+  let last: Entity | null = null
+  Array.prototype[Symbol.iterator] = function (this: unknown[]) {
+    unpacked += 1
+    return unpack.call(this)
+  }
+  try {
+    last = engine.getEntityOrNullByName('n2')
+  } finally {
+    Array.prototype[Symbol.iterator] = unpack
+  }
+  say(`a look-up by name reached ${last} with ${unpacked ? 'rows' : 'no rows'} unpacked`)
 }

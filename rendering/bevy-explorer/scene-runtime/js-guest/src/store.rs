@@ -860,22 +860,7 @@ unsafe fn row(ctx: Context, cursor: &Cell<u32>, first: usize, others: &[u16]) ->
     let mut filled = 1;
     let tables = std::iter::once(first).chain(others.iter().map(|other| usize::from(*other)));
     for table in tables {
-        let (value, copy, get) = with(|core| {
-            let component = &core.components[table];
-            let value = component.values.get(key);
-            (
-                value.map(|value| qjs::JS_DupValue(ctx, value)),
-                component.copy,
-                component.own[GET],
-            )
-        });
-        let value = match value {
-            Some(value) => copied(ctx, value, copy, (table, key)),
-            None => {
-                let mut entity = entity;
-                qjs::JS_Call(ctx, get, qjs::JS_UNDEFINED, 1, &mut entity)
-            }
-        };
+        let value = got(ctx, table, key, entity);
         if qjs::JS_IsException(value) {
             for value in &row[..filled] {
                 qjs::JS_FreeValue(ctx, *value);
@@ -886,6 +871,27 @@ unsafe fn row(ctx: Context, cursor: &Cell<u32>, first: usize, others: &[u16]) ->
         filled += 1;
     }
     Some(qjs::JS_NewArrayFrom(ctx, filled as c_int, row.as_ptr()))
+}
+
+/// What a component's `get` answers for an entity a query has come to: the value in its table,
+/// as `get` hands one out, or the SDK's `get` itself for one that is not there.
+unsafe fn got(ctx: Context, table: usize, key: Key, entity: Raw) -> Raw {
+    let (value, copy, get) = with(|core| {
+        let component = &core.components[table];
+        let value = component.values.get(key);
+        (
+            value.map(|value| qjs::JS_DupValue(ctx, value)),
+            component.copy,
+            component.own[GET],
+        )
+    });
+    match value {
+        Some(value) => copied(ctx, value, copy, (table, key)),
+        None => {
+            let mut entity = entity;
+            qjs::JS_Call(ctx, get, qjs::JS_UNDEFINED, 1, &mut entity)
+        }
+    }
 }
 
 /// `return(value)`: what a loop that is left early calls. `{ value, done: true }`, and it is
@@ -1000,6 +1006,56 @@ unsafe extern "C" fn query(ctx: Context, _: Raw, argc: c_int, argv: *mut Raw) ->
     }
     let others = tables[1..length as usize].into();
     iterate(ctx, Kind::Query(others), usize::from(tables[0]))
+}
+
+/// `first(component, name, value)`: the entity a loop over `query([component])` comes to
+/// first whose value has `value` under `name` (`===`), or null when it comes to none: what
+/// `engine.getEntityOrNullByName` looks for, with no row made for each entity on the way.
+/// Nothing when that query is not the core's to answer, and the loop is the SDK's.
+///
+/// Each value is what the query's row would hold, read as the loop reads it: so a scene's
+/// getter runs here as it would there, and what it throws is thrown.
+unsafe extern "C" fn first(ctx: Context, _: Raw, argc: c_int, argv: *mut Raw) -> Raw {
+    let Some(table) = table_of(ctx, argument(argc, argv, 0), true) else {
+        return qjs::JS_UNDEFINED;
+    };
+    let table = usize::from(table);
+    let name = qjs::JS_ValueToAtom(ctx, argument(argc, argv, 1));
+    if name == qjs::JS_ATOM_NULL {
+        return qjs::JS_EXCEPTION;
+    }
+    let wanted = argument(argc, argv, 2);
+    let cursor = with(|core| core.components[table].values.cursor());
+    let found = loop {
+        let next = with(|core| {
+            let (key, _) = core.components[table].values.next(&cursor)?;
+            Some((key, core.key_value(ctx, key)))
+        });
+        let Some((key, entity)) = next else {
+            break qjs::JS_NULL;
+        };
+        let value = got(ctx, table, key, entity);
+        let held = match qjs::JS_IsException(value) {
+            true => value,
+            false => {
+                let held = qjs::JS_GetProperty(ctx, value, name);
+                qjs::JS_FreeValue(ctx, value);
+                held
+            }
+        };
+        if qjs::JS_IsException(held) {
+            qjs::JS_FreeValue(ctx, entity);
+            break held;
+        }
+        let same = qjs::JS_IsStrictEqual(ctx, held, wanted);
+        qjs::JS_FreeValue(ctx, held);
+        if same {
+            break entity;
+        }
+        qjs::JS_FreeValue(ctx, entity);
+    };
+    qjs::JS_FreeAtom(ctx, name);
+    found
 }
 
 type Generic = unsafe extern "C" fn(Context, Raw, c_int, *mut Raw) -> Raw;
@@ -1183,6 +1239,8 @@ pub fn install<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
 
         let function = qjs::JS_NewCFunction2(raw, Some(query), c"query".as_ptr(), 1, generic, 0);
         define(raw, store.as_value().as_raw(), c"query", function);
+        let function = qjs::JS_NewCFunction2(raw, Some(first), c"first".as_ptr(), 3, generic, 0);
+        define(raw, store.as_value().as_raw(), c"first", function);
 
         let atom = |name: &CStr| qjs::JS_NewAtom(raw, name.as_ptr());
         JS.with(|js| -> Result<()> {

@@ -2475,6 +2475,7 @@ export type NativeStore = {
         get: unknown;
     }, copy: (value: any) => unknown): NativeTable | undefined;
     query(components: unknown[]): Iterable<[number, ...unknown[]]> | undefined;
+    first?(component: unknown, name: string, value: unknown): number | null | undefined;
 };
 
 // @alpha

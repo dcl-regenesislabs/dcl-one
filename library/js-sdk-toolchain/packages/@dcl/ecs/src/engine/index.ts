@@ -244,8 +244,19 @@ function preEngine(options?: IEngineOptions, builtWith?: BuiltWith): PreEngine {
     return iterateEntitiesWith(...components)
   }
 
+  // The Name component as it was last defined: `defineComponent` works its number out from
+  // its name every time it is asked.
+  let nameComponent: ReturnType<typeof components.Name> | undefined
+
   function getEntityOrNullByName<T = string>(value: T) {
-    const NameComponent = components.Name({ defineComponent })
+    if (!nameComponent || componentsDefinition.get(nameComponent.componentId) !== nameComponent) {
+      nameComponent = components.Name({ defineComponent })
+    }
+    const NameComponent = nameComponent
+    // A native core that keeps the component's store finds the entity itself: the one the
+    // loop below would come to first.
+    const found = nativeCore?.store?.first?.(NameComponent, 'value', value)
+    if (found !== undefined) return found as Entity | null
     for (const [entity, name] of getEntitiesWith(NameComponent)) {
       if (name.value === value) return entity
     }

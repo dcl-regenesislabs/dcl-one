@@ -305,7 +305,8 @@ State, in every build:
   and tick are in `/current_scene_state`, which reads the scene once the player has landed.
 - `/avatar_state [all|<address>]`: avatars as selected (body shape, wearables, emotes, forced
   slots), as rendered (built or not, wearables by category, hidden categories), the files it
-  could not be built from (`loadFailures`: bodies and wearables its builds leave out, `noBody`
+  could not be built from (`loadFailures`: bodies and wearables its builds leave out, `fetches`
+  for wearables whose fetch failed in the last pass, `noBody`
   when neither its body nor the default body could be built) and the emote
   each plays (with `idle`: whether a triggered emote may take over, which a scene's non-idle
   movement animation does not let it), as a JSON array; the player's by default. The HUD's preview avatars are tagged

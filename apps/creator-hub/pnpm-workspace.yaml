@@ -8,8 +8,6 @@ overrides:
   ws: ^8.18.0
   # One protobufjs for every package that asks for one.
   protobufjs: 7.6.6
-  # @dcl/quests-client asks for the "latest" @dcl/sdk; this keeps it on the workspace's version.
-  '@dcl/quests-client>@dcl/sdk': 7.29.0
   # @dcl/sdk-commands only starts `typescript/lib/tsc` as a process. The tree must have one TypeScript.
   '@dcl/sdk-commands>typescript': 7.0.2
   # extract-zip 2 makes the links of an archive, and a later entry can then write outside the target folder.
@@ -37,7 +35,7 @@ overrides:
   '@types/node-fetch>@types/node': 20.14.9
 patchedDependencies:
   # TypeScript 7 does not export `lib/tsc`. The patch finds the file from the package folder.
-  '@dcl/sdk-commands@7.29.0': patches/@dcl__sdk-commands@7.29.0.patch
+  '@dcl/sdk-commands@7.35.1': patches/@dcl__sdk-commands@7.35.1.patch
 allowBuilds:
   # Writes the .env and package.json that ship in @dcl/inspector's public/bevy-engine.
   '@dcl-regenesislabs/bevy-explorer-web': true
@@ -59,3 +57,9 @@ minimumReleaseAgeExclude:
   - '@dcl/cdn-uploader'
   # Built and published from this repository's Explorer (bevy-explorer-ci.yml).
   - '@dcl-regenesislabs/bevy-explorer-web'
+  # Published from this repository's SDK (sdk-release.yml).
+  - '@dcl/ecs'
+  - '@dcl/js-runtime'
+  - '@dcl/react-ecs'
+  - '@dcl/sdk'
+  - '@dcl/sdk-commands'

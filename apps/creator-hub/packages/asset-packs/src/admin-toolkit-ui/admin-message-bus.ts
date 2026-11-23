@@ -34,16 +34,24 @@ import type { Entity, IEngine, PBVideoPlayer } from '@dcl/ecs';
 import { MessageBus } from '@dcl/sdk/message-bus';
 import { send as commsSend } from '~system/CommunicationsController';
 import { getExplorerComponents } from '../components';
-import { getComponents } from '../definitions';
+import { getComponents, LIVEKIT_STREAM_SRC } from '../definitions';
 import type { IPlayersHelper } from '../types';
 import { isPreview } from './fetch-utils';
 import type { SceneAdmin } from './ModerationControl';
-import { getVideoPlayers } from './VideoControl/utils';
+import { CAST_SRC_PREFIX, getVideoPlayers } from './VideoControl/utils';
 import { clearInterval, setInterval } from './utils';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-type VideoState = Pick<PBVideoPlayer, 'src' | 'playing' | 'volume' | 'loop'>;
+/** The section of the panel that put the room's stream on a screen: its `src` is the same for both. */
+type RoomSource = 'live' | 'dcl-cast';
+const parseRoomSource = (value: unknown): RoomSource | undefined =>
+  value === 'live' || value === 'dcl-cast' ? value : undefined;
+export type VideoSource = 'video-url' | RoomSource;
+type SetVideo = Partial<PBVideoPlayer> & { source?: RoomSource };
+type VideoState = Pick<PBVideoPlayer, 'src' | 'playing' | 'volume' | 'loop'> & {
+  source?: RoomSource;
+};
 
 type AnnouncementState = {
   text: string;
@@ -76,7 +84,9 @@ const MAX_REQUEST_ATTEMPTS = 10;
 // ── Public interface ─────────────────────────────────────────────────────────
 
 export interface AdminMessageBusInstance {
-  emitSetVideo(entity: Entity, props: Partial<PBVideoPlayer>): void;
+  emitSetVideo(entity: Entity, props: SetVideo): void;
+  /** What the screen plays, as every client keeps it from the bus: the one state of every admin's panel. */
+  source(entity: Entity): VideoSource | undefined;
   emitSetAnnouncement(text: string, author?: string, id?: string): void;
   emitClearAnnouncement(): void;
   emitSyncAdmins(): void;
@@ -209,6 +219,11 @@ export function initAdminMessageBus(
       playing: restart ? false : (payload.playing ?? current.playing),
       volume: payload.volume ?? current.volume,
       loop: payload.loop ?? current.loop,
+      // A message with a `src` says which section sent it; any other message keeps it.
+      source:
+        payload.src === undefined
+          ? authoritativeVideo.get(entity)?.source
+          : parseRoomSource(payload.source),
     };
     authoritativeVideo.set(entity, updated);
 
@@ -290,10 +305,26 @@ export function initAdminMessageBus(
       const current = VideoPlayer.getOrNull(entity);
       if (!current) continue;
       const restarting = pendingRestarts.has(entity);
-      if (!restarting && current.src === (screen?.defaultURL || '')) continue;
+      const source = authoritativeVideo.get(entity)?.source;
+      const defaultSrc = screen?.defaultURL || '';
+      const defaultSource =
+        defaultSrc === LIVEKIT_STREAM_SRC
+          ? 'live'
+          : defaultSrc.startsWith(CAST_SRC_PREFIX)
+            ? 'dcl-cast'
+            : undefined;
+      if (!restarting && current.src === defaultSrc && (source ?? defaultSource) === defaultSource)
+        continue;
       const { src, playing, volume, loop } = current;
       // Include the target state so a partial reply cannot stop retries for a missing screen.
-      video.push({ entity: entity as number, src, playing: restarting || playing, volume, loop });
+      video.push({
+        entity: entity as number,
+        src,
+        playing: restarting || playing,
+        volume,
+        loop,
+        source,
+      });
     }
 
     const ta = TextAnnouncements.getOrNull(adminToolkitUiEntity);
@@ -318,6 +349,7 @@ export function initAdminMessageBus(
         playing: vs.playing,
         volume: vs.volume,
         loop: vs.loop,
+        source: parseRoomSource(vs.source),
       });
       const video = VideoPlayer.getMutableOrNull(entity);
       if (!video) continue;
@@ -414,8 +446,15 @@ export function initAdminMessageBus(
   // ── Instance ───────────────────────────────────────────────────────────────
 
   instance = {
-    emitSetVideo(entity: Entity, props: Partial<PBVideoPlayer>) {
+    emitSetVideo(entity: Entity, props: SetVideo) {
       emitMessage(MSG.SET_VIDEO, { entity, ...props } as Record<string, unknown>);
+    },
+
+    source(entity: Entity) {
+      const { src, source } = authoritativeVideo.get(entity) ?? {};
+      if (!src) return undefined;
+      if (!src.startsWith(CAST_SRC_PREFIX)) return 'video-url';
+      return source ?? (src === LIVEKIT_STREAM_SRC ? 'live' : 'dcl-cast');
     },
 
     emitSetAnnouncement(text: string, author?: string, id?: string) {

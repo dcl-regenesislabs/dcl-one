@@ -501,6 +501,30 @@ describe('presentation', () => {
     expect(packets({ ...(ended as Following), topic: true }, [SLIDES]).show).toEqual({ tag: 'none' })
   })
 
+  it('ignores the stop of a replaced presentation', () => {
+    const shown = packets(presenting(), [{ ...SLIDES, id: 'old' }, SLIDES, { type: 'presentation:stopped', id: 'old' }])
+    expect(shown.show).toMatchObject({ tag: 'showing', slides: { id: 'p1' } })
+    expect(packets(shown, [{ type: 'presentation:stopped', id: 'old' }]).show).toEqual(shown.show)
+    expect(packets(shown, [{ type: 'presentation:stopped' }]).show).toEqual({ tag: 'detected' })
+  })
+
+  it('asks for slide state when a presentation bot is directly replaced while the admin is already a presenter', () => {
+    const botB = { ...BOT, identity: 'presentation-bot:2', trackSid: 'TR_B' }
+    // Bot A is showing and the local admin is already a presenter.
+    const [presRead, presSeq] = due(tracks(start('admin'), BOT), 'presenters') as [Following, number]
+    const [asPresenter] = go(presRead, answer(presSeq, 'presenters', 200, { presenters: [ME] }))
+    const showingA = packets(asPresenter as Following, [SLIDES])
+    expect(showingA.show).toMatchObject({ tag: 'showing', slides: { id: 'p1' } })
+    // Bot B's initial state arrives before the track poll switches from A to B and is ignored.
+    const afterEarlyB = packets(showingA, [{ ...SLIDES, id: 'p2', currentSlide: 0 }], botB.identity)
+    expect(afterEarlyB.show).toMatchObject({ tag: 'showing', slides: { id: 'p1' } })
+    // Track poll now switches directly from bot A to bot B: must re-publish presentation:get-state.
+    const [read, seq] = due(afterEarlyB, 'tracks')
+    const [onB, fx] = go(read, { tag: 'tracks', seq, tracks: [botB] })
+    expect((onB as Following).show).toEqual({ tag: 'detected' })
+    expect(fx).toContainEqual({ tag: 'publish', data: GET_STATE })
+  })
+
   it('takes the slide state only from the active presentation track bot', () => {
     // Rejects both ordinary wallets and any other presentation-bot: identity not matching the active track.
     const forged = packets(presenting(), [SLIDES], '0x00000000000000000000000000000000000000ff')

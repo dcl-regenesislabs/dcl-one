@@ -18,8 +18,9 @@ export const fromMeshRenderer = (value: PBMeshRenderer): MeshRendererInput => {
     case 'plane':
       return { mesh: MeshType.MT_PLANE, uvs: getUvs(value.mesh.plane) };
     case 'box':
+      return { mesh: MeshType.MT_BOX, uvs: getUvs(value.mesh.box) };
     default:
-      return { mesh: MeshType.MT_BOX, uvs: getUvs(value.mesh?.box) };
+      return { mesh: MeshType.MT_BOX, uvs: getUvs(undefined) };
   }
 };
 

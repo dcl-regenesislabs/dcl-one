@@ -47,24 +47,29 @@ export const fromTexture = (value: TextureUnion): TextureInput => {
         wrapMode: toString(value.tex.videoTexture.wrapMode, DEFAULT_WRAP_MODE),
         filterMode: toString(value.tex.videoTexture.filterMode, DEFAULT_FILTER_MODE),
       };
-    case 'texture':
-    default: {
-      const src = value?.tex?.texture.src ?? '';
+    case 'texture': {
+      const src = value.tex.texture.src ?? '';
       return {
         src,
         type: Texture.TT_TEXTURE,
-        wrapMode: toString(value?.tex?.texture.wrapMode, DEFAULT_WRAP_MODE),
-        filterMode: toString(value?.tex?.texture.filterMode, DEFAULT_FILTER_MODE),
+        wrapMode: toString(value.tex.texture.wrapMode, DEFAULT_WRAP_MODE),
+        filterMode: toString(value.tex.texture.filterMode, DEFAULT_FILTER_MODE),
         offset: {
-          x: value?.tex?.texture.offset?.x?.toFixed(2) ?? '0',
-          y: value?.tex?.texture.offset?.y?.toFixed(2) ?? '0',
+          x: value.tex.texture.offset?.x?.toFixed(2) ?? '0',
+          y: value.tex.texture.offset?.y?.toFixed(2) ?? '0',
         },
         tiling: {
-          x: value?.tex?.texture.tiling?.x?.toFixed(2) ?? '1',
-          y: value?.tex?.texture.tiling?.y?.toFixed(2) ?? '1',
+          x: value.tex.texture.tiling?.x?.toFixed(2) ?? '1',
+          y: value.tex.texture.tiling?.y?.toFixed(2) ?? '1',
         },
       };
     }
+    default:
+      return {
+        type: Texture.TT_NONE,
+        wrapMode: toString(DEFAULT_WRAP_MODE),
+        filterMode: toString(DEFAULT_FILTER_MODE),
+      };
   }
 };
 

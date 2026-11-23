@@ -4,7 +4,9 @@ import { Color4 } from '@dcl/sdk/math';
 import { isMobile } from '@dcl/sdk/platform';
 import type { IEngine, PointerEventsSystem } from '@dcl/sdk/ecs';
 import type { ISDKHelpers, IPlayersHelper } from '@dcl/asset-packs/dist/definitions';
-import {
+import * as panelApi from '@dcl/asset-packs/dist/admin-toolkit-ui/panel-api';
+
+const {
   state,
   COLORS,
   RADIUS,
@@ -30,7 +32,18 @@ import {
   SharePresentationModal,
   ModalUserList,
   UserListType,
-} from '@dcl/asset-packs/dist/admin-toolkit-ui/panel-api';
+} = panelApi;
+
+// Optional helper added after @dcl/asset-packs@2.30.2: accessed through the namespace so this
+// smart item compiles cleanly against both 2.30.2 and newer library releases.
+type PanelApiExtensions = {
+  selectedTrack?: (engine: IEngine) => string | undefined;
+};
+const panelApiExtensions = panelApi as PanelApiExtensions;
+const getActiveTrackSid = (engine: IEngine) =>
+  panelApiExtensions.selectedTrack
+    ? panelApiExtensions.selectedTrack(engine)
+    : state.videoControl.showcase.activeTrackSid;
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // EDITABLE ADMIN PANEL
@@ -231,23 +244,26 @@ export function renderAdminPanel(
         type={UserListType.BAN}
       />
     ),
-    state.videoControl.showcase.show &&
+    isPlayerAdmin &&
+      state.videoControl.showcase.show &&
       state.videoControl.showcase.onSelectTrack &&
       state.videoControl.showcase.onSetDefault &&
       state.videoControl.showcase.onClose && (
         <SpeakerShowcase
           participants={state.videoControl.participants}
-          activeTrackSid={state.videoControl.showcase.activeTrackSid}
+          activeTrackSid={getActiveTrackSid(engine)}
           onSelectTrack={state.videoControl.showcase.onSelectTrack}
           onSetDefault={state.videoControl.showcase.onSetDefault}
           onClose={state.videoControl.showcase.onClose}
         />
       ),
-    state.videoControl.sharePresentation.show && state.videoControl.sharePresentation.onClose && (
-      <SharePresentationModal
-        onClose={state.videoControl.sharePresentation.onClose}
-        streamingKey={state.videoControl.dclCast?.streamingKey ?? ''}
-      />
-    ),
+    isPlayerAdmin &&
+      state.videoControl.sharePresentation.show &&
+      state.videoControl.sharePresentation.onClose && (
+        <SharePresentationModal
+          onClose={state.videoControl.sharePresentation.onClose}
+          streamingKey={state.videoControl.dclCast?.streamingKey ?? ''}
+        />
+      ),
   ];
 }

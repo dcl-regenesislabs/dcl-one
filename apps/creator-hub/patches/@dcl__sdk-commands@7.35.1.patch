@@ -1,8 +1,8 @@
 diff --git a/dist/logic/bundle.js b/dist/logic/bundle.js
 --- a/dist/logic/bundle.js
 +++ b/dist/logic/bundle.js
-@@ -301,7 +301,13 @@
-     await runTypeChecker(components, options);
+@@ -324,7 +324,13 @@
+     }
  }
  function runTypeChecker(components, options) {
 -    const tsBin = require.resolve('typescript/lib/tsc');

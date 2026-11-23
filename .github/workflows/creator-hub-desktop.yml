@@ -223,7 +223,8 @@ jobs:
         with:
           tag_prefix: "creator-hub@"
           version_format: ${major}.${minor}.${patch}
-          major_pattern: "/^(major|breaking).+/"
+          # Package-scoped breaking commits for workspace packages (e.g. breaking(asset-packs):) do not major-bump Creator Hub.
+          major_pattern: "/^(major|breaking)(\\((creator-hub|desktop)\\))?:/"
           minor_pattern: "/^(minor|feat).+/"
           bump_each_commit: false
           bump_each_commit_patch_pattern: "/^(patch|fix).+/"

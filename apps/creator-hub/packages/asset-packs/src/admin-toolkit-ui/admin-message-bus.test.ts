@@ -281,4 +281,37 @@ describe('Toolkit Restart with the published SDK', () => {
     expect(p.VideoPlayer.get(other)).toMatchObject({ playing: true, position: 0 });
     expect(p.VideoPlayer.get(p.screen)).toMatchObject({ playing: true, position: 0 });
   });
+
+  it('ignores unknown wire source values in SET_VIDEO and SYNC_STATE payloads', () => {
+    const p = setup();
+    const setVideo = comms.handlers.get('admin:set-video')!;
+    setVideo(
+      { entity: p.screen, src: 'livekit-video://current-stream', playing: true, source: 'bogus' },
+      'admin',
+    );
+    // Unknown source is discarded so `source()` falls back to inspecting the screen URL (`live`).
+    expect(p.bus.source(p.screen)).toBe('live');
+    setVideo(
+      { entity: p.screen, src: 'https://example.com/v.m3u8', playing: true, source: 'evil-tab' },
+      'admin',
+    );
+    expect(p.bus.source(p.screen)).toBe('video-url');
+
+    const syncState = comms.handlers.get('admin:sync-state')!;
+    syncState(
+      {
+        video: [
+          {
+            entity: p.screen,
+            src: 'livekit-video://current-stream',
+            playing: true,
+            source: 'unknown-source',
+          },
+        ],
+        announcement: null,
+      },
+      'admin',
+    );
+    expect(p.bus.source(p.screen)).toBe('live');
+  });
 });

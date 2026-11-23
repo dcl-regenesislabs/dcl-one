@@ -58,7 +58,8 @@ jobs:
         with:
           tag_prefix: "@dcl/inspector@"
           version_format: ${major}.${minor}.${patch}
-          major_pattern: "/^(major|breaking).+/"
+          # Package-scoped breaking commits for other workspace packages (e.g. breaking(asset-packs):) do not major-bump @dcl/inspector.
+          major_pattern: "/^(major|breaking)(\\(inspector\\))?:/"
           minor_pattern: "/^(minor|feat).+/"
           bump_each_commit: false
           bump_each_commit_patch_pattern: "/^(patch|fix).+/"

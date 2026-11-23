@@ -1,148 +1,102 @@
+// oxlint-disable-next-line no-unused-vars -- ReactEcs is the JSX factory
 import ReactEcs, { UiEntity } from '@dcl/react-ecs';
 import type { DeepReadonlyObject, Entity, IEngine, PBVideoPlayer } from '@dcl/ecs';
-import { getComponents } from '../../../definitions';
+import { LIVEKIT_STREAM_SRC } from '../../../definitions';
 import type { State } from '../../types';
-import { Button } from '../../Button';
-import { LoadingDots } from '../../Loading';
-import { LIVEKIT_STREAM_SRC } from '../LiveStream';
-import {
-  getDclCastInfo,
-  getActiveStreams,
-  groupTracksByParticipant,
-  resetStreamKey,
-  ensurePresenterRole,
-  type FlattenedTrack,
-} from '../api';
-import { CAST_SRC_PREFIX, createVideoPlayerControls } from '../utils';
-import {
-  openShowcase,
-  closeShowcase,
-  setShowcaseActiveTrack,
-  openSharePresentation,
-  closeSharePresentation,
-  setStream,
-  setParticipants,
-  setDclCastInfo,
-} from '../../actions';
+import { clearInterval, setInterval } from '../../utils';
+import { getActiveStreams, groupTracksByParticipant, type FlattenedTrack } from '../api';
+import { createVideoPlayerControls } from '../utils';
+import { openShowcase, closeShowcase, setParticipants } from '../../actions';
+import { activeCast, castGeneration, castState, keyView, onCastClose, sendCast } from '../../cast';
 import { COLORS, SPACING, TYPE } from '../../theme';
 import { SectionHeader, Icon } from '../../Primitives';
+import { Confirm, KeyStatus } from '../KeyStatus';
 import DclCastInfo from './DclCastInfo';
-import { getDclCastStyles, getDclCastColors } from './styles';
+import PresentationPanel from './PresentationPanel';
 
-async function handleGetDclCastInfo() {
-  const [error, data] = await getDclCastInfo();
-  if (error) {
-    console.error(error);
-    return null;
-  } else {
-    if (data) {
-      setDclCastInfo(data);
-      return data;
-    }
-  }
+let showcase: { engine: IEngine; timer: ReturnType<typeof setInterval> } | undefined;
+let showcaseGen = 0;
+let openingShowcase = false;
+
+/** Cancels any pending showcase fetch and stops the active showcase polling timer. */
+export function abortShowcase(): void {
+  showcaseGen += 1;
+  openingShowcase = false;
+  if (!showcase) return;
+  clearInterval(showcase.engine, showcase.timer);
+  showcase = undefined;
 }
+
+onCastClose(abortShowcase);
 
 const DclCast = ({
   engine,
   state,
   entity,
   video,
-  playerAddress,
 }: {
   engine: IEngine;
   state: State;
   entity: Entity;
   video: DeepReadonlyObject<PBVideoPlayer> | undefined;
-  playerAddress: string | undefined;
 }) => {
-  const { VideoControlState } = getComponents(engine);
+  if (state.videoControl.ask) return <Confirm />;
   const controls = createVideoPlayerControls(entity, engine);
-  const styles = getDclCastStyles();
-  const colors = getDclCastColors();
-  const [isLoading, setIsLoading] = ReactEcs.useState(false);
-  const [error, setError] = ReactEcs.useState(false);
+  const attachGen = castGeneration();
+  const current = castState();
+  const show = current?.tag === 'following' ? current.show : { tag: 'none' as const };
+  const view = keyView(current);
+  const links = view.tag === 'key' && view.key.links;
 
   const onShowShowcaseModal = async () => {
-    const latestTracks = await getActiveStreams();
-    if (!latestTracks) return;
-
-    setParticipants(groupTracksByParticipant(latestTracks));
-    openShowcase({
-      onSelectTrack: (track: FlattenedTrack) => {
-        controls.setSource(track.sid);
-        setShowcaseActiveTrack(track.sid);
-        setStream('dcl-cast');
-      },
-      onSetDefault: () => {
-        controls.setSource(LIVEKIT_STREAM_SRC);
-        setShowcaseActiveTrack(undefined);
-        setStream('dcl-cast');
-      },
-      onClose: () => closeShowcase(),
-    });
-  };
-
-  const fetchDclCastInfo = async () => {
-    setIsLoading(true);
-    setError(false);
-
-    const result = await handleGetDclCastInfo();
-
-    if (!result) {
-      setError(true);
-    } else if (video?.src?.startsWith(CAST_SRC_PREFIX) && !state.videoControl.selectedStream) {
-      setStream('dcl-cast');
-    }
-
-    setIsLoading(false);
-  };
-
-  const onSharePresentation = () => {
-    openSharePresentation(() => closeSharePresentation());
-  };
-
-  const handleResetRoomId = async () => {
-    setIsLoading(true);
-    const [error, data] = await resetStreamKey();
-    if (error) {
-      setIsLoading(false);
-      setError(true);
-    } else {
-      const videoControl = VideoControlState.getMutable(state.adminToolkitUiEntity);
-      videoControl.endsAt = data?.endsAt;
-      fetchDclCastInfo();
+    if (!activeCast(attachGen)) return;
+    if (openingShowcase || state.videoControl.showcase.show) return;
+    const gen = ++showcaseGen;
+    openingShowcase = true;
+    try {
+      const refresh = async () => {
+        if (gen !== showcaseGen || !activeCast(attachGen)) return;
+        try {
+          const tracks = await getActiveStreams();
+          if (gen !== showcaseGen || !activeCast(attachGen)) return;
+          if (tracks) setParticipants(groupTracksByParticipant(tracks));
+        } catch {
+          // Transient stream-list read failures must not surface as unhandled rejections.
+        }
+      };
+      await refresh();
+      if (gen !== showcaseGen || !activeCast(attachGen)) return;
+      if (showcase) clearInterval(showcase.engine, showcase.timer);
+      const timer = setInterval(engine, refresh, 1000);
+      showcase = { engine, timer };
+      openShowcase({
+        onSelectTrack: (track: FlattenedTrack) => {
+          if (!activeCast(attachGen)) return;
+          controls.setSource(track.sid, 'dcl-cast');
+        },
+        onSetDefault: () => {
+          if (!activeCast(attachGen)) return;
+          controls.setSource(LIVEKIT_STREAM_SRC, 'dcl-cast');
+        },
+        onClose: () => {
+          if (gen !== showcaseGen || !activeCast(attachGen)) return;
+          clearInterval(engine, timer);
+          if (showcase?.timer === timer) showcase = undefined;
+          showcaseGen += 1;
+          closeShowcase();
+        },
+      });
+    } finally {
+      if (gen === showcaseGen) openingShowcase = false;
     }
   };
-
-  ReactEcs.useEffect(() => {
-    // ensurePresenterRole requires the stream/room that fetchDclCastInfo creates,
-    // so it must run after that call resolves, not in parallel with it (PR #1356).
-    fetchDclCastInfo().then(() => {
-      if (playerAddress) {
-        ensurePresenterRole(playerAddress);
-      }
-    });
-  }, []);
-
-  // Sync selectedStream when video.src arrives after mount (late-joiner fix)
-  const videoSrc = video?.src;
-  ReactEcs.useEffect(() => {
-    if (videoSrc?.startsWith(CAST_SRC_PREFIX) && !state.videoControl.selectedStream) {
-      setStream('dcl-cast');
-    }
-  }, [videoSrc]);
 
   return (
-    <UiEntity uiTransform={styles.fullContainer}>
-      <UiEntity
-        uiTransform={{
-          flexDirection: 'column',
-          width: '100%',
-        }}
-      >
-        <SectionHeader
-          title="DCL Cast room"
-          right={
+    <UiEntity uiTransform={{ flexDirection: 'column', width: '100%' }}>
+      <SectionHeader
+        title="DCL Cast room"
+        right={
+          view.tag === 'key' && (
             <UiEntity uiTransform={{ flexDirection: 'row', alignItems: 'center' }}>
               <Icon
                 name="clock"
@@ -152,77 +106,49 @@ const DclCast = ({
               />
               <UiEntity
                 uiText={{
-                  value: `Expires in ${state.videoControl.dclCast?.expiresInDays ?? 0} days`,
+                  value: `Expires in ${view.expires}`,
                   fontSize: TYPE.label,
                   color: COLORS.textSecondary,
                 }}
               />
             </UiEntity>
-          }
+          )
+        }
+      />
+      <UiEntity
+        uiTransform={{
+          width: '100%',
+          height: 36,
+          margin: { top: SPACING.lg, bottom: SPACING.xl },
+        }}
+        uiText={{
+          value: 'Stream camera and screen from the browser to a screen in your scene.',
+          fontSize: TYPE.label,
+          color: COLORS.textSecondary,
+          textAlign: 'top-left',
+          textWrap: 'wrap',
+        }}
+      />
+      <KeyStatus
+        engine={engine}
+        view={view}
+        get={(view.tag === 'none' || (view.tag === 'key' && !links)) && 'Get Cast links'}
+        onGet={() => {
+          if (!activeCast(attachGen)) return;
+          sendCast({ do: 'link' });
+        }}
+      />
+      {links ? (
+        <DclCastInfo
+          links={links}
+          entity={entity}
+          engine={engine}
+          video={video}
+          onShowShowcaseModal={onShowShowcaseModal}
         />
-        <UiEntity
-          uiTransform={{
-            width: '100%',
-            height: 36,
-            margin: { top: SPACING.lg, bottom: SPACING.xl },
-          }}
-          uiText={{
-            value: 'Stream camera and screen from the browser to a screen in your scene.',
-            fontSize: TYPE.label,
-            color: COLORS.textSecondary,
-            textAlign: 'top-left',
-            textWrap: 'wrap',
-          }}
-        />
-        {isLoading && (
-          <LoadingDots
-            uiTransform={styles.loadingContainer}
-            engine={engine}
-          />
-        )}
-        {error && (
-          <UiEntity uiTransform={styles.columnCentered}>
-            <UiEntity
-              uiText={{
-                value: '<b>Failed to fetch DCL Cast info</b>',
-                fontSize: TYPE.subtitle,
-                color: COLORS.textPrimary,
-              }}
-              uiTransform={styles.marginBottomSmall}
-            />
-            <UiEntity
-              uiText={{
-                value: 'Please retry.',
-                fontSize: TYPE.body,
-                color: COLORS.textSecondary,
-              }}
-            />
-            <Button
-              id="dcl_cast_retry"
-              value="<b>Retry</b>"
-              variant="secondary"
-              fontSize={TYPE.button}
-              color={colors.white}
-              onMouseDown={() => {
-                fetchDclCastInfo();
-              }}
-              uiTransform={styles.retryButton}
-            />
-          </UiEntity>
-        )}
-
-        {!isLoading && !error && (
-          <DclCastInfo
-            state={state}
-            entity={entity}
-            engine={engine}
-            video={video}
-            onResetRoomId={handleResetRoomId}
-            onShowShowcaseModal={onShowShowcaseModal}
-            onSharePresentation={onSharePresentation}
-          />
-        )}
-      </UiEntity>
+      ) : (
+        show.tag !== 'none' && <PresentationPanel show={show} />
+      )}
     </UiEntity>
   );
 };

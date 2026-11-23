@@ -150,6 +150,8 @@ const may = (s: Following, what: Read | Command['do']) =>
   RANK[s.role] >= (what === 'tracks' || what === 'packets' ? 0 : OWNER.includes(what) ? 2 : 1)
 // The bot obeys presenters only: an admin that is one asks it for the slide state.
 const asks = (s: Following) => s.topic && may(s, 'presenters') && Boolean(s.me) && s.presenters.includes(s.me)
+const presentationBot = (s: Following): string | undefined =>
+  s.stream.tag === 'live' && s.stream.source.kind === 'presentation' ? s.stream.source.identity : undefined
 const size = (j: any): Size | undefined =>
   j?.width > 0 && j.height > 0 ? { width: +j.width, height: +j.height } : undefined
 const shape = (of?: Size | false) => (of ? of.width / of.height : 0)
@@ -348,7 +350,9 @@ const FOLLOW: Handlers = {
       // Any wallet in the room can publish on the topic: accept slide state only from the active presentation track's bot identity.
       if (p.sender !== bot) continue
       const j = json(p.data)
-      if (j?.type === 'presentation:stopped') show = { tag: 'detected' }
+      // A stop that names another presentation is a replaced one's: the current one goes on.
+      const other = show.tag === 'showing' && typeof j?.id === 'string' && j.id !== show.slides.id
+      if (j?.type === 'presentation:stopped' && !other) show = { tag: 'detected' }
       if (j?.type !== 'presentation:state' || typeof j.id !== 'string') continue
       const videos = Array.isArray(j.slideVideos) ? j.slideVideos.length : 0
       const slides = { id: j.id, file: String(j.fileName ?? ''), slide: j.currentSlide | 0, count: j.slideCount | 0 }
@@ -473,7 +477,8 @@ export function step(s: State, e: Event): [State, Effect[]] {
     n = { ...n, topic }
     fx.push({ tag: 'topic', on: topic })
   }
-  if (asks(n) && !asks(s)) fx.push({ tag: 'publish', data: '{"type":"presentation:get-state"}' })
+  if (asks(n) && (!asks(s) || presentationBot(n) !== presentationBot(s)))
+    fx.push({ tag: 'publish', data: '{"type":"presentation:get-state"}' })
   if (ratio(n) !== ratio(s)) fx.push({ tag: 'fit', ratio: ratio(n) })
   const at = wakeAt(n)
   if (at !== wakeAt(s)) fx.push({ tag: 'wake', at })

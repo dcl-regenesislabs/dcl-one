@@ -62,6 +62,7 @@ members = [
     "camera-reel",
     "chain-index",
     "comms",
+    "comms-e2e",
     "config",
     "content",
     "db",
@@ -69,6 +70,7 @@ members = [
     "fed",
     "jobs",
     "land-authz",
+    "message-router",
     "price",
     "shared",
     "shop",
@@ -79,7 +81,7 @@ members = [
     "../../library/dcl-*",
     "../../apps/dcl-scene-cli",
 ]
-exclude = ["../../library/vendor/rusty_enet"]
+exclude = ["../../library/vendor/rusty_enet", "cast-bot"]
 # The upstream Explorer, vendored ENet and asset converter build independently.
 
 [workspace.package]
@@ -136,6 +138,8 @@ url = "2.5.8"
 feruca = "0.12.0"
 regex = "1.13.1"
 tiny-skia = "0.12.0"
+# The Cast presenter's PDF renderer (comms/src/cast_presenter/render.rs), pure Rust.
+hayro = "0.9.0"
 prost = "0.14.4"
 # build-time proto codegen without protoc (comms; the scene crates pin their own)
 prost-build = "0.14"
@@ -157,8 +161,9 @@ k256 = { version = "0.13.4", features = ["ecdsa"] }
 aes-gcm = "0.11.1"
 rand = "0.10.3"
 rusty_enet = { path = "../../library/vendor/rusty_enet", version = "0.4.0" }
-web-transport-quinn = "0.13.2"
+web-transport-quinn = "0.14.0"
 rustls = "0.23.46"
+rustls-native-certs = "0.8.5"
 rustls-pemfile = "2.2.0"
 rustls-pki-types = "1.15.1"
 async-nats = "0.50.0"
@@ -175,6 +180,13 @@ openmls_rust_crypto = "0.6.0"
 openmls_traits = "0.6.0"
 tls_codec = "0.5.0"
 ts-rs = "12"
+# The auth relay's Socket.IO server (explore).
+socketioxide = { version = "0.18.9", default-features = false }
+# The message router's LiveKit participant: the Explorer's patched client-sdk-rust, the same
+# commit of this repository that rendering/bevy-explorer/source/Cargo.toml names
+# (rendering/bevy-explorer/patches/client-sdk-rust/source.toml `rev`; a test of the router
+# checks both name it). Its DataReceived event carries the sender's identity.
+livekit = { git = "https://github.com/decentraland/dcl-one", rev = "b2f8bc84000333ea843578959c9d11caccaa9474", features = ["rustls-tls-webpki-roots"] }
 
 # Dev-only, shared by the member crates' tests.
 tokio-tungstenite = "0.30.0"
@@ -245,7 +257,7 @@ tikv-jemallocator = "0.7"
 
 [dev-dependencies]
 bcrypt.workspace = true
-catalyst-db = { path = "db", features = ["scratch"] }
+catalyst-db = { path = "db", features = ["test-support"] }
 catalyst-fed = { path = "fed", features = ["test-support"] }
 catalyst-shop = { path = "shop", features = ["test-support"] }
 catalyst-camera-reel = { path = "camera-reel", features = ["test-support"] }
@@ -279,6 +291,13 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 opt-level = 1
+
+# These crates run in build scripts and procedural macros during a node build.
+[profile.dev.package.cc]
+opt-level = 0
+
+[profile.dev.package.syn]
+opt-level = 0
 
 # The scene CLI is one binary people download: its symbol table is 13 MB of a
 # 106 MB file and nothing reads it at run time. The node keeps its symbols.

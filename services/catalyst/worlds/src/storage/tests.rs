@@ -79,13 +79,48 @@ fn ser(v: &Value) -> String {
     serde_json::to_string(v).unwrap()
 }
 
+/// The NAME holders every [`state_with`] policy reads: [`seed_world`]'s owner
+/// is the world label's only holder.
+static NAMES: std::sync::LazyLock<crate::chain_index::graph::test_support::Names> =
+    std::sync::LazyLock::new(Default::default);
+
 async fn seed_world(pool: &PgPool, world: &WorldName, owner: Option<&Address>) {
+    if let Some(owner) = owner {
+        NAMES.transfer(owner, world.label());
+    }
     sqlx::query("INSERT INTO worlds.worlds (name, owner) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET owner = EXCLUDED.owner")
         .bind(world.key())
         .bind(owner)
         .execute(pool)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn reseeding_a_world_moves_its_name_to_the_new_owner() {
+    let Some(pool) = scratch().await else { return };
+    let world = world_name();
+    let (previous, current) = (address(), address());
+    seed_world(&pool, &world, Some(&previous)).await;
+    seed_world(&pool, &world, Some(&current)).await;
+    let policy = Policy::new(
+        pool.clone(),
+        PersonalWorldsPolicy::disabled(),
+        Some(crate::chain_index::graph::test_support::index_reading(
+            NAMES.clone(),
+        )),
+    )
+    .with_subgraph_names();
+    assert!(matches!(
+        policy.is_owner(&world, &current).await,
+        crate::shared::identity::PermissionDecision::Allowed
+    ));
+    assert!(matches!(
+        policy.is_owner(&world, &previous).await,
+        crate::shared::identity::PermissionDecision::Refused(
+            crate::shared::identity::AuthorityNotEstablished::RefusedLacksAuthority { detail }
+        ) if detail == crate::policy::NOT_OWNER_MSG
+    ));
 }
 
 async fn seed_scene(
@@ -206,11 +241,16 @@ async fn grant(
 }
 
 fn state_with(pool: &PgPool, settings: Settings) -> SharedState {
-    let policy = Arc::new(Policy::new(
-        pool.clone(),
-        PersonalWorldsPolicy::disabled(),
-        None,
-    ));
+    let policy = Arc::new(
+        Policy::new(
+            pool.clone(),
+            PersonalWorldsPolicy::disabled(),
+            Some(crate::chain_index::graph::test_support::index_reading(
+                NAMES.clone(),
+            )),
+        )
+        .with_subgraph_names(),
+    );
     Arc::new(StorageState::new(pool.clone(), policy, settings, None))
 }
 
@@ -883,16 +923,12 @@ async fn parked_legacy_storage_survives_migration_without_blocking_the_first_red
         .await
         .unwrap();
     let name = format!("dcl_storage_migration_{}", Uuid::new_v4().simple());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
-        .execute(&admin)
-        .await
-        .unwrap();
+    crate::db::scratch::create_database_with_schema(&admin, &name).await;
     let pool = PgPoolOptions::new()
         .max_connections(4)
         .connect_with(opts.database(&name))
         .await
         .unwrap();
-    crate::db::apply_schema(&pool).await.unwrap();
     let world = world_name();
     seed_world(&pool, &world, Some(&address())).await;
     let player = address();
@@ -1613,6 +1649,24 @@ async fn owners_and_covering_deployers_write_values_and_clear_with_the_confirm_h
             Some("Missing required header: X-Confirm-Delete-All")
         )
     );
+    let mut req = signed_request("delete", "/values", &owner_key, &meta, None, None).await;
+    req.headers_mut()
+        .insert("x-confirm-delete-all", HeaderValue::from_static(""));
+    let (status, body) = send(&app, req).await;
+    assert_eq!(
+        (status, body["message"].as_str()),
+        (
+            StatusCode::BAD_REQUEST,
+            Some("Missing required header: X-Confirm-Delete-All")
+        ),
+        "an empty value is missing"
+    );
+    let (status, _) = send(
+        &app,
+        signed_request("get", "/values/k", &owner_key, &meta, None, None).await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "nothing was cleared");
     let mut req = signed_request("delete", "/values", &deployer_key, &meta, None, None).await;
     req.headers_mut()
         .insert("x-confirm-delete-all", HeaderValue::from_static("1"));
@@ -2330,7 +2384,7 @@ async fn a_world_redeploy_overlapping_one_scene_keeps_the_rows_and_an_undeploy_d
         .await
         .unwrap();
     let places =
-        crate::explore::places::PlacesComponent::new(pool.clone(), "https://content.example");
+        crate::explore::places::PlacesComponent::new(pool.clone(), "https://content.example", None);
     assert_eq!(
         places
             .find_by_id_for(&kept.to_string(), None)
@@ -2536,8 +2590,8 @@ async fn seed_genesis_scene(pool: &PgPool) -> (String, String, String, i32) {
 }
 
 async fn remove_genesis_scene(pool: &PgPool, id: &str, dep_id: i32) {
-    sqlx::query("DELETE FROM social.scene_admins WHERE place_id = $1")
-        .bind(id)
+    sqlx::query("DELETE FROM social.scene_admins WHERE place_id = (SELECT entity_metadata #>> '{scene,base}' FROM content.deployments WHERE id = $1)")
+        .bind(dep_id)
         .execute(pool)
         .await
         .unwrap();
@@ -2566,7 +2620,7 @@ async fn genesis_scenes_scope_by_the_active_pointer_and_admit_the_land_authority
     sqlx::query(
         "INSERT INTO social.scene_admins (place_id, admin_address, added_by) VALUES ($1, $2, $3)",
     )
-    .bind(&id)
+    .bind(&p2)
     .bind(Address::parse(&address_of(&admin_key)).unwrap())
     .bind(address())
     .execute(&pool)
@@ -2783,16 +2837,12 @@ async fn genesis_storage_admits_estate_owner_and_grants_from_the_land_index() {
         .await
         .unwrap();
     let name = format!("catalyst_test_storage_land_{}", Uuid::new_v4().simple());
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
-        .execute(&admin)
-        .await
-        .unwrap();
+    crate::db::scratch::create_database_with_schema(&admin, &name).await;
     let pool = PgPoolOptions::new()
         .max_connections(4)
         .connect_with(opts.database(&name))
         .await
         .unwrap();
-    crate::db::apply_schema(&pool).await.unwrap();
     let (id, p1, _, _) = seed_genesis_scene(&pool).await;
     let parcel = Parcel::parse(&p1).unwrap();
     let keys = [
@@ -2912,7 +2962,7 @@ async fn genesis_land_ownership_counts_only_at_the_request_parcel() {
     sqlx::query(
         "INSERT INTO social.scene_admins (place_id, admin_address, added_by) VALUES ($1, $2, $3)",
     )
-    .bind(&id)
+    .bind(&p2)
     .bind(Address::parse(&address_of(&admin_key)).unwrap())
     .bind(address())
     .execute(&pool)
@@ -2942,11 +2992,14 @@ async fn genesis_land_ownership_counts_only_at_the_request_parcel() {
         },
     );
     market.allow_loopback_for_tests();
-    let policy = Arc::new(Policy::new(
-        pool.clone(),
-        PersonalWorldsPolicy::disabled(),
-        Some(Arc::new(market)),
-    ));
+    let policy = Arc::new(
+        Policy::new(
+            pool.clone(),
+            PersonalWorldsPolicy::disabled(),
+            Some(Arc::new(market)),
+        )
+        .with_subgraph_names(),
+    );
     let app = router(Arc::new(StorageState::new(
         pool.clone(),
         policy,
@@ -3722,16 +3775,12 @@ impl CollaboratorLandFixture {
             .await
             .unwrap();
         let name = format!("storage_collab_{}", Uuid::new_v4().simple());
-        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
-            .execute(&admin)
-            .await
-            .unwrap();
+        crate::db::scratch::create_database_with_schema(&admin, &name).await;
         let pool = PgPoolOptions::new()
             .max_connections(4)
             .connect_with(opts.database(&name))
             .await
             .unwrap();
-        crate::db::apply_schema(&pool).await.unwrap();
         let settings = crate::land_authz::Settings::for_tests();
         sqlx::query("INSERT INTO land_authz.index_cursor (network, land_registry, estate_registry, last_block, folded_block, folded_at, full_replay_started, history_timestamps_ready) VALUES ($1, $2, $3, 100, 100, timezone('UTC', now()), true, true)")
             .bind(&settings.network).bind(&settings.land_registry).bind(&settings.estate_registry)
@@ -5792,4 +5841,44 @@ async fn exports_report_rollback_failure_before_writing_a_valid_gzip_trailer() {
             .unwrap(),
     );
     dedicated.close().await;
+}
+
+/// The old service's status checks answer under the prefix, with writes off
+/// and no database.
+#[tokio::test]
+async fn health_probes_answer_under_the_prefix() {
+    let pool = PgPool::connect_lazy("postgres://postgres@127.0.0.1:1/postgres").unwrap();
+    let app = Router::new().nest(
+        "/world-storage",
+        crate::writes::guard(router(state(&pool, None)), false),
+    );
+    for (probe, ty, body) in [
+        ("live", "text/plain; charset=utf-8", "alive"),
+        (
+            "ready",
+            "application/health+json; charset=utf-8",
+            crate::shared::health::SERVER_PASS,
+        ),
+        (
+            "startup",
+            "application/health+json; charset=utf-8",
+            crate::shared::health::SERVER_PASS,
+        ),
+    ] {
+        let req = Request::get(format!("/world-storage/health/{probe}"))
+            .header("origin", "https://example.org")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{probe}");
+        assert_eq!(resp.headers()["content-type"], ty, "{probe}");
+        assert!(
+            resp.headers().contains_key("access-control-allow-origin"),
+            "{probe}"
+        );
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert_eq!(bytes.as_ref(), body.as_bytes(), "{probe}");
+    }
 }

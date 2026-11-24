@@ -13,6 +13,7 @@ use super::repository::LiveDeploymentRepository;
 /// MB); the cap stops a misbehaving peer from growing the buffer without
 /// limit, as every other reader's does.
 const MAX_PAGE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_PAGES_PER_POLL: usize = 10_000;
 use super::{SyncDeployment, SyncError, Timestamp};
 use crate::batch_deployer::{BatchDeployer, DeploymentReport};
 
@@ -23,14 +24,9 @@ pub struct PointerChangesOptions<'a> {
     pub entity_type_filter: Option<&'a HashSet<String>>,
 }
 
-/// The peers a scheduled entity's files may be downloaded from; read per entity, so a running
-/// stream follows a changed peer list.
-pub type PeerUrls = std::sync::RwLock<std::sync::Arc<[String]>>;
-
 /// Where a stream hands its deployments and how their acknowledgement is tracked.
 pub struct ScheduleTarget<'a> {
     pub deployer: &'a BatchDeployer,
-    pub content_servers: &'a PeerUrls,
     pub report: &'a std::sync::Arc<DeploymentReport>,
 }
 
@@ -192,7 +188,8 @@ async fn fetch_page(
     url: &str,
 ) -> Result<(Vec<serde_json::Value>, bool), SyncError> {
     let resp = client.get(url).send().await?.error_for_status()?;
-    let body = crate::http::read_body_capped(resp, MAX_PAGE_BYTES)
+    let resp = crate::sync_types::refuse_redirect(resp, &format!("pointer-changes page {url}"))?;
+    let body = crate::http::read_peer_body_capped(resp, MAX_PAGE_BYTES)
         .await
         .map_err(|e| SyncError::Other(format!("pointer-changes page {url}: {e}")))?;
     let page: PointerChangesPage = serde_json::from_slice(&body)?;
@@ -232,13 +229,16 @@ fn page_entity_ids(page: &[serde_json::Value]) -> HashSet<String> {
 
 /// The resume cursor (`progress`, the return value, and the persisted frontier) only ever reflects
 /// CONFIRMED progress: the high-water timestamp stays tentative while entities are merely scheduled
-/// and commits at each poll boundary -- the end of a pagination chain -- after the deployer has
+/// and commits at each poll boundary after the deployer has
 /// drained and every deployment this stream scheduled has been acknowledged (deployed, or durably
 /// recorded in failed_deployments). A boundary where something remains unacknowledged fails the
 /// stream instead, so the caller reconnects from the last confirmed timestamp. Committing per entity,
 /// as this used to, let a later confirmed entity carry the cursor past an earlier one still in flight
 /// -- a crash in that window skipped it forever. The cursor a boundary confirms is the
-/// [`settled_cursor`], the overlap behind the high-water mark, and the next poll starts there.
+/// [`settled_cursor`], the overlap behind the high-water mark. A batch that reaches the page cap
+/// checkpoints its acknowledged prefix and resumes at its exact keyset within this run.
+/// `settled_polls` counts the boundaries this run settled.
+#[allow(clippy::too_many_arguments)]
 pub async fn deploy_entities_from_pointer_changes<S>(
     client: &Client,
     server: &str,
@@ -246,16 +246,41 @@ pub async fn deploy_entities_from_pointer_changes<S>(
     target: ScheduleTarget<'_>,
     heartbeat_repo: Option<std::sync::Arc<LiveDeploymentRepository>>,
     progress: &std::sync::atomic::AtomicI64,
+    settled_polls: &std::sync::atomic::AtomicU64,
     should_stop: S,
 ) -> Result<Timestamp, SyncError>
 where
     S: Fn() -> bool,
 {
-    let ScheduleTarget {
-        deployer,
-        content_servers,
-        report,
-    } = target;
+    deploy_pointer_pages::<_, MAX_PAGES_PER_POLL>(
+        client,
+        server,
+        options,
+        target,
+        heartbeat_repo,
+        progress,
+        settled_polls,
+        should_stop,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn deploy_pointer_pages<S, const PAGE_LIMIT: usize>(
+    client: &Client,
+    server: &str,
+    options: &PointerChangesOptions<'_>,
+    target: ScheduleTarget<'_>,
+    heartbeat_repo: Option<std::sync::Arc<LiveDeploymentRepository>>,
+    progress: &std::sync::atomic::AtomicI64,
+    settled_polls: &std::sync::atomic::AtomicU64,
+    should_stop: S,
+) -> Result<Timestamp, SyncError>
+where
+    S: Fn() -> bool,
+{
+    let ScheduleTarget { deployer, report } = target;
+    let advertisers = [server.to_owned()];
     let entity_type_filter = options.entity_type_filter;
     let mut last_beat: Option<std::time::Instant> = None;
     let mut last_persisted = options.from_timestamp;
@@ -270,34 +295,34 @@ where
     let mut confirmed_timestamp = options.from_timestamp;
     let mut rejected_logged: u64 = 0;
     let mut delivered = DeliveredWindow::default();
-    let mut url = format!(
-        "{}/pointer-changes?sortingOrder=ASC&sortingField=local_timestamp&from={}",
-        server, options.from_timestamp
-    );
-
-    let spawn_fetch = |u: String| {
+    let first_page = |from| {
+        format!(
+            "{server}/pointer-changes?sortingOrder=ASC&sortingField=local_timestamp&from={from}"
+        )
+    };
+    let spawn_fetch = |in_flight: &mut tokio::task::JoinSet<_>, u: String| {
         let c = client.clone();
-        tokio::spawn(async move { fetch_page(&c, &u).await })
+        in_flight.spawn(async move { fetch_page(&c, &u).await });
     };
 
     let mut poll_started = std::time::Instant::now();
-    let mut in_flight = Some(spawn_fetch(url.clone()));
+    // Dropping the stream also cancels its page fetch.
+    let mut in_flight = tokio::task::JoinSet::new();
+    spawn_fetch(&mut in_flight, first_page(options.from_timestamp));
     let mut previous_page: HashSet<String> = HashSet::new();
+    let mut pages_fetched = 0;
 
     loop {
         if should_stop() {
-            if let Some(h) = in_flight.take() {
-                h.abort();
-            }
             return Ok(confirmed_timestamp);
         }
 
-        let (items, more) = match in_flight.take() {
-            Some(h) => h
-                .await
-                .map_err(|e| SyncError::Other(format!("pointer-changes prefetch join: {e}")))??,
-            None => fetch_page(client, &url).await?,
-        };
+        let (items, more) = in_flight
+            .join_next()
+            .await
+            .expect("one pointer-changes page is queued on every iteration")
+            .map_err(|e| SyncError::Other(format!("pointer-changes prefetch join: {e}")))??;
+        pages_fetched += 1;
         let span = poll_started.elapsed();
 
         if let Some(repo) = &heartbeat_repo
@@ -332,17 +357,16 @@ where
             None
         };
 
-        if let Some(next) = &next {
-            in_flight = Some(spawn_fetch(next.clone()));
-            url = next.clone();
+        let reached_page_limit = pages_fetched == PAGE_LIMIT;
+        if let Some(next) = &next
+            && !reached_page_limit
+        {
+            spawn_fetch(&mut in_flight, next.clone());
         }
 
         let now_ms = chrono::Utc::now().timestamp_millis();
         for item in items {
             if should_stop() {
-                if let Some(h) = in_flight.take() {
-                    h.abort();
-                }
                 return Ok(confirmed_timestamp);
             }
 
@@ -367,13 +391,12 @@ where
             }
 
             delivered.record_delivered(&deployment);
-            let servers = content_servers.read().unwrap().clone();
             deployer
-                .schedule_entity_deployment(deployment, &servers, Some(report))
+                .schedule_entity_deployment(deployment, &advertisers, Some(report))
                 .await?;
         }
 
-        if next.is_none() {
+        if next.is_none() || reached_page_limit {
             deployer.on_idle().await?;
             if !report.is_complete() {
                 return Err(SyncError::Other(format!(
@@ -394,6 +417,7 @@ where
             let span_ms = Timestamp::try_from(span.as_millis()).unwrap_or(Timestamp::MAX);
             confirmed_timestamp = settled_cursor(confirmed_timestamp, greatest_timestamp, span_ms);
             progress.fetch_max(confirmed_timestamp, std::sync::atomic::Ordering::Relaxed);
+            settled_polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Some(repo) = &heartbeat_repo
                 && confirmed_timestamp > last_persisted
             {
@@ -404,18 +428,23 @@ where
                 last_persisted = confirmed_timestamp;
             }
 
-            if options.wait_time_ms == 0 {
+            if next.is_none() && options.wait_time_ms == 0 {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(options.wait_time_ms)).await;
-            delivered.begin_poll(confirmed_timestamp);
-            previous_page.clear();
-            url = format!(
-                "{}/pointer-changes?sortingOrder=ASC&sortingField=local_timestamp&from={}",
-                server, confirmed_timestamp
-            );
-            poll_started = std::time::Instant::now();
-            in_flight = Some(spawn_fetch(url.clone()));
+            if options.wait_time_ms > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(options.wait_time_ms)).await;
+            }
+            pages_fetched = 0;
+            if let Some(next) = next {
+                // Keep the chain's full span for cursor safety. The keyset still moves
+                // forward when the overlap keeps the durable timestamp unchanged.
+                spawn_fetch(&mut in_flight, next);
+            } else {
+                delivered.begin_poll(confirmed_timestamp);
+                previous_page.clear();
+                poll_started = std::time::Instant::now();
+                spawn_fetch(&mut in_flight, first_page(confirmed_timestamp));
+            }
         }
     }
 
@@ -426,6 +455,30 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_pointer_changes_page_is_never_followed_through_a_redirect() {
+        let (port, hits) = crate::sync_test_support::redirecting_peer("/pointer-changes", |port| {
+            format!("http://localhost:{port}/target")
+        })
+        .await;
+        let server = format!("http://localhost:{port}");
+        let config = crate::config::Config::parse_for_tests(&[
+            "x",
+            "--database-url",
+            "postgres:///catalyst",
+            "--sync-source",
+            &server,
+        ])
+        .unwrap();
+        let client = crate::sync::sync_http_client(&config).unwrap();
+        let page = fetch_page(&client, &format!("{server}/pointer-changes")).await;
+        assert!(
+            matches!(&page, Err(SyncError::Other(e)) if e.contains("refusing to follow")),
+            "{page:?}"
+        );
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
 
     fn delta(local_timestamp: serde_json::Value) -> serde_json::Value {
         serde_json::json!({
@@ -727,17 +780,19 @@ mod tests {
         let (storage, tmp) = crate::sync_test_support::temp_storage("pointer-changes").await;
         let batch = BatchDeployer::new(
             BatchDeployerConfig::default(),
-            reqwest::Client::new(),
-            storage,
+            crate::sync::test_sync_client(reqwest::Client::new()),
+            storage.clone(),
             pool.clone(),
             Arc::new(LiveSyncDeployer::new(
                 pool.clone(),
+                storage.clone(),
                 2,
                 crate::sync_deployer::SyncValidation::AuthChainOnly,
             )),
             Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
             BloomFilter::with_capacity(100),
         );
+        batch.set_peers(vec![base.to_owned()]).await;
         let report = Arc::new(DeploymentReport::default());
         let progress = std::sync::atomic::AtomicI64::new(0);
         let confirmed = deploy_entities_from_pointer_changes(
@@ -750,11 +805,11 @@ mod tests {
             },
             ScheduleTarget {
                 deployer: &batch,
-                content_servers: &PeerUrls::new(std::sync::Arc::from(vec![base.to_owned()])),
                 report: &report,
             },
             None,
             &progress,
+            &std::sync::atomic::AtomicU64::new(0),
             should_stop,
         )
         .await
@@ -870,5 +925,105 @@ mod tests {
             "the cursor settles the overlap behind the newest row: {confirmed}"
         );
         assert_eq!((report.scheduled(), report.lost()), (2, 0));
+    }
+
+    #[tokio::test]
+    async fn the_page_cap_confirms_progress_then_continues_inside_a_shared_timestamp() {
+        use crate::batch_deployer::BatchDeployerConfig;
+        use crate::bloom_filter::BloomFilter;
+        use crate::failed_deployments_store::LiveFailedDeploymentsStore;
+        use crate::sync_deployer::LiveSyncDeployer;
+        use axum::extract::Query;
+        use std::collections::HashMap;
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicI64, AtomicU64, Ordering},
+        };
+
+        let rows: Vec<_> = scenes("page-cap", 0, &[1_000_000, 1_000_000, 1_000_000, 1_200_000])
+            .await
+            .into_iter()
+            .map(|(row, _, _)| row)
+            .collect();
+        let cap_last_id = rows[1]["entityId"].as_str().unwrap().to_owned();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let observed = requests.clone();
+        let progress = Arc::new(AtomicI64::new(0));
+        let observed_progress = progress.clone();
+        let app = axum::Router::new().route(
+            "/pointer-changes",
+            axum::routing::get(move |Query(query): Query<HashMap<String, String>>| {
+                let mut requests = observed.lock().unwrap();
+                let page = requests.len();
+                requests.push((
+                    query["from"].clone(),
+                    query.get("lastId").cloned(),
+                    observed_progress.load(Ordering::Relaxed),
+                ));
+                let row = rows.get(page).cloned();
+                let more = page + 1 < rows.len();
+                async move {
+                    axum::Json(serde_json::json!({
+                        "deltas": row.into_iter().collect::<Vec<_>>(),
+                        "pagination": {"moreData": more}
+                    }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost/postgres")
+            .unwrap();
+        let (storage, tmp) = crate::sync_test_support::temp_storage("pointer-page-cap").await;
+        let _cleanup = crate::sync_test_support::RemoveOnDrop(tmp);
+        let client = reqwest::Client::new();
+        let batch = BatchDeployer::new(
+            BatchDeployerConfig::default(),
+            crate::sync::test_sync_client(client.clone()),
+            storage.clone(),
+            pool.clone(),
+            Arc::new(LiveSyncDeployer::new(
+                pool.clone(),
+                storage,
+                2,
+                crate::sync_deployer::SyncValidation::AuthChainOnly,
+            )),
+            Arc::new(LiveFailedDeploymentsStore::new(pool)),
+            BloomFilter::with_capacity(10),
+        );
+        let settled_polls = AtomicU64::new(0);
+        let result = deploy_pointer_pages::<_, 2>(
+            &client,
+            &base,
+            &PointerChangesOptions {
+                from_timestamp: 0,
+                wait_time_ms: 0,
+                entity_type_filter: Some(&HashSet::new()),
+            },
+            ScheduleTarget {
+                deployer: &batch,
+                report: &Arc::new(DeploymentReport::default()),
+            },
+            None,
+            &progress,
+            &settled_polls,
+            || false,
+        )
+        .await
+        .unwrap();
+
+        server.abort();
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        let (from, last_id, checkpoint) = &requests[2];
+        assert_eq!(from, "1000000");
+        assert_eq!(last_id.as_deref(), Some(cap_last_id.as_str()));
+        assert!((600_000..=700_000).contains(checkpoint), "{checkpoint}");
+        assert!(result > *checkpoint);
+        assert_eq!(progress.load(Ordering::Relaxed), result);
+        assert_eq!(settled_polls.load(Ordering::Relaxed), 2);
     }
 }

@@ -5,8 +5,10 @@
 // with a line of doc each so the dialog can show what IS accepted, the internal ones just known.
 
 import { AUTH_RETURN_PARAM } from '@explorer-core/features/auth/authReturn'
+import { THIRDWEB_GUEST_PARAM } from '@explorer-core/features/auth/guestWalletParam'
 import type { AcceptedParam } from '@explorer-core/hostContract'
 import { WEB_PARAMS } from '@explorer-core/engine/generated'
+import { DEBUG_PANEL_PARAM } from '@explorer-core/lib/debugPanelLauncher'
 import { MOCK_SWITCHES } from '@explorer-core/engine/mockSwitches'
 import { ANALYTICS_SESSION_PARAM, isAttributionParam } from '@explorer-core/lib/analytics'
 import { BENCHMARK_PARAMS } from './bootMode'
@@ -44,6 +46,7 @@ export function entryRealm(q: URLSearchParams): string | null {
 const INTERNAL_PARAMS = [
   'native',
   'nativeProfileImageBase',
+  DEBUG_PANEL_PARAM,
   'hud',
   'mock',
   'showcase',
@@ -54,12 +57,16 @@ const INTERNAL_PARAMS = [
   'bundled',
   'simerror',
   'simhover',
+  // the engine's scene loop scheduling mode (deploy/web/engine/boot.js)
+  'sceneLoop',
   // the mock bridge's own switches, the same in both hosts
   ...MOCK_SWITCHES,
   'perm',
   'worldpw',
   ANALYTICS_SESSION_PARAM,
   AUTH_RETURN_PARAM,
+  // the shell's choice of guest wallet (features/auth/guest.ts)
+  THIRDWEB_GUEST_PARAM,
   // dev only (lib/systemScene.ts)
   ...(import.meta.env.PROD ? [] : ['bridgePort'])
 ]

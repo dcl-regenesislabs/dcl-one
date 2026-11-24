@@ -75,8 +75,12 @@
 
 # comms
 /services/catalyst/comms/ @decentraland/apis
+/services/catalyst/message-router/ @decentraland/apis
+/services/catalyst/cast-bot/ @decentraland/apis
+/.github/workflows/cast-presenter.yml @decentraland/apis
 /library/vendor/rusty_enet/ @decentraland/apis
 /library/dcl-livekit-token/ @decentraland/apis
+/services/catalyst/comms-e2e/ @decentraland/apis
 
 # pulse
 /services/catalyst/comms/src/pulse/ @decentraland/apis
@@ -85,6 +89,8 @@
 /apps/sites/ @decentraland/web-applications
 /apps/ui3/ @decentraland/web-applications
 /library/ui/ @decentraland/web-applications
+/library/web-core/ @decentraland/web-applications
+/tooling/creators-e2e/ @decentraland/web-applications
 
 # async
 /library/async/ @decentraland/web-applications @decentraland/apis
@@ -92,6 +98,7 @@
 # shop-ui
 /apps/ui3/src/shop/ @decentraland/web-applications
 /library/shop/ @decentraland/web-applications
+/library/ui/apps/shop/ @decentraland/web-applications
 /apps/sites/src/routes/shop/ @decentraland/web-applications
 /tooling/shop-parity/ @decentraland/web-applications
 /tooling/shop-trade-journey/ @decentraland/web-applications
@@ -100,7 +107,6 @@
 /apps/ui3/src/explorer/ @decentraland/web-applications
 
 # creator-ui
-/apps/ui3/src/editor/ @decentraland/web-applications
 /apps/ui3/editor-scene/ @decentraland/web-applications
 /apps/creator-hub/ @decentraland/web-applications
 /.github/workflows/creator-hub-*.yml @decentraland/web-applications

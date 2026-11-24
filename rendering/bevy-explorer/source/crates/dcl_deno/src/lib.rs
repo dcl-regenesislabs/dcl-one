@@ -1,5 +1,6 @@
 pub mod js;
 
+use common::sync::MutexExt;
 use std::{
     panic::{self, AssertUnwindSafe},
     sync::Mutex,
@@ -33,7 +34,7 @@ pub(crate) static VM_HANDLES: Lazy<Mutex<HashMap<SceneId, (IsolateHandle, KillFl
 /// loop doesn't exit on uncaught errors, so without the flag a deterministic
 /// wedge would just re-enter its loop on the next tick.
 pub fn terminate_scene(scene_id: SceneId) {
-    if let Some((handle, kill_flag)) = VM_HANDLES.lock().unwrap().get(&scene_id) {
+    if let Some((handle, kill_flag)) = VM_HANDLES.lock_ignore_poison().get(&scene_id) {
         bevy::log::warn!("[{scene_id:?}] scene thread still running after kill; force-terminating");
         kill_flag.kill();
         handle.terminate_execution();
@@ -60,7 +61,6 @@ pub fn test_platform() {
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn spawn_scene(
     initial_crdt_store: CrdtStore,
     scene_context: CrdtContext,
@@ -100,7 +100,7 @@ pub fn spawn_scene(
                 error!("[{id:?}] caught scene thread panic: {e:?}");
             }
 
-            VM_HANDLES.lock().unwrap().remove(&id);
+            VM_HANDLES.lock_ignore_poison().remove(&id);
         })
         .unwrap();
 

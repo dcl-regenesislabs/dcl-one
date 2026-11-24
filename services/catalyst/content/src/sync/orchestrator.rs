@@ -5,20 +5,23 @@
 //! the shared [`SyncStatus`] and persisted as the global frontier plus one
 //! cursor per peer, and a peer whose snapshots did not fully deploy is held
 //! back and retried rather than advanced past the entities it still owes.
-//! While any peer is held back the node stays `Bootstrapping` (`/about` 503):
-//! a replica that owes a peer's snapshots is not ready, however far the
-//! other peers got.
+//! The node leaves `Bootstrapping` (`/about` 503) once a bootstrap pass over
+//! every peer finished, whatever each peer's outcome: a peer that is
+//! unreachable or did not fully deploy stays in bootstrap and is retried in
+//! the background without holding the node, so one dead DAO peer cannot keep
+//! a node unready. Deploys of a type are taken only once that type is ready
+//! ([`SyncStatus::takes_deploys_of`]).
 
 use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 
-use super::pointer_changes::{self, PeerUrls, PointerChangesOptions, ScheduleTarget};
+use super::pointer_changes::{self, PointerChangesOptions, ScheduleTarget};
 use super::repository::{LiveDeploymentRepository, LiveProcessedSnapshotStore};
 use super::snapshots::{self, SnapshotScheduling};
 use super::{
@@ -62,8 +65,8 @@ impl Default for SyncOrchestratorConfig {
             bootstrap_reconnect_exponent: 1.5,
             bootstrap_max_reconnect_ms: 3_600_000,
             syncing_reconnect_time_ms: 1_000,
-            syncing_reconnect_exponent: 1.5,
-            syncing_max_reconnect_ms: 86_400_000,
+            syncing_reconnect_exponent: 1.2,
+            syncing_max_reconnect_ms: 3_600_000,
             phased_sync: true,
             entity_types: None,
             snapshot_concurrency: 4,
@@ -91,7 +94,7 @@ type SnapshotsByHash = HashMap<String, (Vec<SnapshotMetadata>, HashSet<String>)>
 /// ONE storage tree (a downloaded snapshot file is a blob in it, like any
 /// content file).
 pub struct SyncDependencies {
-    pub http_client: reqwest::Client,
+    pub http_client: crate::http::CheckedRedirectClient,
     pub storage: Arc<Storage>,
     pub deployer: Arc<BatchDeployer>,
     pub processed_store: Arc<LiveProcessedSnapshotStore>,
@@ -187,7 +190,6 @@ impl SyncOrchestrator {
                 deployment_repo: deps.deployment_repo,
                 status: deps.status,
                 servers: Default::default(),
-                peer_urls: Arc::new(PeerUrls::new(Arc::from(Vec::new()))),
                 bootstrap_done: Default::default(),
                 cancel: CancellationToken::new(),
                 control: deps.control,
@@ -231,7 +233,7 @@ impl SyncOrchestrator {
             });
             let mut urls: Vec<String> = servers.keys().cloned().collect();
             urls.sort();
-            *self.inner.peer_urls.write().unwrap() = Arc::from(urls);
+            self.inner.deployer.set_peers(urls).await;
         }
 
         if let Some(handle) = self.bootstrap_handle.lock().await.take() {
@@ -287,13 +289,16 @@ impl SyncOrchestrator {
 
 /// The sync job for [`crate::jobs::Jobs`]: starts sync against `peers` and holds until the job
 /// is cancelled, then stops the orchestrator. A bootstrap task that dies (panics) marks the node
-/// `Failed`; that is what `/status` 503s on. The bootstrap task ends once every peer streams (the
-/// streams are their own tasks), so the job keeps running without it.
+/// `Failed`: `/about` answers 503 and every deploy is refused, while `/status` stays 200 and
+/// names the state. The bootstrap task ends once every peer streams (the
+/// streams are their own tasks), so the job keeps running without it. `on_bootstrap` (what starts
+/// the failed-deployments retry) runs once the node is `Syncing`, every type bootstrapped; a
+/// `PartiallySynced` node is still deploying profile snapshots.
 ///
 /// A changed `peers` set (the DAO list refresh) is handed to
 /// [`SyncOrchestrator::sync_with_servers`] at any time, during the first bootstrap too: a new
 /// peer bootstraps beside the others while the node keeps its state, a dropped peer's stream
-/// stops and it no longer holds the node in bootstrap, and `retry_peers` (where the
+/// stops, and `retry_peers` (where the
 /// failed-deployments retry fetches from) follows.
 pub async fn run_sync_job(
     orchestrator: Arc<SyncOrchestrator>,
@@ -308,6 +313,7 @@ pub async fn run_sync_job(
     let mut handle = match orchestrator.sync_with_servers(initial).await {
         Ok(handle) => handle,
         Err(e) => {
+            error!(error = %e, "Sync orchestrator failed to start; sync state is now Failed and every deploy is refused");
             orchestrator.status().set_state(SyncState::Failed);
             return Err(anyhow::anyhow!("sync orchestrator failed to start: {e}"));
         }
@@ -324,9 +330,9 @@ pub async fn run_sync_job(
         tokio::select! {
             biased;
             _ = ctx.cancel.cancelled() => break,
-            _ = signal.wait(), if !bootstrapped => {
+            _ = signal.wait_settled(), if !bootstrapped => {
                 bootstrapped = true;
-                if !ctx.cancel.is_cancelled() && matches!(status.state(), SyncState::Syncing | SyncState::PartiallySynced { .. }) {
+                if !ctx.cancel.is_cancelled() && status.state() == SyncState::Syncing {
                     on_bootstrap.take().unwrap()();
                 }
                 info!("Bootstrap complete, sync is now in steady state");
@@ -357,6 +363,7 @@ pub async fn run_sync_job(
                 bootstrap_running = false;
                 if let Err(e) = outcome
                     && !e.is_cancelled() {
+                        error!(error = %e, "Bootstrap task died; sync state is now Failed and every deploy is refused");
                         status.set_state(SyncState::Failed);
                         ctx.error(format!("bootstrap task died: {e}"));
                         orchestrator.stop().await;
@@ -373,16 +380,13 @@ pub async fn run_sync_job(
 #[derive(Clone)]
 struct SyncOrchestratorRefs {
     config: SyncOrchestratorConfig,
-    http_client: reqwest::Client,
+    http_client: crate::http::CheckedRedirectClient,
     storage: Arc<Storage>,
     deployer: Arc<BatchDeployer>,
     processed_store: Arc<LiveProcessedSnapshotStore>,
     deployment_repo: Arc<LiveDeploymentRepository>,
     status: Arc<SyncStatus>,
     servers: Arc<Mutex<HashMap<String, ServerState>>>,
-    /// Every peer's URL, the download fallback each stream reads per entity, so a running
-    /// stream follows peer changes.
-    peer_urls: Arc<PeerUrls>,
     bootstrap_done: Arc<Notify>,
     cancel: CancellationToken,
     control: SyncControl,
@@ -419,6 +423,34 @@ fn heartbeat_while_busy(repo: Arc<LiveDeploymentRepository>) -> HeartbeatGuard {
 
 fn backoff(ms: f64, exponent: f64, max_ms: u64) -> f64 {
     (ms * exponent).min(max_ms as f64)
+}
+
+impl SyncOrchestratorConfig {
+    /// Next stream reconnect delay: a run that ended cleanly, or settled a poll and stayed up
+    /// for a full poll cycle, resets it; any other failed run grows it. A settled poll already
+    /// implies a run of at least the poll wait, so the elapsed check only matters when
+    /// `syncing_reconnect_time_ms` is the larger value.
+    fn next_syncing_backoff(
+        &self,
+        backoff_ms: f64,
+        failed: bool,
+        settled_poll: bool,
+        run: Duration,
+    ) -> f64 {
+        let healthy_run = Duration::from_millis(
+            self.pointer_changes_wait_time_ms
+                .max(self.syncing_reconnect_time_ms),
+        );
+        if !failed || (settled_poll && run >= healthy_run) {
+            self.syncing_reconnect_time_ms as f64
+        } else {
+            backoff(
+                backoff_ms,
+                self.syncing_reconnect_exponent,
+                self.syncing_max_reconnect_ms,
+            )
+        }
+    }
 }
 
 impl SyncOrchestratorRefs {
@@ -490,25 +522,25 @@ impl SyncOrchestratorRefs {
             .await
     }
 
-    /// Publishes `state` only when every peer reached steady state; otherwise the node stays
-    /// where it is and the straggler retry publishes once the held peers catch up.
-    /// A node already `Syncing` (a peer added by a DAO list refresh re-runs the bootstrap) is
-    /// never sent back to `PartiallySynced`.
-    async fn announce_if_every_server_synced(&self, state: SyncState, message: &str) {
+    /// Publishes `state` once a bootstrap pass over every peer finished. A peer that failed in
+    /// the pass (unreachable, an unreadable snapshot list, a snapshot or pointer-changes run that
+    /// did not fully deploy) does not hold the node: it stays in bootstrap and the straggler
+    /// retry keeps working on it. A node already `Syncing` (a peer added by a DAO list refresh
+    /// re-runs the bootstrap) is never sent back to `PartiallySynced`.
+    async fn announce(&self, state: SyncState, message: &str) {
         if self.status.state() == SyncState::Syncing && state != SyncState::Syncing {
             return;
         }
         let held = self.servers_not_syncing().await;
         if held.is_empty() {
             info!("{message}");
-            self.set_state(state);
         } else {
-            info!(
+            warn!(
                 servers = ?held,
-                "{message}, but held-back peers keep the node in bootstrap until their \
-                 snapshots are fully deployed"
+                "{message}; peers that did not finish bootstrap are retried in the background"
             );
         }
+        self.set_state(state);
     }
 
     async fn run_bootstrap(&self) -> Result<(), SyncError> {
@@ -591,25 +623,21 @@ impl SyncOrchestratorRefs {
 
     /// From ITS OWN persisted cursor (`resume_point` is the rule): a server whose cursor lags the
     /// global frontier resumes from the lag, because the frontier is max-over-servers and riding it
-    /// would skip that server's not-yet-deployed entities until the re-snapshot pass.
+    /// would skip that server's not-yet-deployed entities. A server with no cursor row keeps the
+    /// configured floor, so its own snapshots (or, with none, its earliest pointer change) set
+    /// where it starts.
     async fn resume_servers_from_cursors(&self) -> Result<(), SyncError> {
-        let frontier = self.deployment_repo.get_sync_frontier().await?;
-        let mut resume_by_url: HashMap<String, (Timestamp, bool)> = HashMap::new();
+        let mut resume_by_url: HashMap<String, Timestamp> = HashMap::new();
         for url in self.server_urls().await {
             let cursor = self.deployment_repo.get_server_sync_cursor(&url).await?;
-            resume_by_url.insert(url, (resume_point(cursor, frontier), cursor.is_some()));
+            resume_by_url.insert(url, resume_point(cursor));
         }
         for (url, state) in self.servers.lock().await.iter_mut() {
-            let Some(&(resume, own_cursor)) = resume_by_url.get(url) else {
+            let Some(&resume) = resume_by_url.get(url) else {
                 continue;
             };
             if resume > 0 {
-                info!(
-                    server = %url,
-                    resume,
-                    own_cursor,
-                    "Resuming server from persisted cursor"
-                );
+                info!(server = %url, resume, "Resuming server from its persisted cursor");
                 state.last_snapshot_timestamp = state.last_snapshot_timestamp.max(resume);
             }
         }
@@ -630,7 +658,7 @@ impl SyncOrchestratorRefs {
         info!("Resolving deleter_deployment for overwritten entities");
         self.resolve_deleters().await;
 
-        self.announce_if_every_server_synced(
+        self.announce(
             SyncState::Syncing,
             "Bootstrap complete, entering steady-state sync",
         )
@@ -665,7 +693,7 @@ impl SyncOrchestratorRefs {
 
         let mut ready_types: Vec<String> = non_profile_filter.iter().cloned().collect();
         ready_types.sort();
-        self.announce_if_every_server_synced(
+        self.announce(
             SyncState::PartiallySynced { ready_types },
             "Phase 3: Partially synced \u{2014} non-profile types ready, starting to serve queries",
         )
@@ -689,7 +717,7 @@ impl SyncOrchestratorRefs {
         info!("Phase 6: Resolving deleter_deployment for overwritten entities");
         self.resolve_deleters().await;
 
-        self.announce_if_every_server_synced(
+        self.announce(
             SyncState::Syncing,
             "Bootstrap complete, entering steady-state sync",
         )
@@ -1049,11 +1077,11 @@ impl SyncOrchestratorRefs {
                     &options,
                     ScheduleTarget {
                         deployer: refs.deployer.as_ref(),
-                        content_servers: &refs.peer_urls,
                         report: &report,
                     },
                     persist_cursor.then(|| refs.deployment_repo.clone()),
                     &progress,
+                    &AtomicU64::new(0),
                     || refs.is_stopped(),
                 )
                 .await;
@@ -1114,37 +1142,41 @@ impl SyncOrchestratorRefs {
                     };
                     let progress = AtomicI64::new(from_timestamp);
                     let report = Arc::new(DeploymentReport::default());
+                    let settled_polls = AtomicU64::new(0);
+                    let run_started = tokio::time::Instant::now();
                     let outcome = pointer_changes::deploy_entities_from_pointer_changes(
                         &refs.http_client,
                         &server,
                         &options,
                         ScheduleTarget {
                             deployer: refs.deployer.as_ref(),
-                            content_servers: &refs.peer_urls,
                             report: &report,
                         },
                         Some(refs.deployment_repo.clone()),
                         &progress,
+                        &settled_polls,
                         || refs.is_stopped() || refs.control.is_paused(),
                     )
                     .await;
                     refs.advance_cursor(&server, &mut from_timestamp, progress.load(Relaxed))
                         .await;
-                    match outcome {
+                    let failed = match outcome {
                         Ok(greatest_ts) => {
                             refs.advance_cursor(&server, &mut from_timestamp, greatest_ts)
                                 .await;
-                            backoff_ms = cfg.syncing_reconnect_time_ms as f64;
+                            false
                         }
                         Err(e) => {
                             error!(server = %server, error = %e, "Sync stream failed");
-                            backoff_ms = backoff(
-                                backoff_ms,
-                                cfg.syncing_reconnect_exponent,
-                                cfg.syncing_max_reconnect_ms,
-                            );
+                            true
                         }
-                    }
+                    };
+                    backoff_ms = cfg.next_syncing_backoff(
+                        backoff_ms,
+                        failed,
+                        settled_polls.load(Relaxed) > 0,
+                        run_started.elapsed(),
+                    );
                     if let Some(state) = refs.servers.lock().await.get_mut(&server) {
                         state.last_snapshot_timestamp =
                             state.last_snapshot_timestamp.max(from_timestamp);
@@ -1170,13 +1202,7 @@ pub struct SyncHandle {
 }
 
 impl SyncHandle {
-    /// Returns once the node left `Bootstrapping` (partially or fully synced), even when that
-    /// happened before this was called.
-    pub async fn wait_for_bootstrap(&self) {
-        self.bootstrap_signal().wait().await
-    }
-
-    /// [`Self::wait_for_bootstrap`] without borrowing the handle; shared by every handle the
+    /// Waits on the node's sync state without borrowing the handle; shared by every handle the
     /// orchestrator returns.
     pub fn bootstrap_signal(&self) -> BootstrapSignal {
         BootstrapSignal {
@@ -1192,7 +1218,7 @@ impl SyncHandle {
     }
 }
 
-/// Resolves once the node left `Bootstrapping`; see [`SyncHandle::bootstrap_signal`].
+/// Waits for the node's bootstrap; see [`SyncHandle::bootstrap_signal`].
 #[derive(Clone)]
 pub struct BootstrapSignal {
     bootstrap_done: Arc<Notify>,
@@ -1200,12 +1226,20 @@ pub struct BootstrapSignal {
 }
 
 impl BootstrapSignal {
-    pub async fn wait(&self) {
+    /// Resolves once every type bootstrapped (`Syncing`) or the sync failed, even when that
+    /// happened before this was called: a `PartiallySynced` node is still bootstrapping its
+    /// profiles.
+    pub async fn wait_settled(&self) {
+        self.wait_for(|state| matches!(state, SyncState::Syncing | SyncState::Failed))
+            .await
+    }
+
+    async fn wait_for(&self, done: impl Fn(&SyncState) -> bool) {
         loop {
             let notified = self.bootstrap_done.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.status.state() != SyncState::Bootstrapping {
+            if done(&self.status.state()) {
                 return;
             }
             notified.await;
@@ -1253,12 +1287,12 @@ fn apply_snapshot_fetch(
     }
 }
 
-/// Its OWN persisted cursor when one exists -- even when that lags the global frontier, the
-/// invariant this function carries -- the global frontier for a server with no cursor row (never
-/// synced, or persisted by a build predating per-server cursors), and zero when neither exists,
-/// leaving the caller's in-memory floor (config.from_timestamp) in charge.
-pub fn resume_point(own_cursor: Option<Timestamp>, global_frontier: Timestamp) -> Timestamp {
-    own_cursor.unwrap_or(global_frontier)
+/// Its OWN persisted cursor, even when that lags the global frontier, and zero for a server with
+/// no cursor row (never synced, or newly added), leaving the caller's in-memory floor
+/// (config.from_timestamp) in charge. The global frontier is never a starting point: it is
+/// max-over-servers, so a new peer's entities older than it would never be requested.
+pub fn resume_point(own_cursor: Option<Timestamp>) -> Timestamp {
+    own_cursor.unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

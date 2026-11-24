@@ -68,6 +68,18 @@
   --black-55: rgba(0, 0, 0, 0.55); /* the minimap's compass badges */
   --cart-badge-ring: #2b0044; /* the Shop cart badge's ring */
   --shop-modal: #4c147c; /* the New Shop's dialogs (Buy Item, Purchase successful…) */
+  /* Neutrals/Gray (the design system's --dcl-neutrals-gray, whose foundations the /play shell's dialog overlay doesn't
+     load): a Shop dialog's body text, its balance's label and a checkbox's border. */
+  --shop-gray: #cfcdd4;
+  /* The design system's explorer-modal glows and the item card's SMART badge. */
+  --shop-modal-glow-top: rgba(255, 75, 237, 0.3);
+  --shop-modal-glow-bottom: rgba(255, 75, 237, 0.42);
+  --shop-smart: linear-gradient(180deg, #fb2bff 0%, #af2ade 100%);
+  --shop-option: rgba(255, 255, 255, 0.1); /* a payment option (Transparencies/White 10) */
+  --shop-option-on: rgba(255, 255, 255, 0.2); /* a payment option picked or hovered (Transparencies/White 20) */
+  --shop-option-ring: linear-gradient(180.67deg, #ff7439 2.82%, #ff2d55 97.47%); /* a picked option's 2px rim (Gradients/Button Primary) */
+  --shop-face-rim: rgba(255, 255, 255, 0.6); /* Transparencies/White 60: a profile picture's ring */
+  --shop-chip-bg: rgba(0, 0, 0, 0.2); /* Transparencies/Black 20: a category chip (what an item hides) */
   --brand-purple: #691fa9; /* Brand/Purple: a card's thumbnail base, the skeleton's band */
   --brand-purple-dark: #4c147c; /* Brand/Purple Dark: the skeleton's base */
   --name-card-base: #604cb0; /* the Shop's NAME card art, under its glows */
@@ -182,6 +194,19 @@
   --dur-capture-pause: 100ms; /* photo mode: between the flash and the fly */
   --dur-photo-hud: 200ms; /* photo mode: its HUD fades in and out */
   --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+
+  /* ---- photo detail (the camera reel's viewer) ---- */
+  --dur-photo-panel: 500ms; /* the info panel slides in and out */
+  --photo-close: rgba(0, 0, 0, 0.031); /* the close and info buttons at rest */
+  --photo-close-hover: rgba(255, 255, 255, 0.051);
+  --photo-avatar-ring: rgba(255, 255, 255, 0.2); /* a person's picture */
+  --photo-tag: rgba(255, 255, 255, 0.298); /* an unclaimed name's #tag */
+  --photo-empty: rgba(255, 255, 255, 0.698); /* "No collectibles equipped…" */
+  --photo-buy-radius: 11px;
+  --photo-buy-pressed: #ee274d;
+  --photo-skeleton: rgba(255, 255, 255, 0.02); /* the info panel's loading shapes */
+  --photo-skeleton-band: #6a6a6a; /* ...and the band that sweeps them */
+  --photo-download-path: #40a0ff; /* the download toast's folder */
 
   /* ---- menu pages (1920×1080 reference canvas) ----
      Alphas here are sRGB equivalents of overlays designed for linear-space blending, which reads
@@ -326,33 +351,75 @@
   --type-name-card-domain: 16.24px; /* the NAME card art's "DCL.ETH" */
   --h2-tracking: -0.5px; /* the design's typography/h2 (Inter Semi Bold 60) */
 
-  /* Lobby cards. Translucent values are measured on screen against the parity capture, not
-     copied from layout alphas (those blend in linear space). */
+  /* The lobby, at its 1920×1080 canvas. Translucent whites and blacks are the design's percentages:
+     the browser blends in sRGB as the design does. */
+  --lobby-margin: 50px;
+  --lobby-widget-inset: 10px;
+  --lobby-grid-margin: 40px;
+  --lobby-grid-top: 97px;
+  --lobby-bottom-margin: 26px;
+  --lobby-cell: 114px;
+  --lobby-gutter: 2px;
+  --lobby-card-fill: rgba(20, 20, 26, 0.9);
+  --lobby-card-bone: rgb(20, 20, 26);
+  --lobby-landing-static: rgba(16, 16, 20, 0.45);
+  --lobby-white-1: rgba(255, 255, 255, 0.01);
+  --lobby-white-2: rgba(255, 255, 255, 0.02);
+  --lobby-white-5: rgba(255, 255, 255, 0.05);
+  --lobby-white-6: rgba(255, 255, 255, 0.06);
+  --lobby-white-10: rgba(255, 255, 255, 0.1);
+  --lobby-white-20: rgba(255, 255, 255, 0.2);
+  --lobby-white-25: rgba(255, 255, 255, 0.25);
+  --lobby-white-40: rgba(255, 255, 255, 0.4);
+  --lobby-white-60: rgba(255, 255, 255, 0.6);
+  --lobby-white-70: rgba(255, 255, 255, 0.7);
+  --lobby-white-80: rgba(255, 255, 255, 0.8);
+  --lobby-black-40: rgba(0, 0, 0, 0.4);
+  --lobby-black-55: rgba(0, 0, 0, 0.55);
+  --lobby-black-60: rgba(0, 0, 0, 0.6);
+  --lobby-black-80: rgba(0, 0, 0, 0.8);
+  --lobby-black-95: rgba(0, 0, 0, 0.95);
+  --lobby-button-hover: rgba(90, 90, 90, 0.55);
+  --lobby-snow: rgb(252, 252, 252);
+  --lobby-silver: rgb(160, 155, 168);
+  --lobby-shadow: rgb(22, 21, 24);
+  --lobby-subtitle: rgb(207, 205, 212);
+  --lobby-grip: rgb(113, 107, 124);
+  --lobby-accent: rgb(255, 45, 85);
+  --lobby-accent-hover: rgb(255, 77, 111);
+  --lobby-accent-pressed: rgb(200, 35, 67);
+  --lobby-accent-tint: rgb(255, 230, 235);
+  --lobby-view-all-arrow: rgb(204, 29, 44);
+  --lobby-outline-to: rgb(198, 64, 205);
+  --lobby-live-red: rgb(255, 0, 0);
+  --lobby-online-green: rgb(48, 205, 0);
+  --lobby-status-online: rgb(52, 206, 119);
+  --lobby-status-away: rgb(255, 162, 90);
+  --lobby-friend-hover: rgb(37, 33, 42);
+  --lobby-menu-border: rgb(34, 33, 36);
+  --lobby-menu-separator: rgb(42, 41, 44);
+  --lobby-menu-pressed: rgb(45, 42, 51);
+  --lobby-remove-hover: rgb(43, 42, 46);
+  --lobby-drop-valid: rgb(52, 206, 119);
+  --lobby-drop-valid-edge: rgba(52, 206, 119, 0.5);
+  --lobby-drop-valid-fill: rgba(52, 206, 119, 0.1);
+  --lobby-drop-invalid-edge: rgba(255, 45, 85, 0.5);
+  --lobby-drop-invalid-fill: rgba(255, 45, 85, 0.1);
+  --lobby-modal-drop-fill: rgba(14, 40, 27, 0.9);
+  --lobby-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  --lobby-gradient-tint: rgba(0, 0, 0, 0.6);
+  --lobby-image-rest: rgb(230, 230, 230);
+  --lobby-dur-press: 100ms;
+  --lobby-dur-arrow: 150ms;
+  --lobby-dur-outline: 200ms;
+  --lobby-dur-snap: 250ms;
+  --lobby-dur-thumb: 300ms;
+  --lobby-dur-edit: 150ms;
+
+  /* The welcome and guest start pages' panel over the stage. */
   --lobby-card: rgba(20, 20, 26, 0.84);
-  --lobby-pill: rgb(22, 21, 24);
-  --lobby-online: #34ce77; /* System/Green: a card's online dot */
-  --lobby-field-line: rgba(255, 255, 255, 0.4); /* the /goto field's border */
-  --lobby-field-line-on: rgba(255, 255, 255, 0.6); /* the same, hovered or focused */
-  --lobby-field-error: #fb3b3b; /* System/Red: the /goto field's border on a destination that does not exist */
-  --lobby-live: rgb(255, 0, 0);
   --lobby-ink: rgb(252, 252, 252);
   --lobby-ink-dim: rgb(191, 191, 199);
-  --lobby-ink-gray: #cfcdd4; /* Neutrals/Gray: a friend's place line, the empty Friends card's text */
-  --lobby-ink-80: rgba(255, 255, 255, 0.8); /* the Friends title's online count */
-  --lobby-card-hover: #25212a; /* DCL/Charcoal: a friend tile, hovered */
-  --lobby-avatar-ring: rgba(255, 255, 255, 0.4); /* a friend tile's portrait ring */
-  --lobby-dot: rgba(255, 255, 255, 0.2); /* DCL/White20%: a page dot that is not the page shown */
-  --lobby-arrow: #cc1d2c; /* a title row's VIEW ALL arrow */
-  --lobby-thumb: #cfcdd4; /* Neutrals/Gray: an event card's picture area before the picture */
-  --lobby-tooltip: rgba(0, 0, 0, 0.7);
-  --lobby-edit-hover: #25212a; /* DCL/Charcoal: the lobby header's edit button, hovered */
-  --lobby-back-hover: #2d2a33; /* the lobby header's Back pill, hovered */
-  --lobby-pill-hover: rgba(70, 66, 84, 0.9); /* a lobby header pill, hovered or open */
-  --lobby-cta-hover: #ff4a6c; /* JUMP IN and Save, hovered */
-  --lobby-frame: rgba(255, 255, 255, 0.05); /* a widget's frame in Customize Lobby */
-  /* titles set semibold with a faux-bold flag, ~11% wider than plain bold */
-  --lobby-title-tracking: 0.068em;
-  --lobby-skeleton: linear-gradient(90deg, rgba(143, 66, 219, 0.35), rgba(143, 66, 219, 0.7), rgba(143, 66, 219, 0.35));
   --header-btn: var(--black);
   --header-btn-hover: rgb(31, 31, 31);
   --header-btn-ring: rgba(255, 255, 255, 0.18); /* measured: rgb(46,46,46) over black */
@@ -517,6 +584,11 @@
   --events-detail-line: rgba(255, 255, 255, 0.155);
   --events-detail-icon: #d28dff;
   --events-schedule-hover: #ff7439;
+  --place-access-restricted: #c2b8ca; /* the place detail's INVITE ONLY and PASSWORD REQUIRED */
+  --place-access-open: #33cc33; /* the place detail's YOU ARE INVITED */
+  --place-chip: rgba(255, 255, 255, 0.1); /* a category on the place detail */
+  --explore-modal-scrim: rgba(0, 0, 0, 0.85); /* behind the lobby's Map, Places and Events modal */
+  --passport-scrim: rgba(0, 0, 0, 0.92); /* the passport's backdrop */
 }
 
 /* ---- item rarity ----

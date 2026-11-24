@@ -2,7 +2,7 @@ use std::{
     f32::consts::PI,
     marker::PhantomData,
     num::ParseIntError,
-    ops::{Deref, Range},
+    ops::{Deref, Range, RangeInclusive},
     str::FromStr,
     sync::{atomic::AtomicU32, Arc},
 };
@@ -293,6 +293,14 @@ pub struct EmoteCommand {
     pub mask: EmoteMask,
 }
 
+/// The local player triggered an emote: `source` is `self` (the HUD, the console) or `scene`,
+/// the `used_emote` source values.
+#[derive(Event, Clone, Debug)]
+pub struct PlayerEmoteTriggered {
+    pub urn: String,
+    pub source: &'static str,
+}
+
 /// A transition in an avatar's triggered-emote playback, reported to scenes as an
 /// `AvatarEmoteCommand` entry by `avatar::emote_report`. Raised by `comms` from the wire (in wire
 /// order, so client and server report the same sequence) and by the avatar animator from
@@ -543,6 +551,10 @@ pub struct PrimaryPlayerRes(pub Entity);
 #[derive(Resource)]
 pub struct PrimaryCameraRes(pub Entity);
 
+/// A camera that draws the lens flare of the directional light (`visuals::lens_flare`).
+#[derive(Component, Clone, Copy, Default)]
+pub struct LensFlare;
+
 /// World-space head gaze angles, in degrees. On the local player, written each frame
 /// from the real camera (and zeroed/disabled when a scene-driven camera is active). On
 /// remote players, written from the incoming rfc4::Movement head-sync fields. The
@@ -603,19 +615,43 @@ pub struct PreviousLogin {
 pub fn default_home_realm() -> String {
     crate::base_domain::url(crate::base_domain::Service::RealmProvider, "/main")
 }
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PinnedHome {
+    pub realm: String,
+    pub location: IVec2,
+}
+
+/// The key of an account's entry in [`AppConfig::homes`].
+pub fn home_account(address: &Address) -> String {
+    format!("{address:#x}")
+}
+
+/// The values the "Live Scene Ring" setting takes, in parcel rings.
+pub const LIVE_SCENE_RINGS: RangeInclusive<u16> = 0..=3;
+/// The values the "Near LOD Ring" setting takes, in parcel rings.
+pub const NEAR_LOD_RINGS: RangeInclusive<u16> = 1..=8;
+/// The values the "Far LOD Ring" setting takes, in parcel rings.
+pub const FAR_LOD_RINGS: RangeInclusive<u16> = 5..=40;
+
 // app configuration
 #[derive(Serialize, Deserialize, Resource, Clone)]
 #[serde(default)]
 pub struct AppConfig {
-    /// The pinned home scene. Written ONLY by SetHomeScene; None = never pinned, so the
-    /// home keeps tracking the base-domain-derived default. A pinned home persists (and
-    /// survives switching base domains) even when it happens to equal some domain's
-    /// default. --realm / --position are startup params (like the web's ?realm= /
-    /// ?position=) and are deliberately never merged in here — the config file is
-    /// rewritten wholesale on any settings change, which would silently persist a
-    /// one-off CLI target as home.
+    /// A home pinned for no account: the first account to sign in adopts it
+    /// ([`Self::adopt_home`]), and the headless server boots from it. --realm / --position are
+    /// startup params (like the web's ?realm= / ?position=) and are deliberately never merged
+    /// in here — the config file is rewritten wholesale on any settings change, which would
+    /// silently persist a one-off CLI target as home.
     pub home_realm: Option<String>,
     pub home_location: Option<IVec2>,
+    /// The home each account pinned, by [`home_account`]. An account with no entry has no home,
+    /// and starts at the base-domain-derived default realm, on 0,0. A pinned home persists (and
+    /// survives switching base domains) even when it happens to equal some domain's default.
+    pub homes: HashMap<String, PinnedHome>,
+    /// The account a home was last read for: the one whose home applies at startup when no
+    /// sign-in is stored.
+    pub home_last_account: Option<String>,
     pub previous_login: Option<PreviousLogin>,
     /// The root key of the benchmark autopilot's local guest (`wallet::local_guest`): it signs each
     /// ephemeral identity, so an expired one is signed again for the same account. Nothing but the
@@ -629,6 +665,22 @@ pub struct AppConfig {
     pub scene_threads: usize,
     pub scene_load_distance: f32,
     pub scene_unload_extra_distance: f32,
+    /// How many loading scenes may draw a near LOD (their own models) at once, in view and
+    /// behind the camera together: the nearest in view start first, and with none free one
+    /// behind the camera makes way for one in view. A near LOD's colliders take no place.
+    pub max_near_lods: usize,
+    /// How many scenes may load or show a far LOD (the asset pipeline's simplified mesh) at once,
+    /// in view and behind the camera together, as `max_near_lods` counts near LODs.
+    pub max_far_lods: usize,
+    /// Scenes within this Chebyshev parcel ring of the player's parcel go live whatever the load
+    /// distance, and are kept one ring further. Within [`LIVE_SCENE_RINGS`].
+    pub live_scene_ring: u16,
+    /// A scene that is not live starts a near LOD within this ring, kept one ring further; far
+    /// LODs start past that. Within [`NEAR_LOD_RINGS`].
+    pub near_lod_ring: u16,
+    /// The outer bound of far LODs; the imposter tiles may end them sooner. Within
+    /// [`FAR_LOD_RINGS`].
+    pub far_lod_ring: u16,
     pub scene_imposter_distances: Vec<f32>,
     pub scene_imposter_multisample: bool,
     pub scene_imposter_multisample_amount: f32,
@@ -676,11 +728,11 @@ pub struct AppConfig {
 
 /// bump to run one-time migrations of the preset-managed settings in existing configs
 /// (see [`AppConfig::reset_outdated_settings`])
-pub const SETTINGS_GENERATION: u32 = 3;
+pub const SETTINGS_GENERATION: u32 = 5;
 
 /// bump to run one-time migrations of saved input binding tables
 /// (see [`AppConfig::migrate_inputs`])
-pub const INPUTS_GENERATION: u32 = 1;
+pub const INPUTS_GENERATION: u32 = 2;
 
 /// bump when the terms of use change, so every install accepts them again
 pub const TERMS_VERSION: u32 = 1;
@@ -690,6 +742,8 @@ impl Default for AppConfig {
         Self {
             home_realm: None,
             home_location: None,
+            homes: HashMap::new(),
+            home_last_account: None,
             previous_login: None,
             guest_root_key: None,
             accepted_terms: None,
@@ -699,6 +753,11 @@ impl Default for AppConfig {
             scene_threads: 4,
             scene_load_distance: 10.0,
             scene_unload_extra_distance: 10.0,
+            max_near_lods: 12,
+            max_far_lods: 200,
+            live_scene_ring: 1,
+            near_lod_ring: 3,
+            far_lod_ring: 20,
             scene_imposter_distances: vec![100.0, 200.0, 400.0, 800.0, 1600.0, 99999.0],
             scene_imposter_multisample: false,
             scene_imposter_multisample_amount: 0.0,
@@ -758,20 +817,68 @@ impl AppConfig {
         }
     }
 
-    /// The effective home realm: the pinned value, else the base-domain-derived default.
-    pub fn home_realm(&self) -> String {
-        self.home_realm.clone().unwrap_or_else(default_home_realm)
+    fn startup_home_account(&self) -> Option<String> {
+        self.previous_login
+            .as_ref()
+            .map(|login| home_account(&login.root_address))
+            .or_else(|| self.home_last_account.clone())
     }
 
-    /// The effective home parcel: the pinned value, else 0,0.
+    fn accountless_home(&self) -> Option<PinnedHome> {
+        (self.home_realm.is_some() || self.home_location.is_some()).then(|| PinnedHome {
+            realm: self.home_realm.clone().unwrap_or_else(default_home_realm),
+            location: self.home_location.unwrap_or(IVec2::ZERO),
+        })
+    }
+
+    /// The account-less home stands in until an account adopts it.
+    pub fn pinned_home(&self, account: Option<&str>) -> Option<PinnedHome> {
+        account
+            .and_then(|account| self.homes.get(account).cloned())
+            .or_else(|| self.accountless_home())
+    }
+
+    pub fn startup_home(&self) -> Option<PinnedHome> {
+        self.pinned_home(self.startup_home_account().as_deref())
+    }
+
+    /// Record `account` as the one signed in: it takes the account-less home unless it has its
+    /// own, and no later account inherits it. True when the config changed.
+    pub fn adopt_home(&mut self, account: &str) -> bool {
+        let mut changed = false;
+        if let Some(home) = self.accountless_home() {
+            self.homes.entry(account.to_owned()).or_insert(home);
+            self.home_realm = None;
+            self.home_location = None;
+            changed = true;
+        }
+        if self.home_last_account.as_deref() != Some(account) {
+            self.home_last_account = Some(account.to_owned());
+            changed = true;
+        }
+        changed
+    }
+
+    /// The realm the engine starts in: the startup home's, else the base-domain-derived default.
+    pub fn home_realm(&self) -> String {
+        self.startup_home()
+            .map_or_else(default_home_realm, |home| home.realm)
+    }
+
+    /// The parcel the engine starts on: the startup home's, else 0,0.
     pub fn home_location(&self) -> IVec2 {
-        self.home_location.unwrap_or(IVec2::ZERO)
+        self.startup_home()
+            .map_or(IVec2::ZERO, |home| home.location)
     }
 
     /// one-time migrations for configs saved with an older generation, keeping everything
     /// else. gen 1: reinitialize the preset-managed settings to the current defaults.
     /// gen 2: default bloom dropped High -> Low; move configs still on the old default.
     /// gen 3: native gpu uploads became capped by default; move configs still uncapped (0).
+    /// gen 4: the defaults became the Medium graphics preset; reset the settings the presets set,
+    /// so every saved config lands on Medium.
+    /// gen 5: Render Resolution moves in 10% steps; move a value saved between steps to its
+    /// nearest step.
     pub fn reset_outdated_settings(&mut self) {
         if self.settings_generation >= SETTINGS_GENERATION {
             return;
@@ -786,9 +893,18 @@ impl AppConfig {
         if self.settings_generation < 3 && self.graphics.gpu_bytes_per_frame == 0 {
             self.graphics.gpu_bytes_per_frame = default.graphics.gpu_bytes_per_frame;
         }
+        if self.settings_generation < 4 {
+            self.graphics.reset_quality_preset(&default.graphics);
+        }
+        if self.settings_generation < 5 {
+            self.graphics
+                .set_render_scale_steps(self.graphics.render_scale_steps());
+        }
         self.settings_generation = SETTINGS_GENERATION;
     }
 
+    /// gen 1's list, frozen: the settings the presets managed then, load distances and avatars
+    /// included. Today's preset settings are [`GraphicsSettings::reset_quality_preset`].
     fn reset_preset_settings(&mut self, default: &Self) {
         self.graphics.msaa = default.graphics.msaa;
         self.graphics.shadow_distance = default.graphics.shadow_distance;
@@ -801,8 +917,11 @@ impl AppConfig {
         self.graphics.ssao = default.graphics.ssao;
         self.graphics.sky_reflections = default.graphics.sky_reflections;
         self.graphics.oob = default.graphics.oob;
+        self.graphics.spring_bones = default.graphics.spring_bones;
         self.scene_load_distance = default.scene_load_distance;
         self.scene_unload_extra_distance = default.scene_unload_extra_distance;
+        self.max_near_lods = default.max_near_lods;
+        self.max_far_lods = default.max_far_lods;
         self.scene_imposter_distances = default.scene_imposter_distances.clone();
         self.scene_imposter_multisample = default.scene_imposter_multisample;
         self.scene_imposter_multisample_amount = default.scene_imposter_multisample_amount;
@@ -812,11 +931,12 @@ impl AppConfig {
     }
 
     /// migrate saved input tables: replace bindings still on changed old defaults
-    /// (RollLeft/RollRight KeyT/KeyG freed for ChatPanel/Gallery, quick emotes moved off
-    /// the Action 3-6 digits onto the numpad), and add defaults for any actions the saved
-    /// table doesn't mention
+    /// (generation 1: RollLeft/RollRight KeyT/KeyG freed for ChatPanel/Gallery, quick emotes
+    /// moved off the Action 3-6 digits onto the numpad; generation 2: the microphone moved
+    /// from KeyV to KeyT and ChatPanel lost KeyT), and add
+    /// defaults for any actions the saved table doesn't mention
     pub fn migrate_inputs(&mut self) {
-        if self.inputs_generation < INPUTS_GENERATION {
+        if self.inputs_generation < 1 {
             for (action, bindings) in self.inputs.0.iter_mut() {
                 let (old_default, new_default) = match action {
                     Action::System(SystemAction::RollLeft) => (KeyCode::KeyT, None),
@@ -857,8 +977,47 @@ impl AppConfig {
                     *bindings = new_default.map(InputIdentifier::Key).into_iter().collect();
                 }
             }
-            self.inputs_generation = INPUTS_GENERATION;
         }
+        if self.inputs_generation < 2 {
+            let t = InputIdentifier::Key(KeyCode::KeyT);
+            let v = InputIdentifier::Key(KeyCode::KeyV);
+            let is = |action: &Action, system: SystemAction| *action == Action::System(system);
+            let bindings_of = |system: SystemAction| {
+                self.inputs
+                    .0
+                    .iter()
+                    .find(|(action, _)| is(action, system))
+                    .map(|(_, bindings)| bindings.as_slice())
+            };
+            // the microphone takes T when it is still on its old default (or has no row yet, so
+            // the default merges in below) and no action other than the chat panel's old default
+            // holds T; otherwise one press would fire both
+            let chat_panel_on_t = bindings_of(SystemAction::ChatPanel) == Some(&[t][..]);
+            let mic_on_old_default = bindings_of(SystemAction::Microphone).is_none_or(|b| b == [v]);
+            // the rows that may hold T after the move: the microphone's, and the chat panel's old
+            // default, which gives it up
+            let gives_way = |action: &Action| {
+                is(action, SystemAction::Microphone)
+                    || (is(action, SystemAction::ChatPanel) && chat_panel_on_t)
+            };
+            let t_taken = self
+                .inputs
+                .0
+                .iter()
+                .any(|(action, bindings)| !gives_way(action) && bindings.contains(&t));
+            // the chat panel gives up T only for the microphone: a player who moved the
+            // microphone elsewhere keeps T on the chat panel
+            if mic_on_old_default && !t_taken {
+                for (action, bindings) in self.inputs.0.iter_mut() {
+                    if is(action, SystemAction::ChatPanel) && *bindings == [t] {
+                        bindings.clear();
+                    } else if is(action, SystemAction::Microphone) {
+                        *bindings = vec![t];
+                    }
+                }
+            }
+        }
+        self.inputs_generation = self.inputs_generation.max(INPUTS_GENERATION);
         // ShowProfile is legacy (see the SystemAction variant): drop saved rows so the dead
         // action neither lingers in tables nor resurfaces anywhere.
         self.inputs
@@ -947,6 +1106,9 @@ impl AppConfig {
     }
 }
 
+/// The `fps_target` meaning no cap (Max).
+pub const UNCAPPED_FPS: usize = 999;
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct GraphicsSettings {
@@ -968,34 +1130,64 @@ pub struct GraphicsSettings {
     pub sky_reflections: SkyReflectionSetting,
     pub oob: f32,
     pub ambient_brightness: i32,
-    /// cel-shade avatars (toon shading) instead of standard PBR
-    pub cel_shading: bool,
     /// draw the dark edge outline around avatars
     pub avatar_outline: bool,
     /// show a hologram ghost where an avatar is still loading
     pub avatar_ghosts: bool,
+    /// swing the extra bones of wearables (hair, tails, capes) on the nearest avatars
+    pub spring_bones: bool,
     /// bytes of throttled asset uploads to the gpu per frame; 0 = unlimited
     pub gpu_bytes_per_frame: usize,
     /// share of the window's device pixels the world renders at, upscaled to the window with FSR
     /// (`visuals::upscale`); the UI stays at full resolution
     pub render_scale: f32,
+    /// draw the lens flare of the sun by day and of the moon at night (`visuals::lens_flare`)
+    pub lens_flare: bool,
 }
 
 /// The ambient brightness setting at which the Trilight ambient is the sky preset's
 /// (visuals::sky_envmap).
 pub const AMBIENT_BRIGHTNESS_DEFAULT: i32 = 50;
 
+impl GraphicsSettings {
+    /// Render Resolution steps in a render scale of 1: one step is 10%.
+    pub const RENDER_SCALE_STEPS: i32 = 10;
+    /// The lowest Render Resolution a player can choose, in steps (50%). Hosts may go lower for
+    /// the session ([`SessionGraphics::MIN_RENDER_SCALE`]).
+    pub const MIN_PLAYER_RENDER_SCALE_STEPS: i32 = 5;
+
+    /// The saved render scale at its nearest Render Resolution step within the player's range.
+    pub fn render_scale_steps(&self) -> i32 {
+        ((self.render_scale * Self::RENDER_SCALE_STEPS as f32).round() as i32).clamp(
+            Self::MIN_PLAYER_RENDER_SCALE_STEPS,
+            Self::RENDER_SCALE_STEPS,
+        )
+    }
+
+    pub fn set_render_scale_steps(&mut self, steps: i32) {
+        self.render_scale = steps as f32 / Self::RENDER_SCALE_STEPS as f32;
+    }
+}
+
+/// The defaults are the Medium graphics preset, the one a new install gets: the HUD's Graphics
+/// Preset (`react-web/bridge-scene/src/domains/graphicsPresets.ts`) reads Medium off each
+/// setting's published default.
 impl Default for GraphicsSettings {
     fn default() -> Self {
         Self {
-            vsync: false,
+            // the browser paces the web build to the display, whatever this says
+            vsync: !cfg!(target_arch = "wasm32"),
             log_fps: !cfg!(target_arch = "wasm32"),
-            msaa: AaSetting::FxaaLow,
+            // FXAA, not MSAA, so depth of field stays on (see `DofSetting::apply_to_camera`)
+            msaa: AaSetting::FxaaHigh,
             fps_target: 60,
+            // one cascade on the 2048 map (`visuals`), so a short distance keeps its texels small
             shadow_distance: 20.0,
+            // one cascade
             shadow_settings: ShadowSetting::Low,
-            light_count: 4,
-            shadow_caster_count: 0,
+            light_count: 6,
+            // spot light shadows within 20 m
+            shadow_caster_count: 3,
             window: WindowSetting::Windowed,
             // fullscreen_res: FullscreenResSetting(UVec2::new(1280,720)),
             fog: FogSetting::On,
@@ -1005,12 +1197,34 @@ impl Default for GraphicsSettings {
             sky_reflections: SkyReflectionSetting::High,
             oob: 2.0,
             ambient_brightness: AMBIENT_BRIGHTNESS_DEFAULT,
-            cel_shading: true,
             avatar_outline: true,
             avatar_ghosts: true,
+            spring_bones: false,
             gpu_bytes_per_frame: 10_000_000,
             render_scale: 1.0,
+            lens_flare: true,
         }
+    }
+}
+
+impl GraphicsSettings {
+    /// Set every setting the HUD's Graphics Preset sets to `preset`'s value, keeping the rest.
+    pub fn reset_quality_preset(&mut self, preset: &Self) {
+        self.vsync = preset.vsync;
+        self.fps_target = preset.fps_target;
+        self.render_scale = preset.render_scale;
+        self.msaa = preset.msaa;
+        self.bloom = preset.bloom;
+        self.avatar_outline = preset.avatar_outline;
+        self.shadow_settings = preset.shadow_settings;
+        self.shadow_distance = preset.shadow_distance;
+        self.light_count = preset.light_count;
+        self.shadow_caster_count = preset.shadow_caster_count;
+        self.lens_flare = preset.lens_flare;
+        self.dof = preset.dof;
+        self.ssao = preset.ssao;
+        self.fog = preset.fog;
+        self.sky_reflections = preset.sky_reflections;
     }
 }
 
@@ -1021,6 +1235,8 @@ pub struct SessionGraphics {
     pub fps_target: Option<usize>,
     pub parcel_grass: Option<ParcelGrassSetting>,
     pub render_scale: Option<f32>,
+    /// Set by the preview's `/avatar_demo cap`, which takes values past the setting's range.
+    pub max_avatars: Option<usize>,
 }
 
 impl SessionGraphics {
@@ -1031,6 +1247,46 @@ impl SessionGraphics {
 
     pub fn fps_target(&self, config: &AppConfig) -> usize {
         self.fps_target.unwrap_or(config.graphics.fps_target)
+    }
+
+    pub fn max_avatars(&self, config: &AppConfig) -> usize {
+        self.max_avatars.unwrap_or(config.max_avatars)
+    }
+
+    /// The frame rate the explorer paces to: the session's target, else the player's, and with
+    /// VSync on no faster than the monitor. VSync only removes tearing, so a lower target still
+    /// applies, and Max ([`UNCAPPED_FPS`]) means the monitor's rate. `refresh_hz`, when known, is
+    /// the monitor's rate rounded up past it (60 Hz gives 61), so at the monitor's rate VSync, not
+    /// the pacer's sleep, sets the frame time.
+    pub fn paced_fps(
+        session: Option<&Self>,
+        config: &AppConfig,
+        refresh_hz: Option<usize>,
+    ) -> usize {
+        let target = session.map_or(config.graphics.fps_target, |session| {
+            session.fps_target(config)
+        });
+        match refresh_hz {
+            Some(refresh) if config.graphics.vsync && (target == 0 || refresh <= target + 1) => {
+                refresh
+            }
+            _ => target,
+        }
+    }
+
+    /// [`Self::paced_fps`] as the debug panel shows it: when VSync sets the rate, the monitor's
+    /// rate (60 for a 60 Hz monitor, not the pacer's 61).
+    pub fn shown_fps(
+        session: Option<&Self>,
+        config: &AppConfig,
+        refresh_hz: Option<usize>,
+    ) -> usize {
+        let fps = Self::paced_fps(session, config, refresh_hz);
+        if config.graphics.vsync && refresh_hz == Some(fps) {
+            fps.saturating_sub(1)
+        } else {
+            fps
+        }
     }
 
     pub fn parcel_grass(&self, config: &AppConfig) -> ParcelGrassSetting {
@@ -1062,6 +1318,8 @@ pub struct AudioSettings {
     pub scene: i32,
     pub system: i32,
     pub avatar: i32,
+    /// Whether [`Self::microphone_focus`] passes the client window's focus through.
+    pub mute_mic_in_background: bool,
 }
 
 impl Default for AudioSettings {
@@ -1073,11 +1331,20 @@ impl Default for AudioSettings {
             scene: 100,
             system: 100,
             avatar: 100,
+            mute_mic_in_background: true,
         }
     }
 }
 
 impl AudioSettings {
+    /// `focus` while `mute_mic_in_background` is on, `Focused` while it is off.
+    pub const fn microphone_focus(&self, focus: ClientWindowFocus) -> ClientWindowFocus {
+        if self.mute_mic_in_background {
+            focus
+        } else {
+            ClientWindowFocus::Focused
+        }
+    }
     pub fn voice(&self) -> f32 {
         (self.voice * self.master) as f32 / 10_000.0
     }
@@ -1109,8 +1376,27 @@ pub const SUN_CASCADE_4_SPLITS: [f32; 3] = [0.102, 0.282, 0.474];
 /// How far from the player a spot light can cast shadows, in metres.
 pub const SPOT_SHADOW_MAX_DISTANCE: f32 = 20.0;
 pub const MIN_CASCADE: f32 = 0.1;
+/// How far Low's one cascade reaches, in metres, whatever the shadow distance: past it the
+/// 2048 map's texels are too large to hold an avatar's shadow (see decisions.md).
+pub const SUN_LOW_MAX_DISTANCE: f32 = 40.0;
 
-/// The sun's cascades for a quality and a shadow distance, `None` when it casts no shadows.
+/// A light with its own cascades (the lobby stage's key light): the shadow settings only turn its
+/// shadows on or off.
+#[derive(Component)]
+pub struct StageLight;
+
+/// A light that never casts shadows (a photo booth's key light): the shadow settings leave it
+/// alone.
+#[derive(Component)]
+pub struct ShadowlessLight;
+
+/// The camera that shows the lobby stage, drawn with no post-processing: the bloom setting
+/// leaves it alone.
+#[derive(Component)]
+pub struct StageCamera;
+
+/// The sun's cascades for a quality and a shadow distance, `None` when it casts no shadows. Low's
+/// one cascade stops at `SUN_LOW_MAX_DISTANCE`.
 pub fn sun_cascades(setting: ShadowSetting, distance: f32) -> Option<CascadeShadowConfig> {
     if distance <= 0.0 {
         return None;
@@ -1118,7 +1404,7 @@ pub fn sun_cascades(setting: ShadowSetting, distance: f32) -> Option<CascadeShad
     let far = distance.max(MIN_CASCADE + f32::EPSILON);
     let bounds = match setting {
         ShadowSetting::Off => return None,
-        ShadowSetting::Low => vec![far],
+        ShadowSetting::Low => vec![far.min(SUN_LOW_MAX_DISTANCE)],
         ShadowSetting::High => {
             let mut previous = MIN_CASCADE;
             SUN_CASCADE_4_SPLITS
@@ -1148,6 +1434,12 @@ pub enum AaSetting {
     Msaa2x,
     Msaa4x,
     Msaa8x,
+}
+
+impl AaSetting {
+    pub fn is_msaa(self) -> bool {
+        matches!(self, Self::Msaa2x | Self::Msaa4x | Self::Msaa8x)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -1360,9 +1652,20 @@ pub struct SceneMeta {
     /// ([`PortableExperiencesToggle`]) and `nearbyVoiceChat` are read. Kept as raw json so a value of another shape never
     /// fails the scene.json.
     pub feature_toggles: Option<serde_json::Value>,
+    /// `isPortableExperience`. Kept as raw json so a value of another shape never fails the
+    /// scene.json.
+    pub is_portable_experience: Option<serde_json::Value>,
 }
 
 impl SceneMeta {
+    /// `isPortableExperience: true`, however the scene was loaded.
+    pub fn declares_portable_experience(&self) -> bool {
+        self.is_portable_experience
+            .as_ref()
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+
     /// What this scene says about portable experiences while the player stands in it.
     pub fn portable_experiences_toggle(&self) -> PortableExperiencesToggle {
         self.feature_toggles
@@ -1410,6 +1713,11 @@ impl std::str::FromStr for PortableExperiencesToggle {
 #[derive(Component)]
 pub struct NearbyVoiceDisabled;
 
+/// On the root of a scene loaded as a portable experience whose scene.json also declares
+/// `isPortableExperience: true`: the only scenes whose `MapPin`s are read.
+#[derive(Component)]
+pub struct ReadsMapPins;
+
 pub trait PermissionStrings {
     fn active(&self) -> &str;
     fn passive(&self) -> &str;
@@ -1441,7 +1749,7 @@ impl PermissionStrings for PermissionType {
             PermissionType::Websocket => "Open Websocket",
             PermissionType::OpenUrl => "Open Url",
             PermissionType::CopyToClipboard => "Copy to Clipboard",
-            PermissionType::OpenExplorerUi => "Open Explorer Menu",
+            PermissionType::OpenExplorerUi => "Open Explorer Menu or Item Purchase",
         }
     }
 
@@ -1500,7 +1808,7 @@ impl PermissionStrings for PermissionType {
             PermissionType::OpenUrl => "open a url in your browser",
             PermissionType::CopyToClipboard => "copy text into the clipboard",
             PermissionType::OpenExplorerUi => {
-                "open an explorer menu panel (map, backpack, settings, ...)"
+                "open an explorer menu panel (map, backpack, settings, ...) or the purchase confirmation for an item"
             }
         }
     }
@@ -1524,7 +1832,9 @@ impl PermissionStrings for PermissionType {
             PermissionType::Websocket => "opening a websocket",
             PermissionType::OpenUrl => "opening a url in your browser",
             PermissionType::CopyToClipboard => "copying text into the clipboard",
-            PermissionType::OpenExplorerUi => "opening an explorer menu panel",
+            PermissionType::OpenExplorerUi => {
+                "opening an explorer menu panel or an item's purchase confirmation"
+            }
         }
     }
 }
@@ -1679,6 +1989,12 @@ pub enum MoveKind {
 #[derive(Component, Default)]
 pub struct AvatarDynamicState {
     pub velocity: Vec3,
+    /// Primary player only: how far a startup portable's controller (launch-time, console or
+    /// server-hosted, such as the default controller) moved the player this frame, after collisions
+    /// and without lifts or platforms, with movement input held; zero while a parcel scene, a
+    /// smart wearable or a scene-spawned portable drives, a suppression holds or a force pushes the
+    /// player.
+    pub own_displacement: Vec3,
     pub ground_height: f32,
     pub jump_time: f64,
     pub move_kind: MoveKind,
@@ -1731,11 +2047,32 @@ pub struct PlayerTeleported {
     pub position: Vec3,
 }
 
+/// The local player's parcel changed, the scene the realm lists at it did, or the player entered
+/// or left the world. `old` is the parcel before (`None` for the first; `parcel` itself when only
+/// the scene or `in_world` changed). `scene`: `None` unresolved, `Some(None)` an empty parcel,
+/// `Some(Some(hash))` a scene. `in_world` is read with the parcel: false behind the loading
+/// screen ([`OutOfWorld`]).
+///
+/// A change of the scene alone is reported too: analytics cannot read the scene pointers, and a
+/// realm change at the same parcel lists another scene there.
+#[derive(Event, Clone, Debug, PartialEq)]
+pub struct PlayerParcelChanged {
+    pub old: Option<IVec2>,
+    pub parcel: IVec2,
+    pub scene: Option<Option<String>>,
+    pub in_world: bool,
+}
+
 /// Marks the local player as behind the loading screen — teleported or spawning, with a provisional
 /// position — until the destination scene resolves and they're placed in-world. Lives here (rather
 /// than `scene_runner`) so lower-level crates like `comms` can read it; `scene_runner` re-exports it.
-#[derive(Component)]
-pub struct OutOfWorld;
+#[derive(Component, Default, Debug)]
+pub struct OutOfWorld {
+    /// The name of the spawn point of the destination scene to be placed on, compared in
+    /// lowercase. Without one, or when the scene has none of that name, the scene's default spawn
+    /// points are used.
+    pub spawn_point: Option<String>,
+}
 
 /// The primary camera is the camera reel's free photo camera: the player camera systems leave its
 /// transform and projection alone until it is removed.
@@ -1894,6 +2231,42 @@ pub enum AppError {
     NetworkFailure(anyhow::Error),
 }
 
+/// The client's focus: one representation for the native window's focus and the browser page's
+/// focus.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientWindowFocus {
+    Focused,
+    NoFocus,
+}
+
+impl ClientWindowFocus {
+    /// From the OS's focus report for the window, not `Window::focused`, which also holds
+    /// unanswered focus requests.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_window_focused(window_focused: &bevy::window::WindowFocused) -> Self {
+        Self::from_has_focus(window_focused.focused)
+    }
+
+    /// `page_has_focus` is `document.hasFocus()`, not `Window::focused`.
+    #[cfg(target_arch = "wasm32")]
+    pub fn from_page_focus(page_has_focus: bool) -> Self {
+        Self::from_has_focus(page_has_focus)
+    }
+
+    fn from_has_focus(has_focus: bool) -> Self {
+        if has_focus {
+            Self::Focused
+        } else {
+            Self::NoFocus
+        }
+    }
+}
+
+/// Asks the OS to focus the primary window. [`ClientWindowFocus`] changes only once the OS
+/// reports the focus.
+#[derive(Event, Debug, Clone, Copy)]
+pub struct RequestClientWindowFocus;
+
 #[derive(Resource, Default, Serialize, Deserialize, Clone)]
 pub struct MicState {
     pub available: bool,
@@ -1915,7 +2288,16 @@ pub struct MicState {
 }
 
 impl MicState {
-    pub fn scene_blocked(&self) -> bool {
+    /// This state with `enabled` false while the client window lacks focus, since the mic is
+    /// paused then.
+    pub fn gated_by_client_window_focus(&self, focus: ClientWindowFocus) -> Self {
+        Self {
+            enabled: self.enabled && focus == ClientWindowFocus::Focused,
+            ..self.clone()
+        }
+    }
+
+    pub const fn scene_blocked(&self) -> bool {
         self.scene_blocked
     }
 
@@ -1966,11 +2348,19 @@ pub struct PreviewMode {
     pub preview_parcel: Option<IVec2>,
 }
 
-/// Render out-of-bounds geometry (dithered) instead of culling it. Set at startup
-/// (preview, a loopback realm, or editor mode — never a public realm); read by
-/// scene_material's show-outside-bounds observer.
+/// Render out-of-bounds geometry (dithered) instead of culling it, and keep its colliders on.
+/// Set at startup (preview, a loopback realm, or editor mode — never a public realm); read by
+/// scene_material's show-outside-bounds observer and by the scene collider data.
 #[derive(Debug, Resource, Default)]
 pub struct ShowOutOfBounds(pub bool);
+
+impl ShowOutOfBounds {
+    /// The switch for a run on `realm`: on in the editor, in preview and on a loopback realm
+    /// (local development). A run with no realm of its own passes none.
+    pub fn for_run(editor: bool, preview: bool, realm: Option<&str>) -> Self {
+        Self(editor || preview || realm.is_some_and(crate::util::is_loopback_url))
+    }
+}
 
 /// True when the explorer is embedded in a scene editor (the explicit `--editor` arg /
 /// `editor` web boot param — the editor host is expected to unfreeze scenes when the
@@ -2004,7 +2394,7 @@ pub struct Clips {
     pub named: HashMap<String, (AnimationNodeIndex, f32)>,
 }
 
-/// A remote player's avatar; comms spawns it beside `ForeignPlayer`. Avatar systems that
+/// A remote player's avatar; comms' `ForeignPlayer` requires it. Avatar systems that
 /// treat remote and local emotes differently read this instead of the comms type.
 #[derive(Component, Default, Debug, Clone, Copy)]
 pub struct ForeignAvatar;
@@ -2141,6 +2531,16 @@ pub struct ServerConfiguration {
     pub local_scene_parcels: Option<Vec<String>>,
 }
 
+impl ServerConfiguration {
+    /// Whether the realm lists its scenes up front: a World, and also some previews and the
+    /// editor's realm. A city lists none and resolves its scenes around the player.
+    pub fn lists_scenes(&self) -> bool {
+        self.scenes_urn
+            .as_ref()
+            .is_some_and(|urns| !urns.is_empty())
+    }
+}
+
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MapData {
@@ -2219,10 +2619,119 @@ impl CameraSmoothing {
 #[derive(Event)]
 pub struct PointAtMarkerVisibilityChanged;
 
+/// The local player's language as a BCP-47 tag: the chosen one, else the system's. `None` where
+/// no player is present (headless).
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayerLanguage(pub Option<String>);
+
+/// Who may DM a user.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DmPrivacy {
+    #[default]
+    All,
+    OnlyFriends,
+}
+
+impl From<PrivateMessagePrivacySetting> for DmPrivacy {
+    fn from(value: PrivateMessagePrivacySetting) -> Self {
+        match value {
+            PrivateMessagePrivacySetting::All => DmPrivacy::All,
+            PrivateMessagePrivacySetting::OnlyFriends => DmPrivacy::OnlyFriends,
+        }
+    }
+}
+
+impl From<DmPrivacy> for PrivateMessagePrivacySetting {
+    fn from(value: DmPrivacy) -> Self {
+        match value {
+            DmPrivacy::All => PrivateMessagePrivacySetting::All,
+            DmPrivacy::OnlyFriends => PrivateMessagePrivacySetting::OnlyFriends,
+        }
+    }
+}
+
+/// Another user's DM privacy, as returned by `GetPrivateMessagesSettings`.
+#[derive(Clone, Debug)]
+pub struct DmPrivacyOf {
+    pub address: String,
+    pub privacy: DmPrivacy,
+}
+
+/// A scene's javascript, as loaded from its content
+#[derive(Asset, Debug, Clone, TypePath)]
+pub struct SceneJsFile(pub Arc<String>);
+
+impl SceneJsFile {
+    // Scene code travels as a `String` through the asset, the sidecar pipe and the web relay,
+    // so a wasm scene rides along as this marker plus base64.
+    const WASM_MARKER: &'static str = "\0asm:";
+
+    /// A scene's main file as loaded: javascript source, or a wasm module.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, std::string::FromUtf8Error> {
+        use base64::Engine;
+        if bytes.starts_with(b"\0asm") {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            return Ok(Self(Arc::new(format!("{}{encoded}", Self::WASM_MARKER))));
+        }
+        Ok(Self(Arc::new(String::from_utf8(bytes)?)))
+    }
+
+    /// The wasm module, when the scene is one.
+    pub fn wasm_module(&self) -> Option<Vec<u8>> {
+        use base64::Engine;
+        let encoded = self.0.strip_prefix(Self::WASM_MARKER)?;
+        base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .ok()
+    }
+}
+
+/// A world password the HUD must ask for (see `ipfs::world_access`); answered with the password,
+/// or `None` when the player gives up. Dropped unanswered when the realm change no longer needs it.
+pub struct WorldPasswordPrompt {
+    pub world: String,
+    /// Why the previous answer was refused; `None` on the first ask
+    pub error: Option<String>,
+    pub answer: tokio::sync::oneshot::Sender<Option<String>>,
+}
+
+/// Where world password prompts go, installed by whatever shows them (the system bridge). Without
+/// it a password-protected world can't be entered.
+#[derive(Resource, Clone)]
+pub struct WorldPasswordPrompter(pub tokio::sync::mpsc::UnboundedSender<WorldPasswordPrompt>);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::inputs::CommonInputAction;
+
+    /// the removed `cel_shading` field in a saved config must not stop it loading
+    #[test]
+    fn old_config_with_cel_shading_still_loads() {
+        let mut graphics = serde_json::to_value(GraphicsSettings::default()).unwrap();
+        graphics["cel_shading"] = serde_json::Value::Bool(false);
+        let config: AppConfig =
+            serde_json::from_value(serde_json::json!({ "graphics": graphics })).unwrap();
+        assert_eq!(
+            serde_json::to_value(&config.graphics).unwrap(),
+            serde_json::to_value(GraphicsSettings::default()).unwrap()
+        );
+    }
+
+    #[test]
+    fn out_of_bounds_geometry_shows_in_the_editor_in_preview_and_on_a_loopback_realm() {
+        let public = Some("https://realm.example.test/main");
+        assert!(!ShowOutOfBounds::for_run(false, false, public).0);
+        assert!(ShowOutOfBounds::for_run(true, false, public).0);
+        assert!(ShowOutOfBounds::for_run(false, true, public).0);
+        assert!(ShowOutOfBounds::for_run(false, false, Some("http://127.0.0.1:8000")).0);
+        assert!(ShowOutOfBounds::for_run(false, false, Some("http://localhost:8000")).0);
+        // a preview server reached by its LAN address
+        assert!(!ShowOutOfBounds::for_run(false, false, Some("http://192.168.1.20:8000")).0);
+        // no realm of its own
+        assert!(!ShowOutOfBounds::for_run(false, false, None).0);
+        assert!(ShowOutOfBounds::for_run(false, true, None).0);
+    }
 
     #[test]
     fn fog_reads_the_old_variants_as_on() {
@@ -2346,8 +2855,15 @@ mod tests {
         let high = sun_cascades(ShadowSetting::High, 100.0).unwrap();
         assert_eq!(high.bounds, vec![10.2, 28.2, 47.4, 100.0]);
         assert_eq!(high.minimum_distance, MIN_CASCADE);
-        let medium = sun_cascades(ShadowSetting::Low, 60.0).unwrap();
-        assert_eq!(medium.bounds, vec![60.0]);
+        let medium = sun_cascades(ShadowSetting::Low, 20.0).unwrap();
+        assert_eq!(medium.bounds, vec![20.0]);
+        // Low's one cascade stops at 40 m; High's four reach the whole distance
+        for distance in [40.0, 60.0, 300.0] {
+            let low = sun_cascades(ShadowSetting::Low, distance).unwrap();
+            assert_eq!(low.bounds, vec![SUN_LOW_MAX_DISTANCE]);
+        }
+        let far = sun_cascades(ShadowSetting::High, 300.0).unwrap();
+        assert_eq!(far.bounds.last(), Some(&300.0));
         assert!(sun_cascades(ShadowSetting::Off, 60.0).is_none());
         assert!(sun_cascades(ShadowSetting::High, 0.0).is_none());
         // a distance under the minimum still yields a strictly increasing config
@@ -2370,7 +2886,22 @@ mod tests {
                 scene: 30,
                 system: 20,
                 avatar: 10,
+                mute_mic_in_background: true,
             }
+        );
+    }
+
+    #[test]
+    fn the_mic_follows_the_window_focus_only_while_it_mutes_in_the_background() {
+        let mut audio = AudioSettings::default();
+        assert_eq!(
+            audio.microphone_focus(ClientWindowFocus::NoFocus),
+            ClientWindowFocus::NoFocus
+        );
+        audio.mute_mic_in_background = false;
+        assert_eq!(
+            audio.microphone_focus(ClientWindowFocus::NoFocus),
+            ClientWindowFocus::Focused
         );
     }
 
@@ -2476,6 +3007,122 @@ mod tests {
         assert_eq!(uncapped.graphics.gpu_bytes_per_frame, 10_000_000);
         assert_eq!(uncapped.settings_generation, SETTINGS_GENERATION);
         assert_eq!(saved(500_000).graphics.gpu_bytes_per_frame, 500_000);
+    }
+
+    #[test]
+    fn reset_outdated_settings_moves_render_scale_to_a_ten_percent_step() {
+        for (saved, migrated) in [
+            (0.97, 1.0),
+            (0.84, 0.8),
+            (0.53, 0.5),
+            (0.3, 0.5),
+            (0.7, 0.7),
+        ] {
+            let mut config = AppConfig {
+                settings_generation: 4,
+                ..Default::default()
+            };
+            config.graphics.render_scale = saved;
+            config.reset_outdated_settings();
+            assert_eq!(config.graphics.render_scale, migrated);
+        }
+    }
+
+    #[test]
+    fn default_graphics_are_the_medium_preset() {
+        let g = GraphicsSettings::default();
+        assert_eq!((g.fps_target, g.render_scale), (60, 1.0));
+        assert_eq!((g.bloom, g.avatar_outline), (BloomSetting::Low, true));
+        assert_eq!(
+            (
+                g.shadow_settings,
+                g.shadow_distance,
+                g.light_count,
+                g.shadow_caster_count
+            ),
+            (ShadowSetting::Low, 20.0, 6, 3)
+        );
+        assert_eq!(
+            (g.dof, g.ssao, g.fog, g.sky_reflections),
+            (
+                DofSetting::High,
+                SsaoSetting::Off,
+                FogSetting::On,
+                SkyReflectionSetting::High
+            )
+        );
+        assert_eq!(g.msaa, AaSetting::FxaaHigh);
+        assert_eq!(g.vsync, !cfg!(target_arch = "wasm32"));
+    }
+
+    #[test]
+    fn vsync_caps_the_target_at_the_refresh_rate() {
+        let mut config = AppConfig::default();
+        let paced = |config: &AppConfig, session: Option<&SessionGraphics>, refresh| {
+            SessionGraphics::paced_fps(session, config, refresh)
+        };
+        let thirty = SessionGraphics {
+            fps_target: Some(30),
+            ..Default::default()
+        };
+        config.graphics.vsync = true;
+        config.graphics.fps_target = 60;
+        assert_eq!(paced(&config, None, Some(144)), 60);
+        assert_eq!(paced(&config, None, Some(50)), 50);
+        // a 60 Hz monitor reads as 61: VSync sets the rate
+        assert_eq!(paced(&config, None, Some(61)), 61);
+        assert_eq!(paced(&config, Some(&thirty), Some(144)), 30);
+        assert_eq!(paced(&config, None, None), 60);
+        config.graphics.fps_target = UNCAPPED_FPS;
+        assert_eq!(paced(&config, None, Some(144)), 144);
+        config.graphics.vsync = false;
+        assert_eq!(paced(&config, None, Some(144)), UNCAPPED_FPS);
+        assert_eq!(paced(&config, Some(&thirty), Some(144)), 30);
+    }
+
+    #[test]
+    fn the_shown_rate_is_the_monitors_when_vsync_sets_it() {
+        let mut config = AppConfig::default();
+        let shown = |config: &AppConfig, refresh| SessionGraphics::shown_fps(None, config, refresh);
+        config.graphics.vsync = true;
+        config.graphics.fps_target = UNCAPPED_FPS;
+        assert_eq!(shown(&config, Some(61)), 60);
+        assert_eq!(shown(&config, None), UNCAPPED_FPS);
+        config.graphics.fps_target = 60;
+        assert_eq!(shown(&config, Some(61)), 60);
+        assert_eq!(shown(&config, Some(145)), 60);
+        config.graphics.vsync = false;
+        config.graphics.fps_target = UNCAPPED_FPS;
+        assert_eq!(shown(&config, Some(61)), UNCAPPED_FPS);
+    }
+
+    #[test]
+    fn generation_4_lands_on_medium_and_keeps_the_rest() {
+        let mut config = AppConfig {
+            settings_generation: 3,
+            scene_load_distance: 100.0,
+            max_avatars: 50,
+            ..Default::default()
+        };
+        let g = &mut config.graphics;
+        (g.vsync, g.fps_target, g.render_scale) = (false, 144, 0.5);
+        (g.msaa, g.bloom, g.dof) = (AaSetting::FxaaLow, BloomSetting::High, DofSetting::Off);
+        (g.shadow_distance, g.light_count, g.shadow_caster_count) = (200.0, 32, 8);
+        g.lens_flare = false;
+        (g.ambient_brightness, g.oob) = (10, 0.0);
+        config.reset_outdated_settings();
+
+        let mut medium = GraphicsSettings::default();
+        (medium.ambient_brightness, medium.oob) = (10, 0.0);
+        assert_eq!(
+            serde_json::to_value(&config.graphics).unwrap(),
+            serde_json::to_value(&medium).unwrap()
+        );
+        assert_eq!(
+            (config.scene_load_distance, config.max_avatars),
+            (100.0, 50)
+        );
+        assert_eq!(config.settings_generation, SETTINGS_GENERATION);
     }
 
     #[test]
@@ -2594,6 +3241,97 @@ mod tests {
     }
 
     #[test]
+    fn migrate_inputs_moves_the_microphone_to_t() {
+        fn table(rows: &[(SystemAction, Option<KeyCode>)]) -> AppConfig {
+            AppConfig {
+                inputs: InputMapSerialized(
+                    rows.iter()
+                        .map(|(action, key)| {
+                            (
+                                Action::System(*action),
+                                key.map(InputIdentifier::Key).into_iter().collect(),
+                            )
+                        })
+                        .collect(),
+                    Default::default(),
+                ),
+                inputs_generation: 1,
+                ..Default::default()
+            }
+        }
+        fn get(config: &AppConfig, action: SystemAction) -> Vec<InputIdentifier> {
+            config
+                .inputs
+                .0
+                .iter()
+                .find(|(a, _)| *a == Action::System(action))
+                .map(|(_, bindings)| bindings.clone())
+                .unwrap()
+        }
+        let t = InputIdentifier::Key(KeyCode::KeyT);
+        let v = InputIdentifier::Key(KeyCode::KeyV);
+
+        // both on the old defaults: the microphone takes T, ChatPanel is left unbound
+        let mut config = table(&[
+            (SystemAction::Microphone, Some(KeyCode::KeyV)),
+            (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
+        ]);
+        config.migrate_inputs();
+        assert_eq!(get(&config, SystemAction::Microphone), vec![t]);
+        assert_eq!(get(&config, SystemAction::ChatPanel), vec![]);
+        assert_eq!(config.inputs_generation, INPUTS_GENERATION);
+
+        // rebinds are kept
+        let mut config = table(&[
+            (SystemAction::Microphone, Some(KeyCode::KeyB)),
+            (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
+        ]);
+        config.migrate_inputs();
+        assert_eq!(
+            get(&config, SystemAction::Microphone),
+            vec![InputIdentifier::Key(KeyCode::KeyB)]
+        );
+        assert_eq!(
+            get(&config, SystemAction::ChatPanel),
+            vec![InputIdentifier::Key(KeyCode::KeyY)]
+        );
+
+        // the microphone moved elsewhere by the player: the chat panel keeps T
+        let mut config = table(&[
+            (SystemAction::Microphone, Some(KeyCode::KeyB)),
+            (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
+        ]);
+        config.migrate_inputs();
+        assert_eq!(
+            get(&config, SystemAction::Microphone),
+            vec![InputIdentifier::Key(KeyCode::KeyB)]
+        );
+        assert_eq!(get(&config, SystemAction::ChatPanel), vec![t]);
+
+        // no microphone row yet: the chat panel gives up T and the default merges in on T
+        let mut config = table(&[(SystemAction::ChatPanel, Some(KeyCode::KeyT))]);
+        config.migrate_inputs();
+        assert_eq!(get(&config, SystemAction::Microphone), vec![t]);
+        assert_eq!(get(&config, SystemAction::ChatPanel), vec![]);
+
+        // T given to another action: the microphone stays on V, the chat panel keeps T
+        let mut config = table(&[
+            (SystemAction::Microphone, Some(KeyCode::KeyV)),
+            (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
+            (SystemAction::RollLeft, Some(KeyCode::KeyT)),
+        ]);
+        config.migrate_inputs();
+        assert_eq!(get(&config, SystemAction::Microphone), vec![v]);
+        assert_eq!(get(&config, SystemAction::RollLeft), vec![t]);
+
+        // a deliberate rebind of the microphone back to V after the migration stays
+        let mut config = table(&[(SystemAction::Microphone, Some(KeyCode::KeyV))]);
+        config.inputs_generation = INPUTS_GENERATION;
+        config.migrate_inputs();
+        assert_eq!(get(&config, SystemAction::Microphone), vec![v]);
+    }
+
+    #[test]
     fn malformed_satellite_view_is_absent() {
         let parse = |map: &str| serde_json::from_str::<MapData>(map).unwrap().satellite_view;
 
@@ -2645,85 +3383,132 @@ mod tests {
             );
         }
     }
-}
 
-/// The local player's language as a BCP-47 tag: the chosen one, else the system's. `None` where
-/// no player is present (headless).
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
-pub struct PlayerLanguage(pub Option<String>);
+    #[test]
+    fn a_realm_lists_scenes_only_with_a_scene_in_its_list() {
+        let config = |json: &str| serde_json::from_str::<ServerConfiguration>(json).unwrap();
+        assert!(config(r#"{"scenesUrn":["urn:decentraland:entity:a"]}"#).lists_scenes());
+        assert!(!config(r#"{"scenesUrn":[]}"#).lists_scenes());
+        assert!(!config(r#"{"realmName":"main"}"#).lists_scenes());
+    }
 
-/// Who may DM a user.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DmPrivacy {
-    #[default]
-    All,
-    OnlyFriends,
-}
-
-impl From<PrivateMessagePrivacySetting> for DmPrivacy {
-    fn from(value: PrivateMessagePrivacySetting) -> Self {
-        match value {
-            PrivateMessagePrivacySetting::All => DmPrivacy::All,
-            PrivateMessagePrivacySetting::OnlyFriends => DmPrivacy::OnlyFriends,
+    #[test]
+    fn is_portable_experience_parses_leniently() {
+        let meta = |field: &str| -> SceneMeta {
+            serde_json::from_str(&format!(
+                r#"{{"main":"bin/index.js","scene":{{"base":"0,0","parcels":["0,0"]}}{field}}}"#
+            ))
+            .unwrap()
+        };
+        assert!(meta(r#","isPortableExperience":true"#).declares_portable_experience());
+        for field in [
+            "",
+            r#","isPortableExperience":false"#,
+            r#","isPortableExperience":"true""#,
+            r#","isPortableExperience":1"#,
+        ] {
+            assert!(!meta(field).declares_portable_experience(), "{field}");
         }
     }
-}
 
-impl From<DmPrivacy> for PrivateMessagePrivacySetting {
-    fn from(value: DmPrivacy) -> Self {
-        match value {
-            DmPrivacy::All => PrivateMessagePrivacySetting::All,
-            DmPrivacy::OnlyFriends => PrivateMessagePrivacySetting::OnlyFriends,
+    fn home(realm: &str, x: i32, y: i32) -> PinnedHome {
+        PinnedHome {
+            realm: realm.to_owned(),
+            location: IVec2::new(x, y),
         }
     }
-}
 
-/// Another user's DM privacy, as returned by `GetPrivateMessagesSettings`.
-#[derive(Clone, Debug)]
-pub struct DmPrivacyOf {
-    pub address: String,
-    pub privacy: DmPrivacy,
-}
+    #[test]
+    fn an_account_with_no_home_starts_at_the_default() {
+        let mut config = AppConfig::default();
+        assert_eq!(config.pinned_home(Some("0xa")), None);
+        assert_eq!(config.startup_home(), None);
+        assert_eq!(config.home_location(), IVec2::ZERO);
+        assert_eq!(config.home_realm(), default_home_realm());
 
-/// A scene's javascript, as loaded from its content
-#[derive(Asset, Debug, Clone, TypePath)]
-pub struct SceneJsFile(pub Arc<String>);
-
-impl SceneJsFile {
-    // Scene code travels as a `String` through the asset, the sidecar pipe and the web relay,
-    // so a wasm scene rides along as this marker plus base64.
-    const WASM_MARKER: &'static str = "\0asm:";
-
-    /// A scene's main file as loaded: javascript source, or a wasm module.
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, std::string::FromUtf8Error> {
-        use base64::Engine;
-        if bytes.starts_with(b"\0asm") {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-            return Ok(Self(Arc::new(format!("{}{encoded}", Self::WASM_MARKER))));
-        }
-        Ok(Self(Arc::new(String::from_utf8(bytes)?)))
+        config.homes.insert("0xa".into(), home("w.dcl.eth", 0, 0));
+        assert_eq!(config.pinned_home(Some("0xb")), None);
+        assert_eq!(config.pinned_home(None), None);
     }
 
-    /// The wasm module, when the scene is one.
-    pub fn wasm_module(&self) -> Option<Vec<u8>> {
-        use base64::Engine;
-        let encoded = self.0.strip_prefix(Self::WASM_MARKER)?;
-        base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .ok()
+    #[test]
+    fn each_account_keeps_its_own_home_and_clearing_one_leaves_the_other() {
+        let mut config = AppConfig::default();
+        config.homes.insert("0xa".into(), home("realm-a", 3, 4));
+        config.homes.insert("0xb".into(), home("realm-b", -5, 6));
+        assert_eq!(config.pinned_home(Some("0xa")), Some(home("realm-a", 3, 4)));
+        assert_eq!(
+            config.pinned_home(Some("0xb")),
+            Some(home("realm-b", -5, 6))
+        );
+
+        config.homes.remove("0xa");
+        assert_eq!(config.pinned_home(Some("0xa")), None);
+        assert_eq!(
+            config.pinned_home(Some("0xb")),
+            Some(home("realm-b", -5, 6))
+        );
+    }
+
+    #[test]
+    fn the_first_account_adopts_the_accountless_home_and_no_later_one_inherits_it() {
+        let mut config = AppConfig {
+            home_realm: Some("realm-old".into()),
+            home_location: Some(IVec2::new(7, 8)),
+            ..Default::default()
+        };
+        assert_eq!(config.startup_home(), Some(home("realm-old", 7, 8)));
+
+        assert!(config.adopt_home("0xa"));
+        assert_eq!(
+            config.pinned_home(Some("0xa")),
+            Some(home("realm-old", 7, 8))
+        );
+        assert_eq!(
+            (config.home_realm.clone(), config.home_location),
+            (None, None)
+        );
+        assert!(!config.adopt_home("0xa"));
+
+        assert!(config.adopt_home("0xb"));
+        assert_eq!(config.pinned_home(Some("0xb")), None);
+    }
+
+    #[test]
+    fn an_account_with_its_own_home_keeps_it_over_the_accountless_one() {
+        let mut config = AppConfig {
+            home_location: Some(IVec2::new(7, 8)),
+            ..Default::default()
+        };
+        config.homes.insert("0xa".into(), home("realm-a", 1, 2));
+        assert!(config.adopt_home("0xa"));
+        assert_eq!(config.pinned_home(Some("0xa")), Some(home("realm-a", 1, 2)));
+        assert_eq!(config.home_location, None);
+    }
+
+    #[test]
+    fn startup_uses_the_stored_sign_in_then_the_last_account() {
+        let mut config = AppConfig::default();
+        let address = Address::repeat_byte(0x11);
+        let account = home_account(&address);
+        assert_eq!(account, format!("0x{}", "11".repeat(20)));
+        config.homes.insert(account.clone(), home("realm-a", 9, 9));
+        config.homes.insert("0xb".into(), home("realm-b", 2, 2));
+
+        config.home_last_account = Some("0xb".into());
+        assert_eq!(config.home_location(), IVec2::new(2, 2));
+        assert_eq!(config.home_realm(), "realm-b");
+
+        config.previous_login = Some(PreviousLogin {
+            root_address: address,
+            ephemeral_key: Vec::new(),
+            auth: Vec::new(),
+            guest_account: false,
+        });
+        assert_eq!(config.home_location(), IVec2::new(9, 9));
+
+        let old: AppConfig =
+            serde_json::from_str(r#"{"home_realm":"r","home_location":[1,2]}"#).unwrap();
+        assert_eq!(old.startup_home(), Some(home("r", 1, 2)));
     }
 }
-
-/// A world password the HUD must ask for (see `ipfs::world_access`); answered with the password,
-/// or `None` when the player gives up. Dropped unanswered when the realm change no longer needs it.
-pub struct WorldPasswordPrompt {
-    pub world: String,
-    /// Why the previous answer was refused; `None` on the first ask
-    pub error: Option<String>,
-    pub answer: tokio::sync::oneshot::Sender<Option<String>>,
-}
-
-/// Where world password prompts go, installed by whatever shows them (the system bridge). Without
-/// it a password-protected world can't be entered.
-#[derive(Resource, Clone)]
-pub struct WorldPasswordPrompter(pub tokio::sync::mpsc::UnboundedSender<WorldPasswordPrompt>);

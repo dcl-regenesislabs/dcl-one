@@ -60,7 +60,7 @@
 //       pinned), for the host's "Skip to Home"; set alongside __bevyReadyToLaunch
 //     __bevyTermsAccepted() — whether the persisted config has accepted the terms (null =
 //       unknown), so the host can hold a link's world for its welcome page; set alongside too
-import { initEngine, start, prepareRender, applyOptionsToUrlParams, engine_home_scene, engine_terms_accepted, engine_crash_event, engine_set_pulse_certificate_hash, engine_set_perf_stream, engine_perf_take } from './engine.js'
+import { initEngine, start, prepareRender, applyOptionsToUrlParams, engine_home_scene, engine_terms_accepted, engine_crash_event, engine_set_pulse_certificate_hash, engine_set_perf_stream, engine_perf_take, engine_set_scene_loop_mode } from './engine.js'
 import { createPerfStream } from './perf_stream.js'
 
 // ---- boot progress (replaces ui.js's DOM loading steps) -----------------------------------------
@@ -442,6 +442,10 @@ initEngine()
     // An invalid hash throws here and fails the boot, rather than the engine quietly connecting
     // on CA trust.
     if (window.__bevyPulseCertificateHash) engine_set_pulse_certificate_hash(window.__bevyPulseCertificateHash)
+    // the scene loop's scheduling mode, a diagnostic switch read once per page load
+    // (crates/dcl_wasm/src/scene_loop_mode.rs)
+    const sceneLoop = new URLSearchParams(window.location.search).get('sceneLoop')
+    if (sceneLoop && !engine_set_scene_loop_mode(sceneLoop)) console.warn(`[engine] unknown sceneLoop=${sceneLoop}`)
     // The harness's benchmark stream (react-web EngineHost: ?perfStream, and ?perfCsv for the CSV): the
     // engine hands its log and CSV bytes, its panic's block and its end to these page functions, and
     // perf_stream.js sends them.
@@ -471,7 +475,7 @@ initEngine()
     // Deferred launch: the host calls this once the user picks a destination — avoiding a wasted
     // default-realm load. One engine per page (see start()'s __bevyStarted guard).
     window.__bevyLaunch = (realm, position, host) => start({ ...config, holdWorld: host?.holdWorld === true, sessionId: host?.sessionId, campaignAnonUserId: host?.campaignAnonUserId, realm, position })
-    // The persisted home scene ({ realm (null = none pinned), parcel: "x,y" }), valid once
+    // The home that applies at startup ({ realm (null = none pinned), parcel: "x,y", pinned }), valid once
     // engine_init has loaded the config — the host's places picker targets it from "Skip to
     // Home" before launching.
     window.__bevyHomeScene = () => { try { return JSON.parse(engine_home_scene()) } catch { return null } }

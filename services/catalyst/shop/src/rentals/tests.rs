@@ -27,7 +27,7 @@ use crate::shared::signed_fetch::{
 };
 
 const LAND: &str = "0xf87e31492faf9a91b02ee0deaad50d51d56d5d4d";
-const RENTALS_GOERLI: &str = "0x92159c78f0f4523b9c60382bb888f30f10a46b3b";
+const RENTALS: &str = super::index::RENTALS_MAINNET;
 const LESSOR: &str = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
 
 fn lazy_pool() -> sqlx::PgPool {
@@ -45,7 +45,7 @@ fn random_token_id() -> String {
 fn creation(token_id: &str, signature: &str) -> RentalListingCreation {
     RentalListingCreation {
         network: "ETHEREUM".into(),
-        chain_id: 5,
+        chain_id: 1,
         expiration: 4_102_444_800_000,
         contract_address: LAND.into(),
         token_id: token_id.into(),
@@ -62,7 +62,7 @@ fn creation(token_id: &str, signature: &str) -> RentalListingCreation {
                 price_per_day: "1000000000000000000".into(),
             },
         ],
-        rental_contract_address: RENTALS_GOERLI.into(),
+        rental_contract_address: RENTALS.into(),
         signature: signature.into(),
         target: "0x0000000000000000000000000000000000000000".into(),
     }
@@ -137,7 +137,7 @@ async fn insert_listing_lands_all_rows_in_one_statement() {
     assert_eq!(listing.lessor.as_deref(), Some(LESSOR));
     assert_eq!(listing.tenant, None);
     assert_eq!(listing.status, "open");
-    assert_eq!(listing.chain_id, 5);
+    assert_eq!(listing.chain_id, 1);
     assert_eq!(listing.expiration, 4_102_444_800_000);
     assert_eq!(listing.nonces, vec!["0", "1", "2"]);
     assert_eq!(listing.token_id, token);
@@ -821,6 +821,274 @@ async fn create_refresh_and_list_over_the_stub_subgraph() {
         "signed over the route-local path behind the proxy's x-original-path: {out}"
     );
 
+    // Refresh after a transfer: a newer reader row with another owner
+    // cancels the listing, and the route answers the synced status.
+    *graph.answer.lock().unwrap() = nft_row(&format!("0x{}", "c3".repeat(20)), "parcel", None);
+    graph.answer.lock().unwrap()["data"]["nfts"][0]["updatedAt"] = json!("1700000100");
+    let state6 = state_over(
+        pool.clone(),
+        Some(market_with(Some(graph.url.clone()))),
+        true,
+    );
+    let (status, _, out) = send(
+        router(state6),
+        "PATCH",
+        &format!("/v1/rentals-listings/{id}"),
+        vec![],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["data"]["status"], "cancelled", "{out}");
+
+    cleanup(&pool, &[token]).await;
+}
+
+/// A reader that lags answers from older blocks: neither read replaces the
+/// newer stored asset row, so the stored time stays and the second, less
+/// stale read (the previous owner's) is still too old to close the listing.
+#[tokio::test]
+async fn a_stale_refresh_keeps_the_stored_asset_row_and_the_listing() {
+    let Some(pool) = crate::db::scratch::pool(4).await else {
+        return;
+    };
+    let db = Database::new(pool.clone());
+    let graph = stub_graph().await;
+    let token = random_token_id();
+    let listing = insert(&db, &token, LESSOR, &format!("0xsig-{token}"))
+        .await
+        .unwrap();
+    // The lessor received the asset at T5.
+    let (t3, t4, t5) = (1_700_000_300i64, 1_700_000_400i64, 1_700_000_500i64);
+    sqlx::query(
+        "UPDATE signatures.rental_assets SET nft_updated_at = to_timestamp($3) AT TIME ZONE 'UTC' \
+         WHERE contract_address = $1 AND token_id = $2::numeric",
+    )
+    .bind(LAND)
+    .bind(&token)
+    .bind(t5 as f64)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let previous_owner = format!("0x{}", "c3".repeat(20));
+    for (read_at, label) in [(t3, "a stale read"), (t4, "a later, less stale read")] {
+        *graph.answer.lock().unwrap() = nft_row(&previous_owner, "parcel", None);
+        graph.answer.lock().unwrap()["data"]["nfts"][0]["updatedAt"] = json!(read_at.to_string());
+        graph.answer.lock().unwrap()["data"]["nfts"][0]["searchText"] = json!("Older name");
+        // A state of its own: the reader caches an asset's row.
+        let state = state_over(
+            pool.clone(),
+            Some(market_with(Some(graph.url.clone()))),
+            true,
+        );
+        let (status, _, out) = send(
+            router(state),
+            "PATCH",
+            &format!("/v1/rentals-listings/{}", listing.id),
+            vec![],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{label}: {out}");
+        assert_eq!(out["data"]["status"], "open", "{label}: {out}");
+        assert_eq!(out["data"]["searchText"], "-10,20", "{label}: {out}");
+        let (stored_at, search_text): (i64, String) = sqlx::query_as(
+            "SELECT extract(epoch FROM nft_updated_at)::bigint, search_text FROM signatures.rental_assets \
+             WHERE contract_address = $1 AND token_id = $2::numeric",
+        )
+        .bind(LAND)
+        .bind(&token)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((stored_at, search_text.as_str()), (t5, "-10,20"), "{label}");
+    }
+    cleanup(&pool, &[token]).await;
+}
+
+/// A relisting whose reader row is older than the stored asset row keeps
+/// the stored time, which the refresh route's guard compares against, and
+/// the stored details; the listing is created all the same. A reader row
+/// that is not older replaces them.
+#[tokio::test]
+async fn a_relisting_never_lowers_the_stored_asset_time() {
+    let Some(pool) = crate::db::scratch::pool(4).await else {
+        return;
+    };
+    let db = Database::new(pool.clone());
+    let token = random_token_id();
+    let first = insert(&db, &token, LESSOR, &format!("0xsig-a-{token}"))
+        .await
+        .unwrap();
+    type Stored = (
+        i64,
+        String,
+        String,
+        Option<i16>,
+        Option<bool>,
+        Option<i16>,
+        i64,
+    );
+    let stored = || async {
+        sqlx::query_as::<_, Stored>(
+            "SELECT extract(epoch FROM nft_updated_at)::bigint, category, search_text, distance_to_plaza, \
+                    adjacent_to_road, estate_size, extract(epoch FROM fetched_at)::bigint \
+             FROM signatures.rental_assets WHERE contract_address = $1 AND token_id = $2::numeric",
+        )
+        .bind(LAND)
+        .bind(&token)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let cancel = |id: String| async {
+        sqlx::query("UPDATE signatures.rentals SET status = 'cancelled' WHERE id = $1::uuid")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let ahead = chrono::Utc::now().timestamp() + 3_600;
+    let newer: Stored = (
+        ahead,
+        "estate".into(),
+        "A newer name".into(),
+        Some(7),
+        Some(false),
+        Some(4),
+        ahead + 60,
+    );
+    sqlx::query(
+        "UPDATE signatures.rental_assets SET nft_updated_at = to_timestamp($3) AT TIME ZONE 'UTC', \
+                category = $4, search_text = $5, distance_to_plaza = $6, adjacent_to_road = $7, estate_size = $8, \
+                fetched_at = to_timestamp($9) AT TIME ZONE 'UTC' \
+         WHERE contract_address = $1 AND token_id = $2::numeric",
+    )
+    .bind(LAND)
+    .bind(&token)
+    .bind(newer.0 as f64)
+    .bind(&newer.1)
+    .bind(&newer.2)
+    .bind(newer.3)
+    .bind(newer.4)
+    .bind(newer.5)
+    .bind(newer.6 as f64)
+    .execute(&pool)
+    .await
+    .unwrap();
+    cancel(first.id.clone()).await;
+    let second = insert(&db, &token, LESSOR, &format!("0xsig-b-{token}"))
+        .await
+        .unwrap();
+    assert_eq!(stored().await, newer);
+    assert_eq!(
+        (
+            second.status.as_str(),
+            second.category.as_str(),
+            second.search_text.as_str()
+        ),
+        ("open", "estate", "A newer name")
+    );
+    assert_eq!(counts(&pool, &token).await.1, 2);
+
+    sqlx::query(
+        "UPDATE signatures.rental_assets SET nft_updated_at = to_timestamp(1600000000) AT TIME ZONE 'UTC' \
+         WHERE contract_address = $1 AND token_id = $2::numeric",
+    )
+    .bind(LAND)
+    .bind(&token)
+    .execute(&pool)
+    .await
+    .unwrap();
+    cancel(second.id.clone()).await;
+    let before = chrono::Utc::now().timestamp();
+    let third = insert(&db, &token, LESSOR, &format!("0xsig-c-{token}"))
+        .await
+        .unwrap();
+    let (updated_at, category, search_text, distance, road, size, fetched_at) = stored().await;
+    assert!(updated_at >= before && fetched_at >= before && fetched_at < ahead);
+    assert_eq!(
+        (
+            category.as_str(),
+            search_text.as_str(),
+            distance,
+            road,
+            size
+        ),
+        ("parcel", "-10,20", Some(3), Some(true), None)
+    );
+    assert_eq!(
+        (third.category.as_str(), third.search_text.as_str()),
+        ("parcel", "-10,20")
+    );
+    cleanup(&pool, &[token]).await;
+}
+
+/// A relisting whose reader row has the stored time exactly replaces the
+/// stored details: only a strictly older row keeps them.
+#[tokio::test]
+async fn a_relisting_at_the_stored_asset_time_replaces_the_details() {
+    let Some(pool) = crate::db::scratch::pool(4).await else {
+        return;
+    };
+    let db = Database::new(pool.clone());
+    let token = random_token_id();
+    let first = insert(&db, &token, LESSOR, &format!("0xsig-a-{token}"))
+        .await
+        .unwrap();
+    let at = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() + 3_600, 0)
+        .unwrap()
+        .naive_utc();
+    sqlx::query(
+        "UPDATE signatures.rental_assets SET nft_updated_at = $3, category = 'estate', search_text = 'A stored name' \
+         WHERE contract_address = $1 AND token_id = $2::numeric",
+    )
+    .bind(LAND)
+    .bind(&token)
+    .bind(at)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE signatures.rentals SET status = 'cancelled' WHERE id = $1::uuid")
+        .bind(&first.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let now = chrono::Utc::now().naive_utc();
+    let signature = format!("0xsig-b-{token}");
+    let second = db
+        .insert_listing(
+            &format!("{LAND}-{token}"),
+            &ListingMetadata {
+                category: "parcel",
+                search_text: "-10,20",
+                distance_to_plaza: Some(3),
+                adjacent_to_road: Some(true),
+                estate_size: None,
+                updated_at: at,
+            },
+            now,
+            &creation(&token, &signature),
+            LESSOR,
+            now,
+        )
+        .await
+        .unwrap();
+    let stored: (chrono::NaiveDateTime, String, String) = sqlx::query_as(
+        "SELECT nft_updated_at, category, search_text FROM signatures.rental_assets \
+         WHERE contract_address = $1 AND token_id = $2::numeric",
+    )
+    .bind(LAND)
+    .bind(&token)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, (at, "parcel".to_string(), "-10,20".to_string()));
+    assert_eq!(
+        (second.category.as_str(), second.search_text.as_str()),
+        ("parcel", "-10,20")
+    );
     cleanup(&pool, &[token]).await;
 }
 
@@ -850,4 +1118,419 @@ async fn live_marketplace_subgraph_answers_a_land_parcel() {
         "{nft:?}"
     );
     assert_eq!(nft.nft_id, format!("{LAND}-0"));
+}
+
+#[tokio::test]
+async fn a_listing_is_refused_off_the_served_chain_or_rentals_contract() {
+    let w = wallet();
+    let path = "/v1/rentals-listings";
+    let app = router(state_over(lazy_pool(), Some(market_with(None)), true));
+    let chain_refusal =
+        "The chain id and network of the listing are not the ones supported by the server";
+    let contract_refusal =
+        "The rental contract address does not match the Rentals contract of the given chain";
+    let goerli = |b: &mut RentalListingCreation| {
+        b.chain_id = 5;
+        b.rental_contract_address = "0x92159c78f0f4523b9c60382bb888f30f10a46b3b".into();
+    };
+    let matic = |b: &mut RentalListingCreation| b.network = "MATIC".into();
+    let other_contract = |b: &mut RentalListingCreation| b.rental_contract_address = LESSOR.into();
+    type Change<'a> = &'a dyn Fn(&mut RentalListingCreation);
+    let cases: [(Change, &str); 3] = [
+        (&goerli, chain_refusal),
+        (&matic, chain_refusal),
+        (&other_contract, contract_refusal),
+    ];
+    for (change, expected) in cases {
+        let mut body = creation(&random_token_id(), "");
+        change(&mut body);
+        body.signature = sign_listing(&w, &body).await;
+        let (status, _, out) = send(
+            app.clone(),
+            "POST",
+            path,
+            signed_headers(&w, "post", path).await,
+            Some(creation_json(&body)),
+        )
+        .await;
+        assert_eq!(
+            (status, out["error"].as_str().unwrap_or_default()),
+            (StatusCode::BAD_REQUEST, expected),
+            "{out}"
+        );
+    }
+}
+
+/// The asset's rents at the served Rentals contract: a running one refuses
+/// the listing; once it ended, the contract still holding the asset lets its
+/// last lessor list it, read from a published rentals index only.
+#[tokio::test]
+async fn a_running_rent_conflicts_and_an_ended_one_lets_its_lessor_relist() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let graph = stub_graph().await;
+    *graph.answer.lock().unwrap() = nft_row(RENTALS, "parcel", None);
+    let w = wallet();
+    let token = random_token_id();
+    let mut body = creation(&token, "");
+    body.signature = sign_listing(&w, &body).await;
+    let doc = creation_json(&body);
+    let path = "/v1/rentals-listings";
+    let state = state_over(
+        pool.clone(),
+        Some(market_with(Some(graph.url.clone()))),
+        true,
+    );
+    let post = || async {
+        send(
+            router(state.clone()),
+            "POST",
+            path,
+            signed_headers(&w, "post", path).await,
+            Some(doc.clone()),
+        )
+        .await
+    };
+    let now = chrono::Utc::now().timestamp();
+    let rent = |block: i64, lessor: String, started: i64| {
+        let pool = pool.clone();
+        let token = token.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO shop.rental_event (network, block_number, log_index, block_time, rentals_address, kind, contract_address, token_id, signer, tenant, rental_days, price_per_day, signature, tx_hash) \
+                 VALUES ('ethereum', $1, 0, $2, $3, 'rented', $4, $5::numeric, $6, $7, 30, 1, $8, '0x')",
+            )
+            .bind(block)
+            .bind(started)
+            .bind(RENTALS)
+            .bind(LAND)
+            .bind(&token)
+            .bind(lessor)
+            .bind(LESSOR)
+            .bind(format!("0x{block:x}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+
+    rent(1, w.address.clone(), now - 86_400).await;
+    let (status, _, out) = post().await;
+    assert_eq!(
+        (status, out["error"].as_str().unwrap_or_default()),
+        (
+            StatusCode::CONFLICT,
+            "An open rental already exists for this token"
+        )
+    );
+
+    rent(2, w.address.clone(), now - 40 * 86_400).await;
+    let (status, _, out) = post().await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{out}");
+    assert_eq!(out["source"], "rentals-index");
+
+    sqlx::query(
+        "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, folded_block, folded_at, full_history, chain_id) \
+         VALUES ('rentals', 'ethereum', 0, 10, 10, timezone('UTC', now()), true, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    rent(3, LESSOR.to_string(), now - 40 * 86_400).await;
+    let (status, _, out) = post().await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{out}");
+
+    rent(4, w.address.clone(), now - 40 * 86_400).await;
+    let (status, _, out) = post().await;
+    assert_eq!(status, StatusCode::CREATED, "{out}");
+    assert_eq!(out["data"]["rentalContractAddress"], RENTALS);
+}
+
+/// The index walks only the mainnet contract: off it no lessor is ever named,
+/// so an asset that contract holds is refused at once rather than waiting on
+/// a readiness that never comes; at mainnet's it waits for the index.
+#[tokio::test]
+async fn a_held_asset_off_the_indexed_contract_is_not_relisted() {
+    let sepolia = super::signature::rentals_contract(11_155_111).unwrap();
+    let now = chrono::Utc::now();
+    let last_rent = (LESSOR.to_string(), now.timestamp() - 86_400);
+    assert_eq!(
+        super::handlers::held_for_lessor(&lazy_pool(), now, sepolia, Some(&last_rent), LESSOR)
+            .await,
+        Some(false)
+    );
+
+    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+        return;
+    };
+    assert_eq!(
+        super::handlers::held_for_lessor(&pool, now, RENTALS, Some(&last_rent), LESSOR).await,
+        None
+    );
+}
+
+#[tokio::test]
+async fn rental_totals_survive_exact_past_end_and_zero_size_pages() {
+    use super::db::{ListingFilters, ListingQuery};
+    let Some(own) = crate::test_db::OwnDatabase::create("rental_page_totals").await else {
+        return;
+    };
+    let db = Database::new(own.pool.clone());
+    let mut ids = Vec::new();
+    for token in ["1", "2", "3"] {
+        let listing = insert(&db, token, LESSOR, &format!("signature-{token}"))
+            .await
+            .unwrap();
+        ids.push(listing.id);
+    }
+    // Each sort has its own order. Two listings share a maximum price across
+    // the page boundary, so the listing ID decides which one appears first.
+    sqlx::raw_sql("UPDATE signatures.rental_assets SET
+            search_text = CASE token_id WHEN 1 THEN 'B' WHEN 2 THEN 'A' ELSE 'C' END,
+            nft_created_at = timestamp '2020-01-01' - token_id::int * interval '1 day';
+        UPDATE signatures.rentals SET created_at = timestamp '2020-01-01' + token_id::int * interval '1 day';
+        UPDATE signatures.rental_periods p SET price_per_day = CASE
+            WHEN p.min_days = 30 AND r.token_id = 2 THEN 30
+            WHEN p.min_days = 30 THEN 20
+            WHEN r.token_id = 1 THEN 3 WHEN r.token_id = 2 THEN 1 ELSE 2 END
+        FROM signatures.rentals r WHERE r.id = p.rental_id;")
+        .execute(&own.pool).await.unwrap();
+    for history in [false, true] {
+        for (sort_by, ranks) in [
+            ("land_creation_date", [3, 2, 1]),
+            ("name", [2, 1, 3]),
+            ("max_rental_price", [20, 30, 20]),
+            ("min_rental_price", [3, 1, 2]),
+            ("created_at", [1, 2, 3]),
+        ] {
+            for direction in ["asc", "desc"] {
+                let mut expected = [0, 1, 2];
+                expected.sort_by(|&a, &b| {
+                    let order = if direction == "asc" {
+                        ranks[a].cmp(&ranks[b])
+                    } else {
+                        ranks[b].cmp(&ranks[a])
+                    };
+                    order.then_with(|| ids[a].cmp(&ids[b]))
+                });
+                for (offset, limit) in [(0, 2), (2, 2), (3, 2), (4, 2), (0, 0)] {
+                    let page = db
+                        .get_listings(&ListingQuery {
+                            sort_by: Some(sort_by.to_string()),
+                            sort_direction: Some(direction.to_string()),
+                            offset,
+                            limit,
+                            history,
+                            filter: ListingFilters {
+                                rental_days: vec![10],
+                                ..Default::default()
+                            },
+                        })
+                        .await
+                        .unwrap();
+                    assert_eq!(page.total, 3);
+                    let actual: Vec<_> = page.results.iter().map(|r| &r.id).collect();
+                    let wanted: Vec<_> = expected
+                        .iter()
+                        .skip(offset as usize)
+                        .take(limit as usize)
+                        .map(|&i| &ids[i])
+                        .collect();
+                    assert_eq!(
+                        actual, wanted,
+                        "{sort_by} {direction}, history {history}, offset {offset}, limit {limit}"
+                    );
+                }
+            }
+        }
+    }
+    let matched = db
+        .get_listings(&ListingQuery {
+            sort_by: None,
+            sort_direction: None,
+            offset: 0,
+            limit: 10,
+            history: false,
+            filter: ListingFilters {
+                token_id: Some("2".to_string()),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(matched.total, 1);
+    assert_eq!(matched.results.len(), 1);
+    assert_eq!(matched.results[0].id, ids[1]);
+    let empty = db
+        .get_listings(&ListingQuery {
+            sort_by: None,
+            sort_direction: None,
+            offset: 0,
+            limit: 10,
+            history: false,
+            filter: ListingFilters {
+                token_id: Some("4".to_string()),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(empty.total, 0);
+    assert!(empty.results.is_empty());
+    own.drop().await;
+}
+
+#[tokio::test]
+async fn wallet_rentals_rejects_invalid_wallets_and_chains() {
+    let app = router(state_over(lazy_pool(), None, false));
+    for path in [
+        "/v1/rentals/bad-address",
+        &format!("/v1/rentals/{LESSOR}?chainId=137"),
+        &format!("/v1/rentals/{LESSOR}?chainId=invalid"),
+    ] {
+        let (status, _, _) = send(app.clone(), "GET", path, vec![], None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn wallet_rentals_uses_the_published_chain_and_current_custody() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    const DAY: i64 = 86_400;
+    const OTHER: &str = "0x0000000000000000000000000000000000000001";
+    let app = router(state_over(pool.clone(), None, false));
+    let path = format!("/v1/rentals/{}", LESSOR.to_ascii_uppercase());
+    let request = |path: String| {
+        let app = app.clone();
+        async move {
+            send(
+                app,
+                "GET",
+                &path,
+                vec![("origin".into(), "null".into())],
+                None,
+            )
+            .await
+        }
+    };
+
+    let (status, headers, body) = request(path.clone()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["source"], "rentals-index");
+    assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "null");
+    assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS));
+
+    let now = chrono::Utc::now().timestamp();
+    sqlx::query(
+        "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, folded_block, folded_at, full_history, chain_id) \
+         VALUES ('rentals', 'ethereum', 0, 10, 10, timezone('UTC', now()), true, 1), \
+                ('rentals_sepolia', 'ethereum', 0, 10, 10, timezone('UTC', now()), true, 11155111)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // The extension starts before its predecessor expires. The contract adds
+    // its days to the existing end. An expired, unclaimed estate stays with
+    // the lessor, while an expired tenant and a prior tenant are both absent.
+    let estate = crate::land_authz::ESTATE_REGISTRY_MAINNET;
+    let sepolia = crate::land_authz::LAND_REGISTRY_SEPOLIA;
+    let sepolia_venue = super::signature::rentals_contract(11_155_111).unwrap();
+    for (block, log, contract, token, lessor, tenant, start, days, extension) in [
+        (
+            1_i64,
+            0_i32,
+            LAND,
+            1_i64,
+            OTHER,
+            LESSOR,
+            now - 3 * DAY,
+            2_i32,
+            false,
+        ),
+        (2, 0, LAND, 1, OTHER, LESSOR, now - 2 * DAY, 3, true),
+        (3, 0, estate, 1, LESSOR, OTHER, now - 4 * DAY, 1, false),
+        (4, 0, LAND, 2, OTHER, LESSOR, now - 4 * DAY, 1, false),
+        (5, 0, LAND, 3, OTHER, LESSOR, now - 3 * DAY, 1, false),
+        (6, 0, LAND, 3, OTHER, OTHER, now - DAY, 3, false),
+        (7, 0, LAND, 4, LESSOR, OTHER, now - 4 * DAY, 1, false),
+        (8, 0, LAND, 5, OTHER, LESSOR, now - DAY, 3, false),
+        (8, 1, LAND, 5, OTHER, OTHER, now - DAY, 3, false),
+        (1, 0, sepolia, 9, OTHER, LESSOR, now - DAY, 3, false),
+    ] {
+        let (network, venue) = if contract == sepolia {
+            ("sepolia", sepolia_venue)
+        } else {
+            ("ethereum", RENTALS)
+        };
+        sqlx::query(
+            "INSERT INTO shop.rental_event (network, block_number, log_index, block_time, rentals_address, kind, contract_address, token_id, signer, tenant, operator, rental_days, price_per_day, is_extension, signature, tx_hash) \
+             VALUES ($1, $2, $3, $4, $5, 'rented', $6, $7::bigint, $8, $9, $9, $10, 1, $11, '0xsig', '0xtx')",
+        )
+        .bind(network)
+        .bind(block)
+        .bind(log)
+        .bind(start)
+        .bind(venue)
+        .bind(contract)
+        .bind(token)
+        .bind(lessor)
+        .bind(tenant)
+        .bind(days)
+        .bind(extension)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (block, token) in [(9_i64, 4_i64), (11, 1)] {
+        sqlx::query(
+            "INSERT INTO shop.rental_event (network, block_number, log_index, block_time, rentals_address, kind, contract_address, token_id, tx_hash) \
+             VALUES ('ethereum', $1, 0, $2, $3, 'claimed', $4, $5::bigint, '0xclaim')",
+        )
+        .bind(block)
+        .bind(now)
+        .bind(RENTALS)
+        .bind(LAND)
+        .bind(token)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let (status, _, body) = request(path.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tenants = body["data"]["tenantRentals"].as_array().unwrap();
+    let lessors = body["data"]["lessorRentals"].as_array().unwrap();
+    assert_eq!(tenants.len(), 1, "{tenants:?}");
+    assert_eq!(tenants[0]["tokenId"], "1");
+    assert_eq!(tenants[0]["contractAddress"], LAND);
+    assert_eq!(tenants[0]["startedAt"], now - 3 * DAY);
+    assert_eq!(tenants[0]["endsAt"], now + 2 * DAY);
+    assert_eq!(lessors.len(), 1, "{lessors:?}");
+    assert_eq!(lessors[0]["tokenId"], "1");
+    assert_eq!(lessors[0]["contractAddress"], estate);
+    assert!(lessors[0]["endsAt"].as_i64().unwrap() < now);
+
+    let (status, _, body) = request(format!("{path}?chainId=11155111")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["lessorRentals"], json!([]));
+    let tenants = body["data"]["tenantRentals"].as_array().unwrap();
+    assert_eq!(tenants.len(), 1, "{tenants:?}");
+    assert_eq!(tenants[0]["contractAddress"], sepolia);
+    assert_eq!(tenants[0]["tokenId"], "9");
+
+    sqlx::query(
+        "UPDATE shop.chain_cursor SET folded_at = folded_at - interval '31 minutes' \
+         WHERE indexer = 'rentals_sepolia'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, _, _) = request(format!("{path}?chainId=11155111")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _, _) = request(path).await;
+    assert_eq!(status, StatusCode::OK);
 }

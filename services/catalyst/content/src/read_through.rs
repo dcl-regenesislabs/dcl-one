@@ -7,7 +7,8 @@
 //! deployment (the newest timestamp wins, nothing is marked local). What sync skips is skipped here too: entity types
 //! outside `SYNC_ENTITY_TYPES` (only `SYNC_PROFILE_MAX_AGE_DAYS` is not applied, so an old
 //! profile is still found). A content file is stored once it hashes to its name, a profile's
-//! avatar renders included; a `/contents/{hash}` miss is filled the same way, so a file this
+//! avatar renders included (those its metadata names outside `content[]` when a source has
+//! them, as sync stores them); a `/contents/{hash}` miss is filled the same way, so a file this
 //! node lists but lost (or synced before it stored renders) is fetched on its first read.
 //!
 //! [`Fills`] bounds it: one fill per key at a time (a second reader waits on the first), a
@@ -32,7 +33,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError, watch};
 use tokio::time::Instant;
 
 use super::deploy_remote_entity::{
-    BufferSink, ByteBudget, ByteReservation, ContentSource, RemoteDeployment,
+    BufferSink, ByteBudget, ByteReservation, ContentSource, DownloadPeers, RemoteDeployment,
     deploy_entity_streaming, fetch_verified, stream_body,
 };
 use super::failed_deployments_store::LiveFailedDeploymentsStore;
@@ -374,7 +375,7 @@ impl DownloadSlot {
 struct Upstream {
     pool: PgPool,
     storage: Arc<Storage>,
-    client: reqwest::Client,
+    client: crate::http::CheckedRedirectClient,
     sources: Vec<String>,
     /// Asked for a content file only, after `sources`: the worlds content server the worlds
     /// read-through mirrors from (`WORLDS_CONTENT_MIRROR_SOURCE`), whose scene files a world's
@@ -401,13 +402,14 @@ impl ReadThrough {
     pub fn new(
         pool: PgPool,
         storage: Arc<Storage>,
-        client: reqwest::Client,
+        client: crate::http::CheckedRedirectClient,
         sources: Vec<String>,
         entity_types: Option<HashSet<String>>,
         fills: Fills,
         validation: SyncValidation,
     ) -> Self {
-        let deployer = LiveSyncDeployer::new(pool.clone(), FLUSH_CONCURRENCY, validation);
+        let deployer =
+            LiveSyncDeployer::new(pool.clone(), storage.clone(), FLUSH_CONCURRENCY, validation);
         let downloads = Downloads::new(MAX_CONCURRENT_DOWNLOADS, deployer.inflight_bytes().clone());
         Self {
             upstream: Arc::new(Upstream {
@@ -432,7 +434,7 @@ impl ReadThrough {
         own_urls: &[String],
         pool: PgPool,
         storage: Arc<Storage>,
-        client: reqwest::Client,
+        client: crate::http::CheckedRedirectClient,
         validator: Arc<Sources>,
     ) -> anyhow::Result<Option<Self>> {
         if !config.content.read_through_enabled {
@@ -735,6 +737,7 @@ impl Upstream {
             .send()
             .await?
             .error_for_status()?;
+        let resp = crate::sync_types::refuse_redirect(resp, "/entities/active")?;
         match read_json(resp).await? {
             Value::Array(docs) => Ok(docs),
             _ => Err(SyncError::Other(
@@ -757,10 +760,12 @@ impl Upstream {
                 .send()
                 .await
                 .and_then(reqwest::Response::error_for_status)
+                .map_err(SyncError::from)
+                .and_then(|resp| crate::sync_types::refuse_redirect(resp, "/audit"))
             {
                 Ok(resp) => resp,
                 Err(e) => {
-                    last = e.into();
+                    last = e;
                     continue;
                 }
             };
@@ -824,7 +829,7 @@ impl Upstream {
             ContentSource {
                 client: &self.client,
                 storage: self.storage.clone(),
-                servers: &servers,
+                servers: DownloadPeers::fixed(&servers),
                 content_semaphore: self.downloads.files.clone(),
             },
             &self.deployer,
@@ -834,6 +839,7 @@ impl Upstream {
                 context: DeploymentContext::Synced,
                 report: None,
                 retry_state: None,
+                discard_overtaken: false,
             },
         )
         .await;

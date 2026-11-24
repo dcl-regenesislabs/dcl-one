@@ -1,16 +1,20 @@
 //! `/lambdas/profiles`: the profile entity comes from `content.deployments`
 //! (peer sync), every wearable and emote it names is checked against the
-//! collections subgraphs (token ids included, re-emitted `<urn>:<tokenId>`
-//! as `ENSURE_ERC_721` does), its third-party wearables against their
+//! `nft` index (`owned_items`: token ids included, re-emitted
+//! `<urn>:<tokenId>` as `ENSURE_ERC_721` does, the newest transfer first
+//! when the profile names no token), its third-party wearables against their
 //! mappings and the chain (`third_party::sanitize_third_party_urns`,
 //! appended after the others as the old lambdas did) and `hasClaimedName`
 //! against the marketplace subgraph. The answer is decentraland/lamb2's
-//! `{ timestamp, avatars }`, the timestamp the entity's. With no collections
-//! subgraph the items are served as deployed (a node with no ownership
-//! source, such as an island); a reader that is configured but unreachable
-//! fails the request closed (503) rather than serving cosmetics nobody
-//! proved. The one exception is a linked third-party item whose chain read
-//! failed: only that profile's linked items are left out.
+//! `{ timestamp, avatars }`, the timestamp the entity's. A node that does
+//! not walk the index (`owned_items::walks_here`: an island, a journey, a
+//! testnet) serves the items as deployed. One that walks it reads the
+//! networks the items name once their index is complete
+//! (`owned_items::Rule::Complete`: an index published once since its last
+//! rewind, however long ago); before that the request fails closed (503)
+//! rather than serving cosmetics nobody proved or stripping items their
+//! owners hold. The one exception is a linked third-party item whose chain
+//! read failed: only that profile's linked items are left out.
 //!
 //! `POST /lambdas/profiles/metadata` serves the compact projection of the same
 //! processed profiles, as asset-bundle-registry's `/profiles/metadata`.
@@ -28,7 +32,7 @@ use serde_json::{Value, json};
 
 use crate::content::queries::{active_entity_docs_by_pointers, retain_non_denylisted};
 
-use super::graph;
+use super::owned_items::{self, Rule};
 use super::third_party;
 use super::{MarketplaceState, SharedState, bad_request, lambdas_internal_error, not_found};
 
@@ -69,8 +73,8 @@ fn is_default_pointer(address: &str) -> bool {
 pub(super) const PROFILE_LOOKUP_CHUNK: usize = 1000;
 
 /// Counts profile answers that left something out because a lookup layer
-/// failed, by `route` and `layer` (`entities`, `ownership`): those answers
-/// are `200`s, as the Registry's, so 5xx alerting does not see them.
+/// failed, by `route` and `layer` (`entities`, `ownership`). The Registry
+/// and Lambdas can use their normal response statuses for these failures.
 pub(super) const PROFILE_LOOKUP_FAILURES: &str = "profiles_lookup_failures_total";
 
 pub(super) fn count_lookup_failure(route: &'static str, layer: &'static str) {
@@ -140,7 +144,7 @@ fn collect_ownership_urns(metadata: &Value) -> Vec<String> {
 /// An owned item as `profiles.ts` re-emits it: `<owned urn>:<the named token
 /// id, or the first one held>`; `None` when the URN is not held or the named
 /// token is not among the held ones. The URN must equal the inventory's
-/// exactly, as lamb2's `Map` lookup does: the subgraphs spell L1 `ethereum`,
+/// exactly, as lamb2's `Map` lookup does: the index spells L1 `ethereum`,
 /// so a `mainnet` spelling is not owned.
 fn owned_item(item: &str, owned: &OwnedTokens) -> Option<String> {
     let (urn, token_id) = split_urn_and_token_id(item);
@@ -155,8 +159,8 @@ fn owned_item(item: &str, owned: &OwnedTokens) -> Option<String> {
     })
 }
 
-/// Keeps the base items and the owned ones (`owned: None`, no collections
-/// reader: every item as deployed). An owned emote becomes exactly
+/// Keeps the base items and the owned ones (`owned: None`, no ownership
+/// source: every item as deployed). An owned emote becomes exactly
 /// `{ urn, slot }`. `emotes` is always present, `[]` when not deployed.
 fn filter_avatars_by_ownership(avatars: &mut [Value], owned: Option<&OwnedTokens>) {
     for avatar_val in avatars.iter_mut() {
@@ -206,8 +210,21 @@ fn filter_avatars_by_ownership(avatars: &mut [Value], owned: Option<&OwnedTokens
                 })
                 .collect(),
         };
+        let validated = validated.into_iter().map(normalize_slot).collect();
         avatar_obj.insert("emotes".to_string(), Value::Array(validated));
     }
+}
+
+/// An emote's or outfit's non-negative integral `slot` in float form (`1.0`,
+/// `1e0`, `1e10`), served as the integer the reference's JSON round trip emits.
+pub(super) fn normalize_slot(mut entry: Value) -> Value {
+    if let Some(slot) = entry.get_mut("slot")
+        && !slot.is_u64()
+        && let Some(n) = catalyst_shared::json_number::as_integral_u64(slot)
+    {
+        *slot = Value::from(n);
+    }
+    entry
 }
 
 /// Every non-base wearable the profile's avatars wear, for the third-party check.
@@ -370,6 +387,37 @@ pub fn entity_eth_address(entity: &Value) -> Option<String> {
         .map(|s| s.to_lowercase())
 }
 
+/// The legacy dcl URL resolver accepts one asset path segment.
+fn translate_body_shapes(metadata: &mut Value) {
+    let Some(avatars) = metadata.get_mut("avatars").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for avatar in avatars {
+        let Some(shape) = avatar.pointer_mut("/avatar/bodyShape") else {
+            continue;
+        };
+        let Some(legacy) = shape.as_str().filter(|value| value.starts_with("dcl://")) else {
+            continue;
+        };
+        let urn = url::Url::parse(legacy).ok().and_then(|url| {
+            let collection = url.host_str().filter(|host| !host.is_empty())?;
+            let item = url.path().strip_prefix('/')?;
+            if item.is_empty() || item.contains(['/', ':']) || collection.contains(':') {
+                return None;
+            }
+            // Both captured segments must be decodable by the URN resolver.
+            urlencoding::decode(collection).ok()?;
+            urlencoding::decode(item).ok()?;
+            let namespace = match collection {
+                "base-avatars" | "base-emotes" => "off-chain",
+                _ => "ethereum:collections-v1",
+            };
+            Some(format!("urn:decentraland:{namespace}:{collection}:{item}"))
+        });
+        *shape = Value::String(urn.unwrap_or_default());
+    }
+}
+
 /// The deployed metadata of a profile entity, links and snapshots fixed and
 /// its avatars carrying the pointer's identity; `None` without metadata.
 fn prepare_profile(state: &MarketplaceState, entity: &Value) -> Option<(String, Value)> {
@@ -377,6 +425,7 @@ fn prepare_profile(state: &MarketplaceState, entity: &Value) -> Option<(String, 
     let eid = entity.get("id").and_then(|v| v.as_str()).unwrap_or("");
     let address = entity_eth_address(entity).unwrap_or_default();
     sanitize_links(&mut metadata);
+    translate_body_shapes(&mut metadata);
     rewrite_snapshot_urls(
         eid,
         &mut metadata,
@@ -397,7 +446,26 @@ pub async fn process_profiles_positional(
     state: &MarketplaceState,
     entities: &[Value],
 ) -> Result<Vec<Option<Value>>, String> {
-    let collections = graph::any_collections_reader(&state.index);
+    Ok(process_profiles_observed(state, entities)
+        .await?
+        .into_iter()
+        .map(|(profile, _)| profile)
+        .collect())
+}
+
+/// [`process_profiles_positional`], each profile with the publications its
+/// chunk's ownership read observed (`None`: the chunk named no on-chain
+/// item, so nothing was read and the profile does not depend on the index).
+async fn process_profiles_observed(
+    state: &MarketplaceState,
+    entities: &[Value],
+) -> Result<Vec<(Option<Value>, Option<owned_items::Publications>)>, String> {
+    let collections = owned_items::walks_here(state);
+    // A node that walks the nft index reads the NAMEs in the items'
+    // snapshot (one observation for the whole answer); one that does not
+    // reads them from the subgraph beside the items, or claims none, as it
+    // serves the items as deployed.
+    let index_names = collections && state.name_authority.as_ref().is_some_and(|a| a.observes());
     state.warm_faces(
         entities
             .iter()
@@ -424,13 +492,22 @@ pub async fn process_profiles_positional(
             }
         }
         let mut owned: HashMap<String, OwnedTokens> = HashMap::new();
+        let mut observed: Option<owned_items::Publications> = None;
         let mut names_by_address: HashMap<String, Vec<String>> = HashMap::new();
         let mut third_party_by_address: HashMap<String, Vec<String>> = HashMap::new();
         if !addresses.is_empty() {
-            // `owned_names` answers empty without a marketplace subgraph.
-            let names_futs = addresses
-                .iter()
-                .map(|a| graph::owned_names(&state.index, a));
+            // Without the subgraph an address that is not read from the
+            // index claims no name.
+            let names_futs = addresses.iter().map(|a| async move {
+                match state.name_authority.as_ref() {
+                    Some(authority) if !authority.observes() => authority
+                        .owned_names(a, crate::chain_index::names::Purpose::Display)
+                        .await
+                        .map(|answer| answer.value)
+                        .map_err(|e| e.to_string()),
+                    _ => Ok(std::sync::Arc::new(Vec::new())),
+                }
+            });
             // A profile whose linked items could not be checked keeps
             // its v1 items only; the others in the batch are unaffected.
             let third_party_futs = addresses.iter().zip(&worn).map(|(a, worn)| async move {
@@ -452,10 +529,25 @@ pub async fn process_profiles_positional(
             use futures::stream::StreamExt;
             let (owned_res, names, third_party) = tokio::join!(
                 async {
-                    if collections && !requested.is_empty() {
-                        graph::owned_tokens(&state.index, &requested).await
+                    if index_names {
+                        // The items and the NAMEs, Ethereum always, in one
+                        // snapshot.
+                        owned_items::owned_tokens_and_names(
+                            &state.pool,
+                            &requested,
+                            &addresses,
+                            Rule::Complete,
+                        )
+                        .await
+                        .map(|(owned, names, seen)| (owned, Some(names), Some(seen)))
+                        .map_err(|e| e.to_string())
+                    } else if collections && !requested.is_empty() {
+                        owned_items::owned_tokens_observed(&state.pool, &requested, Rule::Complete)
+                            .await
+                            .map(|(owned, seen)| (owned, None, seen))
+                            .map_err(|e| e.to_string())
                     } else {
-                        Ok(HashMap::new())
+                        Ok((HashMap::new(), None, None))
                     }
                 },
                 futures::future::join_all(names_futs),
@@ -463,12 +555,25 @@ pub async fn process_profiles_positional(
                     .buffer_unordered(THIRD_PARTY_CONCURRENCY)
                     .collect::<HashMap<String, Vec<String>>>()
             );
-            owned = owned_res?;
-            for (address, names) in addresses.iter().zip(names) {
-                names_by_address.insert(
-                    address.clone(),
-                    names?.iter().map(|n| n.name.clone()).collect(),
-                );
+            let (read, indexed_names, seen) = owned_res?;
+            owned = read;
+            observed = seen.map(|seen| seen.publications);
+            match indexed_names {
+                Some(mut indexed) => {
+                    for address in &addresses {
+                        let names = indexed.remove(address.as_str()).unwrap_or_default();
+                        names_by_address
+                            .insert(address.clone(), names.into_iter().map(|n| n.name).collect());
+                    }
+                }
+                None => {
+                    for (address, names) in addresses.iter().zip(names) {
+                        names_by_address.insert(
+                            address.clone(),
+                            names?.iter().map(|n| n.name.clone()).collect(),
+                        );
+                    }
+                }
             }
             third_party_by_address = third_party;
         }
@@ -503,7 +608,7 @@ pub async fn process_profiles_positional(
             apply_claimed_name(metadata, names);
         }
         profiles.extend(chunk.iter().zip(prepared).map(|(entity, p)| {
-            p.map(|(_, mut metadata)| {
+            let profile = p.map(|(_, mut metadata)| {
                 json!({
                     "timestamp": entity.get("timestamp").cloned().unwrap_or(Value::Null),
                     "avatars": metadata
@@ -512,7 +617,8 @@ pub async fn process_profiles_positional(
                         .map(Value::take)
                         .unwrap_or_else(|| json!([])),
                 })
-            })
+            });
+            (profile, observed)
         }));
     }
     Ok(profiles)
@@ -525,6 +631,9 @@ pub(super) async fn active_entities(
     state: &MarketplaceState,
     pointers: &[String],
 ) -> Result<Vec<Value>, ()> {
+    if pointers.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut docs = match &state.read_through {
         Some(read_through) => read_through.active_docs(false, pointers).await,
         None => active_entity_docs_by_pointers(&state.pool, pointers).await,
@@ -536,20 +645,28 @@ pub(super) async fn active_entities(
     Ok(docs.iter().filter_map(|d| d.to_value()).collect())
 }
 
-/// Processes a batch and fills the per-id cache (`Null` for absent pointers).
-async fn process_and_cache_profiles(
+/// Processes a batch and fills the per-id cache (`Null` for absent
+/// pointers). A profile whose items were checked is filed under the
+/// publications that check observed; one that named no on-chain item, and
+/// an absent pointer, under `looked_up` (the key read before, which they do
+/// not depend on).
+pub(super) async fn process_and_cache_profiles(
     state: &MarketplaceState,
     pointers: &[String],
     entities: &[Value],
+    looked_up: owned_items::Publications,
 ) -> Result<Vec<(String, Value)>, String> {
-    let processed = process_profiles_positional(state, entities).await?;
+    let processed = process_profiles_observed(state, entities).await?;
     let mut out = Vec::with_capacity(entities.len());
     let mut filled: HashSet<String> = Default::default();
-    for (entity, profile) in entities.iter().zip(processed) {
+    for (entity, (profile, observed)) in entities.iter().zip(processed) {
         let key = entity_eth_address(entity).unwrap_or_default();
         let profile = profile.unwrap_or(Value::Null);
         if !key.is_empty() && filled.insert(key.clone()) {
-            state.profile_cache.insert(key.clone(), profile.clone());
+            state.profile_cache.insert(
+                (key.clone(), observed.unwrap_or(looked_up)),
+                profile.clone(),
+            );
         }
         if !profile.is_null() {
             out.push((key, profile));
@@ -557,7 +674,9 @@ async fn process_and_cache_profiles(
     }
     for pointer in pointers {
         if filled.insert(pointer.clone()) {
-            state.profile_cache.insert(pointer.clone(), Value::Null);
+            state
+                .profile_cache
+                .insert((pointer.clone(), looked_up), Value::Null);
         }
     }
     Ok(out)
@@ -582,21 +701,6 @@ impl Failure {
             Failure::Reader(e) => tracing::warn!(error = %e, "{context}: ownership reader failed"),
         }
     }
-
-    fn into_response(self) -> Response {
-        match self {
-            Failure::Db => lambdas_internal_error(),
-            // lamb2's retryable 503 envelope (`ServiceOverloadedError`).
-            Failure::Reader(e) => {
-                tracing::warn!(error = %e, "profiles: ownership reader failed");
-                super::lambdas_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Service overloaded, retry shortly",
-                    "ownership readers unavailable",
-                )
-            }
-        }
-    }
 }
 
 /// Per-id hits are reused across id sets; only misses are fetched; answer
@@ -606,10 +710,18 @@ async fn profiles_via_cache(
     pointers: &[String],
 ) -> Result<Vec<(String, Value)>, Failure> {
     let wanted = unique_pointers(pointers);
+    // The key of every hit and fill: a profile read under another
+    // publication of the nft index is never served.
+    let publications = owned_items::Publications::current(state)
+        .await
+        .map_err(|_| Failure::Db)?;
     let mut found: HashMap<String, Value> = Default::default();
     let mut missing: Vec<String> = Vec::new();
     for pointer in &wanted {
-        match state.profile_cache.get_fresh(pointer) {
+        match state
+            .profile_cache
+            .get_fresh(&(pointer.clone(), publications))
+        {
             Some(v) => {
                 found.insert(pointer.clone(), v);
             }
@@ -620,7 +732,7 @@ async fn profiles_via_cache(
         let entities = active_entities(state, &missing)
             .await
             .map_err(|()| Failure::Db)?;
-        for (key, profile) in process_and_cache_profiles(state, &missing, &entities)
+        for (key, profile) in process_and_cache_profiles(state, &missing, &entities, publications)
             .await
             .map_err(Failure::Reader)?
         {
@@ -646,11 +758,14 @@ async fn processed_profiles(
     if pointers.len() <= PROFILE_BATCH_MAX {
         return profiles_via_cache(state, pointers).await;
     }
+    let publications = owned_items::Publications::current(state)
+        .await
+        .map_err(|_| Failure::Db)?;
     let entities = active_entities(state, pointers)
         .await
         .map_err(|()| Failure::Db)?;
     let mut by_pointer: HashMap<String, Value> = HashMap::new();
-    for (pointer, profile) in process_and_cache_profiles(state, pointers, &entities)
+    for (pointer, profile) in process_and_cache_profiles(state, pointers, &entities, publications)
         .await
         .map_err(Failure::Reader)?
     {
@@ -669,27 +784,14 @@ async fn fetch_profile_for_id(
     state: &MarketplaceState,
     id: &str,
 ) -> Result<Option<Value>, Failure> {
+    // Through the per-id cache, so a fill is filed under the publications its
+    // ownership read observed (`process_and_cache_profiles`).
     let key = id.to_lowercase();
-    let cached = state
-        .profile_cache
-        .get_or_fetch(key.clone(), || async {
-            let entities = active_entities(state, std::slice::from_ref(&key))
-                .await
-                .map_err(|()| Failure::Db)?;
-            let Some(entity) = entities.into_iter().next() else {
-                return Ok(Value::Null);
-            };
-            let processed = process_profiles_positional(state, std::slice::from_ref(&entity))
-                .await
-                .map_err(Failure::Reader)?;
-            Ok(processed
-                .into_iter()
-                .next()
-                .flatten()
-                .unwrap_or(Value::Null))
-        })
-        .await?;
-    Ok(if cached.is_null() { None } else { Some(cached) })
+    Ok(profiles_via_cache(state, std::slice::from_ref(&key))
+        .await?
+        .into_iter()
+        .next()
+        .map(|(_, profile)| profile))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -792,12 +894,26 @@ pub async fn profiles(
             Ok(profiles) => {
                 Json(profiles.into_iter().map(|(_, p)| p).collect::<Vec<_>>()).into_response()
             }
-            Err(f) => f.into_response(),
+            Err(f) => {
+                f.log("profiles");
+                count_lookup_failure("lambdas_profiles", f.layer());
+                Json(json!([])).into_response()
+            }
         };
     }
+    let publications = match owned_items::Publications::current(&state).await {
+        Ok(publications) => publications,
+        Err(_) => {
+            count_lookup_failure("lambdas_profiles", Failure::Db.layer());
+            return Json(json!([])).into_response();
+        }
+    };
     let entities = match active_entities(&state, &pointers).await {
         Ok(e) => e,
-        Err(()) => return lambdas_internal_error(),
+        Err(()) => {
+            count_lookup_failure("lambdas_profiles", Failure::Db.layer());
+            return Json(json!([])).into_response();
+        }
     };
 
     if let Some(threshold) = modified_since
@@ -806,12 +922,17 @@ pub async fn profiles(
         return StatusCode::NOT_MODIFIED.into_response();
     }
 
-    match process_and_cache_profiles(&state, &pointers, &entities).await {
+    match process_and_cache_profiles(&state, &pointers, &entities, publications).await {
         Ok(profiles) => {
             let profiles: Vec<Value> = profiles.into_iter().map(|(_, profile)| profile).collect();
             Json(Value::Array(profiles)).into_response()
         }
-        Err(e) => Failure::Reader(e).into_response(),
+        Err(e) => {
+            let failure = Failure::Reader(e);
+            failure.log("profiles");
+            count_lookup_failure("lambdas_profiles", failure.layer());
+            Json(json!([])).into_response()
+        }
     }
 }
 
@@ -926,17 +1047,25 @@ pub async fn profile_by_id(State(state): State<SharedState>, Path(id): Path<Stri
     match fetch_profile_for_id(&state, &id).await {
         Ok(Some(metadata)) => Json(metadata).into_response(),
         Ok(None) => not_found("Profile not found"),
-        Err(f) => f.into_response(),
+        Err(f) => {
+            f.log("profiles/:id");
+            count_lookup_failure("lambdas_profile_by_id", f.layer());
+            not_found("Profile not found")
+        }
     }
 }
 
 /// The singular alias never 404s: an unknown address is an empty profile.
 pub async fn profile_alias(State(state): State<SharedState>, Path(id): Path<String>) -> Response {
     match fetch_profile_for_id(&state, &id).await {
-        Ok(Some(processed)) => Json(processed).into_response(),
-        Ok(None) => Json(json!({ "avatars": [], "timestamp": 0 })).into_response(),
-        Err(f) => f.into_response(),
+        Ok(Some(processed)) => return Json(processed).into_response(),
+        Ok(None) => {}
+        Err(f) => {
+            f.log("profile/:id");
+            count_lookup_failure("lambdas_profile_alias", f.layer());
+        }
     }
+    Json(json!({ "avatars": [], "timestamp": 0 })).into_response()
 }
 
 #[cfg(test)]
@@ -1007,7 +1136,7 @@ mod tests {
         let read_through = Arc::new(crate::content::read_through::ReadThrough::new(
             pool.clone(),
             storage,
-            reqwest::Client::new(),
+            crate::content::sync::test_sync_client(reqwest::Client::new()),
             vec![source],
             None,
             crate::content::read_through::Fills::new(1, std::time::Duration::from_secs(30)),
@@ -1082,7 +1211,7 @@ mod tests {
         let read_through = Arc::new(crate::content::read_through::ReadThrough::new(
             pool.clone(),
             storage,
-            reqwest::Client::new(),
+            crate::content::sync::test_sync_client(reqwest::Client::new()),
             vec![format!("http://{address}/content")],
             None,
             crate::content::read_through::Fills::new(1, Duration::from_secs(30)),
@@ -1273,6 +1402,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn integral_float_emote_slots_are_served_as_integers() {
+        let mut avatars: Vec<Value> = vec![
+            serde_json::from_str(
+                r#"{"avatar": {"emotes": [
+                    {"slot": 1.0, "urn": "wave"},
+                    {"slot": 2e0, "urn": "clap"},
+                    {"slot": -0.0, "urn": "kiss"},
+                    {"slot": 3.5, "urn": "money"},
+                    {"slot": 4, "urn": "shrug"},
+                    {"slot": 1e10, "urn": "dance"}
+                ]}}"#,
+            )
+            .unwrap(),
+        ];
+        filter_avatars_by_ownership(&mut avatars, None);
+        assert_eq!(
+            serde_json::to_string(&avatars[0]["avatar"]["emotes"]).unwrap(),
+            r#"[{"slot":1,"urn":"wave"},{"slot":2,"urn":"clap"},{"slot":0,"urn":"kiss"},{"slot":3.5,"urn":"money"},{"slot":4,"urn":"shrug"},{"slot":10000000000,"urn":"dance"}]"#
+        );
+    }
+
     /// No collections reader: the items stay as deployed, `emotes` still present.
     #[test]
     fn without_a_reader_items_stay_as_deployed() {
@@ -1314,6 +1465,33 @@ mod tests {
         assert_eq!(metadata["avatars"][0]["hasClaimedName"], true);
         assert_eq!(metadata["avatars"][1]["hasClaimedName"], false);
         assert_eq!(metadata["avatars"][2]["hasClaimedName"], false);
+    }
+
+    #[tokio::test]
+    async fn legacy_body_shapes_are_translated_when_profiles_are_assembled() {
+        let state = super::super::tests::support::state_without_db();
+        let inputs = [
+            (
+                "dcl://base-avatars/BaseFemale",
+                "urn:decentraland:off-chain:base-avatars:BaseFemale",
+            ),
+            (
+                "dcl://some-collection/shape",
+                "urn:decentraland:ethereum:collections-v1:some-collection:shape",
+            ),
+            ("dcl://base-avatars/invalid/path", ""),
+            ("dcl://base-avatars/", ""),
+            (
+                "urn:decentraland:off-chain:base-avatars:BaseMale",
+                "urn:decentraland:off-chain:base-avatars:BaseMale",
+            ),
+        ];
+        for (body_shape, expected) in inputs {
+            let entity =
+                json!({ "metadata": { "avatars": [{ "avatar": { "bodyShape": body_shape } }] } });
+            let (_, metadata) = prepare_profile(&state, &entity).unwrap();
+            assert_eq!(metadata["avatars"][0]["avatar"]["bodyShape"], expected);
+        }
     }
 
     /// `addBaseUrlToSnapshots`: face and body always rewritten, every other

@@ -1,12 +1,17 @@
-//! `/v1/nfts` over the subgraph readers (first ≤ 100, skip ≤ 5000, 30 s):
-//! wearables and emotes from the collections subgraphs, LAND, estates and
-//! names from the marketplace subgraph. The filters become the subgraph's
-//! `where`; `search` and a page past the reader window read the nft index
-//! instead (`nft_reads`, the envelope until it is published). `isOnRent`
-//! over LAND and the page's rental listings read the local rentals
-//! listings (`rentals.rs`, the old reader's rules). The total is a capped count (≤ 5000 from a reader, ≤ 100,000 from
-//! the index). An nft's `order` is its live legacy `activeOrder`; v3
-//! listings are served by `/v1/orders`.
+//! `/v1/nfts`: wearables and emotes from the nft index (`nft_reads`, the
+//! unavailable envelope until it is published and recent); a read that
+//! names no category also reads the names and LAND legs whenever their
+//! indexes are published, as upstream's answers every category. A read
+//! routed to LAND, estates or names (a LAND category, `isLand`, the
+//! geography and estate-size filters, a contract filter naming only their
+//! registries) reads the marketplace subgraph (first ≤ 100, skip ≤ 5000,
+//! 30 s), its filters the subgraph's `where`, unless it searches or pages
+//! past the reader window, which read the indexes. `isOnRent` over LAND and
+//! the page's rental listings read the local rentals listings
+//! (`rentals.rs`, the old reader's rules). The total is a capped count
+//! (≤ 5000 from a reader, ≤ 100,000 from the index). An nft's `order` is
+//! its live legacy order; an open v3 listing of its owner fills it when it
+//! has none.
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -389,6 +394,34 @@ fn only_land_registries(addresses: &[String]) -> bool {
         })
 }
 
+/// Whether a read that names no category also reads the names and LAND
+/// legs: upstream's `/v1/nfts` answers every category, so an owner's
+/// unfiltered list holds their LAND, estates and names next to their
+/// wearables and emotes. Only a read whose filters those legs carry joins
+/// them (no wearable, emote, item or creator filter, no contract, Ethereum
+/// or no network). `emoteOutcomeType` is not one of those: it narrows the
+/// collections rows and leaves these legs' rows alone.
+pub fn merges_land(f: &NftFilters) -> bool {
+    let collection_only = f.is_wearable_head
+        || f.is_wearable_accessory
+        || f.is_wearable_smart
+        || f.wearable_category.is_some()
+        || !f.wearable_genders.is_empty()
+        || f.emote_category.is_some()
+        || !f.emote_genders.is_empty()
+        || !f.emote_play_mode.is_empty()
+        || f.emote_has_geometry
+        || f.emote_has_sound
+        || !f.creator.is_empty()
+        || !f.item_rarities.is_empty()
+        || f.item_id.is_some()
+        || !f.contract_addresses.is_empty();
+    !(f.category.is_some()
+        || is_land_routed(f)
+        || collection_only
+        || matches!(f.network, Some(Network::Matic)))
+}
+
 /// The subgraph `where` for the filters; `now_ms` bounds the open order.
 pub fn graph_where(f: &NftFilters, now_ms: i64) -> Value {
     let mut w = json!({});
@@ -508,17 +541,9 @@ fn graph_sort(sort_by: Option<NftSortBy>) -> (&'static str, &'static str) {
     }
 }
 
-// The production collections subgraphs' `NFT` has no `network` (the network
-// is the subgraph asked) and their `Emote` no `outcomeType` (probed
-// 2026-09-25: the first live /v1/nfts answered "upstream reader unavailable").
-const COLLECTION_FIELDS: &str = "id tokenId contractAddress category itemType urn image issuedId itemBlockchainId tokenURI createdAt updatedAt soldAt \
-    owner { address } item { id } \
-    metadata { wearable { name description category rarity bodyShapes } emote { name description category rarity bodyShapes loop hasSound hasGeometry } } \
-    searchOrderStatus searchOrderExpiresAt activeOrder { id marketplaceAddress nftAddress tokenId owner buyer price status expiresAt createdAt updatedAt }";
-
 const LAND_FIELDS: &str = "id tokenId contractAddress category tokenURI image createdAt updatedAt soldAt name owner { address } \
     parcel { x y data { description } estate { id tokenId data { name } } } estate { size data { name description } parcels { x y } } ens { subdomain } \
-    searchOrderStatus searchOrderExpiresAt activeOrder { id marketplaceAddress nftAddress tokenId owner buyer price status expiresAt createdAt updatedAt }";
+    searchOrderStatus searchOrderExpiresAt searchOrderPrice searchOrderCreatedAt activeOrder { id marketplaceAddress nftAddress tokenId owner buyer price status expiresAt createdAt updatedAt }";
 
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
@@ -815,12 +840,37 @@ fn validate(f: &NftFilters) -> Result<(), Response> {
     Ok(())
 }
 
+/// The order of a row among the merged sources' rows: the sort field (a wei price compared as
+/// the whole number it is, never truncated to `i64`), then the name or the id. A collections NFT
+/// carries its name in its metadata.
+fn merge_key(v: &Value, order_by: &str) -> (u128, String) {
+    let number = |key: &str| -> u128 { readers::str_of(v, key).trim().parse().unwrap_or(0) };
+    match order_by {
+        "name" => {
+            let name = readers::opt_str_of(v, "name")
+                .filter(|n| !n.is_empty())
+                .or_else(|| {
+                    ["metadata/wearable/name", "metadata/emote/name"]
+                        .iter()
+                        .find_map(|p| {
+                            readers::at(v, p)
+                                .and_then(|n| n.as_str())
+                                .map(str::to_string)
+                        })
+                })
+                .unwrap_or_default();
+            (0, name)
+        }
+        field => (number(field), readers::str_of(v, "id")),
+    }
+}
+
 async fn list_page(
     state: &MarketplaceState,
     f: &NftFilters,
 ) -> Result<(Vec<NftResult>, i64), Response> {
-    // The shapes the subgraph reader cannot serve read the nft index
-    // (`nft_reads`): a text search, and a page past the graph's window.
+    // Wearables, emotes and a read naming no category read the nft index
+    // (`nft_reads`), as do a text search and a page past the reader window.
     let index_page = || {
         (
             f.first
@@ -829,94 +879,58 @@ async fn list_page(
             f.skip.unwrap_or(0).max(0),
         )
     };
-    if f.search.is_some() {
-        let (first, skip) = index_page();
-        return super::nft_reads::list_nfts(state, f, first, skip).await;
-    }
-    let Some((first, skip)) = readers::reader_page(f.first, f.skip, DEFAULT_FIRST) else {
-        let (first, skip) = index_page();
-        return super::nft_reads::list_nfts(state, f, first, skip).await;
+    let reader_page = readers::reader_page(f.first, f.skip, DEFAULT_FIRST);
+    let (first, skip) = match reader_page {
+        Some(page) if is_land_routed(f) && f.search.is_none() => page,
+        _ => {
+            let (first, skip) = index_page();
+            return super::nft_reads::list_nfts(state, f, first, skip).await;
+        }
     };
+    // LAND, estates and names: the marketplace subgraph until #1687.
     let now_ms = readers::now_ms();
     let where_ = graph_where(f, now_ms);
     let (order_by, direction) = graph_sort(f.sort_by);
-    let sources: Vec<(Network, &str, &str)> = if is_land_routed(f) {
-        vec![(
-            Network::Ethereum,
-            readers::require_marketplace(state)?,
-            LAND_FIELDS,
-        )]
-    } else {
-        match f.network {
-            Some(n) => vec![(
-                n,
-                readers::require_collections(state, n.graph())?,
-                COLLECTION_FIELDS,
-            )],
-            None => readers::require_both_collections(state)?
-                .into_iter()
-                .map(|(n, url)| (Network::from(n), url, COLLECTION_FIELDS))
-                .collect(),
-        }
+    let url = readers::require_marketplace(state)?;
+    let page = GraphPage {
+        entity: "nfts",
+        filter_type: "NFT_filter",
+        fields: LAND_FIELDS,
+        where_: where_.clone(),
+        order_by,
+        direction,
+        first,
+        skip,
     };
-    let mut rows: Vec<(Network, Value)> = Vec::new();
-    let mut total = 0;
-    let mut offset = 0;
-    let count = sources.len();
-    for (network, url, fields) in sources {
-        let page = GraphPage {
-            entity: "nfts",
-            filter_type: "NFT_filter",
-            fields,
-            where_: where_.clone(),
-            order_by,
-            direction,
-            first,
-            skip,
-        };
+    let read = async {
         let (got, skip_after) = readers::source_rows(
             state,
-            network.graph(),
+            Network::Ethereum.graph(),
             url,
             Ttl::S30,
             &page,
             first,
             skip,
-            count,
+            1,
         )
-        .await
-        .map_err(|e| readers::upstream_failed("/v1/nfts", &e))?;
-        offset = skip_after;
-        total += readers::count_capped(
+        .await?;
+        let matching = readers::count_capped(
             state,
-            network.graph(),
+            Network::Ethereum.graph(),
             url,
             "nfts",
             "NFT_filter",
-            where_.clone(),
+            where_,
         )
+        .await?;
+        Ok::<_, String>((got, skip_after, matching))
+    };
+    let (got, offset, total) = read
         .await
         .map_err(|e| readers::upstream_failed("/v1/nfts", &e))?;
-        rows.extend(got.into_iter().map(|v| (network, v)));
-    }
-    let key = |v: &Value| -> (i64, String) {
-        let n = match order_by {
-            "name" => 0,
-            "soldAt" => readers::int_of(v, "soldAt"),
-            "searchOrderPrice" => readers::int_of(v, "searchOrderPrice"),
-            "searchOrderCreatedAt" => readers::int_of(v, "searchOrderCreatedAt"),
-            _ => readers::int_of(v, "createdAt"),
-        };
-        (
-            n,
-            if order_by == "name" {
-                readers::str_of(v, "name")
-            } else {
-                readers::str_of(v, "id")
-            },
-        )
-    };
-    rows.sort_by(|(_, a), (_, b)| {
+    let key = |v: &Value| merge_key(v, order_by);
+    let mut rows = got;
+    rows.sort_by(|a, b| {
         let (ka, kb) = (key(a), key(b));
         let primary = if direction == "asc" {
             ka.0.cmp(&kb.0)
@@ -929,7 +943,7 @@ async fn list_page(
         .into_iter()
         .skip(offset as usize)
         .take(first as usize)
-        .map(|(network, v)| nft_from_graph(&v, network, now_ms))
+        .map(|v| nft_from_graph(&v, Network::Ethereum, now_ms))
         .collect();
     Ok((data, total))
 }
@@ -1034,6 +1048,51 @@ mod tests {
     }
 
     #[test]
+    fn an_owner_read_without_a_category_also_reads_land_estates_and_names() {
+        let merges = |list: &[(&str, &str)]| merges_land(&parse_filters(&pairs(list)).unwrap());
+        let owner = ("owner", "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd");
+        assert!(merges(&[owner, ("includeSocialEmotes", "false")]));
+        assert!(merges(&[owner, ("network", "ETHEREUM")]));
+        assert!(merges(&[owner, ("isOnSale", "true")]));
+        // Narrows the collections rows only (`nft_reads::push_filters`).
+        assert!(merges(&[owner, ("emoteOutcomeType", "so")]));
+        // A category, Polygon, or a filter only collections carry keeps the collections read alone.
+        for extra in [
+            ("category", "wearable"),
+            ("category", "ens"),
+            ("network", "MATIC"),
+            ("itemRarity", "epic"),
+            ("creator", "0x1111111111111111111111111111111111111111"),
+            ("isWearableSmart", "true"),
+            (
+                "contractAddress",
+                "0x4c290f486bae507719c562b6b524bdb71a2570c9",
+            ),
+        ] {
+            assert!(!merges(&[owner, extra]), "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn merged_rows_sort_by_fields_every_source_carries() {
+        let wearable = json!({ "id": "w", "metadata": { "wearable": { "name": "Zebra hat" } }, "searchOrderPrice": "340282366920938463463374607431768211455" });
+        let parcel =
+            json!({ "id": "p", "name": "Alpha plaza", "searchOrderPrice": "9223372036854775808" });
+        let emote = json!({ "id": "e", "metadata": { "emote": { "name": "Bow" } } });
+        assert_eq!(merge_key(&wearable, "name").1, "Zebra hat");
+        assert_eq!(merge_key(&parcel, "name").1, "Alpha plaza");
+        assert_eq!(merge_key(&emote, "name").1, "Bow");
+        // Wei past i64::MAX keeps its order; a row with no listing sorts as 0.
+        assert!(merge_key(&parcel, "searchOrderPrice") < merge_key(&wearable, "searchOrderPrice"));
+        assert!(merge_key(&parcel, "searchOrderPrice").0 > i64::MAX as u128);
+        assert_eq!(merge_key(&emote, "searchOrderPrice").0, 0);
+        assert_eq!(
+            merge_key(&json!({ "id": "x", "createdAt": "1700" }), "createdAt"),
+            (1700, "x".to_string())
+        );
+    }
+
+    #[test]
     fn a_registry_contract_lookup_reads_the_land_subgraph() {
         let token = |contract: &str| {
             parse_filters(&pairs(&[("contractAddress", contract), ("tokenId", "42")])).unwrap()
@@ -1092,15 +1151,18 @@ mod tests {
     /// The rental filters no longer answer a deferred envelope: `isOnRent`
     /// over LAND with no listing in the statuses is the old empty page, and
     /// `tenant`/`rentalDays` pass through to the reader as the old builder
-    /// let them (here without a subgraph: the reader's own envelope).
+    /// let them (here without the nft index: the index's own envelope). A
+    /// database of its own, so no other test's published index reaches it.
     #[tokio::test]
     async fn the_rental_filters_are_served() {
-        let Some(state) =
-            crate::market::tests::support::state_with_db(crate::market::Settings::for_tests())
-                .await
-        else {
+        let Some(own) = crate::market::tests::support::OwnDb::create("rental_filters").await else {
             return;
         };
+        let state = std::sync::Arc::new(crate::market::MarketplaceState::new(
+            own.pool.clone(),
+            crate::http::Outbound::for_tests(),
+            crate::market::Settings::for_tests(),
+        ));
         let get = |q: &[(&str, &str)]| {
             let f = parse_filters(&pairs(q)).unwrap();
             let state = state.clone();
@@ -1120,19 +1182,14 @@ mod tests {
             &[("isOnRent", "true")][..],
         ] {
             let Err(resp) = get(q).await else {
-                panic!("{q:?}: no subgraph is configured")
+                panic!("{q:?}: the nft index is not published")
             };
             let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
                 .await
                 .unwrap();
             let body: Value = serde_json::from_slice(&body).unwrap();
             assert_ne!(body["source"], "rentals-reader", "{q:?}: {body}");
-            assert!(
-                body["source"]
-                    .as_str()
-                    .is_some_and(|s| s.contains("subgraph")),
-                "{q:?}: {body}"
-            );
+            assert_eq!(body["source"], "nft-index", "{q:?}: {body}");
         }
         let Err(resp) = get(&[
             ("owner", "0x000000000000000000000000000000000000a11c"),
@@ -1143,5 +1200,7 @@ mod tests {
             panic!("owner with tenant is refused")
         };
         assert_eq!(resp.status(), axum::http::StatusCode::BAD_REQUEST);
+        drop(state);
+        own.drop().await;
     }
 }

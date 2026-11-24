@@ -821,13 +821,8 @@ mod tests {
     /// deletes SDK timers: the interval would keep firing.
     #[test]
     fn clear_interval_stops_an_interval() {
-        let (mut runtime, _) = create_runtime(
-            false,
-            false,
-            "test-clear-interval",
-            false,
-            Default::default(),
-        );
+        let (mut runtime, _) =
+            create_runtime(false, false, "test-clear-interval", Default::default());
         {
             let state = runtime.op_state();
             let mut state = state.borrow_mut();

@@ -57,6 +57,8 @@ pub async fn call(state: Rc<RefCell<impl State>>, method: &str, request: &[u8]) 
                 parcel.map(|parcel| parcel.x as i32),
                 parcel.map(|parcel| parcel.y as i32),
                 request.realm,
+                // the request has no field for a spawn point's name
+                None,
             )
             .await
             .map_err(text)?;
@@ -150,9 +152,18 @@ pub async fn call(state: Rc<RefCell<impl State>>, method: &str, request: &[u8]) 
         }
         "OpenExplorerUi" => {
             let request = decode::<proto::OpenExplorerUiRequest>(request)?;
-            let open_result = ops::op_open_explorer_ui(state, request.ui)
-                .await
-                .map_err(text)?;
+            let item_urn = match request.params {
+                Some(proto::open_explorer_ui_request::Params::ItemPurchase(item)) => Some(item.urn),
+                None => None,
+            };
+            let open_result = ops::op_open_explorer_ui(
+                state,
+                request.ui,
+                request.request_id.unwrap_or(0),
+                item_urn,
+            )
+            .await
+            .map_err(text)?;
             Ok(proto::OpenExplorerUiResponse { open_result }.encode_to_vec())
         }
         _ => unreachable!("a method in METHODS and not here"),

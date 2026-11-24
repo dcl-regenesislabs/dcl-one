@@ -24,6 +24,9 @@ const ANSWERED_AT_ONCE: &[&str] = &[
     "op_logout",
     "op_set_ui_focus",
     "op_set_home_scene",
+    "op_clear_home_scene",
+    "op_set_lobby_stage",
+    "op_set_item_purchase_state",
     "op_send_chat",
     "op_send_chat_reaction",
     "op_set_chat_bubble_text",
@@ -59,6 +62,7 @@ const ANSWERED_LATER: &[&str] = &[
     "op_set_setting",
     "op_kernel_fetch_headers",
     "op_set_avatar",
+    "op_deploy_outfits",
     "op_native_input",
     "op_get_bindings",
     "op_set_bindings",
@@ -68,7 +72,10 @@ const ANSWERED_LATER: &[&str] = &[
     "op_get_service_urls",
     "op_get_welcome",
     "op_accept_terms",
+    "op_get_official_wallets",
     "op_get_satellite_view",
+    "op_get_satellite_tile",
+    "op_get_world_access",
     "op_get_system_action_stream",
     "op_read_system_action_stream",
     "op_get_chat_stream",
@@ -139,6 +146,12 @@ const ANSWERED_LATER: &[&str] = &[
     "op_read_community_voice_update_stream",
     "op_get_texture_optimization_stream",
     "op_read_texture_optimization_stream",
+    "op_get_map_pins_stream",
+    "op_read_map_pins_stream",
+    "op_get_item_purchase_request_stream",
+    "op_read_item_purchase_request_stream",
+    "op_get_platform_ban_stream",
+    "op_read_platform_ban_stream",
 ];
 
 #[derive(Serialize)]
@@ -219,10 +232,14 @@ async fn op(state: Rc<RefCell<impl State>>, name: &str, args: Vec<Value>) -> Rep
             answered(system_api::op_kernel_fetch_headers(state, uri, method, meta).await)
         }
         "op_set_avatar" => {
-            let (avatar,) = given(args, 1)?;
-            answered(system_api::op_set_avatar(state, avatar).await)
+            let (owner, avatar) = given(args, 2)?;
+            answered(system_api::op_set_avatar(state, owner, avatar).await)
         }
-        "op_native_input" => answer(system_api::op_native_input(state).await),
+        "op_deploy_outfits" => {
+            let (address, outfits) = given(args, 2)?;
+            answered(system_api::op_deploy_outfits(state, address, outfits).await)
+        }
+        "op_native_input" => answered(system_api::op_native_input(state).await),
         "op_get_bindings" => answered(system_api::op_get_bindings(state).await),
         "op_set_bindings" => {
             let (bindings,) = given(args, 1)?;
@@ -243,13 +260,36 @@ async fn op(state: Rc<RefCell<impl State>>, name: &str, args: Vec<Value>) -> Rep
         "op_get_service_urls" => answered(system_api::op_get_service_urls(state).await),
         "op_get_welcome" => answered(system_api::op_get_welcome(state).await),
         "op_accept_terms" => answered(system_api::op_accept_terms(state).await),
+        "op_get_official_wallets" => answered(system_api::op_get_official_wallets(state).await),
         "op_get_satellite_view" => answered(system_api::op_get_satellite_view(state).await),
+        "op_get_satellite_tile" => {
+            let (path,) = given(args, 1)?;
+            answered(system_api::op_get_satellite_tile(state, path).await)
+        }
+        "op_get_world_access" => {
+            let (world,) = given(args, 1)?;
+            answered(system_api::op_get_world_access(state, world).await)
+        }
         "op_set_home_scene" => {
             let (realm, parcel) = given(args, 2)?;
             {
                 system_api::op_set_home_scene(state, realm, parcel);
                 done()
             }
+        }
+        "op_clear_home_scene" => {
+            system_api::op_clear_home_scene(state);
+            done()
+        }
+        "op_set_lobby_stage" => {
+            let (stage,) = given(args, 1)?;
+            system_api::op_set_lobby_stage(state, stage);
+            done()
+        }
+        "op_set_item_purchase_state" => {
+            let (id, purchase_state) = given(args, 2)?;
+            system_api::op_set_item_purchase_state(state, id, purchase_state);
+            done()
         }
         "op_get_system_action_stream" => {
             answer(system_api::op_get_system_action_stream(state).await)
@@ -584,6 +624,25 @@ async fn op(state: Rc<RefCell<impl State>>, name: &str, args: Vec<Value>) -> Rep
         "op_read_texture_optimization_stream" => {
             let (rid,) = given(args, 1)?;
             answered(system_api::op_read_texture_optimization_stream(state, rid).await)
+        }
+        "op_get_map_pins_stream" => answer(system_api::op_get_map_pins_stream(state).await),
+        "op_read_map_pins_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_map_pins_stream(state, rid).await)
+        }
+        "op_get_item_purchase_request_stream" => {
+            answer(system_api::op_get_item_purchase_request_stream(state).await)
+        }
+        "op_read_item_purchase_request_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_item_purchase_request_stream(state, rid).await)
+        }
+        "op_get_platform_ban_stream" => {
+            answer(system_api::op_get_platform_ban_stream(state).await)
+        }
+        "op_read_platform_ban_stream" => {
+            let (rid,) = given(args, 1)?;
+            answered(system_api::op_read_platform_ban_stream(state, rid).await)
         }
         _ => Err(format!("{name} is not an op of BevyExplorerApi")),
     }

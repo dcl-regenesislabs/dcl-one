@@ -13,7 +13,7 @@ pub async fn call(state: Rc<RefCell<impl State>>, method: &str, request: &[u8]) 
                 _ => parcel(&destination)
                     .ok_or_else(|| format!("teleportTo: invalid destination {destination}"))?,
             };
-            op_teleport_to(state, Some(x), Some(y), None)
+            op_teleport_to(state, Some(x), Some(y), None, None)
                 .await
                 .map_err(text)?;
             Ok(proto::RequestTeleportResponse {}.encode_to_vec())

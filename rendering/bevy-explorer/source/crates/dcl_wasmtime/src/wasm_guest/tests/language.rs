@@ -428,3 +428,415 @@ fn a_number_in_json_is_written_as_a_number_is() {
     );
     compare_with_v8(&as_a_scene(script), Engine::default, 4, true);
 }
+
+/// `Array.prototype.fill` leaves what V8's leaves, and runs a script's own code (a setter, a
+/// proxy's traps, a bound's `valueOf`) when V8 does. The interpreter's is patched
+/// (`quickjs-fill-in-place.patch`) to set the entries a list holds in place, since a scene's
+/// physics library clears a list of a hundred thousand numbers with it on every step, and
+/// that list is one it has written past the end of: each case here is one where setting
+/// them that way could differ from setting them one by one by their numbers.
+#[test]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
+fn array_fill_leaves_what_v8_leaves() {
+    let script = r#"
+        const show = (label, make) => {
+            let out;
+            try { out = JSON.stringify(make()); } catch (e) { out = `throws ${e.constructor.name}`; }
+            console.log(`${label}: ${out}`);
+        };
+        // a list's entries, with the ones it does not have told apart from the ones it does
+        const holes = (list) => Array.from({ length: list.length }, (_, at) => (at in list ? list[at] : 'hole'));
+        async function run() {
+            // which entries
+            show('whole', () => [1, 2, 3].fill(0));
+            show('answers the list', () => { const a = [1, 2]; return a.fill(7) === a; });
+            show('no value', () => holes([1, 2, 3].fill()));
+            show('from', () => [1, 2, 3, 4, 5].fill(0, 2));
+            show('from and to', () => [1, 2, 3, 4, 5].fill(0, 1, 3));
+            show('from the end', () => [1, 2, 3, 4, 5].fill(0, -2));
+            show('to from the end', () => [1, 2, 3, 4, 5].fill(0, 1, -1));
+            show('past the end', () => [1, 2, 3].fill(0, 1, 99));
+            show('before the start', () => [1, 2, 3].fill(0, -99, 2));
+            show('backwards', () => [1, 2, 3].fill(0, 2, 1));
+            show('odd bounds', () => [
+                [1, 2, 3].fill(0, NaN), [1, 2, 3].fill(0, 1.9), [1, 2, 3].fill(0, '1', '2'),
+                [1, 2, 3].fill(0, undefined, undefined), [1, 2, 3].fill(0, null, Infinity), [1, 2, 3].fill(0, -Infinity, 1),
+            ]);
+            show('empty', () => [].fill(1));
+
+            // a list longer or shorter than the entries it holds
+            show('made longer', () => { const a = [1, 2]; a.length = 5; a.fill(0); return [holes(a), a.length]; });
+            show('made longer, its end only', () => { const a = [1, 2]; a.length = 5; a.fill(0, 3); return holes(a); });
+            show('made longer, its start only', () => { const a = [1, 2]; a.length = 5; a.fill(0, 0, 1); return holes(a); });
+            show('never given an entry', () => { const a = []; a.length = 4; a.fill(0); return holes(a); });
+            show('made with a length', () => holes(new Array(4).fill('x')));
+            show('holes inside', () => holes([1, , 3, , 5].fill(0)));
+            show('made shorter', () => { const a = [1, 2, 3, 4]; a.length = 2; a.fill(9); return [holes(a), a.length]; });
+            show('an entry deleted', () => { const a = [1, 2, 3]; delete a[1]; a.fill(0, 0, 1); return holes(a); });
+            show('a far entry', () => { const a = [1]; a[40] = 2; a.fill(0, 38); return [a.length, 37 in a, a[38], a[40]]; });
+
+            // what goes in, and what was there
+            show('one object in every entry', () => { const o = { n: 1 }; const a = [1, 2, 3].fill(o); o.n = 2; return [a, a[0] === a[2]]; });
+            show('over objects', () => { const a = [{ a: 1 }, [2], 'three', () => 4]; const kept = a[0]; a.fill(null); return [a, kept]; });
+            show('with itself', () => { const a = [1, 2]; a.fill(a); return [a[0] === a, a[1] === a, a.length]; });
+            show('over itself', () => { const a = []; a.push(a, a); a.fill(1); return a; });
+            show('texts and numbers', () => [
+                [1, 2].fill('s'), [1, 2].fill(1.5), [1, 2].fill(-0).map((n) => 1 / n), [1, 2].fill(NaN).map(String), [1, 2].fill(2 ** 40),
+            ]);
+
+            // entries that are not plain ones
+            show('frozen', () => Object.freeze([1, 2, 3]).fill(0));
+            show('frozen and empty', () => Object.freeze([]).fill(0));
+            show('sealed', () => Object.seal([1, 2, 3]).fill(0));
+            show('to have no more entries', () => Object.preventExtensions([1, 2, 3]).fill(0));
+            show('to have no more entries, made longer', () => {
+                const a = [1, 2];
+                a.length = 4;
+                Object.preventExtensions(a);
+                try { a.fill(0); } catch (e) { return [e.constructor.name, holes(a)]; }
+                return holes(a);
+            });
+            show('an entry not to be written', () => {
+                const a = [1, 2, 3];
+                Object.defineProperty(a, 1, { value: 'kept', writable: false });
+                try { a.fill(0); } catch (e) { return [e.constructor.name, a]; }
+                return a;
+            });
+            show('an entry with a setter', () => {
+                const a = [1, 2, 3];
+                const seen = [];
+                Object.defineProperty(a, 1, { get() { return 'got'; }, set(v) { seen.push(v); }, enumerable: true, configurable: true });
+                a.fill(7);
+                return [a, seen];
+            });
+            show('a setter that makes the list shorter', () => {
+                const a = [1, 2, 3, 4, 5];
+                Object.defineProperty(a, 1, { set() { a.length = 2; }, configurable: true });
+                a.fill(7);
+                return [holes(a), a.length];
+            });
+            show('a setter on the prototype, for a hole', () => {
+                const seen = [];
+                Object.defineProperty(Array.prototype, 3, { set(v) { seen.push(v); }, configurable: true });
+                try {
+                    const a = [1, 2];
+                    a.length = 5;
+                    a.fill(7);
+                    return [holes(a), seen];
+                } finally {
+                    delete Array.prototype[3];
+                }
+            });
+
+            // bounds that run the scene's code, after the length is read
+            show('a bound that makes it shorter', () => { const a = [1, 2, 3, 4, 5]; a.fill(0, { valueOf() { a.length = 2; return 1; } }); return [holes(a), a.length]; });
+            show('a bound that makes it longer', () => { const a = [1, 2]; a.fill(0, 0, { valueOf() { a.push(3, 4, 5); return 4; } }); return a; });
+            show('a bound that empties it', () => { const a = [1, 2, 3]; a.fill(0, { valueOf() { a.length = 0; return 0; } }); return [holes(a), a.length]; });
+            show('a bound that gives an entry a setter', () => {
+                const a = [1, 2, 3];
+                const seen = [];
+                a.fill(0, { valueOf() { Object.defineProperty(a, 2, { set(v) { seen.push(v); }, configurable: true }); return 0; } });
+                return [a[0], a[1], seen];
+            });
+
+            // what is not a list
+            show('an object like a list', () => Array.prototype.fill.call({ length: 3, 0: 'a', 2: 'c', other: 1 }, 0));
+            show('an object with no length', () => Array.prototype.fill.call({ a: 1 }, 0));
+            show('a text', () => Array.prototype.fill.call('abc', 0));
+            show('an empty text', () => typeof Array.prototype.fill.call('', 0));
+            show('a number', () => typeof Array.prototype.fill.call(5, 0));
+            show('nothing', () => Array.prototype.fill.call(undefined, 0));
+            show('typed numbers', () => Array.from(Array.prototype.fill.call(new Uint8Array([1, 2, 3]), 300)));
+            show('typed numbers, by their own', () => Array.from(new Float32Array(3).fill(1.5, 1)));
+            show('arguments', () => (function () { return Array.from(Array.prototype.fill.call(arguments, 0, 1)); })(1, 2, 3));
+            show('arguments tied to names', () => (function (a, b) { Array.prototype.fill.call(arguments, 9); return [a, b]; })(1, 2));
+            show('a class of lists', () => { class Mine extends Array {} const a = Mine.from([1, 2, 3]); const b = a.fill(0); return [b, b instanceof Mine, b === a]; });
+            show('a list with another prototype', () => {
+                const a = [1, 2];
+                a.length = 4;
+                Object.setPrototypeOf(a, { fill: Array.prototype.fill, set 3(v) { this.caught = v; } });
+                a.fill(5);
+                return [a[0], a[1], a[2], a.caught, a.length];
+            });
+            show('a proxy', () => {
+                const seen = [];
+                const a = new Proxy([1, 2, 3], {
+                    get(target, key, receiver) { seen.push(`get ${String(key)}`); return Reflect.get(target, key, receiver); },
+                    set(target, key, value) { seen.push(`set ${String(key)}`); target[key] = value; return true; },
+                });
+                a.fill(0, 1);
+                return seen;
+            });
+            show('a proxy that refuses', () => new Proxy([1, 2], { set() { return false; } }).fill(0));
+
+            // a list written past its end, which the interpreter keeps another way from then on
+            const past = (...entries) => { const a = [...entries]; a[a.length + 2] = 'far'; return a; };
+            show('written past its end', () => { const a = past(1, 2, 3); a.fill(0); return [holes(a), a.length]; });
+            show('written past its end, then every entry given', () => { const a = past(1, 2, 3); a.fill(8); a.fill(0); return [holes(a), a.length, Object.keys(a)]; });
+            show('past its end, a part', () => { const a = past(1, 2, 3); a.fill(8); a.fill(0, 1, 4); return holes(a); });
+            show('past its end, a part with a hole', () => { const a = past(1, 2, 3); a.fill(0, 2, 5); return holes(a); });
+            show('past its end, from the end', () => { const a = past(1, 2, 3); a.fill(8); a.fill(0, -2); return holes(a); });
+            show('past its end, an entry at a time', () => { const a = past(1, 2, 3); a.fill(8); for (let at = 0; at < a.length; at++) a.fill(at, at, at + 1); return a; });
+            show('entries given out of order', () => { const a = []; a[4] = 'e'; a[2] = 'c'; a[0] = 'a'; a[3] = 'd'; a[1] = 'b'; a.fill(0, 1, 4); return [holes(a), Object.keys(a)]; });
+            show('entries given backwards, all', () => { const a = []; for (let at = 5; at >= 0; at--) a[at] = at; a.fill('z'); return [a, Object.keys(a)]; });
+            show('past its end, with other names', () => { const a = past(1, 2, 3); a.fill(8); a.name = 'kept'; a['-1'] = 'kept'; a['01'] = 'kept'; a[1.5] = 'kept'; a.fill(0); return [holes(a), a.name, a['-1'], a['01'], a[1.5], a.length]; });
+            show('past its end, an entry deleted', () => { const a = past(1, 2, 3); a.fill(8); delete a[2]; a.fill(0); return [holes(a), 2 in a]; });
+            show('past its end, an entry deleted and given again', () => { const a = past(1, 2, 3); a.fill(8); delete a[2]; a[2] = 'again'; a.fill(0); return [holes(a), Object.keys(a)]; });
+            show('past its end, made shorter', () => { const a = past(1, 2, 3, 4); a.fill(8); a.length = 3; a.fill(0); return [holes(a), a.length]; });
+            show('past its end, made longer', () => { const a = past(1, 2, 3); a.fill(8); a.length = 9; a.fill(0, 4); return [holes(a), a.length]; });
+            show('past its end, frozen', () => { const a = past(1, 2, 3); a.fill(8); Object.freeze(a); try { a.fill(0); } catch (e) { return [e.constructor.name, a]; } return a; });
+            show('past its end, sealed', () => { const a = past(1, 2, 3); a.fill(8); return Object.seal(a).fill(0); });
+            show('past its end, to have no more entries', () => { const a = past(1, 2, 3); Object.preventExtensions(a); try { a.fill(0); } catch (e) { return [e.constructor.name, holes(a)]; } return holes(a); });
+            show('past its end, an entry not to be written', () => {
+                const a = past(1, 2, 3);
+                a.fill(8);
+                Object.defineProperty(a, 3, { value: 'kept', writable: false });
+                try { a.fill(0); } catch (e) { return [e.constructor.name, a]; }
+                return a;
+            });
+            show('past its end, an entry not to be written outside the part', () => {
+                const a = past(1, 2, 3);
+                a.fill(8);
+                Object.defineProperty(a, 4, { value: 'kept', writable: false });
+                return a.fill(0, 0, 4);
+            });
+            show('past its end, an entry with a setter', () => {
+                const a = past(1, 2, 3);
+                a.fill(8);
+                const seen = [];
+                Object.defineProperty(a, 2, { get() { return 'got'; }, set(v) { seen.push([v, a[1], a[3]]); }, enumerable: true, configurable: true });
+                a.fill(0);
+                return [a, seen];
+            });
+            show('past its end, a setter on the prototype for a hole', () => {
+                const seen = [];
+                Object.defineProperty(Array.prototype, 4, { set(v) { seen.push([v, this[2], this[5]]); }, configurable: true });
+                try {
+                    const a = past(1, 2, 3);
+                    a.fill(7);
+                    return [holes(a), seen];
+                } finally {
+                    delete Array.prototype[4];
+                }
+            });
+            show('past its end, objects', () => { const a = past({ a: 1 }, [2], () => 3); a.fill({}); const kept = a[1]; a.fill(a[0]); const o = { n: 1 }; a.fill(o); o.n = 2; return [a, kept, a[0] === a[5]]; });
+            show('past its end, with itself', () => { const a = past(1, 2); a.fill(8); a.fill(a); const same = a.every((entry) => entry === a); a.fill(1); return [same, a]; });
+            show('past its end, a class of lists', () => { class Mine extends Array {} const a = Mine.from([1, 2, 3]); a[6] = 'far'; a.fill(8); a.fill(0); return [holes(a), a instanceof Mine, a.length]; });
+            show('a bound that writes past its end', () => { const a = [1, 2, 3, 4]; a.fill(0, { valueOf() { a[9] = 'far'; return 1; } }); return [holes(a), a.length]; });
+            show('a bound that deletes an entry past its end', () => { const a = past(1, 2, 3); a.fill(8); a.fill(0, { valueOf() { delete a[1]; return 0; } }); return [holes(a), 1 in a]; });
+            show('many, written past its end', () => {
+                const a = [];
+                a.length = 100000;
+                a.fill(0);
+                a[100400] = 1;
+                a.fill(0);
+                a[7] = 1;
+                a[100300] = 1;
+                a.fill(0);
+                let zero = 0;
+                for (let at = 0; at < a.length; at++) zero += a[at] === 0 ? 1 : 0;
+                return [a.length, zero];
+            });
+
+            // many, as a physics library clears its list of pairs on every step
+            show('many', () => {
+                const a = [];
+                a.length = 100000;
+                a.fill(0);
+                a[5] = 1;
+                a[99999] = 1;
+                a.fill(0);
+                let zero = 0;
+                for (let at = 0; at < a.length; at++) zero += a[at] === 0 ? 1 : 0;
+                return [a.length, zero];
+            });
+            show('many objects let go', () => { const a = Array.from({ length: 5000 }, (_, i) => ({ i })); a.fill(a[7]); return [a[4999].i, a.length]; });
+        }
+    "#;
+    let logs = run_script(script, Engine::default(), None, 4);
+    assert_logged(
+        &logs,
+        &[
+            "whole: [0,0,0]",
+            "made longer: [[0,0,0,0,0],5]",
+            "frozen: throws TypeError",
+            r#"an entry with a setter: [[7,\"got\",7],[7]]"#,
+            "a bound that makes it shorter: [[1,0,0,0,0],5]",
+            "past its end, a part: [8,0,0,0,8,8]",
+            r#"past its end, an entry with a setter: [[0,0,\"got\",0,0,0],[[0,0,8]]]"#,
+            "many, written past its end: [100401,100401]",
+            "many: [100000,100000]",
+        ],
+    );
+    compare_with_v8(&as_a_scene(script), Engine::default, 4, true);
+}
+
+/// What deleting a list's last entry leaves, and what `splice` (which deletes from the last
+/// entry down) leaves, against V8. The guest's interpreter is patched
+/// (`quickjs-trim-last.patch`) to keep a list's entries in a row when its last is deleted,
+/// where it went over to keeping every one as a property and read them all by a lookup from
+/// then on: a physics library splices a body out of its world's list, and goes over that
+/// list many times a step. Each case here is one where what the list is afterwards could
+/// show: what it has and has not, in what order, and what a later write or a method that
+/// was going over it makes of it.
+#[test]
+#[ignore = "needs the guest built: see scene-runtime/README.md"]
+fn deleting_a_list_s_last_entry_leaves_what_v8_leaves() {
+    let script = r#"
+        const show = (label, make) => {
+            let out;
+            try { out = JSON.stringify(make()); } catch (e) { out = `throws ${e.constructor.name}`; }
+            console.log(`${label}: ${out}`);
+        };
+        // a list's entries, with the ones it does not have told apart from the ones it does
+        const holes = (list) => Array.from({ length: list.length }, (_, at) => (at in list ? list[at] : 'hole'));
+        const all = (list) => [holes(list), list.length, Object.keys(list)];
+        async function run() {
+            // the last entry deleted, and what the list is from then on
+            show('last deleted', () => { const a = [1, 2, 3]; const said = delete a[2]; return [said, all(a), 2 in a, a[2] === undefined]; });
+            show('last deleted, then given', () => { const a = [1, 2, 3]; delete a[2]; a[2] = 'again'; return all(a); });
+            show('last deleted, then pushed', () => { const a = [1, 2, 3]; delete a[2]; a.push(4); return all(a); });
+            show('last deleted, then popped', () => { const a = [1, 2, 3]; delete a[2]; return [a.pop(), all(a), a.pop(), all(a)]; });
+            show('last deleted, then shifted', () => { const a = [1, 2, 3]; delete a[2]; return [a.shift(), all(a)]; });
+            show('last deleted, then unshifted', () => { const a = [1, 2, 3]; delete a[2]; a.unshift(0); return all(a); });
+            show('last deleted, then made shorter', () => { const a = [1, 2, 3]; delete a[2]; a.length = 2; a.push('next'); return all(a); });
+            show('last deleted, then made longer', () => { const a = [1, 2, 3]; delete a[2]; a.length = 5; a[4] = 'far'; return all(a); });
+            show('last two deleted', () => { const a = [1, 2, 3]; delete a[2]; delete a[1]; return all(a); });
+            show('every entry deleted from the last', () => { const a = [1, 2, 3, 4]; for (let at = a.length; at-- > 0; ) delete a[at]; const emptied = all(a); a.push(5); a[0] = 0; return [emptied, all(a)]; });
+            show('its only entry deleted', () => { const a = [1]; delete a[0]; const emptied = all(a); a[0] = 2; return [emptied, all(a)]; });
+            show('one in the middle deleted', () => { const a = [1, 2, 3]; delete a[1]; const one = all(a); delete a[2]; return [one, all(a)]; });
+            show('the first deleted', () => { const a = [1, 2, 3]; delete a[0]; return all(a); });
+            show('one past the end deleted', () => { const a = [1, 2, 3]; return [delete a[3], delete a[7], all(a)]; });
+            show('deleted twice', () => { const a = [1, 2, 3]; return [delete a[2], delete a[2], all(a)]; });
+            show('by Reflect', () => { const a = [1, 2, 3]; return [Reflect.deleteProperty(a, 2), Reflect.deleteProperty(a, '1'), all(a)]; });
+            show('by its number as a text', () => { const a = [1, 2, 3]; return [delete a['2'], delete a['02'], delete a[2.5], all(a)]; });
+            show('where the prototype has one', () => {
+                Object.defineProperty(Array.prototype, 2, { value: 'theirs', configurable: true, writable: true });
+                try {
+                    const a = [1, 2, 3];
+                    delete a[2];
+                    const seen = [a[2], 2 in a, Object.prototype.hasOwnProperty.call(a, 2), a.length, Object.keys(a)];
+                    a[2] = 'mine';
+                    return [seen, a[2], Object.keys(a)];
+                } finally {
+                    delete Array.prototype[2];
+                }
+            });
+            show('objects', () => { const kept = { k: 1 }; const a = [{ a: 1 }, kept, kept]; delete a[2]; return [all(a), kept]; });
+            show('itself', () => { const a = [1]; a.push(a); delete a[1]; return all(a); });
+
+            // read every way a list is read
+            show('last deleted, read', () => {
+                const a = [3, 1, 2, 9];
+                delete a[3];
+                const keys = [];
+                for (const key in a) keys.push(key);
+                let visits = 0;
+                a.forEach(() => (visits += 1));
+                return [
+                    a.join(), [...a], a.slice(), a.concat([7]), JSON.stringify(a), a.indexOf(undefined), a.includes(undefined),
+                    holes(a.map((n) => n * 2)), a.filter(() => true), a.reduce((sum, n) => sum + n, 0), keys, visits,
+                    Array.from(a.entries()), a.at(-1), a.findLast(() => true), a.lastIndexOf(2), a.every((n) => n > 0), a.some((n) => n === undefined),
+                    holes(a.flat()), a.toString(), holes([...a].sort()), holes(a.slice().reverse()), holes(a.slice().fill(0)), Object.entries(a),
+                ];
+            });
+
+            // a list that may not lose an entry
+            show('frozen', () => { const a = Object.freeze([1, 2, 3]); try { return [delete a[2], all(a)]; } catch (e) { return [e.constructor.name, all(a)]; } });
+            show('sealed', () => { const a = Object.seal([1, 2, 3]); try { return [delete a[2], all(a)]; } catch (e) { return [e.constructor.name, all(a)]; } });
+            show('to have no more entries', () => { const a = Object.preventExtensions([1, 2, 3]); const said = delete a[2]; try { a[2] = 'again'; } catch (e) { return [said, e.constructor.name, all(a)]; } return [said, all(a)]; });
+            show('an entry not to be deleted', () => {
+                const a = [1, 2, 3];
+                Object.defineProperty(a, 2, { value: 3, configurable: false, writable: true, enumerable: true });
+                try { return [delete a[2], all(a)]; } catch (e) { return [e.constructor.name, all(a)]; }
+            });
+            show('its length', () => { const a = [1, 2, 3]; try { return [delete a.length, all(a)]; } catch (e) { return [e.constructor.name, all(a)]; } });
+
+            // what is not a list
+            show('arguments', () => (function () { const said = delete arguments[2]; return [said, arguments.length, 2 in arguments, Array.from(arguments)]; })(1, 2, 3));
+            show('arguments tied to names', () => (function (a, b, c) { delete arguments[2]; c = 9; arguments[1] = 8; return [arguments[2], arguments.length, b, c]; })(1, 2, 3));
+            show('typed numbers', () => { const a = new Uint8Array([1, 2, 3]); try { return [delete a[2], Array.from(a)]; } catch (e) { return [e.constructor.name, Array.from(a)]; } });
+            show('an object like a list', () => { const a = { length: 3, 0: 1, 1: 2, 2: 3 }; return [delete a[2], a]; });
+            show('a class of lists', () => { class Mine extends Array {} const a = Mine.from([1, 2, 3]); delete a[2]; a.push(4); return [all(a), a instanceof Mine]; });
+            show('a proxy', () => {
+                const seen = [];
+                const a = new Proxy([1, 2, 3], { deleteProperty(target, key) { seen.push(String(key)); return Reflect.deleteProperty(target, key); } });
+                a.splice(1, 1);
+                return [seen, all(a)];
+            });
+
+            // `splice`, which deletes from the last entry down
+            show('splice one', () => { const a = [1, 2, 3, 4, 5]; return [a.splice(1, 1), all(a)]; });
+            show('splice the last', () => { const a = [1, 2, 3]; return [a.splice(-1, 1), all(a)]; });
+            show('splice the first', () => { const a = [1, 2, 3]; return [a.splice(0, 1), all(a)]; });
+            show('splice all', () => { const a = [1, 2, 3]; const out = a.splice(0); a.push('next'); return [out, all(a)]; });
+            show('splice none', () => { const a = [1, 2, 3]; return [a.splice(1, 0), all(a)]; });
+            show('splice more out than in', () => { const a = [1, 2, 3, 4, 5]; return [a.splice(1, 3, 'x'), all(a)]; });
+            show('splice more in than out', () => { const a = [1, 2, 3]; return [a.splice(1, 1, 'x', 'y', 'z'), all(a)]; });
+            show('splice as many in as out', () => { const a = [1, 2, 3]; return [a.splice(1, 1, 'x'), all(a)]; });
+            show('splice, then every other use', () => { const a = [1, 2, 3, 4]; a.splice(1, 1); a.push(5); a[4] = 6; a.unshift(0); a.pop(); a.sort((x, y) => y - x); return all(a); });
+            show('splice a list with holes', () => { const a = [1, , 3, , 5]; return [holes(a.splice(1, 1)), all(a)]; });
+            show('splice a list longer than its entries', () => { const a = [1, 2]; a.length = 5; return [holes(a.splice(0, 1)), all(a)]; });
+            show('splice a list written past its end', () => { const a = [1, 2, 3]; a[6] = 'far'; return [holes(a.splice(1, 1)), all(a)]; });
+            show('splice a frozen list', () => { const a = Object.freeze([1, 2, 3]); try { return [a.splice(0, 1), all(a)]; } catch (e) { return [e.constructor.name, all(a)]; } });
+            show('splice where the last may not be deleted', () => {
+                const a = [1, 2, 3];
+                Object.defineProperty(a, 2, { value: 3, configurable: false, writable: true, enumerable: true });
+                try { return [a.splice(0, 1), all(a)]; } catch (e) { return [e.constructor.name, all(a)]; }
+            });
+            show('splice a class of lists', () => { class Mine extends Array {} const a = Mine.from([1, 2, 3]); const out = a.splice(0, 1); return [out, out instanceof Mine, all(a)]; });
+            show('splice an object like a list', () => { const a = { length: 3, 0: 1, 1: 2, 2: 3 }; return [Array.prototype.splice.call(a, 0, 1), a]; });
+            show('many spliced out', () => {
+                const a = Array.from({ length: 2000 }, (_, at) => at);
+                let sum = 0;
+                for (let at = 0; a.length > 3; at += 7) sum += a.splice(at % a.length, 1)[0];
+                a.push(-1);
+                return [sum, all(a)];
+            });
+            show('many objects let go', () => { const a = Array.from({ length: 3000 }, (_, i) => ({ i })); while (a.length > 1) a.splice(a.length >> 1, 1); return [a.length, a[0].i]; });
+            show('added and removed, as a world does its bodies', () => {
+                const a = [];
+                for (let round = 0; round < 50; round++) {
+                    for (let at = 0; at < 9; at++) a.push({ id: round * 9 + at });
+                    a.splice(a.indexOf(a[(round * 5) % a.length]), 1);
+                    a.splice(0, round % 3);
+                }
+                return [a.length, a.reduce((sum, body) => sum + body.id, 0), Object.keys(a).length];
+            });
+
+            // a list that loses its last entry while something is going over it
+            show('deleted during forEach', () => { const a = [1, 2, 3, 4]; const seen = []; a.forEach((v, at) => { seen.push(v); if (at === 0) delete a[3]; }); return [seen, all(a)]; });
+            show('spliced during map', () => { const a = [1, 2, 3, 4]; return [holes(a.map((v, at) => { if (at === 0) a.splice(2, 1); return v; })), all(a)]; });
+            show('deleted during filter', () => { const a = [1, 2, 3]; return [a.filter((v, at) => { if (at === 0) delete a[2]; return true; }), all(a)]; });
+            show('deleted during reduce', () => { const a = [1, 2, 3]; return [a.reduce((sum, v) => { delete a[2]; return sum + v; }, 0), all(a)]; });
+            show('deleted during find', () => { const a = [1, 2, 3]; const seen = []; a.find((v) => { seen.push(v === undefined ? 'none' : v); delete a[2]; return false; }); return seen; });
+            show('deleted during for of', () => { const a = [1, 2, 3]; const seen = []; for (const v of a) { seen.push(v === undefined ? 'none' : v); delete a[2]; } return seen; });
+            show('deleted during join', () => { const a = [1, { toString() { delete a[2]; return 'x'; } }, 3]; return [a.join(), all(a).slice(1)]; });
+            show('deleted during JSON', () => { const a = [{ toJSON() { delete a[1]; return 1; } }, 2]; return [JSON.stringify(a), a.length]; });
+            show('deleted during includes', () => { const a = [1, 2, 3]; return [a.includes(3, { valueOf() { delete a[2]; return 0; } }), a.indexOf(2, { valueOf() { delete a[1]; return 0; } }), all(a)]; });
+            show('deleted during lastIndexOf', () => { const a = [1, 2, 3]; return [a.lastIndexOf(3, { valueOf() { delete a[2]; return 2; } }), all(a)]; });
+            show('deleted during slice', () => { const a = [1, 2, 3]; return [holes(a.slice({ valueOf() { delete a[2]; return 0; } })), all(a)]; });
+            show('deleted during copyWithin', () => { const a = [1, 2, 3, 4]; a.copyWithin(0, { valueOf() { delete a[3]; return 2; } }); return all(a); });
+            show('deleted during fill', () => { const a = [1, 2, 3]; a.fill(0, { valueOf() { delete a[2]; return 0; } }); return all(a); });
+            show('deleted during splice', () => { const a = [1, 2, 3, 4]; return [a.splice(0, { valueOf() { delete a[3]; return 1; } }), all(a)]; });
+            show('deleted during Array.from', () => { const a = [1, 2, 3]; return Array.from(a, (v) => { delete a[2]; return v === undefined ? 'none' : v; }); });
+            show('deleted during push of many', () => { const a = [1, 2, 3]; delete a[2]; a.push(4, 5, 6); return all(a); });
+        }
+    "#;
+    let logs = run_script(script, Engine::default(), None, 4);
+    assert_logged(
+        &logs,
+        &[
+            r#"last deleted: [true,[[1,2,\"hole\"],3,[\"0\",\"1\"]],false,true]"#,
+            r#"last deleted, then pushed: [[1,2,\"hole\",4],4,[\"0\",\"1\",\"3\"]]"#,
+            r#"where the prototype has one: [[\"theirs\",true,false,3,[\"0\",\"1\"]],\"mine\",[\"0\",\"1\",\"2\"]]"#,
+            r#"arguments tied to names: [null,3,8,9]"#,
+            r#"splice one: [[2],[[1,3,4,5],4,[\"0\",\"1\",\"2\",\"3\"]]]"#,
+            r#"splice a list longer than its entries: [[1],[[2,\"hole\",\"hole\",\"hole\"],4,[\"0\"]]]"#,
+            r#"many spliced out: [1994105,[[1177,1747,1971,-1],4,[\"0\",\"1\",\"2\",\"3\"]]]"#,
+            r#"added and removed, as a world does its bodies: [351,91076,351]"#,
+            r#"deleted during copyWithin: [[3,\"hole\",3,\"hole\"],4,[\"0\",\"2\"]]"#,
+        ],
+    );
+    compare_with_v8(&as_a_scene(script), Engine::default, 4, true);
+}

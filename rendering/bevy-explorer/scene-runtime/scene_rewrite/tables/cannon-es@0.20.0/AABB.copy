@@ -1,0 +1,1 @@
+E(L0){return this.lowerBound.copy(L0.lowerBound),this.upperBound.copy(L0.upperBound),this}

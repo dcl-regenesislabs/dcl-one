@@ -27,6 +27,7 @@
 use std::path::Path;
 
 use crate::{
+    carried,
     print::{CLOSE, OPEN},
     read::Form,
     seams::{is, Script},
@@ -348,12 +349,13 @@ impl Known {
     }
 }
 
-/// What is known of every SDK there is a table for.
-pub struct Tables(Vec<Known>);
+/// What is known of every SDK there is a table for, and of every release of a library a
+/// scene may carry (`carried.rs`).
+pub struct Tables(Vec<Known>, Vec<carried::Known>);
 
 impl Tables {
     pub fn open(tables: &str) -> Result<Self, String> {
-        known(tables).map(Self)
+        Ok(Self(known(tables)?, carried_known(tables)?))
     }
 
     /// The tables of a folder as one text, for where there are no folders to read: each file
@@ -370,6 +372,15 @@ impl Tables {
                 packed.push_str(&format!(
                     "{}\t{name}\t{}\n{text}\n",
                     known.version,
+                    text.len()
+                ));
+            }
+        }
+        for known in carried_known(tables)? {
+            for (name, text) in known.files() {
+                packed.push_str(&format!(
+                    "{}\t{name}\t{}\n{text}\n",
+                    known.release,
                     text.len()
                 ));
             }
@@ -394,6 +405,20 @@ impl Tables {
         }
         let mut versions: Vec<&str> = files.iter().map(|(version, ..)| *version).collect();
         versions.dedup();
+        let (releases, versions): (Vec<&str>, Vec<&str>) = versions
+            .into_iter()
+            .partition(|version| version.contains(carried::OF_A_LIBRARY));
+        let libraries = releases
+            .into_iter()
+            .map(|release| {
+                carried::Known::of(release.to_owned(), |name| {
+                    files
+                        .iter()
+                        .find(|(of, file, _)| *of == release && *file == name)
+                        .map(|(.., text)| (*text).to_owned())
+                })
+            })
+            .collect();
         let mut all = Vec::new();
         for version in versions {
             all.push(one(version.to_owned(), |name| {
@@ -405,7 +430,7 @@ impl Tables {
             })?);
         }
         all.sort_by(|a, b| a.version.cmp(&b.version));
-        Ok(Self(all))
+        Ok(Self(all, libraries))
     }
 }
 
@@ -484,6 +509,9 @@ pub struct Rewritten {
     pub pointer: bool,
     /// its adapter of React is now given to the library, which renders with a core that can
     pub ui: bool,
+    /// the methods of libraries it carries that are now the library's to answer, each as
+    /// what it was, of which release, and what it is now
+    pub carried: Vec<String>,
 }
 
 fn known(tables: &str) -> Result<Vec<Known>, String> {
@@ -503,9 +531,34 @@ fn known(tables: &str) -> Result<Vec<Known>, String> {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
+        if version.contains(carried::OF_A_LIBRARY) {
+            continue;
+        }
         all.push(one(version, file)?);
     }
     all.sort_by(|a, b| a.version.cmp(&b.version));
+    Ok(all)
+}
+
+/// The tables of the libraries: the folders named as a library's release is.
+fn carried_known(tables: &str) -> Result<Vec<carried::Known>, String> {
+    let failed = |error: std::io::Error| format!("{tables}: {error}");
+    let mut all = Vec::new();
+    for entry in std::fs::read_dir(tables).map_err(failed)? {
+        let directory = entry.map_err(failed)?.path();
+        let release = directory
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if !directory.is_dir() || !release.contains(carried::OF_A_LIBRARY) {
+            continue;
+        }
+        all.push(carried::Known::of(release, |name| {
+            std::fs::read_to_string(directory.join(name)).ok()
+        }));
+    }
+    all.sort_by(|a, b| a.release.cmp(&b.release));
     Ok(all)
 }
 
@@ -716,6 +769,7 @@ pub fn rewritten(
     library_text: &str,
     odd: Odd,
 ) -> Result<Rewritten, String> {
+    let libraries = &known.1;
     let known = &known.0;
     let text = &bundle.text;
 
@@ -857,6 +911,12 @@ pub fn rewritten(
     puts.extend(tween.clone());
     puts.extend(pointer.iter().cloned());
     puts.extend(ui.iter().flatten().cloned());
+    let carried = carried::puts(bundle, libraries, LIBRARY, HOST);
+    puts.extend(
+        carried
+            .iter()
+            .map(|(start, end, with, _)| (*start, *end, with.clone())),
+    );
     puts.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
     let mut changed = text.clone();
     for (start, end, with) in &puts {
@@ -869,7 +929,7 @@ pub fn rewritten(
     }
     rewritten.push_str(&changed);
     let said = format!(
-        "Engine of sdk {} at {}..{} as `{}`\nbody {} bytes -> {} bytes: {body}\ntween system: {}\ninput and pointer-event systems: {}\nuser interface: {}\n{} bytes -> {} bytes",
+        "Engine of sdk {} at {}..{} as `{}`\nbody {} bytes -> {} bytes: {body}\ntween system: {}\ninput and pointer-event systems: {}\nuser interface: {}\nlibraries: {}\n{} bytes -> {} bytes",
         versions.join(", "),
         function.start,
         function.end,
@@ -900,6 +960,15 @@ pub fn rewritten(
             ),
             None => "left as it is".to_owned(),
         },
+        if carried.is_empty() {
+            "none replaced".to_owned()
+        } else {
+            carried
+                .iter()
+                .map(|(.., said)| said.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        },
         text.len(),
         rewritten.len()
     );
@@ -910,5 +979,6 @@ pub fn rewritten(
         tween: tween.is_some(),
         pointer: !pointer.is_empty(),
         ui: ui.is_some(),
+        carried: carried.into_iter().map(|(.., said)| said).collect(),
     })
 }

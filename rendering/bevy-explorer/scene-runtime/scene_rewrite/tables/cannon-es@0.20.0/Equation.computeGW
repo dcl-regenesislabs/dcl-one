@@ -1,0 +1,1 @@
+E(){let L0=this.jacobianElementA,L1=this.jacobianElementB,L2=this.bi,L3=this.bj,L4=L2.velocity,L5=L3.velocity,L6=L2.angularVelocity,L7=L3.angularVelocity;return L0.multiplyVectors(L4,L6)+L1.multiplyVectors(L5,L7)}

@@ -1,0 +1,1 @@
+E(L0){return L0===void 0&&(L0=1e-6),!(Math.abs(this.x)>L0||Math.abs(this.y)>L0||Math.abs(this.z)>L0)}

@@ -1,0 +1,219 @@
+--- a/quickjs/quickjs.c
++++ b/quickjs/quickjs.c
+@@ -65477,8 +65477,216 @@
+        memcmp here goes a byte at a time) */
+     return same_half_words(get_shape_prop(sh), names, count * 2)
+         && same_words(p->prop, values, count * (sizeof(JSProperty) / sizeof(uint64_t)));
++}
++
++/* dcl: An object's fields by their places. For native code that reads the same few fields of
++   many objects that were made alike (a physics library's vectors, bodies and equations):
++   objects made alike keep a field at the same place, so the place one of them had it at is
++   tried on the next, and a field is looked up by its name only where that was not it.
++   Every function here looks at the object afresh: a place that is not where the object
++   keeps an ordinary property of that name is answered with false, whatever was true of the
++   object, or of another, before. None runs a script's code. */
++
++/* Where the object keeps its own property of this name, where that is an ordinary one that
++   can be written, or NULL: for a place past what it keeps, a property of another name, a
++   getter or a setter, a property not to be written, and for what is not an object or is one
++   that answers for its properties in its own way (a proxy, a list, typed numbers, a text). */
++static JSValue *dcl_field(JSValueConst obj, int place, JSAtom name)
++{
++    JSObject *p;
++    JSShape *sh;
++    JSShapeProperty *prs;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
++        return NULL;
++    p = JS_VALUE_GET_OBJ(obj);
++    sh = p->shape;
++    if (p->is_exotic || (unsigned)place >= (unsigned)sh->prop_count)
++        return NULL;
++    prs = get_shape_prop(sh) + place;
++    if (prs->atom != name || (prs->flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
++                                            JS_PROP_LENGTH)) != JS_PROP_WRITABLE)
++        return NULL;
++    return &p->prop[place].u.value;
++}
++
++static bool dcl_number(JSValueConst v, double *number)
++{
++    int tag = JS_VALUE_GET_NORM_TAG(v);
++
++    if (tag == JS_TAG_INT) {
++        *number = JS_VALUE_GET_INT(v);
++        return true;
++    }
++    if (tag == JS_TAG_FLOAT64) {
++        *number = JS_VALUE_GET_FLOAT64(v);
++        return true;
++    }
++    return false;
++}
++
++/* The place to ask the next three for the object's property of this name at, or -1 where
++   they would answer false for every place. */
++int JS_FieldPlace(JSValueConst obj, JSAtom name)
++{
++    JSObject *p;
++    JSShapeProperty *prs;
++    JSProperty *pr;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
++        return -1;
++    p = JS_VALUE_GET_OBJ(obj);
++    if (p->is_exotic)
++        return -1;
++    prs = find_own_property(&pr, p, name);
++    if (!prs || (prs->flags & (JS_PROP_TMASK | JS_PROP_WRITABLE |
++                               JS_PROP_LENGTH)) != JS_PROP_WRITABLE)
++        return -1;
++    return pr - p->prop;
++}
++
++/* The number the object keeps in its property of this name, if this is the place of it:
++   false for a property that holds anything else. */
++bool JS_FieldNumber(JSValueConst obj, int place, JSAtom name, double *number)
++{
++    JSValue *pv = dcl_field(obj, place, name);
++
++    return pv && dcl_number(*pv, number);
++}
++
++/* What the object keeps there. It stays the object's: not to be freed, and not to be kept
++   past the next thing that could change the object. */
++bool JS_FieldValue(JSValueConst obj, int place, JSAtom name, JSValue *value)
++{
++    JSValue *pv = dcl_field(obj, place, name);
++
++    if (!pv)
++        return false;
++    *value = *pv;
++    return true;
++}
++
++/* A number put there, where the object keeps a number, which holds on to nothing: false,
++   with nothing put, where it keeps anything else. */
++bool JS_PutFieldNumber(JSValueConst obj, int place, JSAtom name, double number)
++{
++    JSValue *pv = dcl_field(obj, place, name);
++    int tag;
++
++    if (!pv)
++        return false;
++    tag = JS_VALUE_GET_NORM_TAG(*pv);
++    if (tag != JS_TAG_INT && tag != JS_TAG_FLOAT64)
++        return false;
++    *pv = js_float64(number);
++    return true;
++}
++
++/* What asking the object for this name answers with, where that is an ordinary property
++   of its own or of one of the objects it inherits from, and each of those before it is an
++   object that has no property of the name and answers for its properties in the usual
++   way: so, a method of its class. False for a name that asking would run a getter for, or
++   ask a proxy, or find nothing; the value stays its owner's, as JS_FieldValue's does. */
++bool JS_InheritedValue(JSValueConst obj, JSAtom name, JSValue *value)
++{
++    JSObject *p;
++    JSShapeProperty *prs;
++    JSProperty *pr;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
++        return false;
++    for (p = JS_VALUE_GET_OBJ(obj); p; p = p->shape->proto) {
++        if (p->is_exotic)
++            return false;
++        prs = find_own_property(&pr, p, name);
++        if (prs) {
++            if ((prs->flags & JS_PROP_TMASK) != JS_PROP_NORMAL)
++                return false;
++            *value = pr->u.value;
++            return true;
++        }
++    }
++    return false;
+ }
+ 
++/* Whether two objects were made alike: each answers for its properties in the usual way,
++   and they keep properties of the same names, of the same kinds, at the same places, and
++   inherit from the same object. So what JS_InheritedValue answers for a name that is not a
++   property of the one's own, it answers for the other. */
++bool JS_MadeAlike(JSValueConst a, JSValueConst b)
++{
++    JSObject *p, *q;
++
++    if (JS_VALUE_GET_TAG(a) != JS_TAG_OBJECT || JS_VALUE_GET_TAG(b) != JS_TAG_OBJECT)
++        return false;
++    p = JS_VALUE_GET_OBJ(a);
++    q = JS_VALUE_GET_OBJ(b);
++    return p->shape == q->shape && !p->is_exotic && !q->is_exotic;
++}
++
++/* The list's entries where it keeps them in a row, one after another from its first, or
++   NULL for what is not a list or keeps them any other way. */
++static JSObject *dcl_row(JSValueConst obj)
++{
++    JSObject *p;
++
++    if (JS_VALUE_GET_TAG(obj) != JS_TAG_OBJECT)
++        return NULL;
++    p = JS_VALUE_GET_OBJ(obj);
++    if (p->class_id != JS_CLASS_ARRAY || !p->fast_array)
++        return NULL;
++    return p;
++}
++
++/* How many entries a list keeps in a row, where those are all the entries it has: -1 for
++   what is not a list, and for a list that keeps its entries any other way or is longer
++   than what it keeps. */
++int JS_RowCount(JSValueConst obj)
++{
++    JSObject *p = dcl_row(obj);
++
++    if (!p || JS_VALUE_GET_TAG(p->prop[0].u.value) != JS_TAG_INT
++    ||  (uint32_t)JS_VALUE_GET_INT(p->prop[0].u.value) != p->u.array.count
++    ||  p->u.array.count > INT32_MAX)
++        return -1;
++    return p->u.array.count;
++}
++
++/* As the three for a property, for an entry of a list by its number: false for one the
++   list does not keep in its row. */
++bool JS_RowNumber(JSValueConst obj, uint32_t at, double *number)
++{
++    JSObject *p = dcl_row(obj);
++
++    return p && at < p->u.array.count && dcl_number(p->u.array.u.values[at], number);
++}
++
++bool JS_RowValue(JSValueConst obj, uint32_t at, JSValue *value)
++{
++    JSObject *p = dcl_row(obj);
++
++    if (!p || at >= p->u.array.count)
++        return false;
++    *value = p->u.array.u.values[at];
++    return true;
++}
++
++bool JS_PutRowNumber(JSValueConst obj, uint32_t at, double number)
++{
++    JSObject *p = dcl_row(obj);
++    JSValue *pv;
++    int tag;
++
++    if (!p || at >= p->u.array.count)
++        return false;
++    pv = &p->u.array.u.values[at];
++    tag = JS_VALUE_GET_NORM_TAG(*pv);
++    if (tag != JS_TAG_INT && tag != JS_TAG_FLOAT64)
++        return false;
++    *pv = js_float64(number);
++    return true;
++}
++
+ #undef malloc
+ #undef free
+ #undef realloc

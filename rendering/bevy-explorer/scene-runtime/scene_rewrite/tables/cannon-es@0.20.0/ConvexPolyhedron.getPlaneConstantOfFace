@@ -1,0 +1,1 @@
+E(L0){let L1=this.faces[L0],L2=this.faceNormals[L0],L3=this.vertices[L1[0]];return-L2.dot(L3)}

@@ -1,16 +1,18 @@
 use std::process::ExitCode;
 
-use scene_rewrite::{census, core, fit, seams};
+use scene_rewrite::{carried, census, core, fit, seams};
 
 const USAGE: &str = "usage:
   scene_rewrite learn <the sdk, names kept> <sdk version> <tables>
+  scene_rewrite learn-carried <a library, names kept> <its file> <name@version> <tables>
   scene_rewrite rewrite <bundle> <tables> <library> <out> [--core-writes-ui] [--no-composite-number] [--takes-the-fix] [--no-authoritative-puts]
   scene_rewrite pack <tables> <out>
 checks:
   scene_rewrite seams <bundle> <the bundle, names kept> <the sdk, names kept>
   scene_rewrite counted <bundle> <the sdk, names kept> <out>
   scene_rewrite census <bundle> [<prints>]
-  scene_rewrite missing <bundle> <the sdk, names kept>";
+  scene_rewrite missing <bundle> <the sdk, names kept>
+  scene_rewrite carried <bundle> <a library, names kept> <its file>";
 
 fn main() -> ExitCode {
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
@@ -28,6 +30,9 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>();
     let done = match plain.as_slice() {
         ["learn", reference, version, tables] => core::learn(reference, version, tables),
+        ["learn-carried", reference, file, release, tables] => {
+            carried::learn(reference, file, release, tables)
+        }
         ["rewrite", bundle, tables, library, out] => {
             core::rewrite(bundle, tables, library, out, odd)
         }
@@ -39,6 +44,7 @@ fn main() -> ExitCode {
         ["census", bundle] => census::census(bundle, None),
         ["census", bundle, prints] => census::census(bundle, Some(prints)),
         ["missing", bundle, reference] => census::missing(bundle, reference),
+        ["carried", bundle, reference, file] => carried::report(bundle, reference, file),
         _ => Err(USAGE.to_owned()),
     };
     match done {

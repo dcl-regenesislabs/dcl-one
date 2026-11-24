@@ -13,11 +13,23 @@
 #    (`quickjs-time-zone.patch`).
 # with one addition, which changes nothing QuickJS does: three functions that tell whether
 # an object's own fields are what they were, from how the interpreter keeps them
-# (`quickjs-plain-fields.patch`, for `src/copies.rs`),
+# (`quickjs-plain-fields.patch`, for `src/copies.rs`), and ten that read and write an
+# object's fields, and a list's entries, by where the interpreter keeps them, and tell
+# whether two objects were made alike (`quickjs-plain-places.patch`, for `src/places.rs`),
 # and with `JSON.stringify` made quicker where it has no replacer and no gap, writing what it
 # wrote before: ordinary objects and arrays from how the interpreter keeps them, and a number
 # of few digits by the guest (`quickjs-json-plain.patch`, which calls `src/number.rs`). An
 # SDK 6 scene writes every component every frame to see whether it changed.
+# So is `Array.prototype.fill`, leaving what it left before: the entries an array holds are
+# set in place, and so are those of an array that keeps them as properties, having been
+# written past its end, where every one of the range is there
+# (`quickjs-fill-in-place.patch`). A scene's physics library clears such a list of a hundred
+# thousand numbers with it on every step.
+# And so is deleting an array's last entry, which leaves the array as it left it but still
+# keeping its entries in a row: `splice` deletes from the last entry down, and an array that
+# had an entry spliced out of it kept every entry as a property from then on, each read of
+# one a lookup (`quickjs-trim-last.patch`). A physics library splices a body out of its
+# world's list, and goes over that list many times a step.
 # And with one setting, which changes nothing QuickJS does until it is set: how many calls and
 # jumps of a script go by between two calls of the interrupt handler
 # (`quickjs-interrupt-period.patch`, for `src/profile.rs`).

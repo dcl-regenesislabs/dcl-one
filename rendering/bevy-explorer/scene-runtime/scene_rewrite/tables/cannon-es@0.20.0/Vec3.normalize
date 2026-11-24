@@ -1,0 +1,1 @@
+E(){let L0=this.x,L1=this.y,L2=this.z,L3=Math.sqrt(L0*L0+L1*L1+L2*L2);if(L3>0){let L4=1/L3;this.x*=L4,this.y*=L4,this.z*=L4}else this.x=0,this.y=0,this.z=0;return L3}

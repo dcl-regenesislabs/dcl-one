@@ -138,8 +138,15 @@ small-integer keys in one or two buckets, and scenes key their maps by entity nu
 sharing the loop's variable), `quickjs-time-zone.patch` (`Date` read local time as UTC; it now
 reads it in the user's time zone, which the guest asks of the host as it asks for `Intl`),
 `quickjs-plain-fields.patch` (three functions that tell whether an object's own fields are
-what they were, for `src/copies.rs`) and `quickjs-json-plain.patch` (`JSON.stringify` with no
-replacer and no gap writes ordinary objects and arrays from how the interpreter keeps them).
+what they were, for `src/copies.rs`), `quickjs-plain-places.patch` (functions that read and
+write an object's fields and a list's entries by where the interpreter keeps them, and one
+that tells whether two objects were made alike, for `src/places.rs`),
+`quickjs-json-plain.patch` (`JSON.stringify` with no
+replacer and no gap writes ordinary objects and arrays from how the interpreter keeps them),
+`quickjs-fill-in-place.patch` (`Array.prototype.fill` sets the entries an array holds in
+place, whether it keeps them in a row or as properties) and `quickjs-trim-last.patch` (an
+array whose last entry is deleted, as `splice` deletes, goes on keeping its entries in a
+row).
 The copy is made again whenever a patch changes. `rquickjs` builds QuickJS for
 `wasm32-unknown-unknown` against a libc it carries, so the build needs only a C compiler that
 targets wasm32 and `protoc`. Apple's clang does not target wasm32; the script uses Homebrew's

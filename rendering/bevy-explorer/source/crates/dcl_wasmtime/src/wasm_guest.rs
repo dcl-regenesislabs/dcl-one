@@ -1637,6 +1637,7 @@ mod tests {
     // against what it gets in V8.
     mod adaptation_layer_helper;
     mod bevy_explorer_api;
+    mod cannon;
     mod comms_api;
     mod communications_controller;
     mod decode;

@@ -1,0 +1,1 @@
+E(L0,L1,L2){let L3=this.axisList,L4=L3.length,L5=this.axisIndex,L6,L7;for(this.dirty&&(this.sortList(),this.dirty=!1),L6=0;L6!==L4;L6++){let L8=L3[L6];for(L7=L6+1;L7<L4;L7++){let L9=L3[L7];if(this.needBroadphaseCollision(L8,L9)){if(!F0.checkBounds(L8,L9,L5))break;this.intersectionTest(L8,L9,L1,L2)}}}}

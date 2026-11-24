@@ -68,7 +68,9 @@ pub unsafe extern "C" fn rewrite(bundle: *const u8, len: usize) -> i32 {
     });
     match done {
         Ok(rewritten) => {
-            VERSIONS.with(|versions| *versions.borrow_mut() = rewritten.versions.join(", "));
+            let mut found = rewritten.versions;
+            found.extend(rewritten.carried);
+            VERSIONS.with(|versions| *versions.borrow_mut() = found.join(", "));
             say(rewritten.text);
             DONE
         }

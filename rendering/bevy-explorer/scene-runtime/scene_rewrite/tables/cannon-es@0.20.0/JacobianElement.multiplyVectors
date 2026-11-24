@@ -1,0 +1,1 @@
+E(L0,L1){return L0.dot(this.spatial)+L1.dot(this.rotational)}

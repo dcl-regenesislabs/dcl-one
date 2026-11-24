@@ -42,6 +42,8 @@ pub struct Found {
     pub path: String,
     /// how many functions it is inside
     pub depth: u32,
+    /// whether it is a method a class gives its objects, by a name written out
+    pub of_a_class: bool,
 }
 
 impl Found {
@@ -160,6 +162,7 @@ pub fn read(text: &str, reprint: bool) -> Result<(Read, Option<String>), String>
         given: None,
         shorthand: HashSet::new(),
         own_name: None,
+        method: None,
     };
     reader.visit_program(&program);
     let Reader {
@@ -213,6 +216,8 @@ struct Reader<'s> {
     shorthand: HashSet<u32>,
     /// where the name of a function expression is written
     own_name: Option<u32>,
+    /// where a method a class gives its objects starts
+    method: Option<u32>,
 }
 
 /// Where a function or class starts, when an expression is one and nothing else.
@@ -286,6 +291,7 @@ impl Reader<'_> {
             _ => self.around.join("."),
         };
         function.depth = self.depth;
+        function.of_a_class = self.method.take_if(|at| *at == function.start).is_some();
         self.depth += 1;
         self.functions.push(function);
         !wrapper
@@ -356,6 +362,9 @@ impl<'a> Visit<'a> for Reader<'_> {
                 _ => name,
             };
             self.given = Some((it.value.span.start, name));
+            if it.kind == MethodDefinitionKind::Method && !it.r#static && !it.computed {
+                self.method = Some(it.value.span.start);
+            }
         }
         walk::walk_method_definition(self, it);
     }
@@ -438,6 +447,7 @@ impl<'a> Visit<'a> for Reader<'_> {
             name: None,
             path: String::new(),
             depth: 0,
+            of_a_class: false,
         };
         let own = it.id.as_ref().map(|id| id.name.to_string());
         let added = self.function(function, own);
@@ -465,6 +475,7 @@ impl<'a> Visit<'a> for Reader<'_> {
             name: None,
             path: String::new(),
             depth: 0,
+            of_a_class: false,
         };
         let added = self.function(function, None);
         walk::walk_arrow_function_expression(self, it);

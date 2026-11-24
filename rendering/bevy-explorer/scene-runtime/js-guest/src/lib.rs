@@ -61,6 +61,7 @@ const EVENT_END: u32 = 3;
 const JS_STACK_BYTES: usize = 256 * 1024;
 
 mod api;
+mod cannon;
 mod component_bytes;
 mod copies;
 mod decode;
@@ -68,6 +69,7 @@ mod ecs;
 mod input;
 mod intl;
 mod number;
+mod places;
 mod profile;
 mod receive;
 mod store;
@@ -305,6 +307,8 @@ fn install<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
     core.set("store", store::install(ctx)?)?;
     // and what the engine sends back, dealt with as far as the core can
     core.set("receiving", receive::install(ctx)?)?;
+    // and parts of a physics library a scene may carry, for a bundle the rewrite gave them to
+    core.set("cannon", cannon::install(ctx)?)?;
     dcl.set("ecs", core)?;
 
     dcl.set("services", Function::new(ctx.clone(), api::services)?)?;

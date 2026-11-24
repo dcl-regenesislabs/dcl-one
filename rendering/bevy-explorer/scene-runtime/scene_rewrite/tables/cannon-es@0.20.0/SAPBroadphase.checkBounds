@@ -1,0 +1,1 @@
+E(L0,L1,L2){let L3,L4;L2===0?(L3=L0.position.x,L4=L1.position.x):L2===1?(L3=L0.position.y,L4=L1.position.y):L2===2&&(L3=L0.position.z,L4=L1.position.z);let L5=L0.boundingRadius,L6=L1.boundingRadius,L7=L3+L5;return L4-L6<L7}

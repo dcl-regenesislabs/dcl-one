@@ -1,0 +1,1 @@
+E(L0,L1){let L2=this.scale;return this._getUnscaledVertex(L0,L1),L1.x*=L2.x,L1.y*=L2.y,L1.z*=L2.z,L1}

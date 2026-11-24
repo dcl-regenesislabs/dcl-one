@@ -26,6 +26,8 @@ export { createPointerEventsSystem } from '../../../../../library/js-sdk-toolcha
 import { createNativeRenderer } from '../../../../../library/js-sdk-toolchain/packages/@dcl/react-ecs/src/reconciler/native'
 import * as components from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/components'
 import { startAfter } from './composite-entities'
+// What a bundle's copy of cannon-es calls where the rewrite replaced a method of it.
+export * as cannon from './cannon'
 import type { Entity } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/entity'
 import type { IEngine, IEngineOptions } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/types'
 import type { NativeCore, Transport } from '../../../../../library/js-sdk-toolchain/packages/@dcl/ecs/src/systems/crdt/types'

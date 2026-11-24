@@ -1,0 +1,1 @@
+E(L0,L1){let L2=L0*3;return L1.set(this.normals[L2],this.normals[L2+1],this.normals[L2+2])}

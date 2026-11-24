@@ -1,0 +1,1 @@
+E(L0,L1,L2,L3){let L4=F0;L1.position.vsub(L0.position,L4);let L5=(L0.boundingRadius+L1.boundingRadius)**2;L4.lengthSquared()<L5&&(L2.push(L0),L3.push(L1))}

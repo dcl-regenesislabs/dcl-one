@@ -1,0 +1,1 @@
+E(L0){for(let L1=0;L1<L0.elements.length;L1++)this.elements[L1]=L0.elements[L1];return this}

@@ -3,6 +3,7 @@
 //! library that works with the core is put in its place. `main.rs` is the same as a tool, with
 //! the checks of the rewrite itself.
 
+pub mod carried;
 pub mod census;
 pub mod core;
 pub mod fit;

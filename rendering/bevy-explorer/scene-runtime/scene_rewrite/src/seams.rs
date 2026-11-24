@@ -133,42 +133,68 @@ impl Script {
     }
 }
 
-/// The comments that name a module, each by its path below the last `node_modules/`.
-fn marks(comments: &[(u32, String)]) -> Vec<(u32, String)> {
-    const ENDINGS: &[&str] = &[
-        ".js",
-        ".jsx",
-        ".ts",
-        ".tsx",
-        ".mjs",
-        ".cjs",
-        ".json",
-        ".composite",
-    ];
-    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+const ENDINGS: &[&str] = &[
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".mjs",
+    ".cjs",
+    ".json",
+    ".composite",
+];
+
+fn word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Whether a comment's text, past its first space, is a file's path.
+fn a_path(path: &str) -> bool {
+    ENDINGS.iter().any(|ending| path.ends_with(ending))
+        && path.chars().all(|c| word(c) || "@.~/ -".contains(c))
+}
+
+/// A path below its last `node_modules/`.
+fn below(path: &str) -> &str {
+    let path = path.trim();
+    path.rfind("node_modules/")
+        .map_or(path, |at| &path[at + 13..])
+}
+
+/// The comments that are a file's path and nothing else, each by its path below the last
+/// `node_modules/`: where each file of a build that keeps its comments starts. A library's
+/// own comments are kept by such a build too, and one with a colon in it is a module to
+/// `marks`, so what is in a library's file is told by these.
+pub(crate) fn files(comments: &[(u32, String)]) -> Vec<(u32, String)> {
     comments
         .iter()
         .filter_map(|(at, text)| {
             let path = text.strip_prefix(' ')?;
-            let a_path = ENDINGS.iter().any(|ending| path.ends_with(ending))
-                && path.chars().all(|c| word(c) || "@.~/ -".contains(c));
+            a_path(path).then(|| (*at, below(path).to_owned()))
+        })
+        .collect()
+}
+
+/// The comments that name a module, each by its path below the last `node_modules/`.
+fn marks(comments: &[(u32, String)]) -> Vec<(u32, String)> {
+    comments
+        .iter()
+        .filter_map(|(at, text)| {
+            let path = text.strip_prefix(' ')?;
+            let a_path = a_path(path);
             let scheme = path.split_once(':').is_some_and(|(scheme, _)| {
                 !scheme.is_empty() && scheme.chars().all(|c| word(c) || c == '-')
             });
             if !(a_path || scheme || path.starts_with("<stdin>") || path.starts_with("~sdk/")) {
                 return None;
             }
-            let path = path.trim();
-            let below = path
-                .rfind("node_modules/")
-                .map_or(path, |at| &path[at + 13..]);
-            Some((*at, below.to_owned()))
+            Some((*at, below(path).to_owned()))
         })
         .collect()
 }
 
 /// A path with the numbers the bundler adds to a name it has met before taken off.
-fn unnumbered(path: &str) -> String {
+pub(crate) fn unnumbered(path: &str) -> String {
     path.split('.')
         .map(|name| name.trim_end_matches(|c: char| c.is_ascii_digit()))
         .collect::<Vec<_>>()

@@ -32,6 +32,7 @@ class KeyTest(unittest.TestCase):
         for name, text in {'rendering/bevy-explorer/vendor/bevy_dui/src/lib.rs': 'pub fn layout() {}\n',
                            'library/vendor/rusty_enet/src/lib.rs': 'pub fn host() {}\n',
                            'rendering/bevy-explorer/source/vendor/basisu/src/lib.rs': 'pub fn transcode() {}\n',
+                           'rendering/bevy-explorer/scene-runtime/scene_rewrite/src/lib.rs': 'pub fn rewrite() {}\n',
                            'rendering/bevy-explorer/source/Cargo.lock': 'version = 4\n',
                            'rendering/bevy-explorer/source/Cargo.toml': '[workspace]\nmembers = ["crates/*"]\n',
                            'rendering/bevy-explorer/source/.cargo/config.toml': '[env]\nRUST_BACKTRACE = "1"\n',
@@ -97,7 +98,8 @@ class KeyTest(unittest.TestCase):
                            ('.cargo/config.toml', '[build]\nrustflags = ["-Cdebuginfo=0"]\n'),
                            ('rendering/bevy-explorer/vendor/bevy_dui/src/lib.rs', 'pub fn layout() { }\n'),
                            ('library/vendor/rusty_enet/src/lib.rs', 'pub fn host() { }\n'),
-                           ('rendering/bevy-explorer/source/vendor/basisu/src/lib.rs', 'pub fn transcode() { }\n')):
+                           ('rendering/bevy-explorer/source/vendor/basisu/src/lib.rs', 'pub fn transcode() { }\n'),
+                           ('rendering/bevy-explorer/scene-runtime/scene_rewrite/src/lib.rs', 'pub fn rewrite() { }\n')):
             with self.subTest(name=name):
                 self.write(name, text)
                 self.commit()

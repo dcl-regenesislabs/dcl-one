@@ -29,7 +29,7 @@ class NativeCacheTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.key_file = Path(folder.name) / 'cache-key/.cargo/config.toml'
-        for name, value in (('KEY_FILE', self.key_file), ('vendored_trees', lambda: ['a' * 40, 'b' * 40])):
+        for name, value in (('KEY_FILE', self.key_file), ('vendored_trees', lambda: ['a' * 40, 'b' * 40, 'd' * 40])):
             patcher = patch.object(cache, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -138,11 +138,11 @@ class NativeCacheKeyTest(unittest.TestCase):
             self.assertTrue((ROOT / tree).is_dir(), tree)
 
     def test_identity_comes_from_the_commit_and_rejects_anything_else(self):
-        with patch.object(cache, 'output', side_effect=['a' * 40, 'b' * 40]) as output:
-            self.assertEqual(cache.vendored_trees(), ['a' * 40, 'b' * 40])
+        with patch.object(cache, 'output', side_effect=['a' * 40, 'b' * 40, 'c' * 40]) as output:
+            self.assertEqual(cache.vendored_trees(), ['a' * 40, 'b' * 40, 'c' * 40])
         self.assertEqual([call.args[-1] for call in output.call_args_list],
                          [f'HEAD:{path}' for path in cache.VENDORED])
-        with patch.object(cache, 'output', side_effect=['a' * 40, 'HEAD:missing']):
+        with patch.object(cache, 'output', side_effect=['a' * 40, 'HEAD:missing', 'c' * 40]):
             with self.assertRaisesRegex(RuntimeError, 'no Git identity'):
                 cache.vendored_trees()
 

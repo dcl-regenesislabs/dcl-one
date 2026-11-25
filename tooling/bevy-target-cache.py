@@ -48,7 +48,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'rendering/bevy-explorer/source'
 # The tracked sources of the path dependencies Cargo judges by file time (tooling/bevy-mtimes.py).
 VENDORED = ('rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet',
-            'rendering/bevy-explorer/source/vendor/basisu')
+            'rendering/bevy-explorer/source/vendor/basisu', 'rendering/bevy-explorer/scene-runtime/scene_rewrite')
 # What the workspace crates compile from: their own tree and the protocol definitions (tooling/bevy-mtimes.py).
 MEMBERS = ('rendering/bevy-explorer/source', 'library/protocol/proto')
 SOURCE_FILES = ('Cargo.lock', 'Cargo.toml', '.cargo/config.toml')

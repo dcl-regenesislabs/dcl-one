@@ -5966,7 +5966,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/boot.js",
-      "sha256": "6f7be71f11d0491c7a88e57766ab630818d79d56c970a5180226648249b46287"
+      "sha256": "1a8593df998ec653bfe979fa878d023209fcd4ad106b34ff4c677f06f8cf9be9"
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/content_cache.js",
@@ -5974,7 +5974,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/engine.js",
-      "sha256": "bec668fef4b9bb4e5e5fb9895a76c2cab8f13de45cdefdc9d4843be3130a02ab"
+      "sha256": "987f7b7139dbdcd921c8ae99e829d3ca1178e33b40a109d80c98a8b660cf7844"
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/perf_stream.js",
@@ -5982,7 +5982,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/sandbox_host.js",
-      "sha256": "4754c708f977eb0060092883485861864f850435c087c02ecc703d724583ac25"
+      "sha256": "78fd75733accefac0e8ecbe09993fb65db77e57d4c6c295a9b3450fc96da4c5c"
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/scene_fetch.js",
@@ -6214,7 +6214,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/entryParams.ts",
-      "sha256": "87fc68b55efbbabab2111cbbb2e1b05e7709ddc588ac6df22571340c3c90d61f"
+      "sha256": "715727b6485dac8a4c5c383c4043ac92b745183057d07f4a1b85776d8415bd27"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/hudMainThreadCost.ts",
@@ -6222,7 +6222,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/launchGate.ts",
-      "sha256": "6dc5381a4441ebd546fae46a020222da03c48f9bf5304f16660abb67e2cd515c"
+      "sha256": "aa02e24049c76599e3b8676b760aeca906e8f7826fbff5e88cfa0006707ca743"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/loopbackHost.ts",
@@ -6426,7 +6426,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/entryParams.test.ts",
-      "sha256": "1394235b1267847a7502c7dc940e089152912ce3095797e83c8faa81d430bf64"
+      "sha256": "83da029411e49e87bd65fa0225358b88bb2a8c073aa5ed6d618681fc34b33a2c"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/entryUrl.ts",
@@ -6510,7 +6510,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/webParams.test.ts",
-      "sha256": "0734ddfb7636964352f62b8e41fb9e0f2b000fbd999cfd322c34ffc68cafbf35"
+      "sha256": "f387bed18dfaaef80e9a98ae6932d69332020249610da23d061820f1ddead664"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/world.test.tsx",
@@ -9584,7 +9584,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/engine/EngineHost.tsx",
-      "sha256": "f2b0bd34cc3d47940d8487fb7b7792c9bbd24679bac5547ccc8cba4b90fdda2b"
+      "sha256": "1f784586e917203f666245d701d48d3fb8da9764d35782fa55f25c98d8d35287"
     },
     {
       "path": "library/ui/apps/hud/features/engine/EngineViewport.module.css",

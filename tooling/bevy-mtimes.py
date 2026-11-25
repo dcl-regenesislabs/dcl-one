@@ -42,7 +42,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TREE = 'rendering/bevy-explorer/bevy'
-TREES = (TREE, 'rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet', 'rendering/bevy-explorer/source', 'library/protocol/proto')
+TREES = (TREE, 'rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet', 'rendering/bevy-explorer/source', 'library/protocol/proto',
+         'rendering/bevy-explorer/scene-runtime/scene_rewrite')
 # tooling/bevy-target-cache.py keeps every .fingerprint directory, so the manifest stays in the cache.
 MANIFEST = 'bevy-mtimes.json'
 

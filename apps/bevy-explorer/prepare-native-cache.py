@@ -8,7 +8,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 # The tracked sources of the path dependencies outside the engine workspace. The cache keeps their
 # compiled crates. Bevy and the forked crates are git dependencies: Cargo.lock names their revisions.
-VENDORED = ('rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet')
+VENDORED = ('rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet',
+            'rendering/bevy-explorer/scene-runtime/scene_rewrite')
 KEY_FILE = ROOT / 'rendering/bevy-explorer/source/cache-key/.cargo/config.toml'
 
 

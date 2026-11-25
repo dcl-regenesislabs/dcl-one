@@ -96,6 +96,7 @@ pub struct Staged {
     pub sdk_opts: EsbuildOptions,
     pub scene_opts: EsbuildOptions,
     pub loader: split::Loader,
+    pub ignore_composite: bool,
 }
 
 /// Generate the entrypoint and the runtime-chunk entry under `.dcl-one/`, and
@@ -142,6 +143,7 @@ pub fn stage(project: &Project, opts: &BuildOptions, art_root: &Path) -> Result<
         sdk_opts,
         scene_opts,
         loader,
+        ignore_composite: opts.ignore_composite,
     })
 }
 
@@ -156,6 +158,7 @@ pub async fn emit_chunks(
     let paths = &staged.loader.paths;
     match &staged.prebuilt {
         Some(chunks) => {
+            prebuilt::verify_prebuilt(project, chunks, false)?;
             prebuilt::install(&chunks.core, &art_root.join(&paths.sdk))?;
             tracing::info!("prebuilt sdk chunk installed {}", paths.sdk);
             steps.done(format!("SDK chunk installed {} (prebuilt)", paths.sdk));
@@ -175,27 +178,28 @@ pub async fn emit_chunks(
             });
         }
     }
-    bundle_step("Scene chunk", project, &staged.scene_opts, steps).await?;
-    install_smart_chunk(
+    let started = Instant::now();
+    let final_scene = art_root.join(&paths.scene);
+    let staging = dcl_scene_authoring::StagedScene::new(&final_scene)?;
+    let mut staged_scene_opts = staged.scene_opts.clone();
+    staged_scene_opts.outfile = staging.path().to_path_buf();
+    esbuild::bundle(project, &staged_scene_opts).await?;
+    let smart = prepare_smart_chunk(
         project,
         staged.prebuilt.as_ref(),
         art_root,
-        &paths.scene,
+        staging.path(),
         &paths.smart,
-    )
-}
-
-async fn bundle_step(
-    what: &str,
-    project: &Project,
-    opts: &EsbuildOptions,
-    steps: &mut ux::Steps,
-) -> Result<()> {
-    let started = Instant::now();
-    esbuild::bundle(project, opts).await?;
-    tracing::info!("{} saved {}", what.to_lowercase(), opts.outfile.display());
-    steps.done(saved(what, &project.root, &opts.outfile, started));
-    Ok(())
+        staged.generated.editor_scene,
+        staged.generated.has_scripts,
+    )?;
+    staging.commit(&final_scene)?;
+    if staged.prebuilt.is_some() && !smart {
+        prebuilt::remove_stale_smart_chunk(art_root, &paths.smart);
+    }
+    tracing::info!("scene chunk saved {}", final_scene.display());
+    steps.done(saved("Scene chunk", &project.root, &final_scene, started));
+    Ok(smart)
 }
 
 pub async fn build(opts: &BuildOptions) -> Result<Built> {
@@ -241,6 +245,7 @@ pub async fn build_as(opts: &BuildOptions, mode: BuildMode) -> Result<Built> {
         false => ux::Steps::new(base_steps + usize::from(!entity_names.is_empty())),
     };
 
+    let build_lock = acquire_build_lock(&project.root).await?;
     let mut staged = stage(&project, opts, &art_root)?;
 
     let entity_names_written = match opts.ignore_composite {
@@ -264,6 +269,7 @@ pub async fn build_as(opts: &BuildOptions, mode: BuildMode) -> Result<Built> {
 
     staged.loader.smart_installed = emit_chunks(&project, &staged, &art_root, &mut steps).await?;
     staged.loader.write()?;
+    drop(build_lock);
     let shown = ux::rel_to(&project.root, &outfile);
     steps.done(match staged.loader.smart_installed {
         true => format!("Loader stub saved {shown} (core + smart-item chunks)"),
@@ -490,23 +496,33 @@ pub fn sdk_chunk_options(
     })
 }
 
-/// Install the prebuilt smart-item chunk if this scene uses smart items, clear
-/// a stale one if it no longer does, and say whether the loader should name it.
-/// Only the prebuilt path has one: the source path bundles `@dcl/asset-packs`
-/// into the single SDK chunk.
-pub fn install_smart_chunk(
+/// Acquires the scene build lock off the tokio worker pool so contended builds
+/// never stall async tasks.
+pub(crate) async fn acquire_build_lock(root: &Path) -> Result<dcl_scene_authoring::BuildLock> {
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || dcl_scene_authoring::BuildLock::acquire(&root))
+        .await
+        .context("joining scene build lock task")?
+}
+
+/// Verify prebuilt chunks and install the smart-item chunk when `scene_chunk`
+/// needs it, without deleting any existing live `smart_rel` yet (callers remove
+/// a stale `smart_rel` only after `scene.js` has been atomically renamed into
+/// place).
+pub(crate) fn prepare_smart_chunk(
     project: &Project,
     prebuilt: Option<&prebuilt::Prebuilt>,
     art_root: &Path,
-    scene_rel: &str,
+    scene_chunk: &Path,
     smart_rel: &str,
+    editor_scene: bool,
+    has_scripts: bool,
 ) -> Result<bool> {
     let Some(chunks) = prebuilt else {
         return Ok(false);
     };
-    let scene_chunk = art_root.join(scene_rel);
-    if !prebuilt::scene_needs_smart_chunk(project, &scene_chunk) {
-        prebuilt::remove_stale_smart_chunk(art_root, smart_rel);
+    if !prebuilt::scene_needs_smart_chunk(scene_chunk, editor_scene, has_scripts) {
+        prebuilt::verify_prebuilt(project, chunks, false)?;
         return Ok(false);
     }
     let Some(smart) = &chunks.smart else {
@@ -526,9 +542,39 @@ pub fn install_smart_chunk(
         ))
         .into());
     };
+    prebuilt::verify_prebuilt(project, chunks, true)?;
     prebuilt::install(smart, &art_root.join(smart_rel))?;
     tracing::info!("prebuilt smart-item chunk installed {smart_rel}");
     Ok(true)
+}
+
+/// Install the prebuilt smart-item chunk if this scene uses smart items, clear
+/// a stale one if it no longer does, and say whether the loader should name it.
+/// Only the prebuilt path has one: the source path bundles `@dcl/asset-packs`
+/// into the single SDK chunk.
+pub fn install_smart_chunk(
+    project: &Project,
+    prebuilt: Option<&prebuilt::Prebuilt>,
+    art_root: &Path,
+    scene_rel: &str,
+    smart_rel: &str,
+    editor_scene: bool,
+    has_scripts: bool,
+) -> Result<bool> {
+    let scene_chunk = art_root.join(scene_rel);
+    let installed = prepare_smart_chunk(
+        project,
+        prebuilt,
+        art_root,
+        &scene_chunk,
+        smart_rel,
+        editor_scene,
+        has_scripts,
+    )?;
+    if prebuilt.is_some() && !installed {
+        prebuilt::remove_stale_smart_chunk(art_root, smart_rel);
+    }
+    Ok(installed)
 }
 
 /// A type check that runs beside the watch loop rather than in front of it, so
@@ -929,6 +975,159 @@ mod tests {
         let pretty = "\x1b[96msrc/a.ts\x1b[0m:\x1b[93m9\x1b[0m - \x1b[91merror\x1b[0m\x1b[90m TS2339: \x1b[0mx\n";
         assert_eq!(ts_error_count(pretty), 1);
         assert_eq!(ts_error_count("Found 0 errors"), 0);
+    }
+
+    #[tokio::test]
+    async fn failed_smart_chunk_check_preserves_existing_scene_and_cleans_staging_dir() {
+        let t = crate::scene::Tmp::new("build-staging");
+        t.write(
+            "scene.json",
+            r#"{"ecs7":true,"runtimeVersion":"7","main":"bin/index.js","scene":{"base":"0,0","parcels":["0,0"]}}"#,
+        );
+        t.write("package.json", r#"{"name":"staging-test"}"#);
+        t.write(
+            "tsconfig.json",
+            r#"{"compilerOptions":{"target":"ES2020"}}"#,
+        );
+        t.write("src/index.ts", "export function main() {}\n");
+        t.write(
+            "assets/scene/main.composite",
+            r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object"},"data":{"512":{"json":{"value":[{"path":"src/counter.ts","priority":0}]}}}}]}"#,
+        );
+        t.write("src/counter.ts", "export class Counter {}\n");
+        t.write("bin/scene.js", "/* previous working scene */");
+        t.write("bin/sdk-smart-items.js", "/* previous smart chunk */");
+
+        // Install a base-style stale smart.js + complete core.js so core passes and smart fails.
+        let project = Project::load(&t.0).unwrap();
+        let core_keys = split::core_registry_keys(&project);
+        let core_entries: String = core_keys
+            .iter()
+            .map(|k| format!("\"{k}\":function(){{}}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        t.write(
+            "node_modules/@dcl/sdk/prebuilt/core.js",
+            format!("var c={{{core_entries}}};module.exports=c;"),
+        );
+        t.write(
+            "node_modules/@dcl/sdk/prebuilt/smart.js",
+            r#"var s={"@dcl/asset-packs":function(){},"@dcl/asset-packs/dist/scene-entrypoint":function(){},"~sdk/script-utils":function(){}};module.exports=s;"#,
+        );
+        t.write(
+            "node_modules/@dcl/sdk/prebuilt/registry.json",
+            serde_json::to_string(&serde_json::json!({
+                "core": core_keys,
+                "smart": ["@dcl/asset-packs", "@dcl/asset-packs/dist/scene-entrypoint", "~sdk/script-utils"],
+            }))
+            .unwrap(),
+        );
+
+        let Err(err) = build(&BuildOptions {
+            dir: t.0.clone(),
+            production: true,
+            skip_type_check: true,
+            ignore_composite: false,
+            custom_entry_point: false,
+            built_in: true,
+            out_root: None,
+            quiet: true,
+        })
+        .await
+        else {
+            panic!("expected stale smart chunk error");
+        };
+        let rendered = format!("{:?}", err.downcast_ref::<UserError>().unwrap());
+        assert!(
+            rendered.contains("dcl-scene-cli init --node-modules-only"),
+            "expected refresh hint, got: {rendered}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(t.0.join("bin/scene.js")).unwrap(),
+            "/* previous working scene */",
+            "failed smart-chunk validation must preserve existing bin/scene.js"
+        );
+        assert_eq!(
+            std::fs::read_to_string(t.0.join("bin/sdk-smart-items.js")).unwrap(),
+            "/* previous smart chunk */",
+            "failed smart-chunk validation must preserve existing bin/sdk-smart-items.js"
+        );
+        assert!(
+            !t.0.join("bin/.scene.js.staging").exists(),
+            "staging file must be cleaned up on failure"
+        );
+
+        // Removing the smart item (`ignore_composite: true`) replaces bin/scene.js and removes stale sdk-smart-items.js.
+        build(&BuildOptions {
+            dir: t.0.clone(),
+            production: true,
+            skip_type_check: true,
+            ignore_composite: true,
+            custom_entry_point: false,
+            built_in: true,
+            out_root: None,
+            quiet: true,
+        })
+        .await
+        .unwrap();
+        assert_ne!(
+            std::fs::read_to_string(t.0.join("bin/scene.js")).unwrap(),
+            "/* previous working scene */"
+        );
+        assert!(
+            !t.0.join("bin/sdk-smart-items.js").exists(),
+            "stale sdk-smart-items.js must be removed after scene.js is replaced"
+        );
+        assert!(
+            !t.0.join("bin/.scene.js.staging").exists(),
+            "staging file must be removed after commit"
+        );
+
+        // Root-level `main: "index.js"` in development mode keeps source-map paths inside scene root.
+        t.write(
+            "scene.json",
+            r#"{"ecs7":true,"runtimeVersion":"7","main":"index.js","scene":{"base":"0,0","parcels":["0,0"]}}"#,
+        );
+        build(&BuildOptions {
+            dir: t.0.clone(),
+            production: false,
+            skip_type_check: true,
+            ignore_composite: true,
+            custom_entry_point: false,
+            built_in: true,
+            out_root: None,
+            quiet: true,
+        })
+        .await
+        .unwrap();
+        let dev_scene = std::fs::read_to_string(t.0.join("scene.js")).unwrap();
+        let map_b64 = dev_scene
+            .split("sourceMappingURL=data:application/json;charset=utf-8;base64,")
+            .nth(1)
+            .expect("inline source map")
+            .lines()
+            .next()
+            .unwrap();
+        use base64::Engine as _;
+        let map_bytes = base64::engine::general_purpose::STANDARD
+            .decode(map_b64)
+            .unwrap();
+        let map_val: serde_json::Value = serde_json::from_slice(&map_bytes).unwrap();
+        assert_eq!(
+            map_val["file"], "scene.js",
+            "dev inline source map must record the final scene.js filename: {map_val}"
+        );
+        let sources: Vec<&str> = map_val["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(
+            sources.contains(&"src/index.ts")
+                && !sources.iter().any(|s| s.starts_with("../src/index.ts")),
+            "root-level dev source map must keep accurate relative sources without escaping scene root: {map_val}"
+        );
     }
 
     #[test]

@@ -816,6 +816,10 @@ fn release_rel_files(release_root: &Path) -> Vec<String> {
             return;
         };
         for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') && name.ends_with(".staging") {
+                continue;
+            }
             let path = entry.path();
             if path.is_dir() {
                 descend(&path, base, out);
@@ -1611,6 +1615,24 @@ mod tests {
         let others = scenes_on_other_parcels(&existing, &strings(&["0,0", "0,1"]));
         assert_eq!(others.len(), 1);
         assert_eq!(others[0].title, "other");
+    }
+
+    #[test]
+    fn dotfile_staging_artifacts_are_never_publishable_or_released() {
+        let t = crate::scene::Tmp::new("deploy-dot-staging");
+        t.write("scene.json", r#"{"main":"bin/index.js"}"#);
+        t.write("bin/index.js", "// loader\n");
+        t.write("bin/scene.js", "// scene\n");
+        t.write("bin/.scene.js.staging", "// staged\n");
+        t.write(".scene.js.staging", "// root staged\n");
+
+        let publishable = collect_publishable_files(&t.0).unwrap();
+        assert!(publishable.contains(&"bin/scene.js".to_string()));
+        assert!(!publishable.iter().any(|p| p.ends_with(".staging")));
+
+        let released = release_rel_files(&t.0);
+        assert!(released.contains(&"bin/scene.js".to_string()));
+        assert!(!released.iter().any(|p| p.ends_with(".staging")));
     }
 
     #[test]

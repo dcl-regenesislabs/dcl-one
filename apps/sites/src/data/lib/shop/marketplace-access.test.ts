@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from "@testing-library/react";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
+import { primeRemoteFlags, REMOTE_FLAG, remoteFlagState } from "@ui/shop/discovery/lib/remoteFlags";
 
 const facts = vi.hoisted(() => ({
   identity: null as { signer: string; expiration: string } | null,
@@ -11,8 +11,6 @@ const facts = vi.hoisted(() => ({
 }));
 vi.mock("../auth/index", () => ({ useAuth: () => ({ identity: facts.identity }) }));
 vi.mock("../auth/shop-wallet", () => ({ currentWalletKind: () => facts.kind, web3Usable: () => facts.usable }));
-const primed = vi.hoisted(() => ({ calls: 0 }));
-vi.mock("../feature-flags.browser", () => ({ primeDappsFlags: async () => void primed.calls++ }));
 
 import { useMarketplaceHere } from "./marketplace-access";
 
@@ -25,8 +23,8 @@ afterEach(() => {
   facts.identity = null;
   facts.kind = null;
   facts.usable = true;
-  primed.calls = 0;
   primeRemoteFlags(null);
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -57,35 +55,47 @@ describe("the Marketplace on sites' own pages", () => {
     expect(renderHook(() => useMarketplaceHere(ACCOUNT)).result.current).toBe(false);
   });
 
-  it("primes the flags from this server's reading, as the Shop's own pages do", () => {
-    primeRemoteFlags(ON);
-    facts.identity = { signer: ACCOUNT, expiration: LATER };
-    renderHook(() => useMarketplaceHere(ACCOUNT));
-    expect(primed.calls).toBe(1);
-  });
-
-  it("uses only the Sites flag reader on mount and focus before the first answer", () => {
-    const external = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+  it("primes the flags from this server's reading, as the Shop's own pages do", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ flags: ON, variants: {} })));
+    vi.stubGlobal("fetch", fetchMock);
     facts.identity = { signer: ACCOUNT, expiration: LATER };
     facts.kind = "web3";
     const { result } = renderHook(() => useMarketplaceHere(ACCOUNT));
-    window.dispatchEvent(new Event("focus"));
-    expect(primed.calls).toBe(2);
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/internal/feature-flags?variants=1", expect.anything());
+  });
+
+  it("settles the flag to false and backs off focus retries after a 503 from this server", async () => {
+    const cancel = vi.fn(async () => {});
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 503, body: { cancel } }) as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    facts.identity = { signer: ACCOUNT, expiration: LATER };
+    facts.kind = "web3";
+    expect(remoteFlagState(REMOTE_FLAG.marketplaceFeatures)).toBeNull();
+    const { result } = renderHook(() => useMarketplaceHere(ACCOUNT));
+    await waitFor(() => expect(remoteFlagState(REMOTE_FLAG.marketplaceFeatures)).toBe(false));
+    expect(cancel).toHaveBeenCalledOnce();
     expect(result.current).toBe(false);
-    expect(external).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/internal/feature-flags?variants=1", expect.anything());
+
+    window.dispatchEvent(new Event("focus"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("skips both flag reads and focus refreshes for a signed-out visitor", () => {
-    const readFlags = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
+    const readFlags = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", readFlags);
     const { result } = renderHook(() => useMarketplaceHere(null));
     window.dispatchEvent(new Event("focus"));
     expect(result.current).toBe(false);
-    expect(primed.calls).toBe(0);
     expect(readFlags).not.toHaveBeenCalled();
   });
 
-  it("updates flag reads when the matching Sites session signs in and out", () => {
-    primeRemoteFlags(ON);
+  it("updates flag reads when the matching Sites session signs in and out", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ flags: ON, variants: {} })));
+    vi.stubGlobal("fetch", fetchMock);
     facts.kind = "web3";
     const { result, rerender } = renderHook<boolean, { account: string | null }>(
       ({ account }) => useMarketplaceHere(account),
@@ -94,14 +104,13 @@ describe("the Marketplace on sites' own pages", () => {
 
     facts.identity = { signer: ACCOUNT, expiration: LATER };
     rerender({ account: ACCOUNT });
-    expect(result.current).toBe(true);
-    expect(primed.calls).toBe(1);
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
     primeRemoteFlags(null);
-    const readFlags = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));
     rerender({ account: null });
     window.dispatchEvent(new Event("focus"));
     expect(result.current).toBe(false);
-    expect(readFlags).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

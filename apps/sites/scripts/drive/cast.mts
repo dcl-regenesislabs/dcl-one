@@ -13,7 +13,8 @@
 //
 // Presentation: with a presentation-bot token from `POST /comms-gatekeeper/cast/presentation-bot-token`
 // a two-page PDF is posted to `POST /cast-presenter-service/presentations`; the node starts
-// `cast-bot`, which publishes the slides as the `presentation` screen share. A presenter (a second
+// `cast-bot`, which publishes the slides as the `presentation` screen share and, for clients that
+// compose, names each slide's picture in its metadata (`CAST_PRESENTER_PUBLIC_URL`). A presenter (a second
 // streamer token, which the gatekeeper adds to the room's `presenters`) connects with the pages'
 // `livekit-client` and sends `presentation:navigate` and `presentation:stop` as RFC-4 scene
 // packets on the `presentation` topic (`services/catalyst/comms/src/cast_presenter/wire.rs`); the
@@ -88,6 +89,13 @@ function start(name: string, bin: string, args: string[], dir: string, env: Node
     if (code) console.error(`${name} exited with ${code}; see ${path.join(dir, `${name}.log`)}`);
   });
   return proc;
+}
+
+async function probeOk(url: string): Promise<boolean> {
+  const res = await fetch(url);
+  const ok = res.ok;
+  await res.body?.cancel();
+  return ok;
 }
 
 async function waitFor(what: string, probe: () => Promise<boolean>, timeoutMs: number): Promise<void> {
@@ -222,7 +230,7 @@ async function startMedia(dir: string, ports: Ports): Promise<string> {
     ].join("\n"),
   );
   start("livekit", tool("LIVEKIT_SERVER_BIN", "livekit-server", "livekit"), ["--config", livekitConf], dir, env);
-  await waitFor("livekit-server", async () => (await fetch(`http://127.0.0.1:${ports.livekit}/`)).ok, 180_000);
+  await waitFor("livekit-server", () => probeOk(`http://127.0.0.1:${ports.livekit}/`), 180_000);
 
   return `ws://127.0.0.1:${ports.livekit}`;
 }
@@ -265,6 +273,8 @@ async function startNode(dir: string, ports: Ports, databaseUrl: string, livekit
     LIVEKIT_API_KEY: LIVEKIT_KEY,
     LIVEKIT_API_SECRET: LIVEKIT_SECRET,
     CAST_BOT_BIN: castBot,
+    // Client composition: the bot names each slide's picture under this address.
+    CAST_PRESENTER_PUBLIC_URL: `${base}/cast-presenter-service`,
     // The stream and watcher links name this app's pages.
     CAST2_URL: `http://127.0.0.1:${ports.site}/cast`,
   };
@@ -272,7 +282,7 @@ async function startNode(dir: string, ports: Ports, databaseUrl: string, livekit
   const schema = spawnSync(catalyst, ["schema", "apply"], { env, encoding: "utf8" });
   if (schema.status !== 0) throw new Error(`catalyst schema apply failed:\n${schema.stderr}`);
   start("catalyst", catalyst, ["serve"], dir, env);
-  await waitFor("catalyst serve", async () => (await fetch(`${base}/about`)).ok, 120_000);
+  await waitFor("catalyst serve", () => probeOk(`${base}/about`), 120_000);
   return base;
 }
 
@@ -392,6 +402,7 @@ async function publishPersonalWorld(node: string, w: Wallet, title: string): Pro
   form.append(gameHash, new Blob([new Uint8Array(game)]), gameHash);
   const res = await fetch(`${node}/worlds-content-server/entities`, { method: "POST", body: form });
   if (!res.ok) throw new Error(`publishing ${world} answered ${res.status}: ${await res.text()}`);
+  await res.body?.cancel();
   return { world, entityId };
 }
 
@@ -475,7 +486,7 @@ async function startSites(node: string, port: number, dir: string): Promise<stri
   });
   children.push(proc);
   const base = `http://127.0.0.1:${port}`;
-  await waitFor("the sites dev server", async () => (await fetch(`${base}/cast/s/not-a-key`)).ok, 240_000);
+  await waitFor("the sites dev server", () => probeOk(`${base}/cast/s/not-a-key`), 240_000);
   return base;
 }
 
@@ -606,6 +617,7 @@ async function main(opts: { out: string; keep: boolean }): Promise<number> {
   // Until the places-derive pass lists the world, the link answers 404 "place not found".
   let linkRes = await signedFetch(owner, "GET", `${node}/comms-gatekeeper/cast/generate-stream-link`, sceneMetadata);
   for (const deadline = Date.now() + 60_000; linkRes.status === 404 && Date.now() < deadline; ) {
+    await linkRes.body?.cancel();
     await new Promise((r) => setTimeout(r, 1_000));
     linkRes = await signedFetch(owner, "GET", `${node}/comms-gatekeeper/cast/generate-stream-link`, sceneMetadata);
   }
@@ -668,6 +680,7 @@ async function main(opts: { out: string; keep: boolean }): Promise<number> {
 
   // A signed-in viewer with a real session: the node verifies the watcher token's signed fetch.
   const unsigned = await postJson(`${node}/comms-gatekeeper/cast/watcher-token`, { location: world, identity: "Eve" });
+  await unsigned.body?.cancel();
   check("an unsigned watcher token request is refused", unsigned.status >= 400 && unsigned.status < 500, String(unsigned.status));
   const watcher = await openPage(cdp);
   await signIn(watcher, viewer);
@@ -741,13 +754,41 @@ async function main(opts: { out: string; keep: boolean }): Promise<number> {
       `window.__room.localParticipant.publishData(window.__castCodec.encode(${JSON.stringify(entityId)}, ${JSON.stringify(message)}), { reliable: true }).then(() => true)`,
       { awaitPromise: true },
     );
+  // Client composition, as a composing client reads it: the bot's metadata names the slide's
+  // picture, and the node serves it.
+  const slideUrl = `JSON.parse([...window.__room.remoteParticipants.values()].find((p) => p.identity.startsWith("presentation-bot:"))?.metadata || "{}").slide?.url`;
+  const picture = async () => {
+    const url = String(await control.ev(`(${slideUrl}) ?? ""`));
+    if (!url.startsWith(`${node}/cast-presenter-service/presentations/${presentation.id}/slides/`)) {
+      return { url, ok: false };
+    }
+    const res = await fetch(url);
+    if (res.status !== 200 || res.headers.get("content-type") !== "image/png") {
+      await res.body?.cancel();
+      return { url, ok: false };
+    }
+    const bytes = await res.arrayBuffer();
+    return { url, ok: bytes.byteLength > 0 };
+  };
+  await until(control, slideUrl, 10_000);
+  const first = await picture();
+  check("the bot's metadata names the first slide's picture, and the node serves it", first.ok, first.url);
   // The bot obeys the identities the room's metadata lists.
   await until(control, `window.__room.metadata?.includes(window.__room.localParticipant.identity)`, 10_000);
+  await send({ type: "presentation:presenter:claim" });
+  check(
+    "a presenter's claim names it as the presenter",
+    await until(control, `window.__messages.find((m) => m.type === "presentation:state" && m.presenterIdentity === window.__room.localParticipant.identity)`, 15_000),
+    JSON.stringify(await control.ev(`window.__messages`)),
+  );
   await send({ type: "presentation:navigate", action: "next" });
   const advanced = `window.__messages.find((m) => m.type === "presentation:state" && m.currentSlide === 1 && m.slideCount === 2 && m.id === ${JSON.stringify(presentation.id)})`;
   check("`navigate next` broadcasts a state on the next slide", await until(control, advanced, 15_000), JSON.stringify(await control.ev(`window.__messages`)));
   check("the watcher shows the second slide", await until(watcher, RED_SLIDE, 20_000), JSON.stringify(await watcher.ev(STAGE_PIXEL)));
   await screenshot(watcher, path.join(opts.out, "watcher-slide-2.png"));
+  await until(control, `(${slideUrl}) !== ${JSON.stringify(first.url)}`, 10_000);
+  const second = await picture();
+  check("the second slide has its own picture", second.ok && second.url !== first.url, second.url);
   await send({ type: "presentation:stop" });
   check(
     "`stop` broadcasts presentation:stopped",

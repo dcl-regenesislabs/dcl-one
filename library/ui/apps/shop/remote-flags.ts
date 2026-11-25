@@ -75,6 +75,13 @@ export async function fetchRemoteFlags(signal?: AbortSignal): Promise<Record<str
   return (await readRemoteFlags(signal)).flags;
 }
 
+/** A host the service refuses (sites, on its own origin) refreshes the flags its own way. */
+let hostRefresh: (() => Promise<void>) | null = null;
+
+export function setRemoteFlagsRefresh(refresh: typeof hostRefresh): void {
+  hostRefresh = refresh;
+}
+
 /**
  * Reads the file again unless the flags were primed, a fresh answer is held, a read just failed or one is running.
  * `now` is the clock for all of it: the answer's age and the backoff are both measured from it.
@@ -89,6 +96,22 @@ export function refreshRemoteFlags(now = Date.now()): Promise<void> {
   const t0 = Date.now();
   const stamp = () => now + (Date.now() - t0);
   const read: Promise<void> = (async () => {
+    if (hostRefresh) {
+      try {
+        await hostRefresh();
+        if (generation === started) {
+          failedAt = stamp();
+          notify();
+        }
+        return;
+      } catch {
+        if (generation === started) {
+          failedAt = stamp();
+          notify();
+        }
+        return;
+      }
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const { flags, variants } = await readRemoteFlags(AbortSignal.timeout(TIMEOUT_MS));

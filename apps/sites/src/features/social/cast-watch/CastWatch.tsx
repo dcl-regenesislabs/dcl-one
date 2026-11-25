@@ -3,8 +3,9 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button, StCastWatcher } from "@dcl/one-ui";
 
 import { track, type TrackContext } from "@/core/lib/telemetry/track";
-import type { WatchResult } from "@/data/lib/catalyst/landings/cast-watcher";
+import { fallbackPlaceName, type WatchResult } from "@/data/lib/catalyst/landings/cast-watcher";
 import SitesLayout from "../../components/chrome/SitesLayout";
+import { failureWords } from "../cast-live/answer";
 
 const JOIN_CLASS = "stcastwatcher__join";
 const LEAVE_CLASS = "stcastwatcher__leave";
@@ -14,17 +15,26 @@ const SIDE_CLOSE_CLASS = "stcastwatcher__sideclose";
 const ICON_MUTE = 0;
 const ICON_CHAT = 1;
 
-type WatcherState = "onboarding" | "joining" | "live" | "waiting";
+type WatcherState = "onboarding" | "joining" | "live" | "waiting" | "ended";
 
-/** Why a real join did not go live: the watcher page shows it in place of the stream. */
-export type WatchRefusal = { kind: "waiting" | "error"; title: string; message: string };
+/** Waits before each automatic join after a lost connection; their number is the most tries. */
+const REJOIN_WAITS_MS = [2_000, 5_000, 10_000];
 
-/** A join's outcome: connected to `roomId`, or refused. */
-export type WatchJoin = { roomId: string; refused?: undefined } | { refused: WatchRefusal; roomId?: undefined };
+/** Why a real join did not go live, or a watched room ended: the watcher page shows it in place
+ * of the stream. An `error` is the end card, with Join again when `again`. */
+export type WatchRefusal = { kind: "waiting" | "error"; title: string; message: string; again?: boolean };
+
+/** How a watched room went away: the connection was lost, or the server ended it on purpose. */
+export type WatchLoss = "network" | "removed";
+
+/** A join's outcome: connected to `roomId`, refused, or null while the sign-in dialog has the
+ * visitor: the lobby stays, with no notice. */
+export type WatchJoin = { roomId: string; refused?: undefined } | { refused: WatchRefusal; roomId?: undefined } | null;
 
 /** A real LiveKit session behind the watcher page; the story page leaves it out. */
 export type WatchLive = {
-  join: () => Promise<WatchJoin>;
+  /** `auto`: the page joins again by itself, with a short bound. */
+  join: (auto: boolean) => Promise<WatchJoin>;
   chooseScene?: {
     scenes: Array<{ base: string; title: string }>;
     onChoose: (base: string) => void;
@@ -32,8 +42,13 @@ export type WatchLive = {
   leave: () => void;
   stage: (muted: boolean) => ReactNode;
   participantCount: number;
+  /** `live`: the Cast arrives. `arriving`: its first picture is not there yet. `undecodable`: its
+   * sound arrives and this browser cannot decode its video. `reconnecting`: it is on air and does
+   * not arrive, or the room reconnects. `none`: nothing is on air, and the joined room reads as
+   * waiting. */
+  signal: "live" | "arriving" | "undecodable" | "reconnecting" | "none";
   /** Calls `onLost` when the room goes away while watching; answers the unsubscribe. */
-  bindLost: (onLost: (why: WatchRefusal) => void) => () => void;
+  bindLost: (onLost: (why: WatchLoss) => void) => () => void;
   /** The browser blocks playback until a click (Safari). */
   audioBlocked: boolean;
   enableAudio: () => void;
@@ -64,14 +79,48 @@ export default function CastWatch({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isTabMuted, setIsTabMuted] = useState(false);
   const [refusal, setRefusal] = useState<WatchRefusal | null>(null);
+  /** Automatic joins since the Cast last arrived or the viewer last joined. */
+  const [tries, setTries] = useState(0);
+  /** The next automatic join waits for its time. */
+  const [due, setDue] = useState(false);
+  /** The viewer closed the notice of a video this browser cannot play. */
+  const [codecRead, setCodecRead] = useState(false);
 
   const roomId = watch.credentials?.roomId ?? "";
   const placeName = watch.placeName;
 
-  const join = useCallback(() => {
+  // A lost connection is joined again `REJOIN_WAITS_MS.length` times and no more: only the Cast
+  // that arrives, or a click, gives new tries. What the server ended waits for a click.
+  const lose = useCallback((why: WatchLoss, trackLoss = true) => {
+    if (trackLoss) onTrack("cast_watch_lost", { reason: why }, trackCtx);
+    if (why === "network") {
+      setTries((n) => n + 1);
+      setState("joining");
+      return setDue(true);
+    }
+    setRefusal({ kind: "error", title: "You were removed from this Cast", message: "The server closed your connection.", again: true });
+    setState("ended");
+  }, [onTrack, trackCtx]);
+  // The count changes in the render that shows its cause, never in a later effect: a loss
+  // between that render and its effects counts from the right number.
+  if (state === "live" && live?.signal === "live" && tries) setTries(0);
+  if (due && tries > REJOIN_WAITS_MS.length) {
+    const message = `The Cast did not return in ${REJOIN_WAITS_MS.length} tries.`;
+    setRefusal({ kind: "error", title: "The connection was lost", message, again: true });
+    setState("ended");
+    setDue(false);
+  }
+
+  const liveJoin = live?.join;
+  const join = useCallback((auto = false) => {
     setState("joining");
     setRefusal(null);
-    if (!live) {
+    setDue(false);
+    if (!auto) {
+      setTries(0);
+      setCodecRead(false);
+    }
+    if (!liveJoin) {
       onTrack(
         "cast_watch_joined",
         { room_id: roomId, place_name: placeName, stub: true },
@@ -80,15 +129,15 @@ export default function CastWatch({
       setTimeout(() => setState("live"), 600);
       return;
     }
-    live.join().then(
+    const refuse = (refused: WatchRefusal, reason = refused.title) => {
+      onTrack("cast_watch_refused", { kind: refused.kind, reason }, trackCtx);
+      setRefusal(refused);
+      setState(refused.kind === "waiting" ? "waiting" : "ended");
+    };
+    liveJoin(auto).then(
       (joined) => {
-        if (joined.refused) {
-          const refused = joined.refused;
-          onTrack("cast_watch_refused", { kind: refused.kind, reason: refused.title }, trackCtx);
-          setRefusal(refused);
-          setState(refused.kind === "waiting" ? "waiting" : "onboarding");
-          return;
-        }
+        if (!joined) return setState("onboarding");
+        if (joined.refused) return refuse(joined.refused);
         onTrack(
           "cast_watch_joined",
           { room_id: joined.roomId, place_name: placeName, stub: false },
@@ -97,29 +146,29 @@ export default function CastWatch({
         setState("live");
       },
       (err: unknown) => {
-        const reason = err instanceof Error ? err.message : "join failed";
-        onTrack("cast_watch_refused", { kind: "error", reason }, trackCtx);
-        setRefusal({ kind: "error", title: "Could not join the cast", message: "Try again in a moment." });
-        setState("onboarding");
+        // A join that failed is no refusal: an automatic one is a try that is used up.
+        if (auto) return lose("network", false);
+        // The card says plain words; the error's text is for telemetry and the console.
+        const reason = err instanceof Error ? err.message : String(err);
+        console.warn("Cast join failed:", reason);
+        refuse({ kind: "error", title: "Could not join the cast", message: failureWords(reason), again: true }, reason);
       },
     );
-  }, [live, onTrack, roomId, placeName, trackCtx]);
+  }, [liveJoin, onTrack, roomId, placeName, trackCtx, lose]);
 
   const bindLost = live?.bindLost;
-  useEffect(
-    () =>
-      bindLost?.((why) => {
-        onTrack("cast_watch_lost", { reason: why.title }, trackCtx);
-        setSidebarOpen(false);
-        setRefusal(why);
-        setState("waiting");
-      }),
-    [bindLost, onTrack, trackCtx],
-  );
+  useEffect(() => bindLost?.((why) => lose(why)), [bindLost, lose]);
+
+  useEffect(() => {
+    if (!due) return;
+    const timer = setTimeout(() => join(true), REJOIN_WAITS_MS[tries - 1]);
+    return () => clearTimeout(timer);
+  }, [due, tries, join]);
 
   const leave = useCallback(() => {
     onTrack("cast_watch_left", {}, trackCtx);
     live?.leave();
+    setDue(false);
     setSidebarOpen(false);
     setState("onboarding");
   }, [live, onTrack, trackCtx]);
@@ -184,33 +233,49 @@ export default function CastWatch({
     messages?: Array<{ name: string; time: string; body: string }>;
     watcherTitle?: ReactNode;
     watcherMessage?: ReactNode;
-    toasts?: Array<{ title: ReactNode; message: ReactNode; action?: { label?: string; onClick?: () => void } }>;
+    canRejoin?: boolean;
+    joiningLabel?: string;
+    canLeave?: boolean;
+    toasts?: Array<{
+      title: ReactNode;
+      message: ReactNode;
+      action?: { label?: string; onClick?: () => void };
+      onDismiss?: () => void;
+    }>;
+    reconnecting?: boolean;
   }>;
 
   const chooseScene = live?.chooseScene;
-  const shownState = chooseScene ? "waiting" : state;
+  // LIVE only while the Cast arrives: a joined room with nothing on air waits like a link with no stream.
+  const signal = state === "live" && live ? live.signal : "live";
+  const shown = chooseScene ? "waiting" : signal === "none" ? "waiting" : state;
+  // An automatic join waits or runs.
+  const retrying = state === "joining" && tries > 0;
+  const reconnecting = signal === "reconnecting";
   const chatFooter = `Jump into ${placeName} in Decentraland to participate in the chat.`;
 
   return (
     <div
       className="cast-watch"
-      data-state={shownState}
+      data-state={reconnecting || retrying ? "reconnecting" : shown}
       data-status={watch.status}
       data-location={watch.location}
       onClickCapture={onClickCapture}
     >
       <SitesLayout active="legal">
         <Watcher
-          streamName={placeName}
-          state={shownState}
-          sidebarOpen={state === "live" && sidebarOpen}
+          // The lobby names the place as the link does, before the join and after LEAVE.
+          streamName={fallbackPlaceName(watch.location)}
+          state={shown}
+          reconnecting={signal !== "live"}
+          sidebarOpen={shown === "live" && sidebarOpen}
           isTabMuted={isTabMuted}
           chatFooter={chatFooter}
           participantCount={live ? live.participantCount : participantCount}
           unreadCount={state === "live" && !sidebarOpen && !live ? unreadCount : 0}
           stage={live && state === "live" ? live.stage(isTabMuted) : undefined}
           messages={live ? [] : undefined}
-          watcherTitle={chooseScene ? "Choose a scene to watch" : refusal?.kind === "waiting" ? refusal.title : undefined}
+          watcherTitle={chooseScene ? "Choose a scene to watch" : refusal?.title}
           watcherMessage={chooseScene ? (
             <>
               This world has several scenes. Pick the one that is casting.
@@ -225,10 +290,26 @@ export default function CastWatch({
                 </Button>
               ))}
             </>
-          ) : refusal?.kind === "waiting" ? refusal.message : undefined}
+          ) : refusal?.message}
+          canRejoin={chooseScene ? undefined : refusal?.again}
+          joiningLabel={retrying ? `Reconnecting\u{2026} (${tries} of ${REJOIN_WAITS_MS.length})` : undefined}
+          canLeave={retrying}
+          // A notice stays while its cause stays, with no close button: the reconnection ends by
+          // itself and the paused audio with its button. The codec notice can stay for the whole
+          // Cast, over a part of a narrow stage, so the viewer can close it.
           toasts={[
-            ...(refusal?.kind === "error"
-              ? [{ title: refusal.title, message: refusal.message, action: { label: "Retry", onClick: join } }]
+            ...(reconnecting
+              ? [{ title: "Reconnecting\u{2026}", message: "The Cast does not arrive. It returns when the connection is back." }]
+              : []),
+            ...(signal === "undecodable" && !codecRead
+              ? [
+                  {
+                    title: "This browser cannot play the video of this Cast yet",
+                    message:
+                      "The sound plays. The video starts by itself when the browser has its video decoder. You can also open this Cast in another browser.",
+                    onDismiss: () => setCodecRead(true),
+                  },
+                ]
               : []),
             ...(live?.audioBlocked && state === "live"
               ? [

@@ -2,7 +2,7 @@
 name = "dcl-scene-authoring"
 version = "0.32.0"
 edition = "2024"
-description = "Filesystem-free core of the SDK7 scene toolchain: composite normalization, jsonSchema CRDT encoding, native main.crdt and entity-names generation; builds for wasm32-unknown-unknown"
+description = "Core of the SDK7 scene toolchain: filesystem-free composite normalization, jsonSchema CRDT encoding, native main.crdt and entity-names generation (builds for wasm32-unknown-unknown), plus shared build staging and containment helpers"
 # Ships inside the dcl-scene-cli export, under the same dual terms.
 license = "Apache-2.0 OR AGPL-3.0-or-later"
 workspace = "../../services/catalyst"

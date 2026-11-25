@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SuggestedForYouRow from "../components/SuggestedForYouRow";
 import { catalogClient, ShopHarness } from "../fixtures";
 import { invalidateShopQueries } from "../query";
-import { fetchRemoteFlags, parseRemoteFlags, primeRemoteFlags, readRemoteFlags, refreshRemoteFlags, REMOTE_FLAG, remoteFlagVariant, useRemoteFlag } from "./remoteFlags";
+import { fetchRemoteFlags, parseRemoteFlags, primeRemoteFlags, readRemoteFlags, refreshRemoteFlags, REMOTE_FLAG, remoteFlag, remoteFlagVariant, setRemoteFlagsRefresh, useRemoteFlag } from "./remoteFlags";
 
 type FlagsWindow = Window & { __SHOP_FEATURE_FLAGS__?: string };
 
@@ -52,6 +52,15 @@ describe("fetchRemoteFlags", () => {
     (window as FlagsWindow).__SHOP_FEATURE_FLAGS__ = "https://flags.example/";
     await fetchRemoteFlags();
     expect(requested).toEqual(["https://flags.example/dapps.json"]);
+  });
+});
+
+describe("a host that refreshes the flags its own way", () => {
+  it("should take the host's answer and never read the service", async () => {
+    setRemoteFlagsRefresh(async () => primeRemoteFlags(ON));
+    await refreshRemoteFlags().finally(() => setRemoteFlagsRefresh(null));
+    expect(remoteFlag(REMOTE_FLAG.suggestedForYou)).toBe(true);
+    expect(flagReads()).toBe(0);
   });
 });
 
@@ -185,6 +194,27 @@ describe("useRemoteFlag", () => {
     act(() => invalidateShopQueries());
     expect(view.getByTestId("flag").textContent).toBe("true");
     expect(flagReads()).toBe(0);
+  });
+
+  it("backs off a failed host refresh even when an older snapshot already exists", async () => {
+    const start = Date.now();
+    answers.push(json({ flags: ON }));
+    await refreshRemoteFlags(start);
+    expect(flagReads()).toBe(1);
+
+    const hostRefresh = vi.fn(async () => {});
+    setRemoteFlagsRefresh(hostRefresh);
+    try {
+      // After TTL, hostRefresh runs and fails silently (does not prime); backoff must hold.
+      await refreshRemoteFlags(start + 61_000);
+      expect(hostRefresh).toHaveBeenCalledTimes(1);
+      await refreshRemoteFlags(start + 65_000);
+      expect(hostRefresh).toHaveBeenCalledTimes(1);
+      await refreshRemoteFlags(start + 72_000);
+      expect(hostRefresh).toHaveBeenCalledTimes(2);
+    } finally {
+      setRemoteFlagsRefresh(null);
+    }
   });
 });
 

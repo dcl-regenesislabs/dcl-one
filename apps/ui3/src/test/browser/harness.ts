@@ -6,10 +6,11 @@ import { findBrowser, openSession } from "../../../../../library/ui/figma/review
 
 export type Point = { x: number; y: number };
 
-const BROWSERS = [
+export const BROWSERS = [
   process.env.BROWSER_PATH,
   process.env.CHROME_PATH,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/opt/homebrew/bin/chromium",
   "/usr/bin/google-chrome",
   "/usr/bin/chromium",
   "/usr/bin/chromium-browser",

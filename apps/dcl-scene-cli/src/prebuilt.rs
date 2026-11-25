@@ -36,6 +36,7 @@ pub const REGISTRY_FILE: &str = "@dcl/sdk/prebuilt/registry.json";
 pub struct Prebuilt {
     pub core: PathBuf,
     pub smart: Option<PathBuf>,
+    pub registry: Option<PathBuf>,
 }
 
 /// `None` means a source `node_modules` (an npm install, or an older blob):
@@ -45,16 +46,18 @@ pub fn locate(project: &Project) -> Option<Prebuilt> {
     Some(Prebuilt {
         core,
         smart: project.node_module(SMART_FILE),
+        registry: project.node_module(REGISTRY_FILE),
     })
 }
 
+/// The smart chunk holds the runtime that starts a scene's scripts.
 /// An editor scene's entrypoint calls `initAssetPacks`; a scene can also import
 /// `@dcl/asset-packs/dist/scene-entrypoint` from its own source with no
 /// composite at all (`0,0-cube-spawner` in sdk7-test-scenes), and since the
 /// package is an external of the scene chunk the specifier survives into the
 /// emitted bundle exactly when something reaches it.
-pub fn scene_needs_smart_chunk(project: &Project, scene_chunk: &Path) -> bool {
-    project.is_editor_scene() || chunk_requires(scene_chunk, "@dcl/asset-packs")
+pub fn scene_needs_smart_chunk(scene_chunk: &Path, editor_scene: bool, has_scripts: bool) -> bool {
+    editor_scene || has_scripts || chunk_requires(scene_chunk, "@dcl/asset-packs")
 }
 
 fn chunk_requires(chunk: &Path, package: &str) -> bool {
@@ -196,6 +199,167 @@ async fn bundle_chunk(
     .await
 }
 
+#[derive(serde::Deserialize)]
+struct RegistryManifest {
+    #[serde(default)]
+    core: Vec<String>,
+    #[serde(default)]
+    smart: Vec<String>,
+}
+
+fn chunk_publishes(code: &str, spec: &str) -> bool {
+    if code.contains(&format!("\"{spec}\":")) || code.contains(&format!("'{spec}':")) {
+        return true;
+    }
+    if !spec.is_empty()
+        && spec
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+    {
+        return code.contains(&format!(",{spec}:"))
+            || code.contains(&format!("{{{spec}:"))
+            || code.contains(&format!(" {spec}:"));
+    }
+    false
+}
+
+/// Verify that the installed prebuilt SDK chunks match this CLI's contract and
+/// publish every runtime registry key this CLI expects (`core`, plus `smart`
+/// when `include_smart` is true). Checks both the manifest (when present) and
+/// the actual chunk bytes — never scans emitted scene code.
+pub fn verify_prebuilt(project: &Project, chunks: &Prebuilt, include_smart: bool) -> Result<()> {
+    let marker = project.root.join(crate::init::ARCHIVE_MARKER);
+    if marker.exists() {
+        let record = std::fs::read_to_string(&marker).map_err(|e| {
+            anyhow::Error::from(
+                UserError::new(
+                    "cannot read the vendored SDK archive record",
+                    TrySteps::one(
+                        "re-install the vendored toolchain with dcl-scene-cli init --node-modules-only",
+                    ),
+                )
+                .why(format!("{}: {e}", marker.display())),
+            )
+        })?;
+        let trimmed = record.trim();
+        if trimmed.is_empty() {
+            return Err(UserError::new(
+                "the installed vendored SDK toolchain extraction did not complete",
+                TrySteps::one(
+                    "re-install the vendored toolchain with dcl-scene-cli init --node-modules-only",
+                ),
+            )
+            .why(format!("{} is empty", crate::init::ARCHIVE_MARKER))
+            .into());
+        }
+        if include_smart && trimmed != crate::init::vendored_archive_sha256() {
+            return Err(UserError::new(
+                "the installed vendored SDK toolchain is out of date for this version of dcl-scene-cli",
+                TrySteps::one(
+                    "re-install the vendored toolchain with dcl-scene-cli init --node-modules-only",
+                ),
+            )
+            .why(format!(
+                "{} does not match this CLI's vendored SDK archive",
+                crate::init::ARCHIVE_MARKER
+            ))
+            .into());
+        }
+    }
+
+    let expected_core = split::core_registry_keys(project);
+    let expected_smart: &[&str] = if include_smart {
+        split::smart_registry_keys()
+    } else {
+        &[]
+    };
+
+    let manifest_path = chunks.registry.clone().or_else(|| {
+        let candidate = chunks.core.with_file_name("registry.json");
+        candidate.is_file().then_some(candidate)
+    });
+
+    let mut missing: Vec<String> = Vec::new();
+    if let Some(path) = manifest_path {
+        let raw = std::fs::read_to_string(&path).map_err(|e| {
+            anyhow::Error::from(
+                UserError::new(
+                    "cannot read the installed prebuilt SDK registry manifest",
+                    TrySteps::one(
+                        "re-install the vendored toolchain with dcl-scene-cli init --node-modules-only",
+                    ),
+                )
+                .why(format!("{}: {e}", path.display())),
+            )
+        })?;
+        let manifest: RegistryManifest = serde_json::from_str(&raw).map_err(|e| {
+            anyhow::Error::from(
+                UserError::new(
+                    "the installed prebuilt SDK registry manifest is invalid",
+                    TrySteps::one(
+                        "re-install the vendored toolchain with dcl-scene-cli init --node-modules-only",
+                    ),
+                )
+                .why(format!("{}: {e}", path.display())),
+            )
+        })?;
+        for key in &expected_core {
+            if !manifest.core.iter().any(|k| k == key) {
+                missing.push((*key).to_string());
+            }
+        }
+        for key in expected_smart {
+            if !manifest.smart.iter().any(|k| k == key) {
+                missing.push((*key).to_string());
+            }
+        }
+    }
+
+    // Always verify the actual chunk bytes too so a mixed install (updated
+    // registry.json beside stale chunk bytes) cannot slip through.
+    let core_code = std::fs::read_to_string(&chunks.core)
+        .with_context(|| format!("reading prebuilt core chunk {}", chunks.core.display()))?;
+    for key in &expected_core {
+        if !chunk_publishes(&core_code, key) {
+            missing.push((*key).to_string());
+        }
+    }
+    if include_smart {
+        let smart_code = match &chunks.smart {
+            Some(smart) => Some(
+                std::fs::read_to_string(smart)
+                    .with_context(|| format!("reading prebuilt smart chunk {}", smart.display()))?,
+            ),
+            None => None,
+        };
+        for key in expected_smart {
+            if !smart_code
+                .as_deref()
+                .is_some_and(|smart| chunk_publishes(smart, key))
+            {
+                missing.push((*key).to_string());
+            }
+        }
+    }
+
+    if missing.is_empty() {
+        return Ok(());
+    }
+    missing.sort();
+    missing.dedup();
+    Err(UserError::new(
+        "the installed prebuilt SDK runtime chunks are out of date for this version of dcl-scene-cli",
+        TrySteps::one(
+            "re-install the vendored toolchain with dcl-scene-cli init --node-modules-only",
+        ),
+    )
+    .why(format!(
+        "missing from prebuilt registry: {}",
+        missing.join(", ")
+    ))
+    .into())
+}
+
 /// Every `require()` literal in a built chunk must be `~system/*` (passed to
 /// the host) or a key the loader's registry already holds.
 fn verify_requires(chunk: &Path, allowed: &[&str]) -> Result<()> {
@@ -231,8 +395,15 @@ fn require_specifiers(code: &str) -> Vec<String> {
     let bytes = code.as_bytes();
     let mut i = 0;
     while let Some(pos) = code[i..].find("require(") {
-        let start = i + pos + "require(".len();
+        let call_pos = i + pos;
+        let start = call_pos + "require(".len();
         i = start;
+        if call_pos > 0 {
+            let prev = bytes[call_pos - 1];
+            if prev.is_ascii_alphanumeric() || matches!(prev, b'_' | b'$' | b'.') {
+                continue;
+            }
+        }
         let Some(&quote) = bytes.get(start) else {
             break;
         };
@@ -291,5 +462,241 @@ mod tests {
             r#"var e=require("@dcl/asset-packs/dist/scene-entrypoint");"#,
         );
         assert!(chunk_requires(&chunk, "@dcl/asset-packs"));
+    }
+
+    #[test]
+    fn smart_chunk_follows_generated_flags_and_explicit_asset_packs_imports() {
+        let t = Tmp::new("prebuilt-ignore-composite");
+        let chunk = t.0.join("scene.js");
+        t.write("scene.js", "module.exports = {};");
+        assert!(scene_needs_smart_chunk(&chunk, true, false));
+        assert!(scene_needs_smart_chunk(&chunk, false, true));
+        assert!(!scene_needs_smart_chunk(&chunk, false, false));
+
+        t.write(
+            "scene.js",
+            r#"var e=require("@dcl/asset-packs/dist/scene-entrypoint");"#,
+        );
+        assert!(scene_needs_smart_chunk(&chunk, false, false));
+    }
+
+    #[test]
+    fn install_smart_chunk_checks_prebuilt_contract_without_scanning_scene_code() {
+        let t = Tmp::new("prebuilt-contract");
+        t.write(
+            "scene.json",
+            r#"{"ecs7":true,"runtimeVersion":"7","main":"bin/index.js","scene":{"base":"0,0","parcels":["0,0"]}}"#,
+        );
+        t.write("package.json", r#"{"name":"prebuilt-contract-test"}"#);
+        let project = Project::load(&t.0).unwrap();
+        let core_keys = split::core_registry_keys(&project);
+        let smart_keys = split::smart_registry_keys();
+
+        let core_entries: String = core_keys
+            .iter()
+            .map(|k| format!("\"{k}\":function(){{}}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        t.write(
+            "node_modules/@dcl/sdk/prebuilt/core.js",
+            format!("var c={{{core_entries}}};module.exports=c;"),
+        );
+        t.write(
+            "node_modules/@dcl/sdk/prebuilt/smart.js",
+            r#"var s={"@dcl/asset-packs":function(){},"@dcl/asset-packs/dist/scene-entrypoint":function(){},"~sdk/script-utils":function(){}};module.exports=s;"#,
+        );
+        // Base-style older registry.json: lacks the new @dcl/asset-packs/* keys.
+        let stale_manifest = serde_json::json!({
+            "core": core_keys,
+            "smart": [
+                "@dcl/asset-packs",
+                "@dcl/asset-packs/dist/scene-entrypoint",
+                "~sdk/script-utils",
+            ],
+        });
+        t.write(
+            "node_modules/@dcl/sdk/prebuilt/registry.json",
+            serde_json::to_string(&stale_manifest).unwrap(),
+        );
+        // Scene with guarded optional require, template literal, and a Counter-style script
+        // that imports no new @dcl/asset-packs/* module itself.
+        t.write(
+            "bin/scene.js",
+            r#"var note = String.raw`Use require("example")`; try { require("crypto"); } catch (_) {} var u = require("~sdk/script-utils");"#,
+        );
+
+        // 1. Stale registry.json fails even when scene.js imports no new @dcl/asset-packs/* key.
+        let prebuilt = locate(&project);
+        let err = crate::build::install_smart_chunk(
+            &project,
+            prebuilt.as_ref(),
+            &t.0,
+            "bin/scene.js",
+            "bin/sdk-smart-items.js",
+            false,
+            true,
+        )
+        .unwrap_err();
+        let rendered = format!("{:?}", err.downcast_ref::<UserError>().unwrap());
+        assert!(
+            rendered.contains("dcl-scene-cli init --node-modules-only"),
+            "missing refresh hint: {rendered}"
+        );
+        assert!(
+            rendered.contains("@dcl/asset-packs/dist/events"),
+            "missing smart key in error: {rendered}"
+        );
+        assert!(
+            !t.0.join("bin/sdk-smart-items.js").exists(),
+            "stale smart chunk must not be installed"
+        );
+
+        // 2. Without registry.json, fallback checks smart.js directly and still rejects stale smart.js.
+        std::fs::remove_file(t.0.join("node_modules/@dcl/sdk/prebuilt/registry.json")).unwrap();
+        let prebuilt_no_manifest = locate(&project);
+        let err_no_manifest = crate::build::install_smart_chunk(
+            &project,
+            prebuilt_no_manifest.as_ref(),
+            &t.0,
+            "bin/scene.js",
+            "bin/sdk-smart-items.js",
+            false,
+            true,
+        )
+        .unwrap_err();
+        let rendered_no_manifest =
+            format!("{:?}", err_no_manifest.downcast_ref::<UserError>().unwrap());
+        assert!(
+            rendered_no_manifest.contains("dcl-scene-cli init --node-modules-only"),
+            "missing refresh hint without manifest: {rendered_no_manifest}"
+        );
+        assert!(
+            rendered_no_manifest.contains("@dcl/asset-packs/dist/events"),
+            "missing smart key without manifest: {rendered_no_manifest}"
+        );
+
+        // 3. Mixed install: current registry.json beside stale smart.js bytes must still fail.
+        let current_manifest = serde_json::json!({
+            "core": core_keys,
+            "smart": smart_keys,
+        });
+        t.write(
+            "node_modules/@dcl/sdk/prebuilt/registry.json",
+            serde_json::to_string(&current_manifest).unwrap(),
+        );
+        let prebuilt_mixed = locate(&project);
+        let err_mixed = crate::build::install_smart_chunk(
+            &project,
+            prebuilt_mixed.as_ref(),
+            &t.0,
+            "bin/scene.js",
+            "bin/sdk-smart-items.js",
+            false,
+            true,
+        )
+        .unwrap_err();
+        let rendered_mixed = format!("{:?}", err_mixed.downcast_ref::<UserError>().unwrap());
+        assert!(
+            rendered_mixed.contains("dcl-scene-cli init --node-modules-only"),
+            "missing refresh hint for mixed install: {rendered_mixed}"
+        );
+        assert!(
+            rendered_mixed.contains("@dcl/asset-packs/dist/events"),
+            "missing smart key for mixed install: {rendered_mixed}"
+        );
+
+        // Write current smart.js bytes publishing all expected smart registry keys.
+        let smart_entries: String = smart_keys
+            .iter()
+            .map(|k| format!("\"{k}\":function(){{}}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        t.write(
+            "node_modules/@dcl/sdk/prebuilt/smart.js",
+            format!("var s={{{smart_entries}}};module.exports=s;"),
+        );
+
+        // 4. Stale .dcl-one-archive marker: core-only scene still succeeds with complete core.js,
+        //    while smart-item scene fails cleanly.
+        t.write(crate::init::ARCHIVE_MARKER, "0000000000000000");
+        let prebuilt_stale_archive = locate(&project);
+        assert!(
+            !crate::build::install_smart_chunk(
+                &project,
+                prebuilt_stale_archive.as_ref(),
+                &t.0,
+                "bin/scene.js",
+                "bin/sdk-smart-items.js",
+                false,
+                false,
+            )
+            .unwrap()
+        );
+        let err_archive = crate::build::install_smart_chunk(
+            &project,
+            prebuilt_stale_archive.as_ref(),
+            &t.0,
+            "bin/scene.js",
+            "bin/sdk-smart-items.js",
+            false,
+            true,
+        )
+        .unwrap_err();
+        let rendered_archive = format!("{:?}", err_archive.downcast_ref::<UserError>().unwrap());
+        assert!(
+            rendered_archive.contains("dcl-scene-cli init --node-modules-only"),
+            "missing refresh hint for stale archive: {rendered_archive}"
+        );
+
+        // 5. Empty .dcl-one-archive (stopped extraction) fails even for core-only scenes.
+        t.write(crate::init::ARCHIVE_MARKER, "");
+        let err_stopped = crate::build::install_smart_chunk(
+            &project,
+            prebuilt_stale_archive.as_ref(),
+            &t.0,
+            "bin/scene.js",
+            "bin/sdk-smart-items.js",
+            false,
+            false,
+        )
+        .unwrap_err();
+        let rendered_stopped = format!("{:?}", err_stopped.downcast_ref::<UserError>().unwrap());
+        assert!(
+            rendered_stopped.contains("dcl-scene-cli init --node-modules-only"),
+            "missing refresh hint for stopped extraction: {rendered_stopped}"
+        );
+
+        // 6. Current registry.json + smart.js + matching .dcl-one-archive succeeds despite guarded
+        //    require("crypto") and String.raw`Use require("example")` in scene.js.
+        t.write(
+            crate::init::ARCHIVE_MARKER,
+            crate::init::vendored_archive_sha256(),
+        );
+        let prebuilt_current = locate(&project);
+        assert!(
+            !crate::build::install_smart_chunk(
+                &project,
+                prebuilt_current.as_ref(),
+                &t.0,
+                "bin/scene.js",
+                "bin/sdk-smart-items.js",
+                false,
+                false,
+            )
+            .unwrap()
+        );
+        assert!(
+            crate::build::install_smart_chunk(
+                &project,
+                prebuilt_current.as_ref(),
+                &t.0,
+                "bin/scene.js",
+                "bin/sdk-smart-items.js",
+                false,
+                true,
+            )
+            .unwrap()
+        );
+        assert!(t.0.join("bin/sdk-smart-items.js").exists());
     }
 }

@@ -2,6 +2,7 @@ use crate::scene::Project;
 use anyhow::Result;
 use std::path::PathBuf;
 
+#[derive(Clone)]
 pub struct EsbuildOptions {
     pub production: bool,
     pub entrypoint: PathBuf,

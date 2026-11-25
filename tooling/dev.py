@@ -267,10 +267,20 @@ def scene_proxy_hosts(config):
 # Cast on this stack, from settings.json. `"cast_bot_bin"`: the built `cast-bot` (`nix build .#cast-bot`) the API
 # starts per presentation; unset, or a path that is not executable (a warning, never a stop: every command
 # reads this), presentations answer 503. `"personal_worlds": N`: the realm hosts N personal test worlds
-# (`<address>.dcl.eth`); unset, none.
+# (`<address>.dcl.eth`); unset, none. `"cast_presentations": N`: N presentations run at once, 0 for no limit;
+# unset, the API's default.
 def cast_settings(config):
     keys = {'cast_bot_bin': 'CAST_BOT_BIN', 'personal_worlds': 'WORLDS_PERSONAL_WORLDS_MAX'}
     env = {env: str(config[key]) for key, env in keys.items() if config.get(key)}
+    if 'cast_presentations' in config and config['cast_presentations'] is not None:
+        limit = config['cast_presentations']
+        # Tokio Semaphore::MAX_PERMITS is usize::MAX >> 3; larger values panic on startup.
+        max_permits = (sys.maxsize * 2 + 1) >> 3
+        if isinstance(limit, int) and not isinstance(limit, bool) and 0 <= limit <= max_permits:
+            env['MAX_CONCURRENT_PRESENTATIONS'] = str(limit)
+        else:
+            print(f'settings.json: cast_presentations {limit!r} must be an integer in 0..={max_permits}; ignored',
+                  file=sys.stderr)
     if 'CAST_BOT_BIN' in env and not os.access(env['CAST_BOT_BIN'], os.X_OK):
         print(f"settings.json: cast_bot_bin {env.pop('CAST_BOT_BIN')} is not executable; Cast presentations answer 503",
               file=sys.stderr)

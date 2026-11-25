@@ -9,6 +9,7 @@ import io
 import shlex
 import json
 import os
+import sys
 from pathlib import Path
 import plistlib
 import shutil
@@ -526,6 +527,22 @@ class DevTest(unittest.TestCase):
                                ('https://dév.example.test', 'message-router-dev')):
             config = {**self.config, 'public_origin': dev.public_origin(origin)}
             self.assertEqual(dev.message_router_identity_prefix(config), prefix, origin)
+
+    def test_a_stack_sets_how_many_presentations_run_at_once(self):
+        self.assertNotIn('MAX_CONCURRENT_PRESENTATIONS', dev.runtime_env(self.config))
+        env = dev.runtime_env({**self.config, 'cast_presentations': 20})
+        self.assertEqual(env['MAX_CONCURRENT_PRESENTATIONS'], '20')
+        unlimited = dev.runtime_env({**self.config, 'cast_presentations': 0})
+        self.assertEqual(unlimited['MAX_CONCURRENT_PRESENTATIONS'], '0')
+        max_permits = (sys.maxsize * 2 + 1) >> 3
+        at_limit = dev.runtime_env({**self.config, 'cast_presentations': max_permits})
+        self.assertEqual(at_limit['MAX_CONCURRENT_PRESENTATIONS'], str(max_permits))
+        for bad in (-1, 1.5, True, False, '20', max_permits + 1, 1 << 64):
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                ignored = dev.runtime_env({**self.config, 'cast_presentations': bad})
+            self.assertNotIn('MAX_CONCURRENT_PRESENTATIONS', ignored, bad)
+            self.assertIn('cast_presentations', stderr.getvalue(), bad)
 
     def test_profile_images_render_here_once_the_avatar_renderer_is_built(self):
         with patch.dict(os.environ, {}, clear=False), patch.object(dev, 'AVATAR_RENDER_BIN', self.state / 'missing'):

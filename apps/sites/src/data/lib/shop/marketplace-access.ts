@@ -9,7 +9,7 @@ import { useShopCapabilities } from "@dcl/one-ui/apps/shop/capabilities";
 import { shopSession } from "@dcl/one-ui/apps/shop/session";
 
 import { useAuth } from "../auth/index";
-import { primeDappsFlags } from "../feature-flags.browser";
+import "../feature-flags.browser";
 import { currentWalletKind, web3Usable } from "../auth/shop-wallet";
 
 const noSubscription = () => () => {};
@@ -22,7 +22,7 @@ export function useMarketplaceHere(chromeSigner: string | null): boolean {
   const enabled = hydrated && identity !== null;
   // These pages are not the Shop's, so nothing primed the flags: the service would tell this site's own Referer that
   // every flag is off, so they come from this server's reading, as a client navigation into the Shop does.
-  const flag = hostOr("marketplaceFeatures", useRemoteFlagState(REMOTE_FLAG.marketplaceFeatures, enabled, primeDappsFlags));
+  const flag = hostOr("marketplaceFeatures", useRemoteFlagState(REMOTE_FLAG.marketplaceFeatures, enabled));
   const caps = useShopCapabilities();
   const kind = enabled ? currentWalletKind(identity) : null;
   // The Shop's own session rule (an expired identity is signed out), then its Marketplace rule: a guessed web3 is web2.

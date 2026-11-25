@@ -637,9 +637,9 @@ fn extraction_stopped(root: &Path) -> bool {
 /// Where an extraction records the archive it wrote: the SHA-256 of
 /// `node_modules.zip`, which another archive changes and the pin does not.
 /// The record is empty while the extraction runs.
-const ARCHIVE_MARKER: &str = "node_modules/.dcl-one-archive";
+pub(crate) const ARCHIVE_MARKER: &str = "node_modules/.dcl-one-archive";
 
-fn vendored_archive_sha256() -> String {
+pub(crate) fn vendored_archive_sha256() -> String {
     use sha2::Digest as _;
     crate::sdk_cache::hex(sha2::Sha256::digest(VENDORED_NODE_MODULES))
 }

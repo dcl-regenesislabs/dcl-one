@@ -340,6 +340,10 @@ struct SplitState {
     /// edit can flip it between the stub and the real runtime with no registry
     /// key changing.
     script_utils: String,
+    /// Content hash of `sdk_opts.outfile` when last built by this session, so a
+    /// concurrent one-shot `build` (e.g. `--ignoreComposite`) overwriting the
+    /// SDK chunk on disk forces a rebuild before signaling reload.
+    outfile_hash: Option<u64>,
     generated_dir: PathBuf,
 }
 
@@ -461,6 +465,8 @@ pub struct BuiltinWatchSession {
     /// rather than bundled, and the smart-item chunk is a separate file.
     prebuilt: Option<crate::prebuilt::Prebuilt>,
     loader: split::Loader,
+    has_scripts: bool,
+    editor_scene: bool,
     typecheck: build::BackgroundCheck,
     type_checking: bool,
     built_in: bool,
@@ -473,34 +479,47 @@ impl BuiltinWatchSession {
         initial_build: bool,
         steps: &mut ux::Steps,
     ) -> Result<Self> {
-        let mut staged = build::stage(&project, opts, &project.root)?;
-        staged.loader.write()?;
-        if initial_build {
-            steps.done(format!(
-                "Loader stub saved {}",
-                ux::rel_to(&project.root, &staged.loader.outfile)
-            ));
-            let smart = build::emit_chunks(&project, &staged, &project.root, steps).await?;
-            if smart {
-                staged.loader.smart_installed = true;
+        let (staged, registry, script_utils, outfile_hash) = {
+            let _lock = build::acquire_build_lock(&project.root).await?;
+            let mut staged = build::stage(&project, opts, &project.root)?;
+            if initial_build {
+                let smart = build::emit_chunks(&project, &staged, &project.root, steps).await?;
+                staged.loader.smart_installed = smart;
+                staged.loader.write()?;
+                steps.done(format!(
+                    "Loader stub saved {}",
+                    ux::rel_to(&project.root, &staged.loader.outfile)
+                ));
+            } else {
                 staged.loader.write()?;
             }
-        }
+            let registry = split::registry_keys(&project);
+            let script_utils = read_script_utils(&staged.generated.dir);
+            // Only trust the on-disk SDK chunk hash when this session actually built it;
+            // under `--skip-build`, an earlier one-shot build (e.g. `--ignoreComposite`) may
+            // have left a mismatched SDK chunk on disk.
+            let outfile_hash = if initial_build {
+                file_fnv1a(&staged.sdk_opts.outfile)
+            } else {
+                None
+            };
+            (staged, registry, script_utils, outfile_hash)
+        };
         let build::Staged {
             generated,
             prebuilt,
             sdk_opts,
             scene_opts,
             loader,
+            ignore_composite,
         } = staged;
-        let registry = split::registry_keys(&project);
-        let script_utils = read_script_utils(&generated.dir);
         let mut session = Self {
             project,
             es_opts: scene_opts,
-            ignore_composite: opts.ignore_composite,
+            ignore_composite,
             custom_entry_point: opts.custom_entry_point,
             split: SplitState {
+                outfile_hash,
                 sdk_opts,
                 registry,
                 script_utils,
@@ -508,6 +527,8 @@ impl BuiltinWatchSession {
             },
             prebuilt,
             loader,
+            has_scripts: generated.has_scripts,
+            editor_scene: generated.editor_scene,
             typecheck: build::BackgroundCheck::default(),
             type_checking: !opts.skip_type_check,
             built_in: opts.built_in,
@@ -606,57 +627,93 @@ impl BuiltinWatchSession {
             }
             let _attempt = ux::build_attempt();
             let started = Instant::now();
-            self.follow_mp_flag(&paths);
-            let composites_changed = match regenerate_composites(
-                &self.project,
-                self.ignore_composite,
-                self.custom_entry_point,
-                &paths,
-            )
-            .await
             {
-                Err(e) => {
-                    ux::report_build(&watch_regen_error(
-                        e,
-                        "composite rebuild failed \u{2014} watching continues",
-                    ));
+                let _lock = match build::acquire_build_lock(&self.project.root).await {
+                    Ok(lock) => lock,
+                    Err(e) => {
+                        ux::report_build(&e);
+                        continue;
+                    }
+                };
+                self.follow_mp_flag(&paths);
+                let regen = match regenerate_composites(
+                    &self.project,
+                    self.ignore_composite,
+                    self.custom_entry_point,
+                    &paths,
+                )
+                .await
+                {
+                    Err(e) => {
+                        ux::report_build(&watch_regen_error(
+                            e,
+                            "composite rebuild failed \u{2014} watching continues",
+                        ));
+                        continue;
+                    }
+                    Ok(regen) => regen,
+                };
+                self.has_scripts = regen.has_scripts;
+                self.editor_scene = regen.editor_scene;
+                self.loader.max_composite_entity = regen.max_composite_entity;
+                if let Some(chunks) = &self.prebuilt {
+                    if let Err(e) = crate::prebuilt::verify_prebuilt(
+                        &self.project,
+                        chunks,
+                        self.editor_scene || self.has_scripts,
+                    ) {
+                        ux::report_build(&e);
+                        continue;
+                    }
+                } else if !refresh_sdk_chunk_cli(&self.project, &mut self.split).await {
                     continue;
                 }
-                Ok(Some(new_max)) => {
-                    if new_max != self.loader.max_composite_entity {
-                        self.loader.max_composite_entity = new_max;
-                        self.rewrite_loader_stub();
+                let staging = match dcl_scene_authoring::StagedScene::new(&self.es_opts.outfile) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        ux::report_build(&e);
+                        continue;
                     }
-                    true
+                };
+                let mut staged_opts = self.es_opts.clone();
+                staged_opts.outfile = staging.path().to_path_buf();
+                if let Err(e) = esbuild::bundle(&self.project, &staged_opts).await {
+                    ux::report_build(&e);
+                    continue;
                 }
-                Ok(None) => false,
-            };
-            if self.prebuilt.is_none() {
-                refresh_sdk_chunk_cli(&self.project, &mut self.split, composites_changed).await;
-            }
-            if let Err(e) = esbuild::bundle(&self.project, &self.es_opts).await {
-                ux::report_build(&e);
-                continue;
+                let now = match build::prepare_smart_chunk(
+                    &self.project,
+                    self.prebuilt.as_ref(),
+                    &self.project.root,
+                    staging.path(),
+                    &self.loader.paths.smart,
+                    self.editor_scene,
+                    self.has_scripts,
+                ) {
+                    Ok(now) => now,
+                    Err(e) => {
+                        ux::report_build(&e);
+                        continue;
+                    }
+                };
+                if let Err(e) = staging.commit(&self.es_opts.outfile) {
+                    ux::report_build(&e);
+                    continue;
+                }
+                if self.prebuilt.is_some() && !now {
+                    crate::prebuilt::remove_stale_smart_chunk(
+                        &self.project.root,
+                        &self.loader.paths.smart,
+                    );
+                }
+                self.loader.smart_installed = now;
+                self.rewrite_loader_stub();
             }
             tracing::info!(
                 "rebuilt {} in {}",
                 self.es_opts.outfile.display(),
                 ux::fmt_elapsed(started.elapsed())
             );
-            match build::install_smart_chunk(
-                &self.project,
-                self.prebuilt.as_ref(),
-                &self.project.root,
-                &self.loader.paths.scene,
-                &self.loader.paths.smart,
-            ) {
-                Ok(now) if now != self.loader.smart_installed => {
-                    self.loader.smart_installed = now;
-                    self.rewrite_loader_stub();
-                }
-                Ok(_) => {}
-                Err(e) => ux::report_build(&e),
-            }
             ux::note_clocked(format!(
                 "\u{21bb} rebuilt {} ({})",
                 ux::rel_to(&self.project.root, &self.es_opts.outfile),
@@ -676,6 +733,16 @@ fn read_script_utils(generated_dir: &Path) -> String {
     std::fs::read_to_string(generated_dir.join("script-utils.js")).unwrap_or_default()
 }
 
+fn file_fnv1a(path: &Path) -> Option<u64> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    Some(hash)
+}
+
 fn watch_regen_error(e: anyhow::Error, what: &str) -> anyhow::Error {
     UserError::new(
         what.to_string(),
@@ -690,64 +757,75 @@ async fn regenerate_composites(
     ignore_composite: bool,
     custom_entry_point: bool,
     paths: &[PathBuf],
-) -> Result<Option<u32>> {
+) -> Result<entrypoint::Generated> {
+    // Always restore `.dcl-one/*` generated inputs under the build lock so a concurrent
+    // one-shot `build` (for example with `--ignoreComposite`) cannot leave stale
+    // entrypoint or composite files for a subsequent source-only rebuild.
+    let generated = entrypoint::generate(project, ignore_composite, custom_entry_point, true)?;
     let touched = paths
         .iter()
         .any(|p| p.extension().and_then(|e| e.to_str()) == Some("composite"));
-    if !touched {
-        return Ok(None);
-    }
-    let generated = entrypoint::generate(project, ignore_composite, custom_entry_point, true)?;
-    tracing::info!("composites changed, regenerated all-composites.js");
-    if !ignore_composite {
-        match crate::entity_names::write_if_changed(&project.root) {
-            Ok(Some(n)) => tracing::info!(
-                "composites changed, regenerated {} ({n} name(s))",
-                dcl_scene_authoring::entity_names::OUTPUT_PATH
-            ),
-            Ok(None) => {}
-            Err(e) => tracing::warn!(
-                "could not write {}: {e}",
-                dcl_scene_authoring::entity_names::OUTPUT_PATH
-            ),
+    if touched {
+        tracing::info!("composites changed, regenerated all-composites.js");
+        if !ignore_composite {
+            match crate::entity_names::write_if_changed(&project.root) {
+                Ok(Some(n)) => tracing::info!(
+                    "composites changed, regenerated {} ({n} name(s))",
+                    dcl_scene_authoring::entity_names::OUTPUT_PATH
+                ),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    "could not write {}: {e}",
+                    dcl_scene_authoring::entity_names::OUTPUT_PATH
+                ),
+            }
+        }
+        if let Err(e) =
+            crate::data_layer::regenerate_main_crdt(&project.root, ignore_composite).await
+        {
+            ux::report_build(&e);
         }
     }
-    if let Err(e) = crate::data_layer::regenerate_main_crdt(&project.root, ignore_composite).await {
-        ux::report_build(&e);
-    }
-    Ok(Some(generated.max_composite_entity))
+    Ok(generated)
 }
 
-async fn refresh_sdk_chunk_cli(project: &Project, sp: &mut SplitState, composites_changed: bool) {
+fn sdk_chunk_is_fresh(keys: &[&'static str], script_utils: &str, sp: &SplitState) -> bool {
+    let on_disk = file_fnv1a(&sp.sdk_opts.outfile);
+    keys == sp.registry
+        && script_utils == sp.script_utils
+        && on_disk.is_some()
+        && on_disk == sp.outfile_hash
+}
+
+async fn refresh_sdk_chunk_cli(project: &Project, sp: &mut SplitState) -> bool {
     let keys = split::registry_keys(project);
-    let script_utils = match composites_changed {
-        true => read_script_utils(&sp.generated_dir),
-        false => sp.script_utils.clone(),
-    };
-    if keys == sp.registry && script_utils == sp.script_utils {
-        return;
+    let script_utils = read_script_utils(&sp.generated_dir);
+    if sdk_chunk_is_fresh(&keys, &script_utils, sp) {
+        return true;
     }
     if let Err(e) = split::write_generated(project, &sp.generated_dir) {
         ux::report_build(&watch_regen_error(
             e,
             "sdk runtime entry rebuild failed \u{2014} watching continues",
         ));
-        return;
+        return false;
     }
     match crate::sdk_cache::bundle(project, &sp.sdk_opts).await {
         Ok(_) => {
             sp.registry = keys;
             sp.script_utils = script_utils;
-            tracing::info!(
-                "sdk registry changed, rebuilt {}",
-                sp.sdk_opts.outfile.display()
-            );
+            sp.outfile_hash = file_fnv1a(&sp.sdk_opts.outfile);
+            tracing::info!("rebuilt SDK chunk {}", sp.sdk_opts.outfile.display());
             ux::note_clocked(format!(
-                "\u{21bb} rebuilt {} (sdk registry changed)",
+                "\u{21bb} rebuilt {} (sdk chunk refreshed)",
                 ux::rel_to(&project.root, &sp.sdk_opts.outfile)
             ));
+            true
         }
-        Err(e) => ux::report_build(&e),
+        Err(e) => {
+            ux::report_build(&e);
+            false
+        }
     }
 }
 
@@ -1041,5 +1119,148 @@ mod tests {
         assert!(under_root("assets/sky.PNG"));
         assert!(under_root("assets/music.ogg"));
         assert!(!under_root("README.md"));
+    }
+
+    #[tokio::test]
+    async fn regenerate_composites_restores_scripts_after_concurrent_ignore_composite_build() {
+        let dir = std::env::temp_dir().join(format!(
+            "dcl-watch-restore-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("assets/scene/Scripts")).unwrap();
+        std::fs::write(
+            dir.join("scene.json"),
+            r#"{"ecs7":true,"runtimeVersion":"7","main":"bin/index.js","scene":{"parcels":["0,0"],"base":"0,0"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"name":"watch-restore","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/index.ts"),
+            "export function main() {}
+",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("assets/scene/Scripts/Counter.ts"),
+            "export class Counter { start() {} }
+",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("assets/scene/main.composite"),
+            r#"{
+              "version": 1,
+              "components": [
+                {"name": "core::Transform", "data": {}},
+                {
+                  "name": "asset-packs::Script",
+                  "jsonSchema": {"type": "object"},
+                  "data": {
+                    "512": {"json": {"value": [{"path": "assets/scene/Scripts/Counter.ts", "priority": 0}]}}
+                  }
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let project = super::Project::load(&dir).unwrap();
+        // Initial watch setup includes composite scripts.
+        let initial = crate::entrypoint::generate(&project, false, false, true).unwrap();
+        assert!(initial.has_scripts);
+        let ep_path = dir.join(".dcl-one/entrypoint.ts");
+        assert!(
+            std::fs::read_to_string(&ep_path)
+                .unwrap()
+                .contains("Counter.ts")
+        );
+
+        // Concurrent one-shot `build --ignoreComposite` overwrites `.dcl-one/entrypoint.ts`.
+        let ignored = crate::entrypoint::generate(&project, true, false, false).unwrap();
+        assert!(!ignored.has_scripts);
+        assert!(
+            !std::fs::read_to_string(&ep_path)
+                .unwrap()
+                .contains("Counter.ts")
+        );
+
+        // Source-only edit in `watch` (no `.composite` in changed paths) must restore scripts.
+        let restored =
+            super::regenerate_composites(&project, false, false, &[dir.join("src/index.ts")])
+                .await
+                .unwrap();
+        assert!(restored.has_scripts);
+        assert!(
+            std::fs::read_to_string(&ep_path)
+                .unwrap()
+                .contains("Counter.ts")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sdk_chunk_is_fresh_detects_concurrent_overwrite_on_disk() {
+        let dir = std::env::temp_dir().join(format!(
+            "dcl-watch-sdk-fresh-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sdk_out = dir.join("sdk-runtime.js");
+        std::fs::write(&sdk_out, b"// real script runtime").unwrap();
+        let mut sp = super::SplitState {
+            outfile_hash: super::file_fnv1a(&sdk_out),
+            sdk_opts: crate::esbuild::EsbuildOptions {
+                production: false,
+                entrypoint: dir.join("sdk-entry.ts"),
+                outfile: sdk_out.clone(),
+                tsconfig: dir.join("tsconfig.json"),
+                externals: vec![],
+                aliases: vec![],
+            },
+            registry: vec!["@dcl/sdk/ecs"],
+            script_utils: "export function _initializeScripts() { return runScripts(); }".into(),
+            generated_dir: dir.clone(),
+        };
+        assert!(super::sdk_chunk_is_fresh(
+            &sp.registry,
+            &sp.script_utils,
+            &sp
+        ));
+
+        std::fs::write(&sdk_out, b"// stub script runtime").unwrap();
+        assert!(
+            !super::sdk_chunk_is_fresh(&sp.registry, &sp.script_utils, &sp),
+            "on-disk overwrite must invalidate the cached SDK chunk state"
+        );
+
+        std::fs::remove_file(&sdk_out).unwrap();
+        assert!(!super::sdk_chunk_is_fresh(
+            &sp.registry,
+            &sp.script_utils,
+            &sp
+        ));
+
+        std::fs::write(&sdk_out, b"// real script runtime").unwrap();
+        sp.outfile_hash = super::file_fnv1a(&sdk_out);
+        assert!(super::sdk_chunk_is_fresh(
+            &sp.registry,
+            &sp.script_utils,
+            &sp
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

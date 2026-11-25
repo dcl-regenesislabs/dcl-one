@@ -655,7 +655,8 @@ fn video_track_is_now_subscribed(
         LivekitTrackTask(handle),
         VideoFrameReceiver {
             receiver,
-            last_received: 0.,
+            last_automatic: None,
+            last_selected: None,
         },
     ));
 }
@@ -703,6 +704,7 @@ fn start_video_outputs(
             _commands: command_sender,
             video: video_receiver,
             image: output.image.clone(),
+            last_frame: None,
         }
     };
     if let Some(output) = automatic.filter(|_| shown && !has_automatic) {
@@ -735,14 +737,29 @@ fn video_track_is_now_unsubscribed(
 
 #[cfg(target_arch = "wasm32")]
 fn queue_frame_copy(
-    mut automatic: Query<&mut HtmlMediaEntity, (With<Video>, With<Subscribed>)>,
-    mut selected: Query<&mut SelectedHtmlMediaEntity, (With<Video>, With<Subscribed>)>,
+    mut automatic: Query<
+        (&mut HtmlMediaEntity, Option<&ActiveTransmitter>),
+        (With<Video>, With<Subscribed>),
+    >,
+    mut selected: Query<
+        (
+            &mut SelectedHtmlMediaEntity,
+            Option<&SelectedVideoTransmitter>,
+        ),
+        (With<Video>, With<Subscribed>),
+    >,
     mut images: ResMut<Assets<Image>>,
     mut resized: EventWriter<TransmissionImageResized>,
+    time: Res<Time<Real>>,
 ) {
-    let mut update = |output: &mut HtmlMediaEntity| {
+    let now = time.elapsed_secs_f64();
+    let mut update = |output: &mut HtmlMediaEntity, transmitter: Option<&ActiveTransmitter>| {
+        let mut frame = false;
         while let Ok(data) = output.video.try_recv() {
+            // the render world copies the frames into the image itself; only its size is
+            // followed here
             let VideoData::Info(info) = data else {
+                frame = true;
                 continue;
             };
             let Some(image) = images.get_mut(output.image.id()) else {
@@ -756,12 +773,16 @@ fn queue_frame_copy(
             };
             resized.write(TransmissionImageResized);
         }
+        // the element can start playing before the page adopts it, and then reports no state
+        if let Some(transmitter) = transmitter {
+            transmitter.report_frames(frame, &mut output.last_frame, now);
+        }
     };
-    for mut output in &mut automatic {
-        update(&mut output);
+    for (mut output, transmitter) in &mut automatic {
+        update(&mut output, transmitter);
     }
-    for mut output in &mut selected {
-        update(&mut output.0);
+    for (mut output, transmitter) in &mut selected {
+        update(&mut output.0, transmitter.map(|selected| &selected.0));
     }
 }
 
@@ -834,8 +855,6 @@ fn automatic_video_hidden(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-const BUFFER_THRESHOLD: f64 = 1.;
-#[cfg(not(target_arch = "wasm32"))]
 fn copy_frame(
     mut commands: Commands,
     mut tracks: Query<(
@@ -849,23 +868,29 @@ fn copy_frame(
     time: Res<Time<Real>>,
 ) {
     for (entity, automatic, shown, selected, mut receiver) in &mut tracks {
-        let outputs = [automatic.filter(|_| shown), selected.map(|s| &s.0)];
+        let auto_output = automatic.filter(|_| shown);
+        let sel_output = selected.map(|s| &s.0);
+        if auto_output.is_none() {
+            receiver.last_automatic = None;
+        }
+        if sel_output.is_none() {
+            receiver.last_selected = None;
+        }
+        let outputs = [auto_output, sel_output];
         if outputs.iter().all(Option::is_none) {
             continue;
         }
         let mut frame = None;
         loop {
             match receiver.receiver.try_recv() {
-                Ok(new_frame) => {
-                    frame = Some(new_frame);
-                    receiver.last_received = time.elapsed_secs_f64();
-                }
+                Ok(new_frame) => frame = Some(new_frame),
                 Err(mpsc::error::TryRecvError::Empty) => {
-                    if time.elapsed_secs_f64() > receiver.last_received + BUFFER_THRESHOLD {
-                        for output in outputs.into_iter().flatten() {
-                            output.send_if_modified(VideoState::VsBuffering);
-                        }
-                        receiver.last_received = time.elapsed_secs_f64();
+                    let now = time.elapsed_secs_f64();
+                    if let Some(output) = auto_output {
+                        output.report_frames(frame.is_some(), &mut receiver.last_automatic, now);
+                    }
+                    if let Some(output) = sel_output {
+                        output.report_frames(frame.is_some(), &mut receiver.last_selected, now);
                     }
                     break;
                 }
@@ -883,7 +908,6 @@ fn copy_frame(
                 let Some(image) = images.get_mut(output.image.id()) else {
                     continue;
                 };
-                output.send_if_modified(VideoState::VsPlaying);
                 if image.width() != frame.width() || image.height() != frame.height() {
                     image.resize(Extent3d {
                         width: frame.width(),
@@ -1065,7 +1089,8 @@ mod selected_video_tests {
                 Subscribed,
                 VideoFrameReceiver {
                     receiver,
-                    last_received: 0.,
+                    last_automatic: None,
+                    last_selected: None,
                 },
             ))
             .id();

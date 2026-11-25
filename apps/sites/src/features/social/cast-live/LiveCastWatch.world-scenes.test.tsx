@@ -28,8 +28,15 @@ vi.mock("@/data/lib/catalyst/cast", async (original) => ({
   ...cast,
 }));
 vi.mock("@/features/components/auth/signin-store", () => ({ openSignIn }));
-vi.mock("./session", () => ({ joinCast: vi.fn() }));
-vi.mock("./CastStage", () => ({ useCastTracks: () => [], WatcherStage: () => null }));
+vi.mock("./session", async (original) => ({
+  ...(await original<typeof import("./session")>()),
+  joinCast: vi.fn(),
+}));
+vi.mock("./CastStage", () => ({
+  useCastTracks: () => [],
+  useWatcherStage: () => ({ shown: null, next: null }),
+  WatcherStage: () => null,
+}));
 vi.mock("@/data/lib/auth/context", () => ({ useAuth: () => ({ identity: auth.identity }) }));
 vi.mock("@/features/components/chrome/SitesLayout", () => ({ default: ({ children }: { children?: ReactNode }) => <>{children}</> }));
 
@@ -61,8 +68,14 @@ beforeEach(() => {
   auth.identity = { signer: SIGNER };
   cast.getWatcherToken.mockResolvedValue({ url: "wss://lk", token: "jwt", roomId: "room" });
   vi.mocked(joinCast).mockResolvedValue({
+    identity: () => "watch:room:1",
     subscribe: () => () => {},
     disconnected: () => false,
+    removed: () => false,
+    reconnecting: () => null,
+    onAir: () => true,
+    videoOnAir: () => false,
+    undecodable: () => null,
     canPlaybackAudio: () => true,
     participantCount: () => 1,
     disconnect: async () => {},

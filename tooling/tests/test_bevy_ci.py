@@ -424,8 +424,14 @@ class WorkflowTest(unittest.TestCase):
         for name in readers:
             self.assertIn('changes', needs(name), name)
         # The build jobs do not wait for the guards; the jobs that package or publish still do.
-        for name in ('test', 'headless-smoke', 'clippy', 'build-deploy-web'):
+        for name in ('test', 'clippy', 'scene-runtime'):
             self.assertEqual(needs(name), {'changes'}, name)
+        # The two that run or carry what scenes run in wait for the one job that builds it.
+        for name in ('headless-smoke', 'build-deploy-web'):
+            self.assertEqual(needs(name), {'changes', 'scene-runtime'}, name)
+            self.assertIn('uses: ./.github/actions/bevy-explorer-scene-runtime\n', jobs[name], name)
+        self.assertIn("          build: 'true'\n", jobs['scene-runtime'])
+        self.assertEqual(workflow.count("build: 'true'"), 1)
         for name in ('headless-packages', 'images', 'publish-web'):
             self.assertIn('source', needs(name), name)
         # The packages compile beside the web build; only the image assembly waits for it.
@@ -511,7 +517,7 @@ class WorkflowTest(unittest.TestCase):
                       job)
         self.assertIn("verify-engine .cache/bevy-engine ${{ env.BEVY_WEB_OPT == 'optimized' && '--production' || '' }}\n",
                       job)
-        self.assertIn("build-web.py --engine-cache ../../../.cache/bevy-engine "
+        self.assertIn("build-web.py --engine-cache ../../../.cache/bevy-engine --scene-runtime-cache ../../../.cache/scene-runtime "
                       "${{ env.BEVY_WEB_OPT == 'unoptimized' && '--no-opt' || '' }} --shared-build\n", job)
         self.assertIn('          path: .cache/bevy-engine\n'
                       '          key: ${{ steps.engine-cache.outputs.cache-primary-key }}\n', job)
@@ -805,6 +811,27 @@ class SelectionTest(unittest.TestCase):
                 selected = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, set())
+
+    def test_what_scenes_run_in_selects_the_linux_lanes_that_build_or_run_it(self):
+        # The web package carries the scene runtime, the headless engine runs scenes in it and the
+        # Test Suite holds it to V8; it is wasm and text, so no other system and no scene run.
+        for name in ('rendering/bevy-explorer/scene-runtime/js-guest/src/lib.rs',
+                     'rendering/bevy-explorer/scene-runtime/scene_rewrite/tables/7.31.0/Engine',
+                     'rendering/bevy-explorer/scene-runtime/scenes/ui-compare/src/index.ts',
+                     'library/js-sdk-toolchain/packages/@dcl/ecs/src/engine/index.ts',
+                     'library/js-sdk-toolchain/pnpm-lock.yaml',
+                     'apps/bevy-explorer/build-scene-runtime.py'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(name, 'changed')
+                selected = ci.select(before, self.commit())
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
+                                  if selected[lane]}, {'test', 'headless', 'web'})
+        # The SDK's other packages are no input of it.
+        before = self.git('rev-parse', 'HEAD')
+        self.write('library/js-sdk-toolchain/packages/@dcl/sdk-commands/src/index.ts', 'changed')
+        selected = ci.select(before, self.commit())
+        self.assertFalse(any(selected[lane] for lane in (*ci.LANES, 'native-matrix', 'scenes')))
 
     def test_web_change_cannot_hide_a_native_or_shared_input_change(self):
         self.write('rendering/bevy-explorer/source/react-web/src/App.tsx', 'web edit')
@@ -1684,7 +1711,8 @@ class PathListTest(unittest.TestCase):
                                        *ci.HARNESS_WEB_READS, *ci.PROVENANCE_INPUTS, ci.PATCHES, ci.SOURCE,
                                        *('apps/bevy-explorer/' + name for name in ci.APP_INPUTS)}
         found['tooling/play-artifact.py'] = {*artifact.INPUTS, artifact.SOURCE, artifact.VENDOR,
-                                             artifact.PROTO, artifact.HUD, artifact.BINDINGS}
+                                             artifact.PROTO, artifact.HUD, artifact.BINDINGS,
+                                             *artifact.SCENE_RUNTIME}
         found['tooling/ci-local.py'] = set(local.workflow_paths('bevy-explorer-headless.yml', source=ci.ROOT))
         return found
 

@@ -107,6 +107,13 @@ does that where it has not been done, and `just wasm` copies them to
 `deploy/web/engine/pkg-guest` and `pkg-rewrite`, where the page fetches them, with the rewrite
 built as a module of its own. Without them no JavaScript scene starts.
 
+A distributable build takes them from `apps/bevy-explorer/build-scene-runtime.py`, which builds
+the same four files and places them for a native client, for the web, or both. `build-web.py`
+runs it, and the web package is refused without them. In CI one job, `Scene runtime`, builds
+them and keeps them in the cache under a key of what they are built from
+(`SCENE_RUNTIME` in `tooling/play-artifact.py`); the web build and the headless smoke test take
+them from there (`.github/actions/bevy-explorer-scene-runtime`).
+
 ## Debugging a scene's JavaScript
 
 Run scenes outside the container:

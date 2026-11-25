@@ -19,6 +19,17 @@ let
       /rendering/bevy-explorer/source
       /rendering/bevy-explorer/vendor
       /library/protocol/proto
+      # what the scene runtime in the package is built from (tooling/play-artifact.py, SCENE_RUNTIME)
+      /rendering/bevy-explorer/scene-runtime/js-guest /rendering/bevy-explorer/scene-runtime/ui-nodes
+      /rendering/bevy-explorer/scene-runtime/scene_rewrite /rendering/bevy-explorer/scene-runtime/rewrite-library
+      /rendering/bevy-explorer/scene-runtime/build_js_guest.sh
+      /library/protocol/package.json /library/protocol/pnpm-lock.yaml /library/protocol/pnpm-workspace.yaml
+      /library/protocol/scripts
+      # (as text: a path written out cannot hold an @)
+      "/library/js-sdk-toolchain/packages/@dcl/ecs" "/library/js-sdk-toolchain/packages/@dcl/react-ecs"
+      /library/js-sdk-toolchain/scripts /library/js-sdk-toolchain/Makefile /library/js-sdk-toolchain/package.json
+      /library/js-sdk-toolchain/pnpm-lock.yaml /library/js-sdk-toolchain/pnpm-workspace.yaml
+      /apps/bevy-explorer/build-scene-runtime.py /.github/actions/bevy-explorer-scene-runtime/action.yml
       /library/hashing
       /apps/creator-hub/packages/zip-extract
       /apps/bevy-explorer/build-web.py /apps/bevy-explorer/install-linux-deps.py

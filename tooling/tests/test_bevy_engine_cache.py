@@ -215,6 +215,11 @@ class EngineCacheTests(unittest.TestCase):
             calls.append(args)
             if args[0] == 'wasm-pack' or args[:2] == ('bash', './scripts/gen-ts-bindings.sh'):
                 self.outputs()
+            elif args[1:3] == (str(app / 'build-scene-runtime.py'), '--web'):
+                for name in ('pkg-guest/js_guest.wasm', 'pkg-rewrite/scene_rewrite.wasm',
+                             'pkg-rewrite/tables.txt', 'pkg-rewrite/library.js'):
+                    self.write(artifact.SOURCE + 'deploy/web/engine/' + name,
+                               b'\0asm\x01\0\0\0fixture' if name.endswith('.wasm') else 'fixture')
             elif args[0] == 'node':
                 self.write(artifact.SOURCE + 'target/sandbox-worker.meta.json',
                            json.dumps({'outputs': {'worker': {'entryPoint': 'worker.js', 'exports': []}}}))
@@ -235,6 +240,8 @@ class EngineCacheTests(unittest.TestCase):
         self.assertFalse(any(c[0] in ('wasm-pack', 'bash') for c in calls))
         self.assertNotIn(('corepack', 'pnpm@12.21.0', '--dir', 'react-web', 'run', 'test:shared-inputs'), calls)
         self.assertIn(('node', './react-web/scripts/shared-inputs.mjs', '--check'), calls)
+        # What scenes run in is placed by its own script, which builds it where no build is handed over.
+        self.assertIn((sys.executable, str(app / 'build-scene-runtime.py'), '--web', '--sdk'), calls)
         self.assertIn(('corepack', 'pnpm@12.21.0', '--dir', 'react-web', 'run', 'test'), calls)
         self.assertIn(('corepack', 'pnpm@12.21.0', '--dir', 'react-web', 'run', 'build'), calls)
         self.assertIn(('corepack', 'pnpm@12.21.0', '--dir', 'react-web/bridge-scene', 'run', 'bundle'), calls)

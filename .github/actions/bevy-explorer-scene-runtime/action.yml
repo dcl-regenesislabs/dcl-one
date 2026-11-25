@@ -1,0 +1,66 @@
+name: Scene runtime
+description: >-
+  What scenes run in (apps/bevy-explorer/build-scene-runtime.py: the interpreter guest, and the
+  rewrite's tables, library and web module), kept in the Actions cache under the key of what it
+  is built from and placed where a client reads it. One job of a workflow builds it
+  (build: true, on Linux) and saves it; every other job that needs it names that job in its
+  needs and takes the build from the cache, failing where the cache has none for its tree.
+inputs:
+  place:
+    description: >-
+      Where to place it: --native (assets/scene-runtime), --web (deploy/web/engine/pkg-guest and
+      pkg-rewrite), or nothing for both
+    default: ''
+  build:
+    description: Build it where the cache has no build for these inputs
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: echo "key=bevy-scene-runtime-$(python3 "$GITHUB_WORKSPACE/apps/bevy-explorer/build-scene-runtime.py" key)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .cache/scene-runtime
+        key: ${{ steps.key.outputs.key }}
+        # wasm and text: a build made on Linux is the one every system takes
+        enableCrossOsArchive: true
+    # The toolchain the web engine is built with, beside the job's own and not in its place: the
+    # steps that follow keep their default.
+    - if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: rustup toolchain install nightly-2026-04-15 --profile minimal --target wasm32-unknown-unknown --component llvm-tools
+    # QuickJS is C: a compiler that targets wasm32 (the guest carries its own libc), and protoc
+    # for the guest's description of what a scene can call.
+    - if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: ./.github/actions/bevy-explorer-clang
+    - if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: ./.github/actions/bevy-explorer-tools
+    # The rewrite's library is built from the SDK in this repository, with the SDK's bundler.
+    - if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: 24.16.0
+    - if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        RUSTUP_TOOLCHAIN: nightly-2026-04-15
+      run: |
+        corepack enable
+        export CC_wasm32_unknown_unknown="$CC"
+        export AR_wasm32_unknown_unknown="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-ar"
+        python3 "$GITHUB_WORKSPACE/apps/bevy-explorer/build-scene-runtime.py" \
+          --cache "$GITHUB_WORKSPACE/.cache/scene-runtime" --sdk ${{ inputs.place }}
+    - if: inputs.build == 'true' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .cache/scene-runtime
+        key: ${{ steps.key.outputs.key }}
+        enableCrossOsArchive: true
+    - if: inputs.build != 'true' || steps.cache.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        python3 "$GITHUB_WORKSPACE/apps/bevy-explorer/build-scene-runtime.py" \
+          --cache "$GITHUB_WORKSPACE/.cache/scene-runtime" --require-cache ${{ inputs.place }}

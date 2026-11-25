@@ -31,6 +31,7 @@
       - .github/workflows/bevy-explorer-*.yml
       - .github/actions/bevy-explorer-ci-status/**
       - .github/actions/bevy-explorer-tools/**
+      - .github/actions/bevy-explorer-scene-runtime/**
       - flake.*
       - rendering/bevy-explorer/**
       - rendering/avatar-preview/**
@@ -191,6 +192,21 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 tooling/bevy-ci.py consumer-plan
     timeout-minutes: 10
+  scene-runtime:
+    # What scenes run in is built once, here, and kept in the cache by the key of its inputs: the
+    # jobs that need it name this one and take it from there (.github/actions/bevy-explorer-scene-runtime).
+    if: needs.changes.outputs.headless == 'true' || needs.changes.outputs.web == 'true'
+    name: Scene runtime
+    runs-on: ${{ vars.RUNNER_LINUX_X86_UBUNTU_24_04 || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the scene runtime, or find it built
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          build: 'true'
+    timeout-minutes: 40
+    needs:
+      - changes
   test:
     name: Test Suite
     needs:
@@ -570,6 +586,11 @@ jobs:
         run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target
       - name: Strip the Linux distribution before testing
         run: strip ../../../apps/bevy-explorer/dist/headless/native/headless ../../../apps/bevy-explorer/dist/headless/native/dcl_deno_ipc
+      # The sidecar runs scenes in the interpreter guest, which it reads from assets/scene-runtime.
+      - name: Place the scene runtime
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          place: --native
       - name: Smoke test
         run: |
           set -o pipefail
@@ -673,6 +694,7 @@ jobs:
     timeout-minutes: 100
     needs:
       - changes
+      - scene-runtime
   fmt:
     if: github.event.action != 'closed'
     name: Rustfmt
@@ -1061,10 +1083,14 @@ jobs:
           key: bevy-web-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rendering/bevy-explorer/source/react-web/pnpm-lock.yaml', 'rendering/bevy-explorer/source/react-web/bridge-scene/pnpm-lock.yaml') }}
           restore-keys: |
             bevy-web-pnpm-${{ runner.os }}-${{ runner.arch }}-
+      - name: Take the scene runtime from its job
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          place: --web
       - name: Build and test the local web app
         env:
           pnpm_config_store_dir: ${{ runner.temp }}/pnpm-store
-        run: python3 ../../../apps/bevy-explorer/build-web.py --engine-cache ../../../.cache/bevy-engine ${{ env.BEVY_WEB_OPT == 'unoptimized' && '--no-opt' || '' }} --shared-build
+        run: python3 ../../../apps/bevy-explorer/build-web.py --engine-cache ../../../.cache/bevy-engine --scene-runtime-cache ../../../.cache/scene-runtime ${{ env.BEVY_WEB_OPT == 'unoptimized' && '--no-opt' || '' }} --shared-build
       - name: Save the pnpm store from main
         if: github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1127,6 +1153,7 @@ jobs:
     timeout-minutes: 100
     needs:
       - changes
+      - scene-runtime
   package-web:
     name: Web package for the CDN
     # Off the web producer's path: the images job, Sites' imports and the benchmark wait for the
@@ -1500,7 +1527,7 @@ jobs:
   # draft and an unmerged close must not leave a pass or a skip behind.
   gate:
     name: Explorer CI gate
-    needs: [source, changes, fmt, toml, clippy, test, relay-wake, headless-smoke, build-deploy-web, package-web, images-compile, images]
+    needs: [source, changes, fmt, toml, clippy, scene-runtime, test, relay-wake, headless-smoke, build-deploy-web, package-web, images-compile, images]
     if: ${{ always() && !(github.event.action == 'closed' && github.event.pull_request.merged) }}
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     timeout-minutes: 5

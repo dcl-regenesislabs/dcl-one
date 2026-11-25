@@ -22,6 +22,21 @@ PROTO = 'library/protocol/proto/'
 # load, and Creator Hub's zip-extract, which its pnpm-workspace.yaml puts in place of extract-zip.
 BRIDGE_INPUTS = ('library/hashing/', 'apps/creator-hub/packages/zip-extract/')
 HUD = SOURCE + 'react-web/src/'
+# What the scene runtime in the package is built from (apps/bevy-explorer/build-scene-runtime.py,
+# which keys its build by these): the interpreter guest and the rewrite, the two sets of protocol
+# definitions the guest describes its calls from, and the SDK sources the rewrite's library is.
+RUNTIME = 'rendering/bevy-explorer/scene-runtime/'
+SDK = 'library/js-sdk-toolchain/'
+SCENE_RUNTIME = (RUNTIME + 'js-guest/', RUNTIME + 'ui-nodes/', RUNTIME + 'scene_rewrite/',
+                 RUNTIME + 'rewrite-library/', RUNTIME + 'build_js_guest.sh',
+                 SOURCE + 'crates/dcl_js/proto/', PROTO,
+                 'library/protocol/package.json', 'library/protocol/pnpm-lock.yaml',
+                 'library/protocol/pnpm-workspace.yaml', 'library/protocol/scripts/',
+                 SDK + 'packages/@dcl/ecs/', SDK + 'packages/@dcl/react-ecs/', SDK + 'scripts/',
+                 SDK + 'Makefile', SDK + 'package.json', SDK + 'pnpm-lock.yaml', SDK + 'pnpm-workspace.yaml',
+                 'apps/bevy-explorer/build-scene-runtime.py',
+                 # the toolchain it is built with in CI
+                 '.github/actions/bevy-explorer-scene-runtime/action.yml')
 # The ts-rs bindings both HUD hosts compile (scripts/gen-ts-bindings.sh writes them; tracked).
 BINDINGS = 'library/explorer-core/engine/generated'
 # Shared inputs come from the checked compiler/resolver graph, never a directory allowlist.
@@ -47,6 +62,8 @@ TOOLCHAINS = ('rust-toolchain', 'rust-toolchain.toml')
 BUILD_ENV = ('BEVY_SEGMENT_WRITE_KEY', 'BEVY_ANALYTICS_DEV')
 REQUIRED = ('engine/pkg/webgpu_build_bg.wasm', 'engine/pkg/webgpu_build.js',
             'engine/pkg/manifest.json', 'engine/pkg-scene/dcl_scene_wasm_bg.wasm',
+            'engine/pkg-guest/js_guest.wasm', 'engine/pkg-rewrite/scene_rewrite.wasm',
+            'engine/pkg-rewrite/tables.txt', 'engine/pkg-rewrite/library.js',
             'engine/headless.html', 'bridge-scene/static/BevyExplorerUI/about',
             'service_worker.js', 'preview_realm.js')
 ENGINE_PARTS = {
@@ -83,6 +100,8 @@ def input_files(root=ROOT, revision=None, engine_only=False):
                 SOURCE + 'deploy/web/package.json', SOURCE + 'deploy/web/package-lock.json')):
             # Web npm metadata still invalidates the assembled artifact, not WASM.
             return False
+        if not engine_only and path.startswith(SCENE_RUNTIME):
+            return True
         return (path.startswith((SOURCE, VENDOR, PROTO, '.cargo/')) or path in shared or path in INPUTS
                 # bevy-ci.py selects the web lane for these paths and drops markdown.
                 or (not engine_only and ((path.startswith(BRIDGE_INPUTS) and not path.endswith('.md'))
@@ -128,8 +147,9 @@ def input_files(root=ROOT, revision=None, engine_only=False):
                        if p.is_file()]
             tracked += list(INPUTS) + list(shared)
             if not engine_only:
-                tracked += [p.relative_to(root).as_posix() for base in BRIDGE_INPUTS
-                            for p in (root / base).rglob('*') if p.is_file()]
+                tracked += [p.relative_to(root).as_posix() for base in (*BRIDGE_INPUTS, *SCENE_RUNTIME)
+                            for p in ([root / base] if (root / base).is_file() else (root / base).rglob('*'))
+                            if p.is_file()]
                 if (root / 'tooling/check-local-hashing.mjs').is_file():
                     tracked.append('tooling/check-local-hashing.mjs')
             tracked += [name for name in TOOLCHAINS if (root / name).is_file()]

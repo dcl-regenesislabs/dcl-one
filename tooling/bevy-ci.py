@@ -36,7 +36,14 @@ PATCH_TOOL = 'tooling/patched-sources.py'
 # The in-tree exact-bytes crates and the tools that prove them against their public repositories.
 PROVENANCE_INPUTS = ('rendering/bevy-explorer/vendor', 'tooling/vendor-provenance.py', 'tooling/enet-provenance.py')
 TOOLS_INPUTS = ('flake.nix', 'flake.lock', 'infra/packages/default.nix', 'infra/packages/tools.nix', '.github/actions/bevy-explorer-tools')
+# What scenes run in (rendering/bevy-explorer/scene-runtime) is built from that folder, the
+# protocol and the SDK: tooling/play-artifact.py lists the inputs, and the folder also holds the
+# scenes and tools the container's tests play.
+SCENE_RUNTIME = _artifact.RUNTIME.rstrip('/')
+SCENE_RUNTIME_INPUTS = tuple(path for path in _artifact.SCENE_RUNTIME
+                             if not path.startswith((_artifact.RUNTIME, _artifact.SOURCE, _artifact.PROTO, 'apps/')))
 INPUTS = ('rendering/bevy-explorer/source', PATCHES + '/bevy', 'rendering/bevy-explorer/vendor', 'library/vendor/rusty_enet', 'tooling/dev-regressions*', 'library/protocol/proto', 'apps/bevy-explorer',
+          SCENE_RUNTIME, *SCENE_RUNTIME_INPUTS,
           'infra/gateway', *GATEWAY_HUD_INPUTS, *TOOLS_INPUTS,
           'tooling/bevy-ci.py', 'tooling/bevy-dead-code-check.py', 'tooling/hud_shared_inputs.py', 'tooling/ci_paths.py', 'tooling/bevy-mtimes.py', 'tooling/bevy-target-cache.py', PATCH_TOOL, 'tooling/play-artifact.py', 'tooling/tests/test_play_*.py',
           'library/hashing', 'tooling/check-local-hashing.mjs', 'apps/creator-hub/packages/zip-extract',
@@ -56,7 +63,9 @@ IMAGES_INPUTS = (
     'flake.*',
     'rendering/bevy-explorer/source/**',
     'rendering/bevy-explorer/vendor/**',
+    'rendering/bevy-explorer/scene-runtime/**',
     'apps/bevy-explorer/build-web.py',
+    'apps/bevy-explorer/build-scene-runtime.py',
     'apps/bevy-explorer/install-*',
     '.github/workflows/bevy-explorer-ci.yml',
     '.github/actions/bevy-explorer-tools/**',
@@ -137,6 +146,9 @@ APP_INPUTS = {
     'Makefile': ('web', 'headless'),
     # Each producer has its own build script; web edits must not rebuild headless.
     'build-web.py': ('web',),
+    # What scenes run in: the web package carries it, the headless engine runs scenes in it and
+    # the Test Suite holds it to V8.
+    'build-scene-runtime.py': ('test', 'headless', 'web'),
     'install-web-tools.py': ('web',),
     'build-headless.py': ('headless',),
     'install-linux-deps.py': (*LANES, 'scenes'),
@@ -353,6 +365,10 @@ def select(base, head):
         elif path.startswith('infra/gateway/') or path in GATEWAY_HUD_INPUTS:
             # The Linux Test Suite compares Explorer and HUD routing with the nginx map.
             affected = ('test',)
+        elif path.startswith(SCENE_RUNTIME + '/') or path.startswith(SCENE_RUNTIME_INPUTS):
+            # The scene runtime is wasm and text, the same on every system: Linux builds it once
+            # for the web package, the headless engine and the container's tests.
+            affected = ('test', 'headless', 'web')
         elif path in HARNESS_WEB_READS:
             # The web lane builds and tests these files; the Test Suite runs the harness tests,
             # which read them (the sender the benchmark runner's receiver must accept, the guest's

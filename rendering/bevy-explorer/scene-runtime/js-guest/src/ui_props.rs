@@ -231,17 +231,20 @@ impl TransformRead<'_> {
     }
 }
 
+/// A background's texture: whether it is a player's portrait, what it is of, how it wraps and
+/// is filtered.
+type TextureRead<'js> = (
+    bool,
+    Option<Str<'js>>,
+    Option<TextureWrap>,
+    Option<TextureFilter>,
+);
+
 /// A `uiBackground` that is there, with what it borrows.
 #[derive(Default)]
 pub(crate) struct BackgroundRead<'js> {
     rest: Background<'static>,
-    // whether it is a player's portrait, what it is of, how it wraps and is filtered
-    texture: Option<(
-        bool,
-        Option<Str<'js>>,
-        Option<TextureWrap>,
-        Option<TextureFilter>,
-    )>,
+    texture: Option<TextureRead<'js>>,
     // what a video player is showing, where it is neither of those: the player's entity
     video: Option<(u32, Option<TextureWrap>, Option<TextureFilter>)>,
     uvs: Vec<f32>,
@@ -793,10 +796,10 @@ impl<'js> Keys<'js> {
             Some(Length::Percent(before("%")?))
         } else if text.ends_with("px") {
             Some(Length::Px(before("px")?))
-        } else if text.ends_with("vw") {
-            Some(Length::Vw(self.to_number(&text[..text.len() - 2])?))
-        } else if text.ends_with("vh") {
-            Some(Length::Vh(self.to_number(&text[..text.len() - 2])?))
+        } else if let Some(number) = text.strip_suffix("vw") {
+            Some(Length::Vw(self.to_number(number)?))
+        } else if let Some(number) = text.strip_suffix("vh") {
+            Some(Length::Vh(self.to_number(number)?))
         } else {
             None
         })

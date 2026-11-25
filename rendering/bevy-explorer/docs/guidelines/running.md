@@ -332,6 +332,9 @@ State, in every build:
   `filteredOutboundCrdt` and `invalidMessages` cover the engine's message policy across channels;
   `binaryPayloadLimit` is 13,269 bytes on egress. Counters are cumulative since startup, and
   filtering counts packets whose CRDT records changed.
+- `/scene_profile [seconds]`: the functions the script of the scene the player stands in
+  spent its time in, the Scene Script Profile debug section's reading
+  ([what it measures](scene-container.md#where-a-scenes-script-time-goes)).
 - `/item_purchase_state`: the scene item purchase (`openExplorerUi` with `EU_ITEM_PURCHASE`) as
   JSON, the Scene item purchase debug section's source: `hudListeners` (HUDs subscribed to
   requests; with none, a request is answered `REJECTED_FEATURE_DISABLED`), `active` (the request

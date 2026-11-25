@@ -48,7 +48,11 @@ fn main() {
             APIS.iter()
                 .map(|api| proto.join(format!("decentraland/kernel/apis/{api}.proto"))),
         )
-        .args(HOST_APIS.iter().map(|api| host.join(format!("{api}.proto"))))
+        .args(
+            HOST_APIS
+                .iter()
+                .map(|api| host.join(format!("{api}.proto"))),
+        )
         .status()
         .expect("protoc, to describe the scene API");
     assert!(status.success(), "protoc failed");

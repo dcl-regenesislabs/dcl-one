@@ -23,7 +23,10 @@ scene's sandbox worker.
 - **JavaScript scenes** run in an interpreter guest (QuickJS built to wasm). It carries a
   native core that an SDK built from `library/js-sdk-toolchain` hands its components, stores
   and user interface to. A deployed scene is rewritten as it starts onto that core where the
-  rewrite knows its SDK build, and runs as it is, interpreted, where it does not.
+  rewrite knows its SDK build, and runs as it is, interpreted, where it does not. The
+  rewrite also replaces methods of a library a scene carries (the physics library cannon-es)
+  with native code in the guest, which has to give the result the method gives and leaves the
+  method to the scene's own code wherever it is not sure that it does.
 - **V8 stays**, for debugging a scene's JavaScript: behind the sidecar's `v8` feature on
   native (`--v8`), which the default build leaves out, and as the `sceneJs` page parameter on
   web, which is put to the user before the page boots because a scene is less tightly confined

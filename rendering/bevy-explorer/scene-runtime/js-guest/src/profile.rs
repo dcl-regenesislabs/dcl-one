@@ -260,7 +260,7 @@ unsafe fn stack(ctx: *mut qjs::JSContext) -> Option<String> {
     let mut length = 0;
     let text = qjs::JS_ToCStringLen(ctx, &mut length, stack);
     let read = (!text.is_null()).then(|| {
-        let bytes = std::slice::from_raw_parts(text.cast::<u8>(), length as usize);
+        let bytes = std::slice::from_raw_parts(text.cast::<u8>(), length);
         let read = String::from_utf8_lossy(bytes).into_owned();
         qjs::JS_FreeCString(ctx, text);
         read

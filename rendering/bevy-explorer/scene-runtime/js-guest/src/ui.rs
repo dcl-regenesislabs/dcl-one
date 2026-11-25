@@ -1057,7 +1057,7 @@ fn shown(state: &mut Entity, value: &Option<Option<String>>) -> Option<String> {
     let now = value.clone().flatten();
     let reported = REPORTED.with(|reported| reported.borrow().get(&state.entity).cloned());
     let echo = reported.is_some_and(|reported| reported == now);
-    let empty = |value: &Option<String>| value.as_deref().map_or(true, str::is_empty);
+    let empty = |value: &Option<String>| value.as_deref().is_none_or(str::is_empty);
     match &mut state.input {
         None => {
             let shown = if echo { None } else { now.clone() };

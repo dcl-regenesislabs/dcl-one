@@ -38,6 +38,12 @@ gap writes ordinary objects and arrays from how the interpreter keeps them
 show (`json_stringify_writes_what_v8_writes`) and over a third of a million numbers
 (`a_number_in_json_is_written_as_a_number_is`).
 
+`cannon.rs` holds the guest's native code for a physics library a scene carries
+(`scene-runtime/js-guest/src/cannon.rs`) to the method it stands for: a solve done whole
+leaves every body and every equation as the method leaves them, to the last bit, and where
+the guest is not sure it says so and has changed nothing. The method is written out in the
+test's script, not taken from the library.
+
 `bevy_explorer_api.rs` holds the system scene's API in the guest to V8's. To play the bridge
 scene in both and compare what each sends:
 

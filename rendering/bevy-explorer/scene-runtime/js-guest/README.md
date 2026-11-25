@@ -93,6 +93,20 @@ handed where the scene's time went. How the hosts run it and what it can call is
   tween system asks under a number of its own. What the core cannot know is a value changed
   through a reference a scene kept, with nothing said to the component: see
   the `tween-stale-reference` case of `ui-compare`.
+- `src/cannon.rs`: parts of cannon-es, the physics library scenes carry, done in place of the
+  scene's own copy of them (`cannon` on that core; `../rewrite-library/lib/cannon.ts` calls
+  it, from a method the rewrite replaced). The library's objects stay the scene's. Each
+  function reads what it needs of them, does what the method it stands for does and writes
+  the result where the method writes it: the pairs of a sweep along an axis, a sphere against
+  a mesh, two hulls against each other, and a solve, which is done whole where every equation
+  is a contact's or a friction's and a pass at a time otherwise. It is the same numbers by the
+  same arithmetic in the same order; where a function is not sure of what it was handed it
+  changes nothing and says so, and the scene's own method runs.
+- `src/places.rs`: a scene's objects read by where the interpreter keeps their fields, for
+  that code. Objects made alike keep a field at the same place
+  (`quickjs-plain-places.patch`), so the place one object had a field at is tried on the
+  next, and the name is looked up only where that was not it. A field an object does not have
+  for itself, a getter and a proxy are asked for by name, as before.
 - `src/profile.rs`: where a scene's script time goes, for `/scene_profile`. Between
   `dcl_profile_start(interval_ms)` and `dcl_profile_stop()`, which a host calls between entry
   points, the running script's stack is noted each `interval_ms` of the time the guest spends

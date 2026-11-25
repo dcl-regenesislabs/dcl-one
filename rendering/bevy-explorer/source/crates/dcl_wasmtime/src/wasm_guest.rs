@@ -217,10 +217,13 @@ pub(crate) fn for_the_interpreter(
     let start = Instant::now();
     match rewriter.rewrite(&scene_js.0) {
         Ok(rewritten) => {
+            // with the methods of a library it carries that were replaced, as the web host says
+            let mut found = rewritten.versions;
+            found.extend(rewritten.carried);
             info!(
                 "[{hash}] {title}: rewritten onto the native core in {:?}, as sdk {} ({} -> {} bytes)",
                 start.elapsed(),
-                rewritten.versions.join(", "),
+                found.join(", "),
                 scene_js.0.len(),
                 rewritten.text.len()
             );

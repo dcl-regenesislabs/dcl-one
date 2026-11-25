@@ -15,9 +15,11 @@ workspace, beside this folder.
   through.
 - `scene_rewrite`: the rewrite of a deployed bundle onto the guest's native core, as a library
   for the native host, a module of its own for the web, and a tool. `scene_rewrite/tables` is
-  what it has learnt of each SDK build, a folder to a build.
+  what it has learnt of each SDK build, a folder to a build, and of a library scenes carry
+  whose methods it replaces (`cannon-es@0.20.0`).
 - `rewrite-library`: what a rewritten bundle is given in place of its SDK's engine: this
-  repository's cooperative `@dcl/ecs` engine and a little around it (`lib/library.ts`).
+  repository's cooperative `@dcl/ecs` engine and a little around it (`lib/library.ts`), and
+  what the replaced methods of a library it carries call (`lib/cannon.ts`).
 - `scenes`: the scenes the tests and a client play (below).
 - `rewrite-inputs`: what `tools/build_rewrite_inputs.sh` builds the rewrite's test bundles from.
 - `tools`: scripts for building, serving and looking at scenes.

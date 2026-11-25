@@ -260,8 +260,8 @@ pub fn has<'js>(
         };
         let matches = |result: &Recent| {
             result.timestamp > from
-                && state.map_or(true, |state| result.state == state)
-                && button.map_or(true, |button| result.button == button)
+                && state.is_none_or(|state| result.state == state)
+                && button.is_none_or(|button| result.button == button)
         };
         match entity {
             Some(entity) => input

@@ -75,6 +75,30 @@ an older SDK's engine, which the guest would interpret. Where the rewrite
 replaced as it starts by a library that works with the core; any other scene runs as it is.
 Each scene logs which it was.
 
+### A library a scene carries
+
+A bundle carries other libraries besides the SDK, and the guest interprets them. A scene that
+is rewritten also has some methods of one of them replaced: the physics library cannon-es,
+which does most of the work of a tick in the scenes that use it.
+
+- The rewrite knows a method by the print of its body
+  (`../scene-runtime/scene_rewrite/src/carried.rs`, `scene_rewrite/tables/cannon-es@0.20.0`),
+  and by the prints of the methods whose work goes with it. A bundle that has all of those
+  has the method replaced, whichever release it was built from; one that does not keeps it.
+  The methods are `SAPBroadphase.collisionPairs`, `Narrowphase.sphereTrimesh`,
+  `Narrowphase.convexConvex`, `GSSolver.solve` and `ArrayCollisionMatrix.reset`.
+- A replaced method calls the rewrite's library
+  (`../scene-runtime/rewrite-library/lib/cannon.ts`), which calls the guest's native code
+  (`cannon` on the core: `../scene-runtime/js-guest/src/cannon.rs`). The library's objects
+  stay the scene's: the native code reads them, does the method's work and writes the result
+  where the method writes it.
+- The result has to be the method's own: the same numbers by the same arithmetic in the same
+  order, and what is added to a list in the order the method adds it. Where the native code
+  is not sure of what it was handed (a field that is not a number, an object whose methods
+  are no longer the library's), it changes nothing and the method's own body runs, which the
+  bundle keeps.
+- Each scene logs which methods were replaced.
+
 ## What a client needs built
 
 `just scene-runtime` builds the interpreter guest, the rewrite's packed tables and its library

@@ -321,14 +321,7 @@ export function createComponentDefinitionFromSchema<T>(
     return coreHoldsValues ? core!.bytes(componentId, entity) : undefined
   }
 
-  let getCrdtUpdates = createGetCrdtMessagesForLww(
-    componentId,
-    timestamps,
-    dirtyIterator,
-    schema,
-    data,
-    lastSentData
-  )
+  let getCrdtUpdates = createGetCrdtMessagesForLww(componentId, timestamps, dirtyIterator, schema, data, lastSentData)
   let updateFromCrdt = createUpdateLwwFromCrdt(componentId, timestamps, schema, data, lastSentData, receivedIsNotSent)
   let forceUpdateFromCrdt = createForceUpdateLwwFromCrdt(componentId, timestamps, schema, data)
   let dryRunUpdateFromCrdt = createCrdtRuleValidator(timestamps, schema, data, lastSentData)
@@ -661,8 +654,8 @@ export function createComponentDefinitionFromSchema<T>(
         description.serializationType === 'transform'
           ? 'transform'
           : description.serializationType === 'protocol-buffer'
-          ? description.protocolBuffer
-          : undefined
+            ? description.protocolBuffer
+            : undefined
       // A core that keeps the stores takes this one's, whatever writes the component, and
       // says whether it will also write it. That it may only before anything is sent, as below.
       if (offered.store) {

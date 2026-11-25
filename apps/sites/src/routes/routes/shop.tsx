@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Outlet, useMatches } from "react-router";
 import { RemoteFlagsProvider } from "@dcl/one-ui/apps/shop/remote-flags";
 
+import { readDappsFlags } from "@/data/lib/feature-flags.browser";
 import type { ShopPageData } from "@/data/lib/shop/pages";
 
 import SitesShopFrame from "../shop/host";
@@ -24,7 +25,7 @@ export default function ShopLayout() {
     [featureFlags, featureFlagVariants],
   );
   return (
-    <RemoteFlagsProvider answer={answer}>
+    <RemoteFlagsProvider answer={answer} reader={readDappsFlags}>
       <SitesShopFrame>
         <Outlet />
       </SitesShopFrame>

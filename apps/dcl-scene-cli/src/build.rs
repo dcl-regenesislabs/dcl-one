@@ -96,7 +96,6 @@ pub struct Staged {
     pub sdk_opts: EsbuildOptions,
     pub scene_opts: EsbuildOptions,
     pub loader: split::Loader,
-    pub ignore_composite: bool,
 }
 
 /// Generate the entrypoint and the runtime-chunk entry under `.dcl-one/`, and
@@ -106,12 +105,7 @@ pub fn stage(project: &Project, opts: &BuildOptions, art_root: &Path) -> Result<
     let main = project.main_output()?;
     let tsconfig = project.tsconfig()?;
     let paths = split::ChunkPaths::of(&main);
-    let generated = entrypoint::generate(
-        project,
-        opts.ignore_composite,
-        opts.custom_entry_point,
-        true,
-    )?;
+    let generated = entrypoint::generate(project, opts.ignore_composite, opts.custom_entry_point)?;
     split::write_generated(project, &generated.dir)?;
     split::write_marker(&generated.dir)?;
     let sdk_opts = sdk_chunk_options(
@@ -143,7 +137,6 @@ pub fn stage(project: &Project, opts: &BuildOptions, art_root: &Path) -> Result<
         sdk_opts,
         scene_opts,
         loader,
-        ignore_composite: opts.ignore_composite,
     })
 }
 
@@ -190,8 +183,11 @@ pub async fn emit_chunks(
         art_root,
         staging.path(),
         &paths.smart,
-        staged.generated.editor_scene,
-        staged.generated.has_scripts,
+        prebuilt::SmartCheck {
+            editor_scene: staged.generated.editor_scene,
+            has_scripts: staged.generated.has_scripts,
+            custom_entry: staged.generated.custom_entry,
+        },
     )?;
     staging.commit(&final_scene)?;
     if staged.prebuilt.is_some() && !smart {
@@ -515,13 +511,12 @@ pub(crate) fn prepare_smart_chunk(
     art_root: &Path,
     scene_chunk: &Path,
     smart_rel: &str,
-    editor_scene: bool,
-    has_scripts: bool,
+    check: prebuilt::SmartCheck,
 ) -> Result<bool> {
     let Some(chunks) = prebuilt else {
         return Ok(false);
     };
-    if !prebuilt::scene_needs_smart_chunk(scene_chunk, editor_scene, has_scripts) {
+    if !prebuilt::scene_needs_smart_chunk(scene_chunk, check) {
         prebuilt::verify_prebuilt(project, chunks, false)?;
         return Ok(false);
     }
@@ -558,19 +553,11 @@ pub fn install_smart_chunk(
     art_root: &Path,
     scene_rel: &str,
     smart_rel: &str,
-    editor_scene: bool,
-    has_scripts: bool,
+    check: prebuilt::SmartCheck,
 ) -> Result<bool> {
     let scene_chunk = art_root.join(scene_rel);
-    let installed = prepare_smart_chunk(
-        project,
-        prebuilt,
-        art_root,
-        &scene_chunk,
-        smart_rel,
-        editor_scene,
-        has_scripts,
-    )?;
+    let installed =
+        prepare_smart_chunk(project, prebuilt, art_root, &scene_chunk, smart_rel, check)?;
     if prebuilt.is_some() && !installed {
         prebuilt::remove_stale_smart_chunk(art_root, smart_rel);
     }

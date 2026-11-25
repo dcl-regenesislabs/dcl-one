@@ -10,7 +10,8 @@ import { setHostIdentity } from "@/data/lib/auth/session";
 import { installHostWalletProvider } from "@/data/lib/auth/wallet";
 import { installHostSignIn } from "@/features/components/auth/signin-store";
 
-import { primeDappsFlags } from "@/data/lib/feature-flags.browser";
+import { RemoteFlagsProvider } from "@dcl/one-ui/apps/shop/remote-flags";
+import { primeDappsFlags, readDappsFlags } from "@/data/lib/feature-flags.browser";
 
 import { installSitesShopClient } from "@/data/lib/auth/shop-client";
 import { nativeShopRoutes } from "./native-routes";
@@ -87,7 +88,9 @@ export function mountShop(container: HTMLElement, host: ShopHost): ShopMount {
     }, [queryClient]);
     return (
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
+        <RemoteFlagsProvider reader={readDappsFlags}>
+          <RouterProvider router={router} />
+        </RemoteFlagsProvider>
       </QueryClientProvider>
     );
   }

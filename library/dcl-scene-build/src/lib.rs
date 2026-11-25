@@ -236,21 +236,15 @@ async fn build_async(root: &Path, opts: &Options) -> Result<Report> {
         &work.join("all-composites.js"),
         all_composites(&scene, opts.ignore_composite)?,
     )?;
-    write(&work.join("sdk-boot.js"), SDK_BOOT)?;
-    // entrypoint::scripts, and its part of prebuilt::scene_needs_smart_chunk.
-    let mut scripts = if opts.ignore_composite {
-        Default::default()
-    } else {
-        dcl_scene_authoring::scripts(&scene, &root.display().to_string())
+    write(&work.join("sdk-boot.js"), dcl_scene_authoring::SDK_BOOT)?;
+    let mut scripts = match opts.ignore_composite {
+        true => Scripts::default(),
+        false => dcl_scene_authoring::scripts(&scene, &root.display().to_string()),
     };
     let editor_scene = !opts.ignore_composite && is_editor_scene(root);
-    let has_scripts = !scripts.is_empty();
     warnings.append(&mut scripts.skipped);
     let entrypoint = work.join("entrypoint.ts");
-    write(
-        &entrypoint,
-        entrypoint_code(&safe_entry, editor_scene, &scripts),
-    )?;
+    write(&entrypoint, scripts.entrypoint(&safe_entry, editor_scene))?;
     let max_composite_entity = match opts.ignore_composite {
         true => 0,
         false => scan_max_composite_entity(&scene),
@@ -291,7 +285,7 @@ async fn build_async(root: &Path, opts: &Options) -> Result<Report> {
         .await?;
         let scene_code = std::fs::read_to_string(staging.path()).unwrap_or_default();
         let smart_items = editor_scene
-            || has_scripts
+            || !scripts.is_empty()
             || scene_code.contains("require(\"@dcl/asset-packs")
             || scene_code.contains("require('@dcl/asset-packs");
         if smart_items {
@@ -522,6 +516,7 @@ async fn bundle(
         cwd: Some(root.clone()),
         file: Some(outfile.display().to_string()),
         code_splitting: Some(CodeSplittingMode::Bool(false)),
+        dynamic_import_in_cjs: Some(false),
         format: Some(OutputFormat::Cjs),
         platform: Some(Platform::Browser),
         external: Some(IsExternal::StringOrRegex(external)),
@@ -834,110 +829,6 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>, warnings: &mut Vec<Strin
         }
         out.push(rel);
     }
-}
-
-/// dcl-scene-cli `entrypoint::SDK_BOOT`.
-const SDK_BOOT: &str = "import { engine, setCompositeProvider } from '@dcl/sdk/ecs'\n\
-                        import { compositeProvider } from '@dcl/sdk/composite-provider'\n\
-                        setCompositeProvider(engine, compositeProvider)\n";
-
-/// dcl-scene-cli `entrypoint::entrypoint_code` for a split build. Its comments
-/// are part of the output: a development build inlines this file's source
-/// into the scene chunk's sourcemap.
-fn entrypoint_code(safe_entry: &str, editor_scene: bool, scripts: &Scripts) -> String {
-    let composite_fill = format!(
-        "import {{ compositeFromLoader as __sceneComposites }} from './all-composites.js'\nObject.assign(compositeFromLoader, __sceneComposites)\n{}",
-        scripts.imports
-    );
-    let script_instances = &scripts.argument;
-    let startup_block = if scripts.is_empty() {
-        r#"if ((entrypoint as any).main !== undefined) {
-  function _INTERNAL_startup_system() {
-    try {
-      _initializeScripts(engine)
-
-      const maybePromise = (entrypoint as any).main()
-      if (maybePromise && typeof maybePromise === 'object' && typeof (maybePromise as unknown as Promise<unknown>).then === 'function') {
-        maybePromise.catch(__reportSceneError)
-      }
-    } catch (e) {
-      __reportSceneError(e)
-    } finally {
-      engine.removeSystem(_INTERNAL_startup_system)
-    }
-  }
-  engine.addSystem(_INTERNAL_startup_system, Infinity)
-}"#
-        .to_string()
-    } else {
-        format!(
-            r#"function _INTERNAL_startup_system() {{
-  try {{
-    _initializeScripts(engine{script_instances})
-
-    if ((entrypoint as any).main !== undefined) {{
-      const maybePromise = (entrypoint as any).main()
-      if (maybePromise && typeof maybePromise === 'object' && typeof (maybePromise as unknown as Promise<unknown>).then === 'function') {{
-        maybePromise.catch(__reportSceneError)
-      }}
-    }}
-  }} catch (e) {{
-    __reportSceneError(e)
-  }} finally {{
-    engine.removeSystem(_INTERNAL_startup_system)
-  }}
-}}
-engine.addSystem(_INTERNAL_startup_system, Infinity)"#
-        )
-    };
-    let editor_block = if editor_scene {
-        "\nimport { syncEntity } from '@dcl/sdk/network'\nimport players from '@dcl/sdk/players'\nimport { setCompositeProvider } from '@dcl/sdk/ecs'\nimport { initAssetPacks } from '@dcl/asset-packs/dist/scene-entrypoint'\nsetCompositeProvider(engine, compositeProvider)\ninitAssetPacks(engine, { syncEntity }, players)\n"
-            .to_string()
-    } else {
-        "false".to_string()
-    };
-    format!(
-        r#"// BEGIN AUTO GENERATED CODE "~sdk/scene-entrypoint"
-"use strict";
-import {{ engine, NetworkEntity }} from '@dcl/sdk/ecs'
-import * as sdk from '@dcl/sdk'
-import {{ compositeProvider }} from '@dcl/sdk/composite-provider'
-import {{ compositeFromLoader }} from '~sdk/all-composites'
-import {{ _initializeScripts }} from '~sdk/script-utils'
-// Registers the composite provider, and must be imported BEFORE the scene.
-// A scene that calls initAssetPacks() at module scope -- as the Creator Hub
-// templates do -- reads that provider while its own module body runs, and until
-// this existed the only thing registering it was `@dcl/sdk`'s body, which the
-// bundler emits at the END of the chunk. So the editor logged "[asset-packs] No
-// SDK composite provider registered; SPAWN_ENTITY cannot resolve composites"
-// and placing a smart item resolved nothing. Upstream sdk-commands has the same
-// ordering (logic/bundle.ts) and gets away with it only because upstream scenes
-// never call initAssetPacks themselves.
-//
-// A separate module because neither cheaper fix works: statements here run after
-// every import including the scene's, and the bundler does not honour moving
-// `@dcl/sdk` earlier -- a side-effect import is shaken to a bare require and the
-// re-export below then reads a `_dcl_sdk` binding that was never declared, while
-// `export * from` is emitted at the end wherever it is written.
-import './sdk-boot.js'
-import * as entrypoint from {safe_entry}
-{composite_fill}
-{editor_block}
-
-// `console.error(e)` drops the frames, and the host captures its own stack at
-// the call site — this catch block. `e.stack` carries the throw site, so it is
-// a superset of what upstream prints.
-function __reportSceneError(e: any) {{
-  console.error(e && e.stack ? e.stack : e)
-}}
-
-{startup_block}
-
-export * from '@dcl/sdk'
-export * from {safe_entry}
-export * from '~sdk/script-utils'
-"#
-    )
 }
 
 #[cfg(test)]

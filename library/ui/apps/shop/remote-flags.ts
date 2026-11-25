@@ -75,18 +75,15 @@ export async function fetchRemoteFlags(signal?: AbortSignal): Promise<Record<str
   return (await readRemoteFlags(signal)).flags;
 }
 
-/** A host the service refuses (sites, on its own origin) refreshes the flags its own way. */
-let hostRefresh: (() => Promise<void>) | null = null;
-
-export function setRemoteFlagsRefresh(refresh: typeof hostRefresh): void {
-  hostRefresh = refresh;
-}
+/** How a host the service refuses (sites, on its own origin) reads the flags; it throws when it has no answer. */
+export type RemoteFlagsReader = (signal: AbortSignal) => Promise<RemoteFlagsAnswer>;
 
 /**
  * Reads the file again unless the flags were primed, a fresh answer is held, a read just failed or one is running.
- * `now` is the clock for all of it: the answer's age and the backoff are both measured from it.
+ * `now` is the clock for all of it: the answer's age and the backoff are both measured from it. A host's `reader` only
+ * replaces the request: its answer is held, retried and backed off as the service's is.
  */
-export function refreshRemoteFlags(now = Date.now()): Promise<void> {
+export function refreshRemoteFlags(now = Date.now(), reader: RemoteFlagsReader = readRemoteFlags): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
   if (snapshot?.primed || (snapshot && now - snapshot.at < TTL_MS)) return Promise.resolve();
   if (failedAt !== null && now - failedAt < BACKOFF_MS) return Promise.resolve();
@@ -96,25 +93,9 @@ export function refreshRemoteFlags(now = Date.now()): Promise<void> {
   const t0 = Date.now();
   const stamp = () => now + (Date.now() - t0);
   const read: Promise<void> = (async () => {
-    if (hostRefresh) {
-      try {
-        await hostRefresh();
-        if (generation === started) {
-          failedAt = stamp();
-          notify();
-        }
-        return;
-      } catch {
-        if (generation === started) {
-          failedAt = stamp();
-          notify();
-        }
-        return;
-      }
-    }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const { flags, variants } = await readRemoteFlags(AbortSignal.timeout(TIMEOUT_MS));
+        const { flags, variants } = await reader(AbortSignal.timeout(TIMEOUT_MS));
         if (generation !== started) return;
         failedAt = null;
         publish({ at: stamp(), primed: false, flags, variants });
@@ -165,30 +146,52 @@ export function remoteFlag(flag: RemoteFlag): boolean {
 }
 
 const RequestFlagsContext = createContext<RemoteFlagsAnswer | null>(null);
+const ReaderContext = createContext<RemoteFlagsReader | undefined>(undefined);
 const unavailable: RemoteFlagsAnswer = { flags: {}, variants: {} };
 const getAnswer = (): RemoteFlagsAnswer | null => snapshot ?? (failedAt !== null ? unavailable : null);
 const getServerAnswer = () => null;
 
-/** The loader answer is scoped during render and seeds the browser before its consumers' passive effects run. */
-export function RemoteFlagsProvider({ answer, children }: { answer: RemoteFlagsAnswer | null; children: ReactNode }) {
+/**
+ * Scopes a loader answer (seeding the browser before its consumers' passive effects run) and/or a host flags reader
+ * for every hook in the subtree. Omitted props inherit from an enclosing provider.
+ */
+export function RemoteFlagsProvider({
+  answer,
+  reader,
+  children,
+}: {
+  answer?: RemoteFlagsAnswer | null;
+  reader?: RemoteFlagsReader;
+  children: ReactNode;
+}) {
+  const inheritedAnswer = useContext(RequestFlagsContext);
+  const inheritedReader = useContext(ReaderContext);
+  const nextAnswer = answer === undefined ? inheritedAnswer : answer;
+  const nextReader = reader ?? inheritedReader;
   useLayoutEffect(() => {
     if (answer) primeRemoteFlags(answer.flags, answer.variants);
   }, [answer]);
-  return createElement(RequestFlagsContext.Provider, { value: answer }, children);
+  return createElement(
+    ReaderContext.Provider,
+    { value: nextReader },
+    createElement(RequestFlagsContext.Provider, { value: nextAnswer }, children),
+  );
 }
 
 const skipSubscription = () => () => {};
 
-export function useRemoteFlagsAnswer(enabled = true, refresh = refreshRemoteFlags): RemoteFlagsAnswer | null {
+export function useRemoteFlagsAnswer(enabled = true, reader?: RemoteFlagsReader): RemoteFlagsAnswer | null {
   const requestAnswer = useContext(RequestFlagsContext);
+  const hostReader = useContext(ReaderContext);
+  const effectiveReader = reader ?? hostReader;
   const browserAnswer = useSyncExternalStore(enabled ? subscribe : skipSubscription, getAnswer, getServerAnswer);
   useEffect(() => {
     if (!enabled || requestAnswer) return;
-    void refresh();
-    const onFocus = () => void refresh();
+    void refreshRemoteFlags(undefined, effectiveReader);
+    const onFocus = () => void refreshRemoteFlags(undefined, effectiveReader);
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [enabled, requestAnswer, refresh]);
+  }, [enabled, requestAnswer, effectiveReader]);
   return enabled ? requestAnswer ?? browserAnswer : null;
 }
 
@@ -206,7 +209,7 @@ export function remoteFlagState(flag: RemoteFlag): boolean | null {
   return answer ? remoteFlagOn(answer, flag) : null;
 }
 
-export function useRemoteFlagState(flag: RemoteFlag, enabled = true, refresh = refreshRemoteFlags): boolean | null {
-  const answer = useRemoteFlagsAnswer(enabled, refresh);
+export function useRemoteFlagState(flag: RemoteFlag, enabled = true, reader?: RemoteFlagsReader): boolean | null {
+  const answer = useRemoteFlagsAnswer(enabled, reader);
   return answer ? remoteFlagOn(answer, flag) : null;
 }

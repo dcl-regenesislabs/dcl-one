@@ -18,21 +18,10 @@ ENTRYPOINT .dcl-one/entrypoint.ts main=guarded composites=0 script-utils=stub
   import { compositeProvider } from '@dcl/sdk/composite-provider'
   import { compositeFromLoader } from '~sdk/all-composites'
   import { _initializeScripts } from '~sdk/script-utils'
-  // Registers the composite provider, and must be imported BEFORE the scene.
-  // A scene that calls initAssetPacks() at module scope -- as the Creator Hub
-  // templates do -- reads that provider while its own module body runs, and until
-  // this existed the only thing registering it was `@dcl/sdk`'s body, which the
-  // bundler emits at the END of the chunk. So the editor logged "[asset-packs] No
-  // SDK composite provider registered; SPAWN_ENTITY cannot resolve composites"
-  // and placing a smart item resolved nothing. Upstream sdk-commands has the same
-  // ordering (logic/bundle.ts) and gets away with it only because upstream scenes
-  // never call initAssetPacks themselves.
-  //
-  // A separate module because neither cheaper fix works: statements here run after
-  // every import including the scene's, and the bundler does not honour moving
-  // `@dcl/sdk` earlier -- a side-effect import is shaken to a bare require and the
-  // re-export below then reads a `_dcl_sdk` binding that was never declared, while
-  // `export * from` is emitted at the end wherever it is written.
+  // Registers the composite provider before evaluating the scene module.
+  // Scene modules that call initAssetPacks() at module scope read this provider
+  // during evaluation; keeping registration in a separate module imported ahead
+  // of the scene ensures it runs before the scene body.
   import './sdk-boot.js'
   import * as entrypoint from "<SCENE>/src/index.ts"
   import { compositeFromLoader as __sceneComposites } from './all-composites.js'

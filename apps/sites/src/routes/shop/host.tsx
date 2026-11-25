@@ -8,6 +8,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation } from "react-router";
 
+import { RemoteFlagsProvider } from "@dcl/one-ui/apps/shop/remote-flags";
 import { identitySigner } from "@ui/shop/api";
 import { ShopServicesProvider, type ShopServices } from "@ui/shop/checkout/services";
 import ShopChrome from "@ui/shop/discovery/frames/ShopChrome";
@@ -19,6 +20,7 @@ import type { AuthIdentity } from "@web-core/auth/identity";
 import { useAuth } from "@/data/lib/auth/index";
 import { browserProvider, currentWalletKind, inAppSessionFor, managedShopProvider, web3Usable } from "@/data/lib/auth/shop-wallet";
 import { installSitesShopClient } from "@/data/lib/auth/shop-client";
+import { readDappsFlags } from "@/data/lib/feature-flags.browser";
 import { openSignIn } from "@/features/components/auth/signin-store";
 import SitesTopBar from "@/features/components/chrome/SitesTopBar";
 
@@ -66,9 +68,11 @@ export function ShopProviders({ host, services, children }: { host: ShopWalletHo
     [host.identity, services],
   );
   return (
-    <ShopWalletProvider host={host}>
-      <ShopServicesProvider value={value}>{children}</ShopServicesProvider>
-    </ShopWalletProvider>
+    <RemoteFlagsProvider reader={readDappsFlags}>
+      <ShopWalletProvider host={host}>
+        <ShopServicesProvider value={value}>{children}</ShopServicesProvider>
+      </ShopWalletProvider>
+    </RemoteFlagsProvider>
   );
 }
 

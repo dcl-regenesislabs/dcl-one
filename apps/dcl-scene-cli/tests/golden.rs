@@ -25,7 +25,6 @@
 //! backstop counts passing tests and never checks for a dirty tree, so an
 //! auto-written golden would report green having asserted nothing.
 #![allow(clippy::unwrap_used, reason = "test support")]
-
 // Unix only: every staged fixture shares the toolchain's node_modules by symlink.
 #![cfg(unix)]
 #![recursion_limit = "256"]
@@ -144,6 +143,151 @@ async fn smart_item_production() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn custom_entry_production() {
     golden(Fixture::new("custom-entry").custom_entry()).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_entry_with_scripts_loads_real_script_utils_runtime() {
+    let Some(node) = node_bin() else {
+        return;
+    };
+    for ignore_composite in [false, true] {
+        let tag = if ignore_composite {
+            "ignored"
+        } else {
+            "composite"
+        };
+        let root = work_dir().join(format!("custom-entry-scripts-{tag}"));
+        let _ = std::fs::remove_dir_all(&root);
+        copy_tree(&testdata().join("golden").join("custom-entry"), &root);
+        std::os::unix::fs::symlink(
+            node_modules_src().join("node_modules"),
+            root.join("node_modules"),
+        )
+        .expect("linking node_modules");
+        std::fs::create_dir_all(root.join("assets/scene")).unwrap();
+        std::fs::write(
+            root.join("assets/scene/main.composite"),
+            r#"{"version":1,"components":[{"name":"asset-packs::Script","jsonSchema":{"type":"object","properties":{"value":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string","serializationType":"utf8-string"},"priority":{"type":"number","serializationType":"float32"}},"serializationType":"map"},"serializationType":"array"}},"serializationType":"map"},"data":{"512":{"json":{"value":[{"path":"src/counter.ts","priority":0}]}}}}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/counter.ts"),
+            "export class Counter { start() {} }
+",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/index.ts"),
+            "import { engine } from '@dcl/sdk/ecs'
+import { _initializeScripts, getAllScriptInstances } from '~sdk/script-utils'
+import * as counter from './counter'
+
+export * from '@dcl/sdk'
+
+let ran = false
+engine.addSystem(() => {
+  if (ran) return
+  ran = true
+  _initializeScripts(engine, [{ path: 'src/counter.ts', priority: 0, entity: 512, module: counter }])
+  console.log('SCRIPT_INSTANCES=' + getAllScriptInstances(512 as any).length)
+}, Infinity)
+",
+        )
+        .unwrap();
+        build::build(&BuildOptions {
+            built_in: false,
+            dir: root.clone(),
+            production: true,
+            ignore_composite,
+            custom_entry_point: true,
+            skip_type_check: true,
+            out_root: None,
+            quiet: true,
+        })
+        .await
+        .unwrap_or_else(|e| panic!("custom-entry-scripts ({tag}) failed to build: {e:#}"));
+        assert!(
+            root.join("bin/sdk-smart-items.js").is_file(),
+            "expected smart-item chunk for custom-entry ({tag})"
+        );
+        let output = run_runtime(&node, &root);
+        assert!(
+            output.contains("READFILE: bin/sdk-smart-items.js"),
+            "loader did not read smart-item chunk ({tag}):\n{output}"
+        );
+        assert!(
+            output.contains("SCRIPT_INSTANCES=1"),
+            "expected real ~sdk/script-utils runtime ({tag}):\n{output}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn custom_entry_dynamic_import_script_utils_loads_real_runtime() {
+    let Some(node) = node_bin() else {
+        return;
+    };
+    let root = work_dir().join("custom-entry-dynamic-script-utils");
+    let _ = std::fs::remove_dir_all(&root);
+    copy_tree(&testdata().join("golden").join("custom-entry"), &root);
+    std::os::unix::fs::symlink(
+        node_modules_src().join("node_modules"),
+        root.join("node_modules"),
+    )
+    .expect("linking node_modules");
+    std::fs::write(
+        root.join("src/counter.ts"),
+        "export class Counter { start() {} }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { onStart as sdkOnStart, onUpdate } from '@dcl/sdk'
+import { engine } from '@dcl/sdk/ecs'
+import * as counter from './counter'
+
+export { onUpdate }
+
+export async function onStart() {
+  await sdkOnStart()
+  const { _initializeScripts, getAllScriptInstances } = await import('~sdk/script-utils')
+  _initializeScripts(engine, [{ path: 'src/counter.ts', priority: 0, entity: 512, module: counter }])
+  console.log('SCRIPT_INSTANCES=' + getAllScriptInstances(512 as any).length)
+}
+",
+    )
+    .unwrap();
+    build::build(&BuildOptions {
+        built_in: false,
+        dir: root.clone(),
+        production: true,
+        ignore_composite: false,
+        custom_entry_point: true,
+        skip_type_check: true,
+        out_root: None,
+        quiet: true,
+    })
+    .await
+    .unwrap_or_else(|e| panic!("custom-entry dynamic import failed to build: {e:#}"));
+    assert!(
+        root.join("bin/sdk-smart-items.js").is_file(),
+        "expected smart-item chunk for custom-entry dynamic import"
+    );
+    let scene_chunk = std::fs::read_to_string(root.join("bin/scene.js")).unwrap();
+    assert!(
+        !scene_chunk.contains("import(\"~sdk/script-utils\")")
+            && !scene_chunk.contains("import('~sdk/script-utils')"),
+        "expected dynamic import to lower to require() in CJS scene chunk:\n{scene_chunk}"
+    );
+    let output = run_runtime(&node, &root);
+    assert!(
+        output.contains("READFILE: bin/sdk-smart-items.js"),
+        "loader did not read smart-item chunk:\n{output}"
+    );
+    assert!(
+        output.contains("SCRIPT_INSTANCES=1"),
+        "expected real ~sdk/script-utils runtime via dynamic import:\n{output}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

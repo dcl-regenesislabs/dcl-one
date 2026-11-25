@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactNode } from "react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -35,7 +36,9 @@ vi.mock("./host", () => ({
 }));
 
 afterEach(() => {
+  cleanup();
   primeRemoteFlags(null);
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -50,7 +53,7 @@ function FlagProbe() {
   return `Deals ${deals ? "available" : "unavailable"}, My Store ${store}`;
 }
 
-function shopPage(loaderData: ShopPageData) {
+function shopPage(loaderData: ShopPageData | null) {
   const router = createMemoryRouter(
     [{ path: "/shop", Component: ShopLayout, children: [{ id: "shopPage", path: "overview", Component: FlagProbe, loader: () => loaderData }] }],
     { initialEntries: ["/shop/overview"], hydrationData: { loaderData: { shopPage: loaderData } } },
@@ -131,6 +134,35 @@ describe("when a client navigation reaches Shop", () => {
     expect(shopFlags().creatorSales).toBe(false);
     expect(await shopClientLoader()).toBeNull();
     expect(shopFlags().creatorSales).toBe(true);
+  });
+
+  it("should keep shared hooks on this server after a bootstrap 503 and recover on focus", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    let healthy = false;
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const target = String(url);
+      if (target !== "/internal/feature-flags?variants=1") {
+        return Response.json({ flags: {}, variants: {} });
+      }
+      if (!healthy) return new Response("", { status: 503 });
+      return Response.json({ flags: { [SALES_KEY]: true, [STORE_KEY]: true }, variants: { [STORE_KEY]: STORE_ACCOUNT } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    let now = 2_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+
+    expect(await shopClientLoader()).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const { container } = render(shopPage(null));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(container.textContent).toBe("Deals unavailable, My Store off");
+    expect(fetchMock.mock.calls.every(([url]) => String(url) === "/internal/feature-flags?variants=1")).toBe(true);
+
+    healthy = true;
+    now += 11_000;
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(container.textContent).toBe("Deals available, My Store on"));
+    expect(fetchMock.mock.calls.every(([url]) => String(url) === "/internal/feature-flags?variants=1")).toBe(true);
   });
 });
 

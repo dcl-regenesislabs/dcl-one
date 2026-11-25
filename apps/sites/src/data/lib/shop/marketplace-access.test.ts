@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { primeRemoteFlags, REMOTE_FLAG, remoteFlagState } from "@ui/shop/discovery/lib/remoteFlags";
@@ -17,6 +17,8 @@ import { useMarketplaceHere } from "./marketplace-access";
 const ACCOUNT = "0x" + "ab".repeat(20);
 const ON = { "dapps-shop-marketplace-features": true };
 const LATER = new Date(Date.now() + 86_400_000).toISOString();
+/** This server's flags route answers `ON`, or refuses with `status`. */
+const server = (status = 200) => vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify({ flags: ON }), { status }));
 
 afterEach(() => {
   cleanup();
@@ -55,33 +57,33 @@ describe("the Marketplace on sites' own pages", () => {
     expect(renderHook(() => useMarketplaceHere(ACCOUNT)).result.current).toBe(false);
   });
 
-  it("primes the flags from this server's reading, as the Shop's own pages do", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ flags: ON, variants: {} })));
-    vi.stubGlobal("fetch", fetchMock);
+  it("reads the flags once from this server on mount and focus, never from the service", async () => {
+    const fetched = server();
     facts.identity = { signer: ACCOUNT, expiration: LATER };
     facts.kind = "web3";
     const { result } = renderHook(() => useMarketplaceHere(ACCOUNT));
+    window.dispatchEvent(new Event("focus"));
+    expect(result.current).toBe(false);
     await waitFor(() => expect(result.current).toBe(true));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/internal/feature-flags?variants=1", expect.anything());
+    expect(fetched.mock.calls.map(([url]) => url)).toEqual(["/internal/feature-flags?variants=1"]);
   });
 
-  it("settles the flag to false and backs off focus retries after a 503 from this server", async () => {
+  it("gives up when this server cannot answer: cancels the body, and a second mount and a focus ask nothing more", async () => {
     const cancel = vi.fn(async () => {});
-    const fetchMock = vi.fn(async () => ({ ok: false, status: 503, body: { cancel } }) as unknown as Response);
-    vi.stubGlobal("fetch", fetchMock);
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => ({ ok: false, status: 503, body: { cancel } }) as unknown as Response,
+    );
     facts.identity = { signer: ACCOUNT, expiration: LATER };
     facts.kind = "web3";
     expect(remoteFlagState(REMOTE_FLAG.marketplaceFeatures)).toBeNull();
     const { result } = renderHook(() => useMarketplaceHere(ACCOUNT));
     await waitFor(() => expect(remoteFlagState(REMOTE_FLAG.marketplaceFeatures)).toBe(false));
-    expect(cancel).toHaveBeenCalledOnce();
     expect(result.current).toBe(false);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/internal/feature-flags?variants=1", expect.anything());
-
-    window.dispatchEvent(new Event("focus"));
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(fetched).toHaveBeenCalledTimes(2);
+    renderHook(() => useMarketplaceHere(ACCOUNT));
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(fetched).toHaveBeenCalledTimes(2);
   });
 
   it("skips both flag reads and focus refreshes for a signed-out visitor", () => {

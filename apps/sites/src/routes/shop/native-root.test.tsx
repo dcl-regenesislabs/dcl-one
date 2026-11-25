@@ -15,6 +15,7 @@ vi.hoisted(() => {
 });
 vi.mock("@/data/lib/feature-flags.browser", () => ({
   primeDappsFlags: async () => {},
+  readDappsFlags: async () => ({ flags: {}, variants: {} }),
 }));
 vi.mock("./native-routes", async (original) => {
   const actual = await original<typeof import("./native-routes")>();

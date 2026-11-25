@@ -38,7 +38,9 @@ import { reloadingForAccount } from "@/features/components/chrome/explorer-host"
 import { sessionChangePending, useSessionChangeRevalidation } from "@/data/lib/auth/session-change";
 import NotFoundPage from "@/features/not-found/NotFoundPage";
 import { EMBED_BOOT_SCRIPT } from "@/core/lib/embed";
+import { RemoteFlagsProvider } from "@dcl/one-ui/apps/shop/remote-flags";
 import { isShopPath } from "@ui/shop/native-contract";
+import { readDappsFlags } from "@/data/lib/feature-flags.browser";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { isPublicResponsePath, pageSid, parseCookies, publicResponseContext, readVerifiedWallet, sessionMiddleware } from "@/core/lib/telemetry/session";
 import { useNotFoundPageView, useRoutePageView } from "@/core/lib/telemetry/page-view";
@@ -394,13 +396,15 @@ export default function App() {
   }, []);
   return (
     <QueryClientProvider client={queryClient}>
-      <ChromeAuthBridge>
-        <ChromeNavBridge>
-          <RoutePending />
-          <Outlet />
-          <EmbedBridge />
-        </ChromeNavBridge>
-      </ChromeAuthBridge>
+      <RemoteFlagsProvider reader={readDappsFlags}>
+        <ChromeAuthBridge>
+          <ChromeNavBridge>
+            <RoutePending />
+            <Outlet />
+            <EmbedBridge />
+          </ChromeNavBridge>
+        </ChromeAuthBridge>
+      </RemoteFlagsProvider>
     </QueryClientProvider>
   );
 }

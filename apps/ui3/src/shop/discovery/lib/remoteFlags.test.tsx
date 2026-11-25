@@ -1,13 +1,13 @@
 // Upstream's rollout flags, read from the same feature-flags file: what each answer means, how long it is
 // held, and that "Suggested for you" asks the server for anything only while its flag is on.
 
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import SuggestedForYouRow from "../components/SuggestedForYouRow";
 import { catalogClient, ShopHarness } from "../fixtures";
 import { invalidateShopQueries } from "../query";
-import { fetchRemoteFlags, parseRemoteFlags, primeRemoteFlags, readRemoteFlags, refreshRemoteFlags, REMOTE_FLAG, remoteFlag, remoteFlagVariant, setRemoteFlagsRefresh, useRemoteFlag } from "./remoteFlags";
+import { fetchRemoteFlags, parseRemoteFlags, primeRemoteFlags, readRemoteFlags, refreshRemoteFlags, REMOTE_FLAG, remoteFlag, RemoteFlagsProvider, remoteFlagVariant, useRemoteFlag, useRemoteFlagState } from "./remoteFlags";
 
 type FlagsWindow = Window & { __SHOP_FEATURE_FLAGS__?: string };
 
@@ -55,12 +55,59 @@ describe("fetchRemoteFlags", () => {
   });
 });
 
-describe("a host that refreshes the flags its own way", () => {
-  it("should take the host's answer and never read the service", async () => {
-    setRemoteFlagsRefresh(async () => primeRemoteFlags(ON));
-    await refreshRemoteFlags().finally(() => setRemoteFlagsRefresh(null));
+describe("a host that reads the flags its own way", () => {
+  it("should hold the host's answer for 60s and never read the service", async () => {
+    const reader = vi.fn(async () => ({ flags: ON, variants: {} }));
+    const now = Date.now();
+    await refreshRemoteFlags(now, reader);
+    await refreshRemoteFlags(now + 59_000, reader);
+    expect(reader).toHaveBeenCalledOnce();
     expect(remoteFlag(REMOTE_FLAG.suggestedForYou)).toBe(true);
+    await refreshRemoteFlags(now + 61_000, reader);
+    expect(reader).toHaveBeenCalledTimes(2);
     expect(flagReads()).toBe(0);
+  });
+
+  it("should answer a gate off when the host's read fails, and wait 10s before the next read", async () => {
+    const reader = vi.fn(async () => ({ flags: ON, variants: {} }));
+    reader.mockRejectedValueOnce(new Error("no answer")).mockRejectedValueOnce(new Error("no answer"));
+    const Gate = () => <>{String(useRemoteFlagState(REMOTE_FLAG.suggestedForYou, true, reader))}</>;
+    const { container } = render(<Gate />);
+    expect(container.textContent).toBe("null");
+    await waitFor(() => expect(container.textContent).toBe("false"));
+    expect(reader).toHaveBeenCalledTimes(2);
+    // A second mount and a window focus inside the backoff ask nothing.
+    render(<Gate />);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(reader).toHaveBeenCalledTimes(2);
+    await act(async () => refreshRemoteFlags(Date.now() + 11_000, reader));
+    expect(reader).toHaveBeenCalledTimes(3);
+    expect(container.textContent).toBe("true");
+  });
+
+  it("should inherit a provider reader in shared hooks on mount and focus, never reading the service", async () => {
+    const reader = vi.fn(async () => ({ flags: ON, variants: {} }));
+    reader.mockRejectedValueOnce(new Error("503")).mockRejectedValueOnce(new Error("503"));
+    let now = 1_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const Probe = () => <>{String(useRemoteFlag(REMOTE_FLAG.suggestedForYou))}</>;
+    try {
+      const { container } = render(
+        <RemoteFlagsProvider reader={reader}>
+          <Probe />
+        </RemoteFlagsProvider>,
+      );
+      await waitFor(() => expect(reader).toHaveBeenCalledTimes(2));
+      expect(container.textContent).toBe("false");
+      expect(flagReads()).toBe(0);
+      now += 11_000;
+      await act(async () => void window.dispatchEvent(new Event("focus")));
+      await waitFor(() => expect(container.textContent).toBe("true"));
+      expect(reader).toHaveBeenCalledTimes(3);
+      expect(flagReads()).toBe(0);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
 
@@ -196,25 +243,22 @@ describe("useRemoteFlag", () => {
     expect(flagReads()).toBe(0);
   });
 
-  it("backs off a failed host refresh even when an older snapshot already exists", async () => {
+  it("backs off a failed host reader even when an older snapshot already exists", async () => {
     const start = Date.now();
     answers.push(json({ flags: ON }));
     await refreshRemoteFlags(start);
     expect(flagReads()).toBe(1);
 
-    const hostRefresh = vi.fn(async () => {});
-    setRemoteFlagsRefresh(hostRefresh);
-    try {
-      // After TTL, hostRefresh runs and fails silently (does not prime); backoff must hold.
-      await refreshRemoteFlags(start + 61_000);
-      expect(hostRefresh).toHaveBeenCalledTimes(1);
-      await refreshRemoteFlags(start + 65_000);
-      expect(hostRefresh).toHaveBeenCalledTimes(1);
-      await refreshRemoteFlags(start + 72_000);
-      expect(hostRefresh).toHaveBeenCalledTimes(2);
-    } finally {
-      setRemoteFlagsRefresh(null);
-    }
+    const reader = vi.fn(async () => {
+      throw new Error("503");
+    });
+    // After TTL, reader fails (2 attempts) and backoff must hold despite the older snapshot.
+    await refreshRemoteFlags(start + 61_000, reader);
+    expect(reader).toHaveBeenCalledTimes(2);
+    await refreshRemoteFlags(start + 65_000, reader);
+    expect(reader).toHaveBeenCalledTimes(2);
+    await refreshRemoteFlags(start + 72_000, reader);
+    expect(reader).toHaveBeenCalledTimes(4);
   });
 });
 

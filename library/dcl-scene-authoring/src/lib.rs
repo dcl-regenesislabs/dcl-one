@@ -94,14 +94,19 @@ pub(crate) fn read_composite_text(files: &dyn SceneFiles, rel: &str) -> Result<S
     String::from_utf8(bytes).map_err(|e| format!("reading {rel}: {e}"))
 }
 
+/// `.dcl-one/sdk-boot.js`, which the generated entrypoint imports before the scene.
+pub const SDK_BOOT: &str = "import { engine, setCompositeProvider } from '@dcl/sdk/ecs'\n\
+                        import { compositeProvider } from '@dcl/sdk/composite-provider'\n\
+                        setCompositeProvider(engine, compositeProvider)\n";
+
 /// What the generated entrypoint needs to start the scene's scripts.
 #[derive(Default)]
 pub struct Scripts {
     /// `import * as script_<path> from "<root>/<path>"`, one line for each script file.
-    pub imports: String,
+    imports: String,
     /// The second argument of `_initializeScripts`, with its comma: the
     /// instances to start. Empty when the scene has no script.
-    pub argument: String,
+    argument: String,
     /// The composites that cannot be instanced. Their components are ignored.
     pub skipped: Vec<String>,
 }
@@ -110,6 +115,96 @@ impl Scripts {
     /// Whether the scene has no script to start.
     pub fn is_empty(&self) -> bool {
         self.imports.is_empty()
+    }
+
+    /// The generated entrypoint of a split build: the scene's `main`, after
+    /// its scripts. Its comments are part of the output: a development build
+    /// inlines this file's source into the scene chunk's sourcemap.
+    pub fn entrypoint(&self, safe_entry: &str, editor_scene: bool) -> String {
+        // The scene chunk holds the script modules: `~sdk/script-utils` is in a
+        // chunk that no scene owns, so the scene gives it the instances to start.
+        let composite_fill = format!(
+            "import {{ compositeFromLoader as __sceneComposites }} from './all-composites.js'\nObject.assign(compositeFromLoader, __sceneComposites)\n{}",
+            self.imports
+        );
+        let script_instances = &self.argument;
+        let startup_block = if self.is_empty() {
+            r#"if ((entrypoint as any).main !== undefined) {
+  function _INTERNAL_startup_system() {
+    try {
+      _initializeScripts(engine)
+
+      const maybePromise = (entrypoint as any).main()
+      if (maybePromise && typeof maybePromise === 'object' && typeof (maybePromise as unknown as Promise<unknown>).then === 'function') {
+        maybePromise.catch(__reportSceneError)
+      }
+    } catch (e) {
+      __reportSceneError(e)
+    } finally {
+      engine.removeSystem(_INTERNAL_startup_system)
+    }
+  }
+  engine.addSystem(_INTERNAL_startup_system, Infinity)
+}"#
+                .to_string()
+        } else {
+            format!(
+                r#"function _INTERNAL_startup_system() {{
+  try {{
+    _initializeScripts(engine{script_instances})
+
+    if ((entrypoint as any).main !== undefined) {{
+      const maybePromise = (entrypoint as any).main()
+      if (maybePromise && typeof maybePromise === 'object' && typeof (maybePromise as unknown as Promise<unknown>).then === 'function') {{
+        maybePromise.catch(__reportSceneError)
+      }}
+    }}
+  }} catch (e) {{
+    __reportSceneError(e)
+  }} finally {{
+    engine.removeSystem(_INTERNAL_startup_system)
+  }}
+}}
+engine.addSystem(_INTERNAL_startup_system, Infinity)"#
+            )
+        };
+        let editor_block = if editor_scene {
+            "\nimport { syncEntity } from '@dcl/sdk/network'\nimport players from '@dcl/sdk/players'\nimport { setCompositeProvider } from '@dcl/sdk/ecs'\nimport { initAssetPacks } from '@dcl/asset-packs/dist/scene-entrypoint'\nsetCompositeProvider(engine, compositeProvider)\ninitAssetPacks(engine, { syncEntity }, players)\n"
+                .to_string()
+        } else {
+            "false".to_string()
+        };
+        format!(
+            r#"// BEGIN AUTO GENERATED CODE "~sdk/scene-entrypoint"
+"use strict";
+import {{ engine, NetworkEntity }} from '@dcl/sdk/ecs'
+import * as sdk from '@dcl/sdk'
+import {{ compositeProvider }} from '@dcl/sdk/composite-provider'
+import {{ compositeFromLoader }} from '~sdk/all-composites'
+import {{ _initializeScripts }} from '~sdk/script-utils'
+// Registers the composite provider before evaluating the scene module.
+// Scene modules that call initAssetPacks() at module scope read this provider
+// during evaluation; keeping registration in a separate module imported ahead
+// of the scene ensures it runs before the scene body.
+import './sdk-boot.js'
+import * as entrypoint from {safe_entry}
+{composite_fill}
+{editor_block}
+
+// `console.error(e)` drops the frames, and the host captures its own stack at
+// the call site — this catch block. `e.stack` carries the throw site, so it is
+// a superset of what upstream prints.
+function __reportSceneError(e: any) {{
+  console.error(e && e.stack ? e.stack : e)
+}}
+
+{startup_block}
+
+export * from '@dcl/sdk'
+export * from {safe_entry}
+export * from '~sdk/script-utils'
+"#
+        )
     }
 }
 

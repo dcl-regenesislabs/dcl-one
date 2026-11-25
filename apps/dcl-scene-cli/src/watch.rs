@@ -511,12 +511,11 @@ impl BuiltinWatchSession {
             sdk_opts,
             scene_opts,
             loader,
-            ignore_composite,
         } = staged;
         let mut session = Self {
             project,
             es_opts: scene_opts,
-            ignore_composite,
+            ignore_composite: opts.ignore_composite,
             custom_entry_point: opts.custom_entry_point,
             split: SplitState {
                 outfile_hash,
@@ -687,8 +686,11 @@ impl BuiltinWatchSession {
                     &self.project.root,
                     staging.path(),
                     &self.loader.paths.smart,
-                    self.editor_scene,
-                    self.has_scripts,
+                    crate::prebuilt::SmartCheck {
+                        editor_scene: self.editor_scene,
+                        has_scripts: self.has_scripts,
+                        custom_entry: self.custom_entry_point,
+                    },
                 ) {
                     Ok(now) => now,
                     Err(e) => {
@@ -761,7 +763,7 @@ async fn regenerate_composites(
     // Always restore `.dcl-one/*` generated inputs under the build lock so a concurrent
     // one-shot `build` (for example with `--ignoreComposite`) cannot leave stale
     // entrypoint or composite files for a subsequent source-only rebuild.
-    let generated = entrypoint::generate(project, ignore_composite, custom_entry_point, true)?;
+    let generated = entrypoint::generate(project, ignore_composite, custom_entry_point)?;
     let touched = paths
         .iter()
         .any(|p| p.extension().and_then(|e| e.to_str()) == Some("composite"));
@@ -1175,7 +1177,7 @@ mod tests {
 
         let project = super::Project::load(&dir).unwrap();
         // Initial watch setup includes composite scripts.
-        let initial = crate::entrypoint::generate(&project, false, false, true).unwrap();
+        let initial = crate::entrypoint::generate(&project, false, false).unwrap();
         assert!(initial.has_scripts);
         let ep_path = dir.join(".dcl-one/entrypoint.ts");
         assert!(
@@ -1185,7 +1187,7 @@ mod tests {
         );
 
         // Concurrent one-shot `build --ignoreComposite` overwrites `.dcl-one/entrypoint.ts`.
-        let ignored = crate::entrypoint::generate(&project, true, false, false).unwrap();
+        let ignored = crate::entrypoint::generate(&project, true, false).unwrap();
         assert!(!ignored.has_scripts);
         assert!(
             !std::fs::read_to_string(&ep_path)

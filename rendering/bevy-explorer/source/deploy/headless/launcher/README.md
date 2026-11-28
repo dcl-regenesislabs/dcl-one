@@ -61,3 +61,7 @@ The engine links the graphics/audio stack even when running headless:
 ```bash
 sudo apt install libasound2 libudev1 libgl1 libx11-6 libxext6
 ```
+
+On Ubuntu 24.04 and later the ALSA package is `libasound2t64`. The `linux-x64` engine is built
+on Ubuntu 22.04 and needs glibc 2.35; the `linux-arm64` engine is built on Ubuntu 26.04 and
+needs glibc 2.43.

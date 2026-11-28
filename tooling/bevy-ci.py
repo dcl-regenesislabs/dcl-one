@@ -117,6 +117,7 @@ IMAGES_JOBS = {'APIs + Sites / build (amd64, ubuntu-26.04)',
 HEADLESS_JOBS = {
     'Headless packages / build (macos-arm64, darwin-arm64, macos-15, aarch64-apple-darwin)',
     'Headless packages / build (macos-amd64, darwin-x64, macos-15, x86_64-apple-darwin)',
+    'Headless packages / build (linux-arm64, linux-arm64, ubuntu-26.04-arm, aarch64-unknown-linux-gnu)',
     'Headless packages / build (windows-amd64, win32-x64, windows-2025, x86_64-pc-windows-msvc)',
 }
 # What the browser test of the relay wake (job "Relay wake in the browser") compiles and runs with:
@@ -380,7 +381,7 @@ def select(base, head):
             affected = ('web',)
         elif path.startswith('rendering/bevy-explorer/source/deploy/headless/'):
             # Launcher/package assembly cannot affect web or graphical/native tests.
-            # Keep the headless build/smoke; main also packages all four platforms.
+            # Keep the headless build/smoke; main also packages all five platforms.
             affected = ('headless',)
         elif path.startswith('apps/bevy-explorer/e2e/'):
             # The end-to-end suite drives a built client; its own workflow (bevy-explorer-e2e.yml)
@@ -611,7 +612,7 @@ def consumer_source(run, repo, consumer):
             names = {f'apis-sites-{kind}-{arch}' for kind in ('images', 'producer') for arch in ('amd64', 'arm64')}
         else:
             names = {f'bevy-headless-{platform}-{run["head_sha"]}' for platform in
-                     ('linux-x64', 'darwin-x64', 'darwin-arm64', 'win32-x64')}
+                     ('linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'win32-x64')}
         data = api(f'repos/{repo}/actions/runs/{run["id"]}/artifacts?per_page=100')
         found = [row['name'] for row in data['artifacts'] if row['name'] in names and not row['expired']]
         if data['total_count'] != len(data['artifacts']) or set(found) != names or len(found) != len(names):

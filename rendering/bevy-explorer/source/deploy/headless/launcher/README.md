@@ -42,8 +42,8 @@ spawn(resolveBinary(), ['--orchestrated'], { stdio: ['pipe', 'pipe', 'inherit'] 
 
 ## How the binary is delivered
 
-The engine ships as four platform packages (`darwin-arm64`, `darwin-x64`, `linux-x64`,
-`win32-x64`) listed under `optionalDependencies`; your package manager installs only the one
+The engine ships as five platform packages (`darwin-arm64`, `darwin-x64`, `linux-arm64`,
+`linux-x64`, `win32-x64`) listed under `optionalDependencies`; your package manager installs only the one
 matching your machine. Each contains two files that **must stay in the same directory** —
 the engine execs its scene-runtime sidecar from its own location.
 

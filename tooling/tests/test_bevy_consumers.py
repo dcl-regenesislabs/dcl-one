@@ -40,7 +40,7 @@ class ConsumerTests(unittest.TestCase):
         self.assertFalse(ci.consumer_ready([job(name, 'skipped') for name in ci.IMAGES_JOBS], 'images'))
         self.assertFalse(ci.consumer_ready([job('Headless packages', 'skipped')], 'headless'))
 
-    def test_headless_requires_three_platforms_and_the_tested_linux_producer(self):
+    def test_headless_requires_four_platforms_and_the_tested_linux_producer(self):
         jobs = [job(name) for name in ci.HEADLESS_JOBS]
         with self.assertRaises(ValueError):
             ci.consumer_ready(jobs, 'headless')
@@ -100,14 +100,14 @@ class PlatformPackageTests(unittest.TestCase):
 
     def test_partial_mixed_or_duplicate_archives_never_modify_launcher(self):
         original = self.launcher.read_text()
-        for name in self.names[:3]:
+        for name in self.names[:-1]:
             self.archive(name)
         with self.assertRaises(ValueError):
             packages.pin_launcher(self.root, self.launcher, "a" * 40)
-        self.archive(self.names[3], '0.1.0-other')
+        self.archive(self.names[-1], '0.1.0-other')
         with self.assertRaises(ValueError):
             packages.pin_launcher(self.root, self.launcher, "a" * 40)
-        self.archive(self.names[3])
+        self.archive(self.names[-1])
         self.archive(self.names[0], filename='duplicate.tgz')
         with self.assertRaises(ValueError):
             packages.pin_launcher(self.root, self.launcher, "a" * 40)

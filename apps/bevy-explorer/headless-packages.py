@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin the launcher only after all four platform archives agree on a version."""
+"""Pin the launcher only after all five platform archives agree on a version."""
 import argparse
 import json
 import re
@@ -12,9 +12,9 @@ def pin_launcher(archives, launcher, revision):
         raise ValueError("Invalid source revision")
     package = json.loads(launcher.read_text())
     expected = {package['name'] + '-' + platform for platform in
-                ('darwin-arm64', 'darwin-x64', 'linux-x64', 'win32-x64')}
+                ('darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64')}
     if set(package['optionalDependencies']) != expected:
-        raise ValueError('The launcher must declare exactly the four supported platforms')
+        raise ValueError('The launcher must declare exactly the five supported platforms')
     versions = {}
     for path in sorted(archives.glob('*.tgz')):
         with tarfile.open(path, 'r:gz') as archive:
@@ -27,7 +27,7 @@ def pin_launcher(archives, launcher, revision):
             raise ValueError(f'Unexpected or duplicate platform package: {name}')
         versions[name] = version
     if set(versions) != expected or len(set(versions.values())) != 1:
-        raise ValueError('All four platform packages must exist with the same version')
+        raise ValueError('All five platform packages must exist with the same version')
     version = next(iter(versions.values()))
     commit = re.search(r'\.commit-([0-9a-f]{7,40})$', version)
     if not commit or not revision.startswith(commit[1]):
@@ -45,7 +45,7 @@ def main():
     parser.add_argument('launcher', type=Path)
     parser.add_argument('--revision', required=True)
     args = parser.parse_args()
-    print(f'Validated four platforms at {pin_launcher(args.archives, args.launcher, args.revision)}')
+    print(f'Validated five platforms at {pin_launcher(args.archives, args.launcher, args.revision)}')
 
 
 if __name__ == '__main__':

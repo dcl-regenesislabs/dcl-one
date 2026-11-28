@@ -1436,6 +1436,7 @@ jobs:
         {"include":[
           {"platform": "macos-arm64", "npm_platform": "darwin-arm64", "runner": "macos-15", "target": "aarch64-apple-darwin"},
           {"platform": "macos-amd64", "npm_platform": "darwin-x64", "runner": "macos-15", "target": "x86_64-apple-darwin"},
+          {"platform": "linux-arm64", "npm_platform": "linux-arm64", "runner": "ubuntu-26.04-arm", "target": "aarch64-unknown-linux-gnu"},
           {"platform": "windows-amd64", "npm_platform": "win32-x64", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc"}
         ]}
   images-compile:

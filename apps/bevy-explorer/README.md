@@ -94,8 +94,8 @@ of the compiled engine's cache key, so that build recompiles the WASM.
 | `bevy-explorer-ci-status.yml` | After each `bevy-explorer-ci.yml` run of a PR that selected an explorer job | The *Build* and *Tests* sections of the PR's [CI status comment](#bevy-explorer-ci-status) |
 | `bevy-explorer-scenes.yml` | Graphical scene tests (main pushes, nightly 03:17 UTC, manual) | Verdict, logs, screenshots |
 | `bevy-explorer-desktop.yml` | Manual Linux/Windows AMD64 packaging | Desktop archives |
-| `bevy-explorer-headless-build.yml` | Reusable platform compilation; Windows and macOS run beside Linux smoke | Engine + sidecar archives; platform npm tarballs |
-| `bevy-explorer-headless.yml` | Publish the four validated platform packages after CI; explicit manual builds include Linux | Headless npm packages; manual prerelease |
+| `bevy-explorer-headless-build.yml` | Reusable platform compilation; Windows, macOS and Linux ARM64 run beside Linux smoke | Engine + sidecar archives; platform npm tarballs |
+| `bevy-explorer-headless.yml` | Publish the five validated platform packages after CI; explicit manual builds include Linux | Headless npm packages; manual prerelease |
 | `apis-sites-compile.yml` | Reusable compilation of the APIs and the Sites apps beside the web producer | Cache entries that the image builds restore |
 | `apis-sites-images.yml` | Reusable image builds after the web producer; publish after complete CI | Tested AMD64/ARM64 APIs and Sites images |
 | `bevy-explorer-images.yml` | Images from a successful main CI run | Web (Linux AMD64/ARM64), headless (Linux AMD64) |
@@ -104,8 +104,8 @@ of the compiled engine's cache key, so that build recompiles the WASM.
 
 `tooling/bevy-ci.py` selects engine and image jobs per changed input. Unknown engine inputs and
 manual Explorer dispatch select all engine checks. Image-only edits reuse a matching completed
-web producer and do not select native compilation. On main, non-Linux headless packages build
-alongside Headless Smoke; its stripped, tested Linux binaries also supply the Linux npm package.
+web producer and do not select native compilation. On main, the macOS, Windows and Linux ARM64 headless packages build
+alongside Headless Smoke; its stripped, tested Linux binaries also supply the Linux x64 npm package.
 *Relay wake in the browser* runs the `dcl_wasm` crate's wasm tests in headless Chrome: a scene
 worker's `Atomics.waitAsync` ends on the engine's send. It runs when that crate, the workspace and
 vendored crates it reaches by path, the protocol, the Bevy fork's patch series, the workspace's
@@ -168,7 +168,7 @@ and can replace a waiting push; to re-test main, push or dispatch rather than re
 run. A pull request push replaces that pull request's running run. Image and headless publishers
 run on successful main CI completion. They verify the source repository, workflow, SHA, attempt,
 complete platform matrix and artifacts before publishing. The launcher takes its version from all
-four platform packages, never the callback run ID. An APIs + Sites or headless release is
+five platform packages, never the callback run ID. An APIs + Sites or headless release is
 superseded only by a newer main run that changed that component and succeeded or was re-run (an
 earlier attempt may have published); a newer first attempt still waiting or failed does not. Any
 failed consumer build also fails the coordinated run and prevents automatic publication; graphical
@@ -222,7 +222,7 @@ replays can overwrite tags. Desktop/headless `publish` creates a prerelease tagg
 | Package | Published by | Contents |
 | --- | --- | --- |
 | `@dcl-regenesislabs/bevy-explorer-web` | `bevy-explorer-ci.yml`, `publish-web` job | The `deploy/web` that `package-web` stamps and rebuilds from the web job's tested artifact, addressed to `https://cdn.decentraland.org/<package>/<version>` |
-| `@dcl-regenesislabs/bevy-headless-server` + `-darwin-arm64`, `-darwin-x64`, `-linux-x64`, `-win32-x64` | `bevy-explorer-headless.yml`, `publish` job | Launcher, engine and `dcl_deno_ipc` sidecar |
+| `@dcl-regenesislabs/bevy-headless-server` + `-darwin-arm64`, `-darwin-x64`, `-linux-arm64`, `-linux-x64`, `-win32-x64` | `bevy-explorer-headless.yml`, `publish` job | Launcher, engine and `dcl_deno_ipc` sidecar |
 
 `decentraland/oddish-action` stamps `0.1.0-<run id>.commit-<sha>`: `next` from main, `latest` from a
 manual headless run on main, a chosen `publish-tag` from a branch. npm trusted publishing (OIDC): each

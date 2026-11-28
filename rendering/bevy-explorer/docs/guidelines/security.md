@@ -84,8 +84,9 @@ there can always reach the page's raw `fetch`, so a check on them would be bypas
 **On native, a scene's memory ends the scene, not the sidecar.** Each isolate has a heap cap
 and an ArrayBuffer budget (`crates/dcl_deno/src/js/mod.rs`, `array_buffers.rs`); going past
 either terminates that scene. Never make a limit refuse an allocation V8 makes for the host:
-V8 aborts the process when one fails. Buffers V8 adopts from Rust memory, resizable buffers,
-`SharedArrayBuffer` and WebAssembly memory are not counted yet.
+V8 aborts the process when one fails, so the budget never refuses a small request. Buffers V8
+adopts from Rust memory, Blob parts, resizable and growable buffers and WebAssembly memory are
+not counted yet.
 
 ## Network capabilities
 

@@ -120,6 +120,11 @@ impl Plugin for SceneDebugPanelPlugin {
                         "externalMemory",
                     ),
                     #[cfg(not(target_arch = "wasm32"))]
+                    (
+                        "Current native ArrayBuffer bytes (budgeted)",
+                        "arrayBuffers",
+                    ),
+                    #[cfg(not(target_arch = "wasm32"))]
                     ("Sampled native JS engines", "engines.count"),
                     #[cfg(not(target_arch = "wasm32"))]
                     ("Sampled native JS heaps used (bytes)", "engines.used"),

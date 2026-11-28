@@ -323,42 +323,37 @@ fn create_runtime_with_limits(
         .put(local_storage::LocalStorageDir(storage_folder));
     runtime.op_state().borrow_mut().put(array_buffers.clone());
 
-    // Past its ArrayBuffer budget the scene ends the same way as past its heap cap.
-    {
+    // Past its heap cap or its ArrayBuffer budget the scene ends: termination alone only
+    // unwinds the current js, and the heap stays rooted by the scene globals while the scene
+    // loop keeps ticking through uncaught errors, so the kill flag makes the loop exit, which
+    // drops the runtime and actually releases the memory.
+    let terminate_scene = {
         let terminate_handle = runtime.v8_isolate().thread_safe_handle();
         let kill_flag = kill_flag.clone();
+        move |logged: &std::sync::atomic::AtomicBool, reason: &dyn std::fmt::Display| {
+            if !logged.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                bevy::prelude::warn!("scene exceeded its {reason}; terminating the scene isolate");
+            }
+            kill_flag.kill();
+            terminate_handle.terminate_execution();
+        }
+    };
+
+    {
+        let terminate_scene = terminate_scene.clone();
         let logged = std::sync::atomic::AtomicBool::new(false);
         let limit = limits.array_buffers;
         array_buffers.on_over(move || {
-            if !logged.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                bevy::prelude::error!(
-                    "scene exceeded its {limit}-byte ArrayBuffer budget; terminating the scene isolate"
-                );
-            }
-            kill_flag.kill();
-            terminate_handle.terminate_execution();
+            terminate_scene(&logged, &format_args!("{limit}-byte ArrayBuffer budget"))
         });
     }
 
-    // On approaching the cap, terminate this isolate's execution so its JS unwinds and the
-    // scene ends cleanly; raise the reported limit so V8 has headroom to run the
-    // termination itself instead of hard-aborting the whole sidecar process.
+    // On approaching the cap, terminate the scene, and raise the reported limit so V8 has
+    // headroom to run the termination itself instead of hard-aborting the whole sidecar.
     {
-        let terminate_handle = runtime.v8_isolate().thread_safe_handle();
         let logged = std::sync::atomic::AtomicBool::new(false);
         runtime.add_near_heap_limit_callback(move |current, _initial| {
-            let first_trip = !logged.swap(true, std::sync::atomic::Ordering::SeqCst);
-            if first_trip {
-                bevy::prelude::error!(
-                    "scene exceeded its {max_heap}-byte heap cap; terminating the scene isolate"
-                );
-            }
-            // termination alone only unwinds the current js: the heap stays rooted by the
-            // scene globals and the scene loop keeps ticking through uncaught errors, so it
-            // would re-trip this callback forever. the kill flag makes the loop exit, which
-            // drops the runtime and actually releases the heap.
-            kill_flag.kill();
-            terminate_handle.terminate_execution();
+            terminate_scene(&logged, &format_args!("{max_heap}-byte heap cap"));
             // V8 aborts the process if an allocation in flight still does not fit, and the
             // termination only runs once it does, so every trip grants a margin. The ceiling
             // bounds what a scene that keeps allocating through termination can reach.

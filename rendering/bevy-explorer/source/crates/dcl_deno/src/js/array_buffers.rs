@@ -1,17 +1,15 @@
 //! ArrayBuffer memory lives outside the V8 heap limit, so each scene isolate gets an allocator
 //! that counts it. Past the scene's budget the allocation still succeeds and the scene is
 //! terminated, as on its heap cap: V8 aborts the process when an allocation it makes for the
-//! host fails (`v8::ArrayBuffer::New`, `serde_v8` byte copies), so refusing at the budget
-//! would turn it into a way to end every scene. Only a request past twice the budget is
-//! refused; the scene sees a `RangeError`, and V8's last-resort collection for it reaches the
-//! heap-limit callback, which ends the scene.
+//! host fails (`v8::ArrayBuffer::New`, `serde_v8` byte copies, small stores it creates on
+//! demand), so refusing at the budget would turn it into a way to end every scene. Only a
+//! request of at least `REFUSABLE` bytes past twice the budget is refused; the scene sees a
+//! `RangeError` and is terminated. Termination lands at V8's next interrupt check, so until
+//! then smaller requests are granted past the ceiling.
 //!
-//! Not counted, because their memory never goes through the allocator: resizable buffers,
-//! `SharedArrayBuffer`, WebAssembly memory, and results V8 adopts from Rust memory (encoded
-//! text, request bodies).
-//!
-//! Adapted from the worlds runtime's budget (`services/catalyst/worlds`), which pins a
-//! different V8.
+//! Not counted, because their memory never goes through the allocator: resizable and
+//! growable buffers, WebAssembly memory, Blob parts (copied into Rust memory), and results V8
+//! adopts from Rust memory (encoded text, request bodies).
 
 use std::alloc::{alloc, alloc_zeroed, dealloc, Layout};
 use std::ffi::c_void;
@@ -22,7 +20,10 @@ use deno_core::v8;
 
 const ALIGN: usize = 16;
 
-pub(crate) struct ArrayBufferBudget {
+/// Requests below this are never refused, so V8's small internal stores always succeed.
+const REFUSABLE: usize = 64 * 1024;
+
+pub(super) struct ArrayBufferBudget {
     used: AtomicUsize,
     limit: usize,
     over: OnceLock<Box<dyn Fn() + Send + Sync>>,
@@ -43,25 +44,31 @@ impl ArrayBufferBudget {
     }
 
     fn charge(&self, len: usize) -> bool {
-        let ceiling = self.limit.saturating_mul(2);
-        let Ok(before) = self
+        let ceiling = if len < REFUSABLE {
+            usize::MAX
+        } else {
+            self.limit.saturating_mul(2)
+        };
+        let charged = self
             .used
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 used.checked_add(len).filter(|n| *n <= ceiling)
-            })
-        else {
-            return false;
+            });
+        let over = match charged {
+            Ok(before) => before.saturating_add(len) > self.limit,
+            Err(_) => true,
         };
-        if before.saturating_add(len) > self.limit {
+        if over {
             if let Some(over) = self.over.get() {
                 over();
             }
         }
-        true
+        charged.is_ok()
     }
 
     fn refund(&self, len: usize) {
-        self.used.fetch_sub(len, Ordering::SeqCst);
+        let before = self.used.fetch_sub(len, Ordering::SeqCst);
+        debug_assert!(before >= len, "refunded {len} of {before} bytes");
     }
 
     pub(super) fn used(&self) -> usize {
@@ -133,4 +140,31 @@ pub(super) fn allocator(budget: &Arc<ArrayBufferBudget>) -> v8::UniqueRef<v8::Al
     // SAFETY: the handle is an owned `Arc` reference that `drop_budget` releases, and the
     // callbacks count every live buffer against it.
     unsafe { v8::new_rust_allocator(Arc::into_raw(Arc::clone(budget)), &VTABLE) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_requests_are_granted_past_the_ceiling() {
+        let budget = ArrayBufferBudget::new(1 << 20);
+        assert!(budget.charge((2 << 20) - 16));
+        assert!(!budget.charge(REFUSABLE));
+        assert!(budget.charge(REFUSABLE - 1));
+        assert_eq!(budget.used(), (2 << 20) - 16 + REFUSABLE - 1);
+    }
+
+    #[test]
+    fn a_refused_request_ends_the_scene() {
+        let budget = ArrayBufferBudget::new(1 << 20);
+        let ended = Arc::new(AtomicUsize::new(0));
+        let count = ended.clone();
+        budget.on_over(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(!budget.charge(3 << 20));
+        assert_eq!(ended.load(Ordering::SeqCst), 1);
+        assert_eq!(budget.used(), 0);
+    }
 }

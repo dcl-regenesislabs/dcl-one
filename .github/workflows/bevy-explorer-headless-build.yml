@@ -85,7 +85,11 @@ jobs:
           only-update-versions: true
       - name: Strip binaries
         if: runner.os != 'Windows'
-        run: strip target/${{ matrix.target }}/release/headless target/${{ matrix.target }}/release/dcl_deno_ipc
+        # The archive (and the Linux ARM64 image built from it) ships the dist copies.
+        run: |
+          strip target/${{ matrix.target }}/release/headless target/${{ matrix.target }}/release/dcl_deno_ipc
+          strip ../../../apps/bevy-explorer/dist/headless/${{ matrix.target }}/headless \
+            ../../../apps/bevy-explorer/dist/headless/${{ matrix.target }}/dcl_deno_ipc
       - name: Smoke test
         if: matrix.platform != 'macos-amd64'
         shell: bash

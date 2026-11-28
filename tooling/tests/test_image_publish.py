@@ -134,12 +134,14 @@ class PublicationTest(unittest.TestCase):
         def command(*args, **kwargs):
             output = ''
             if args[:2] == ('skopeo', 'inspect'):
-                output = json.dumps({'architecture': 'amd64', 'os': 'linux', 'config': {'Labels': {
+                arch = 'arm64' if '-linux-arm64-' in args[-1] else 'amd64'
+                output = json.dumps({'architecture': arch, 'os': 'linux', 'config': {'Labels': {
                     'org.opencontainers.image.revision': sha}}})
             elif args[:2] == ('skopeo', 'copy'):
                 Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '1' * 64)
             elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
-                output = json.dumps({'manifests': [{'platform': {'os': 'linux', 'architecture': 'amd64'}}]})
+                output = json.dumps({'manifests': [{'platform': {'os': 'linux', 'architecture': arch}}
+                                                   for arch in ('amd64', 'arm64')]})
             return subprocess.CompletedProcess(args, 0, stdout=output)
 
         with patch.dict(publish.os.environ, env, clear=True), patch('sys.argv',
@@ -148,8 +150,8 @@ class PublicationTest(unittest.TestCase):
                 patch.object(publish, 'run', side_effect=command) as commands, patch('sys.stdout', new_callable=io.StringIO):
             publish.main()
         copies = [call.args for call in commands.call_args_list if call.args[:2] == ('skopeo', 'copy')]
-        self.assertEqual(len(copies), 1)
-        self.assertEqual(copies[0][-1], f'docker://quay.io/example/bevy-headless:sha-{sha}-amd64')
+        self.assertEqual([copy[-1] for copy in copies],
+                         [f'docker://quay.io/example/bevy-headless:sha-{sha}-{arch}' for arch in ('amd64', 'arm64')])
         indexes = [call.args for call in commands.call_args_list
                    if call.args[:4] == ('docker', 'buildx', 'imagetools', 'create')]
         self.assertIn(f'quay.io/example/bevy-headless:main', indexes[0])

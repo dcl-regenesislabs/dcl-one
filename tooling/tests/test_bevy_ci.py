@@ -28,6 +28,10 @@ def producers(outcome='success'):
     return [{'name': name, 'status': 'completed', 'conclusion': outcome} for name in ci.PRODUCERS.values()]
 
 
+def headless_arm64(outcome='success'):
+    return {'name': ci.HEADLESS_ARM64_JOB, 'status': 'completed', 'conclusion': outcome}
+
+
 def path_packages(source):
     """{package name: directory} of each manifest the workspace at `source` reaches: its members and
     every path that a dependency, a workspace dependency or a patch names, followed in turn."""
@@ -1622,15 +1626,20 @@ class PublicationTest(unittest.TestCase):
 
     def test_products_are_selected_independently_from_successful_producers(self):
         self.assertEqual(ci.produced_artifacts(producers('skipped')), [])
-        self.assertEqual(ci.produced_artifacts(producers()), ['web', 'headless'])
+        self.assertEqual(ci.produced_artifacts(producers() + [headless_arm64()]), ['web', 'headless'])
         for product in ci.PRODUCERS:
-            jobs = producers('skipped')
+            jobs = producers('skipped') + [headless_arm64()]
             next(job for job in jobs if job['name'] == ci.PRODUCERS[product])['conclusion'] = 'success'
             self.assertEqual(ci.produced_artifacts(jobs), [product])
             entries = ci.image_matrix([product])['include']
             self.assertEqual({row['product'] for row in entries}, {product})
-            self.assertEqual({row['arch'] for row in entries},
-                             {'amd64', 'arm64'} if product == 'web' else {'amd64'})
+            self.assertEqual({row['arch'] for row in entries}, {'amd64', 'arm64'})
+
+    def test_headless_image_needs_the_arm64_package_from_the_same_run(self):
+        for extra in ([], [headless_arm64('skipped')], [headless_arm64('failure')],
+                      [headless_arm64(), headless_arm64()]):
+            with self.subTest(extra=extra):
+                self.assertEqual(ci.produced_artifacts(producers() + extra), ['web'])
 
     def test_missing_failed_duplicate_or_running_producer_never_allows_publication(self):
         invalid = [[], producers()[:1], producers() * 2, producers('failure'), producers('cancelled')]

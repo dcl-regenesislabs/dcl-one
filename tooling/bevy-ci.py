@@ -114,10 +114,12 @@ IMAGES_PACKAGING = (
 )
 IMAGES_JOBS = {'APIs + Sites / build (amd64, ubuntu-26.04)',
                'APIs + Sites / build (arm64, ubuntu-26.04-arm)'}
+# Main's packaging matrix builds the Linux ARM64 engine; the headless image takes it from there.
+HEADLESS_ARM64_JOB = 'Headless packages / build (linux-arm64, linux-arm64, ubuntu-26.04-arm, aarch64-unknown-linux-gnu)'
 HEADLESS_JOBS = {
     'Headless packages / build (macos-arm64, darwin-arm64, macos-15, aarch64-apple-darwin)',
     'Headless packages / build (macos-amd64, darwin-x64, macos-15, x86_64-apple-darwin)',
-    'Headless packages / build (linux-arm64, linux-arm64, ubuntu-26.04-arm, aarch64-unknown-linux-gnu)',
+    HEADLESS_ARM64_JOB,
     'Headless packages / build (windows-amd64, win32-x64, windows-2025, x86_64-pc-windows-msvc)',
 }
 # What the browser test of the relay wake (job "Relay wake in the browser") compiles and runs with:
@@ -227,6 +229,12 @@ def produced_artifacts(jobs):
             raise ValueError(f'Explorer artifact producer must succeed or explicitly skip: {name}')
         if job['conclusion'] == 'success':
             products.append(product)
+    # The headless image is published for both architectures or not at all: a run without the
+    # ARM64 package (a manual dispatch) keeps the headless tags.
+    arm64 = [job for job in jobs if job['name'] == HEADLESS_ARM64_JOB]
+    if 'headless' in products and not (len(arm64) == 1 and arm64[0]['status'] == 'completed'
+                                       and arm64[0]['conclusion'] == 'success'):
+        products.remove('headless')
     return products
 
 
@@ -549,7 +557,7 @@ def scene_summary(suite, outcome, log):
 def image_matrix(products):
     return {'include': [
         {'product': product, 'arch': arch, 'runner': 'ubuntu-26.04' + ('-arm' if arch == 'arm64' else '')}
-        for product in products for arch in (('amd64', 'arm64') if product == 'web' else ('amd64',))]}
+        for product in products for arch in ('amd64', 'arm64')]}
 
 
 def consumer_ready(jobs, consumer):

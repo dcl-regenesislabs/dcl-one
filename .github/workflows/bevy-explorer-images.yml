@@ -58,10 +58,19 @@ jobs:
           ref: ${{ needs.source.outputs.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bevy-explorer-${{ matrix.product }}${{ matrix.product == 'headless' && '-linux-amd64' || '' }}-${{ needs.source.outputs.sha }}
+          name: bevy-explorer-${{ matrix.product }}${{ matrix.product == 'headless' && format('-linux-{0}', matrix.arch) || '' }}-${{ needs.source.outputs.sha }}
           run-id: ${{ needs.source.outputs.run_id }}
           github-token: ${{ github.token }}
           path: apps/bevy-explorer/dist/${{ matrix.product }}
+      - name: Unpack the tested ARM64 headless package
+        # Headless Smoke uploads the AMD64 binaries as files; main's packaging matrix archives the ARM64 ones.
+        if: matrix.product == 'headless' && matrix.arch == 'arm64'
+        env:
+          REVISION: ${{ needs.source.outputs.sha }}
+        run: |
+          archive="apps/bevy-explorer/dist/headless/bevy-explorer-headless-linux-arm64-$REVISION.tar.gz"
+          tar -xzf "$archive" -C apps/bevy-explorer/dist/headless
+          rm "$archive"
       - name: Build and test the image from the tested application artifact
         env:
           REVISION: ${{ needs.source.outputs.sha }}
@@ -115,12 +124,12 @@ jobs:
         with:
           name: bevy-explorer-${{ matrix.product }}-image-linux-amd64-${{ needs.source.outputs.sha }}
           path: .cache/bevy-images-publish/bevy-explorer-${{ matrix.product }}-image-linux-amd64-${{ needs.source.outputs.sha }}
-      - name: Download the ARM64 web image
+      - name: Download the ARM64 image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: env.DESTINATION != '' && matrix.product == 'web'
+        if: env.DESTINATION != ''
         with:
-          name: bevy-explorer-web-image-linux-arm64-${{ needs.source.outputs.sha }}
-          path: .cache/bevy-images-publish/bevy-explorer-web-image-linux-arm64-${{ needs.source.outputs.sha }}
+          name: bevy-explorer-${{ matrix.product }}-image-linux-arm64-${{ needs.source.outputs.sha }}
+          path: .cache/bevy-images-publish/bevy-explorer-${{ matrix.product }}-image-linux-arm64-${{ needs.source.outputs.sha }}
       - name: Install the image transfer tool
         if: env.DESTINATION != ''
         run: sudo apt-get update && sudo apt-get install -y skopeo

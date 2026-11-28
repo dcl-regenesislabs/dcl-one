@@ -98,7 +98,7 @@ of the compiled engine's cache key, so that build recompiles the WASM.
 | `bevy-explorer-headless.yml` | Publish the five validated platform packages after CI; explicit manual builds include Linux | Headless npm packages; manual prerelease |
 | `apis-sites-compile.yml` | Reusable compilation of the APIs and the Sites apps beside the web producer | Cache entries that the image builds restore |
 | `apis-sites-images.yml` | Reusable image builds after the web producer; publish after complete CI | Tested AMD64/ARM64 APIs and Sites images |
-| `bevy-explorer-images.yml` | Images from a successful main CI run | Web (Linux AMD64/ARM64), headless (Linux AMD64) |
+| `bevy-explorer-images.yml` | Images from a successful main CI run | Web and headless (Linux AMD64/ARM64) |
 | `bevy-explorer-rollout-manual.yml` | Roll out a CDN version at `decentraland.zone/play` or `decentraland.org/play` by hand | Rollout records |
 | `bevy-explorer-upstream.yml` | Daily upstream check and drift report | Run summary; drift artifact |
 

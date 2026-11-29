@@ -1,3 +1,5 @@
+use crate::js::errors::OpError;
+use crate::js::plain::JsPlain;
 use common::{
     inputs::{HudPanel, SystemActionEvent},
     profile::{CompactProfile, SerializedProfile},
@@ -5,16 +7,19 @@ use common::{
 };
 use dcl_component::proto_components::common::Vector2;
 use dcl_js::system_api::{JsBindingsData, PermissionTypeDetail};
-use deno_core::{anyhow, error::AnyError, op2, OpDecl, OpState};
+use deno_core::{op2, OpDecl, OpState};
 use std::{cell::RefCell, rc::Rc};
 use system_bridge::{
     settings::SettingInfo, AnalyticsEvent, AvatarModifierState, BlockUpdateData, BlockedUserData,
     BlockingStatusData, ChatMessage, ChatReactionData, CommunityMemberConnectivityData,
-    DmHistoryEntryData, DmUserStateData, FriendConnectivityEvent, FriendData, FriendRequestData,
-    FriendStatusData, FriendshipEventUpdate, HomeScene, HoverEvent, LiveSceneInfo,
-    PermanentPermissionItem, PermissionRequestEvent, PhotoModeState, ProfileChangedEvent,
-    ProximityEvent, SatelliteView, SceneLoadingUi, SetAvatarData, VoiceMessage, WelcomeState,
-    WorldAccessEvent,
+    CommunityVoiceUpdate, ConnectivitySnapshot, DmHistoryEntryData, DmUserStateData,
+    FriendConnectivityEvent, FriendData, FriendRequestData, FriendStatusData,
+    FriendshipEventUpdate, HomeScene, HoverEvent, ItemPurchaseRequest, ItemPurchaseState,
+    ListenedCommunity, LiveSceneInfo, LobbyStage, MapPinInfo, OutfitsData, PermanentPermissionItem,
+    PermissionRequestEvent, PhotoModeState, PlatformBanNotice, PortableInfo, ProfileChangedEvent,
+    ProximityEvent, ReactionData, SatelliteView, SceneLoadingUi, SetAvatarData, SetAvatarResult,
+    TextureOptimizationStatus, VoiceChatAction, VoiceChatState, VoiceMessage, WelcomeState,
+    WorldAccessEvent, WorldAccessVerdict,
 };
 
 // list of op declarations
@@ -33,8 +38,11 @@ pub fn ops(super_user: bool) -> Vec<OpDecl> {
             op_logout(),
             op_settings(),
             op_set_setting(),
+            op_get_settings_stream(),
+            op_read_settings_stream(),
             op_kernel_fetch_headers(),
             op_set_avatar(),
+            op_deploy_outfits(),
             op_native_input(),
             op_get_bindings(),
             op_set_bindings(),
@@ -43,18 +51,27 @@ pub fn ops(super_user: bool) -> Vec<OpDecl> {
             op_live_scene_info(),
             op_get_home_scene(),
             op_set_home_scene(),
+            op_clear_home_scene(),
+            op_set_lobby_stage(),
             op_get_service_urls(),
+            op_get_official_wallets(),
             op_get_welcome(),
             op_accept_terms(),
             op_get_satellite_view(),
+            op_get_satellite_tile(),
+            op_get_world_access(),
             op_get_system_action_stream(),
             op_read_system_action_stream(),
             op_get_chat_stream(),
             op_read_chat_stream(),
             op_send_chat(),
+            op_set_chat_bubble_text(),
             op_get_chat_reaction_stream(),
             op_read_chat_reaction_stream(),
             op_send_chat_reaction(),
+            op_get_reaction_stream(),
+            op_read_reaction_stream(),
+            op_send_reaction(),
             op_bridge_to_page(),
             op_get_bridge_stream(),
             op_read_bridge_stream(),
@@ -66,6 +83,9 @@ pub fn ops(super_user: bool) -> Vec<OpDecl> {
             op_get_permission_used_stream(),
             op_read_permission_used_stream(),
             op_set_single_permission(),
+            op_get_item_purchase_request_stream(),
+            op_read_item_purchase_request_stream(),
+            op_set_item_purchase_state(),
             op_set_permanent_permission(),
             op_get_permanent_permissions(),
             op_get_permission_types(),
@@ -74,21 +94,36 @@ pub fn ops(super_user: bool) -> Vec<OpDecl> {
             op_set_mic_enabled(),
             op_get_voice_stream(),
             op_read_voice_stream(),
+            op_set_nearby_muted(),
+            op_get_nearby_mute_stream(),
+            op_read_nearby_mute_stream(),
             op_get_hover_stream(),
             op_read_hover_stream(),
             op_get_proximity_stream(),
             op_read_proximity_stream(),
+            op_get_connectivity_stream(),
+            op_read_connectivity_stream(),
+            op_close_connectivity_stream(),
+            op_retry_connectivity(),
             op_get_photo_mode_stream(),
             op_read_photo_mode_stream(),
             op_get_world_access_stream(),
             op_read_world_access_stream(),
+            op_get_platform_ban_stream(),
+            op_read_platform_ban_stream(),
             op_set_world_password(),
+            op_get_portables_stream(),
+            op_read_portables_stream(),
+            op_get_map_pins_stream(),
+            op_read_map_pins_stream(),
             op_get_profile_changed_stream(),
             op_read_profile_changed_stream(),
             op_get_scene_loading_ui_stream(),
             op_read_scene_loading_ui_stream(),
             op_get_analytics_event_stream(),
             op_read_analytics_event_stream(),
+            op_get_texture_optimization_stream(),
+            op_read_texture_optimization_stream(),
             op_get_avatar_modifiers(),
             // Social / Friends
             op_get_friendship_event_stream(),
@@ -122,22 +157,30 @@ pub fn ops(super_user: bool) -> Vec<OpDecl> {
             op_get_community_connectivity_stream(),
             op_read_community_connectivity_stream(),
             op_set_community_channels(),
+            // Voice chat
+            op_get_voice_chat_state_stream(),
+            op_read_voice_chat_state_stream(),
+            op_close_voice_chat_state_stream(),
+            op_get_community_voice_update_stream(),
+            op_read_community_voice_update_stream(),
+            op_close_community_voice_update_stream(),
+            op_voice_chat_action(),
         ]
     } else {
         Vec::default()
     }
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
-async fn op_check_for_update(state: Rc<RefCell<OpState>>) -> Result<(String, String), AnyError> {
-    dcl_js::system_api::op_check_for_update(state).await
+async fn op_check_for_update(state: Rc<RefCell<OpState>>) -> Result<(String, String), OpError> {
+    Ok(dcl_js::system_api::op_check_for_update(state).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[string]
-async fn op_motd(state: Rc<RefCell<OpState>>) -> Result<String, AnyError> {
-    dcl_js::system_api::op_motd(state).await
+async fn op_motd(state: Rc<RefCell<OpState>>) -> Result<String, OpError> {
+    Ok(dcl_js::system_api::op_motd(state).await?)
 }
 
 #[op2]
@@ -146,28 +189,28 @@ fn op_get_current_login(state: &mut OpState) -> Option<String> {
     dcl_js::system_api::op_get_current_login(state)
 }
 
-#[op2(async)]
+#[op2]
 #[string]
-async fn op_get_previous_login(state: Rc<RefCell<OpState>>) -> Result<Option<String>, AnyError> {
-    dcl_js::system_api::op_get_previous_login(state).await
+async fn op_get_previous_login(state: Rc<RefCell<OpState>>) -> Result<Option<String>, OpError> {
+    Ok(dcl_js::system_api::op_get_previous_login(state).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
-async fn op_login_previous(state: Rc<RefCell<OpState>>) -> Result<(), AnyError> {
-    dcl_js::system_api::op_login_previous(state).await
+async fn op_login_previous(state: Rc<RefCell<OpState>>) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_login_previous(state).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[string]
-async fn op_login_new_code(state: Rc<RefCell<OpState>>) -> Result<Option<String>, AnyError> {
-    dcl_js::system_api::op_login_new_code(state).await
+async fn op_login_new_code(state: Rc<RefCell<OpState>>) -> Result<Option<String>, OpError> {
+    Ok(dcl_js::system_api::op_login_new_code(state).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[string]
-async fn op_login_new_success(state: Rc<RefCell<OpState>>) -> Result<(), AnyError> {
-    dcl_js::system_api::op_login_new_success(state).await
+async fn op_login_new_success(state: Rc<RefCell<OpState>>) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_login_new_success(state).await?)
 }
 
 #[op2(fast)]
@@ -185,60 +228,78 @@ fn op_logout(state: &mut OpState) {
     dcl_js::system_api::op_logout(state)
 }
 
-#[op2(async)]
-#[serde]
-async fn op_settings(state: Rc<RefCell<OpState>>) -> Result<Vec<SettingInfo>, AnyError> {
-    dcl_js::system_api::op_settings(state).await
+#[op2]
+async fn op_settings(state: Rc<RefCell<OpState>>) -> Result<JsPlain<Vec<SettingInfo>>, OpError> {
+    Ok(JsPlain(dcl_js::system_api::op_settings(state).await?))
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 async fn op_set_setting(
     state: Rc<RefCell<OpState>>,
     #[string] name: String,
     val: f32,
-) -> Result<(), AnyError> {
-    dcl_js::system_api::op_set_setting(state, name, val).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_set_setting(state, name, val).await?)
 }
 
-#[op2(async)]
+#[op2]
+async fn op_get_settings_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_settings_stream(state).await
+}
+
+#[op2]
+async fn op_read_settings_stream(
+    state: Rc<RefCell<OpState>>,
+    #[smi] rid: u32,
+) -> Result<JsPlain<Option<Vec<SettingInfo>>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_settings_stream(state, rid).await?,
+    ))
+}
+
+#[op2]
 #[serde]
 pub async fn op_kernel_fetch_headers(
     state: Rc<RefCell<OpState>>,
     #[string] uri: String,
     #[string] method: Option<String>,
     #[string] meta: Option<String>,
-) -> Result<Vec<(String, String)>, AnyError> {
-    dcl_js::system_api::op_kernel_fetch_headers(state, uri, method, meta).await
+) -> Result<Vec<(String, String)>, OpError> {
+    Ok(dcl_js::system_api::op_kernel_fetch_headers(state, uri, method, meta).await?)
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_set_avatar(
     state: Rc<RefCell<OpState>>,
+    #[string] owner: String,
     #[serde] avatar: SetAvatarData,
-) -> Result<u32, anyhow::Error> {
-    dcl_js::system_api::op_set_avatar(state, avatar).await
+) -> Result<JsPlain<SetAvatarResult>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_set_avatar(state, owner, avatar).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 #[string]
-pub async fn op_native_input(state: Rc<RefCell<OpState>>) -> String {
-    dcl_js::system_api::op_native_input(state).await
+pub async fn op_native_input(state: Rc<RefCell<OpState>>) -> Result<String, OpError> {
+    Ok(dcl_js::system_api::op_native_input(state).await?)
 }
 
-#[op2(async)]
-#[serde]
-pub async fn op_get_bindings(state: Rc<RefCell<OpState>>) -> Result<JsBindingsData, anyhow::Error> {
-    dcl_js::system_api::op_get_bindings(state).await
+#[op2]
+pub async fn op_get_bindings(
+    state: Rc<RefCell<OpState>>,
+) -> Result<JsPlain<JsBindingsData>, OpError> {
+    Ok(JsPlain(dcl_js::system_api::op_get_bindings(state).await?))
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_set_bindings(
     state: Rc<RefCell<OpState>>,
     #[serde] bindings: JsBindingsData,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_set_bindings(state, bindings).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_set_bindings(state, bindings).await?)
 }
 
 #[op2]
@@ -249,59 +310,91 @@ pub fn op_set_ui_focus(
     scroll: bool,
     covered: bool,
     #[serde] menu: Option<HudPanel>,
-) -> Result<(), AnyError> {
-    dcl_js::system_api::op_set_ui_focus(state, ui, text, scroll, covered, menu)
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_set_ui_focus(
+        state, ui, text, scroll, covered, menu,
+    )?)
 }
 
-#[op2(async)]
+#[op2]
 #[string]
 pub async fn op_console_command(
     state: Rc<RefCell<OpState>>,
     #[string] cmd: String,
     #[serde] args: Vec<String>,
-) -> Result<String, anyhow::Error> {
-    dcl_js::system_api::op_console_command(state, cmd, args).await
+) -> Result<String, OpError> {
+    Ok(dcl_js::system_api::op_console_command(state, cmd, args).await?)
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_live_scene_info(
     state: Rc<RefCell<OpState>>,
-) -> Result<Vec<LiveSceneInfo>, anyhow::Error> {
-    dcl_js::system_api::op_live_scene_info(state).await
+) -> Result<JsPlain<Vec<LiveSceneInfo>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_live_scene_info(state).await?,
+    ))
 }
 
-#[op2(async)]
-#[serde]
-pub async fn op_get_home_scene(state: Rc<RefCell<OpState>>) -> Result<HomeScene, anyhow::Error> {
-    dcl_js::system_api::op_get_home_scene(state).await
+#[op2]
+pub async fn op_get_home_scene(state: Rc<RefCell<OpState>>) -> Result<JsPlain<HomeScene>, OpError> {
+    Ok(JsPlain(dcl_js::system_api::op_get_home_scene(state).await?))
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_get_service_urls(
     state: Rc<RefCell<OpState>>,
-) -> Result<Vec<(String, String)>, anyhow::Error> {
-    dcl_js::system_api::op_get_service_urls(state).await
+) -> Result<Vec<(String, String)>, OpError> {
+    Ok(dcl_js::system_api::op_get_service_urls(state).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
-pub async fn op_get_welcome(state: Rc<RefCell<OpState>>) -> Result<WelcomeState, anyhow::Error> {
-    dcl_js::system_api::op_get_welcome(state).await
+pub async fn op_get_official_wallets(state: Rc<RefCell<OpState>>) -> Result<Vec<String>, OpError> {
+    Ok(dcl_js::system_api::op_get_official_wallets(state).await?)
 }
 
-#[op2(async)]
-pub async fn op_accept_terms(state: Rc<RefCell<OpState>>) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_accept_terms(state).await
+#[op2]
+pub async fn op_get_welcome(state: Rc<RefCell<OpState>>) -> Result<JsPlain<WelcomeState>, OpError> {
+    Ok(JsPlain(dcl_js::system_api::op_get_welcome(state).await?))
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
+pub async fn op_accept_terms(state: Rc<RefCell<OpState>>) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_accept_terms(state).await?)
+}
+
+#[op2]
+pub async fn op_get_world_access(
+    state: Rc<RefCell<OpState>>,
+    #[string] world: String,
+) -> Result<JsPlain<WorldAccessVerdict>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_world_access(state, world).await?,
+    ))
+}
+
+#[op2]
+#[string]
+pub async fn op_get_satellite_tile(
+    state: Rc<RefCell<OpState>>,
+    #[string] path: String,
+) -> Result<String, OpError> {
+    Ok(dcl_js::system_api::op_get_satellite_tile(state, path).await?)
+}
+
+#[op2]
 pub async fn op_get_satellite_view(
     state: Rc<RefCell<OpState>>,
-) -> Result<Option<SatelliteView>, anyhow::Error> {
-    dcl_js::system_api::op_get_satellite_view(state).await
+) -> Result<JsPlain<Option<SatelliteView>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_satellite_view(state).await?,
+    ))
+}
+
+#[op2]
+pub fn op_set_lobby_stage(state: Rc<RefCell<OpState>>, #[serde] stage: Option<LobbyStage>) {
+    dcl_js::system_api::op_set_lobby_stage(state, stage);
 }
 
 #[op2]
@@ -313,32 +406,39 @@ pub fn op_set_home_scene(
     dcl_js::system_api::op_set_home_scene(state, realm, parcel);
 }
 
-#[op2(async)]
+#[op2(fast)]
+pub fn op_clear_home_scene(state: Rc<RefCell<OpState>>) {
+    dcl_js::system_api::op_clear_home_scene(state);
+}
+
+#[op2]
 pub async fn op_get_system_action_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_system_action_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_system_action_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<SystemActionEvent>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_system_action_stream(state, rid).await
+) -> Result<JsPlain<Option<SystemActionEvent>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_system_action_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_chat_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_chat_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_chat_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<ChatMessage>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_chat_stream(state, rid).await
+) -> Result<JsPlain<Option<ChatMessage>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_chat_stream(state, rid).await?,
+    ))
 }
 
 #[op2(fast)]
@@ -350,18 +450,28 @@ pub fn op_send_chat(
     dcl_js::system_api::op_send_chat(state, message, channel)
 }
 
-#[op2(async)]
+#[op2(fast)]
+pub fn op_set_chat_bubble_text(
+    state: Rc<RefCell<OpState>>,
+    #[string] message_id: String,
+    #[string] message: String,
+) {
+    dcl_js::system_api::op_set_chat_bubble_text(state, message_id, message)
+}
+
+#[op2]
 pub async fn op_get_chat_reaction_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_chat_reaction_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_chat_reaction_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<ChatReactionData>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_chat_reaction_stream(state, rid).await
+) -> Result<JsPlain<Option<ChatReactionData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_chat_reaction_stream(state, rid).await?,
+    ))
 }
 
 #[op2(fast)]
@@ -375,41 +485,63 @@ pub fn op_send_chat_reaction(
     dcl_js::system_api::op_send_chat_reaction(state, channel, message_id, emoji, remove)
 }
 
+#[op2]
+pub async fn op_get_reaction_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_reaction_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_reaction_stream(
+    state: Rc<RefCell<OpState>>,
+    rid: u32,
+) -> Result<JsPlain<Option<ReactionData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_reaction_stream(state, rid).await?,
+    ))
+}
+
+#[op2(fast)]
+pub fn op_send_reaction(state: Rc<RefCell<OpState>>, #[string] emoji: String) {
+    dcl_js::system_api::op_send_reaction(state, emoji)
+}
+
 #[op2(fast)]
 pub fn op_bridge_to_page(state: Rc<RefCell<OpState>>, #[string] msg: String) {
     dcl_js::system_api::op_bridge_to_page(state, msg)
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_bridge_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_bridge_stream(state).await
 }
 
-#[op2(async)]
+#[op2]
 #[string]
 pub async fn op_read_bridge_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<String, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_bridge_stream(state, rid).await
+) -> Result<String, OpError> {
+    Ok(dcl_js::system_api::op_read_bridge_stream(state, rid).await?)
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_user_profile(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<SerializedProfile, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_get_user_profile(state, address).await
+) -> Result<JsPlain<SerializedProfile>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_user_profile(state, address).await?,
+    ))
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_compact_profiles(
     state: Rc<RefCell<OpState>>,
     #[serde] addresses: Vec<String>,
-) -> Result<Vec<CompactProfile>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_get_compact_profiles(state, addresses).await
+) -> Result<JsPlain<Vec<CompactProfile>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_compact_profiles(state, addresses).await?,
+    ))
 }
 
 #[op2(fast)]
@@ -417,37 +549,63 @@ pub fn op_quit(state: Rc<RefCell<OpState>>) {
     dcl_js::system_api::op_quit(state);
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_permission_request_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_permission_request_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_permission_request_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<PermissionRequestEvent>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_permission_request_stream(state, rid).await
+) -> Result<JsPlain<Option<PermissionRequestEvent>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_permission_request_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_permission_used_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_permission_used_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_permission_used_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<PermissionUsed>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_permission_used_stream(state, rid).await
+) -> Result<JsPlain<Option<PermissionUsed>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_permission_used_stream(state, rid).await?,
+    ))
 }
 
 #[op2(fast)]
 pub fn op_set_single_permission(state: Rc<RefCell<OpState>>, #[bigint] id: usize, allow: bool) {
     dcl_js::system_api::op_set_single_permission(state, id, allow);
+}
+
+#[op2]
+pub async fn op_get_item_purchase_request_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_item_purchase_request_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_item_purchase_request_stream(
+    state: Rc<RefCell<OpState>>,
+    rid: u32,
+) -> Result<JsPlain<Option<ItemPurchaseRequest>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_item_purchase_request_stream(state, rid).await?,
+    ))
+}
+
+#[op2]
+pub fn op_set_item_purchase_state(
+    state: Rc<RefCell<OpState>>,
+    id: u32,
+    #[serde] purchase_state: ItemPurchaseState,
+) {
+    dcl_js::system_api::op_set_item_purchase_state(state, id, purchase_state);
 }
 
 #[op2]
@@ -458,24 +616,30 @@ pub fn op_set_permanent_permission(
     #[string] value: Option<String>,
     #[serde] permission_type: PermissionType,
     #[serde] allow: Option<PermissionValue>,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_set_permanent_permission(state, level, value, permission_type, allow)
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_set_permanent_permission(
+        state,
+        level,
+        value,
+        permission_type,
+        allow,
+    )?)
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_permanent_permissions(
     state: Rc<RefCell<OpState>>,
     #[string] level: String,
     #[string] value: Option<String>,
-) -> Result<Vec<PermanentPermissionItem>, anyhow::Error> {
-    dcl_js::system_api::op_get_permanent_permissions(state, &level, value).await
+) -> Result<JsPlain<Vec<PermanentPermissionItem>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_permanent_permissions(state, &level, value).await?,
+    ))
 }
 
 #[op2]
-#[serde]
-pub fn op_get_permission_types() -> Vec<PermissionTypeDetail> {
-    dcl_js::system_api::op_get_permission_types()
+pub fn op_get_permission_types() -> JsPlain<Vec<PermissionTypeDetail>> {
+    JsPlain(dcl_js::system_api::op_get_permission_types())
 }
 
 #[op2(fast)]
@@ -489,85 +653,153 @@ pub fn op_set_interactable_area(
     dcl_js::system_api::op_set_interactable_area(state, left, top, right, bottom);
 }
 
-#[op2(async)]
-#[serde]
-pub async fn op_get_mic_state(state: Rc<RefCell<OpState>>) -> Result<MicState, anyhow::Error> {
-    dcl_js::system_api::op_get_mic_state(state).await
+#[op2]
+pub async fn op_get_mic_state(state: Rc<RefCell<OpState>>) -> Result<JsPlain<MicState>, OpError> {
+    Ok(JsPlain(dcl_js::system_api::op_get_mic_state(state).await?))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_set_mic_enabled(state: Rc<RefCell<OpState>>, enabled: bool) {
     dcl_js::system_api::op_set_mic_enabled(state, enabled).await;
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_voice_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_voice_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_voice_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<VoiceMessage>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_voice_stream(state, rid).await
+) -> Result<JsPlain<Option<VoiceMessage>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_voice_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
+pub async fn op_set_nearby_muted(
+    state: Rc<RefCell<OpState>>,
+    #[string] address: String,
+    muted: bool,
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_set_nearby_muted(state, address, muted).await?)
+}
+
+#[op2]
+pub async fn op_get_nearby_mute_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_nearby_mute_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_nearby_mute_stream(
+    state: Rc<RefCell<OpState>>,
+    #[smi] rid: u32,
+) -> Result<JsPlain<Option<Vec<String>>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_nearby_mute_stream(state, rid).await?,
+    ))
+}
+
+#[op2]
 pub async fn op_get_hover_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_hover_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_hover_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<HoverEvent>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_hover_stream(state, rid).await
+) -> Result<JsPlain<Option<HoverEvent>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_hover_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_proximity_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_proximity_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
+pub async fn op_get_connectivity_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_connectivity_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_connectivity_stream(
+    state: Rc<RefCell<OpState>>,
+    rid: u32,
+) -> Result<JsPlain<Option<ConnectivitySnapshot>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_connectivity_stream(state, rid).await?,
+    ))
+}
+
+#[op2(fast)]
+pub fn op_close_connectivity_stream(state: Rc<RefCell<OpState>>, #[smi] rid: u32) {
+    dcl_js::system_api::op_close_connectivity_stream(state, rid)
+}
+
+#[op2(fast)]
+pub fn op_retry_connectivity(state: Rc<RefCell<OpState>>) {
+    dcl_js::system_api::op_retry_connectivity(state)
+}
+
+#[op2]
 pub async fn op_read_proximity_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<ProximityEvent>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_proximity_stream(state, rid).await
+) -> Result<JsPlain<Option<ProximityEvent>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_proximity_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_photo_mode_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_photo_mode_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_photo_mode_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<PhotoModeState>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_photo_mode_stream(state, rid).await
+) -> Result<JsPlain<Option<PhotoModeState>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_photo_mode_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_world_access_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_world_access_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_world_access_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<WorldAccessEvent>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_world_access_stream(state, rid).await
+) -> Result<JsPlain<Option<WorldAccessEvent>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_world_access_stream(state, rid).await?,
+    ))
+}
+
+#[op2]
+pub async fn op_get_platform_ban_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_platform_ban_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_platform_ban_stream(
+    state: Rc<RefCell<OpState>>,
+    rid: u32,
+) -> Result<JsPlain<Option<PlatformBanNotice>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_platform_ban_stream(state, rid).await?,
+    ))
 }
 
 #[op2]
@@ -575,210 +807,238 @@ pub fn op_set_world_password(state: Rc<RefCell<OpState>>, #[string] password: Op
     dcl_js::system_api::op_set_world_password(state, password);
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_profile_changed_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_profile_changed_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_profile_changed_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<ProfileChangedEvent>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_profile_changed_stream(state, rid).await
+) -> Result<JsPlain<Option<ProfileChangedEvent>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_profile_changed_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_scene_loading_ui_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_scene_loading_ui_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_scene_loading_ui_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<SceneLoadingUi>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_scene_loading_ui_stream(state, rid).await
+) -> Result<JsPlain<Option<SceneLoadingUi>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_scene_loading_ui_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_analytics_event_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_analytics_event_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_analytics_event_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<AnalyticsEvent>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_analytics_event_stream(state, rid).await
+) -> Result<JsPlain<Option<AnalyticsEvent>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_analytics_event_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
+pub async fn op_get_texture_optimization_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_texture_optimization_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_texture_optimization_stream(
+    state: Rc<RefCell<OpState>>,
+    rid: u32,
+) -> Result<JsPlain<Option<TextureOptimizationStatus>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_texture_optimization_stream(state, rid).await?,
+    ))
+}
+
+#[op2]
 pub async fn op_get_avatar_modifiers(
     state: Rc<RefCell<OpState>>,
-) -> Result<Vec<AvatarModifierState>, anyhow::Error> {
-    dcl_js::system_api::op_get_avatar_modifiers(state).await
+) -> Result<JsPlain<Vec<AvatarModifierState>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_avatar_modifiers(state).await?,
+    ))
 }
 
 // Social / Friends
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_friendship_event_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_friendship_event_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_friendship_event_stream(
     state: Rc<RefCell<OpState>>,
     rid: u32,
-) -> Result<Option<FriendshipEventUpdate>, deno_core::anyhow::Error> {
-    dcl_js::system_api::op_read_friendship_event_stream(state, rid).await
+) -> Result<JsPlain<Option<FriendshipEventUpdate>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_friendship_event_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
-#[serde]
-pub async fn op_get_friends(state: Rc<RefCell<OpState>>) -> Result<Vec<FriendData>, anyhow::Error> {
-    dcl_js::system_api::op_get_friends(state).await
+#[op2]
+pub async fn op_get_friends(
+    state: Rc<RefCell<OpState>>,
+) -> Result<JsPlain<Vec<FriendData>>, OpError> {
+    Ok(JsPlain(dcl_js::system_api::op_get_friends(state).await?))
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_mutual_friends(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<Vec<FriendData>, anyhow::Error> {
-    dcl_js::system_api::op_get_mutual_friends(state, address).await
+) -> Result<JsPlain<Vec<FriendData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_mutual_friends(state, address).await?,
+    ))
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_sent_friend_requests(
     state: Rc<RefCell<OpState>>,
-) -> Result<Vec<FriendRequestData>, anyhow::Error> {
-    dcl_js::system_api::op_get_sent_friend_requests(state).await
+) -> Result<JsPlain<Vec<FriendRequestData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_sent_friend_requests(state).await?,
+    ))
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_received_friend_requests(
     state: Rc<RefCell<OpState>>,
-) -> Result<Vec<FriendRequestData>, anyhow::Error> {
-    dcl_js::system_api::op_get_received_friend_requests(state).await
+) -> Result<JsPlain<Vec<FriendRequestData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_received_friend_requests(state).await?,
+    ))
 }
 
-#[op2(async)]
-pub async fn op_get_social_initialized(state: Rc<RefCell<OpState>>) -> Result<bool, anyhow::Error> {
-    dcl_js::system_api::op_get_social_initialized(state).await
+#[op2]
+pub async fn op_get_social_initialized(state: Rc<RefCell<OpState>>) -> Result<bool, OpError> {
+    Ok(dcl_js::system_api::op_get_social_initialized(state).await?)
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_online_friends(
     state: Rc<RefCell<OpState>>,
-) -> Result<Vec<FriendStatusData>, anyhow::Error> {
-    dcl_js::system_api::op_get_online_friends(state).await
+) -> Result<JsPlain<Vec<FriendStatusData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_online_friends(state).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_friend_connectivity_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_friend_connectivity_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_friend_connectivity_stream(
     state: Rc<RefCell<OpState>>,
     #[smi] rid: u32,
-) -> Result<Option<FriendConnectivityEvent>, anyhow::Error> {
-    dcl_js::system_api::op_read_friend_connectivity_stream(state, rid).await
+) -> Result<JsPlain<Option<FriendConnectivityEvent>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_friend_connectivity_stream(state, rid).await?,
+    ))
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_send_friend_request(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
     #[string] message: Option<String>,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_send_friend_request(state, address, message).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_send_friend_request(state, address, message).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_accept_friend_request(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_accept_friend_request(state, address).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_accept_friend_request(state, address).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_reject_friend_request(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_reject_friend_request(state, address).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_reject_friend_request(state, address).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_cancel_friend_request(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_cancel_friend_request(state, address).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_cancel_friend_request(state, address).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_delete_friend(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_delete_friend(state, address).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_delete_friend(state, address).await?)
 }
 
 // Social / Blocking
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_block_user(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_block_user(state, address).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_block_user(state, address).await?)
 }
 
-#[op2(async)]
+#[op2]
 #[serde]
 pub async fn op_unblock_user(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<(), anyhow::Error> {
-    dcl_js::system_api::op_unblock_user(state, address).await
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_unblock_user(state, address).await?)
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_blocked_users(
     state: Rc<RefCell<OpState>>,
-) -> Result<Vec<BlockedUserData>, anyhow::Error> {
-    dcl_js::system_api::op_get_blocked_users(state).await
+) -> Result<JsPlain<Vec<BlockedUserData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_blocked_users(state).await?,
+    ))
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_get_blocking_status(
     state: Rc<RefCell<OpState>>,
-) -> Result<BlockingStatusData, anyhow::Error> {
-    dcl_js::system_api::op_get_blocking_status(state).await
+) -> Result<JsPlain<BlockingStatusData>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_blocking_status(state).await?,
+    ))
 }
 
 #[op2(fast)]
@@ -786,13 +1046,14 @@ pub fn op_get_dm_user_state_stream(state: Rc<RefCell<OpState>>, #[string] addres
     dcl_js::system_api::op_get_dm_user_state_stream(state, address)
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_dm_user_state_stream(
     state: Rc<RefCell<OpState>>,
     #[smi] rid: u32,
-) -> Result<Option<DmUserStateData>, anyhow::Error> {
-    dcl_js::system_api::op_read_dm_user_state_stream(state, rid).await
+) -> Result<JsPlain<Option<DmUserStateData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_dm_user_state_stream(state, rid).await?,
+    ))
 }
 
 #[op2(fast)]
@@ -800,13 +1061,62 @@ pub fn op_close_dm_user_state_stream(state: Rc<RefCell<OpState>>, #[smi] rid: u3
     dcl_js::system_api::op_close_dm_user_state_stream(state, rid)
 }
 
-#[op2(async)]
-#[serde]
+#[op2(fast)]
+pub fn op_get_voice_chat_state_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_voice_chat_state_stream(state)
+}
+
+#[op2]
+pub async fn op_read_voice_chat_state_stream(
+    state: Rc<RefCell<OpState>>,
+    #[smi] rid: u32,
+) -> Result<JsPlain<Option<VoiceChatState>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_voice_chat_state_stream(state, rid).await?,
+    ))
+}
+
+#[op2(fast)]
+pub fn op_close_voice_chat_state_stream(state: Rc<RefCell<OpState>>, #[smi] rid: u32) {
+    dcl_js::system_api::op_close_voice_chat_state_stream(state, rid)
+}
+
+#[op2(fast)]
+pub fn op_get_community_voice_update_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_community_voice_update_stream(state)
+}
+
+#[op2]
+pub async fn op_read_community_voice_update_stream(
+    state: Rc<RefCell<OpState>>,
+    #[smi] rid: u32,
+) -> Result<JsPlain<Option<CommunityVoiceUpdate>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_community_voice_update_stream(state, rid).await?,
+    ))
+}
+
+#[op2(fast)]
+pub fn op_close_community_voice_update_stream(state: Rc<RefCell<OpState>>, #[smi] rid: u32) {
+    dcl_js::system_api::op_close_community_voice_update_stream(state, rid)
+}
+
+#[op2]
+pub fn op_voice_chat_action(
+    state: Rc<RefCell<OpState>>,
+    #[serde] action: VoiceChatAction,
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_voice_chat_action(state, action)?)
+}
+
+#[op2]
 pub async fn op_get_dm_history(
     state: Rc<RefCell<OpState>>,
     #[string] address: String,
-) -> Result<Vec<DmHistoryEntryData>, anyhow::Error> {
-    dcl_js::system_api::op_get_dm_history(state, address).await
+) -> Result<JsPlain<Vec<DmHistoryEntryData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_get_dm_history(state, address).await?,
+    ))
 }
 
 #[op2(fast)]
@@ -814,35 +1124,79 @@ pub fn op_delete_dm_history(state: Rc<RefCell<OpState>>, #[string] address: Stri
     dcl_js::system_api::op_delete_dm_history(state, address)
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_community_connectivity_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_community_connectivity_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_community_connectivity_stream(
     state: Rc<RefCell<OpState>>,
     #[smi] rid: u32,
-) -> Result<Option<CommunityMemberConnectivityData>, anyhow::Error> {
-    dcl_js::system_api::op_read_community_connectivity_stream(state, rid).await
+) -> Result<JsPlain<Option<CommunityMemberConnectivityData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_community_connectivity_stream(state, rid).await?,
+    ))
 }
 
 #[op2]
-pub fn op_set_community_channels(state: Rc<RefCell<OpState>>, #[serde] ids: Vec<String>) {
-    dcl_js::system_api::op_set_community_channels(state, ids)
+pub fn op_set_community_channels(
+    state: Rc<RefCell<OpState>>,
+    #[serde] communities: Vec<ListenedCommunity>,
+) {
+    dcl_js::system_api::op_set_community_channels(state, communities)
 }
 
-#[op2(async)]
+#[op2]
 pub async fn op_get_block_update_stream(state: Rc<RefCell<OpState>>) -> u32 {
     dcl_js::system_api::op_get_block_update_stream(state).await
 }
 
-#[op2(async)]
-#[serde]
+#[op2]
 pub async fn op_read_block_update_stream(
     state: Rc<RefCell<OpState>>,
     #[smi] rid: u32,
-) -> Result<Option<BlockUpdateData>, anyhow::Error> {
-    dcl_js::system_api::op_read_block_update_stream(state, rid).await
+) -> Result<JsPlain<Option<BlockUpdateData>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_block_update_stream(state, rid).await?,
+    ))
+}
+
+#[op2]
+pub async fn op_deploy_outfits(
+    state: Rc<RefCell<OpState>>,
+    #[string] address: String,
+    #[serde] outfits: OutfitsData,
+) -> Result<(), OpError> {
+    Ok(dcl_js::system_api::op_deploy_outfits(state, address, outfits).await?)
+}
+
+#[op2]
+pub async fn op_get_portables_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_portables_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_portables_stream(
+    state: Rc<RefCell<OpState>>,
+    rid: u32,
+) -> Result<JsPlain<Option<Vec<PortableInfo>>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_portables_stream(state, rid).await?,
+    ))
+}
+
+#[op2]
+pub async fn op_get_map_pins_stream(state: Rc<RefCell<OpState>>) -> u32 {
+    dcl_js::system_api::op_get_map_pins_stream(state).await
+}
+
+#[op2]
+pub async fn op_read_map_pins_stream(
+    state: Rc<RefCell<OpState>>,
+    rid: u32,
+) -> Result<JsPlain<Option<Vec<MapPinInfo>>>, OpError> {
+    Ok(JsPlain(
+        dcl_js::system_api::op_read_map_pins_stream(state, rid).await?,
+    ))
 }

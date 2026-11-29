@@ -6,15 +6,14 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
-import Button from "../../../atoms/Button";
-import EmptyState from "../../../components/EmptyState";
+import { Button, EmptyState } from "@dcl/one-ui";
 import BrowseLayout from "../../discovery/components/BrowseLayout";
 import FilterBar, { type SortOption } from "../../discovery/components/FilterBar";
 import { CategoryFilter, subCategoryLabel } from "../../discovery/components/Filters";
 import Icon from "../../discovery/components/Icon";
 import "../../discovery/components/filters.css";
 import "../../discovery/components/filterbar.css";
-import { CATEGORIES, SUBCAT_MAP } from "../../discovery/lib/categories";
+import { CATEGORIES, SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import { RARITIES, rarityColor } from "@shop/discovery/lib/rarity";
 import itemsEmptyIllustration from "../../components/empty-art/items-empty.svg?url";
 import salesEmptyIllustration from "../../components/empty-art/sales-empty.svg?url";
@@ -202,7 +201,7 @@ function OwnedGrid({
       </div>
       {query.hasNextPage ? (
         <div className="mk-more">
-          <Button variant="secondary" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          <Button size="md" variant="secondary" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
             {query.isFetchingNextPage ? "Loading…" : "Load more"}
           </Button>
         </div>
@@ -285,7 +284,7 @@ export function BidsSection({ address, bidId = null }: { address: string; bidId?
       ) : query.isError ? (
         <LoadFailure error={query.error} what="Your bids" onRetry={() => void query.refetch()} />
       ) : rows.length === 0 ? (
-        <EmptyState variant="inline" title={tab === "received" ? (showArchived ? "No archived bids" : "No bids on your items yet") : "You have not placed any bids"} data-testid="shop-empty" />
+        <EmptyState appearance="shop" titleAs="h2" variant="inline" title={tab === "received" ? (showArchived ? "No archived bids" : "No bids on your items yet") : "You have not placed any bids"} data-testid="shop-empty" />
       ) : (
         <ul className="mk-list">
           {rows.map((bid) => (

@@ -2,6 +2,7 @@
 //! deployer) edits the world's settings through a multipart form under the
 //! shared upload budgets; a thumbnail must be a real raster image.
 
+use crate::shared::casts::ApproxF64;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,6 +24,7 @@ use crate::shared::signed_fetch::SignedPath;
 
 use super::SharedState;
 use super::auth::{map_auth_error_api, require_verified};
+use super::deploy_validate::{MAX_PARCEL_COORDINATE, MIN_PARCEL_COORDINATE};
 use super::http::ApiError;
 use super::permissions::parse_world;
 use super::settings_policy::{
@@ -32,9 +34,8 @@ use super::settings_policy::{
 use super::store::{self, WorldSettingsRow, WorldSettingsUpdate};
 use super::upload_limits::{self, too_large};
 
-const MIN_PARCEL_COORDINATE: i32 = -150;
-const MAX_PARCEL_COORDINATE: i32 = 150;
-const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
+/// A world thumbnail is at most 1 MiB, uploaded or mirrored.
+pub(crate) const MAX_THUMBNAIL_BYTES: usize = 1024 * 1024;
 const REALM_NAME_MAX_LENGTH: usize = 64;
 const MAX_PREVIEW_WEARABLES: usize = 8;
 
@@ -228,30 +229,50 @@ pub async fn update_world_settings(
             declared,
         ))
     })??;
+    // The gatekeeper reads a signed realm name as the world it names (a bare
+    // label as `<label>.dcl.eth`: the Unity explorer signs the realm name
+    // alone), so an override naming another world held here would send this
+    // world's visitors to that world's room. `/about` repeats the check.
+    if let Some(name) = input.realm_name_override.as_deref()
+        && crate::queries::override_names_another_world(
+            &state.pool,
+            world.key(),
+            name,
+            &state.settings.realm_name,
+        )
+        .await
+        .map_err(|e| ApiError::internal(format!("realm name override check: {e}")))?
+    {
+        return Err(SettingsError::invalid(format!(
+            "Invalid realm_name_override: \"{name}\" is the name of another world."
+        )));
+    }
 
     let timeout_ms = limits.deployment_processing_timeout_ms;
     tokio::time::timeout(Duration::from_millis(timeout_ms), async {
-        let authorized = match state.policy.is_owner(&world, &signer).await {
-            PermissionDecision::Allowed => true,
+        // `holder`: who the edit is recorded for, the signer when it holds the name, else (a
+        // collaborator with world-wide deployment) the holder this node knows, if any.
+        let (authorized, holder) = match state.policy.is_owner(&world, &signer).await {
+            PermissionDecision::Allowed => (true, Some(signer.clone())),
             PermissionDecision::Refused(crate::shared::identity::AuthorityNotEstablished::RefusedLacksAuthority { .. }) => {
-                state.policy.has_world_wide_permission(&world, Permission::Deployment, &signer).await.map_err(ApiError::from)?
+                let allowed = state.policy.has_world_wide_permission(&world, Permission::Deployment, &signer).await.map_err(ApiError::from)?;
+                let holder = match allowed {
+                    true => state.policy.current_owner(&world).await.ok().flatten(),
+                    false => None,
+                };
+                (allowed, holder)
             }
             PermissionDecision::Refused(undetermined) => return Err(ApiError::from(undetermined).into()),
         };
         if !authorized {
             return Err(SettingsError::Handler { status: StatusCode::FORBIDDEN, message: NOT_ALLOWED_MESSAGE.to_string() });
         }
-        if let Some(bytes) = thumbnail {
-            let hash = crate::auth::hash_bytes_v1(&bytes);
-            state
-                .storage
-                .store(&hash, bytes::Bytes::from(bytes))
-                .await
-                .map_err(|e| ApiError::internal(format!("failed to store thumbnail: {e}")))?;
-            input.thumbnail_hash = Some(hash);
-        }
+        let thumbnail = thumbnail.map(|bytes| {
+            input.thumbnail_hash = Some(crate::auth::hash_bytes_v1(&bytes));
+            (state.storage.as_ref(), bytes::Bytes::from(bytes))
+        });
         // The two spawn refusals are the store's only 400s: upstream's `ValidationError`s.
-        let (settings, _old_spawn) = store::update_world_settings(&state.pool, &world, &signer, &input)
+        let (settings, _old_spawn) = store::update_world_settings(&state.pool, &world, &signer, holder.as_ref(), &input, thumbnail)
             .await
             .map_err(|e| match e.is_bad_request() {
                 true => SettingsError::invalid(e.public_message()),
@@ -302,7 +323,7 @@ async fn read_multipart(request: Request, received: Arc<AtomicU64>) -> Result<Mu
 /// upstream `formatBytes`.
 fn format_bytes(bytes: u64) -> String {
     const KIB: f64 = 1024.0;
-    let b = bytes as f64;
+    let b = bytes.approx_f64();
     if b < KIB {
         format!("{bytes} bytes")
     } else if b < KIB * KIB {
@@ -320,12 +341,12 @@ pub(super) fn describe_upload_timeout(
     received: u64,
     declared: Option<u64>,
 ) -> String {
-    let seconds = timeout_ms as f64 / 1000.0;
+    let seconds = timeout_ms.approx_f64() / 1000.0;
     let got = match declared {
         Some(d) => format!("{} of {}", format_bytes(received), format_bytes(d)),
         None => format_bytes(received),
     };
-    let rate = received as f64 / 1024.0 / seconds;
+    let rate = received.approx_f64() / 1024.0 / seconds;
     format!(
         "The upload did not finish within {seconds} s: received {got} (about {rate:.1} KiB/s). \
          Retry on a faster connection or send smaller batches."
@@ -661,8 +682,8 @@ fn first_nonempty(fields: &HashMap<String, Vec<String>>, key: &str) -> Option<St
 
 fn parse_coordinate(s: &str) -> Option<(i32, i32)> {
     let p = Parcel::parse(s).ok()?;
-    if !(MIN_PARCEL_COORDINATE..=MAX_PARCEL_COORDINATE).contains(&p.x)
-        || !(MIN_PARCEL_COORDINATE..=MAX_PARCEL_COORDINATE).contains(&p.y)
+    if !(MIN_PARCEL_COORDINATE..=MAX_PARCEL_COORDINATE).contains(&i64::from(p.x))
+        || !(MIN_PARCEL_COORDINATE..=MAX_PARCEL_COORDINATE).contains(&i64::from(p.y))
     {
         return None;
     }
@@ -673,6 +694,25 @@ fn parse_coordinate(s: &str) -> Option<(i32, i32)> {
 mod tests {
     use super::super::deploy_form::test_support::multipart_from;
     use super::*;
+
+    /// The world a client signing an override would stand in: a bare label
+    /// or a full world name; never the shared realms or this node's realm.
+    #[test]
+    fn a_realm_name_override_stands_for_the_world_it_names() {
+        let world =
+            |name| crate::queries::override_world(name, "isla").map(|w| w.key().to_string());
+        for (name, expected) in [
+            ("bob", Some("bob.dcl.eth")),
+            ("MyGallery", Some("mygallery.dcl.eth")),
+            ("Bob.DCL.eth", Some("bob.dcl.eth")),
+            ("bob.eth", Some("bob.eth")),
+            ("main", None),
+            ("Isla", None),
+            ("localpreview", None),
+        ] {
+            assert_eq!(world(name).as_deref(), expected, "{name}");
+        }
+    }
 
     #[test]
     fn coordinate_parse_and_bounds() {

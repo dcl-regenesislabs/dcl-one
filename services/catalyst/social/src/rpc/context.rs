@@ -1,7 +1,7 @@
 //! The state every procedure shares: the queries, the fan-out, the voice
 //! runtime, profile enrichment, the connection identities and the presence
-//! counters. Socket counters are transport bookkeeping; online state comes from
-//! the complete Pulse topology shared by every serving replica.
+//! counters. Socket counters track transports. Online state comes from the shared
+//! topology of Pulse islands and World presence.
 
 use crate::comms::gatekeeper::voice::rooms::VoiceRooms;
 use crate::rpc::db::Db;
@@ -58,6 +58,8 @@ pub struct ContextInner {
     /// reads its places and thumbnail through it.
     communities: std::sync::OnceLock<crate::communities::SharedState>,
     connectivity_operations: tokio::sync::Semaphore,
+    // Membership mutations use their own delivery slots to keep topology fan-out moving.
+    membership_delivery_operations: tokio::sync::Semaphore,
     kill_handles: DashMap<u32, Arc<SocketClose>>,
     /// Every open socket of both protocols, from the moment it opens
     /// (upstream's `ws-pool`): the pool cap counts them and shutdown ends them.
@@ -121,24 +123,25 @@ impl Drop for OpenSocket {
         if sockets.remove(&self.id).is_none() {
             return;
         }
-        metrics::gauge!("ws_active_connections").set(sockets.len() as f64);
+        dcl_metrics::gauge!("ws_active_connections")
+            .set(crate::casts::approx_len_f64(sockets.len()));
         let count = &self.ctx.0.socket_counts[match self.protocol {
             Protocol::Rpc => 0,
             Protocol::Stream => 1,
         }];
-        metrics::gauge!("ws_active_connections_by_protocol", "protocol" => self.protocol.label())
-            .set((count.fetch_sub(1, Ordering::Relaxed) - 1) as f64);
+        dcl_metrics::gauge!("ws_active_connections_by_protocol", "protocol" => self.protocol.label())
+            .set(crate::casts::approx_len_f64(count.fetch_sub(1, Ordering::Relaxed) - 1));
         drop(sockets);
         let protocol = self.protocol.label();
         if matches!(self.protocol, Protocol::Rpc) {
             let code =
                 super::metrics::ws_close_code_label(self.close.observed_code().unwrap_or(1006));
-            metrics::counter!("ws_close_codes", "code" => code).increment(1);
+            dcl_metrics::counter!("ws_close_codes", "code" => code).increment(1);
         }
-        metrics::histogram!("ws_connection_duration_seconds")
+        dcl_metrics::histogram!("ws_connection_duration_seconds")
             .record(self.opened.elapsed().as_secs_f64());
         super::metrics::log("ws-pool", "debug");
-        metrics::histogram!("ws_connection_duration_seconds_by_protocol", "protocol" => protocol)
+        dcl_metrics::histogram!("ws_connection_duration_seconds_by_protocol", "protocol" => protocol)
             .record(self.opened.elapsed().as_secs_f64());
     }
 }
@@ -165,6 +168,7 @@ impl Context {
             topology: std::sync::OnceLock::new(),
             communities: std::sync::OnceLock::new(),
             connectivity_operations: tokio::sync::Semaphore::new(4),
+            membership_delivery_operations: tokio::sync::Semaphore::new(2),
             kill_handles: DashMap::new(),
             sockets: parking_lot::Mutex::new(HashMap::new()),
             socket_counts: [AtomicUsize::new(0), AtomicUsize::new(0)],
@@ -221,7 +225,7 @@ impl Context {
         let close = Arc::new(SocketClose::default());
         let mut sockets = self.0.sockets.lock();
         if max.is_some_and(|max| sockets.len() >= max) {
-            metrics::counter!("ws_connections_rejected").increment(1);
+            dcl_metrics::counter!("ws_connections_rejected").increment(1);
             return None;
         }
         let id = self.0.next_socket.fetch_add(1, Ordering::Relaxed);
@@ -230,9 +234,12 @@ impl Context {
             Protocol::Rpc => 0,
             Protocol::Stream => 1,
         }];
-        metrics::gauge!("ws_active_connections_by_protocol", "protocol" => protocol.label())
-            .set((count.fetch_add(1, Ordering::Relaxed) + 1) as f64);
-        metrics::gauge!("ws_active_connections").set(sockets.len() as f64);
+        dcl_metrics::gauge!("ws_active_connections_by_protocol", "protocol" => protocol.label())
+            .set(crate::casts::approx_len_f64(
+                count.fetch_add(1, Ordering::Relaxed) + 1,
+            ));
+        dcl_metrics::gauge!("ws_active_connections")
+            .set(crate::casts::approx_len_f64(sockets.len()));
         drop(sockets);
         super::metrics::log("ws-pool", "debug");
         Some(OpenSocket {
@@ -313,9 +320,11 @@ impl Context {
     }
 
     pub(crate) fn report_subscriber_metrics(&self) {
-        metrics::gauge!("subscribers_local_count").set(self.0.presence.len() as f64);
-        metrics::gauge!("subscribers_generators_count")
-            .set(self.0.pubsub.active_generators() as f64);
+        dcl_metrics::gauge!("subscribers_local_count")
+            .set(crate::casts::approx_len_f64(self.0.presence.len()));
+        dcl_metrics::gauge!("subscribers_generators_count").set(crate::casts::approx_len_f64(
+            self.0.pubsub.active_generators(),
+        ));
     }
 
     pub fn online_count(&self) -> usize {
@@ -371,8 +380,12 @@ impl Context {
             .get_or_init(|| Arc::new(crate::comms::topology::Topology::default()))
     }
 
-    /// Attaches the communities state (once).
+    /// Attaches the communities state (once), and the topology to it when
+    /// that is already attached ([`super::State::start_topology`] does it otherwise).
     pub fn set_communities(&self, communities: crate::communities::SharedState) {
+        if let Some(topology) = self.0.topology.get() {
+            communities.set_topology(topology.clone());
+        }
         let _ = self.0.communities.set(communities);
     }
 
@@ -398,7 +411,7 @@ impl Context {
         online: bool,
         generation: u64,
     ) -> crate::rpc::drpc::stream_protocol::DeliveryGuard {
-        self.delivery_guard(recipient, actor, online, generation, None)
+        self.delivery_guard(recipient, actor, online, Some(generation), None)
     }
 
     fn delivery_guard(
@@ -406,7 +419,7 @@ impl Context {
         recipient: String,
         actor: String,
         online: bool,
-        generation: u64,
+        topology_generation: Option<u64>,
         community: Option<uuid::Uuid>,
     ) -> crate::rpc::drpc::stream_protocol::DeliveryGuard {
         let ctx = self.clone();
@@ -415,26 +428,41 @@ impl Context {
             let recipient = recipient.clone();
             let actor = actor.clone();
             Box::pin(async move {
-                let Ok(_permit) = ctx.0.connectivity_operations.acquire().await else {
+                let operations = if topology_generation.is_some() {
+                    &ctx.0.connectivity_operations
+                } else {
+                    &ctx.0.membership_delivery_operations
+                };
+                let Ok(_permit) = operations.acquire().await else {
                     return Err(());
                 };
-                let allowed = match community {
-                    Some(community) => {
-                        ctx.db()
-                            .connectivity_member_allowed(&actor, &recipient, community)
-                            .await
-                    }
-                    None => {
-                        ctx.db()
-                            .connectivity_friend_allowed(&actor, &recipient)
-                            .await
-                    }
+                let allowed = if let Some(community) = community {
+                    let Some(actor_is_member) = ctx
+                        .db()
+                        .connectivity_community_membership(&actor, &recipient, community)
+                        .await
+                        .map_err(|_| ())?
+                    else {
+                        return Ok(false);
+                    };
+                    actor_is_member
+                } else {
+                    ctx.db()
+                        .connectivity_friend_allowed(&actor, &recipient)
+                        .await
+                        .map_err(|_| ())?
                 };
-                let allowed = allowed.map_err(|_| ())?;
-                Ok(allowed
-                    && ctx
-                        .topology()
-                        .queued_status_is_current(generation, &actor, online))
+                Ok(match topology_generation {
+                    Some(generation) => {
+                        allowed
+                            && ctx
+                                .topology()
+                                .queued_status_is_current(generation, &actor, online)
+                    }
+                    // Membership changes report the community roster. A former member
+                    // is removed from that roster even if they are still in-game.
+                    None => online == (allowed && ctx.is_online(&actor)),
+                })
             })
         })
     }
@@ -449,16 +477,30 @@ impl Context {
                 recipient.to_string(),
                 update.member.as_ref()?.address.clone(),
                 update.status == ConnectivityStatus::Online as i32,
-                *generation,
+                Some(*generation),
                 Some(update.community_id.parse().ok()?),
             )),
             SocialEvent::CommunityMember(update) => Some(self.delivery_guard(
                 recipient.to_string(),
                 update.member.as_ref()?.address.clone(),
                 update.status == ConnectivityStatus::Online as i32,
-                self.topology().snapshot().generation,
+                Some(self.topology().snapshot().generation),
                 Some(update.community_id.parse().ok()?),
             )),
+            SocialEvent::CommunityMemberStatus(update) => {
+                let actor = update.member.as_ref()?.address.clone();
+                // A self update tells the client to add or remove the community tab.
+                if recipient.eq_ignore_ascii_case(&actor) {
+                    return Some(Arc::new(|| Box::pin(async { Ok(true) })));
+                }
+                Some(self.delivery_guard(
+                    recipient.to_string(),
+                    actor,
+                    update.status == ConnectivityStatus::Online as i32,
+                    None,
+                    Some(update.community_id.parse().ok()?),
+                ))
+            }
             _ => None,
         }
     }
@@ -527,12 +569,12 @@ impl Context {
 
     /// Administrative broadcasts also cannot publish a status contrary to current topology.
     pub async fn fan_connectivity(&self, address: &str, status: ConnectivityStatus) {
-        let snapshot = self.topology().snapshot();
+        let generation = self.topology().snapshot().generation;
         let _ = tokio::time::timeout(crate::comms::topology::TOPOLOGY_RECEIPT_TTL, async {
             let mut cursor = ConnectivityCursor::default();
             loop {
                 if !self.topology().deliver_if_current(
-                    snapshot.generation,
+                    generation,
                     address,
                     status == ConnectivityStatus::Online,
                     || {},
@@ -543,7 +585,7 @@ impl Context {
                     .fan_topology_page(
                         address,
                         status == ConnectivityStatus::Online,
-                        snapshot.generation,
+                        generation,
                         cursor,
                     )
                     .await
@@ -595,7 +637,7 @@ impl Context {
                 .db
                 .connectivity_friends_page(&address, &cursor.friend_after, true)
                 .await?;
-            if !friends.is_empty() {
+            if let Some(last) = friends.last() {
                 // Upstream's live loop skips a connectivity update whose
                 // wallet the registry holds no profile for.
                 let Some(mut profile) = self.0.profiles.existing_friend_profile(&address).await
@@ -626,7 +668,7 @@ impl Context {
                         return Ok((cursor, false));
                     }
                 }
-                cursor.friend_after = friends.last().unwrap().clone();
+                cursor.friend_after = last.clone();
             }
             cursor.friends_done = friends.len() < 256;
             return Ok((cursor, false));
@@ -804,14 +846,38 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn community_membership_delivery_can_proceed_during_topology_fanout() {
+        let pool = crate::rpc::tests::closed_pool();
+        pool.close().await;
+        let ctx = Context::new(
+            VoiceSettings::default(),
+            Db::new(pool),
+            Profiles::new(None),
+            Arc::new(crate::comms::gatekeeper::voice::rooms::NoVoiceRuntime),
+        );
+        let _topology_slots = ctx.0.connectivity_operations.try_acquire_many(4).unwrap();
+        let recipient = format!("0x{:040x}", 1);
+        let actor = format!("0x{:040x}", 2);
+        let event = SocialEvent::CommunityMemberStatus(CommunityMemberConnectivityUpdate {
+            stream_closed: None,
+            community_id: uuid::Uuid::new_v4().to_string(),
+            member: Some(User { address: actor }),
+            status: ConnectivityStatus::Online as i32,
+        });
+        let guard = ctx.event_delivery_guard(&recipient, &event).unwrap();
+        let mut delivery = guard();
+        // Reaching the closed database reports an error without waiting on fan-out.
+        assert!(matches!(
+            futures::poll!(delivery.as_mut()),
+            std::task::Poll::Ready(Err(()))
+        ));
+    }
+
+    #[tokio::test]
     async fn presence_counts_sockets_per_address() {
         let ctx = Context::new(
             VoiceSettings::default(),
-            Db::new(
-                sqlx::postgres::PgPoolOptions::new()
-                    .connect_lazy("postgres://localhost/unused")
-                    .unwrap(),
-            ),
+            Db::new(crate::rpc::tests::closed_pool()),
             Profiles::new(None),
             Arc::new(crate::comms::gatekeeper::voice::rooms::NoVoiceRuntime),
         );
@@ -845,18 +911,12 @@ mod tests {
     }
     #[tokio::test]
     async fn socket_and_subscriber_metrics_follow_source_owned_lifecycle_counts() {
-        let recorder = crate::comms::metrics::prometheus_builder()
-            .unwrap()
-            .build_recorder();
+        let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
         let handle = recorder.handle();
-        let _recording = metrics::set_default_local_recorder(&recorder);
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
         let ctx = Context::new(
             VoiceSettings::default(),
-            Db::new(
-                sqlx::postgres::PgPoolOptions::new()
-                    .connect_lazy("postgres://localhost/unused")
-                    .unwrap(),
-            ),
+            Db::new(crate::rpc::tests::closed_pool()),
             Profiles::new(None),
             Arc::new(crate::comms::gatekeeper::voice::rooms::NoVoiceRuntime),
         );
@@ -929,18 +989,12 @@ mod tests {
 
     #[tokio::test]
     async fn socket_drops_bound_client_close_codes_and_keep_mixed_protocol_counts() {
-        let recorder = crate::comms::metrics::prometheus_builder()
-            .unwrap()
-            .build_recorder();
+        let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
         let handle = recorder.handle();
-        let _recording = metrics::set_default_local_recorder(&recorder);
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
         let ctx = Context::new(
             VoiceSettings::default(),
-            Db::new(
-                sqlx::postgres::PgPoolOptions::new()
-                    .connect_lazy("postgres://localhost/unused")
-                    .unwrap(),
-            ),
+            Db::new(crate::rpc::tests::closed_pool()),
             Profiles::new(None),
             Arc::new(crate::comms::gatekeeper::voice::rooms::NoVoiceRuntime),
         );

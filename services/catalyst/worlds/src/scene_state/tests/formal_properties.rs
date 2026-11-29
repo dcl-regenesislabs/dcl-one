@@ -1,5 +1,5 @@
 //! Property-based encodings of the CRDT theorems that were machine-checked in
-//! a (since-retired) Rocq development. These must PASS, forever. If one of them
+//! a (since-retired) formal proof development. These must PASS, forever. If one of them
 //! ever fails, the Rust has drifted out from under a proof; this file is the
 //! durable form of that proof.
 //!
@@ -9,6 +9,11 @@
 //! because it was REFUTED at the time (see `formal_refutations.rs`), not
 //! because it was inconvenient; the refutations are now fixed and pinned there,
 //! and this file stays scoped to the fragment the proofs actually cover.
+
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test fixtures use small literal values"
+)]
 
 use crate::scene_state::crdt::{ApplyResult, CrdtEngine, CrdtMessage, decode_batch, encode_batch};
 use proptest::prelude::*;

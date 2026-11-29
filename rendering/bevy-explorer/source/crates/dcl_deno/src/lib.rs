@@ -1,5 +1,6 @@
 pub mod js;
 
+use common::sync::MutexExt;
 use std::{
     panic::{self, AssertUnwindSafe},
     sync::Mutex,
@@ -33,7 +34,7 @@ pub(crate) static VM_HANDLES: Lazy<Mutex<HashMap<SceneId, (IsolateHandle, KillFl
 /// loop doesn't exit on uncaught errors, so without the flag a deterministic
 /// wedge would just re-enter its loop on the next tick.
 pub fn terminate_scene(scene_id: SceneId) {
-    if let Some((handle, kill_flag)) = VM_HANDLES.lock().unwrap().get(&scene_id) {
+    if let Some((handle, kill_flag)) = VM_HANDLES.lock_ignore_poison().get(&scene_id) {
         bevy::log::warn!("[{scene_id:?}] scene thread still running after kill; force-terminating");
         kill_flag.kill();
         handle.terminate_execution();
@@ -41,19 +42,29 @@ pub fn terminate_scene(scene_id: SceneId) {
 }
 
 /// must be called from main thread on linux before any isolates are created.
-/// `v8_threads` fixes the size of V8's worker pool; without it V8 sizes the pool from the
-/// core count when the first scene starts.
+/// `v8_threads` fixes the size of V8's worker pool; without it deno_core sizes the pool.
 pub fn init_runtime(v8_threads: Option<u32>) {
-    let _ = deno_core::v8::Platform::new(1, false);
-    if let Some(threads) = v8_threads {
-        // must stay the protected platform: the unprotected one gives up V8's thread-isolated
-        // allocations
-        let platform = deno_core::v8::new_default_platform(threads, false).make_shared();
-        deno_core::JsRuntime::init_platform(Some(platform), false);
-    }
+    // must stay the protected platform: the unprotected one gives up V8's thread-isolated
+    // allocations
+    let platform =
+        v8_threads.map(|threads| deno_core::v8::new_default_platform(threads, false).make_shared());
+    deno_core::JsRuntime::init_platform(platform);
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The test harness runs each test on its own thread. V8's default platform lets an isolate run
+/// only on the thread that started V8 and on that thread's children, so on a host with memory
+/// protection keys the second test that builds a runtime stops the process. The tests start V8
+/// with the unprotected platform, which has no such rule.
+#[cfg(test)]
+pub(crate) fn test_platform() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        deno_core::JsRuntime::init_platform(Some(
+            deno_core::v8::new_unprotected_default_platform(0, false).make_shared(),
+        ));
+    });
+}
+
 pub fn spawn_scene(
     initial_crdt_store: CrdtStore,
     scene_context: CrdtContext,
@@ -93,7 +104,7 @@ pub fn spawn_scene(
                 error!("[{id:?}] caught scene thread panic: {e:?}");
             }
 
-            VM_HANDLES.lock().unwrap().remove(&id);
+            VM_HANDLES.lock_ignore_poison().remove(&id);
         })
         .unwrap();
 

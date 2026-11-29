@@ -86,7 +86,8 @@ a stale UID is refused.
 
 - `want`: one or more items; renewals ask only for what is expiring.
 - `engineAddress`: the engine's session address from its `starting` event; required with
-  `pulse-grant`.
+  `pulse-grant`. It must be `0x` and 40 hex digits; the controller lowercases it. Otherwise the
+  request is refused with 400 `bad-request`.
 - `engineStart`: the engine container's restart count at the time of the request, from the
   supervisor's own count of engine starts. It must equal the pod status's restart count for the
   engine container, so a credits assignment never outlives an engine incarnation.
@@ -107,10 +108,12 @@ a stale UID is refused.
 - `roomAdapter`: the controller obtains it from the gatekeeper's `POST /get-server-scene-adapter`,
   signed with the authoritative key, for the pod's room.
 - `storageDelegation`: the existing world-storage delegation envelope
-  (`wallet/src/delegation.rs`: base64 JSON `{ v: 1, ephemeral, scope }`), 60-minute expiry, for
+  (`rendering/bevy-explorer/source/crates/wallet/src/delegation.rs`: base64 JSON `{ v: 1, ephemeral, scope }`), 60-minute expiry, for
   the pod's world, scene and base parcel.
 - `creditsDelegation`: the same envelope with an `Audience: credits` claim, bound to the pod's
-  scene. The assignment is current only while the pod and its engine incarnation are.
+  scene. The assignment is current only while the pod and its engine incarnation are. The
+  supervisor forwards it, but no engine reads it yet: the credits commands below are pending
+  engine work.
 - `pulseGrant`: see [Pulse scene-listener grant](#pulse-scene-listener-grant).
 - `sceneId` lets the supervisor cross-check its downward API annotation; a mismatch is fatal.
 
@@ -123,13 +126,13 @@ the credential.
 | Status | `error` | Supervisor action |
 |---|---|---|
 | 400 | `bad-request` | fatal: exit 78 |
-| 401 | `unauthenticated` (token missing, invalid or for another audience) | re-read the token; retry once, then exit 78 |
-| 403 | `not-assigned` | exit 78 |
+| 401 | `unauthenticated` (token missing, over 4 KiB, invalid or for another audience) | re-read the token; retry once, then exit 78 |
+| 403 | `not-assigned`, including a pod whose realm is no longer allowed or is now denied | exit 78 |
 | 403 | `terminating`: the pod is being deleted, or is stamped `failed-at` and held for the failure cooldown | exit 78 |
 | 403 | `image-not-pinned`: the pod is not exactly the `engine` container plus the `supervisor` native sidecar, has an ephemeral container, or a container image is not pinned by digest, differs from the pair recorded on the pod at creation, or the record is missing | exit 78 |
 | 403 | `stale-engine`, body `{"error":"stale-engine","expectedEngineStart":N}` | adopt `N` when it is ahead of the local count (never a lower one), keep it for the run and retry at once; otherwise retry up to 5 times, 5 s apart, re-reading the restart count each time; then exit 78 |
-| 409 | `superseded` (the entity is no longer active) | send `remove-scene`, exit 0 |
-| 429 | `rate-limited`, with `Retry-After` seconds | wait `Retry-After` |
+| 409 | `superseded`: the content server names another entity active at the base parcel (nothing active there is `503`) | send `remove-scene`, exit 0 |
+| 429 | `rate-limited`, with `Retry-After` seconds; also more than 6 TokenReviews a minute caused by one caller address | wait `Retry-After` |
 | 503 | `upstream-unavailable`: the TokenReview, the cluster API, the gatekeeper or the content server failed | retry with exponential backoff from 1 s to 30 s, full jitter |
 
 The supervisor gives each request a 10 s deadline; a timeout, a connection error or any other 5xx
@@ -145,7 +148,8 @@ digest the runtime actually pulled is left to the admission policy, which lets o
 service account create, update or patch scene pods (`pods/ephemeralcontainers` included), refuses
 ephemeral containers, injects no sidecar, and refuses any update that changes a container's image
 or a `hosting.decentraland.org/` annotation other than `room-empty-since` and the one-time
-`failed-at`.
+`failed-at`. That policy, the RBAC and the network policies of the scenes namespace are deploy
+prerequisites of the mint endpoint: without them its image and annotation checks prove nothing.
 
 **Supervisor exit codes.** The controller reads them from the supervisor container's current
 termination, else its last one:
@@ -153,7 +157,7 @@ termination, else its last one:
 | Code | When | Controller |
 |---|---|---|
 | 0 | `409 superseded`, after `remove-scene` | done; the only clean completion |
-| 1 | setup error before the control channel opens, including a start count under `/run/scene-supervisor` that cannot be written | restarted by the kubelet (never fails the pod) |
+| 1 | setup error before the control channel opens, including a start count under `/run/scene-supervisor` that cannot be written, or the engine bridge or health listener stopping | restarted by the kubelet (never fails the pod) |
 | 75 | `scene-broken` | restarted by the kubelet (never fails the pod) |
 | 78 | fatal mint refusal, or the engine's `scene-failed` | the controller stamps `failed-at` and keeps the pod for the failure cooldown, then deletes it and replaces it while the room has players |
 | 143 | SIGTERM or SIGINT | restarted by the kubelet (never fails the pod) |
@@ -163,13 +167,19 @@ scene's last log lines are exported, before it exits. A pod in phase `Failed` (e
 is handled like exit 78, and so is a stuck pod: created more than
 `MULTIPLAYER_HOSTING_STUCK_AFTER_SECS` (300) ago and still `Pending`, or with a container waiting
 on an image pull or a container-create error. Once stamped, the stamp decides, whatever the
-supervisor exits with later. The kubelet's CrashLoopBackOff spaces container restarts, up to
-5 minutes, and never fails a pod.
+supervisor exits with later. During the cooldown a supervisor the kubelet restarts gets 403
+`terminating` on its first mint and exits 78 again, spaced by CrashLoopBackOff, until the
+controller deletes the pod. Before the stamp lands, a restarted supervisor can still mint and run
+the scene briefly. The kubelet's CrashLoopBackOff spaces container restarts, up to 5 minutes, and
+never fails a pod. The supervisor's `/health/live` answers 503 once its control loop has not beaten
+for 30 s, and the controller sets a liveness probe on it.
 
 **Rate limits.** Per pod UID, in each controller replica: a token bucket of 12 requests, refilled
 one every 5 s. Per kind, at most one storage delegation every 30 s and one credits delegation every
 25 s. A renewal asked sooner gets the delegation already minted when it still has more than
-5 minutes left, otherwise `429`.
+5 minutes left, otherwise `429`. Per caller address, a cache miss that needs a TokenReview is
+limited to 6 a minute; this assumes the mint sees each pod's own address (a plain ClusterIP
+service, no SNAT).
 
 ## Engine control channel additions
 
@@ -224,10 +234,18 @@ listener session (first connect or reconnect) with a grant that expires within 5
 engine emits `{"type":"pulse-grant-request","scene":"<hash>"}`. The supervisor answers
 `{"type":"pulse-grant-response","sceneId":"<hash>","grant":{"payload":…,"signature":…}}`.
 When Pulse refuses a grant (disconnect 20), the engine emits
-`{"type":"pulse-grant-rejected","scene":"<hash>"}`, discards the grant it sent (a newer one that
-arrived meanwhile is kept and tried) and asks for a new one, repeating the request every 30 s
-until one arrives. A second refusal of a fresh grant is reported as `scene-broken`. A listener
-that needs a grant never stops for good on reason 20: it waits for the next grant.
+`{"type":"pulse-grant-rejected","scene":"<hash>"}` and discards the grant it sent. If a newer
+grant arrived meanwhile, the engine keeps it and dials with it without asking again. Otherwise it
+asks for a new one, repeating the request every 30 s until one arrives. When the next grant is
+refused too, before Pulse accepted any, whether it was asked for or already held, the engine emits
+`scene-broken` and stops asking for that scene. A listener that needs a grant never stops for good
+on reason 20: it waits for the next grant.
+
+The engine answers a `pulse-grant-response` it cannot use with
+`{"type":"error","scene":…,"error":…}`: one with no `sceneId` or no `grant`, one for a scene it
+does not host, one sent without `--require-pulse-grant`, and a grant whose `Expiration` it cannot
+read. An `add-scene` whose `pulseGrant` has an unreadable `Expiration` gets the same error, and
+that grant is not stored.
 
 ## Pulse scene-listener grant
 
@@ -252,16 +270,20 @@ Expiration: <RFC 3339, UTC>
   then `y1`, `x1 <= x2` and `y1 <= y2`. Build them the way the engine splits a scene's parcels:
   take the parcels in `(x, y)` order; from each parcel not yet covered, extend `y2` while the next
   parcel up is uncovered, then extend `x2` one whole column at a time while every parcel of the
-  next column from `y1` to `y2` is uncovered. Their total area is at most
-  `PULSE_SCENE_LISTENER_MAX_PARCELS`.
+  next column from `y1` to `y2` is uncovered. Their total area + 4 is at most
+  `PULSE_SCENE_LISTENER_MAX_PARCELS` (4 is what Pulse charges a realm), so a handshake that
+  announces the whole grant is within the budget.
 - The payload is at most 1536 bytes, which keeps the handshake inside Pulse's 4096-byte
   message. Pulse refuses a larger grant with disconnect reason 20. A scene of about 3,500 parcels
   in an irregular shape takes 53 rectangles and about 920 bytes.
+- Every parcel lies on Pulse's map, x −152 to 165 and y −152 to 160; the controller does not
+  host a scene with a parcel off it.
 
 **Signature.** EIP-191 `personal_sign` over the payload bytes by the authoritative key, as
 `0x`-prefixed 65-byte hex. Pulse recovers the signer and requires it to equal
-`AUTHORITATIVE_SERVER_ADDRESS`. Lifetime: 60 minutes; Pulse allows 30 s of clock skew and
-refuses an `Expiration` further ahead than the lifetime.
+`AUTHORITATIVE_SERVER_ADDRESS`. Pulse refuses an `Expiration` more than 60 minutes and 30 s
+ahead of its clock, or more than 30 s behind it. The grant carries no issue time, so this bounds
+how long a grant stays usable from the moment Pulse sees it, not how long ago it was signed.
 
 The controller issues grants with a 55-minute lifetime, under that ceiling with room for
 clock skew. It refuses to start a pod whose grant payload would exceed 1536 bytes.
@@ -281,23 +303,26 @@ message SceneListenerGrant {
 message SceneListenerHandshakeRequest {
   bytes auth_chain = 1;
   repeated SceneListenerAoi aoi = 2;
+  reserved 3;
   uint32 protocol_features = 4;
   SceneListenerGrant grant = 5;
 }
 ```
 
-Field 3 stays unused.
+Field 3 is `reserved`. `SceneListenerGrant` and field 5 exist only in dcl-one, not in upstream
+`decentraland/protocol`.
 
 **Scope rules.**
 - Handshake: the AoI must name exactly the grant's realm, and every parcel rectangle must lie
   inside the grant's rectangles. Otherwise Pulse refuses the session with disconnect reason 20.
-- `SceneListenerUpdate`: the update is validated, priced against the budget and capped at
-  `PULSE_SCENE_LISTENER_MAX_PARCELS` rectangles as sent (otherwise disconnect 19). Rectangles outside
-  the grant are then clipped to it, overlaps are counted once; the update is applied
+- `SceneListenerUpdate`: the update is validated and priced against the parcel budget as sent,
+  overlaps counted per rectangle (otherwise disconnect 19). Rectangles outside the grant are then
+  clipped to it, overlaps are counted once; the update is applied
   and `pulse_scene_listener_aoi_clipped_total` counts it; an update clipped to nothing leaves the
   listener observing nothing. The grant pinned at the handshake applies for the whole session, even
   past its expiry.
-- `PULSE_SCENE_LISTENER_MAX_PARCELS` still applies.
+- `PULSE_SCENE_LISTENER_MAX_PARCELS` still applies, and a granted listener is always priced:
+  `PULSE_IP_LIMITER_WHITELIST` waives the budget only for an unscoped listener.
 
 The engine announces its scene's exact parcels, so a one-scene listener's AoI is the grant's
 rectangles. A scene whose grant fits 1536 bytes stays well inside the engine's announcement

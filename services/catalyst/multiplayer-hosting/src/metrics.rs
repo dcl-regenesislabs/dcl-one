@@ -1,0 +1,225 @@
+//! The controller's series, recorded through `dcl-metrics`:
+//!
+//! - `multiplayer_hosting_room_events_total{outcome}`: `handled`, `ignored`, `malformed`,
+//!   `dropped` (every handler busy);
+//! - `multiplayer_hosting_starts_total{outcome}`: `created`, `exists`, `terminating`, `error`,
+//!   and each guard's refusal;
+//! - `multiplayer_hosting_stops_total{reason}`: `empty`, `superseded`, `completed`, `failed`,
+//!   `malformed`;
+//! - `multiplayer_hosting_mints_total{kind,outcome}`: one per kind asked, `ok` or `fail`;
+//! - `multiplayer_hosting_mint_refusals_total{error}`: the contract's error codes;
+//! - `multiplayer_hosting_reconcile_total{outcome}`: `ok` or `error`;
+//! - `multiplayer_hosting_scene_pods`: the managed pods seen by the last pass.
+//!
+//! [`serve`] answers `/metrics`, `/health/live` and `/health/ready` (ready after a pass).
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use axum::http::StatusCode;
+use dcl_metrics::{
+    CounterFamily, Descriptor, GaugeFamily, PrometheusBuilder, PrometheusHandle, Registry, Unit,
+};
+
+const EVENTS: CounterFamily<1> = CounterFamily::new(
+    "multiplayer_hosting_room_events_total",
+    "Room events by outcome.",
+    Some(Unit::Count),
+    &["outcome"],
+);
+const STARTS: CounterFamily<1> = CounterFamily::new(
+    "multiplayer_hosting_starts_total",
+    "Scene pod start attempts by outcome.",
+    Some(Unit::Count),
+    &["outcome"],
+);
+const STOPS: CounterFamily<1> = CounterFamily::new(
+    "multiplayer_hosting_stops_total",
+    "Scene pods stopped by reason.",
+    Some(Unit::Count),
+    &["reason"],
+);
+const MINTS: CounterFamily<2> = CounterFamily::new(
+    "multiplayer_hosting_mints_total",
+    "Credentials minted for scene pods by kind and outcome.",
+    Some(Unit::Count),
+    &["kind", "outcome"],
+);
+const REFUSALS: CounterFamily<1> = CounterFamily::new(
+    "multiplayer_hosting_mint_refusals_total",
+    "Mint requests refused by error code.",
+    Some(Unit::Count),
+    &["error"],
+);
+const RECONCILE: CounterFamily<1> = CounterFamily::new(
+    "multiplayer_hosting_reconcile_total",
+    "Reconciliation passes by outcome.",
+    Some(Unit::Count),
+    &["outcome"],
+);
+const PODS: GaugeFamily<0> = GaugeFamily::new(
+    "multiplayer_hosting_scene_pods",
+    "Managed scene pods seen by the last pass.",
+    None,
+    &[],
+);
+
+const FAMILIES: &[Descriptor] = &[
+    EVENTS.descriptor,
+    STARTS.descriptor,
+    STOPS.descriptor,
+    MINTS.descriptor,
+    REFUSALS.descriptor,
+    RECONCILE.descriptor,
+    PODS.descriptor,
+];
+
+pub fn event(outcome: &'static str) {
+    EVENTS.handle([outcome]).increment(1);
+}
+
+pub fn start(outcome: &'static str) {
+    STARTS.handle([outcome]).increment(1);
+}
+
+pub fn stop(reason: &'static str) {
+    STOPS.handle([reason]).increment(1);
+}
+
+pub fn mint(kind: &'static str, ok: bool) {
+    MINTS
+        .handle([kind, if ok { "ok" } else { "fail" }])
+        .increment(1);
+}
+
+pub fn refusal(error: &'static str) {
+    REFUSALS.handle([error]).increment(1);
+}
+
+pub fn reconcile(ok: bool) {
+    RECONCILE
+        .handle([if ok { "ok" } else { "error" }])
+        .increment(1);
+}
+
+pub fn pods(count: usize) {
+    PODS.handle([])
+        .set(f64::from(u32::try_from(count).unwrap_or(u32::MAX)));
+}
+
+pub fn prometheus_builder() -> PrometheusBuilder {
+    Registry::new(&[FAMILIES])
+        .expect("valid controller descriptors")
+        .builder(PrometheusBuilder::new())
+        .expect("valid controller buckets")
+}
+
+pub fn install() -> anyhow::Result<PrometheusHandle> {
+    Ok(Registry::new(&[FAMILIES])?.install(PrometheusBuilder::new())?)
+}
+
+/// Ready once a reconciliation pass has completed.
+#[derive(Clone, Default)]
+pub struct Readiness(Arc<AtomicBool>);
+
+impl Readiness {
+    pub fn set(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+pub fn router(handle: PrometheusHandle, ready: Readiness) -> axum::Router {
+    use axum::routing::get;
+    axum::Router::new()
+        .route(
+            "/metrics",
+            get(move || {
+                let handle = handle.clone();
+                dcl_metrics::render(handle)
+            }),
+        )
+        .route("/health/live", get(|| async { "alive" }))
+        .route(
+            "/health/ready",
+            get(move || {
+                let ready = ready.clone();
+                async move {
+                    if ready.get() {
+                        (StatusCode::OK, "ready")
+                    } else {
+                        (StatusCode::SERVICE_UNAVAILABLE, "not reconciled yet")
+                    }
+                }
+            }),
+        )
+}
+
+pub async fn serve(
+    bind: SocketAddr,
+    handle: PrometheusHandle,
+    ready: Readiness,
+) -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_HOSTING_METRICS_BIND {bind}: {e}"))?;
+    tracing::info!(%bind, "multiplayer hosting /metrics and /health listening");
+    tokio::spawn(dcl_metrics::upkeep(handle.clone()));
+    axum::serve(listener, router(handle, ready)).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn series_render_and_readiness_follows_the_first_pass() {
+        let recorder = prometheus_builder().build_recorder();
+        let handle = recorder.handle();
+        let ready = Readiness::default();
+        dcl_metrics::with_local_recorder(&recorder, || {
+            start("created");
+            mint("storage-delegation", true);
+            refusal("not-assigned");
+            pods(3);
+        });
+        let get = |path: &str| {
+            axum::http::Request::get(path)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        let app = router(handle, ready.clone());
+        let response = app.clone().oneshot(get("/metrics")).await.unwrap();
+        let text = String::from_utf8(
+            axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            text.contains(r#"multiplayer_hosting_starts_total{outcome="created"} 1"#),
+            "{text}"
+        );
+        assert!(text.contains(
+            r#"multiplayer_hosting_mints_total{kind="storage-delegation",outcome="ok"} 1"#
+        ));
+        assert!(text.contains("multiplayer_hosting_scene_pods 3"));
+        let status = |r: axum::response::Response| r.status();
+        assert_eq!(
+            status(app.clone().oneshot(get("/health/ready")).await.unwrap()),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        ready.set();
+        assert_eq!(
+            status(app.oneshot(get("/health/ready")).await.unwrap()),
+            StatusCode::OK
+        );
+    }
+}

@@ -691,7 +691,9 @@ As built, hosting is still `worlds::scene_state`: the old own-socket contract (`
 one in-process V8 isolate per scene), which cannot run current SDK multiplayer scenes. The
 decided target uses the room-participant contract (the server joins the scene's LiveKit room
 as `authoritative-server`) with one pod per scene
-([ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md)). None of it is built yet.
+([ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md)). The controller and its mint
+endpoint are built (`services/catalyst/multiplayer-hosting`); the supervisor, Pulse's grant
+verification and the engine's control-channel additions are not.
 
 **Controller.** `multiplayer-hosting` runs as its own deployment with two replicas and the
 right to create pods in the scenes namespace only.

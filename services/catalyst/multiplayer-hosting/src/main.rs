@@ -1,0 +1,136 @@
+//! `catalyst-multiplayer-hosting`: the controller's process (crate docs in `lib.rs`). It takes
+//! room events from NATS, reconciles scene pods on a timer, serves the mint endpoint on
+//! `MULTIPLAYER_HOSTING_MINT_BIND` and `/metrics` and `/health/*` on
+//! `MULTIPLAYER_HOSTING_METRICS_BIND`, until SIGINT or SIGTERM.
+
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss
+)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use clap::Parser;
+
+use catalyst_multiplayer_hosting::ROOM_EVENTS_SUBJECT;
+use catalyst_multiplayer_hosting::config::{Cli, key_from_env};
+use catalyst_multiplayer_hosting::content::ContentClient;
+use catalyst_multiplayer_hosting::controller::Controller;
+use catalyst_multiplayer_hosting::gatekeeper::Gatekeeper;
+use catalyst_multiplayer_hosting::guards::Guards;
+use catalyst_multiplayer_hosting::metrics::{self, Readiness};
+use catalyst_multiplayer_hosting::mint::Minter;
+use catalyst_multiplayer_hosting::pods::{PodTemplate, Pods};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new("catalyst_multiplayer_hosting=info")
+    });
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .init();
+    // kube's TLS and reqwest's share one provider.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+    let cli = Cli::parse();
+    let key = Arc::new(key_from_env()?);
+    tracing::info!(address = key.address(), "authoritative key loaded");
+
+    let handle = metrics::install()?;
+    let ready = Readiness::default();
+    tokio::spawn({
+        let (handle, ready, bind) = (handle.clone(), ready.clone(), cli.metrics_bind);
+        async move {
+            if let Err(e) = metrics::serve(bind, handle, ready).await {
+                tracing::error!(error = %e, "the metrics listener stopped");
+                std::process::exit(1);
+            }
+        }
+    });
+
+    let client = kube::Client::try_default().await?;
+    let content = ContentClient::new(&cli.content_url, &cli.worlds_content_url)?;
+    let gatekeeper = Gatekeeper::new(&cli.gatekeeper_url, key.clone())?;
+
+    let minter = Arc::new(Minter::new(
+        client.clone(),
+        &cli.namespace,
+        &cli.scene_service_account,
+        &cli.engine_image,
+        &cli.supervisor_image,
+        content.clone(),
+        gatekeeper.clone(),
+        key,
+        Duration::from_secs(cli.storage_delegation_ttl_minutes * 60),
+        Duration::from_secs(cli.credits_delegation_ttl_minutes * 60),
+    ));
+    let listener = tokio::net::TcpListener::bind(cli.mint_bind)
+        .await
+        .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_HOSTING_MINT_BIND: {e}"))?;
+    tracing::info!(bind = %cli.mint_bind, "mint endpoint listening");
+    tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, minter.router()).await {
+            tracing::error!(error = %e, "the mint listener stopped");
+            std::process::exit(1);
+        }
+    });
+
+    let controller = Arc::new(Controller::new(
+        Pods::new(client, &cli.namespace),
+        PodTemplate::from_cli(&cli),
+        content,
+        gatekeeper,
+        Guards::new(
+            &cli.allowed_realms,
+            &cli.denied_world_names,
+            cli.start_cap,
+            Duration::from_secs(cli.start_window_secs),
+            Duration::from_secs(cli.failure_cooldown_secs),
+        ),
+        cli.empty_grace(),
+        cli.restart_budget,
+    ));
+
+    let nats = async_nats::connect(&cli.nats_url).await?;
+    let subscription = nats.subscribe(ROOM_EVENTS_SUBJECT).await?;
+    tokio::spawn(
+        controller
+            .clone()
+            .consume(subscription, cli.event_concurrency as usize),
+    );
+
+    let mut tick = tokio::time::interval(cli.reconcile_interval());
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => return Ok(()),
+            _ = tick.tick() => match controller.reconcile().await {
+                Ok(()) => {
+                    metrics::reconcile(true);
+                    ready.set();
+                }
+                Err(error) => {
+                    metrics::reconcile(false);
+                    tracing::warn!(%error, "reconciliation pass failed");
+                }
+            },
+        }
+    }
+}
+
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut interrupt = signal(SignalKind::interrupt()).expect("installing the SIGINT handler");
+    let mut term = signal(SignalKind::terminate()).expect("installing the SIGTERM handler");
+    tokio::select! {
+        _ = interrupt.recv() => tracing::info!("SIGINT received"),
+        _ = term.recv() => tracing::info!("SIGTERM received"),
+    }
+}

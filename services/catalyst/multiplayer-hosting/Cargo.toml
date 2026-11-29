@@ -1,0 +1,51 @@
+[package]
+name = "catalyst-multiplayer-hosting"
+version.workspace = true
+edition = "2024"
+description = "Multiplayer hosting controller: one engine pod per authoritativeMultiplayer scene, and the mint endpoint for scene pods"
+publish = false
+
+[lib]
+name = "catalyst_multiplayer_hosting"
+path = "src/lib.rs"
+
+# Its own deployment, never linked into `catalyst`.
+[[bin]]
+name = "catalyst-multiplayer-hosting"
+path = "src/main.rs"
+
+[dependencies]
+catalyst-comms = { path = "../comms" }
+catalyst-shared = { path = "../shared" }
+catalyst-config = { path = "../config" }
+dcl-auth.workspace = true
+dcl-metrics.workspace = true
+kube = { version = "5.2.0", default-features = false, features = ["client", "rustls-tls", "aws-lc-rs"] }
+k8s-openapi = { version = "0.29.0", default-features = false, features = ["std", "v1_33"] }
+rustls = { workspace = true, features = ["aws-lc-rs"] }
+async-nats.workspace = true
+tokio.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+url.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+clap.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+hex.workspace = true
+base64.workspace = true
+parking_lot.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,569 @@
+//! `POST /internal/multiplayer-hosting/mint/v1` (channels contract "Mint endpoint"). The caller
+//! names no scene: its projected service account token is resolved by a TokenReview to a pod,
+//! and the controller mints only for the scene written on that pod, after checking the pod is
+//! one it created, not terminating, built from the pinned images and on the engine incarnation
+//! the caller names, and that the entity is still the active one.
+//!
+//! Errors not spelled out by the contract: a token that does not resolve to a pod of the scene
+//! service account in the scene namespace is 401 `unauthenticated`; a pod that is gone, has
+//! another UID, lacks the `managed-by` label or an assignment is 403 `not-assigned`; a body
+//! over 4 KiB, an unknown or repeated `want` or a missing `engineAddress` is 400 `bad-request`;
+//! a failing cluster API is 503 `upstream-unavailable`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
+use k8s_openapi::api::authentication::v1::{TokenReview, TokenReviewSpec};
+use k8s_openapi::api::core::v1::Pod;
+use kube::api::{Api, PostParams};
+use parking_lot::Mutex;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::assignment::{Assignment, LABEL_MANAGED_BY, MANAGED_BY};
+use crate::content::{Activity, ContentClient};
+use crate::gatekeeper::Gatekeeper;
+use crate::metrics;
+use crate::pods::{self, ENGINE, MINT_AUDIENCE, Pods, SUPERVISOR};
+use crate::shared::authoritative_delegation::{
+    DelegationScope, is_claim_parcel, is_claim_scene_id, is_claim_world, mint_credits_envelope,
+    mint_envelope,
+};
+use crate::shared::limits::{RateLimitDenial, RateLimiter};
+
+pub const PATH: &str = "/internal/multiplayer-hosting/mint/v1";
+pub const MAX_REQUEST_BYTES: usize = 4 * 1024;
+pub const POD_NAME_KEY: &str = "authentication.kubernetes.io/pod-name";
+pub const POD_UID_KEY: &str = "authentication.kubernetes.io/pod-uid";
+/// Per pod: a bucket of 12 requests, one more every 5 s.
+pub const BUCKET: u32 = 12;
+pub const REFILL: Duration = Duration::from_secs(5);
+pub const STORAGE_INTERVAL: Duration = Duration::from_secs(30);
+pub const CREDITS_INTERVAL: Duration = Duration::from_secs(25);
+/// A renewal asked sooner than its interval reuses a delegation with more than this left.
+pub const REUSE_MIN_LEFT: chrono::Duration = chrono::Duration::minutes(5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+pub enum Kind {
+    #[serde(rename = "room-adapter")]
+    RoomAdapter,
+    #[serde(rename = "storage-delegation")]
+    StorageDelegation,
+    #[serde(rename = "credits-delegation")]
+    CreditsDelegation,
+    #[serde(rename = "pulse-grant")]
+    PulseGrant,
+}
+
+impl Kind {
+    fn label(self) -> &'static str {
+        match self {
+            Kind::RoomAdapter => "room-adapter",
+            Kind::StorageDelegation => "storage-delegation",
+            Kind::CreditsDelegation => "credits-delegation",
+            Kind::PulseGrant => "pulse-grant",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MintRequest {
+    pub v: u32,
+    pub want: Vec<Kind>,
+    pub engine_address: Option<String>,
+    pub engine_start: i32,
+}
+
+/// A refusal: the contract's status and code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    BadRequest,
+    Unauthenticated,
+    NotAssigned,
+    ImageNotPinned,
+    Terminating,
+    StaleEngine,
+    Superseded,
+    RateLimited(u64),
+    Upstream,
+}
+
+impl Refusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Refusal::BadRequest => "bad-request",
+            Refusal::Unauthenticated => "unauthenticated",
+            Refusal::NotAssigned => "not-assigned",
+            Refusal::ImageNotPinned => "image-not-pinned",
+            Refusal::Terminating => "terminating",
+            Refusal::StaleEngine => "stale-engine",
+            Refusal::Superseded => "superseded",
+            Refusal::RateLimited(_) => "rate-limited",
+            Refusal::Upstream => "upstream-unavailable",
+        }
+    }
+
+    pub fn status(self) -> StatusCode {
+        match self {
+            Refusal::BadRequest => StatusCode::BAD_REQUEST,
+            Refusal::Unauthenticated => StatusCode::UNAUTHORIZED,
+            Refusal::NotAssigned
+            | Refusal::ImageNotPinned
+            | Refusal::Terminating
+            | Refusal::StaleEngine => StatusCode::FORBIDDEN,
+            Refusal::Superseded => StatusCode::CONFLICT,
+            Refusal::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
+            Refusal::Upstream => StatusCode::SERVICE_UNAVAILABLE,
+        }
+    }
+}
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        metrics::refusal(self.code());
+        let mut response =
+            (self.status(), axum::Json(json!({ "error": self.code() }))).into_response();
+        if let Refusal::RateLimited(secs) = self {
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from_str(&secs.max(1).to_string())
+                    .unwrap_or(HeaderValue::from_static("5")),
+            );
+        }
+        response
+    }
+}
+
+/// The last storage or credits delegation minted for a pod. It holds an ephemeral key: never
+/// logged and never `Debug`.
+struct Minted {
+    envelope: String,
+    at: DateTime<Utc>,
+    expires: DateTime<Utc>,
+}
+
+pub struct Minter {
+    pub pods: Pods,
+    pub reviews: Api<TokenReview>,
+    pub namespace: String,
+    pub service_account: String,
+    pub engine_image: String,
+    pub supervisor_image: String,
+    pub content: ContentClient,
+    pub gatekeeper: Gatekeeper,
+    pub key: Arc<dcl_auth::Wallet>,
+    pub storage_ttl: Duration,
+    pub credits_ttl: Duration,
+    bucket: RateLimiter,
+    minted: Mutex<HashMap<(String, Kind), Minted>>,
+}
+
+impl Minter {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one constructor for the endpoint's fixed collaborators"
+    )]
+    pub fn new(
+        client: kube::Client,
+        namespace: &str,
+        service_account: &str,
+        engine_image: &str,
+        supervisor_image: &str,
+        content: ContentClient,
+        gatekeeper: Gatekeeper,
+        key: Arc<dcl_auth::Wallet>,
+        storage_ttl: Duration,
+        credits_ttl: Duration,
+    ) -> Self {
+        Self {
+            pods: Pods::new(client.clone(), namespace),
+            reviews: Api::all(client),
+            namespace: namespace.to_owned(),
+            service_account: service_account.to_owned(),
+            engine_image: engine_image.to_owned(),
+            supervisor_image: supervisor_image.to_owned(),
+            content,
+            gatekeeper,
+            key,
+            storage_ttl,
+            credits_ttl,
+            bucket: RateLimiter::new(BUCKET, REFILL * BUCKET),
+            minted: Mutex::default(),
+        }
+    }
+
+    pub fn router(self: Arc<Self>) -> axum::Router {
+        axum::Router::new()
+            .route(PATH, axum::routing::post(handle))
+            .with_state(self)
+    }
+
+    /// The pod a token belongs to: `(name, uid)`.
+    async fn review(&self, token: &str) -> Result<(String, String), Refusal> {
+        let review = TokenReview {
+            spec: TokenReviewSpec {
+                token: Some(token.to_owned()),
+                audiences: Some(vec![MINT_AUDIENCE.to_owned()]),
+            },
+            ..Default::default()
+        };
+        let answer = self
+            .reviews
+            .create(&PostParams::default(), &review)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "TokenReview failed");
+                Refusal::Upstream
+            })?;
+        let status = answer.status.ok_or(Refusal::Unauthenticated)?;
+        if status.authenticated != Some(true)
+            || !status
+                .audiences
+                .unwrap_or_default()
+                .iter()
+                .any(|a| a == MINT_AUDIENCE)
+        {
+            return Err(Refusal::Unauthenticated);
+        }
+        let user = status.user.ok_or(Refusal::Unauthenticated)?;
+        let expected = format!(
+            "system:serviceaccount:{}:{}",
+            self.namespace, self.service_account
+        );
+        if user.username.as_deref() != Some(expected.as_str()) {
+            return Err(Refusal::Unauthenticated);
+        }
+        let extra = user.extra.unwrap_or_default();
+        let one = |key: &str| match extra.get(key).map(Vec::as_slice) {
+            Some([value]) if !value.is_empty() => Ok(value.clone()),
+            _ => Err(Refusal::Unauthenticated),
+        };
+        Ok((one(POD_NAME_KEY)?, one(POD_UID_KEY)?))
+    }
+
+    /// Every check on the pod object; the scene comes from it alone.
+    pub fn authorize(
+        &self,
+        pod: Option<&Pod>,
+        uid: &str,
+        engine_start: i32,
+    ) -> Result<Assignment, Refusal> {
+        let pod = pod.ok_or(Refusal::NotAssigned)?;
+        let managed = pod
+            .metadata
+            .labels
+            .as_ref()
+            .and_then(|l| l.get(LABEL_MANAGED_BY))
+            .is_some_and(|v| v == MANAGED_BY);
+        if pod.metadata.namespace.as_deref() != Some(self.namespace.as_str())
+            || pod.metadata.uid.as_deref() != Some(uid)
+            || !managed
+        {
+            return Err(Refusal::NotAssigned);
+        }
+        let assignment = pods::assignment_of(pod).ok_or(Refusal::NotAssigned)?;
+        if pod.metadata.deletion_timestamp.is_some() {
+            return Err(Refusal::Terminating);
+        }
+        for (name, image) in [
+            (ENGINE, &self.engine_image),
+            (SUPERVISOR, &self.supervisor_image),
+        ] {
+            if pods::container_image(pod, name) != Some(image.as_str()) {
+                return Err(Refusal::ImageNotPinned);
+            }
+            let digest = crate::config::image_digest(image).unwrap_or_default();
+            let running = pods::container_status(pod, name)
+                .map(|c| c.image_id.as_str())
+                .filter(|id| !id.is_empty());
+            if running.is_some_and(|id| !id.ends_with(digest)) {
+                return Err(Refusal::ImageNotPinned);
+            }
+        }
+        let restarts = pods::container_status(pod, ENGINE).map_or(0, |c| c.restart_count);
+        if engine_start != restarts {
+            return Err(Refusal::StaleEngine);
+        }
+        Ok(assignment)
+    }
+
+    /// For storage and credits: the delegation to hand back without minting, or a refusal, or
+    /// `None` to mint a fresh one.
+    fn reuse(&self, uid: &str, kind: Kind, now: DateTime<Utc>) -> Result<Option<String>, Refusal> {
+        let interval = match kind {
+            Kind::StorageDelegation => STORAGE_INTERVAL,
+            Kind::CreditsDelegation => CREDITS_INTERVAL,
+            _ => return Ok(None),
+        };
+        let interval = chrono::Duration::from_std(interval).unwrap_or(chrono::Duration::MAX);
+        let minted = self.minted.lock();
+        let Some(last) = minted.get(&(uid.to_owned(), kind)) else {
+            return Ok(None);
+        };
+        if now - last.at >= interval {
+            return Ok(None);
+        }
+        if last.expires - now > REUSE_MIN_LEFT {
+            return Ok(Some(last.envelope.clone()));
+        }
+        let wait = (last.at + interval - now).num_seconds().max(1);
+        Err(Refusal::RateLimited(u64::try_from(wait).unwrap_or(1)))
+    }
+
+    fn remember(&self, uid: &str, kind: Kind, envelope: &str, now: DateTime<Utc>, ttl: Duration) {
+        let mut minted = self.minted.lock();
+        minted.retain(|_, m| m.expires > now);
+        minted.insert(
+            (uid.to_owned(), kind),
+            Minted {
+                envelope: envelope.to_owned(),
+                at: now,
+                expires: now + chrono::Duration::from_std(ttl).unwrap_or(chrono::Duration::MAX),
+            },
+        );
+    }
+
+    async fn mint(&self, token: &str, request: MintRequest) -> Result<Value, Refusal> {
+        let (name, uid) = self.review(token).await?;
+        if let Err(denial) = self.bucket.reserve(&uid, 1) {
+            let secs = match denial {
+                RateLimitDenial::RetryAfter(d) => d.as_secs().max(1),
+                RateLimitDenial::CostExceedsCapacity => REFILL.as_secs(),
+            };
+            return Err(Refusal::RateLimited(secs));
+        }
+        let pod = self.pods.get(&name).await.map_err(|error| {
+            tracing::warn!(%error, "reading the caller's pod");
+            Refusal::Upstream
+        })?;
+        let assignment = self.authorize(pod.as_ref(), &uid, request.engine_start)?;
+        let scope = DelegationScope {
+            world: assignment.realm.clone(),
+            scene_id: assignment.entity_hash.clone(),
+            parcel: assignment.base_parcel.to_string(),
+        };
+        if !is_claim_world(&scope.world)
+            || !is_claim_scene_id(&scope.scene_id)
+            || !is_claim_parcel(&scope.parcel)
+        {
+            return Err(Refusal::NotAssigned);
+        }
+        let now = Utc::now();
+        let mut reused = HashMap::new();
+        for kind in &request.want {
+            if let Some(envelope) = self.reuse(&uid, *kind, now)? {
+                reused.insert(*kind, envelope);
+            }
+        }
+        match self
+            .content
+            .activity(
+                &assignment.realm,
+                &assignment.entity_hash,
+                assignment.base_parcel,
+            )
+            .await
+        {
+            Ok(Activity::Active) => {}
+            Ok(Activity::Superseded { .. }) => return Err(Refusal::Superseded),
+            Err(error) => {
+                tracing::warn!(%error, "re-checking the entity before minting");
+                return Err(Refusal::Upstream);
+            }
+        }
+        let mut out = Map::new();
+        out.insert("v".into(), json!(1));
+        out.insert("sceneId".into(), json!(assignment.entity_hash));
+        for kind in &request.want {
+            let minted = self
+                .mint_one(*kind, &assignment, &scope, &uid, &request, &reused, now)
+                .await;
+            metrics::mint(kind.label(), minted.is_ok());
+            let (field, value) = minted?;
+            out.insert(field.into(), value);
+        }
+        let kinds: Vec<&str> = request.want.iter().map(|k| k.label()).collect();
+        tracing::info!(pod_uid = uid, ?kinds, "minted");
+        Ok(Value::Object(out))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the request's pieces, checked once in `mint`"
+    )]
+    async fn mint_one(
+        &self,
+        kind: Kind,
+        assignment: &Assignment,
+        scope: &DelegationScope,
+        uid: &str,
+        request: &MintRequest,
+        reused: &HashMap<Kind, String>,
+        now: DateTime<Utc>,
+    ) -> Result<(&'static str, Value), Refusal> {
+        let delegation = |ttl: Duration, credits: bool| -> Result<String, Refusal> {
+            if let Some(envelope) = reused.get(&kind) {
+                return Ok(envelope.clone());
+            }
+            let envelope = if credits {
+                mint_credits_envelope(&self.key, scope, ttl, now)
+            } else {
+                mint_envelope(&self.key, scope, ttl, now)
+            }
+            .map_err(|_| Refusal::Upstream)?;
+            self.remember(uid, kind, &envelope, now, ttl);
+            Ok(envelope)
+        };
+        Ok(match kind {
+            Kind::RoomAdapter => {
+                let adapter = self
+                    .gatekeeper
+                    .server_adapter(&assignment.realm, &assignment.entity_hash)
+                    .await
+                    .map_err(|error| {
+                        tracing::warn!(%error, "minting the room adapter");
+                        Refusal::Upstream
+                    })?;
+                ("roomAdapter", json!(adapter))
+            }
+            Kind::StorageDelegation => (
+                "storageDelegation",
+                json!(delegation(self.storage_ttl, false)?),
+            ),
+            Kind::CreditsDelegation => (
+                "creditsDelegation",
+                json!({
+                    "assignment": format!("{}:{}", assignment.execution_id, request.engine_start),
+                    "delegation": delegation(self.credits_ttl, true)?,
+                }),
+            ),
+            Kind::PulseGrant => {
+                let session = request.engine_address.as_deref().unwrap_or_default();
+                let grant = crate::grant::sign(
+                    &self.key,
+                    &assignment.realm,
+                    &assignment.entity_hash,
+                    session,
+                    &assignment.parcels,
+                    now,
+                )
+                .map_err(|_| Refusal::BadRequest)?;
+                ("pulseGrant", json!(grant))
+            }
+        })
+    }
+}
+
+/// The request body, or `bad-request`.
+pub fn parse_request(body: &[u8]) -> Result<MintRequest, Refusal> {
+    if body.len() > MAX_REQUEST_BYTES {
+        return Err(Refusal::BadRequest);
+    }
+    let request: MintRequest = serde_json::from_slice(body).map_err(|_| Refusal::BadRequest)?;
+    let mut seen = std::collections::HashSet::new();
+    if request.v != 1
+        || request.want.is_empty()
+        || !request.want.iter().all(|k| seen.insert(*k))
+        || request.engine_start < 0
+    {
+        return Err(Refusal::BadRequest);
+    }
+    if request.want.contains(&Kind::PulseGrant)
+        && request
+            .engine_address
+            .as_deref()
+            .and_then(crate::grant::session_address)
+            .is_none()
+    {
+        return Err(Refusal::BadRequest);
+    }
+    Ok(request)
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
+async fn handle(State(minter): State<Arc<Minter>>, request: Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(Body::new(body), MAX_REQUEST_BYTES).await else {
+        return Refusal::BadRequest.into_response();
+    };
+    let parsed = match parse_request(&bytes) {
+        Ok(parsed) => parsed,
+        Err(refusal) => return refusal.into_response(),
+    };
+    let Some(token) = bearer(&parts.headers) else {
+        return Refusal::Unauthenticated.into_response();
+    };
+    match minter.mint(token, parsed).await {
+        Ok(body) => (StatusCode::OK, axum::Json(body)).into_response(),
+        Err(refusal) => refusal.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_parse_strictly() {
+        let ok = parse_request(
+            br#"{"v":1,"want":["room-adapter","pulse-grant"],"engineAddress":"0x0000000000000000000000000000000000000001","engineStart":0}"#,
+        )
+        .unwrap();
+        assert_eq!(ok.want, [Kind::RoomAdapter, Kind::PulseGrant]);
+        for bad in [
+            &br#"{"v":2,"want":["room-adapter"],"engineStart":0}"#[..],
+            br#"{"v":1,"want":[],"engineStart":0}"#,
+            br#"{"v":1,"want":["room-adapter","room-adapter"],"engineStart":0}"#,
+            br#"{"v":1,"want":["scene"],"engineStart":0}"#,
+            br#"{"v":1,"want":["pulse-grant"],"engineStart":0}"#,
+            br#"{"v":1,"want":["pulse-grant"],"engineAddress":"0x12","engineStart":0}"#,
+            br#"{"v":1,"want":["room-adapter"],"engineStart":-1}"#,
+            b"not json",
+        ] {
+            assert_eq!(
+                parse_request(bad).unwrap_err(),
+                Refusal::BadRequest,
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        let mut big = br#"{"v":1,"want":["room-adapter"],"engineStart":0,"x":""#.to_vec();
+        big.resize(MAX_REQUEST_BYTES + 1, b'a');
+        assert_eq!(parse_request(&big).unwrap_err(), Refusal::BadRequest);
+    }
+
+    #[test]
+    fn refusals_carry_the_contract_status() {
+        for (r, s, c) in [
+            (Refusal::BadRequest, 400, "bad-request"),
+            (Refusal::Unauthenticated, 401, "unauthenticated"),
+            (Refusal::NotAssigned, 403, "not-assigned"),
+            (Refusal::ImageNotPinned, 403, "image-not-pinned"),
+            (Refusal::Terminating, 403, "terminating"),
+            (Refusal::StaleEngine, 403, "stale-engine"),
+            (Refusal::Superseded, 409, "superseded"),
+            (Refusal::RateLimited(3), 429, "rate-limited"),
+            (Refusal::Upstream, 503, "upstream-unavailable"),
+        ] {
+            assert_eq!((r.status().as_u16(), r.code()), (s, c));
+        }
+        let response = Refusal::RateLimited(7).into_response();
+        assert_eq!(response.headers()[header::RETRY_AFTER], "7");
+    }
+}

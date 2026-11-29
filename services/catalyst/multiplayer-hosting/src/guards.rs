@@ -1,0 +1,217 @@
+//! The legacy service's start guards, in this replica's memory (a restart clears them, and two
+//! replicas allow twice the start cap): the realms hosted and denied, a cap on pod starts per
+//! window, a cooldown after a scene's pod failed, and the cache of entities known not to be
+//! multiplayer (an entity hash's metadata never changes).
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+
+pub const VERDICT_CACHE_MAX: usize = 10_000;
+
+/// World names compare without `.dcl.eth`, lowercase.
+fn normalize_world(name: &str) -> String {
+    let lower = name.trim().to_lowercase();
+    lower
+        .strip_suffix(".dcl.eth")
+        .map(str::to_owned)
+        .unwrap_or(lower)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    NotAllowed,
+    Denied,
+    NotMultiplayer,
+    Cooldown,
+    StartCap,
+}
+
+impl Refusal {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Refusal::NotAllowed => "not_allowed",
+            Refusal::Denied => "denied",
+            Refusal::NotMultiplayer => "not_multiplayer",
+            Refusal::Cooldown => "cooldown",
+            Refusal::StartCap => "start_cap",
+        }
+    }
+}
+
+pub struct Guards {
+    allow_all: bool,
+    allowed: HashSet<String>,
+    denied: HashSet<String>,
+    cap: u32,
+    window: Duration,
+    cooldown: Duration,
+    starts: Mutex<VecDeque<Instant>>,
+    cooling: Mutex<HashMap<String, Instant>>,
+    not_multiplayer: Mutex<(HashSet<String>, VecDeque<String>)>,
+}
+
+impl Guards {
+    /// `allowed`: world names and `main`, or `*`; `denied`: world names.
+    pub fn new(
+        allowed: &str,
+        denied: &str,
+        cap: u32,
+        window: Duration,
+        cooldown: Duration,
+    ) -> Self {
+        let list = |raw: &str| {
+            raw.split(',')
+                .map(normalize_world)
+                .filter(|s| !s.is_empty())
+                .collect::<HashSet<_>>()
+        };
+        let allowed = list(allowed);
+        Self {
+            allow_all: allowed.contains("*"),
+            allowed,
+            denied: list(denied),
+            cap,
+            window,
+            cooldown,
+            starts: Mutex::default(),
+            cooling: Mutex::default(),
+            not_multiplayer: Mutex::default(),
+        }
+    }
+
+    /// The realm checks that need no entity: `realm` is a world name or `main`.
+    pub fn realm(&self, realm: &str) -> Result<(), Refusal> {
+        let realm = normalize_world(realm);
+        if self.denied.contains(&realm) {
+            return Err(Refusal::Denied);
+        }
+        if !self.allow_all && !self.allowed.contains(&realm) {
+            return Err(Refusal::NotAllowed);
+        }
+        Ok(())
+    }
+
+    pub fn known_not_multiplayer(&self, hash: &str) -> bool {
+        self.not_multiplayer.lock().0.contains(hash)
+    }
+
+    pub fn remember_not_multiplayer(&self, hash: &str) {
+        let mut guard = self.not_multiplayer.lock();
+        let (set, order) = &mut *guard;
+        if set.insert(hash.to_owned()) {
+            order.push_back(hash.to_owned());
+            if order.len() > VERDICT_CACHE_MAX
+                && let Some(oldest) = order.pop_front()
+            {
+                set.remove(&oldest);
+            }
+        }
+    }
+
+    pub fn cooling_down(&self, hash: &str, now: Instant) -> bool {
+        let mut cooling = self.cooling.lock();
+        match cooling.get(hash) {
+            Some(until) if *until > now => true,
+            Some(_) => {
+                cooling.remove(hash);
+                false
+            }
+            None => false,
+        }
+    }
+
+    pub fn cool_down(&self, hash: &str, now: Instant) {
+        let mut cooling = self.cooling.lock();
+        cooling.retain(|_, until| *until > now);
+        cooling.insert(hash.to_owned(), now + self.cooldown);
+    }
+
+    /// Takes one start from the window, or refuses.
+    pub fn take_start(&self, now: Instant) -> Result<(), Refusal> {
+        let mut starts = self.starts.lock();
+        while starts
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= self.window)
+        {
+            starts.pop_front();
+        }
+        if starts.len() >= usize::try_from(self.cap).unwrap_or(usize::MAX) {
+            return Err(Refusal::StartCap);
+        }
+        starts.push_back(now);
+        Ok(())
+    }
+
+    /// Gives back a start whose pod was not created.
+    pub fn return_start(&self) {
+        self.starts.lock().pop_back();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn guards(allowed: &str) -> Guards {
+        Guards::new(
+            allowed,
+            "Dev.dcl.eth",
+            6,
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        )
+    }
+
+    #[test]
+    fn realms_follow_the_allow_and_deny_lists() {
+        let g = guards("boedo.dcl.eth,main");
+        assert_eq!(g.realm("boedo.dcl.eth"), Ok(()));
+        assert_eq!(g.realm("BOEDO"), Ok(()));
+        assert_eq!(g.realm("main"), Ok(()));
+        assert_eq!(g.realm("other.dcl.eth"), Err(Refusal::NotAllowed));
+        let all = guards("*");
+        assert_eq!(all.realm("other.dcl.eth"), Ok(()));
+        assert_eq!(all.realm("dev"), Err(Refusal::Denied));
+        assert_eq!(guards("").realm("main"), Err(Refusal::NotAllowed));
+    }
+
+    #[test]
+    fn six_starts_per_window() {
+        let g = guards("*");
+        let t0 = Instant::now();
+        for _ in 0..6 {
+            g.take_start(t0).unwrap();
+        }
+        assert_eq!(g.take_start(t0), Err(Refusal::StartCap));
+        g.return_start();
+        assert_eq!(g.take_start(t0), Ok(()));
+        assert_eq!(
+            g.take_start(t0 + Duration::from_secs(59)),
+            Err(Refusal::StartCap)
+        );
+        assert_eq!(g.take_start(t0 + Duration::from_secs(60)), Ok(()));
+    }
+
+    #[test]
+    fn cooldown_expires() {
+        let g = guards("*");
+        let t0 = Instant::now();
+        g.cool_down("a", t0);
+        assert!(g.cooling_down("a", t0 + Duration::from_secs(59)));
+        assert!(!g.cooling_down("a", t0 + Duration::from_secs(60)));
+        assert!(!g.cooling_down("b", t0));
+    }
+
+    #[test]
+    fn the_verdict_cache_is_bounded() {
+        let g = guards("*");
+        for i in 0..=VERDICT_CACHE_MAX {
+            g.remember_not_multiplayer(&format!("h{i}"));
+        }
+        assert!(!g.known_not_multiplayer("h0"));
+        assert!(g.known_not_multiplayer("h1"));
+        assert!(g.known_not_multiplayer(&format!("h{VERDICT_CACHE_MAX}")));
+    }
+}

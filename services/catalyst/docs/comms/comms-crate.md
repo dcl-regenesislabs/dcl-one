@@ -704,7 +704,8 @@ right to create pods in the scenes namespace only.
   emptied, so a controller restart leaves engines running and the stop deadline survives.
   Both replicas act on every event: a create of an existing pod name is a no-op and a delete is
   idempotent. The restart budget reads the pod's own restart status. Start caps, the failure
-  cooldown and the verdict cache are per-replica memory that a restart clears.
+  cooldown and the verdict cache are per-replica memory that a restart clears, so two replicas
+allow up to twice the per-replica start cap.
 - It reconciles room occupancy against `GET /scene-participants` on start and periodically,
   since `comms.room_events.v1` is at most once: a missed leave must not keep a pod forever and a
   missed join must not leave a room without a server. The gatekeeper subscribes to that subject
@@ -724,11 +725,13 @@ the caller is authenticated by its projected service account token, and the cont
 only for the scene it assigned to that pod (read from the pod, so either replica answers), after
 re-checking the entity against the content server, rate limited per pod. An admission policy pins
 the scene image and security profile. The engine's control channel carries storage delegations
-only; credits delegations need an engine change before scene pods can use them.
+only; credits delegations need the engine change in the
+[control-channel contract](multiplayer-hosting-channels.md#engine-control-channel-additions).
 
 **Scene pod.**
 - The engine container runs bevy-explorer `headless --orchestrated` with a guest wallet and no
-  credentials. The one engine change left: report a room joined only once LiveKit confirms it.
+  credentials, pointed at this deployment's services by per-service URL overrides
+  (`--<service> <url>`); accepting `--gateway` in headless is a follow-up. The one engine change left: report a room joined only once LiveKit confirms it.
 - The supervisor container holds the pod identity token, bridges the engine's stdin/stdout control
   channel, sends the pod's single `add-scene` (re-sent with a fresh adapter only to re-dial the
   same scene's room), answers delegation requests from the mint endpoint, maps `scene-live`,
@@ -739,22 +742,25 @@ only; credits delegations need an engine change before scene pods can use them.
   endpoints; non-root, read-only root filesystem, no capabilities, no privilege escalation; and
   the engine's Landlock and seccomp sandbox. Scenes on one node share its kernel, an accepted
   limit to revisit before hosting arbitrary creators' scenes.
-- Sizing until measured: request 256 MiB and 0.25 CPU, limit 512 MiB.
+- Sizing: request 384 MiB and 0.25 CPU, limit 512 MiB, from a one-scene idle run on ARM64 (flat
+  300 to 370 MiB, about 0.11 core); a run with players is pending. One-scene pods pass a small
+  `--scene-threads`.
+
+**Code.** The controller is the crate and binary `services/catalyst/multiplayer-hosting` (not
+linked by `serve`), using `kube` and `k8s-openapi`; the supervisor is a Rust binary in the catalyst
+workspace. Channel contracts (pod metadata, mint endpoint, control-channel additions, Pulse grant,
+telemetry export): [multiplayer-hosting-channels.md](multiplayer-hosting-channels.md).
 
 **Telemetry.** A collector in the cluster alone holds the store's writer credentials, overwrites
 scene labels from the sending pod's identity and enforces the per-scene daily quota. The store is
 a ClickHouse instance in the cluster with the legacy tables and 7-day retention. The creator
-insights service runs as its own horizontally scalable deployment with reader credentials only
-and keeps the legacy contract (signed fetch, logs, live tail, metrics, executions).
+insights service is the existing multiplayer scenes insights service, deployed in the cluster as
+its own horizontally scalable deployment with reader credentials only; it keeps the legacy contract
+(signed fetch, logs, live tail, metrics, executions) and is ported only if it needs real code changes.
 
 **Shared rules.**
 - Presence, world capacity and the room-empty rule exclude `authoritative-server`.
-- Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener handshake only from `AUTHORITATIVE_SERVER_ADDRESS` and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), and refuses every listener with neither; the parcel scope is not yet enforced, and a keyless engine pod has no listener credential yet. Verify this requirement through the private acceptance review.
-
-**Open design questions.** The Kubernetes API client for the controller; the supervisor's
-language and home and whether the controller is its own crate or a role of `catalyst`; whether the
-insights service is ported or deployed as is; how the engine is pointed at this deployment's hosts
-(`--base-domain` composes legacy host names); and how Pulse scopes a scene listener.
+- Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener handshake only from `AUTHORITATIVE_SERVER_ADDRESS` and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), and refuses every listener with neither; the parcel scope is not yet enforced, and a keyless engine pod has no listener credential yet. The decided fix is a controller-signed scene-listener grant bound to the engine's session address ([contract](multiplayer-hosting-channels.md#pulse-scene-listener-grant)); with it, `PULSE_SCENE_LISTENER_WALLETS` is a development path only. Verify this requirement through the private acceptance review.
 
 ## Acceptance evidence
 

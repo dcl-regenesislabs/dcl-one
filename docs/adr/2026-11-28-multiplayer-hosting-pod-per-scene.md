@@ -78,33 +78,53 @@ ClickHouse instance in the cluster with the legacy tables and 7-day retention.
 The creator insights service runs in the cluster as its own horizontally scalable
 deployment with only reader credentials and keeps the legacy contract.
 
-**Sizing placeholder.** Request 256 MiB and 0.25 CPU, limit 512 MiB, until
-[#2779](https://github.com/decentraland/dcl-one/issues/2779) measures the
-single-scene engine.
+**Sizing.** Request 384 MiB and 0.25 CPU, limit 512 MiB. One scene on a native
+ARM64 node with no players for 64 minutes used 300 to 370 MiB (peak 374 MiB),
+flat after the first 2 minutes, about 0.11 of a core, and was live 0.3 to 0.4 s
+after the container started. A run with players can still change these figures
+([#2779](https://github.com/decentraland/dcl-one/issues/2779)). One-scene pods
+pass a small `--scene-threads`.
 
 **Architecture.** The scene node pool is ARM64, which needs the Linux ARM64
 engine build and image ([#2780](https://github.com/decentraland/dcl-one/issues/2780)).
 
-## Open questions
+**Code home.** The controller is a new crate and binary,
+`services/catalyst/multiplayer-hosting`, which `serve` does not link. It reaches
+the cluster API through `kube` and `k8s-openapi`, which must pass cargo-deny. The
+supervisor is a Rust binary in the catalyst workspace.
 
-These are proposed and not settled by this record:
+**Engine hosts.** The controller points the engine at the deployment's services
+with the engine's per-service URL overrides (`--<service> <url>`), not
+`--base-domain`, which composes legacy host names. Accepting `--gateway` in the
+headless engine is a follow-up.
 
-- how the controller talks to the Kubernetes API from Rust;
-- the supervisor's language and home, and whether the controller is its own
-  crate and binary or a role of the `catalyst` binary;
-- whether the insights service is a Rust port in dcl-one or the existing service
-  deployed in the cluster;
-- how the engine is pointed at a dcl-one deployment's hosts, since
-  `--base-domain` composes legacy host names;
-- how Pulse scopes a scene listener: a controller-signed grant bound to the pod's
-  session key, verified against `AUTHORITATIVE_SERVER_ADDRESS`, is one option.
+**Insights service.** The existing multiplayer scenes insights service is
+deployed in the cluster first, configured with the store's reader credentials
+and the new store host. It is ported only if it needs real code changes.
+
+**Pulse scene-listener grant.** The controller signs a grant of realm, scene,
+parcels, the engine's session address and expiry with the authoritative key and
+delivers it through the mint endpoint and `add-scene`. Pulse verifies it against
+`AUTHORITATIVE_SERVER_ADDRESS`, requires the handshake signer to be the granted
+session address, and pins the scope for the handshake and every update. An
+out-of-scope area of interest is refused at the handshake and clipped (and
+counted) on updates. A refused grant closes the session with a new disconnect
+reason. The grant travels in a new proto field.
+`PULSE_SCENE_LISTENER_WALLETS` stays only as an unscoped development path.
+
+The channel contracts are in
+[multiplayer-hosting-channels.md](../../services/catalyst/docs/comms/multiplayer-hosting-channels.md).
 
 ## Consequences
 
 - A scene crash, memory-limit kill or compromise affects one scene. The
   controller can report the reason in that scene's log.
-- Start latency includes pod scheduling, and image pull on a new node. #2779
-  sets the budget and decides whether a warm pool is needed.
+- Start latency includes pod scheduling, and image pull on a new node. The
+  engine itself is live within half a second of its container starting; #2779
+  measures the rest and decides whether a warm pool is needed.
+- Each controller replica keeps its own start caps, failure cooldown and
+  non-multiplayer verdict cache in memory. With two replicas the effective start
+  cap is twice the per-replica cap, and a restart clears the cooldown and cache.
 - The controller holds both the authoritative key and pod-create rights in the
   scenes namespace. The narrow mint endpoint, the namespace-scoped role and the
   admission policy contain that.

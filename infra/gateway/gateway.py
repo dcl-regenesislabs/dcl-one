@@ -171,6 +171,8 @@ def settings(env, resolv_conf="/etc/resolv.conf"):
         "read_rate": read_rate, "read_burst": read_burst,
         "apis": [upstream(value) for value in words(env.get("GATEWAY_APIS_UPSTREAMS", "apis:5210"))],
         "sites": [upstream(value) for value in words(env.get("GATEWAY_SITES_UPSTREAMS", "sites:5212"))],
+        # The scene insights API, its own deployment; unset, its prefix is not routed.
+        "scene_insights": [upstream(value) for value in words(env.get("GATEWAY_SCENE_INSIGHTS_UPSTREAMS", ""))],
         "admins": networks(env.get("GATEWAY_ADMIN_CIDRS", "")),
         "trusted": trusted,
         "storage_trusted": storage_trusted,
@@ -197,6 +199,11 @@ BADGES_MOUNTS = ("assets", "badges", "categories", "status", "users")
 # its mount's /webhook.
 CREDITS_SERVER_PATHS = ("checkout", "packs")
 CREDITS_SERVER_MOUNTS = ("authorize", "authorize-publication", "iap", "orders")
+
+
+# The scene insights API's prefix, and its host (`<prefix>.<domain>`, rewritten under it): the
+# name the `sdk-commands scene-insights --target` default uses.
+SCENE_INSIGHTS_PREFIX = "/multiplayer-scenes-insights-service"
 
 
 # Sites pages under a prefix that an API alias serves (root-aliases.nix): Sites has the
@@ -242,7 +249,9 @@ def render(table, cfg, mime):
     real_ip = "\n".join(f"set_real_ip_from {net};" for net in cfg["trusted"])
     blocked = "|".join(re.escape(path.lstrip("/")) for path in table["internal"])
     upstreams = ""
-    for name in ("apis", "sites"):
+    for name in ("apis", "sites", "scene_insights"):
+        if not cfg.get(name):
+            continue
         servers = "\n".join(f"server {host} resolve max_fails=2 fail_timeout=10s;" for host in cfg[name])
         upstreams += f"upstream {name} {{ zone {name} 64k; {servers} keepalive 32; }}\n"
 
@@ -369,6 +378,10 @@ def render(table, cfg, mime):
     # nginx buffers it, so concurrent uploads are capped as on the deploy routes.
     locations += location('~ "^/cast-presenter-service/presentations/*$"', proxy("apis",
         f"client_max_body_size {CAST_PRESENTATION_CAP}; client_body_timeout 300s; {uploads}"))
+    # The scene insights API, with its prefix stripped: it serves /v1/... and checks each
+    # request's signature over that path, which is the path the CLI signs on either form.
+    if cfg.get("scene_insights"):
+        locations += location("^~ " + SCENE_INSIGHTS_PREFIX + "/", proxy("scene_insights/"))
     # A camera reel photo upload, on its prefix and its host (rewritten under it). The app
     # reads the signature after nginx buffers the body, so concurrent uploads are capped as
     # on the deploy routes.

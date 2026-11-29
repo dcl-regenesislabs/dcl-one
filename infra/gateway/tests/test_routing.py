@@ -184,3 +184,30 @@ class AccountHostTest(unittest.TestCase):
         # The confirm request itself stays the node's on the apex host.
         self.assertEqual(nginx_map.route(config, "example.test", "/notifications/confirm-email")[0],
                          "/notifications/confirm-email")
+
+
+class SceneInsightsTest(unittest.TestCase):
+    def render(self, upstreams):
+        env = {"GATEWAY_RESOLVERS": "127.0.0.1", "GATEWAY_DOMAIN": "example.test"}
+        if upstreams:
+            env["GATEWAY_SCENE_INSIGHTS_UPSTREAMS"] = upstreams
+        return gateway.render(TABLE, gateway.settings(env), "/mime.types")
+
+    def test_both_forms_reach_the_insights_api_with_the_prefix_stripped(self):
+        config = self.render("scene-insights:5000")
+        self.assertIn("upstream scene_insights { zone scene_insights 64k; "
+                      "server scene-insights:5000 resolve", config)
+        # The trailing URI in proxy_pass replaces the prefix: the API sees /v1/..., the path the
+        # CLI signs whichever form its --target names.
+        self.assertIn("location ^~ /multiplayer-scenes-insights-service/ {\n"
+                      "proxy_pass http://scene_insights/;", config)
+        prefix = "/multiplayer-scenes-insights-service"
+        for host, uri in [("multiplayer-scenes-insights-service.example.test", "/v1/logs?limit=5"),
+                          ("example.test", prefix + "/v1/logs?limit=5"),
+                          ("gateway.example.test", prefix + "/v1/logs?limit=5")]:
+            with self.subTest(host=host):
+                self.assertEqual(nginx_map.route(config, host, uri)[0], prefix + "/v1/logs")
+
+    def test_unset_upstreams_route_nothing(self):
+        config = self.render("")
+        self.assertNotIn("scene_insights", config)

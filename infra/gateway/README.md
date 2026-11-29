@@ -71,6 +71,7 @@ docker run --rm --network dcl-one --read-only --cap-drop ALL --security-opt no-n
 | `GATEWAY_HOST_ALIASES` | empty | Extra apex hosts |
 | `GATEWAY_APIS_UPSTREAMS` | `apis:5210` | API destinations |
 | `GATEWAY_SITES_UPSTREAMS` | `sites:5212` | Sites destinations |
+| `GATEWAY_SCENE_INSIGHTS_UPSTREAMS` | empty | Scene insights API destinations (its port 5000); empty leaves `/multiplayer-scenes-insights-service/` and its host unrouted |
 | `GATEWAY_ADMIN_CIDRS` | empty | Operator networks; empty denies all |
 | `GATEWAY_TRUSTED_PROXY_CIDRS` | empty | Proxies trusted for client IP and scheme |
 | `GATEWAY_READ_RATE` | `100` | Requests per second per client outside the content, storage, worlds and deploy zones |

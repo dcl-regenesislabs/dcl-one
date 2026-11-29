@@ -41,6 +41,9 @@ mod capture_replay;
 #[path = "cast_tests.rs"]
 mod cast;
 
+#[path = "scene_rooms_tests.rs"]
+mod scene_rooms;
+
 #[path = "toolkit_moderation_tests.rs"]
 mod toolkit_moderation;
 

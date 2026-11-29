@@ -818,6 +818,59 @@ impl<'a> RoomServiceClient<'a> {
         )
     }
 
+    /// The room's identities, or an error unless LiveKit answered a roster. Only a Twirp
+    /// `not_found` (the room does not exist) reads as empty; any other 404 is an error.
+    pub async fn strict_identities(&self, room: &str) -> Result<Vec<String>, RoomServiceError> {
+        within_admin_deadline(async {
+            let token = room_admin_token(&self.api_key, &self.api_secret, room)?;
+            let body = serde_json::json!({ "room": room });
+            let resp =
+                twirp_post(self.http, self.endpoint("ListParticipants"), &token, &body).await?;
+            let status = resp.status();
+            if !status.is_success() {
+                let error = twirp_json(resp, ADMIN_RESPONSE_BYTES).await.ok();
+                let not_found = error
+                    .as_ref()
+                    .and_then(|e| e["code"].as_str())
+                    .is_some_and(|code| code == "not_found");
+                return if status.as_u16() == 404 && not_found {
+                    Ok(Vec::new())
+                } else {
+                    Err(RoomServiceError::Status(status.as_u16()))
+                };
+            }
+            let participants =
+                recovery_participants(&twirp_json(resp, ADMIN_RESPONSE_BYTES).await?)?;
+            Ok(participants.into_iter().map(|p| p.identity).collect())
+        })
+        .await
+    }
+
+    /// Every room with LiveKit's participant count (every identity, servers included).
+    pub async fn room_counts(&self) -> Result<Vec<(String, u32)>, RoomServiceError> {
+        let body = self.call("ListRooms", "", serde_json::json!({})).await?;
+        room_inventory(&body)?
+            .iter()
+            .map(|room| {
+                let name = room["name"]
+                    .as_str()
+                    .ok_or(RoomServiceError::InvalidResponse)?;
+                let count = match proto_field(room, "num_participants", "numParticipants") {
+                    None | Some(serde_json::Value::Null) => 0,
+                    Some(serde_json::Value::Number(n)) => n
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or(RoomServiceError::InvalidResponse)?,
+                    Some(serde_json::Value::String(s)) => {
+                        s.parse().map_err(|_| RoomServiceError::InvalidResponse)?
+                    }
+                    Some(_) => return Err(RoomServiceError::InvalidResponse),
+                };
+                Ok((name.to_owned(), count))
+            })
+            .collect()
+    }
+
     pub async fn delete_room(&self, room: &str) -> Result<(), RoomServiceError> {
         match self
             .call("DeleteRoom", room, serde_json::json!({ "room": room }))

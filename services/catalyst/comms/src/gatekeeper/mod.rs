@@ -1012,6 +1012,14 @@ pub fn router(state: SharedState) -> Router {
             get(admission::handlers::list_participants),
         )
         .route(
+            admission::scene_rooms::LIST_PATH,
+            get(admission::scene_rooms::list),
+        )
+        .route(
+            admission::scene_rooms::MEMBER_PATH,
+            get(admission::scene_rooms::get),
+        )
+        .route(
             "/scene-admin",
             get(moderation::handlers::list_admins)
                 .post(erase(moderation::handlers::add_admin))

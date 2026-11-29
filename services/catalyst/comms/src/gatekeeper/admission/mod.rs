@@ -1,5 +1,6 @@
 //! Admission: who may join which room. The scene, server-scene, world and
-//! island tokens (`handlers`, `world_mint`, `cluster`), the participant
+//! island tokens (`handlers`, `world_mint`, `cluster`), the hosting controller's strict
+//! scene room reads (`scene_rooms`), the participant
 //! removal of the `/ws` connector's kicks (`island_kick`), the Pulse room
 //! authority (`relay_authority`) and the island refresh (`island_refresh`),
 //! over the scene and world identity of `scene`.
@@ -11,4 +12,5 @@ pub mod island_kick;
 pub mod island_refresh;
 pub mod relay_authority;
 pub mod scene;
+pub mod scene_rooms;
 pub mod world_mint;

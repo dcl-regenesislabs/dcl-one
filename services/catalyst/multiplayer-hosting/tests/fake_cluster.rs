@@ -49,6 +49,8 @@ struct World {
     active: HashMap<String, String>,
     /// pointer -> wallets
     rooms: HashMap<String, Vec<String>>,
+    /// world entity id -> (declared world name, base parcel)
+    world_entities: HashMap<String, (String, String)>,
     next_uid: u32,
 }
 
@@ -173,12 +175,44 @@ async fn active_entities(State(w): State<Shared>, Json(body): Json<Value>) -> Re
     Json(Value::Array(out)).into_response()
 }
 
+async fn world_entity(State(w): State<Shared>, Path(hash): Path<String>) -> Response {
+    match w.lock().world_entities.get(&hash) {
+        Some((world, base)) => Json(json!({"type": "scene", "pointers": [base], "metadata": {
+            "authoritativeMultiplayer": true,
+            "worldConfiguration": {"name": world},
+            "scene": {"base": base, "parcels": [base]}
+        }}))
+        .into_response(),
+        None => status(404, "NotFound"),
+    }
+}
+
+async fn world_scenes(
+    State(w): State<Shared>,
+    Path(world): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let coordinate = body["coordinates"][0].as_str().unwrap().to_owned();
+    let scenes: Vec<Value> = w
+        .lock()
+        .world_entities
+        .iter()
+        .filter(|(_, (name, base))| name.to_lowercase() == world && *base == coordinate)
+        .map(|(id, _)| json!({"entityId": id}))
+        .collect();
+    Json(json!({"scenes": scenes, "total": scenes.len()})).into_response()
+}
+
 async fn participants(
     State(w): State<Shared>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    assert_eq!(q["realm_name"], "main");
-    match w.lock().rooms.get(&q["pointer"]) {
+    let key = if q["realm_name"] == "main" {
+        q["pointer"].clone()
+    } else {
+        format!("{}:{}", q["realm_name"], q["pointer"])
+    };
+    match w.lock().rooms.get(&key) {
         Some(wallets) => Json(json!({"ok": true, "data": {"addresses": wallets}})).into_response(),
         None => status(404, "NotFound"),
     }
@@ -224,6 +258,11 @@ async fn harness() -> Harness {
             post(token_review),
         )
         .route("/content/entities/active", post(active_entities))
+        .route("/worlds-content-server/contents/{hash}", get(world_entity))
+        .route(
+            "/worlds-content-server/world/{name}/scenes",
+            post(world_scenes),
+        )
         .route("/comms-gatekeeper/scene-participants", get(participants))
         .route(
             "/comms-gatekeeper/get-server-scene-adapter",
@@ -253,7 +292,7 @@ async fn harness() -> Harness {
         "--mint-url",
         "http://controller.example/internal/multiplayer-hosting/mint/v1",
         "--allowed-realms",
-        "main",
+        "main,boedo.dcl.eth",
     ])
     .unwrap();
     let mut config = kube::Config::new(base.parse().unwrap());
@@ -511,15 +550,6 @@ async fn unpinned_terminating_and_superseded_pods_are_refused() {
     );
     h.edit_pod(SCENE_A, |pod| {
         pod["spec"]["initContainers"][0]["image"] = json!(SUPERVISOR);
-        pod["status"]["containerStatuses"][0]["imageID"] =
-            json!("registry.example.org/engine@sha256:ffff");
-    });
-    assert_eq!(
-        h.mint(&token, want.clone()).await.1["error"],
-        "image-not-pinned"
-    );
-    h.edit_pod(SCENE_A, |pod| {
-        pod["status"]["containerStatuses"][0]["imageID"] = json!(ENGINE);
         pod["metadata"]["labels"]["app.kubernetes.io/managed-by"] = json!("someone-else");
     });
     assert_eq!(
@@ -606,4 +636,77 @@ async fn an_emptied_room_s_pod_stops_after_the_grace_period() {
         h.controller.ensure(&target, false).await,
         Start::Refused(_)
     ));
+}
+
+#[tokio::test]
+async fn a_world_scene_starts_only_for_its_own_world() {
+    use catalyst_comms::rooms::worlds_service_scene_room;
+    use catalyst_comms::world_identity::{SceneId, WorldName};
+    let h = harness().await;
+    {
+        let mut w = h.world.lock();
+        w.world_entities.insert(
+            "bafkreiworld".into(),
+            ("Boedo.dcl.eth".into(), "0,0".into()),
+        );
+        // Declares another world than the room's.
+        w.world_entities.insert(
+            "bafkreiforged".into(),
+            ("other.dcl.eth".into(), "0,0".into()),
+        );
+        w.rooms.insert(
+            "boedo.dcl.eth:0,0".into(),
+            vec![format!("0x{}", "cd".repeat(20))],
+        );
+    }
+    let world = WorldName::parse("boedo.dcl.eth").unwrap();
+    let event = |scene: &str| {
+        let room = worlds_service_scene_room(&world, &SceneId::parse(scene).unwrap());
+        RoomEvent {
+            room,
+            room_type: RoomType::World as i32,
+            realm_name: "boedo.dcl.eth".into(),
+            scene_id: scene.into(),
+            ..join(scene)
+        }
+    };
+    h.controller.handle_event(&event("bafkreiworld")).await;
+    let pods = h.world.lock().pods.clone();
+    assert_eq!(pods.len(), 1);
+    let pod = pods.values().next().unwrap();
+    let annotations = &pod["metadata"]["annotations"];
+    assert_eq!(
+        annotations["hosting.decentraland.org/realm"],
+        "boedo.dcl.eth"
+    );
+    assert_eq!(
+        annotations["hosting.decentraland.org/scene-key"],
+        "world:boedo.dcl.eth:0,0"
+    );
+    assert!(
+        annotations["hosting.decentraland.org/room"]
+            .as_str()
+            .unwrap()
+            .starts_with("w1:")
+    );
+
+    // A scene hash paired with a world it does not declare gets no pod.
+    h.controller.handle_event(&event("bafkreiforged")).await;
+    assert_eq!(h.world.lock().pods.len(), 1);
+
+    // The world pod mints for its world.
+    let name = pod["metadata"]["name"].as_str().unwrap().to_owned();
+    let uid = pod["metadata"]["uid"].as_str().unwrap().to_owned();
+    h.world.lock().tokens.insert("world".into(), (name, uid));
+    let (status, body) = h
+        .mint(
+            "world",
+            json!({"v": 1, "want": ["room-adapter", "storage-delegation"], "engineStart": 0}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["roomAdapter"],
+        "livekit:wss://livekit.example.org?access_token=scene:boedo.dcl.eth:bafkreiworld"
+    );
 }

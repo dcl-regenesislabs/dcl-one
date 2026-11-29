@@ -188,6 +188,42 @@ mod tests {
 
     const KEY: &str = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
+    /// The gatekeeper's own verifier accepts the fetch under its mount prefix and reads the
+    /// signer, realm and scene the adapter route resolves the room from.
+    #[tokio::test]
+    async fn the_gatekeeper_verifier_accepts_the_adapter_fetch() {
+        use axum::http::{HeaderMap, HeaderName, HeaderValue};
+        use dcl_auth::signed_fetch::SignedPath;
+        let key = dcl_auth::Wallet::from_hex(KEY).unwrap();
+        let path = "/comms-gatekeeper/get-server-scene-adapter";
+        let mut headers = HeaderMap::new();
+        for (name, value) in signed_headers(
+            &key,
+            "post",
+            path,
+            &adapter_metadata("boedo.dcl.eth", "bafkreiscene"),
+            now_ms(),
+        )
+        .unwrap()
+        {
+            headers.insert(
+                HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(&value).unwrap(),
+            );
+        }
+        let verified = crate::comms::gatekeeper::auth::verify_server_signed_fetch(
+            &headers,
+            "post",
+            &SignedPath::new(path, ADAPTER_PATH),
+            None,
+        )
+        .await
+        .expect("the gatekeeper accepts the authoritative fetch");
+        assert_eq!(verified.signer.as_str(), key.address());
+        assert_eq!(verified.metadata["realmName"], "boedo.dcl.eth");
+        assert_eq!(verified.metadata["sceneId"], "bafkreiscene");
+    }
+
     #[test]
     fn signed_headers_bind_the_metadata_and_path() {
         let key = dcl_auth::Wallet::from_hex(KEY).unwrap();

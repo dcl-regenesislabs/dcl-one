@@ -1,7 +1,8 @@
 //! `POST /internal/multiplayer-hosting/mint/v1` (channels contract "Mint endpoint"). The caller
 //! names no scene: its projected service account token is resolved by a TokenReview to a pod,
 //! and the controller mints only for the scene written on that pod, after checking the pod is
-//! one it created, not terminating, built from the pinned images and on the engine incarnation
+//! one it created, not terminating, specified with the pinned images (the runtime's `imageID`
+//! of a multi-architecture image names the platform manifest, so the spec is compared) and on the engine incarnation
 //! the caller names, and that the entity is still the active one.
 //!
 //! Errors not spelled out by the contract: a token that does not resolve to a pod of the scene
@@ -277,13 +278,6 @@ impl Minter {
             (SUPERVISOR, &self.supervisor_image),
         ] {
             if pods::container_image(pod, name) != Some(image.as_str()) {
-                return Err(Refusal::ImageNotPinned);
-            }
-            let digest = crate::config::image_digest(image).unwrap_or_default();
-            let running = pods::container_status(pod, name)
-                .map(|c| c.image_id.as_str())
-                .filter(|id| !id.is_empty());
-            if running.is_some_and(|id| !id.ends_with(digest)) {
                 return Err(Refusal::ImageNotPinned);
             }
         }

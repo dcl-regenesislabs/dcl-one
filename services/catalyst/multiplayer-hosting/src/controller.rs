@@ -247,6 +247,10 @@ impl Controller {
         if let Err(refusal) = self.guards.realm(&target.realm) {
             return Start::Refused(refusal);
         }
+        // A scene whose realm cannot be written into a claim could never mint.
+        if !crate::shared::authoritative_delegation::is_claim_world(&target.realm) {
+            return Start::Skipped("unclaimable");
+        }
         if self.guards.known_not_multiplayer(&target.entity_hash) {
             return Start::Refused(Refusal::NotMultiplayer);
         }

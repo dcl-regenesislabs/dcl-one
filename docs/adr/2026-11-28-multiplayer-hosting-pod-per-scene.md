@@ -110,13 +110,11 @@ before hosting arbitrary creators' scenes.
 
 **Telemetry.** The supervisor exports the scene's logs and stats over OTLP to a
 telemetry collector in the cluster. The collector alone holds the store's writer
-credentials, overwrites the scene labels on every record from the sending pod's
+credentials and overwrites the scene labels on every record from the sending pod's
 identity. The per-scene daily quota is not built yet; the open proposal enforces
 it in the store rather than in the collector. The store is its own ClickHouse
 instance in the cluster, not the legacy store, with the legacy tables and 7-day
-retention.
-The creator insights service runs in the cluster as its own horizontally scalable
-deployment with only reader credentials and keeps the legacy contract.
+retention. The creator insights service reads it with reader credentials only (below).
 
 **Sizing.** Request 384 MiB and 0.25 CPU, limit 512 MiB. One scene on a native
 ARM64 node with no players for 64 minutes used 300 to 370 MiB (peak 374 MiB),
@@ -131,7 +129,8 @@ engine build and image ([#2780](https://github.com/decentraland/dcl-one/issues/2
 **Code home.** The controller is a new crate and binary,
 `services/catalyst/multiplayer-hosting`, which `serve` does not link. It reaches
 the cluster API through `kube` and `k8s-openapi`, which must pass cargo-deny. The
-supervisor is a Rust binary in the catalyst workspace.
+supervisor is the crate and binary `catalyst-scene-supervisor`
+(`services/catalyst/scene-supervisor`).
 
 **Engine hosts.** The controller points the engine at the deployment's services
 with the engine's per-service URL overrides (`--<service> <url>`), not
@@ -140,15 +139,19 @@ headless engine is a follow-up.
 
 **Insights service.** The insights service is a dcl-one service
 ([#2789](https://github.com/decentraland/dcl-one/issues/2789)), not the legacy
-TypeScript one. Its contract is the SDK CLI's `scene-insights` commands and the
-creator docs: signed fetch, logs, live tail served from the store, metrics and
-executions.
+TypeScript one. It is built in
+[#2808](https://github.com/decentraland/dcl-one/pull/2808), whose ADR
+(`docs/adr/2026-11-29-scene-insights-server.md`) records its design.
 
 **Pulse scene-listener grant.** The controller signs a grant of realm, scene,
 parcels, the engine's session address and expiry with the authoritative key and
 delivers it through the mint endpoint and `add-scene`. Pulse verifies it against
 `AUTHORITATIVE_SERVER_ADDRESS`, requires the handshake signer to be the granted
-session address, and pins the scope for the handshake and every update. An
+session address, and pins the scope for the handshake and every update. The
+controller issues grants for 55 minutes; Pulse accepts an `Expiration` at most
+60 minutes and 30 s ahead of its clock. A granted listener is always priced
+against Pulse's parcel budget, which charges 4 for the realm, so the largest
+hosted scene is 4092 parcels by default. An
 out-of-scope area of interest is refused at the handshake and clipped (and
 counted) on updates. A refused grant closes the session with a new disconnect
 reason. The grant travels in a new proto field.
@@ -187,3 +190,12 @@ The channel contracts are in
   reused. Creators reach it through the insights service's new host.
 - Hosting opens to worlds through an allow-list in the controller, widened in
   steps ([#2786](https://github.com/decentraland/dcl-one/issues/2786)).
+
+## Open questions
+
+- **A pinned grant outlives its expiry.** Pulse checks a scene-listener grant when the
+  session opens and pins its scope for the whole session, past `Expiration`, and nothing
+  revokes it. The exposure is bounded: the grant is bound to a fresh in-memory session key
+  generated on each engine start, it reads only the scene's own parcels and sends nothing, and
+  the session ends on disconnect or takeover. Whether Pulse should close or re-validate a
+  session when its grant expires is not decided.

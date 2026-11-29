@@ -749,9 +749,19 @@ right to create pods in the scenes namespace only.
   `/contents/{hash}` and `POST /world/{name}/scenes` for a world (5 s timeout, verdict cached per
   entity hash). An allow-list of
   worlds gates hosting until it is widened: `MULTIPLAYER_HOSTING_ALLOWED_REALMS`, empty by default,
-  so nothing is hosted until realms are listed. A scene with more than
-  `MULTIPLAYER_HOSTING_MAX_SCENE_PARCELS` parcels (default 4096) is not hosted.
-- It serves only the mint endpoint, `/metrics` and `/health/*`: the legacy `/debug/*` routes are not carried over, and local preview is not hosted.
+  so nothing is hosted until realms are listed; a realm dropped from the allow-list or added to
+  the deny list has its pods stopped on the next pass. `MULTIPLAYER_HOSTING_MAX_SCENE_PARCELS`
+  mirrors `PULSE_SCENE_LISTENER_MAX_PARCELS` (default 4096); Pulse charges 4 of it for the realm, so
+  the largest hosted scene is that value minus 4, 4092 parcels by default. A scene with a parcel
+  off Pulse's map (x −152 to 165, y −152 to 160) or a grant over 1536 bytes is not hosted either.
+- A pod whose scene is no longer active is drained only when the content server names another
+  entity at its base parcel; when nothing is active there, the roster alone decides the stop. A
+  failure stamped by either replica makes the replacement a retry.
+- It serves only the mint endpoint, `/metrics` and `/health/*`: the legacy `/debug/*` routes are not carried over, and local preview is not hosted. `/health/ready` fails once no pass has completed for 3 reconcile intervals plus 5 minutes.
+- Rollout: the gatekeeper's `/v1/scene-rooms` routes (#2801) and an engine image built with
+  `--require-pulse-grant` (#2797) must be live before the controller. The scenes namespace's
+  admission policy, RBAC and network policies are deploy prerequisites: without them the mint's
+  image and annotation checks prove nothing.
 
 **Credentials.** The controller holds the authoritative key and mints for scene pods; there is
 no separate minter. It signs `POST /get-server-scene-adapter` for the room adapter (the
@@ -761,7 +771,8 @@ the caller is authenticated by its projected service account token, and the cont
 only for the scene it assigned to that pod (read from the pod, so either replica answers), after
 re-checking the entity against the content server, rate limited per pod. An admission policy pins
 the scene image and security profile. The engine's control channel carries storage delegations
-only; credits delegations need the engine change in the
+only. The supervisor already forwards credits delegations, but no engine reads them yet: that is
+pending engine work in the
 [control-channel contract](multiplayer-hosting-channels.md#engine-control-channel-additions).
 
 **Scene pod.**
@@ -779,7 +790,9 @@ only; credits delegations need the engine change in the
   channel, sends the pod's single `add-scene` (re-sent with a fresh adapter only to re-dial the
   same scene's room), answers delegation requests from the mint endpoint, maps `scene-live`,
   `scene-broken` and fatal refusals to pod readiness and exit codes, and exports the scene's
-  `@scene-log` and `@scene-stats` lines over OTLP with the legacy per-scene rate limit.
+  `@scene-log` and `@scene-stats` lines over OTLP with the legacy per-scene rate limit. Its
+  `/health/live` answers 503 once the control loop has not beaten for 30 s, and the controller
+  gives it a liveness probe there.
 - Isolation: a dedicated, tainted node pool on ARM64; the restricted pod security level; network
   policy that admits only LiveKit, Pulse, the mint endpoint, the telemetry collector and public
   endpoints; non-root, read-only root filesystem, no capabilities, no privilege escalation; and
@@ -790,18 +803,17 @@ only; credits delegations need the engine change in the
   `--scene-threads`.
 
 **Code.** The controller is the crate and binary `services/catalyst/multiplayer-hosting` (not
-linked by `serve`), using `kube` and `k8s-openapi`; the supervisor is a Rust binary in the catalyst
-workspace. Channel contracts (pod metadata, mint endpoint, control-channel additions, Pulse grant,
+linked by `serve`), using `kube` and `k8s-openapi`; the supervisor is the crate and binary
+`catalyst-scene-supervisor` (`services/catalyst/scene-supervisor`). Channel contracts (pod metadata, mint endpoint, control-channel additions, Pulse grant,
 telemetry export): [multiplayer-hosting-channels.md](multiplayer-hosting-channels.md).
 
 **Telemetry.** A collector in the cluster alone holds the store's writer credentials and overwrites
 scene labels from the sending pod's identity. The per-scene daily quota is not built; the open
 proposal enforces it in the store's view chain rather than in the collector. The store is
 a ClickHouse instance in the cluster with the legacy tables and 7-day retention. The creator
-insights service is a dcl-one service ([#2789](https://github.com/decentraland/dcl-one/issues/2789)),
-deployed in the cluster as its own horizontally scalable deployment with reader credentials only; it
-keeps the SDK CLI's contract (signed fetch, logs, live tail, metrics, executions). The legacy
-TypeScript service is not deployed.
+insights service, `catalyst-scene-insights`, reads it with reader credentials only; it is built in
+[#2808](https://github.com/decentraland/dcl-one/pull/2808), which records its design in
+`docs/adr/2026-11-29-scene-insights-server.md`. The legacy TypeScript service is not deployed.
 
 **Shared rules.**
 - Presence, world capacity and the room-empty rule exclude `authoritative-server`.

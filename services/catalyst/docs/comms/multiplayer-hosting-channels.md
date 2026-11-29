@@ -111,7 +111,9 @@ a stale UID is refused.
   (`rendering/bevy-explorer/source/crates/wallet/src/delegation.rs`: base64 JSON `{ v: 1, ephemeral, scope }`), 60-minute expiry, for
   the pod's world, scene and base parcel.
 - `creditsDelegation`: the same envelope with an `Audience: credits` claim, bound to the pod's
-  scene. The assignment is current only while the pod and its engine incarnation are.
+  scene. The assignment is current only while the pod and its engine incarnation are. The
+  supervisor forwards it, but no engine reads it yet: the credits commands below are pending
+  engine work.
 - `pulseGrant`: see [Pulse scene-listener grant](#pulse-scene-listener-grant).
 - `sceneId` lets the supervisor cross-check its downward API annotation; a mismatch is fatal.
 
@@ -124,13 +126,13 @@ the credential.
 | Status | `error` | Supervisor action |
 |---|---|---|
 | 400 | `bad-request` | fatal: exit 78 |
-| 401 | `unauthenticated` (token missing, invalid or for another audience) | re-read the token; retry once, then exit 78 |
-| 403 | `not-assigned` | exit 78 |
+| 401 | `unauthenticated` (token missing, over 4 KiB, invalid or for another audience) | re-read the token; retry once, then exit 78 |
+| 403 | `not-assigned`, including a pod whose realm is no longer allowed or is now denied | exit 78 |
 | 403 | `terminating`: the pod is being deleted, or is stamped `failed-at` and held for the failure cooldown | exit 78 |
 | 403 | `image-not-pinned`: the pod is not exactly the `engine` container plus the `supervisor` native sidecar, has an ephemeral container, or a container image is not pinned by digest, differs from the pair recorded on the pod at creation, or the record is missing | exit 78 |
 | 403 | `stale-engine`, body `{"error":"stale-engine","expectedEngineStart":N}` | adopt `N` when it is ahead of the local count (never a lower one), keep it for the run and retry at once; otherwise retry up to 5 times, 5 s apart, re-reading the restart count each time; then exit 78 |
-| 409 | `superseded` (the entity is no longer active) | send `remove-scene`, exit 0 |
-| 429 | `rate-limited`, with `Retry-After` seconds | wait `Retry-After` |
+| 409 | `superseded`: the content server names another entity active at the base parcel (nothing active there is `503`) | send `remove-scene`, exit 0 |
+| 429 | `rate-limited`, with `Retry-After` seconds; also more than 6 TokenReviews a minute caused by one caller address | wait `Retry-After` |
 | 503 | `upstream-unavailable`: the TokenReview, the cluster API, the gatekeeper or the content server failed | retry with exponential backoff from 1 s to 30 s, full jitter |
 
 The supervisor gives each request a 10 s deadline; a timeout, a connection error or any other 5xx
@@ -146,7 +148,8 @@ digest the runtime actually pulled is left to the admission policy, which lets o
 service account create, update or patch scene pods (`pods/ephemeralcontainers` included), refuses
 ephemeral containers, injects no sidecar, and refuses any update that changes a container's image
 or a `hosting.decentraland.org/` annotation other than `room-empty-since` and the one-time
-`failed-at`.
+`failed-at`. That policy, the RBAC and the network policies of the scenes namespace are deploy
+prerequisites of the mint endpoint: without them its image and annotation checks prove nothing.
 
 **Supervisor exit codes.** The controller reads them from the supervisor container's current
 termination, else its last one:
@@ -154,7 +157,7 @@ termination, else its last one:
 | Code | When | Controller |
 |---|---|---|
 | 0 | `409 superseded`, after `remove-scene` | done; the only clean completion |
-| 1 | setup error before the control channel opens, including a start count under `/run/scene-supervisor` that cannot be written | restarted by the kubelet (never fails the pod) |
+| 1 | setup error before the control channel opens, including a start count under `/run/scene-supervisor` that cannot be written, or the engine bridge or health listener stopping | restarted by the kubelet (never fails the pod) |
 | 75 | `scene-broken` | restarted by the kubelet (never fails the pod) |
 | 78 | fatal mint refusal, or the engine's `scene-failed` | the controller stamps `failed-at` and keeps the pod for the failure cooldown, then deletes it and replaces it while the room has players |
 | 143 | SIGTERM or SIGINT | restarted by the kubelet (never fails the pod) |
@@ -164,13 +167,19 @@ scene's last log lines are exported, before it exits. A pod in phase `Failed` (e
 is handled like exit 78, and so is a stuck pod: created more than
 `MULTIPLAYER_HOSTING_STUCK_AFTER_SECS` (300) ago and still `Pending`, or with a container waiting
 on an image pull or a container-create error. Once stamped, the stamp decides, whatever the
-supervisor exits with later. The kubelet's CrashLoopBackOff spaces container restarts, up to
-5 minutes, and never fails a pod.
+supervisor exits with later. During the cooldown a supervisor the kubelet restarts gets 403
+`terminating` on its first mint and exits 78 again, spaced by CrashLoopBackOff, until the
+controller deletes the pod. Before the stamp lands, a restarted supervisor can still mint and run
+the scene briefly. The kubelet's CrashLoopBackOff spaces container restarts, up to 5 minutes, and
+never fails a pod. The supervisor's `/health/live` answers 503 once its control loop has not beaten
+for 30 s, and the controller sets a liveness probe on it.
 
 **Rate limits.** Per pod UID, in each controller replica: a token bucket of 12 requests, refilled
 one every 5 s. Per kind, at most one storage delegation every 30 s and one credits delegation every
 25 s. A renewal asked sooner gets the delegation already minted when it still has more than
-5 minutes left, otherwise `429`.
+5 minutes left, otherwise `429`. Per caller address, a cache miss that needs a TokenReview is
+limited to 6 a minute; this assumes the mint sees each pod's own address (a plain ClusterIP
+service, no SNAT).
 
 ## Engine control channel additions
 
@@ -267,6 +276,8 @@ Expiration: <RFC 3339, UTC>
 - The payload is at most 1536 bytes, which keeps the handshake inside Pulse's 4096-byte
   message. Pulse refuses a larger grant with disconnect reason 20. A scene of about 3,500 parcels
   in an irregular shape takes 53 rectangles and about 920 bytes.
+- Every parcel lies on Pulse's map, x −152 to 165 and y −152 to 160; the controller does not
+  host a scene with a parcel off it.
 
 **Signature.** EIP-191 `personal_sign` over the payload bytes by the authoritative key, as
 `0x`-prefixed 65-byte hex. Pulse recovers the signer and requires it to equal

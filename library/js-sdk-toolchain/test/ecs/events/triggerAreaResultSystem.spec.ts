@@ -268,6 +268,9 @@ describe('Trigger Area Events Helper System should', () => {
     expect(laterSystem).toHaveBeenCalledTimes(1)
     engine.removeSystem(laterSystem)
     triggerAreaEventsSystem.removeOnTriggerStay(entity)
+    // Don't leave a cyclic hierarchy in the shared engine for later tests.
+    engine.removeEntity(triggerer)
+    engine.removeEntity(entity)
   })
 
   it('synthesized stay falls back to cached values when triggerer has no Transform', async () => {

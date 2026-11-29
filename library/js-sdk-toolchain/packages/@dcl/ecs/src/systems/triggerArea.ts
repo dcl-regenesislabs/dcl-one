@@ -5,6 +5,8 @@ import type { PBTriggerAreaResult } from '../components'
 import { TriggerAreaEventType } from '../components'
 import { getWorldTransform } from '../runtime/helpers/tree'
 
+type WorldTransform = ReturnType<typeof getWorldTransform>
+
 /**
  * @public
  */
@@ -82,7 +84,7 @@ type TriggerAreaEntityState = {
  * the engine update for the whole scene every tick, so the caller keeps its cached values
  * instead.
  */
-function tryGetWorldTransform(engine: IEngine, entity: Entity): ReturnType<typeof getWorldTransform> | null {
+function tryGetWorldTransform(engine: IEngine, entity: Entity): WorldTransform | null {
   try {
     return getWorldTransform(engine, entity)
   } catch {
@@ -97,12 +99,13 @@ function tryGetWorldTransform(engine: IEngine, entity: Entity): ReturnType<typeo
  * up-to-date position/rotation/scale. The values are in scene coordinates with the full
  * parent chain and any AvatarAttach applied, not the entity's local Transform. An entity
  * without a Transform, or with a cyclic parent chain, keeps the values from its ENTER
- * event; they do not follow the entity while it stays.
+ * event; they do not follow the entity while it stays. The trigger area's world transform
+ * is the same for every triggerer, so the caller resolves it once per tick and passes it in.
  */
 function buildSyntheticStayResult(
   engine: IEngine,
   cached: DeepReadonlyObject<PBTriggerAreaResult>,
-  triggerAreaEntity: Entity,
+  triggerAreaWorld: WorldTransform | null,
   triggererEntity: Entity,
   currentTimestamp: number,
   Transform: ReturnType<typeof components.Transform>
@@ -128,8 +131,7 @@ function buildSyntheticStayResult(
     trigger
   }
 
-  // Refresh the trigger-area entity's world transform when it has a Transform.
-  const triggerAreaWorld = Transform.has(triggerAreaEntity) ? tryGetWorldTransform(engine, triggerAreaEntity) : null
+  // Refresh the trigger-area entity's world transform when it has one.
   if (triggerAreaWorld) {
     result.triggeredEntityPosition = { ...triggerAreaWorld.position }
     result.triggeredEntityRotation = { ...triggerAreaWorld.rotation }
@@ -300,8 +302,18 @@ export function createTriggerAreaEventsSystem(engine: IEngine): TriggerAreaEvent
       ) {
         const onStay = data.triggerCallbackMap.get(TriggerAreaEventType.TAET_STAY)!
         const currentTimestamp = Date.now()
+        const triggerAreaWorld = Transform.has(entity) ? tryGetWorldTransform(engine, entity) : null
         for (const [triggererEntity, cachedResult] of data.insideTriggerers) {
-          onStay(buildSyntheticStayResult(engine, cachedResult, entity, triggererEntity, currentTimestamp, Transform))
+          onStay(
+            buildSyntheticStayResult(
+              engine,
+              cachedResult,
+              triggerAreaWorld,
+              triggererEntity,
+              currentTimestamp,
+              Transform
+            )
+          )
         }
       }
     }

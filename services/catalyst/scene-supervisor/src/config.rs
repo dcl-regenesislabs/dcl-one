@@ -19,9 +19,18 @@ pub struct Cli {
     )]
     pub annotations: PathBuf,
 
-    /// The volume shared with the engine container: `ctl.in`, `ctl.out`, `engine-starts`.
+    /// The volume shared with the engine container: `ctl.in` and `ctl.out`.
     #[arg(long, env = "SCENE_CONTROL_DIR", default_value = "/run/scene-control")]
     pub control_dir: PathBuf,
+
+    /// The count of engine starts (the mint's `engineStart`). It must outlive supervisor
+    /// restarts within the pod; the engine container need not mount it.
+    #[arg(
+        long,
+        env = "SCENE_ENGINE_STARTS_PATH",
+        default_value = "/run/scene-supervisor/engine-starts"
+    )]
+    pub starts_path: PathBuf,
 
     /// The controller's mint endpoint, `.../internal/multiplayer-hosting/mint/v1`.
     #[arg(long, env = "MINT_URL")]

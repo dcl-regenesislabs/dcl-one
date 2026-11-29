@@ -13,8 +13,8 @@
 //!
 //! Closing `ctl.in` (supervisor exit) is EOF on the engine's stdin, and the engine exits 0.
 //!
-//! `engine-starts` on the same volume counts the incarnations seen, so a restarted supervisor
-//! still sends the engine container's restart count as `engineStart`.
+//! A counter file that lives as long as the pod ([`Starts`]) counts the incarnations seen, so a
+//! restarted supervisor still sends the engine container's restart count as `engineStart`.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -95,7 +95,10 @@ impl Starts {
     pub fn claim(&self) -> std::io::Result<u64> {
         let index = self.read();
         let temp = self.0.with_extension("tmp");
-        std::fs::write(&temp, format!("{}\n", index + 1))?;
+        let next = index
+            .checked_add(1)
+            .ok_or_else(|| std::io::Error::other("engine start count overflow"))?;
+        std::fs::write(&temp, format!("{next}\n"))?;
         std::fs::rename(&temp, &self.0)?;
         Ok(index)
     }

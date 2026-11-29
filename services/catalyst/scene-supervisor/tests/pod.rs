@@ -298,7 +298,8 @@ async fn start(options: Options) -> Pod {
             environment: "dev".into(),
         },
         throttles: Throttles {
-            storage: Duration::from_millis(300),
+            // long, so a renewal is answered from the cache; credits test the fresh mint
+            storage: Duration::from_secs(60),
             credits: Duration::from_millis(300),
             redial: Duration::from_millis(300),
         },
@@ -395,41 +396,34 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
     engine.ctl(json!({"type": "scene-live", "scene": HASH}));
     eventually("readiness", || pod.readiness.get()).await;
 
-    // within the throttle window the minted delegation is resent, then a new one is minted
-    std::fs::write(pod.dir.join("mint-token"), "mint-token-2").unwrap();
+    // within the throttle window the minted delegation is resent
     engine.ctl(json!({"type": "storage-delegation-request", "scene": HASH}));
     let cached = tokio::task::block_in_place(|| engine.command());
     assert_eq!(
         cached,
         json!({"type": "storage-delegation-response", "sceneId": HASH, "delegation": "S0"})
     );
-    tokio::time::sleep(Duration::from_millis(350)).await;
-    engine.ctl(json!({"type": "storage-delegation-request", "scene": HASH}));
-    let fresh = tokio::task::block_in_place(|| engine.command());
-    assert_eq!(
-        fresh,
-        json!({"type": "storage-delegation-response", "sceneId": HASH, "delegation": "S1"})
-    );
-    let calls = pod.calls();
-    assert_eq!(
-        calls[1].0, "Bearer mint-token-2",
-        "the token is re-read for every request"
-    );
-    assert_eq!(calls[1].1["want"], json!(["storage-delegation"]));
+    assert_eq!(pod.calls().len(), 1);
 
-    // credits answer only the current assignment
+    // credits answer only the current assignment, with a fresh mint past the window
+    std::fs::write(pod.dir.join("mint-token"), "mint-token-2").unwrap();
     engine
         .ctl(json!({"type": "credits-delegation-request", "scene": HASH, "assignment": "other:0"}));
-    tokio::task::block_in_place(|| engine.no_command(Duration::from_millis(200)));
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::task::block_in_place(|| engine.no_command(Duration::from_millis(350)));
     engine.ctl(
         json!({"type": "credits-delegation-request", "scene": HASH, "assignment": assignment}),
     );
     let credits = tokio::task::block_in_place(|| engine.command());
     assert_eq!(
         credits,
-        json!({"type": "credits-delegation-response", "sceneId": HASH, "assignment": assignment, "delegation": "C2"})
+        json!({"type": "credits-delegation-response", "sceneId": HASH, "assignment": assignment, "delegation": "C1"})
     );
+    let calls = pod.calls();
+    assert_eq!(
+        calls[1].0, "Bearer mint-token-2",
+        "the token is re-read for every request"
+    );
+    assert_eq!(calls[1].1["want"], json!(["credits-delegation"]));
 
     // a rejection and the request after it get one fresh grant
     engine.ctl(json!({"type": "pulse-grant-rejected", "scene": HASH}));
@@ -437,12 +431,12 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
     let grant = tokio::task::block_in_place(|| engine.command());
     assert_eq!(
         grant,
-        json!({"type": "pulse-grant-response", "sceneId": HASH, "grant": {"payload": "P3", "signature": "0x01"}})
+        json!({"type": "pulse-grant-response", "sceneId": HASH, "grant": {"payload": "P2", "signature": "0x01"}})
     );
     tokio::task::block_in_place(|| engine.no_command(Duration::from_millis(200)));
-    assert_eq!(pod.calls().len(), 4);
-    assert_eq!(pod.calls()[3].1["want"], json!(["pulse-grant"]));
-    assert_eq!(pod.calls()[3].1["engineAddress"], ADDRESS);
+    assert_eq!(pod.calls().len(), 3);
+    assert_eq!(pod.calls()[2].1["want"], json!(["pulse-grant"]));
+    assert_eq!(pod.calls()[2].1["engineAddress"], ADDRESS);
 
     // a lost room is re-dialled with a fresh adapter only
     engine.ctl(json!({"type": "scene-room-disconnected", "scene": HASH}));
@@ -451,7 +445,7 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
         redial,
         json!({"type": "add-scene", "sceneId": HASH,
                "urn": format!("urn:decentraland:entity:{HASH}?=&baseUrl=https://content.example/contents/"),
-               "realm": "myworld.dcl.eth", "adapter": "livekit:wss://lk.example?access_token=T4"})
+               "realm": "myworld.dcl.eth", "adapter": "livekit:wss://lk.example?access_token=T3"})
     );
 
     // telemetry

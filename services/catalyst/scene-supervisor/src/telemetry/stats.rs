@@ -325,13 +325,21 @@ fn sanitize_groups(
 }
 
 fn safe_integer(value: &Value) -> Option<i64> {
+    if let Some(int) = value.as_i64() {
+        return (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER)
+            .contains(&int)
+            .then_some(int);
+    }
     let n = value.as_f64()?;
+    // bounded before the cast, so a huge float never saturates
+    if n.fract() != 0.0 || n.abs() > 9_007_199_254_740_991.0 {
+        return None;
+    }
     #[allow(
         clippy::cast_possible_truncation,
-        reason = "checked to be an integer within 2^53"
+        reason = "a whole number within 2^53"
     )]
-    let int = n as i64;
-    (n.fract() == 0.0 && int.abs() <= MAX_SAFE_INTEGER).then_some(int)
+    Some(n as i64)
 }
 
 /// The order check across one engine incarnation's snapshots.
@@ -457,6 +465,20 @@ mod tests {
         let mut bad = sample(1, "x42");
         bad["execution"] = json!("x42");
         assert!(sanitize(&bad, NOW, &mut order).is_none());
+        for huge in [
+            json!(-1e300),
+            json!(1e300),
+            json!(i64::MIN),
+            json!(u64::MAX),
+            json!(1.5),
+        ] {
+            let mut bad = sample(1, "42");
+            bad["sample_seq"] = huge.clone();
+            assert!(sanitize(&bad, NOW, &mut order).is_none(), "{huge}");
+            let mut bad = sample(1, "42");
+            bad["observed_at_ms"] = huge;
+            assert!(sanitize(&bad, NOW, &mut order).is_none());
+        }
         assert!(sanitize(&json!({"evil": {"x": 1}}), NOW, &mut order).is_none());
 
         assert!(sanitize(&sample(2, "42"), NOW, &mut order).is_some());

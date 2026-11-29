@@ -76,7 +76,10 @@ async fn setup() -> anyhow::Result<Setup> {
         "supervising scene"
     );
     Ok(Setup {
-        paths: Paths::in_dir(&cli.control_dir),
+        paths: Paths {
+            starts: cli.starts_path.clone(),
+            ..Paths::in_dir(&cli.control_dir)
+        },
         mint: MintClient::new(
             cli.mint_url.clone(),
             cli.mint_token_path.clone(),

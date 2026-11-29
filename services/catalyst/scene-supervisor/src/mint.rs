@@ -122,7 +122,9 @@ enum Attempt {
 
 impl MintClient {
     pub fn new(url: url::Url, token_path: PathBuf, policy: Policy) -> anyhow::Result<Self> {
+        // in-cluster calls that carry a token never go through a proxy
         let http = reqwest::Client::builder()
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
@@ -246,8 +248,12 @@ impl MintClient {
                     Ok(()) => Attempt::Done(minted),
                     Err(why) => Attempt::Fail(MintError::Fatal(why)),
                 },
+                // serde's message can quote a credential; keep only where it failed
                 Err(e) => Attempt::Fail(MintError::Fatal(format!(
-                    "response is not the contract's JSON: {e}"
+                    "response is not the contract's JSON ({:?} at line {} column {})",
+                    e.classify(),
+                    e.line(),
+                    e.column()
                 ))),
             };
         }

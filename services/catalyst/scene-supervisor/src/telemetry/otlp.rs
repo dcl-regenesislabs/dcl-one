@@ -215,6 +215,7 @@ pub struct Exporter {
 impl Exporter {
     pub fn new(endpoint: &str, token_path: PathBuf, timeout: Duration) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
+            .no_proxy()
             .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;

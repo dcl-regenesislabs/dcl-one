@@ -1,14 +1,20 @@
-# Context allowlist: cargo loads every workspace member, so each needs its manifest and sources.
+# Context allowlist: cargo loads every workspace member, so each needs its manifest, sources and
+# build script. scene-supervisor-images.yml triggers on these same paths.
 *
 !.cargo/config.toml
 !services/catalyst/Cargo.toml
 !services/catalyst/Cargo.lock
 !services/catalyst/src
+!services/catalyst/build.rs
 !services/catalyst/*/Cargo.toml
 !services/catalyst/*/src
+!services/catalyst/*/build.rs
 !library/dcl-*/Cargo.toml
 !library/dcl-*/src
+!library/dcl-*/build.rs
 !library/vendor/rusty_enet/Cargo.toml
 !library/vendor/rusty_enet/src
+!library/vendor/rusty_enet/build.rs
 !apps/dcl-scene-cli/Cargo.toml
 !apps/dcl-scene-cli/src
+!apps/dcl-scene-cli/build.rs

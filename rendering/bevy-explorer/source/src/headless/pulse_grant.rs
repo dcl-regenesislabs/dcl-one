@@ -143,6 +143,20 @@ mod tests {
     }
 
     #[test]
+    fn the_control_channel_grant_is_the_proto_type() {
+        let parsed: SceneListenerGrant =
+            serde_json::from_value(serde_json::json!({"payload": "p", "signature": "0x1"}))
+                .unwrap();
+        assert_eq!(
+            parsed,
+            SceneListenerGrant {
+                payload: "p".into(),
+                signature: "0x1".into()
+            }
+        );
+    }
+
+    #[test]
     fn an_unreadable_grant_is_reported_and_not_stored() {
         let mut grants = PulseListenerGrants::required();
         let mut unreadable = grant("0x1");

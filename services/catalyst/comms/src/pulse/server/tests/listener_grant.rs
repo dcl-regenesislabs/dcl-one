@@ -752,10 +752,15 @@ async fn overlapping_update_rects_are_deduplicated() {
     );
 }
 
-/// The update is priced and capped as sent, before clipping.
+/// The update is priced as sent, before clipping: a whole grant at exactly the budget passes.
 #[tokio::test]
-async fn granted_updates_over_the_rect_cap_or_budget_are_refused() {
+async fn granted_updates_over_the_budget_are_refused() {
     let f = Fixture::new().await;
+    let mut srv = f.admitted().await;
+    srv.max_scene_listener_parcels = 4 + SCENE_LISTENER_REALM_BUDGET_COST;
+    let (action, _) = update(&mut srv, aoi(REALM, vec![rect(0, 0, 1, 1)]), 1_000);
+    assert_eq!(action, Action::Applied, "the whole grant at the budget");
+
     let mut srv = f.admitted().await;
     srv.max_scene_listener_parcels = 8;
     let many = (0..9).map(|_| rect(0, 0, 0, 0)).collect();

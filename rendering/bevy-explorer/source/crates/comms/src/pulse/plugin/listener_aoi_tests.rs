@@ -239,3 +239,45 @@ fn removing_a_scene_drops_its_routing_and_its_transport() {
     assert_eq!(aoi.routed(), routes(&[((5, 5), other)]));
     assert_eq!(aoi.transported(), [other]);
 }
+
+fn grant() -> pulse::SceneListenerGrant {
+    pulse::SceneListenerGrant {
+        payload: "Decentraland scene listener grant\nExpiration: 2099-01-01T00:00:00Z".to_owned(),
+        signature: "0x00".to_owned(),
+    }
+}
+
+/// With grants required only the granted scene is routed, a moved grant rebuilds the map, and
+/// the per-frame grant bookkeeping in `pump_pulse` does not.
+#[test]
+fn a_required_grant_routes_only_its_scene() {
+    use crate::pulse::grant::PulseListenerGrants;
+    let mut aoi = Aoi::listening();
+    let mut grants = PulseListenerGrants::required();
+    assert!(grants.set(SCENE, grant()));
+    aoi.app.insert_resource(grants);
+    let scene = aoi.context(SCENE, true);
+    let other = aoi.context(OTHER, true);
+    aoi.definition(SCENE, &["0,0"]);
+    aoi.definition(OTHER, &["5,5"]);
+    aoi.update();
+    assert_eq!(aoi.routed(), routes(&[((0, 0), scene)]));
+
+    aoi.mark();
+    aoi.app
+        .world_mut()
+        .resource_mut::<PulseListenerGrants>()
+        .bypass_change_detection()
+        .poll(100.0);
+    aoi.update();
+    assert!(!aoi.rebuilt(), "bookkeeping is not a change");
+
+    {
+        let world = aoi.app.world_mut();
+        let mut grants = world.resource_mut::<PulseListenerGrants>();
+        grants.remove(SCENE);
+        assert!(grants.set(OTHER, grant()));
+    }
+    aoi.update();
+    assert_eq!(aoi.routed(), routes(&[((5, 5), other)]));
+}

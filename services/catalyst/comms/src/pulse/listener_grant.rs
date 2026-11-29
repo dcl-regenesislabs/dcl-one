@@ -96,7 +96,7 @@ impl ListenerScope {
 
     /// The AoI cut down to this scope, as non-overlapping rects, and whether anything was cut.
     /// Realms other than the grant's are dropped. Work is bounded by the granted area each rect
-    /// covers; callers price and cap the AoI first.
+    /// covers; callers price the AoI first.
     pub fn clip(&self, aoi: &[SceneListenerAoi]) -> (Vec<SceneListenerAoi>, bool) {
         let mut clipped = false;
         let mut kept = BTreeSet::new();

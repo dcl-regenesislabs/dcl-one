@@ -1,15 +1,15 @@
 //! The supervisor's exit codes, which the controller reads from the container's last
 //! termination. The supervisor's exit closes the engine's stdin, and the engine then exits too.
 //!
-//! | Code | When |
-//! |---|---|
-//! | 0 | `409 superseded`, after `remove-scene`: the scene is done |
-//! | 1 | a setup error before the control channel opens |
-//! | 75 | `scene-broken` |
-//! | 78 | a fatal refusal from the mint endpoint, or `scene-failed` |
-//! | 143 | SIGTERM or SIGINT |
+//! | Code | When | Then |
+//! |---|---|---|
+//! | 0 | `409 superseded`, after `remove-scene` | the scene is done |
+//! | 1 | a setup error before the control channel opens | the kubelet restarts the supervisor |
+//! | 75 | `scene-broken` | the kubelet restarts the supervisor |
+//! | 78 | a fatal refusal from the mint endpoint, or `scene-failed` | the controller deletes the pod and cools the scene down; while the room has players it replaces the pod after the cooldown |
+//! | 143 | SIGTERM or SIGINT | the kubelet restarts the supervisor |
 //!
-//! The controller counts every code but 0 and 78 as a restart.
+//! A kubelet restart never fails the pod.
 
 /// `409 superseded`, after `remove-scene`. The only clean completion.
 pub const SUPERSEDED: i32 = 0;

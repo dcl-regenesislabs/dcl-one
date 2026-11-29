@@ -38,9 +38,9 @@ pub mod resolver;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::shared::routing::get;
 use anyhow::bail;
 use axum::Router;
-use axum::routing::get;
 use sqlx::PgPool;
 
 use crate::content::read_through::ReadThrough;
@@ -208,7 +208,7 @@ impl Settings {
                 } else {
                     raw.render_timeout_seconds
                 },
-                max_concurrent: raw.render_max_concurrent.max(1) as usize,
+                max_concurrent: crate::casts::to_usize(raw.render_max_concurrent.max(1)),
                 workdir_root: non_empty(&raw.render_workdir)
                     .unwrap_or_else(|| format!("{cache_dir}/.render-tmp")),
             })
@@ -322,5 +322,12 @@ pub fn router(state: SharedState) -> Router {
         .with_state(state)
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests;

@@ -274,7 +274,10 @@ impl AssignmentAuthority {
 
     pub async fn renew(&self, owner: &V4Owner) -> Result<(), V4Error> {
         match self {
-            Self::Pg(pg) => pg.set_renewal(owner, "clock_timestamp()").await,
+            Self::Pg(pg) => {
+                pg.set_renewal(owner, "timezone('UTC',clock_timestamp())")
+                    .await
+            }
             Self::Unavailable { .. } => Err(V4Error::AuthorityUnavailable),
         }
     }
@@ -316,7 +319,7 @@ impl PgAssignmentAuthority {
     }
 
     async fn set_renewal(&self, owner: &V4Owner, renewed_at: &'static str) -> Result<(), V4Error> {
-        checked_epoch(owner.epoch)?;
+        let epoch = checked_epoch(owner.epoch)?;
         let (changed, still_owned): (bool, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "WITH held AS MATERIALIZED (
                 SELECT lane_key, updated_at FROM social.archipelago_v4_assignments
@@ -330,7 +333,7 @@ impl PgAssignmentAuthority {
                AND owner_session = $3
                AND owner_epoch = $4
                AND EXISTS (SELECT 1 FROM held WHERE held.lane_key = current.lane_key
-                 AND held.updated_at >= clock_timestamp() - interval '90 seconds')
+                 AND held.updated_at >= timezone('UTC',clock_timestamp()) - interval '90 seconds')
              RETURNING 1
              )
              SELECT EXISTS (SELECT 1 FROM changed), EXISTS (SELECT 1 FROM held)"
@@ -338,7 +341,7 @@ impl PgAssignmentAuthority {
         .bind(&self.namespace)
         .bind(&owner.address)
         .bind(&owner.session)
-        .bind(owner.epoch as i64)
+        .bind(epoch)
         .fetch_one(&self.pool)
         .await
         .map_err(|_| V4Error::AuthorityUnavailable)?;
@@ -356,7 +359,7 @@ impl PgAssignmentAuthority {
             sqlx::query_scalar("SELECT nextval('social.archipelago_v4_connection_epoch')")
                 .fetch_one(&self.pool)
                 .await?;
-        Ok(value.max(1) as u64)
+        Ok(crate::casts::non_negative(value).max(1))
     }
 
     async fn claim_lanes(
@@ -401,6 +404,7 @@ impl PgAssignmentAuthority {
         owner: &V4Owner,
         lane: &LaneKey,
     ) -> Result<AssignmentState, V4Error> {
+        let epoch = checked_epoch(owner.epoch)?;
         let row = sqlx::query(
             "INSERT INTO social.archipelago_v4_assignments (
                 deployment_audience, owner_address, lane_key, authority_incarnation, assignment_revision,
@@ -435,12 +439,12 @@ impl PgAssignmentAuthority {
                     THEN social.archipelago_v4_assignments.acknowledged_revision
                     ELSE 0
                 END,
-                updated_at = clock_timestamp()
+                updated_at = timezone('UTC',clock_timestamp())
              WHERE EXCLUDED.owner_epoch > social.archipelago_v4_assignments.owner_epoch
                 OR (
                     EXCLUDED.owner_epoch = social.archipelago_v4_assignments.owner_epoch
                     AND EXCLUDED.owner_session = social.archipelago_v4_assignments.owner_session
-                    AND social.archipelago_v4_assignments.updated_at >= clock_timestamp() - interval '90 seconds'
+                    AND social.archipelago_v4_assignments.updated_at >= timezone('UTC',clock_timestamp()) - interval '90 seconds'
                 )
              RETURNING lane_key, authority_incarnation, assignment_revision, owner_session,
                        owner_epoch, fencing_token, assignment_json",
@@ -450,7 +454,7 @@ impl PgAssignmentAuthority {
         .bind(lane.as_str())
         .bind(&self.incarnation)
         .bind(&owner.session)
-        .bind(owner.epoch as i64)
+        .bind(epoch)
         .fetch_optional(&mut **tx)
         .await
         .map_err(|_| V4Error::AuthorityUnavailable)?;
@@ -464,7 +468,7 @@ impl PgAssignmentAuthority {
         lane: &LaneKey,
         assignment: AssignmentPayload,
     ) -> Result<AssignmentState, V4Error> {
-        checked_epoch(owner.epoch)?;
+        let epoch = checked_epoch(owner.epoch)?;
         let stamp = assignment.pulse_admission.clone();
         let mut assignment = serde_json::to_value(assignment).map_err(|_| V4Error::InvalidFrame)?;
         if let Some(stamp) = stamp.as_ref() {
@@ -507,13 +511,13 @@ impl PgAssignmentAuthority {
              UPDATE social.archipelago_v4_assignments
              SET assignment_revision = assignment_revision + 1,
                  assignment_json = $6,
-                 updated_at = clock_timestamp()
+                 updated_at = timezone('UTC',clock_timestamp())
              WHERE deployment_audience = $1
                AND owner_address = $2
                AND lane_key = $3
                AND owner_session = $4
                AND owner_epoch = $5
-               AND (SELECT updated_at FROM held) >= clock_timestamp() - interval '90 seconds'
+               AND (SELECT updated_at FROM held) >= timezone('UTC',clock_timestamp()) - interval '90 seconds'
              RETURNING lane_key, authority_incarnation, assignment_revision, owner_session,
                        owner_epoch, fencing_token, assignment_json",
         )
@@ -521,7 +525,7 @@ impl PgAssignmentAuthority {
         .bind(&owner.address)
         .bind(lane.as_str())
         .bind(&owner.session)
-        .bind(owner.epoch as i64)
+        .bind(epoch)
         .bind(assignment);
         let row = if let Some(lease) = safety.as_mut() {
             query.fetch_optional(&mut *lease.tx).await
@@ -540,11 +544,11 @@ impl PgAssignmentAuthority {
     }
 
     async fn snapshot(&self, owner: &V4Owner, lane: &LaneKey) -> Result<AssignmentState, V4Error> {
-        checked_epoch(owner.epoch)?;
+        let epoch = checked_epoch(owner.epoch)?;
         let row = sqlx::query(
             "SELECT lane_key, authority_incarnation, assignment_revision, owner_session,
                     owner_epoch, fencing_token, assignment_json,
-                    updated_at >= clock_timestamp() - interval '90 seconds' AS live
+                    updated_at >= timezone('UTC',clock_timestamp()) - interval '90 seconds' AS live
              FROM social.archipelago_v4_assignments
              WHERE deployment_audience = $1
                AND owner_address = $2
@@ -556,7 +560,7 @@ impl PgAssignmentAuthority {
         .bind(&owner.address)
         .bind(lane.as_str())
         .bind(&owner.session)
-        .bind(owner.epoch as i64)
+        .bind(epoch)
         .fetch_optional(&self.pool)
         .await
         .map_err(|_| V4Error::AuthorityUnavailable)?;
@@ -576,7 +580,7 @@ impl PgAssignmentAuthority {
         lane: &LaneKey,
         revision: u64,
     ) -> Result<AssignmentState, V4Error> {
-        checked_epoch(owner.epoch)?;
+        let epoch = checked_epoch(owner.epoch)?;
         let revision = checked_i64(revision)?;
         let row = sqlx::query(
             "WITH held AS MATERIALIZED (
@@ -586,14 +590,14 @@ impl PgAssignmentAuthority {
              )
              UPDATE social.archipelago_v4_assignments
              SET acknowledged_revision = GREATEST(acknowledged_revision, $6),
-                 updated_at = clock_timestamp()
+                 updated_at = timezone('UTC',clock_timestamp())
              WHERE deployment_audience = $1
                AND owner_address = $2
                AND lane_key = $3
                AND owner_session = $4
                AND owner_epoch = $5
                AND assignment_revision >= $6
-               AND (SELECT updated_at FROM held) >= clock_timestamp() - interval '90 seconds'
+               AND (SELECT updated_at FROM held) >= timezone('UTC',clock_timestamp()) - interval '90 seconds'
              RETURNING lane_key, authority_incarnation, assignment_revision, owner_session,
                        owner_epoch, fencing_token, assignment_json",
         )
@@ -601,7 +605,7 @@ impl PgAssignmentAuthority {
         .bind(&owner.address)
         .bind(lane.as_str())
         .bind(&owner.session)
-        .bind(owner.epoch as i64)
+        .bind(epoch)
         .bind(revision)
         .fetch_optional(&self.pool)
         .await
@@ -623,11 +627,11 @@ fn state_from_row(row: sqlx::postgres::PgRow) -> Result<AssignmentState, V4Error
     Ok(AssignmentState {
         lane: row.try_get("lane_key").map_err(failure)?,
         authority_incarnation: row.try_get("authority_incarnation").map_err(failure)?,
-        assignment_revision: revision as u64,
-        realm_revision: revision as u64,
+        assignment_revision: crate::casts::non_negative(revision),
+        realm_revision: crate::casts::non_negative(revision),
         owner_session: row.try_get("owner_session").map_err(failure)?,
-        owner_epoch: owner_epoch as u64,
-        fencing_token: fencing_token as u64,
+        owner_epoch: crate::casts::non_negative(owner_epoch),
+        fencing_token: crate::casts::non_negative(fencing_token),
         assignment: assignment
             .map(serde_json::from_value)
             .transpose()
@@ -698,12 +702,13 @@ mod tests {
             return;
         }
         let pool = crate::db::scratch::pool(4).await.unwrap();
-        let authority = AssignmentAuthority::pg_with_namespace(
-            pool.clone(),
-            format!("publish-{}", Uuid::new_v4()),
-        )
-        .await
-        .unwrap();
+        let namespace = format!("publish-{}", Uuid::new_v4());
+        let source = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO social.pulse_authority_generation(deployment_audience,epoch,source_incarnation) VALUES($1,nextval('social.archipelago_v4_connection_epoch'),$2::uuid)")
+            .bind(&namespace).bind(&source).execute(&pool).await.unwrap();
+        let authority = AssignmentAuthority::pg_with_namespace(pool.clone(), namespace)
+            .await
+            .unwrap();
         let lane = LaneKey::parse("realm").unwrap();
         for change in [
             "unchanged",
@@ -724,11 +729,14 @@ mod tests {
             let store = SafetyStore::new(pool.clone());
             let safety = store.snapshot(&owner.address).await.unwrap();
             let plan = PeerClusterSnapshot {
+                selected_origin: 1,
+                selected_identity: Some(1),
+                assignment_state: 1,
                 wallet: owner.address.clone(),
                 session: owner.session.clone(),
                 cluster_id: "current".into(),
                 realm: "realm".into(),
-                source_incarnation: "publication-test".into(),
+                source_incarnation: source.clone(),
                 assignment_version: 1,
                 token_not_before: Some(0),
                 ..Default::default()

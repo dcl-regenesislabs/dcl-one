@@ -16,6 +16,7 @@
 //!
 //! Skipped when node is unavailable; @dcl/ecs comes from the crate's own
 //! vendored node_modules, so the test does not need a scene installed.
+#![allow(clippy::unwrap_used, reason = "test support")]
 
 use dcl_scene_authoring::schema_crdt::{compile, encode_component_value};
 use std::io::Write;
@@ -130,7 +131,7 @@ impl Rng {
     }
 
     fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
+        usize::try_from(self.next() % n as u64).unwrap()
     }
 
     fn chance(&mut self, percent: u64) -> bool {

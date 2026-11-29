@@ -1,0 +1,661 @@
+@layer dcl.reset, dcl.foundations, dcl.components;
+
+/* Breakpoints are the foundations' (layout.ts): tablet 768px, desktop 1024px. */
+@layer dcl.components {
+  .frame {
+    width: 100%;
+    min-width: 0;
+    /* The bar reads the same in every section, whatever smoothing the page under it uses. */
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Stack the header controls as flex items so the mobile profile stays positioned against the bar. */
+  .root[data-menu-open] > .start,
+  .root[data-menu-open] > .end {
+    z-index: 11;
+  }
+
+  .menuButton[aria-expanded='true'] > svg:first-child {
+    display: none;
+  }
+
+  /* A host whose chrome must keep another bar's metrics sets the --dcl-navbar-* properties; each falls back to
+     the component's own value. */
+  .root {
+    box-sizing: border-box;
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dcl-space-16);
+    min-height: var(--dcl-navbar-block-size, var(--dcl-space-64));
+    block-size: var(--dcl-navbar-block-size, 64px);
+    padding: var(--dcl-navbar-padding-block, var(--dcl-space-12))
+      var(--dcl-navbar-padding-inline, var(--dcl-layout-margin-x));
+    background: transparent;
+    box-shadow: var(--dcl-navbar-shadow, none);
+    color: var(--dcl-text-primary);
+  }
+
+  /* Filtering a decoration preserves the fixed drawer's viewport containing block. */
+  .root::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--dcl-navbar-background, var(--dcl-bg-navbar-mobile));
+    -webkit-backdrop-filter: var(--dcl-navbar-backdrop-filter, saturate(1.8) blur(20px));
+    backdrop-filter: var(--dcl-navbar-backdrop-filter, saturate(1.8) blur(20px));
+  }
+
+  .root *,
+  .root *::before,
+  .root *::after {
+    box-sizing: border-box;
+  }
+
+  .start,
+  .end {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .start {
+    gap: var(--dcl-navbar-start-gap, var(--dcl-space-24));
+  }
+
+  .end {
+    gap: var(--dcl-navbar-end-gap, var(--dcl-space-12));
+  }
+
+  .logo {
+    display: inline-flex;
+    flex-shrink: 0;
+    border-radius: var(--dcl-radius-full);
+  }
+
+  .logoMark {
+    width: 40px;
+    height: 40px;
+  }
+
+  .sections {
+    display: none;
+    gap: var(--dcl-space-24);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .section {
+    position: relative;
+  }
+
+  .tab {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    padding: var(--dcl-space-8) var(--dcl-space-16);
+    border: 0;
+    border-radius: var(--dcl-radius-md);
+    background: transparent;
+    color: var(--dcl-text-primary);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .tab[aria-expanded='true'] {
+    background: var(--dcl-bg-hover);
+  }
+
+  .tab[aria-current='page'],
+  .tab[data-active] {
+    background: var(--dcl-bg-pressed);
+    color: var(--dcl-text-primary);
+  }
+
+  .chevron {
+    flex-shrink: 0;
+  }
+
+  .tab[aria-expanded='true'] .chevron {
+    transform: rotate(180deg);
+  }
+
+  .dropdown,
+  .accountMenu {
+    position: absolute;
+    top: calc(100% + var(--dcl-space-8));
+    z-index: 1;
+    min-width: 200px;
+    margin: 0;
+    padding: var(--dcl-space-8);
+    border: 1px solid var(--dcl-border-subtle);
+    border-radius: var(--dcl-radius-md);
+    background: var(--dcl-bg-surface-raised);
+    list-style: none;
+  }
+
+  .dropdown {
+    left: 0;
+  }
+
+  .dropdown[data-compact] {
+    min-width: 100%;
+    width: max-content;
+    background: var(--dcl-bg-surface-overlay);
+    box-shadow: 0 4px 16px color-mix(in srgb, var(--dcl-neutrals-black) 50%, transparent);
+    -webkit-backdrop-filter: blur(12.5px);
+    backdrop-filter: blur(12.5px);
+  }
+
+  /* Keep the pointer inside the disclosure while it crosses the visual gap. */
+  .dropdown::before {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--dcl-space-8) - 1px) 0 100%;
+  }
+
+  .accountMenu {
+    right: 0;
+    min-width: 240px;
+  }
+
+  .dropdown[hidden],
+  .accountMenu[hidden] {
+    display: none;
+  }
+
+  .dropdownLink,
+  .menuItem {
+    composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
+    display: block;
+    width: 100%;
+    padding: var(--dcl-space-8) var(--dcl-space-12);
+    border: 0;
+    border-radius: var(--dcl-radius-sm);
+    background: transparent;
+    color: var(--dcl-text-primary);
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .dropdown[data-compact] .dropdownLink {
+    color: var(--dcl-text-secondary);
+  }
+
+  .dropdown[data-compact] .dropdownLink[aria-current='page'] {
+    color: var(--dcl-text-primary);
+  }
+
+  .dropdownLink[aria-current='page'],
+  .drawerLink[aria-current='page'],
+  .drawerItemLink[aria-current='page'] {
+    background: var(--dcl-bg-pressed);
+  }
+
+  .signIn {
+    composes: text627574746f6e2f6c67 from '../../foundations/typography/text-styles.module.css';
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--dcl-navbar-sign-in-padding, var(--dcl-space-8) var(--dcl-space-24));
+    border: var(--dcl-navbar-sign-in-border, 0);
+    border-radius: var(--dcl-radius-xs);
+    background: transparent;
+    box-shadow: var(--dcl-navbar-sign-in-ring, inset 0 0 0 1px currentColor);
+    color: var(--dcl-text-primary);
+    font-weight: var(--dcl-navbar-sign-in-font-weight, 700);
+    line-height: var(--dcl-navbar-sign-in-line-height, 1.25);
+    letter-spacing: var(--dcl-navbar-sign-in-letter-spacing, 0.5px);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .barBalances,
+  .barAccountControl {
+    display: none;
+    align-items: center;
+    gap: var(--dcl-space-16);
+  }
+
+  .barBalances {
+    display: var(--dcl-navbar-balances-display, none);
+  }
+
+  .compositionControl {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .secondaryNavigation {
+    padding-top: var(--dcl-space-16);
+    border-top: 1px solid var(--dcl-border-subtle);
+  }
+
+  .balances {
+    display: flex;
+    align-items: center;
+    gap: var(--dcl-space-16);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .balance {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dcl-space-4);
+    color: var(--dcl-text-primary);
+    white-space: nowrap;
+  }
+
+  .balance + .balance {
+    padding-left: var(--dcl-space-16);
+    border-left: 1px solid var(--dcl-border-strong);
+  }
+
+  .balanceIcon {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+  }
+
+  .iconButton,
+  .menuButton,
+  .accountTrigger {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    padding: var(--dcl-navbar-control-padding, var(--dcl-space-8));
+    border: 0;
+    border-radius: var(--dcl-radius-sm);
+    background: transparent;
+    color: var(--dcl-icon-default);
+    cursor: pointer;
+  }
+
+  .notificationControl {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  @media (max-width: 1023px) {
+    .notificationControl[data-panel] {
+      position: static;
+    }
+  }
+
+  .badge {
+    composes: text6c6162656c2f746167 from '../../foundations/typography/text-styles.module.css';
+    position: absolute;
+    top: var(--dcl-space-0);
+    left: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 var(--dcl-space-4);
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-action-primary);
+    color: var(--dcl-text-on-action);
+  }
+
+  .accountTrigger {
+    padding: 0;
+    border-radius: var(--dcl-radius-full);
+  }
+
+  .account {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .avatar {
+    display: inline-flex;
+    overflow: hidden;
+    width: var(--dcl-navbar-avatar-size, 40px);
+    height: var(--dcl-navbar-avatar-size, 40px);
+    border: var(--dcl-navbar-avatar-border, 0);
+    border-radius: var(--dcl-radius-full);
+    background: var(--dcl-navbar-avatar-background, var(--dcl-bg-surface-raised));
+  }
+
+  .avatarImage {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Face snapshots crop at the crown: seat a smaller one on the circle's bottom so the head and eyes clear the curve. */
+  img.avatarImage {
+    width: 84%;
+    height: 84%;
+    margin: auto auto 0;
+  }
+
+  .accountName {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    overflow: hidden;
+    margin: 0;
+    color: var(--dcl-text-primary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .accountAddress {
+    composes: text626f64792f7873 from '../../foundations/typography/text-styles.module.css';
+    margin: 0;
+    color: var(--dcl-text-secondary);
+  }
+
+  .accountMenu .accountName,
+  .accountMenu .accountAddress {
+    padding: 0 var(--dcl-space-12);
+  }
+
+  .menuList {
+    display: grid;
+    gap: var(--dcl-space-4);
+    margin: var(--dcl-space-8) 0 0;
+    padding: var(--dcl-space-8) 0 0;
+    border-top: 1px solid var(--dcl-border-subtle);
+    list-style: none;
+  }
+
+  .menuButton {
+    display: var(--dcl-navbar-menu-button-display, inline-flex);
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: var(--dcl-radius-md);
+    background: var(--dcl-bg-hover);
+  }
+
+  .drawerLayer {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+  }
+
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: transparent;
+  }
+
+  /* Figma elevation/overlay: a 50% black drop shadow and a 25px background blur (12.5px in CSS). */
+  .drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dcl-space-24);
+    overflow-y: auto;
+    width: 100%;
+    padding: var(--dcl-space-12);
+    background: var(--dcl-bg-surface-overlay);
+    box-shadow: 0 4px 16px color-mix(in srgb, var(--dcl-neutrals-black) 50%, transparent);
+    -webkit-backdrop-filter: blur(12.5px);
+    backdrop-filter: blur(12.5px);
+    color: var(--dcl-text-primary);
+  }
+
+  .drawer[data-compact] {
+    --drawer-motion-duration: 280ms;
+    --drawer-hidden-opacity: 0;
+    padding-right: calc(var(--dcl-space-12) + env(safe-area-inset-right, 0px));
+    padding-bottom: calc(var(--dcl-space-12) + env(safe-area-inset-bottom, 0px));
+    padding-left: calc(var(--dcl-space-12) + env(safe-area-inset-left, 0px));
+    overscroll-behavior: contain;
+  }
+
+  @keyframes drawerReveal {
+    from {
+      clip-path: inset(0 0 100% 0);
+      opacity: var(--drawer-hidden-opacity, 1);
+    }
+    to {
+      clip-path: inset(0);
+      opacity: 1;
+    }
+  }
+
+  @keyframes drawerConceal {
+    from {
+      clip-path: var(--drawer-exit-from, inset(0));
+      opacity: var(--drawer-exit-opacity, 1);
+    }
+    to {
+      clip-path: inset(0 0 100% 0);
+      opacity: var(--drawer-hidden-opacity, 1);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .drawer {
+      animation: drawerReveal var(--drawer-motion-duration, 180ms) ease-out both;
+    }
+    .drawer[data-entry-revealed] {
+      animation: none;
+    }
+    .drawer[data-exiting] {
+      animation: drawerConceal var(--drawer-motion-duration, 180ms) ease-in both;
+    }
+  }
+
+  .drawerSections,
+  .drawerItems {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Figma draws the row divider at 0.5px. */
+  .drawerSection {
+    border-bottom: 0.5px solid var(--dcl-border-subtle);
+  }
+
+  .drawerItems {
+    gap: var(--dcl-space-4);
+    padding-bottom: var(--dcl-space-12);
+  }
+
+  .drawerGroup,
+  .drawerLink,
+  .drawerToggle {
+    composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
+    color: var(--dcl-text-primary);
+  }
+
+  .drawerGroup {
+    margin: 0;
+    padding: var(--dcl-space-24) var(--dcl-space-16) var(--dcl-space-8);
+  }
+
+  .drawerLink {
+    display: block;
+    padding: var(--dcl-space-24) var(--dcl-space-16);
+    text-decoration: none;
+  }
+
+  .drawerToggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: var(--dcl-space-24) var(--dcl-space-16);
+    border: 0;
+    border-radius: var(--dcl-radius-sm);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .drawerDisclosure {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+
+  .drawerSection[data-expanded] .drawerDisclosure {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  .drawerDisclosureClip {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .drawerDisclosure .drawerItems {
+    padding: var(--dcl-space-4) var(--dcl-space-16) var(--dcl-space-16);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .drawerDisclosure {
+      transition:
+        grid-template-rows 220ms ease-in-out,
+        opacity 180ms ease-in-out;
+    }
+  }
+
+  .drawerToggle[aria-expanded='true'] .chevron {
+    transform: rotate(180deg);
+  }
+
+  .drawerItemLink {
+    composes: text626f64792f6d64 from '../../foundations/typography/text-styles.module.css';
+    display: block;
+    padding: var(--dcl-space-12) var(--dcl-space-16) var(--dcl-space-12) var(--dcl-space-32);
+    border-radius: var(--dcl-radius-sm);
+    color: var(--dcl-text-primary);
+    text-decoration: none;
+  }
+
+  .drawerDisclosure .drawerItemLink {
+    padding-inline: var(--dcl-space-16);
+    color: var(--dcl-text-secondary);
+  }
+
+  .drawerDisclosure .drawerItemLink[aria-current='page'] {
+    background: var(--dcl-bg-hover);
+    color: var(--dcl-text-primary);
+  }
+
+  .drawerAccount {
+    display: grid;
+    gap: var(--dcl-space-12);
+    padding-top: var(--dcl-space-16);
+    border-top: 1px solid var(--dcl-border-subtle);
+  }
+
+  .drawerAccount .balances {
+    flex-wrap: wrap;
+  }
+
+  .visuallyHidden {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .root :focus-visible {
+    outline: 2px solid var(--dcl-text-primary);
+    outline-offset: 2px;
+  }
+
+  /* Hover only where a pointer hovers, so touch does not leave a stuck state. */
+  @media (hover: hover) {
+    .tab:hover,
+    .dropdownLink:hover,
+    .menuItem:hover,
+    .drawerLink:hover,
+    .drawerToggle:hover,
+    .drawerItemLink:hover,
+    .signIn:hover,
+    .iconButton:hover,
+    .menuButton:hover {
+      background: var(--dcl-bg-hover);
+    }
+  }
+
+  .tab:active,
+  .dropdownLink:active,
+  .drawerToggle:active {
+    background: var(--dcl-bg-pressed);
+  }
+
+  @media (min-width: 768px) {
+    .barBalances {
+      display: var(--dcl-navbar-balances-display, flex);
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .root {
+      min-height: var(--dcl-navbar-block-size, 80px);
+      block-size: var(--dcl-navbar-block-size, 80px);
+      padding-block: var(--dcl-navbar-padding-block, var(--dcl-space-16));
+    }
+
+    .root::before {
+      background: var(--dcl-navbar-background, var(--dcl-bg-navbar));
+    }
+
+    .root[data-surface='overlay']::before {
+      background: transparent;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+
+    .sections,
+    .barAccountControl {
+      display: flex;
+    }
+
+    .end {
+      gap: var(--dcl-navbar-end-gap, var(--dcl-space-24));
+    }
+
+    .menuButton,
+    .drawerLayer {
+      display: none;
+    }
+
+    .avatar {
+      width: var(--dcl-navbar-avatar-size, var(--dcl-space-48));
+      height: var(--dcl-navbar-avatar-size, var(--dcl-space-48));
+    }
+  }
+
+  @media (min-width: 1536px) {
+    .start {
+      gap: var(--dcl-navbar-start-gap, var(--dcl-space-48));
+    }
+  }
+}

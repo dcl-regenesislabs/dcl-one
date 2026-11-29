@@ -28,7 +28,8 @@ use ui_pointer::set_ui_pointer_events;
 use ui_text::{check_text_links, retry_ui_text_fonts, set_ui_text, UiText};
 
 use crate::{
-    initialize_scene::{LiveScenes, SuperUserScene},
+    initialize_scene::{LiveScenes, PortableScenes, SuperUserScene},
+    portables::{current_toggle, is_listed},
     renderer_context::RendererSceneContext,
     update_world::scene_ui::ui_pointer::manage_scene_ui_interact,
     ContainerEntity, ContainingScene, InteractableArea, MobileUiEmulation, SceneEntity, SceneSets,
@@ -36,7 +37,7 @@ use crate::{
 use common::{
     asset_cache::{clean_asset_cache, AssetCache},
     rpc::{RpcCall, RpcCallEvent, RpcOrigin, RpcUiFocusAction},
-    structs::{AppConfig, PrimaryPlayerRes, PrimaryUser, ZOrder},
+    structs::{AppConfig, PortableExperiencesToggle, PrimaryPlayerRes, PrimaryUser, ZOrder},
     util::{DespawnWith, ModifyComponentExt},
 };
 use dcl_component::{
@@ -209,6 +210,55 @@ pub struct UiTransform {
     border_radius: BorderRadius,
     border_color: BorderColor,
     block_pointer: bool,
+}
+
+impl UiTransform {
+    /// Sets the node's border colour. Bevy paints a background only inside the border, while
+    /// a scene's background also lies under it, so each edge is drawn as its colour over the
+    /// solid background: a transparent or translucent border then shows the background and
+    /// the node keeps its full visible size.
+    fn apply_border_color(
+        &self,
+        cmds: &mut bevy::ecs::system::EntityCommands,
+        background: Option<Color>,
+        opacity: f32,
+    ) {
+        let background = background.filter(|_| self.border != UiRect::ZERO);
+        let over = |edge: Color| -> Color {
+            let mut edge = edge.to_linear();
+            edge.alpha *= opacity;
+            let Some(background) = background else {
+                return edge.into();
+            };
+            let mut back = background.to_linear();
+            back.alpha *= opacity;
+            let alpha = edge.alpha + back.alpha * (1.0 - edge.alpha);
+            if alpha <= 0.0 {
+                return Color::NONE;
+            }
+            let mix =
+                |e: f32, b: f32| (e * edge.alpha + b * back.alpha * (1.0 - edge.alpha)) / alpha;
+            LinearRgba::new(
+                mix(edge.red, back.red),
+                mix(edge.green, back.green),
+                mix(edge.blue, back.blue),
+                alpha,
+            )
+            .into()
+        };
+        let edges = self.border_color;
+        let border_color = BorderColor {
+            top: over(edges.top),
+            right: over(edges.right),
+            bottom: over(edges.bottom),
+            left: over(edges.left),
+        };
+        if border_color.is_fully_transparent() {
+            cmds.remove::<BorderColor>();
+        } else {
+            cmds.try_insert(border_color);
+        }
+    }
 }
 
 impl From<PbUiTransform> for UiTransform {
@@ -571,7 +621,6 @@ fn init_scene_ui_root(
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn update_scene_ui_components(
     changed_entities: Query<(Entity, &SceneEntity), Changed<UiTransform>>,
     mut ui_roots: Query<&mut SceneUiData>,
@@ -631,6 +680,33 @@ pub struct SceneUiRoot {
     canvas: Entity,
 }
 
+/// The scenes whose UI shows: those the player is in, less every listed portable while the
+/// parcel scene the player stands in sets `portableExperiences` to `hideUi` or `disabled`.
+fn ui_scenes(
+    player: Option<Entity>,
+    containing_scene: &ContainingScene,
+    contexts: &Query<(&RendererSceneContext, Has<SuperUserScene>)>,
+    portables: &PortableScenes,
+) -> HashSet<Entity> {
+    let Some(player) = player else {
+        return HashSet::default();
+    };
+    let mut scenes = containing_scene.get(player);
+    let toggle = current_toggle(Some(player), containing_scene, |scene| {
+        contexts.get(scene).ok().map(|(ctx, _)| ctx)
+    });
+    if toggle != PortableExperiencesToggle::Enabled {
+        scenes.retain(|scene| {
+            contexts.get(*scene).is_ok_and(|(ctx, is_super)| {
+                portables
+                    .get(&ctx.hash)
+                    .is_none_or(|source| !is_listed(source, is_super))
+            })
+        });
+    }
+    scenes
+}
+
 fn create_ui_roots(
     mut commands: Commands,
     mut scene_uis: Query<(
@@ -642,6 +718,8 @@ fn create_ui_roots(
     )>,
     player: Query<Entity, With<PrimaryUser>>,
     containing_scene: ContainingScene,
+    contexts: Query<(&RendererSceneContext, Has<SuperUserScene>)>,
+    portables: Res<PortableScenes>,
     current_uis: Query<(Entity, &SceneUiRoot)>,
     config: Res<AppConfig>,
     canvas_infos: Query<(Entity, &ContainerEntity, Ref<UiCanvas>, Option<&UiLink>)>,
@@ -670,11 +748,12 @@ fn create_ui_roots(
         ..Default::default()
     };
 
-    let current_scenes = player
-        .single()
-        .ok()
-        .map(|p| containing_scene.get(p))
-        .unwrap_or_default();
+    let current_scenes = ui_scenes(
+        player.single().ok(),
+        &containing_scene,
+        &contexts,
+        &portables,
+    );
 
     // remove any non-current uis
     for (ent, ui_root) in &current_uis {
@@ -723,15 +802,10 @@ fn create_ui_roots(
             && (maybe_link.is_none()
                 || config.is_changed()
                 || interactable_area.is_changed()
-                || mobile.is_changed())
+                || mobile.is_changed()
+                || hidden_uis.is_changed())
         {
-            let display = if maybe_super.is_some()
-                || hidden_uis
-                    .scenes
-                    .get(&*context.hash)
-                    .copied()
-                    .unwrap_or(hidden_uis.show_all)
-            {
+            let display = if hidden_uis.shows(&context.hash, maybe_super.is_some()) {
                 Display::Flex
             } else {
                 Display::None
@@ -754,7 +828,9 @@ fn create_ui_roots(
             };
 
             // A root already up is restyled in place: a new root relinks, and so rebuilds, every
-            // node beneath it.
+            // node beneath it. This system is the one writer of a window root's `display`. What
+            // hides a UI may change after this system read it, in the frame it made a root; the
+            // change is still new on the next run, which finds that root linked and restyles it.
             if let Some(mut existing) = maybe_link
                 .as_ref()
                 .and_then(|link| commands.get_entity(link.ui_entity).ok())
@@ -1012,22 +1088,25 @@ fn update_canvas_material_uvs(
     }
 }
 
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn layout_scene_ui(
     mut commands: Commands,
     mut scene_uis: Query<(Entity, &mut SceneUiData)>,
     player: Query<Entity, With<PrimaryUser>>,
     containing_scene: ContainingScene,
+    contexts: Query<(&RendererSceneContext, Has<SuperUserScene>)>,
+    portables: Res<PortableScenes>,
     ui_nodes: Query<(&SceneEntity, Ref<UiTransform>, &ChildOf)>,
     mut removed_transforms: RemovedComponents<UiTransform>,
     ui_links: Query<&UiLink>,
+    backgrounds: Query<&UiBackground>,
     dui: Res<DuiRegistry>,
 ) {
-    let current_scenes = player
-        .single()
-        .ok()
-        .map(|p| containing_scene.get(p))
-        .unwrap_or_default();
+    let current_scenes = ui_scenes(
+        player.single().ok(),
+        &containing_scene,
+        &contexts,
+        &portables,
+    );
 
     let removed_transforms = removed_transforms.read().collect::<Vec<_>>();
 
@@ -1334,22 +1413,11 @@ fn layout_scene_ui(
                 let mut cmds = commands.entity(link.ui_entity);
                 cmds.try_insert(style);
 
-                if ui_transform.border_color != BorderColor::DEFAULT {
-                    let mut border_color = ui_transform.border_color;
-                    for edge in [
-                        &mut border_color.left,
-                        &mut border_color.top,
-                        &mut border_color.right,
-                        &mut border_color.bottom,
-                    ] {
-                        let mut srgba = edge.to_srgba();
-                        srgba.alpha *= link.opacity.0;
-                        *edge = srgba.into();
-                    }
-                    cmds.try_insert(border_color);
-                } else {
-                    cmds.remove::<BorderColor>();
-                }
+                let background = backgrounds
+                    .get(bevy_entity)
+                    .ok()
+                    .and_then(UiBackground::solid_color);
+                ui_transform.apply_border_color(&mut cmds, background, link.opacity.0);
 
                 if ui_transform.border_radius != BorderRadius::DEFAULT {
                     cmds.try_insert(ui_transform.border_radius);
@@ -1476,6 +1544,9 @@ struct ToggleSceneUiCommand {
 pub struct HiddenSceneUis {
     pub scenes: HashMap<String, bool>,
     pub show_all: bool,
+    /// While set, no scene's window UI shows, a system scene's included: a `--world-only` capture
+    /// is running. `scenes` and `show_all` keep what `/show_ui` chose for when it clears.
+    pub suspended: bool,
 }
 
 impl Default for HiddenSceneUis {
@@ -1483,72 +1554,46 @@ impl Default for HiddenSceneUis {
         Self {
             scenes: Default::default(),
             show_all: true,
+            suspended: false,
         }
     }
 }
 
+impl HiddenSceneUis {
+    /// Whether the window UI of the scene with this hash shows.
+    pub(crate) fn shows(&self, hash: &str, system_scene: bool) -> bool {
+        !self.suspended && (system_scene || self.scenes.get(hash).copied().unwrap_or(self.show_all))
+    }
+
+    /// What `/show_ui <hash> [enable]` chooses: `all` sets every scene and forgets the scenes
+    /// chosen one by one, a hash sets that scene. With no `enable` the choice flips. Returns it.
+    fn choose(&mut self, hash: &str, enable: Option<bool>) -> bool {
+        let enable =
+            enable.unwrap_or_else(|| !self.scenes.get(hash).copied().unwrap_or(self.show_all));
+        if hash == "all" {
+            self.show_all = enable;
+            self.scenes.clear();
+        } else {
+            self.scenes.insert(hash.to_owned(), enable);
+        }
+        enable
+    }
+}
+
+/// `/show_ui` only records the choice; `create_ui_roots` applies it on its next run, so a choice
+/// made while a `--world-only` capture has the UI suspended shows once the capture ends, not in
+/// its frames.
 fn toggle_scene_ui_command(
     mut input: ConsoleCommand<ToggleSceneUiCommand>,
     live_scenes: Res<LiveScenes>,
-    ui_links: Query<(Entity, &UiLink), (With<SceneUiData>, Without<SuperUserScene>)>,
-    mut styles: Query<&mut Node>,
     mut hidden_uis: ResMut<HiddenSceneUis>,
 ) {
     if let Some(Ok(ToggleSceneUiCommand { hash, enable })) = input.take() {
-        let all = hash == "all";
-
-        // get final state
-        let enable = enable
-            .unwrap_or_else(|| !(hidden_uis.scenes.get(&hash).unwrap_or(&hidden_uis.show_all)));
-
-        // if hash is all, toggle everything
-        if all {
-            hidden_uis.show_all = enable;
-            hidden_uis.scenes.clear();
+        if hash != "all" && !live_scenes.scenes.contains_key(&hash) {
+            input.reply_failed(format!("{hash} not found in live scenes"));
+            return;
         }
-
-        // get target entity if required
-        let target_entity = if hash != "all" {
-            let Some(entity) = live_scenes.scenes.get(&hash) else {
-                input.reply_failed(format!("{hash} not found in live scenes"));
-                return;
-            };
-
-            Some(entity)
-        } else {
-            None
-        };
-
-        for (scene_ent, link) in ui_links.iter() {
-            // skip non-matching entities
-            if target_entity.is_some_and(|e| e != &scene_ent) {
-                continue;
-            }
-
-            // get the ui root
-            let Ok(mut style) = styles.get_mut(link.ui_entity) else {
-                if !all {
-                    input.reply_failed("failed to obtain ui root entity");
-                    return;
-                } else {
-                    continue;
-                }
-            };
-
-            // set the target state
-            if enable {
-                style.display = Display::Flex;
-            } else {
-                style.display = Display::None;
-            };
-
-            // store the scene specific state
-            if !all {
-                hidden_uis.scenes.insert(hash.clone(), enable);
-                input.reply_ok(format!("{hash}: {enable}"));
-            }
-        }
-
+        let enable = hidden_uis.choose(&hash, enable);
         input.reply_ok(format!("{hash}: {enable}"));
     }
 }
@@ -1628,6 +1673,304 @@ fn set_ui_focus(
 
                 response.send(Ok(None));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use dcl_types::SceneId;
+
+    use super::*;
+    use crate::initialize_scene::{PointerResult, PortableScenes, PortableSource, ScenePointers};
+
+    fn context(
+        hash: &str,
+        is_portable: bool,
+        toggle: PortableExperiencesToggle,
+    ) -> RendererSceneContext {
+        let mut ctx = RendererSceneContext::new(
+            SceneId(Entity::PLACEHOLDER),
+            hash.to_owned(),
+            String::new(),
+            is_portable,
+            0,
+            hash.to_owned(),
+            IVec2::ZERO,
+            HashSet::from_iter([IVec2::ZERO]),
+            vec![],
+            Default::default(),
+            vec![],
+            Entity::PLACEHOLDER,
+            0.,
+            false,
+            "sdk_version",
+            false,
+            false,
+        );
+        ctx.portable_experiences = toggle;
+        ctx
+    }
+
+    #[test]
+    fn a_suspended_ui_shows_no_scene_whatever_show_ui_chose() {
+        let mut hidden = HiddenSceneUis::default();
+        assert!(hidden.shows("scene", false));
+        hidden.choose("scene", Some(false));
+        assert!(!hidden.shows("scene", false));
+        assert!(hidden.shows("other", false));
+        assert!(hidden.shows("scene", true));
+
+        hidden.suspended = true;
+        assert!(!hidden.shows("other", false));
+        assert!(!hidden.shows("scene", true));
+
+        hidden.suspended = false;
+        assert!(!hidden.shows("scene", false));
+        assert!(hidden.shows("other", false));
+    }
+
+    #[test]
+    fn show_ui_flips_a_choice_and_all_forgets_the_scenes_chosen() {
+        let mut hidden = HiddenSceneUis::default();
+        assert!(!hidden.choose("scene", None));
+        assert!(hidden.choose("scene", None));
+        assert!(!hidden.choose("scene", Some(false)));
+        assert!(!hidden.choose("all", None));
+        assert!(!hidden.shows("other", false));
+        assert!(hidden.choose("all", Some(true)));
+        assert!(hidden.shows("scene", false));
+    }
+
+    /// What the test's own system, run after `create_ui_roots`, does to the rule in the next frame.
+    #[derive(Resource, Default)]
+    struct AfterRoots(Option<fn(&mut HiddenSceneUis)>);
+
+    fn change_after_roots(mut after: ResMut<AfterRoots>, mut hidden: ResMut<HiddenSceneUis>) {
+        if let Some(change) = after.0.take() {
+            change(&mut hidden);
+        }
+    }
+
+    /// An app that runs `create_ui_roots` each frame over the four scenes of `populate`, none of
+    /// them with a UI yet, and then `change_after_roots`.
+    fn ui_app() -> (App, [Entity; 4]) {
+        let mut app = App::new();
+        let scenes = populate(app.world_mut(), PortableExperiencesToggle::Enabled);
+        app.init_resource::<AppConfig>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<HiddenSceneUis>()
+            .init_resource::<InteractableArea>()
+            .init_resource::<MobileUiEmulation>()
+            .init_resource::<SceneCanvasAtlases>()
+            .init_resource::<AfterRoots>()
+            .add_systems(Update, (create_ui_roots, change_after_roots).chain());
+        (app, scenes)
+    }
+
+    /// Gives the scene a UI, so `create_ui_roots` makes its root on the next frame.
+    fn give_ui(app: &mut App, scene: Entity) {
+        app.world_mut()
+            .entity_mut(scene)
+            .insert(SceneUiData::default());
+    }
+
+    fn display(app: &App, scene: Entity) -> Display {
+        let link = app.world().get::<UiLink>(scene).unwrap();
+        app.world().get::<Node>(link.ui_entity).unwrap().display
+    }
+
+    fn after_roots(app: &mut App, change: fn(&mut HiddenSceneUis)) {
+        app.world_mut().resource_mut::<AfterRoots>().0 = Some(change);
+    }
+
+    #[test]
+    fn a_root_made_in_the_frame_a_capture_starts_or_ends_follows_the_rule() {
+        let (mut app, [parcel, portable, ..]) = ui_app();
+
+        // the capture suspends the UI after this frame's roots were made showing
+        give_ui(&mut app, parcel);
+        after_roots(&mut app, |hidden: &mut HiddenSceneUis| {
+            hidden.suspended = true
+        });
+        app.update();
+        assert_eq!(display(&app, parcel), Display::Flex);
+        app.update();
+        assert_eq!(display(&app, parcel), Display::None);
+
+        // the capture ends after this frame's root was made hidden
+        give_ui(&mut app, portable);
+        after_roots(&mut app, |hidden: &mut HiddenSceneUis| {
+            hidden.suspended = false
+        });
+        app.update();
+        assert_eq!(display(&app, portable), Display::None);
+        app.update();
+        assert_eq!(display(&app, portable), Display::Flex);
+        assert_eq!(display(&app, parcel), Display::Flex);
+
+        // a rule left alone is not applied again: a root keeps what it has
+        let root = app.world().get::<UiLink>(parcel).unwrap().ui_entity;
+        app.world_mut().get_mut::<Node>(root).unwrap().display = Display::None;
+        app.update();
+        assert_eq!(display(&app, parcel), Display::None);
+    }
+
+    #[test]
+    fn show_ui_sent_in_the_frame_a_root_is_made_is_kept() {
+        let (mut app, [parcel, ..]) = ui_app();
+        give_ui(&mut app, parcel);
+        after_roots(&mut app, |hidden: &mut HiddenSceneUis| {
+            hidden.choose("parcel", Some(false));
+        });
+        app.update();
+        app.update();
+        assert_eq!(display(&app, parcel), Display::None);
+    }
+
+    #[test]
+    fn show_ui_during_a_world_only_capture_shows_only_once_it_ends() {
+        let (mut app, [parcel, ..]) = ui_app();
+        give_ui(&mut app, parcel);
+        app.update();
+        assert_eq!(display(&app, parcel), Display::Flex);
+
+        let steps: [(fn(&mut HiddenSceneUis), Display); 4] = [
+            (
+                |hidden: &mut HiddenSceneUis| hidden.suspended = true,
+                Display::None,
+            ),
+            (
+                |hidden: &mut HiddenSceneUis| {
+                    hidden.choose("parcel", Some(true));
+                },
+                Display::None,
+            ),
+            (
+                |hidden: &mut HiddenSceneUis| hidden.suspended = false,
+                Display::Flex,
+            ),
+            (
+                |hidden: &mut HiddenSceneUis| {
+                    hidden.choose("parcel", Some(false));
+                },
+                Display::None,
+            ),
+        ];
+        for (change, shown) in steps {
+            change(&mut app.world_mut().resource_mut::<HiddenSceneUis>());
+            app.update();
+            assert_eq!(display(&app, parcel), shown);
+        }
+    }
+
+    /// The scenes showing UI with the player standing in a parcel scene with `toggle`, beside
+    /// a scene-spawned portable, a super-user portable and a startup portable.
+    fn shown(toggle: PortableExperiencesToggle) -> (HashSet<Entity>, [Entity; 4]) {
+        let mut world = World::new();
+        let entities = populate(&mut world, toggle);
+        let scenes = world
+            .run_system_once(
+                |player: Query<Entity, With<PrimaryUser>>,
+                 containing_scene: ContainingScene,
+                 contexts: Query<(&RendererSceneContext, Has<SuperUserScene>)>,
+                 portables: Res<PortableScenes>| {
+                    ui_scenes(
+                        player.single().ok(),
+                        &containing_scene,
+                        &contexts,
+                        &portables,
+                    )
+                },
+            )
+            .unwrap();
+        (scenes, entities)
+    }
+
+    /// A parcel scene with `toggle` under the player, a scene-spawned portable, a super-user
+    /// portable and a startup portable, in that order.
+    fn populate(world: &mut World, toggle: PortableExperiencesToggle) -> [Entity; 4] {
+        world.init_resource::<LiveScenes>();
+        world.init_resource::<PortableScenes>();
+        let mut pointers = ScenePointers::default();
+        pointers.insert(
+            IVec2::ZERO,
+            PointerResult::Exists {
+                hash: "parcel".to_owned(),
+                urn: None,
+            },
+        );
+        world.insert_resource(pointers);
+
+        let parcel = world.spawn(context("parcel", false, toggle)).id();
+        let portable = world
+            .spawn(context("portable", true, Default::default()))
+            .id();
+        let system = world
+            .spawn((context("system", true, Default::default()), SuperUserScene))
+            .id();
+        let startup = world
+            .spawn(context("startup", true, Default::default()))
+            .id();
+        for (hash, entity) in [
+            ("parcel", parcel),
+            ("portable", portable),
+            ("system", system),
+            ("startup", startup),
+        ] {
+            world
+                .resource_mut::<LiveScenes>()
+                .scenes
+                .insert(hash.to_owned(), entity);
+        }
+        let mut portables = world.resource_mut::<PortableScenes>();
+        portables.insert(
+            "portable".to_owned(),
+            PortableSource::new(
+                "portable".to_owned(),
+                Some("parcel".to_owned()),
+                None,
+                false,
+            ),
+        );
+        portables.insert(
+            "system".to_owned(),
+            PortableSource::new("system".to_owned(), None, None, true),
+        );
+        portables.insert(
+            "startup".to_owned(),
+            PortableSource::new("startup".to_owned(), None, None, false),
+        );
+
+        // stand in the middle of parcel (0,0)
+        world.spawn((
+            PrimaryUser::default(),
+            GlobalTransform::from_translation(Vec3::new(8.0, 0.0, -8.0)),
+        ));
+
+        [parcel, portable, system, startup]
+    }
+
+    #[test]
+    fn hide_ui_and_disabled_hide_the_ui_of_listed_portables_only() {
+        for toggle in [
+            PortableExperiencesToggle::HideUi,
+            PortableExperiencesToggle::Disabled,
+        ] {
+            let (scenes, [parcel, portable, system, startup]) = shown(toggle);
+            assert!(scenes.contains(&parcel), "{toggle:?}");
+            assert!(!scenes.contains(&portable), "{toggle:?}");
+            assert!(scenes.contains(&system), "{toggle:?}");
+            assert!(scenes.contains(&startup), "{toggle:?}");
+        }
+    }
+
+    #[test]
+    fn portables_show_their_ui_while_enabled() {
+        let (scenes, entities) = shown(PortableExperiencesToggle::Enabled);
+        for entity in entities {
+            assert!(scenes.contains(&entity));
         }
     }
 }

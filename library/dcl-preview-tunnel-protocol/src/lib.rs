@@ -1,3 +1,10 @@
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss
+)]
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +63,8 @@ pub enum Control {
     End {
         ch: u32,
     },
+    /// May arrive after the channel's `End`, or for a channel the receiver
+    /// already finished; either is a no-op.
     Close {
         ch: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]

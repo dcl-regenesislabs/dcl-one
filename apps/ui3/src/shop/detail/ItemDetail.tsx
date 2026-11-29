@@ -5,12 +5,10 @@
 //       v2 ui3/src/marketplace/pages/MkAssetDetailView.tsx, MkAssetPage.tsx (superseded)
 // Licence of the Marketplace parts: Apache-2.0, Copyright 2020 Metaverse Holdings Ltd.
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
-import Button from "../../atoms/Button";
-import Tooltip from "../../atoms/Tooltip";
-import EmptyState from "../../components/EmptyState";
+import { Button, EmptyState, ShopBadgeSkeleton, Tooltip } from "@dcl/one-ui";
 import { useCart } from "../cart/store";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress, sameAddress } from "@shop/model/address";
@@ -22,19 +20,19 @@ import type { PaymentMethod } from "@shop/model/settlement";
 import { SHOP_BASE, shopPath } from "../routes";
 import { useShopWallet } from "../wallet/context";
 import FavoriteButton from "../market/components/FavoriteButton";
-import { fetchCatalogItems, fetchCollection, fetchCollectionItems, fetchRelatedItems, type UnifiedListing } from "../discovery/api";
+import { fetchCatalogItems, fetchCollection, fetchCollectionItems, fetchRelatedItems, type UnifiedListing } from "@shop/discovery/api";
 import { cardEligibility } from "@shop/discovery/cardPrice";
 import { cartInputFor } from "../discovery/components/AssetCard";
 import { useMarketplace } from "../market/access";
-import { BadgeSkeleton, DetailCollection, DetailCreator } from "./components/DetailBadges";
+import { DetailCollection, DetailCreator } from "./components/DetailBadges";
 import Icon from "../discovery/components/Icon";
 import IndexNotice from "../discovery/components/IndexNotice";
 import Rail from "../discovery/components/Rail";
 import SaleTag from "../discovery/components/SaleTag";
 import { OfferStock, SaleTimer } from "../discovery/components/SaleTimer";
-import SuggestedForYouRow, { useSuggestedForYou } from "../discovery/components/SuggestedForYouRow";
+import SuggestedForYouRow, { RAIL_SIZE as SUGGESTED_RAIL_SIZE, useSuggestedForYou } from "../discovery/components/SuggestedForYouRow";
 import { suggestedHiddenReason } from "../discovery/lib/suggestionEvents";
-import { indexUnavailable } from "../discovery/freshness";
+import { indexUnavailable } from "@shop/discovery/freshness";
 import { useSaleActive, useSeo } from "../discovery/hooks";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
@@ -47,9 +45,9 @@ import { itemRoute, routeSegment, tokenRoute } from "../discovery/lib/routes";
 import { saleDiscountPct, saleUnitsHint } from "@shop/discovery/lib/sale";
 import { mergeSuggestions, SUGGESTIONS_TARGET } from "../discovery/lib/suggestions";
 import { invalidateShopQueries, useShopQuery } from "../discovery/query";
+import { useReadOnClose } from "./lib/useReadOnClose";
 import {
   fetchClassicItemOrders,
-  fetchItemDescription,
   fetchItemMeta,
   fetchItemResales,
   fetchOwnedItemCount,
@@ -58,31 +56,39 @@ import {
   fetchPrimaryListingForItem,
   fetchUnifiedListingForItem,
   itemListingKey,
-} from "./api";
-import type { LegacyOrderRef } from "./api";
+} from "@shop/detail/api";
+import type { LegacyOrderRef } from "@shop/detail/api";
 import { fetchItemVideoUrl, fetchSmartWearableRequiredPermissions } from "./builder";
 import ItemPreview from "./components/ItemPreview";
-import LandBranch from "./components/LandBranch";
-import CombinedBuy from "./components/CombinedBuy";
-import LegacyOrderBuy from "./components/LegacyOrderBuy";
 import NotifyMe from "./components/NotifyMe";
 import { pdpText } from "./copy";
 import PaymentPanel from "./components/PaymentPanel";
 import ResaleOffers from "./components/ResaleOffers";
 import { ItemOwners, LatestSales } from "./components/TradeHistory";
 import { itemIdFromTokenId } from "./lib/token-id";
-import { itemUrn } from "./lib/urn";
+import { DialogBoundary, preloadable } from "./lib/preloadable";
+import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchVrmExportBlocked } from "./lib/wearable-rules";
 import { offerQueryKey, offersRevalidation, useOffers, type OfferQuery } from "./offers";
-import { useShopServices } from "../checkout/services";
-import { readManaBalanceWei } from "../checkout/lib/mana";
+import { EnsureQueryClient, useShopServices } from "../checkout/services";
+import { useManaBalance } from "../credits/hooks";
 import { useBuysInPlace, usePurchaseLauncher } from "./purchase";
-import BuyModal from "./components/BuyModal";
 import { takeBuyNowReturn, type BuyNowReturn } from "../credits/returns";
 import { listingTypeFor } from "@shop/market/access-rule";
+import { landCategoryOf } from "@shop/land/contracts";
 import { serviceBase } from "../../data/catalyst/client";
-import "./itemdetail.css";
 import { shopClient } from "../api/host";
+import { shopReads } from "../discovery/reads";
+import "./itemdetail.css";
+
+// The purchase dialogs and the LAND page carry the checkout and LAND code: a visitor needs them only after a buy click
+// or on a LAND token, so they load on demand and the item page hydrates without them.
+const BuyModal = preloadable(() => import("./components/BuyModal"));
+const CombinedBuy = preloadable(() => import("./components/CombinedBuy"));
+const LegacyOrderBuy = preloadable(() => import("./components/LegacyOrderBuy"));
+const LandBranch = preloadable(() => import("./components/LandBranch"));
+
+type IdleWindow = Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number; cancelIdleCallback?: (handle: number) => void };
 
 type RouteState = { item?: CatalogItem } | null;
 
@@ -255,7 +261,11 @@ function ClampedDescription({ text }: { text: string }) {
 
 export function ItemDetailRoute() {
   const { pathname } = useLocation();
-  return <ItemDetail key={pathname} />;
+  return (
+    <EnsureQueryClient>
+      <ItemDetail key={pathname} />
+    </EnsureQueryClient>
+  );
 }
 
 export default function ItemDetail() {
@@ -288,19 +298,18 @@ export default function ItemDetail() {
   const listingScope = marketplace ? "all" : "primary";
   const listingQ = useShopQuery(
     !isTokenRoute && validContract && pageItemId ? itemListingKey(contractAddress, pageItemId, listingScope) : null,
-    (signal) => (marketplace ? fetchUnifiedListingForItem : fetchPrimaryListingForItem)(contractAddress, pageItemId!, { client: shopClient(), signal }),
+    (signal) => (marketplace ? fetchUnifiedListingForItem : fetchPrimaryListingForItem)(contractAddress, pageItemId!, shopReads(signal)),
     // Pending to on (every web3 visitor with the rollout on): the primary answer stays on screen until the wider one
     // lands. Never the other way: a resale read under the Marketplace is dropped the moment it is off.
     { staleMs: 0, keepPrevious: marketplace },
   );
-  const metaQ = useShopQuery(validContract && pageItemId ? ["item-meta", contractAddress, pageItemId] : null, (signal) => fetchItemMeta(contractAddress, pageItemId!, { client: shopClient(), signal }), { staleMs: 5 * 60_000 });
-  const tokenQ = useShopQuery(isTokenRoute && validContract ? ["token", contractAddress, routeTokenId] : null, (signal) => fetchTokenById(contractAddress, routeTokenId!, { client: shopClient(), signal }), { staleMs: 0 });
-  const ownedQ = useShopQuery(isTokenRoute && validContract && account ? ["owned-token", contractAddress, routeTokenId, account] : null, (signal) => fetchOwnedToken(account!, contractAddress, routeTokenId!, { client: shopClient(), signal }), { staleMs: 0 });
-  const descQ = useShopQuery(validContract && pageItemId ? ["item-desc", contractAddress, pageItemId] : null, (signal) => fetchItemDescription(contractAddress, pageItemId!, { client: shopClient(), signal }), { staleMs: 5 * 60_000 });
-  const collectionQ = useShopQuery(validContract ? ["collection-meta", contractAddress] : null, (signal) => fetchCollection(contractAddress, { client: shopClient(), signal }), { staleMs: 5 * 60_000 });
-  const resalesQ = useShopQuery(marketplace && validContract && pageItemId ? ["item-resales", contractAddress, pageItemId] : null, (signal) => fetchItemResales(contractAddress, pageItemId!, { client: shopClient(), signal }), { staleMs: 0 });
-  const classicQ = useShopQuery(marketplace && validContract && pageItemId ? ["classic-orders", contractAddress, pageItemId] : null, (signal) => fetchClassicItemOrders(contractAddress, pageItemId!, { client: shopClient(), signal }), { staleMs: 0 });
-  const ownedCountQ = useShopQuery(!isTokenRoute && validContract && account && routeItemId ? ["owned-count", contractAddress, routeItemId, account] : null, (signal) => fetchOwnedItemCount(account!, contractAddress, routeItemId!, { client: shopClient(), signal }), { staleMs: 30_000 });
+  const metaQ = useShopQuery(validContract && pageItemId ? ["item-meta", contractAddress, pageItemId] : null, (signal) => fetchItemMeta(contractAddress, pageItemId!, shopReads(signal)), { staleMs: 5 * 60_000 });
+  const tokenQ = useShopQuery(isTokenRoute && validContract ? ["token", contractAddress, routeTokenId] : null, (signal) => fetchTokenById(contractAddress, routeTokenId!, shopReads(signal)), { staleMs: 0 });
+  const ownedQ = useShopQuery(isTokenRoute && validContract && account ? ["owned-token", contractAddress, routeTokenId, account] : null, (signal) => fetchOwnedToken(account!, contractAddress, routeTokenId!, shopReads(signal)), { staleMs: 0 });
+  const collectionQ = useShopQuery(validContract ? ["collection-meta", contractAddress] : null, (signal) => fetchCollection(contractAddress, shopReads(signal)), { staleMs: 5 * 60_000 });
+  const resalesQ = useShopQuery(marketplace && validContract && pageItemId ? ["item-resales", contractAddress, pageItemId] : null, (signal) => fetchItemResales(contractAddress, pageItemId!, shopReads(signal)), { staleMs: 0 });
+  const classicQ = useShopQuery(marketplace && validContract && pageItemId ? ["classic-orders", contractAddress, pageItemId] : null, (signal) => fetchClassicItemOrders(contractAddress, pageItemId!, shopReads(signal)), { staleMs: 0 });
+  const ownedCountQ = useShopQuery(!isTokenRoute && validContract && account && routeItemId ? ["owned-count", contractAddress, routeItemId, account] : null, (signal) => fetchOwnedItemCount(account!, contractAddress, routeItemId!, shopReads(signal)), { staleMs: 30_000 });
 
   const listing = isTokenRoute ? null : (listingQ.data ?? null);
   const meta = metaQ.data ?? null;
@@ -411,25 +420,22 @@ export default function ItemDetail() {
   const creditsQ = useShopQuery(account && session.kind !== "signedOut" ? ["credits-balance", account] : null, (signal) => shopClient().credits.balance(account!, { signal }), { staleMs: 30_000 });
   const creditsBalance = creditsQ.data ? balanceCents(creditsQ.data) : null;
   const manaChain = (offer ? offerSettlementKey(offer, "mana")?.chainId : null) ?? current.chainId;
-  const manaQ = useShopQuery(
-    session.kind === "web3" && account ? ["mana-balance", account, manaChain] : null,
-    () => readManaBalanceWei(account!, manaChain, services.reader),
-    { staleMs: 30_000 },
-  );
+  // The checkout's own read (one key, one cache): Buy now's dialog and the cart then show it without asking again.
+  const manaQ = useManaBalance(session.kind === "web3" ? account : null, manaChain);
   const manaBalance = manaQ.data != null ? (manaQ.data as ManaWei) : null;
 
   const urnForTraits = meta?.urn ?? current.urn ?? itemUrn(current);
-  const vrmQ = useShopQuery(urnForTraits && current.category === "wearable" ? ["item-vrm", urnForTraits] : null, (signal) => fetchVrmExportBlocked(urnForTraits!, signal), { staleMs: 30 * 60_000 });
+  const vrmQ = useShopQuery(urnForTraits && current.category === "wearable" ? ["item-vrm", urnForTraits] : null, () => fetchVrmExportBlocked(urnForTraits!), { staleMs: 30 * 60_000 });
   const videoQ = useShopQuery(current.isSmart && pageItemId ? ["item-video", contractAddress, pageItemId] : null, (signal) => fetchItemVideoUrl(contractAddress, pageItemId!, signal), { staleMs: 30 * 60_000 });
   const permissionsQ = useShopQuery(current.isSmart && urnForTraits ? ["item-permissions", urnForTraits] : null, (signal) => fetchSmartWearableRequiredPermissions(urnForTraits!, signal), { staleMs: 30 * 60_000 });
 
   const railAnchor = useMemo(() => ({ id: current.id, contractAddress, itemId: pageItemId, tokenId: routeTokenId ?? undefined }), [current.id, contractAddress, pageItemId, routeTokenId]);
-  const collectionItemsQ = useShopQuery(validContract ? ["rail-collection", contractAddress] : null, (signal) => fetchCollectionItems(contractAddress, { first: 20 }, { client: shopClient(), signal }), { staleMs: 60_000 });
+  const collectionItemsQ = useShopQuery(validContract ? ["rail-collection", contractAddress] : null, (signal) => fetchCollectionItems(contractAddress, { first: 20 }, shopReads(signal)), { staleMs: 60_000 });
   const siblingsSettled = !!collectionItemsQ.data || !!collectionItemsQ.error;
   const collectionCount = useMemo(() => mergeSuggestions({ collection: collectionItemsQ.data?.items ?? [] }, railAnchor).items.length, [collectionItemsQ.data, railAnchor]);
   const needsPadding = siblingsSettled && collectionCount < SUGGESTIONS_TARGET;
   const railCreator = current.creator || null;
-  const creatorItemsQ = useShopQuery(needsPadding && railCreator ? ["rail-creator", railCreator.toLowerCase()] : null, (signal) => fetchCatalogItems({ creator: railCreator!, isOnSale: true, first: 30 }, { client: shopClient(), signal }), { staleMs: 5 * 60_000 });
+  const creatorItemsQ = useShopQuery(needsPadding && railCreator ? ["rail-creator", railCreator.toLowerCase()] : null, (signal) => fetchCatalogItems({ creator: railCreator!, isOnSale: true, first: 30 }, shopReads(signal)), { staleMs: 5 * 60_000 });
   const creatorSettled = !railCreator || !!creatorItemsQ.data || !!creatorItemsQ.error;
   const withCreatorCount = useMemo(
     () => mergeSuggestions({ collection: collectionItemsQ.data?.items ?? [], creator: creatorItemsQ.data?.items ?? [] }, railAnchor).items.length,
@@ -438,7 +444,7 @@ export default function ItemDetail() {
   const relatedQ = useShopQuery(
     needsPadding && creatorSettled && withCreatorCount < SUGGESTIONS_TARGET && validContract && pageItemId ? ["rail-related", contractAddress, pageItemId, SUGGESTIONS_TARGET, listingScope] : null,
     // A resale card is the Marketplace's: without it the rail suggests primary sales only.
-    (signal) => fetchRelatedItems(contractAddress, pageItemId!, { first: SUGGESTIONS_TARGET, listingType: listingTypeFor(marketplace) }, { client: shopClient(), signal }),
+    (signal) => fetchRelatedItems(contractAddress, pageItemId!, { first: SUGGESTIONS_TARGET, listingType: listingTypeFor(marketplace) }, shopReads(signal)),
     { staleMs: 60_000 },
   );
   const rail = useMemo(
@@ -447,7 +453,11 @@ export default function ItemDetail() {
   );
 
   const personalExclude = useMemo(() => (pageItemId ? [`${contractAddress}-${pageItemId}`] : undefined), [contractAddress, pageItemId]);
-  const personal = useSuggestedForYou(PERSONAL_RAIL_SIZE, { exclude: personalExclude });
+  const cardInput = cartInputFor(current, "item_detail");
+  const nextContract = cardInput?.asset.contract;
+  const nextItemId = cardInput?.asset.token.kind === "item" ? cardInput.asset.token.itemId : null;
+  const nextCartItem = useMemo(() => (forSale && nextContract && nextItemId ? { contractAddress: nextContract, itemId: nextItemId } : null), [forSale, nextContract, nextItemId]);
+  const personal = useSuggestedForYou(SUGGESTED_RAIL_SIZE, { exclude: personalExclude, show: PERSONAL_RAIL_SIZE, nextCartItem });
   const personalHidden = suggestedHiddenReason({
     enabled: personal.enabled,
     hasSignal: personal.hasSignal,
@@ -458,15 +468,23 @@ export default function ItemDetail() {
   });
 
   const cartLines = useCart((s) => s.lines);
-  const cardInput = cartInputFor(current, "item_detail");
   const cartInput = cardInput ? { ...cardInput, listing: listingRef } : null;
   const cartLine = cartInput ? cartLines.find((l) => l.asset.contract === cartInput.asset.contract && JSON.stringify(l.asset.token) === JSON.stringify(cartInput.asset.token) && (l.listing.tradeId ?? "") === (cartInput.listing.tradeId ?? "")) : undefined;
   const stockCap = isTokenRoute ? 1 : typeof current.available === "number" ? current.available : Infinity;
   const atStockCap = !!cartLine && cartLine.quantity >= stockCap;
 
   const saleActive = useSaleActive({ priceCredits: current.priceCredits, compareAtCredits: current.compareAtCredits, saleEndsAt: current.saleEndsAt });
+  const [rarityAnchor, setRarityAnchor] = useState<HTMLElement | null>(null);
+  const [availabilityAnchor, setAvailabilityAnchor] = useState<HTMLSpanElement | null>(null);
   const [resaleListOpen, setResaleListOpen] = useState(false);
   const [buyingOrder, setBuyingOrder] = useState<{ order: LegacyOrderRef; quoted: ManaWei | null } | null>(null);
+  // An order that went out (confirmed, or still confirming) has the page read again once its dialog closes, or the page
+  // unmounts, not while it shows: the read drops the token until it answers, and would take the dialog with it.
+  const { arm: readOrderAgainOnClose, fire: readIfOrdered } = useReadOnClose(invalidateShopQueries);
+  const closeOrderBuy = () => {
+    setBuyingOrder(null);
+    readIfOrdered();
+  };
   const [buyingMixed, setBuyingMixed] = useState<{ line: CartAddInput; offer: PurchaseOffer; mixed: MixedPayment } | null>(null);
   // Buy now's dialog (upstream's BuyModal); `resume` when the page is back from the credits top-up it started. The query
   // alone opens nothing: only this tab's record of the purchase this account confirmed does (credits/returns.ts).
@@ -483,6 +501,28 @@ export default function ItemDetail() {
     if (handoff) setBuyNow({ resume: { account: handoff.account, lineId: handoff.lineId, credits: handoff.credits } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.search, session.kind, account]);
+  // A LAND token's page is LandBranch: fetch it with the token. Signed in, a buy click opens a dialog over the page:
+  // fetch the dialogs once the browser is idle, so the click does not wait for their code.
+  const landToken = isTokenRoute && !!landCategoryOf(contractAddress);
+  useEffect(() => {
+    if (landToken) void LandBranch.preload();
+  }, [landToken]);
+  const buysOverPage = buysInPlace && session.kind !== "signedOut";
+  useEffect(() => {
+    if (!buysOverPage) return;
+    const preload = () => {
+      void BuyModal.preload();
+      void CombinedBuy.preload();
+      if (isTokenRoute) void LegacyOrderBuy.preload();
+    };
+    const w = window as IdleWindow;
+    if (w.requestIdleCallback) {
+      const handle = w.requestIdleCallback(preload, { timeout: 3000 });
+      return () => w.cancelIdleCallback?.(handle);
+    }
+    const timer = window.setTimeout(preload, 1000);
+    return () => window.clearTimeout(timer);
+  }, [buysOverPage, isTokenRoute]);
   const viewed = useRef<string | null>(null);
   useEffect(() => {
     if (!current.name || viewed.current === current.id) return;
@@ -500,10 +540,12 @@ export default function ItemDetail() {
     return (
       <div className="shop-page" data-testid="item-not-found">
         <EmptyState
+          appearance="shop"
+          titleAs="h2"
           icon={<Icon name="cart" size={44} />}
           title={t("itemDetail.notAvailableTitle")}
           subtitle={t("itemDetail.notAvailableBody")}
-          actions={[{ label: t("notFound.cta"), onClick: () => navigate(`${SHOP_BASE}/items`) }]}
+          actions={<Button size="md" onClick={() => navigate(`${SHOP_BASE}/items`)}>{t("notFound.cta")}</Button>}
         />
       </div>
     );
@@ -550,7 +592,7 @@ export default function ItemDetail() {
   const unitsLeft = showCompareAt ? saleUnitsHint(current.saleUnitsLeft) : null;
   const owns = isTokenRoute && !!ownedQ.data;
   const ownedCount = ownedCountQ.data ?? 0;
-  const description = descQ.data ?? "";
+  const description = meta?.description ?? "";
   const utility = meta?.utility ?? null;
   const network = current.chainId === 1 || current.chainId === 11_155_111 ? "ethereum" : "polygon";
   const resales = (resalesQ.data ?? []).filter((r) => r.tokenId !== routeTokenId || !isTokenRoute);
@@ -644,13 +686,13 @@ export default function ItemDetail() {
                 {favItemId ? <FavoriteButton contractAddress={contractAddress} itemId={favItemId} name={current.name} placement="title" /> : null}
               </div>
               <div className="shop-detail__chips">
-                <Tooltip label={rarityTip(rarity)} side="top" className="shop-pdp__tip">
+                <Tooltip anchor={rarityAnchor} label={rarityTip(rarity)} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
                   {rarityHref(rarity) ? (
-                    <Link className="shop-detail__chip" data-variant="rarity" to={rarityHref(rarity)!} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties} data-testid="detail-rarity-link">
+                    <Link ref={setRarityAnchor} className="shop-detail__chip" data-variant="rarity" to={rarityHref(rarity)!} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties} data-testid="detail-rarity-link">
                       {rarityLabel(rarity)}
                     </Link>
                   ) : (
-                    <span className="shop-detail__chip" data-variant="rarity" tabIndex={0} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties}>
+                    <span ref={setRarityAnchor} className="shop-detail__chip" data-variant="rarity" tabIndex={0} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties}>
                       {rarityLabel(rarity)}
                     </span>
                   )}
@@ -740,7 +782,7 @@ export default function ItemDetail() {
                   {collectionQ.data?.name ? (
                     <DetailCollection contractAddress={contractAddress} name={collectionQ.data.name} thumbnails={collectionThumbs} label={(name) => <>{t("itemDetail.collection")} {name}</>} />
                   ) : collectionPending ? (
-                    <BadgeSkeleton testId="collection-loading" />
+                    <ShopBadgeSkeleton testId="collection-loading" />
                   ) : null}
                   {showOwner ? (
                     <div className="shop-pdp__col">
@@ -819,8 +861,8 @@ export default function ItemDetail() {
                       <div className="shop-pay__pricecol">
                         <div className="shop-pay__price" data-variant="none" data-testid="item-price">
                           <span>{outOfStock ? t("itemDetail.soldOut") : t("itemDetail.notForSale")}</span>
-                          <Tooltip label={NOT_FOR_SALE_HINT} side="top" className="shop-pdp__tip">
-                            <span className="shop-pay__info" tabIndex={0} role="img" aria-label={NOT_FOR_SALE_HINT}>
+                          <Tooltip anchor={availabilityAnchor} label={NOT_FOR_SALE_HINT} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
+                            <span ref={setAvailabilityAnchor} className="shop-pay__info" tabIndex={0} role="img" aria-label="Availability information" aria-description={NOT_FOR_SALE_HINT}>
                               <Icon name="info" size={14} />
                             </span>
                           </Tooltip>
@@ -880,7 +922,9 @@ export default function ItemDetail() {
       </div>
 
       {marketplace && isTokenRoute && (current.category === "parcel" || current.category === "estate") ? (
-        <LandBranch contractAddress={contractAddress} tokenId={routeTokenId!} viewer={account} />
+        <Suspense fallback={null}>
+          <LandBranch contractAddress={contractAddress} tokenId={routeTokenId!} viewer={account} />
+        </Suspense>
       ) : null}
 
       {showResales ? (
@@ -894,7 +938,7 @@ export default function ItemDetail() {
         <LatestSales contractAddress={contractAddress} tokenId={isTokenRoute ? routeTokenId! : undefined} itemId={isTokenRoute ? undefined : pageItemId!} />
       ) : null}
 
-      <SuggestedForYouRow exclude={personalExclude} title={pdpText("itemDetail.becauseYouOwn")} first={PERSONAL_RAIL_SIZE} />
+      <SuggestedForYouRow exclude={personalExclude} title={pdpText("itemDetail.becauseYouOwn")} show={PERSONAL_RAIL_SIZE} />
       {personalHidden !== null && rail.items.length > 0 ? (
         <Rail
           title={rail.isCollectionOnly ? t("itemDetail.moreFromCollection") : t("itemDetail.youMightAlsoLike")}
@@ -909,35 +953,47 @@ export default function ItemDetail() {
 
       {!isLand ? <PhotoReel contractAddress={contractAddress} itemId={pageItemId} /> : null}
 
-      {buyNow && inPlace && cartInput ? (
-        <BuyModal
-          line={{ ...cartInput, seen: offer ?? null }}
-          returnPath={itemHref}
-          resume={buyNow.resume}
-          onResumeUsed={() => setBuyNow((b) => (b ? { resume: null } : b))}
-          onClose={() => setBuyNow(null)}
-        />
-      ) : null}
-      {buyingMixed ? (
-        <CombinedBuy
-          line={buyingMixed.line}
-          offer={buyingMixed.offer}
-          mixed={buyingMixed.mixed}
-          onClose={() => setBuyingMixed(null)}
-          onDone={() => invalidateShopQueries()}
-        />
-      ) : null}
-      {buyingOrder && routeTokenId ? (
-        <LegacyOrderBuy
-          name={current.name}
-          contractAddress={contractAddress}
-          tokenId={routeTokenId}
-          order={buyingOrder.order}
-          quoted={buyingOrder.quoted}
-          onClose={() => setBuyingOrder(null)}
-          onDone={() => invalidateShopQueries()}
-        />
-      ) : null}
+      <DialogBoundary
+        onClose={() => {
+          setBuyNow(null);
+          setBuyingMixed(null);
+          // Through the order dialog's own close: an order that went out before the error still has the page read again.
+          closeOrderBuy();
+        }}
+      >
+        <Suspense fallback={null}>
+          {buyNow && inPlace && cartInput ? (
+            <BuyModal
+              line={{ ...cartInput, seen: offer ?? null }}
+              returnPath={itemHref}
+              resume={buyNow.resume}
+              onResumeUsed={() => setBuyNow((b) => (b ? { resume: null } : b))}
+              onClose={() => setBuyNow(null)}
+            />
+          ) : null}
+          {buyingMixed ? (
+            <CombinedBuy
+              line={buyingMixed.line}
+              offer={buyingMixed.offer}
+              mixed={buyingMixed.mixed}
+              onClose={() => setBuyingMixed(null)}
+              onDone={() => invalidateShopQueries()}
+            />
+          ) : null}
+          {buyingOrder && routeTokenId ? (
+            <LegacyOrderBuy
+              name={current.name}
+              contractAddress={contractAddress}
+              tokenId={routeTokenId}
+              order={buyingOrder.order}
+              quoted={buyingOrder.quoted}
+              onClose={closeOrderBuy}
+              onDone={readOrderAgainOnClose}
+              onPending={readOrderAgainOnClose}
+            />
+          ) : null}
+        </Suspense>
+      </DialogBoundary>
     </div>
   );
 }

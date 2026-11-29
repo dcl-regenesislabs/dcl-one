@@ -1,37 +1,36 @@
 {
-  "schema": 1,
-  "lockHash": "0917fffef0085ef749f8a9ab60565b2b88f4d2ba16dc8f5ffca627e860c940e7",
+  "schema": 2,
+  "portInputHash": "c83ef74828817d8c9c67b4b3436788fe9be05ae65f8331178056dad4b89888e0",
   "fdsRevision": "9c6dfbe61b2c218ff0b820841aac722df4ebd8aa",
   "snapshotRevision": "9c6dfbe61b2c218ff0b820841aac722df4ebd8aa",
-  "figmaTree": "cd3203f2b5d87350f43b983ecff415168de12af2",
   "checks": {
     "fetch-source": {
       "result": "pass",
-      "detail": "verified existing pinned cache - 544 files match its revision and digest table"
+      "detail": "Verified 544 cache files against the pinned revision and digest table"
     },
     "deviations": {
       "result": "pass",
-      "detail": "run on this tree: 437 files match the lock, every difference names a code"
+      "detail": "473 tooling pins, 39 foundation origins and 2 component outputs pass the common guard"
     },
     "diff": {
       "result": "pass",
-      "detail": "run on this tree: 0 added, 0 changed, 0 removed, no ledger issues"
+      "detail": "Fresh diff reports 0 added, 0 changed, 0 removed and no ledger issues"
     },
     "check-mappings": {
       "result": "pass",
-      "detail": "ok true, 0 mappings checked"
+      "detail": "Fresh check passes with 46 public mappings and no errors"
     },
     "review-manifest": {
       "result": "pass",
-      "detail": "catalog unchanged after regeneration"
+      "detail": "Fresh catalog regeneration is byte-identical, 46 components"
     },
     "navbar-bounds": {
       "result": "pass",
-      "detail": "19 of 19 targeted navbar bounds checks pass"
+      "detail": "Fresh public NavBar build passes 90 bounds checks"
     },
     "install": {
       "result": "pass",
-      "detail": "run on this tree: clean private-stage install matches all 39 tracked files, a second install changes nothing"
+      "detail": "Private and canonical installs reproduce 39 foundation and 2 component files with no-op repeats"
     }
   }
 }

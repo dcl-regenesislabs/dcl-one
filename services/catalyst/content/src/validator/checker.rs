@@ -124,12 +124,13 @@ pub async fn validate_scene_access(
     ValidationResponse::from_errors(errors)
 }
 
-pub async fn validate_profile_access(
-    deployment: &Deployment<'_>,
+/// The profile pointer must be the single signer address (or a `default*`
+/// pointer signed by Decentraland), and the avatar identity fields must name it.
+fn validate_profile_pointer(
+    entity: &Entity,
     checker: &dyn BlockchainChecker,
     deployer_address: &str,
 ) -> ValidationResponse {
-    let entity = &deployment.entity;
     let pointers = &entity.pointers;
 
     if pointers.len() != 1 {
@@ -163,10 +164,18 @@ pub async fn validate_profile_access(
         ));
     }
 
-    let identity =
-        validate_profile_identity_fields(entity.metadata.as_ref(), entity.timestamp, &pointer);
-    if !identity.is_ok() {
-        return identity;
+    validate_profile_identity_fields(entity.metadata.as_ref(), entity.timestamp, &pointer)
+}
+
+pub async fn validate_profile_access(
+    deployment: &Deployment<'_>,
+    checker: &dyn BlockchainChecker,
+    deployer_address: &str,
+) -> ValidationResponse {
+    let entity = &deployment.entity;
+    let pointer = validate_profile_pointer(entity, checker, deployer_address);
+    if !pointer.is_ok() || entity.pointers[0].to_lowercase().starts_with("default") {
+        return pointer;
     }
 
     if entity.timestamp >= adr_timestamps::ADR_75
@@ -191,6 +200,9 @@ pub async fn validate_profile_access(
                             deployer_address.to_lowercase()
                         ));
                     }
+                }
+                Err(e @ ValidatorError::TooManyItems(_)) => {
+                    return ValidationResponse::fail(format!("Error checking name ownership: {e}"));
                 }
                 Err(e) => {
                     return undecided("name ownership", "Error checking name ownership.", &e);
@@ -233,39 +245,23 @@ pub async fn validate_profile_access(
     ValidationResponse::Ok
 }
 
+/// The chain-free part of the access step, run under
+/// `IGNORE_BLOCKCHAIN_ACCESS_CHECKS`.
 pub fn validate_local_pointer_ownership(
     deployment: &Deployment<'_>,
+    checker: &dyn BlockchainChecker,
     deployer_address: &str,
 ) -> ValidationResponse {
     let entity = &deployment.entity;
-    let deployer = deployer_address.to_lowercase();
+    if entity.timestamp <= adr_timestamps::LEGACY_CONTENT_MIGRATION
+        && checker.is_address_owned_by_decentraland(deployer_address)
+    {
+        return ValidationResponse::Ok;
+    }
     match entity.entity_type {
-        EntityType::Profile => {
-            if let Some(p) = entity.pointers.first() {
-                let p = p.to_lowercase();
-                if !p.starts_with("default") && crate::auth::is_eth_address(&p) && p != deployer {
-                    return ValidationResponse::fail(format!(
-                        "You can only alter your own profile. The pointer address and the \
-                         signer address are different (pointer:{p} signer: {deployer})"
-                    ));
-                }
-            }
-            ValidationResponse::Ok
-        }
+        EntityType::Profile => validate_profile_pointer(entity, checker, deployer_address),
         EntityType::Store => validate_store_access(deployment, deployer_address),
-        EntityType::Outfits => {
-            if let Some(p) = entity.pointers.first() {
-                let p = p.to_lowercase();
-                let addr = p.split(':').next().unwrap_or("");
-                if crate::auth::is_eth_address(addr) && addr != deployer {
-                    return ValidationResponse::fail(format!(
-                        "You can only alter your own outfits. The address of the pointer and \
-                         the signer address are different (pointer:{p} signer: {deployer})."
-                    ));
-                }
-            }
-            ValidationResponse::Ok
-        }
+        EntityType::Outfits => validate_outfits_pointer(&entity.pointers, deployer_address),
         _ => ValidationResponse::Ok,
     }
 }
@@ -308,14 +304,8 @@ pub fn validate_store_access(
     ValidationResponse::Ok
 }
 
-pub async fn validate_outfits_access(
-    deployment: &Deployment<'_>,
-    checker: &dyn BlockchainChecker,
-    deployer_address: &str,
-) -> ValidationResponse {
-    let entity = &deployment.entity;
-    let pointers = &entity.pointers;
-
+/// The outfits pointer must be the single `<signer>:outfits`.
+fn validate_outfits_pointer(pointers: &[String], deployer_address: &str) -> ValidationResponse {
     if pointers.len() != 1 {
         return ValidationResponse::fail(format!(
             "Only one pointer is allowed when you create an Outfits. Received: {pointers:?}"
@@ -350,6 +340,20 @@ pub async fn validate_outfits_access(
              address are different (pointer:{pointer} signer: {}).",
             deployer_address.to_lowercase()
         ));
+    }
+
+    ValidationResponse::Ok
+}
+
+pub async fn validate_outfits_access(
+    deployment: &Deployment<'_>,
+    checker: &dyn BlockchainChecker,
+    deployer_address: &str,
+) -> ValidationResponse {
+    let entity = &deployment.entity;
+    let pointer = validate_outfits_pointer(&entity.pointers, deployer_address);
+    if !matches!(pointer, ValidationResponse::Ok) {
+        return pointer;
     }
 
     if let Some(metadata) = &entity.metadata {
@@ -407,6 +411,9 @@ pub async fn validate_outfits_access(
                             deployer_address.to_lowercase()
                         ));
                     }
+                }
+                Err(e @ ValidatorError::TooManyItems(_)) => {
+                    return ValidationResponse::fail(format!("Error checking name ownership: {e}"));
                 }
                 Err(e) => {
                     return undecided("name ownership", "Error checking name ownership.", &e);
@@ -782,6 +789,11 @@ fn extract_outfit_names_for_extra_slots(metadata: &serde_json::Value) -> Vec<Str
     names
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,7 +825,7 @@ mod tests {
         ] {
             assert!(
                 !matches!(
-                    validate_local_pointer_ownership(&d.view(), me),
+                    validate_local_pointer_ownership(&d.view(), &ItemChain::default(), me),
                     ValidationResponse::Ok
                 ),
                 "foreign {:?} pointer must be rejected even with chain checks off",
@@ -836,11 +848,33 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    validate_local_pointer_ownership(&d.view(), me),
+                    validate_local_pointer_ownership(&d.view(), &ItemChain::default(), me),
                     ValidationResponse::Ok
                 ),
                 "own/non-local {:?} pointer must pass the local gate",
                 d.entity.entity_type
+            );
+        }
+    }
+
+    #[test]
+    fn local_ownership_keeps_the_decentraland_profile_exceptions() {
+        let dcl = ItemChain {
+            grants: true,
+            ..ItemChain::default()
+        };
+        let me = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let default = ownership_deployment(EntityType::Profile, "default1");
+        let mut legacy = ownership_deployment(EntityType::Profile, "not-an-address");
+        legacy.entity.timestamp = adr_timestamps::LEGACY_CONTENT_MIGRATION;
+
+        assert!(validate_local_pointer_ownership(&default.view(), &dcl, me).is_ok());
+        assert!(validate_local_pointer_ownership(&legacy.view(), &dcl, me).is_ok());
+        for d in [&default, &legacy] {
+            assert!(
+                !validate_local_pointer_ownership(&d.view(), &ItemChain::default(), me).is_ok(),
+                "{:?} needs a Decentraland signer",
+                d.entity.pointers
             );
         }
     }
@@ -1097,18 +1131,33 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    /// The CPU time the calling thread has used. Unlike a wall clock, it
+    /// leaves out the time the thread waits for a core.
+    #[cfg(unix)]
+    #[allow(unsafe_code, reason = "libc call for the thread CPU clock")]
+    fn thread_cpu_time() -> std::time::Duration {
+        // SAFETY: timespec holds only integers, so all zeroes is a value of it.
+        let mut spec: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: clock_gettime writes one timespec into `spec`.
+        let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut spec) };
+        assert_eq!(status, 0, "{}", std::io::Error::last_os_error());
+        std::time::Duration::new(spec.tv_sec as u64, spec.tv_nsec as u32)
+    }
+
+    // One thread runs the whole check, so its CPU time is the cost of the check.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "current_thread")]
     async fn a_huge_pointer_list_is_refused_in_linear_time() {
         let pointers: Vec<String> = (0..200_000)
             .map(|i| format!("urn:decentraland:off-chain:base-avatars:item_{i}"))
             .collect();
         let refs: Vec<&str> = pointers.iter().map(String::as_str).collect();
-        let started = std::time::Instant::now();
+        let started = thread_cpu_time();
         let errors = item_access_errors(EntityType::Wearable, &refs).await;
+        let used = thread_cpu_time() - started;
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(10),
-            "took {:?}",
-            started.elapsed()
+            used < std::time::Duration::from_secs(10),
+            "used {used:?} of CPU time"
         );
         assert_eq!(errors.len(), 1);
         assert!(errors[0].starts_with(

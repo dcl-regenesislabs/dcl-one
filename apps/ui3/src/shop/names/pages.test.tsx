@@ -2,8 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import type { Hex } from "viem";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { setSplitPaymentForTests } from "@shop/payment/present";
 
-import { LAND_NETWORKS } from "../land/contracts";
+import { LAND_NETWORKS } from "@shop/land/contracts";
 import { erc20Abi } from "../land/evm";
 import { NET, nameResult } from "../land/fixtures";
 import { fakeWallet, stubClient, type Answer } from "../land/testkit";
@@ -81,6 +82,15 @@ const type = (value: string) => fireEvent.change(screen.getByRole("textbox", { n
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.restoreAllMocks());
+
+
+// The split (Credits and MANA together) follows its rollout (`dapps-shop-credits-mana-split`), off unless a render says
+// on: these tests cover it as it runs once it is offered.
+let undoSplit: () => void = () => {};
+beforeEach(() => {
+  undoSplit = setSplitPaymentForTests(true);
+});
+afterEach(() => undoSplit());
 
 describe("NAME registration search", () => {
   it("sanitizes input and explains invalid, banned and taken NAMEs; a taken one points to the resale browse", async () => {
@@ -240,7 +250,8 @@ describe("the NAME buy dialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Re-enter the NAME" }), { target: { value: "nacho" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Buy" }));
-    expect(await screen.findByRole("dialog", { name: "Purchase complete!" })).toBeInTheDocument();
+    const done = await screen.findByRole("dialog", { name: "Purchase complete!" });
+    expect(within(done).getByRole("link", { name: "Use it for your World" })).toHaveAttribute("href", "/download/creator-hub");
     expect(wallet.sent.map((t) => [t.to, t.fn])).toEqual([
       [MAINNET.mana, "approve"],
       [MAINNET.nameController, "register"],
@@ -288,12 +299,13 @@ describe("the NAME buy dialog", () => {
     expect(within(again).getByText(/You can still register it with MANA/)).toBeInTheDocument();
   });
 
-  it("offers the mixed rail only inside MANA, from the whole credits held plus Polygon MANA", async () => {
+  it("offers no Credits and MANA split: the credits node authorizes no part of a NAME", async () => {
     setup({ session: "web3", balanceCents: 3_000, polygonMana: 1_000n * MANA });
     const dialog = await open();
-    const mixed = await within(dialog).findByRole("radio", { name: /Credits and MANA/ });
-    expect(mixed.closest("label")!.textContent).toContain("300 Credits + 40 MANA");
-    expect(within(dialog).getAllByRole("radio")[0]).toBeChecked();
+    const radios = await within(dialog).findAllByRole("radio");
+    expect(radios[0]).toBeChecked();
+    expect(radios.map((r) => r.closest("label")!.textContent)).not.toContainEqual(expect.stringMatching(/Credits and MANA/));
+    expect(within(dialog).queryByRole("radio", { name: /Credits and MANA/ })).toBeNull();
   });
 });
 
@@ -357,7 +369,7 @@ describe("NAMEs being resold", () => {
       return { client, sent };
     };
 
-    it("asks for the range in wei and keeps MANA in the URL", async () => {
+    it("asks for the range in MANA, the unit /v1/nfts reads, and keeps it in the URL", async () => {
       const { sent } = browse("/shop/names?section=resale");
       await screen.findByRole("link", { name: "Nacho.dcl.eth, 5 MANA" });
       expect([sent()[0]!.get("minPrice"), sent()[0]!.get("maxPrice")]).toEqual([null, null]);
@@ -365,7 +377,7 @@ describe("NAMEs being resold", () => {
       fireEvent.change(screen.getByRole("textbox", { name: "Maximum price in MANA" }), { target: { value: " 20 " } });
       fireEvent.submit(screen.getByRole("form", { name: "Price in MANA" }));
       await waitFor(() => expect(sent()).toHaveLength(2));
-      expect([sent()[1]!.get("minPrice"), sent()[1]!.get("maxPrice")]).toEqual([(15n * MANA / 10n).toString(), (20n * MANA).toString()]);
+      expect([sent()[1]!.get("minPrice"), sent()[1]!.get("maxPrice")]).toEqual(["1.5", "20"]);
       const search = new URLSearchParams(screen.getByTestId("search").textContent!);
       expect([search.get("minPrice"), search.get("maxPrice"), search.get("section")]).toEqual(["1.5", "20", "resale"]);
     });
@@ -380,7 +392,7 @@ describe("NAMEs being resold", () => {
       expect(screen.getByTestId("search").textContent).not.toContain("minPrice");
       fireEvent.blur(max, { relatedTarget: null });
       await waitFor(() => expect(sent()).toHaveLength(2));
-      expect([sent()[1]!.get("minPrice"), sent()[1]!.get("maxPrice")]).toEqual([(3n * MANA).toString(), null]);
+      expect([sent()[1]!.get("minPrice"), sent()[1]!.get("maxPrice")]).toEqual(["3", null]);
     });
 
     it("restores a range from the URL and drops a bound that is not a MANA amount", async () => {
@@ -388,7 +400,7 @@ describe("NAMEs being resold", () => {
       await screen.findByRole("link", { name: "Nacho.dcl.eth, 5 MANA" });
       expect(screen.getByRole("textbox", { name: "Minimum price in MANA" })).toHaveValue("2");
       expect(screen.getByRole("textbox", { name: "Maximum price in MANA" })).toHaveValue("");
-      expect([sent()[0]!.get("minPrice"), sent()[0]!.get("maxPrice")]).toEqual([(2n * MANA).toString(), null]);
+      expect([sent()[0]!.get("minPrice"), sent()[0]!.get("maxPrice")]).toEqual(["2", null]);
     });
 
     it("holds back a bound that is not an amount, or a minimum above the maximum, and says why", async () => {
@@ -426,7 +438,7 @@ describe("NAMEs being resold", () => {
       fireEvent.change(max, { target: { value: " 8 " } });
       fireEvent.submit(form);
       await waitFor(() => expect(sent()).toHaveLength(2));
-      expect([sent()[1]!.get("minPrice"), sent()[1]!.get("maxPrice"), sent()[1]!.get("isOnSale")]).toEqual([null, (8n * MANA).toString(), "true"]);
+      expect([sent()[1]!.get("minPrice"), sent()[1]!.get("maxPrice"), sent()[1]!.get("isOnSale")]).toEqual([null, "8", "true"]);
       expect([min, max].map((b) => (b as HTMLInputElement).value)).toEqual(["", "8"]);
     });
 

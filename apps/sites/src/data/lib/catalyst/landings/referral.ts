@@ -1,18 +1,15 @@
 import { z } from "zod";
 
-import { getJSON } from "../client";
+import { CatalystError, getJSON } from "../client";
 import type { GetOptions } from "../client";
-import { shortAddress, ETH_ADDRESS_RE } from "../format/address";
-import { NameColorSchema } from "../generated-schemas/communities";
-
-const Color3Schema = NameColorSchema.partial().optional();
+import { ETH_ADDRESS_RE } from "../format/address";
 
 const AvatarSchema = z.object({
   userId: z.string().optional(),
   name: z.string().optional(),
   ethAddress: z.string().optional(),
   hasClaimedName: z.boolean().optional(),
-  nameColor: z.union([z.string(), Color3Schema]).optional(),
+  avatar: z.object({ snapshots: z.object({ face256: z.string().nullish() }).nullish() }).nullish(),
 });
 
 const ProfileLambdaSchema = z.object({
@@ -20,62 +17,50 @@ const ProfileLambdaSchema = z.object({
 });
 type ProfileLambda = z.infer<typeof ProfileLambdaSchema>;
 
-const ReferralTierSchema = z.object({
-  tier: z.number(),
-  invitesAccepted: z.number(),
-  rarity: z.string(),
-  description: z.string(),
-});
-
-export const ReferralStateSchema = z.object({
-  invitedUsers: z.number(),
-  invitedUsersAccepted: z.number(),
-  currentTier: z.number(),
-  nextTier: z.number(),
-  tiers: z.array(ReferralTierSchema),
-});
-export type ReferralState = z.infer<typeof ReferralStateSchema>;
-
 export type ReferrerVM = {
-  name: string;
+  /** The inviter's display name, as decentraland.org shows it: the profile's first avatar name, trimmed. */
+  name: string | null;
   address: string | null;
   hasClaimedName: boolean;
   resolved: boolean;
+  /** The avatar's 256px face snapshot as the profile names it; the invite's card resolves it through `faceUrl`. */
+  face256: string | null;
 };
 
-function truncateAddress(addr: string): string {
-  return shortAddress(addr);
-}
-
-function toReferrerVM(profile: ProfileLambda): ReferrerVM | null {
+function toReferrerVM(profile: ProfileLambda, address: string): ReferrerVM {
   const a = profile.avatars[0];
-  if (!a) return null;
-  const claimed = Boolean(a.hasClaimedName && a.name);
-  const address = a.ethAddress ? a.ethAddress.toLowerCase() : null;
-  const name = claimed
-    ? (a.name as string)
-    : address
-      ? truncateAddress(address)
-      : "A friend";
-  return { name, address, hasClaimedName: claimed, resolved: true };
+  const name = a?.name?.trim() || null;
+  const face = a?.avatar?.snapshots?.face256?.trim();
+  return {
+    name,
+    address,
+    hasClaimedName: Boolean(a?.hasClaimedName && name),
+    resolved: Boolean(a),
+    face256: face || null,
+  };
 }
 
-export function referrerFromParam(param: string): ReferrerVM {
-  const p = param.trim();
-  if (ETH_ADDRESS_RE.test(p)) {
-    return { name: truncateAddress(p.toLowerCase()), address: p.toLowerCase(), hasClaimedName: false, resolved: false };
-  }
-  return { name: p || "A friend", address: null, hasClaimedName: false, resolved: false };
+export function referrerFromAddress(address: string | null): ReferrerVM {
+  return { name: null, address, hasClaimedName: false, resolved: false, face256: null };
+}
+
+/** The wallet an invite names: the address itself, or the owner of the NAME. None when the NAME has no owner; a lookup that fails throws. */
+export async function resolveReferrerAddress(referrer: string, opts: GetOptions = {}): Promise<string | null> {
+  const p = referrer.trim();
+  if (ETH_ADDRESS_RE.test(p)) return p.toLowerCase();
+  if (!p) return null;
+  const raw = await getJSON<{ owner?: unknown } | null>(`/lambdas/names/${encodeURIComponent(p)}/owner`, opts).catch((err) => {
+    if (err instanceof CatalystError && err.status === 404) return null;
+    throw err;
+  });
+  return raw?.owner ? String(raw.owner).toLowerCase() : null;
 }
 
 export async function fetchReferrerProfile(
   address: string,
   opts: GetOptions = {},
-): Promise<ReferrerVM | null> {
-  const raw = await getJSON<unknown>(
-    `/lambdas/profiles/${encodeURIComponent(address.toLowerCase())}`,
-    opts,
-  );
-  const profile = ProfileLambdaSchema.parse(raw);
-  return toReferrerVM(profile);
+): Promise<ReferrerVM> {
+  const lower = address.toLowerCase();
+  const raw = await getJSON<unknown>(`/lambdas/profiles/${encodeURIComponent(lower)}`, opts);
+  return toReferrerVM(ProfileLambdaSchema.parse(raw), lower);
 }

@@ -11,15 +11,12 @@ import {
 } from '../src/capture/image-metadata-scan.js'
 import { readMaterialized } from '../src/lfs.js'
 
-// Gate: no raster under library/ui/figma (the frozen test capture included), or in the public component
-// assets, may carry non-rendering metadata (tEXt, iTXt, zTXt, eXIf, tIME). The public allowlist holds
-// exactly the owner-approved NavBar assets; an entry that becomes clean must be removed.
+// Tracked tooling and installed component assets must be free of non-rendering image metadata.
+// The public mock assets and their metadata exceptions were retired together.
 const repoRoot = path.resolve(import.meta.dirname, '../../../..')
 const PUBLIC_ASSETS = 'library/ui/components/assets/'
-const EXPIRY = 'NavBar re-promotion'
-// The 12 promoted NavBar assets under the owner-approved exception (2026-11-05). Changing this
-// list is a scope decision, not a test fix.
-const APPROVED_PUBLIC_EXCEPTIONS = [].map((name) => `${PUBLIC_ASSETS}${name}.svg`)
+// Images shared by the public components.
+const SHARED_ASSETS = 'library/ui/assets/'
 
 // Tracked files plus new, not-ignored ones, so the gate also holds before a change is committed.
 const files = execFileSync(
@@ -31,7 +28,8 @@ const files = execFileSync(
     '--others',
     '--exclude-standard',
     'library/ui/figma',
-    PUBLIC_ASSETS
+    PUBLIC_ASSETS,
+    SHARED_ASSETS
   ],
   { cwd: repoRoot }
 )
@@ -71,17 +69,16 @@ describe('image metadata gate', () => {
     expect(undercounted).toEqual([])
   }, 180_000)
 
-  it('should allow exactly the 12 owner-approved public NavBar assets, each with a reason and an expiry', async () => {
-    const allow = await allowlist()
+  it('should scan the images shared by the public components', () => {
+    expect(files.filter((file) => file.startsWith(SHARED_ASSETS) && /\.webp$/.test(file))).toEqual([
+      'library/ui/assets/custom-welcome-background.webp',
+      'library/ui/assets/logo-pattern.webp',
+      'library/ui/assets/skeleton-sweep.webp',
+      'library/ui/assets/slider-handle.webp'
+    ])
+  })
 
-    // The exact approved set, not a count: a substituted or duplicated path fails here.
-    expect(allow.files.map((entry) => entry.path)).toEqual(APPROVED_PUBLIC_EXCEPTIONS)
-    expect(new Set(allow.files.map((entry) => entry.path)).size).toBe(allow.files.length)
-    for (const entry of allow.files) {
-      expect(entry.path.startsWith(PUBLIC_ASSETS) && entry.path.endsWith('.svg')).toBe(true)
-      expect(entry.reason).toMatch(/NavBar/)
-      expect(entry.reason).toMatch(/Owner-approved exception \(2026-11-05\)/)
-      expect(entry.expires).toBe(EXPIRY)
-    }
+  it('should require the actual image metadata allowlist to contain no public asset exception', async () => {
+    expect((await allowlist()).files).toEqual([])
   })
 })

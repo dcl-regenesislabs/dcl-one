@@ -59,7 +59,9 @@ fn prepare(snapshot: &Value, signer: &str) -> Result<LinkedPublicationPreparatio
     let urn = draft
         .urn
         .ok_or_else(|| ApiError::bad_request("Choose a linked collection"))?;
-    let provider = urn.rsplit_once(':').unwrap().0;
+    let Some((provider, _)) = urn.rsplit_once(':') else {
+        return Err(ApiError::bad_request("Invalid linked collection URN"));
+    };
     if collection["third_party_id"].as_str() != Some(provider) {
         return Err(ApiError::bad_request(
             "Collection provider does not match its URN",
@@ -249,7 +251,8 @@ impl ItemsComponent {
         cheque.verify(
             signer,
             &state.preparation.third_party_id,
-            state.preparation.item_ids.len() as u32,
+            // Saturating never matches a signed count, so the cheque is refused.
+            u32::try_from(state.preparation.item_ids.len()).unwrap_or(u32::MAX),
             &state.salt,
         )?;
         if let Some(existing) = &state.cheque {

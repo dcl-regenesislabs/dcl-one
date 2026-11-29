@@ -2,7 +2,43 @@
 //! for it. Contract: `services/catalyst/docs/comms/multiplayer-hosting-channels.md`, "Pulse grant
 //! renewal".
 
-use comms::pulse::grant::GrantEvent;
+use comms::pulse::grant::{GrantEvent, ListenerGrant, PulseListenerGrants};
+
+/// `add-scene`'s `pulseGrant`, and the event to emit for it. Ignored unless grants are required;
+/// a re-sent `add-scene` without one keeps the stored grant.
+pub fn add_scene_grant(
+    grants: &mut PulseListenerGrants,
+    scene: &str,
+    grant: Option<ListenerGrant>,
+) -> Option<serde_json::Value> {
+    if !grants.is_required() {
+        return None;
+    }
+    match grant {
+        Some(grant) => {
+            grants.set(scene, grant);
+            None
+        }
+        None if !grants.has(scene) => Some(serde_json::json!({
+            "type": "error", "scene": scene, "error": "pulse grant missing"
+        })),
+        None => None,
+    }
+}
+
+/// `pulse-grant-response`: stored only for a scene still hosted, when grants are required.
+pub fn grant_response(
+    grants: &mut PulseListenerGrants,
+    scene: Option<String>,
+    grant: Option<ListenerGrant>,
+    hosted: impl Fn(&str) -> bool,
+) {
+    if let (true, Some(scene), Some(grant)) = (grants.is_required(), scene, grant) {
+        if hosted(&scene) {
+            grants.set(&scene, grant);
+        }
+    }
+}
 
 /// The `@bevy-ctl` event for `event`. A second refusal reports the scene broken.
 pub fn grant_control_event(event: &GrantEvent) -> serde_json::Value {
@@ -61,5 +97,66 @@ mod tests {
             "the guest wallet signs its own chain"
         );
         assert!(wallet.is_guest(), "no delegation: the root address signs");
+    }
+
+    fn grant(signature: &str) -> ListenerGrant {
+        ListenerGrant {
+            payload: "grant".into(),
+            signature: signature.into(),
+        }
+    }
+
+    #[test]
+    fn add_scene_stores_the_grant_and_a_resend_keeps_it() {
+        let mut grants = PulseListenerGrants::required();
+        assert_eq!(add_scene_grant(&mut grants, "h", Some(grant("0x1"))), None);
+        assert_eq!(
+            add_scene_grant(&mut grants, "h", None),
+            None,
+            "re-sent without one"
+        );
+        assert_eq!(grants.listened(), Some(("h", &grant("0x1"))));
+        assert_eq!(add_scene_grant(&mut grants, "h", Some(grant("0x2"))), None);
+        assert_eq!(grants.listened(), Some(("h", &grant("0x2"))));
+    }
+
+    #[test]
+    fn a_missing_required_grant_is_reported() {
+        let mut grants = PulseListenerGrants::required();
+        assert_eq!(
+            add_scene_grant(&mut grants, "h", None),
+            Some(
+                serde_json::json!({"type": "error", "scene": "h", "error": "pulse grant missing"})
+            )
+        );
+        assert!(!grants.has("h"));
+    }
+
+    #[test]
+    fn without_the_flag_grants_are_ignored() {
+        let mut grants = PulseListenerGrants::default();
+        assert_eq!(add_scene_grant(&mut grants, "h", None), None);
+        assert_eq!(add_scene_grant(&mut grants, "h", Some(grant("0x1"))), None);
+        grant_response(&mut grants, Some("h".into()), Some(grant("0x1")), |_| true);
+        assert!(!grants.has("h"));
+    }
+
+    #[test]
+    fn a_response_is_stored_only_for_a_hosted_scene() {
+        let mut grants = PulseListenerGrants::required();
+        grant_response(
+            &mut grants,
+            Some("gone".into()),
+            Some(grant("0x1")),
+            |scene| scene == "h",
+        );
+        assert!(!grants.has("gone"));
+        grant_response(&mut grants, Some("h".into()), Some(grant("0x1")), |scene| {
+            scene == "h"
+        });
+        assert!(grants.has("h"));
+        grant_response(&mut grants, None, Some(grant("0x2")), |_| true);
+        grant_response(&mut grants, Some("h".into()), None, |_| true);
+        assert_eq!(grants.listened(), Some(("h", &grant("0x1"))));
     }
 }

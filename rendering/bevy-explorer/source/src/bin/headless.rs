@@ -71,6 +71,11 @@ struct Args {
     #[arg(long, help_heading = HEADLESS)]
     orchestrated: bool,
 
+    /// Open the Pulse listener only with a scene-listener grant from `add-scene`, and announce
+    /// only the scene it covers; --orchestrated only
+    #[arg(long, help_heading = HEADLESS)]
+    require_pulse_grant: bool,
+
     /// Exit cleanly after this many seconds
     #[arg(long, value_name = "secs", help_heading = HEADLESS)]
     timeout: Option<f32>,
@@ -175,6 +180,9 @@ fn parse_args() -> Args {
     // mirror hammurabi's worker env contract (PROCESS_STORAGE_DELEGATION)
     if args.storage_delegation.is_none() {
         args.storage_delegation = std::env::var("PROCESS_STORAGE_DELEGATION").ok();
+    }
+    if args.require_pulse_grant && !args.orchestrated {
+        usage_error("--require-pulse-grant is an --orchestrated flag");
     }
     if args.pulse_realm.is_some() && args.orchestrated {
         usage_error(
@@ -501,8 +509,10 @@ fn main() -> AppExit {
                     emit_failed_scene_status,
                 ),
             );
-        // the Pulse listener opens a session only with a grant from the orchestrator
-        app.insert_resource(comms::pulse::grant::PulseListenerGrants::required());
+        if args.require_pulse_grant {
+            // the Pulse listener opens a session only with a grant from the orchestrator
+            app.insert_resource(comms::pulse::grant::PulseListenerGrants::required());
+        }
         ctl_emit(&starting);
     } else if args.server_mode {
         // before the scene loads: the lifecycle spawns the SceneHash, loading starts next frame
@@ -950,13 +960,10 @@ fn drain_control_commands(
                 if let Some(encoded) = &storage_delegation {
                     store_delegation(&scene_id, encoded, &mut delegations);
                 }
-                // a re-sent add-scene keeps the grant it does not replace
-                match pulse_grant {
-                    Some(grant) => grants.set(&scene_id, grant),
-                    None if !grants.has(&scene_id) => ctl_emit(&serde_json::json!({
-                        "type": "error", "scene": scene_id, "error": "pulse grant missing"
-                    })),
-                    None => {}
+                if let Some(event) =
+                    webgpu_build::headless::add_scene_grant(&mut grants, &scene_id, pulse_grant)
+                {
+                    ctl_emit(&event);
                 }
                 scene_realms.0.insert(scene_id.clone(), realm);
                 ctl_emit(&serde_json::json!({"type": "scene-added", "scene": scene_id}));
@@ -1023,12 +1030,9 @@ fn drain_control_commands(
                 }
             }
             ControlCommand::PulseGrantResponse { scene_id, grant } => {
-                // only for a scene still hosted
-                if let (Some(scene_id), Some(grant)) = (scene_id, grant) {
-                    if orch.wanted.contains_key(&scene_id) {
-                        grants.set(&scene_id, grant);
-                    }
-                }
+                webgpu_build::headless::grant_response(&mut grants, scene_id, grant, |scene| {
+                    orch.wanted.contains_key(scene)
+                });
             }
         }
     }

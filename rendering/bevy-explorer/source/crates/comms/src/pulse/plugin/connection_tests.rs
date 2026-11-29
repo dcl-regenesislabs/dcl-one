@@ -48,7 +48,7 @@ pub(super) fn session_with_link(role: PulseRole) -> (PulseSession, PulseDriverCh
         initial_realm: None,
         teleport_owed: false,
         placed_realm: None,
-        grant_scene: None,
+        grant_carried: None,
         grant_refused: false,
         state: Connection::Connecting,
     };
@@ -1665,7 +1665,7 @@ fn granted(expires_in_secs: i64) -> crate::pulse::grant::ListenerGrant {
     let expiration = chrono::Utc::now() + chrono::TimeDelta::try_seconds(expires_in_secs).unwrap();
     crate::pulse::grant::ListenerGrant {
         payload: format!(
-            "Decentraland scene listener grant\nVersion: 1\nRealm: home\nSceneId: scene\nSession: 0x00\nParcels: 0,0\nExpiration: {}",
+            "Decentraland scene listener grant\nVersion: 1\nRealm: home\nSceneId: scene\nSession: 0x00\nRects: 0,0,0,0\nExpiration: {}",
             expiration.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         ),
         signature: "0x00".to_owned(),
@@ -1681,7 +1681,7 @@ fn a_refused_grant_waits_for_a_new_one() {
     let mut grants = PulseListenerGrants::required();
     grants.set("scene", granted(3600));
     harness.world.insert_resource(grants);
-    harness.session_mut().grant_scene = Some("scene".to_owned());
+    harness.session_mut().grant_carried = Some(("scene".to_owned(), "0x00".to_owned()));
 
     harness.report(PulseStatus::Disconnected(
         PulseDisconnect::SceneListenerGrantRejected,
@@ -1700,9 +1700,9 @@ fn a_refused_grant_waits_for_a_new_one() {
     );
 }
 
-/// Without a grant in use, a refusal is terminal like any other.
+/// A listener that needs no grant treats a refusal as terminal, like any other.
 #[test]
-fn a_refusal_without_a_grant_is_terminal() {
+fn a_refusal_without_a_required_grant_is_terminal() {
     let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
     harness.report(PulseStatus::Disconnected(
         PulseDisconnect::SceneListenerGrantRejected,
@@ -1754,7 +1754,10 @@ fn the_listener_handshake_carries_the_grant() {
         std::thread::sleep(Duration::from_millis(1));
         harness.pump_at(1.0);
     }
-    assert_eq!(harness.session().grant_scene.as_deref(), Some("scene"));
+    assert_eq!(
+        harness.session().grant_carried,
+        Some(("scene".to_owned(), "0x00".to_owned()))
+    );
     let frame = harness.driver.outbound.try_recv().unwrap();
     let message = pulse::ClientMessage::decode(frame.bytes.as_slice()).unwrap();
     let Some(pulse::client_message::Message::SceneListenerHandshake(handshake)) = message.message
@@ -1762,4 +1765,113 @@ fn the_listener_handshake_carries_the_grant() {
         panic!("a listener sends a listener handshake");
     };
     assert_eq!(handshake.grant, Some(grant.to_proto()));
+}
+
+/// Signs a listener handshake from `Idle` and returns it.
+fn signed_listener_handshake(harness: &mut Harness) -> pulse::SceneListenerHandshakeRequest {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    harness.pump_at(1.0);
+    while matches!(harness.session().state, Connection::Signing(_)) {
+        assert!(Instant::now() < deadline, "the handshake was never sent");
+        std::thread::sleep(Duration::from_millis(1));
+        harness.pump_at(1.0);
+    }
+    let frame = harness.driver.outbound.try_recv().unwrap();
+    match pulse::ClientMessage::decode(frame.bytes.as_slice())
+        .unwrap()
+        .message
+    {
+        Some(pulse::client_message::Message::SceneListenerHandshake(handshake)) => handshake,
+        other => panic!("expected a listener handshake, got {other:?}"),
+    }
+}
+
+/// Without `--require-pulse-grant` the listener behaves as before: a stored grant is not sent.
+#[test]
+fn an_optional_grant_is_not_sent() {
+    use crate::pulse::grant::PulseListenerGrants;
+    IoTaskPool::get_or_init(TaskPool::default);
+    let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
+    let mut wallet = Wallet::default();
+    wallet.finalize_as_guest();
+    harness.world.insert_resource(wallet);
+    let mut grants = PulseListenerGrants::default();
+    grants.set("scene", granted(3600));
+    harness.world.insert_resource(grants);
+    harness.session_mut().state = Connection::Idle;
+
+    let handshake = signed_listener_handshake(&mut harness);
+    assert_eq!(handshake.grant, None);
+    assert_eq!(harness.session().grant_carried, None);
+}
+
+/// A required listener never stops for good on reason 20, even with no grant in the handshake.
+#[test]
+fn a_required_listener_refused_without_a_grant_waits() {
+    use crate::pulse::grant::PulseListenerGrants;
+    let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
+    harness
+        .world
+        .insert_resource(PulseListenerGrants::required());
+    harness.report(PulseStatus::Disconnected(
+        PulseDisconnect::SceneListenerGrantRejected,
+    ));
+    harness.pump_at(2.0);
+    assert!(matches!(harness.session().state, Connection::Down { .. }));
+}
+
+/// A renewal that landed while the refused handshake was in flight is kept for the next dial.
+#[test]
+fn a_renewal_in_flight_survives_the_refusal() {
+    use crate::pulse::grant::{GrantEvent, PulseListenerGrants};
+    let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
+    let mut grants = PulseListenerGrants::required();
+    let mut renewal = granted(3600);
+    renewal.signature = "0x01".to_owned();
+    grants.set("scene", renewal.clone());
+    harness.world.insert_resource(grants);
+    harness.session_mut().grant_carried = Some(("scene".to_owned(), "0x00".to_owned()));
+
+    harness.report(PulseStatus::Disconnected(
+        PulseDisconnect::SceneListenerGrantRejected,
+    ));
+    harness.pump_at(2.0);
+
+    assert!(matches!(harness.session().state, Connection::Down { .. }));
+    let mut grants = harness.world.resource_mut::<PulseListenerGrants>();
+    assert_eq!(grants.listened(), Some(("scene", &renewal)));
+    assert_eq!(
+        grants.drain_events(),
+        [GrantEvent::Rejected("scene".to_owned())]
+    );
+}
+
+/// The scene is removed while the link comes up: no handshake is signed without a grant, and the
+/// session waits in `Down` instead.
+#[test]
+fn a_grant_removed_while_connecting_closes_to_down() {
+    use crate::pulse::grant::PulseListenerGrants;
+    let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
+    let mut wallet = Wallet::default();
+    wallet.finalize_as_guest();
+    harness.world.insert_resource(wallet);
+    let mut grants = PulseListenerGrants::required();
+    grants.set("scene", granted(3600));
+    harness.world.insert_resource(grants);
+    harness.session_mut().state = Connection::Connecting;
+    harness.session_mut().accepted = false;
+
+    harness
+        .world
+        .resource_mut::<PulseListenerGrants>()
+        .remove("scene");
+    harness.report(PulseStatus::Connected);
+    harness.pump_at(1.0);
+
+    assert!(matches!(harness.session().state, Connection::Down { .. }));
+    assert!(harness.session().link.is_none());
+    assert!(
+        harness.driver.outbound.try_recv().is_err(),
+        "nothing was signed"
+    );
 }

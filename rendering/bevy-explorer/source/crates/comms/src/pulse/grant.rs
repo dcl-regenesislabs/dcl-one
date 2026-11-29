@@ -56,6 +56,8 @@ struct Slot {
     grant: Option<ListenerGrant>,
     /// Pulse refused this scene's grant since it last accepted one.
     refused: bool,
+    /// The replacement was refused too and the scene reported broken: no more requests.
+    broken: bool,
     last_request_at: Option<f64>,
 }
 
@@ -63,7 +65,7 @@ struct Slot {
 /// grant, so the listener observes only the first scene holding one (a scene pod hosts one).
 #[derive(Resource, Default)]
 pub struct PulseListenerGrants {
-    /// Set on an orchestrated engine: without a grant no listener session opens.
+    /// Set by `--require-pulse-grant`: without a grant no listener session opens.
     required: bool,
     slots: BTreeMap<String, Slot>,
     events: Vec<GrantEvent>,
@@ -84,7 +86,9 @@ impl PulseListenerGrants {
 
     /// Stores a new grant for `scene`; the session open at the time keeps the one it has.
     pub fn set(&mut self, scene: &str, grant: ListenerGrant) {
-        self.slots.entry(scene.to_owned()).or_default().grant = Some(grant);
+        let slot = self.slots.entry(scene.to_owned()).or_default();
+        slot.grant = Some(grant);
+        slot.broken = false;
     }
 
     pub fn remove(&mut self, scene: &str) {
@@ -126,6 +130,23 @@ impl PulseListenerGrants {
         expires_at > now_ms
     }
 
+    /// Keeps asking, every [`REQUEST_THROTTLE_SECS`], for the grant of a required scene whose
+    /// grant was refused and not yet replaced, so a lost response does not leave it waiting.
+    pub fn poll(&mut self, now: f64) {
+        if !self.required {
+            return;
+        }
+        let waiting: Vec<String> = self
+            .slots
+            .iter()
+            .filter(|(_, slot)| slot.refused && !slot.broken && slot.grant.is_none())
+            .map(|(scene, _)| scene.clone())
+            .collect();
+        for scene in waiting {
+            self.request(&scene, now, false);
+        }
+    }
+
     /// Pulse accepted a handshake carrying `scene`'s grant.
     pub fn on_accepted(&mut self, scene: &str) {
         if let Some(slot) = self.slots.get_mut(scene) {
@@ -133,20 +154,31 @@ impl PulseListenerGrants {
         }
     }
 
-    /// Pulse refused `scene`'s grant (disconnect 20): it is discarded and a new one asked for,
-    /// unless it was already the replacement for a refused one.
-    pub fn on_refused(&mut self, scene: &str, now: f64) {
+    /// Pulse refused the grant of `scene` carrying `signature` (disconnect 20). That grant is
+    /// discarded; one that replaced it meanwhile is kept and tried next. A new one is asked for,
+    /// unless this was already the replacement for a refused one.
+    pub fn on_refused(&mut self, scene: &str, signature: &str, now: f64) {
         let Some(slot) = self.slots.get_mut(scene) else {
             return;
         };
-        slot.grant = None;
+        if slot
+            .grant
+            .as_ref()
+            .is_some_and(|grant| grant.signature == signature)
+        {
+            slot.grant = None;
+        }
         if slot.refused {
+            slot.broken = true;
             self.events.push(GrantEvent::Broken(scene.to_owned()));
             return;
         }
         slot.refused = true;
+        let replaced = slot.grant.is_some();
         self.events.push(GrantEvent::Rejected(scene.to_owned()));
-        self.request(scene, now, true);
+        if !replaced {
+            self.request(scene, now, true);
+        }
     }
 
     fn request(&mut self, scene: &str, now: f64, force: bool) {
@@ -215,7 +247,7 @@ mod tests {
     fn a_refusal_discards_the_grant_and_a_second_one_breaks_the_scene() {
         let mut grants = PulseListenerGrants::required();
         grants.set("scene", grant(NOW_MS + 3_600_000));
-        grants.on_refused("scene", 0.0);
+        grants.on_refused("scene", "0x00", 0.0);
         assert!(!grants.has("scene"));
         assert!(!grants.ready_to_dial(NOW_MS, 1.0));
         assert_eq!(
@@ -226,7 +258,7 @@ mod tests {
             ]
         );
         grants.set("scene", grant(NOW_MS + 3_600_000));
-        grants.on_refused("scene", 2.0);
+        grants.on_refused("scene", "0x00", 2.0);
         assert_eq!(grants.drain_events(), [GrantEvent::Broken("scene".into())]);
     }
 
@@ -234,11 +266,11 @@ mod tests {
     fn an_accepted_grant_clears_the_refusal() {
         let mut grants = PulseListenerGrants::required();
         grants.set("scene", grant(NOW_MS + 3_600_000));
-        grants.on_refused("scene", 0.0);
+        grants.on_refused("scene", "0x00", 0.0);
         grants.set("scene", grant(NOW_MS + 3_600_000));
         grants.on_accepted("scene");
         grants.drain_events();
-        grants.on_refused("scene", 100.0);
+        grants.on_refused("scene", "0x00", 100.0);
         assert_eq!(
             grants.drain_events(),
             [
@@ -257,5 +289,56 @@ mod tests {
         grants.remove("a");
         assert_eq!(grants.listened().map(|(scene, _)| scene), Some("b"));
         assert_eq!(grant(NOW_MS).expires_at_ms(), Some(NOW_MS - NOW_MS % 1000));
+    }
+
+    #[test]
+    fn a_refused_scene_keeps_asking_until_a_grant_arrives() {
+        let mut grants = PulseListenerGrants::required();
+        grants.set("scene", grant(NOW_MS + 3_600_000));
+        grants.on_refused("scene", "0x00", 0.0);
+        grants.drain_events();
+        grants.poll(10.0);
+        assert!(grants.drain_events().is_empty(), "throttled");
+        grants.poll(30.0);
+        assert_eq!(grants.drain_events(), [GrantEvent::Request("scene".into())]);
+        grants.poll(61.0);
+        assert_eq!(grants.drain_events(), [GrantEvent::Request("scene".into())]);
+        grants.set("scene", grant(NOW_MS + 3_600_000));
+        grants.poll(200.0);
+        assert!(grants.drain_events().is_empty(), "a grant arrived");
+
+        // nothing more once the scene is reported broken
+        grants.on_refused("scene", "0x00", 300.0);
+        assert_eq!(grants.drain_events(), [GrantEvent::Broken("scene".into())]);
+        grants.poll(400.0);
+        assert!(grants.drain_events().is_empty());
+
+        let mut optional = PulseListenerGrants::default();
+        optional.set("scene", grant(NOW_MS + 3_600_000));
+        optional.on_refused("scene", "0x00", 0.0);
+        optional.drain_events();
+        optional.poll(100.0);
+        assert!(
+            optional.drain_events().is_empty(),
+            "only a required listener polls"
+        );
+    }
+
+    #[test]
+    fn a_renewal_that_arrived_mid_handshake_survives_the_refusal() {
+        let mut grants = PulseListenerGrants::required();
+        grants.set("scene", grant(NOW_MS + 3_600_000));
+        let mut renewal = grant(NOW_MS + 3_600_000);
+        renewal.signature = "0x01".into();
+        grants.set("scene", renewal.clone());
+        grants.on_refused("scene", "0x00", 0.0);
+        assert_eq!(grants.listened(), Some(("scene", &renewal)));
+        assert_eq!(
+            grants.drain_events(),
+            [GrantEvent::Rejected("scene".into())]
+        );
+        grants.on_refused("scene", "0x01", 1.0);
+        assert!(!grants.has("scene"));
+        assert_eq!(grants.drain_events(), [GrantEvent::Broken("scene".into())]);
     }
 }

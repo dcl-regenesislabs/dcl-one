@@ -179,8 +179,8 @@ pub(crate) struct PulseSession {
     /// never owed: a realm the server never hears of would leave the avatar frozen in the old one.
     placed_realm: Option<String>,
     state: Connection,
-    /// The scene whose grant the current listener handshake carried.
-    grant_scene: Option<String>,
+    /// The scene and signature of the grant the current listener handshake carried.
+    grant_carried: Option<(String, String)>,
     /// Pulse refused that grant (disconnect 20); handled once per refusal.
     grant_refused: bool,
 }
@@ -758,7 +758,7 @@ fn connect_pulse(
         teleport_owed: false,
         placed_realm: None,
         state: Connection::Down { respawn_at: 0.0 },
-        grant_scene: None,
+        grant_carried: None,
         grant_refused: false,
     });
 
@@ -1003,8 +1003,8 @@ fn pump_pulse(
     );
     retry_resyncs(session, Instant::now(), now);
     flush_listener_aoi(session, now);
-    if let (Connection::Established, Some(scene), Some(grants)) =
-        (&session.state, &session.grant_scene, grants)
+    if let (Connection::Established, Some((scene, _)), Some(grants)) =
+        (&session.state, &session.grant_carried, grants)
     {
         grants.on_accepted(scene);
     }
@@ -1020,25 +1020,28 @@ fn follow_grant(
     now: f64,
 ) {
     let refused = std::mem::take(&mut session.grant_refused);
-    let Some(grants) = grants else {
+    let Some(grants) = grants.filter(|grants| grants.is_required()) else {
         return;
     };
+    grants.poll(now);
     if refused {
-        if let Some(scene) = session.grant_scene.take() {
-            grants.on_refused(&scene, now);
-            // terminal for that grant only: `drive_connection` dials again once a new one lands
-            session.policy.reset();
-            session.state = Connection::Down { respawn_at: now };
+        if let Some((scene, signature)) = session.grant_carried.take() {
+            grants.on_refused(&scene, &signature, now);
         }
+        // terminal for that grant only: `drive_connection` dials again once a usable one lands
+        session.policy.reset();
+        session.state = Connection::Down { respawn_at: now };
         return;
     }
     let listened = grants.listened().map(|(scene, _)| scene);
     if session.link.is_some()
-        && session.grant_scene.is_some()
-        && session.grant_scene.as_deref() != listened
+        && session
+            .grant_carried
+            .as_ref()
+            .is_some_and(|(scene, _)| Some(scene.as_str()) != listened)
     {
         info!("pulse: the listened scene changed — reconnecting with its grant");
-        session.grant_scene = None;
+        session.grant_carried = None;
         lost_connection(session, sinks, Failure::Unreached, now);
     }
 }
@@ -1270,6 +1273,7 @@ fn drive_connection(
             if matches!(session.role, PulseRole::Listener(_))
                 && grants
                     .as_deref_mut()
+                    .filter(|grants| grants.is_required())
                     .is_some_and(|grants| !grants.ready_to_dial(unix_millis(), now))
             {
                 return;
@@ -1298,14 +1302,27 @@ fn drive_connection(
                 in_world,
                 now,
             );
+            // A required grant gone while the link came up (its scene removed): close and wait in
+            // `Down` for one, rather than sign a handshake Pulse can only refuse.
+            let required = grants.as_deref().filter(|grants| grants.is_required());
+            if matches!(session.role, PulseRole::Listener(_))
+                && required.is_some_and(|grants| grants.listened().is_none())
+            {
+                info!("pulse: no listener grant to sign with — closing until one arrives");
+                lost_connection(session, sinks, Failure::Unreached, now);
+                session.policy.reset();
+                session.state = Connection::Down { respawn_at: now };
+                return;
+            }
             // Nothing to announce means nothing to connect for — a listener with no scenes yet
             // would only earn a rejection for an empty AoI.
             let Some(mut announcement) = session.role.announcement(profile_version, initial) else {
                 return;
             };
             if let Announcement::Listener { grant, .. } = &mut announcement {
-                let listened = grants.as_deref().and_then(PulseListenerGrants::listened);
-                session.grant_scene = listened.map(|(scene, _)| scene.to_owned());
+                let listened = required.and_then(PulseListenerGrants::listened);
+                session.grant_carried = listened
+                    .map(|(scene, listened)| (scene.to_owned(), listened.signature.clone()));
                 *grant = listened.map(|(_, listened)| listened.to_proto());
             }
             // What the handshake carries is what the server will hold once it is accepted; a

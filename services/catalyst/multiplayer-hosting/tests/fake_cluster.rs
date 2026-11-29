@@ -3,6 +3,8 @@
 //! replica's create of it succeeds, the mint endpoint mints only for the pod's own scene, and
 //! an emptied room's pod is stopped after the grace period.
 
+#![allow(clippy::unwrap_used, reason = "test support")]
+
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;

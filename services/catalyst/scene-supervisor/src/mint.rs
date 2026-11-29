@@ -4,6 +4,8 @@
 //! 10 s deadline. Error handling follows the contract's table; what it leaves open:
 //! a timeout, a connection error and any other 5xx are retried like `503`, any other 4xx and
 //! a `200` that breaks the response contract are fatal. Credentials are never logged.
+//! `stale-engine` is retried up to 5 times, 5 s apart, re-reading the count each time,
+//! because the pod status can lag the kubelet after an engine restart.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -50,6 +52,9 @@ pub struct Minted {
     pub storage_delegation: Option<String>,
     pub credits_delegation: Option<Credits>,
     pub pulse_grant: Option<Grant>,
+    /// The `engineStart` the controller accepted.
+    #[serde(skip)]
+    pub engine_start: u64,
 }
 
 /// A mint that will not succeed by retrying.
@@ -71,7 +76,9 @@ pub struct Policy {
     pub backoff_max: Duration,
     /// Bound on a `Retry-After`, so a bad header cannot park the pod.
     pub retry_after_max: Duration,
-    /// Wait before the single `stale-engine` retry, for the pod status to catch up.
+    /// `stale-engine` retries, each after `stale_engine_delay` and with the count re-read:
+    /// the pod status can lag the kubelet after an engine restart.
+    pub stale_engine_retries: u32,
     pub stale_engine_delay: Duration,
 }
 
@@ -82,7 +89,8 @@ impl Default for Policy {
             backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(30),
             retry_after_max: Duration::from_secs(300),
-            stale_engine_delay: Duration::from_secs(2),
+            stale_engine_retries: 5,
+            stale_engine_delay: Duration::from_secs(5),
         }
     }
 }
@@ -146,13 +154,15 @@ impl MintClient {
     ) -> Result<Minted, MintError> {
         let mut backoff_attempt = 0u32;
         let mut retried_unauthenticated = false;
-        let mut retried_stale = false;
+        let mut stale_retries = 0u32;
         loop {
+            let start = engine_start();
             let attempt = self
-                .attempt(want, engine_address, engine_start(), &mut backoff_attempt)
+                .attempt(want, engine_address, start, &mut backoff_attempt)
                 .await;
             match attempt {
-                Attempt::Done(minted) => {
+                Attempt::Done(mut minted) => {
+                    minted.engine_start = start;
                     metrics::mint_response(purpose, "ok");
                     return Ok(minted);
                 }
@@ -175,9 +185,9 @@ impl MintClient {
                     metrics::mint_response(purpose, "unauthenticated");
                     retried_unauthenticated = true;
                 }
-                Attempt::StaleEngine if !retried_stale => {
+                Attempt::StaleEngine if stale_retries < self.policy.stale_engine_retries => {
                     metrics::mint_response(purpose, "stale_engine");
-                    retried_stale = true;
+                    stale_retries += 1;
                     tokio::time::sleep(self.policy.stale_engine_delay).await;
                 }
                 Attempt::Unauthenticated => {
@@ -186,7 +196,9 @@ impl MintClient {
                 }
                 Attempt::StaleEngine => {
                     metrics::mint_response(purpose, "fatal");
-                    return Err(MintError::Fatal("403 stale-engine twice".into()));
+                    return Err(MintError::Fatal(format!(
+                        "403 stale-engine after {stale_retries} retries"
+                    )));
                 }
             }
         }

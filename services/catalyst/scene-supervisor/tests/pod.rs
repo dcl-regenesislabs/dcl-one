@@ -264,6 +264,7 @@ async fn start(options: Options) -> Pod {
         backoff_min: Duration::from_millis(10),
         backoff_max: Duration::from_millis(50),
         retry_after_max: Duration::from_secs(300),
+        stale_engine_retries: 5,
         stale_engine_delay: Duration::from_millis(10),
     };
     let setup = Setup {
@@ -485,7 +486,7 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
     })
     .await;
     let (code, collector) = pod.stop().await;
-    assert_eq!(code, exit::DONE);
+    assert_eq!(code, exit::TERMINATED);
     tokio::task::block_in_place(|| engine.stdin_closed());
 
     let batches = collector.batches.lock().unwrap().clone();
@@ -615,7 +616,7 @@ async fn a_restarted_engine_is_a_new_incarnation() {
     // a restarted supervisor keeps counting on the shared volume
     let dir = pod.dir.clone();
     let (code, _) = pod.stop().await;
-    assert_eq!(code, exit::DONE);
+    assert_eq!(code, exit::TERMINATED);
     tokio::task::block_in_place(|| engine.stdin_closed());
     drop(engine);
     let pod = start(Options {
@@ -626,7 +627,7 @@ async fn a_restarted_engine_is_a_new_incarnation() {
     let mut engine = pod.engine().await;
     let third = add_scene(&pod, &mut engine, Some(ADDRESS)).await;
     assert_eq!(third["creditsAssignment"], format!("{EXECUTION}:2"));
-    assert_eq!(pod.stop().await.0, exit::DONE);
+    assert_eq!(pod.stop().await.0, exit::TERMINATED);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -639,7 +640,7 @@ async fn superseded_removes_the_scene_and_exits_cleanly() {
     let mut engine = pod.engine().await;
     let command = add_scene(&pod, &mut engine, Some(ADDRESS)).await;
     assert_eq!(command, json!({"type": "remove-scene", "sceneId": HASH}));
-    assert_eq!(pod.exit_code().await, exit::DONE);
+    assert_eq!(pod.exit_code().await, exit::SUPERSEDED);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -655,7 +656,7 @@ async fn fatal_refusals_exit_78() {
         ),
         (
             Arc::new(|_: &Value, _| error(StatusCode::FORBIDDEN, "stale-engine")),
-            2,
+            6,
         ),
         (
             Arc::new(|_: &Value, _| error(StatusCode::UNAUTHORIZED, "unauthenticated")),
@@ -719,7 +720,7 @@ async fn transient_answers_are_retried() {
         "Retry-After was honoured"
     );
     assert_eq!(pod.calls().len(), 5);
-    assert_eq!(pod.stop().await.0, exit::DONE);
+    assert_eq!(pod.stop().await.0, exit::TERMINATED);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -777,7 +778,7 @@ async fn a_chatty_scene_is_rate_limited_with_a_notice() {
     engine.ctl(json!({"type": "scene-live", "scene": HASH}));
     eventually("readiness", || pod.readiness.get()).await;
     let (code, collector) = pod.stop().await;
-    assert_eq!(code, exit::DONE);
+    assert_eq!(code, exit::TERMINATED);
     let batches = collector.batches.lock().unwrap();
     let bodies: Vec<String> = batches
         .iter()
@@ -822,11 +823,45 @@ exit 3"#
         serde_json::from_str(&std::fs::read_to_string(pod.dir.join("received")).unwrap()).unwrap();
     assert_eq!(received["type"], "add-scene");
     assert_eq!(received["sceneId"], HASH);
-    assert_eq!(pod.stop().await.0, exit::DONE);
+    assert_eq!(pod.stop().await.0, exit::TERMINATED);
     // the supervisor's exit is EOF on the engine's stdin
     let status = tokio::time::timeout(WAIT, child.wait())
         .await
         .unwrap()
         .unwrap();
     assert_eq!(status.code(), Some(0));
+}
+
+/// The pod status can lag the kubelet: `stale-engine` is retried with the count read again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_engine_is_retried_with_the_count_read_again() {
+    let respond: Responder = Arc::new(|request, n| {
+        if request["engineStart"] == 2 {
+            grant_all(request, n)
+        } else {
+            error(StatusCode::FORBIDDEN, "stale-engine")
+        }
+    });
+    let pod = start(Options {
+        respond,
+        ..Default::default()
+    })
+    .await;
+    let mut engine = pod.engine().await;
+    // the counter moves on after this incarnation claimed index 0
+    let counter = pod.dir.join("engine-starts");
+    eventually("the claim", || {
+        std::fs::read_to_string(&counter).is_ok_and(|c| c.trim() == "1")
+    })
+    .await;
+    std::fs::write(&counter, "3\n").unwrap();
+    let add = add_scene(&pod, &mut engine, None).await;
+    assert_eq!(add["type"], "add-scene");
+    let starts: Vec<Value> = pod
+        .calls()
+        .iter()
+        .map(|(_, body)| body["engineStart"].clone())
+        .collect();
+    assert_eq!(starts, [json!(0), json!(2)]);
+    assert_eq!(pod.stop().await.0, exit::TERMINATED);
 }

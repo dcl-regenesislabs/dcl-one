@@ -139,7 +139,7 @@ impl Supervisor {
             let step = tokio::select! {
                 () = &mut shutdown => {
                     tracing::info!("shutting down");
-                    break exit::DONE;
+                    break exit::TERMINATED;
                 }
                 event = events.recv() => match event {
                     Some(event) => this.on_bridge(event, &mut session, &mint_tx),
@@ -426,7 +426,7 @@ impl Supervisor {
                         Duration::from_secs(2),
                     )
                     .await;
-                return Step::Exit(exit::DONE);
+                return Step::Exit(exit::SUPERSEDED);
             }
             Err(MintError::Fatal(why)) => {
                 tracing::error!(reason = %why, "mint refused");
@@ -440,6 +440,8 @@ impl Supervisor {
         let scene_id = self.meta.entity_hash.clone();
         match minting.purpose {
             Purpose::Initial => {
+                // a stale-engine retry may have settled on a later count
+                s.engine_start = minted.engine_start;
                 let credits = minted.credits_delegation;
                 let expected = format!("{}:{}", self.meta.execution_id, s.engine_start);
                 if credits.as_ref().is_some_and(|c| c.assignment != expected) {

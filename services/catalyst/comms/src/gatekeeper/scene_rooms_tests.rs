@@ -14,6 +14,8 @@ struct Twirp {
     rooms: parking_lot::Mutex<Option<Reply>>,
     participants: parking_lot::Mutex<Option<Reply>>,
     asked: parking_lot::Mutex<Vec<String>>,
+    /// Never answer, as a LiveKit that accepted the call and stalled.
+    hang: std::sync::atomic::AtomicBool,
 }
 
 fn reply((status, body): Reply) -> axum::response::Response {
@@ -32,7 +34,12 @@ async fn twirp(fixture: Arc<Twirp>) -> (Settings, tokio::task::JoinHandle<()>) {
             "/twirp/livekit.RoomService/ListRooms",
             axum::routing::post(move || {
                 let rooms = rooms.clone();
-                async move { reply(rooms.rooms.lock().clone().unwrap_or((200, NO_ROOMS.into()))) }
+                async move {
+                    if rooms.hang.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::future::pending::<()>().await;
+                    }
+                    reply(rooms.rooms.lock().clone().unwrap_or((200, NO_ROOMS.into())))
+                }
             }),
         )
         .route(
@@ -44,6 +51,9 @@ async fn twirp(fixture: Arc<Twirp>) -> (Settings, tokio::task::JoinHandle<()>) {
                         .asked
                         .lock()
                         .push(body["room"].as_str().unwrap_or_default().to_owned());
+                    if fixture.hang.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::future::pending::<()>().await;
+                    }
                     reply(
                         fixture
                             .participants
@@ -172,6 +182,10 @@ async fn a_failed_incomplete_or_malformed_room_list_is_a_503() {
             r#"{"rooms":[{"name":"scene:main:x","sid":"RM_1"}]}"#.to_owned(),
         ),
         (200, "not json".to_owned()),
+        (
+            200,
+            format!(r#"{{"rooms":[],"pad":"{}"}}"#, "x".repeat(8 << 20)),
+        ),
     ] {
         let fixture = Arc::new(Twirp::default());
         *fixture.rooms.lock() = Some(answer.clone());
@@ -254,6 +268,20 @@ async fn only_a_complete_roster_reads_empty() {
                 404,
                 r#"{"code":"not_found","msg":"requested room does not exist"}"#.to_owned(),
             ),
+            StatusCode::OK,
+        ),
+        (
+            (
+                404,
+                r#"{"code":"not_found","msg":"participant does not exist"}"#.to_owned(),
+            ),
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+        (
+            (
+                200,
+                format!(r#"{{"participants":[],"pad":"{}"}}"#, "x".repeat(8 << 20)),
+            ),
             StatusCode::SERVICE_UNAVAILABLE,
         ),
         (
@@ -292,6 +320,48 @@ async fn only_a_complete_roster_reads_empty() {
         }
         task.abort();
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_livekit_that_never_answers_is_a_503_at_the_deadline() {
+    let fixture = Arc::new(Twirp::default());
+    fixture
+        .hang
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let (settings, task) = twirp(fixture).await;
+    for local in ["/v1/scene-rooms", ROSTER] {
+        let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", local).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{local}: {body}");
+        assert_eq!(body["error"], "livekit-unavailable");
+    }
+    task.abort();
+}
+
+#[tokio::test]
+async fn answers_are_never_stored() {
+    let (settings, task) = twirp(Arc::new(Twirp::default())).await;
+    for local in ["/v1/scene-rooms", ROSTER] {
+        let mut request = Request::builder()
+            .method("GET")
+            .uri(local)
+            .body(Body::empty())
+            .unwrap();
+        *request.headers_mut() = signed(AUTHORITATIVE_KEY, "get", local, "{}").await;
+        let response = crate::gatekeeper::router(lazy_state(settings.clone()))
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{local}");
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::CACHE_CONTROL)
+                .unwrap(),
+            "no-store",
+            "{local}"
+        );
+    }
+    task.abort();
 }
 
 #[tokio::test]

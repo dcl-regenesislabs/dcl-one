@@ -826,8 +826,10 @@ impl<'a> RoomServiceClient<'a> {
         )
     }
 
-    /// The room's identities, or an error unless LiveKit answered a complete roster. LiveKit
-    /// answers a room that does not exist with an empty list, so every non-2xx is an error.
+    /// The room's identities, or an error unless LiveKit answered a complete roster. A room
+    /// that does not exist is empty: the store answers `200 {"participants": []}`, the room
+    /// node (psrpc) twirp `not_found` "requested room does not exist". Every other non-2xx,
+    /// any other 404 included, is an error.
     pub async fn strict_identities(&self, room: &str) -> Result<Vec<String>, RoomServiceError> {
         within_admin_deadline(async {
             let token = room_admin_token(&self.api_key, &self.api_secret, room)?;
@@ -835,6 +837,15 @@ impl<'a> RoomServiceClient<'a> {
             let resp =
                 twirp_post(self.http, self.endpoint("ListParticipants"), &token, &body).await?;
             let status = resp.status();
+            if status.as_u16() == 404 {
+                let error = twirp_json(resp, ADMIN_RESPONSE_BYTES)
+                    .await
+                    .map_err(|_| RoomServiceError::Status(404))?;
+                return match (error["code"].as_str(), error["msg"].as_str()) {
+                    (Some("not_found"), Some("requested room does not exist")) => Ok(Vec::new()),
+                    _ => Err(RoomServiceError::Status(404)),
+                };
+            }
             if !status.is_success() {
                 return Err(RoomServiceError::Status(status.as_u16()));
             }
@@ -2049,14 +2060,23 @@ mod tests {
             cap.body,
             serde_json::json!({ "room": "scene:main:bafkrei" })
         );
-        let (host, _rx) = capture_once("200 OK", r#"{"participants":[]}"#).await;
-        assert!(
-            RoomServiceClient::new(&http, &host, "devkey", "devsecret")
-                .strict_identities("r")
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        for (status, body) in [
+            ("200 OK", r#"{"participants":[]}"#),
+            (
+                "404 Not Found",
+                r#"{"code":"not_found","msg":"requested room does not exist"}"#,
+            ),
+        ] {
+            let (host, _rx) = capture_once(status, body).await;
+            assert!(
+                RoomServiceClient::new(&http, &host, "devkey", "devsecret")
+                    .strict_identities("r")
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "{status} {body}"
+            );
+        }
         for (status, body) in [
             ("200 OK", "{}"),
             ("200 OK", r#"{"participants":null}"#),
@@ -2067,8 +2087,9 @@ mod tests {
             ),
             (
                 "404 Not Found",
-                r#"{"code":"not_found","msg":"requested room does not exist"}"#,
+                r#"{"code":"not_found","msg":"participant does not exist"}"#,
             ),
+            ("404 Not Found", "404 page not found"),
             ("500 Internal Server Error", r#"{"code":"internal"}"#),
         ] {
             let (host, _rx) = capture_once(status, body).await;

@@ -1,12 +1,14 @@
 //! The hosting controller's strict scene room reads, signed by the authoritative key:
 //! `GET /v1/scene-rooms` (the occupied scene rooms) and `GET /v1/scene-rooms/{realm}/{scene_id}`
-//! (one room's wallets). A LiveKit failure is a 503, never an empty room.
+//! (one room's wallets). A LiveKit failure is a 503, never an empty room. Answers are
+//! `no-store`: a cached roster would read a room as it no longer is.
 
 use std::collections::BTreeSet;
 
 use axum::Json;
 use axum::extract::{OriginalUri, Path, State};
 use axum::http::HeaderMap;
+use axum::http::header::CACHE_CONTROL;
 use serde::Serialize;
 
 use crate::gatekeeper::SharedState;
@@ -102,6 +104,8 @@ async fn authorize(
     }
 }
 
+type NoStore<T> = ([(axum::http::HeaderName, &'static str); 1], Json<T>);
+
 fn livekit_unavailable(error: impl std::fmt::Debug) -> ApiError {
     tracing::warn!(?error, "scene room read failed");
     ApiError::labeled(503, "livekit-unavailable", "LiveKit could not be read")
@@ -121,7 +125,7 @@ pub async fn list(
     State(state): State<SharedState>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
-) -> Result<Json<OccupiedRooms>, ApiError> {
+) -> Result<NoStore<OccupiedRooms>, ApiError> {
     authorize(&state, &uri, LIST_PATH, &headers).await?;
     require_livekit(&state)?;
     let counts = state
@@ -143,7 +147,7 @@ pub async fn list(
         })
         .collect();
     rooms.sort_by(|a, b| a.room.cmp(&b.room));
-    Ok(Json(OccupiedRooms { rooms }))
+    Ok(([(CACHE_CONTROL, "no-store")], Json(OccupiedRooms { rooms })))
 }
 
 /// GET /v1/scene-rooms/{realm}/{scene_id}: the wallets in that scene's room; a room LiveKit
@@ -153,7 +157,7 @@ pub async fn get(
     OriginalUri(uri): OriginalUri,
     Path((realm, scene_id)): Path<(String, String)>,
     headers: HeaderMap,
-) -> Result<Json<SceneRoom>, ApiError> {
+) -> Result<NoStore<SceneRoom>, ApiError> {
     let local = format!("/v1/scene-rooms/{realm}/{scene_id}");
     authorize(&state, &uri, &local, &headers).await?;
     let room =
@@ -168,12 +172,15 @@ pub async fn get(
         .iter()
         .filter_map(|id| address_from_identity(id))
         .collect();
-    Ok(Json(SceneRoom {
-        room,
-        realm,
-        scene_id,
-        participants: participants.into_iter().collect(),
-    }))
+    Ok((
+        [(CACHE_CONTROL, "no-store")],
+        Json(SceneRoom {
+            room,
+            realm,
+            scene_id,
+            participants: participants.into_iter().collect(),
+        }),
+    ))
 }
 
 #[cfg(test)]

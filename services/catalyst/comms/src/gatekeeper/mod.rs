@@ -118,7 +118,7 @@ pub struct RawSettings {
     /// `PRIVATE_MESSAGES_ROOM_ID` (default `private-messages`).
     pub private_messages_room_id: String,
     /// `AUTHORITATIVE_SERVER_ADDRESS`: the one wallet that may mint the host
-    /// token; unset refuses every `/get-server-scene-adapter` caller.
+    /// token and read `/v1/scene-rooms`; unset refuses every caller of both.
     pub authoritative_server_address: Option<String>,
     /// `MODERATOR_TOKEN`: the bearer of the user-moderation routes.
     pub moderator_token: Option<String>,
@@ -321,7 +321,7 @@ impl Settings {
         let gatekeeper_auth_token = raw.gatekeeper_auth_token.filter(|s| !s.is_empty());
         if authoritative_server_address.is_none() {
             tracing::warn!(
-                "AUTHORITATIVE_SERVER_ADDRESS unset; POST /get-server-scene-adapter rejects every caller"
+                "AUTHORITATIVE_SERVER_ADDRESS unset; POST /get-server-scene-adapter and GET /v1/scene-rooms reject every caller"
             );
         }
         if moderator_token.is_none() && moderator_addresses.is_empty() {

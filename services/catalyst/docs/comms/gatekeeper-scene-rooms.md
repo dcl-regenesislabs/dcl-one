@@ -62,9 +62,11 @@ The wallets in the room of scene `sceneId` (the entity hash) in `realm`.
 - `realm` and `sceneId` echo the path.
 - `participants` are distinct lowercase wallets, sorted. The `authoritative-server` identity and
   other non-wallet identities are left out, so a room holding only the server is empty.
-- A room that does not exist is empty (`[]`): LiveKit answers `ListParticipants` for it with
-  `200 {"participants": []}`. Every non-2xx is an error, a 404 included. A 2xx without the
-  `participants` array, or with a duplicate identity, is a malformed answer.
+- A room that does not exist is empty (`[]`): LiveKit's store answers `ListParticipants` for it
+  with `200 {"participants": []}`, and its room node (with psrpc participant reads enabled) with
+  `404 {"code": "not_found", "msg": "requested room does not exist"}`. Every other non-2xx is an
+  error, any other 404 included. A 2xx without the `participants` array, or with a duplicate
+  identity, is a malformed answer.
 
 ## `GET /v1/scene-rooms`
 
@@ -102,9 +104,12 @@ The gatekeeper error envelope, `{"error": "<label or message>", "message"?: "...
 | 401 | `{"error": "Access denied, ..."}` | unsigned, wrong signer, or no authoritative address configured | configuration fault |
 | 503 | `{"error": "livekit-unavailable", "message": "LiveKit could not be read"}` | LiveKit unconfigured, unreachable, timed out, any non-2xx answer, or a malformed answer | keep the last known state: do not stamp a room empty, retry next pass |
 
-Each route makes one LiveKit call with the gatekeeper's 5 s admin deadline, the same as the
-controller's client timeout; a timeout on either side is an error to the controller, never an
-empty room.
+Each route makes one LiveKit call under the gatekeeper's 5 s admin deadline. The controller's
+5 s client timeout covers the whole request, so it usually fires first; either way the
+controller gets an error, never an empty room.
+
+Both `200` answers carry `Cache-Control: no-store`: a stored roster would read a room as it no
+longer is.
 
 ## Feasibility
 
@@ -113,7 +118,8 @@ empty room.
 - LiveKit shape, checked against `livekit-server` 1.13.11 in dev mode: `ListRooms` writes
   `num_participants` (snake case, a number) for every room, `0` included; `ListParticipants` for
   a room that does not exist answers `200 {"participants": []}`; with no rooms, `ListRooms`
-  answers `200 {"rooms": []}`.
+  answers `200 {"rooms": []}`. Upstream's psrpc path for `ListParticipants` answers a missing
+  room with twirp `not_found` instead, which the roster also reads as empty.
 - Not verified here: how soon `num_participants` follows a join. A room whose count still reads
   `0` is found on the next pass.
 - Cost: one LiveKit call per request; no fan-out.

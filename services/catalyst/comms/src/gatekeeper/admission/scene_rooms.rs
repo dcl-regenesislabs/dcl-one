@@ -17,7 +17,7 @@ use crate::rooms::{
     worlds_service_scene_room,
 };
 use crate::shared::signed_fetch::SignedPath;
-use crate::world_identity::{RealmId, SceneId, WorldName, is_world_realm_name};
+use crate::world_identity::{GENESIS_CITY_REALM, RealmId, SceneId, WorldName, is_world_realm_name};
 
 pub const LIST_PATH: &str = "/v1/scene-rooms";
 pub const MEMBER_PATH: &str = "/v1/scene-rooms/{realm}/{scene_id}";
@@ -45,8 +45,8 @@ pub struct SceneRoom {
     pub participants: Vec<String>,
 }
 
-/// The realm (a world key, or a Genesis realm as named) and scene of a canonical scene room.
-pub fn scene_room_identity(room: &str) -> Option<(String, String)> {
+/// The realm and scene a scene room's name carries; [`scene_room`] says whether it is canonical.
+fn scene_room_identity(room: &str) -> Option<(String, String)> {
     match parse_room(room)? {
         ParsedRoom::WorldScene(_) => decode_world_scene_room(room)
             .map(|(world, scene)| (world.key().to_owned(), scene.as_str().to_owned())),
@@ -58,16 +58,28 @@ pub fn scene_room_identity(room: &str) -> Option<(String, String)> {
     }
 }
 
-/// The canonical scene room of `scene_id` in `realm`, and its identity read back from it.
-pub fn scene_room(realm: &str, scene_id: &str) -> Option<(String, String, String)> {
-    let room = if is_world_realm_name(realm) {
-        let world = WorldName::parse(realm).ok()?;
-        worlds_service_scene_room(&world, &SceneId::parse(scene_id).ok()?)
-    } else {
+/// The scene room of `scene_id` in `realm`, only for input already canonical: Genesis City
+/// (`main`) or a lowercase world name, and a scene id parsing leaves unchanged.
+pub fn scene_room(realm: &str, scene_id: &str) -> Option<String> {
+    let scene = SceneId::parse(scene_id)
+        .ok()
+        .filter(|s| s.as_str() == scene_id && !s.is_world_shaped() && !scene_id.contains(':'))?;
+    let room = if realm == GENESIS_CITY_REALM {
         gatekeeper_scene_room(realm, scene_id)
+    } else if is_world_realm_name(realm) {
+        let world = WorldName::parse(realm).ok().filter(|w| w.key() == realm)?;
+        worlds_service_scene_room(&world, &scene)
+    } else {
+        return None;
     };
-    let (realm, scene) = scene_room_identity(&room)?;
-    Some((room, realm, scene))
+    let identity = scene_room_identity(&room)?;
+    (identity.0 == realm && identity.1 == scene_id).then_some(room)
+}
+
+/// The realm and scene of a canonical Genesis City or world scene room.
+pub fn canonical_scene_room(room: &str) -> Option<(String, String)> {
+    let (realm, scene) = scene_room_identity(room)?;
+    (scene_room(&realm, &scene).as_deref() == Some(room)).then_some((realm, scene))
 }
 
 async fn authorize(
@@ -103,8 +115,8 @@ fn require_livekit(state: &SharedState) -> Result<(), ApiError> {
     }
 }
 
-/// GET /v1/scene-rooms: every canonical scene room LiveKit counts at least one participant in,
-/// from one complete room list.
+/// GET /v1/scene-rooms: every canonical Genesis City or world scene room LiveKit counts at least
+/// one participant in, from one complete room list. Other realms' rooms are left out.
 pub async fn list(
     State(state): State<SharedState>,
     OriginalUri(uri): OriginalUri,
@@ -121,7 +133,7 @@ pub async fn list(
         .into_iter()
         .filter(|(_, count)| *count > 0)
         .filter_map(|(room, num_participants)| {
-            let (realm, scene_id) = scene_room_identity(&room)?;
+            let (realm, scene_id) = canonical_scene_room(&room)?;
             Some(OccupiedRoom {
                 room,
                 realm,
@@ -135,7 +147,7 @@ pub async fn list(
 }
 
 /// GET /v1/scene-rooms/{realm}/{scene_id}: the wallets in that scene's room; a room LiveKit
-/// does not have is empty.
+/// does not have is empty. Only canonical input is read: the signed path folds case.
 pub async fn get(
     State(state): State<SharedState>,
     OriginalUri(uri): OriginalUri,
@@ -144,7 +156,7 @@ pub async fn get(
 ) -> Result<Json<SceneRoom>, ApiError> {
     let local = format!("/v1/scene-rooms/{realm}/{scene_id}");
     authorize(&state, &uri, &local, &headers).await?;
-    let (room, realm, scene_id) =
+    let room =
         scene_room(&realm, &scene_id).ok_or_else(|| ApiError::bad_request("Not a scene room"))?;
     require_livekit(&state)?;
     let identities = state
@@ -169,26 +181,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn genesis_and_world_scene_rooms_round_trip() {
-        let (room, realm, scene) = scene_room("main", "bafkreiscene").unwrap();
+    fn canonical_genesis_and_world_scene_rooms_round_trip() {
         assert_eq!(
-            (room.as_str(), realm.as_str(), scene.as_str()),
-            ("scene:main:bafkreiscene", "main", "bafkreiscene")
+            scene_room("main", "bafkreiscene").as_deref(),
+            Some("scene:main:bafkreiscene")
         );
-        let (room, realm, scene) = scene_room("Boedo.dcl.eth", "bafkreiscene").unwrap();
+        let room = scene_room("boedo.dcl.eth", "bafkreiscene").unwrap();
         assert!(room.starts_with("w1:"), "{room}");
         assert_eq!(
-            (realm.as_str(), scene.as_str()),
-            ("boedo.dcl.eth", "bafkreiscene")
+            canonical_scene_room(&room),
+            Some(("boedo.dcl.eth".into(), "bafkreiscene".into()))
         );
         assert_eq!(
-            scene_room_identity(&room),
-            Some(("boedo.dcl.eth".into(), "bafkreiscene".into()))
+            canonical_scene_room("scene:main:QmCaseBearing"),
+            Some(("main".into(), "QmCaseBearing".into()))
         );
     }
 
     #[test]
-    fn non_scene_rooms_have_no_identity() {
+    fn non_canonical_input_names_no_room() {
+        for (realm, scene) in [
+            ("MAIN", "bafkreiscene"),
+            ("Boedo.dcl.eth", "bafkreiscene"),
+            (" boedo.dcl.eth", "bafkreiscene"),
+            ("main", " bafkreiscene"),
+            ("main", "bafkreiscene "),
+            ("main", "boedo.dcl.eth"),
+            ("boedo.dcl.eth", "other.dcl.eth"),
+            ("main", "a:b"),
+            ("a:b", "bafkreiscene"),
+            ("hela", "bafkreiscene"),
+            ("LocalPreview", "bafkreiscene"),
+            ("", "bafkreiscene"),
+        ] {
+            assert_eq!(scene_room(realm, scene), None, "{realm:?} {scene:?}");
+        }
+    }
+
+    #[test]
+    fn only_genesis_city_and_world_scene_rooms_are_listed() {
         for room in [
             "world-boedo.dcl.eth",
             "island-I1",
@@ -196,10 +227,12 @@ mod tests {
             "private-messages",
             "scene:main",
             "scene:a:b:c",
+            "scene:hela:bafkreiscene",
+            "scene:anything-a-player-signs:bafkreiscene",
+            "scene:MAIN:bafkreiscene",
+            "scene:main:boedo.dcl.eth",
         ] {
-            assert_eq!(scene_room_identity(room), None, "{room}");
+            assert_eq!(canonical_scene_room(room), None, "{room}");
         }
-        assert!(scene_room("main", "a:b").is_none());
-        assert!(scene_room("", "bafkreiscene").is_none());
     }
 }

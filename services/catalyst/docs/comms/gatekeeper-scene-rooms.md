@@ -23,8 +23,12 @@ Both routes take a signed fetch (`x-identity-*` headers, crypto-middleware 6.x p
 `get:<path>:<timestamp>:<metadata>`) by the wallet configured as `AUTHORITATIVE_SERVER_ADDRESS`,
 the same key and check as `POST /get-server-scene-adapter`. The signed path is the request path
 with its mount prefix (`/comms-gatekeeper/...`); the metadata is `{}`. The realm and scene are in
-the path, so the signature covers them. Any other signer, an invalid or expired chain, or an
-unset `AUTHORITATIVE_SERVER_ADDRESS` is a 401.
+the path, so the signature covers them, but the payload lowercases the path: a signature also
+verifies for the same path in other case. The roster route therefore reads only canonical input
+(below), which closes the realm's case variants; a scene id that differs only in case is a
+different canonical id, so a captured signature can read that one roster within the signature
+window. Any other signer, an invalid or expired chain, or an unset
+`AUTHORITATIVE_SERVER_ADDRESS` is a 401.
 
 The routes live in the gatekeeper router, under the controller's existing gatekeeper base
 (`<serve>/comms-gatekeeper`), and need no new secret. They share the adapter route's mount, so
@@ -35,10 +39,14 @@ read them.
 
 The wallets in the room of scene `sceneId` (the entity hash) in `realm`.
 
-- `realm`: a world name (any case), or a Genesis realm such as `main`.
-- The room is the canonical one the host's adapter joins: `w1:...` for a world scene,
-  `scene:<realm>:<sceneId>` otherwise. The route does not check that the scene is the active
-  deployment; the controller checks that against the content server.
+- Input must already be canonical, otherwise 400, as `POST /get-server-scene-adapter` refuses
+  ids that parsing would change:
+  - `realm` is `main` (Genesis City) or a world name in lowercase. Other shared realms are refused.
+  - `sceneId` is unchanged by parsing (no surrounding whitespace), has no `:` and is not
+    world-shaped (`*.eth`).
+- The room is the one the host's adapter joins: `w1:...` for a world scene, `scene:main:<sceneId>`
+  for Genesis City. The route does not check that the scene is the active deployment; the
+  controller checks that against the content server.
 
 `200`:
 
@@ -51,16 +59,19 @@ The wallets in the room of scene `sceneId` (the entity hash) in `realm`.
 }
 ```
 
-- `realm` is canonical: a world's lowercase name, or the Genesis realm as given.
+- `realm` and `sceneId` echo the path.
 - `participants` are distinct lowercase wallets, sorted. The `authoritative-server` identity and
   other non-wallet identities are left out, so a room holding only the server is empty.
-- A room that does not exist is empty (`[]`): LiveKit answers `ListParticipants` for it with an
-  empty list, and a Twirp `not_found` reads the same way. Any other 404 is an error.
+- A room that does not exist is empty (`[]`): LiveKit answers `ListParticipants` for it with
+  `200 {"participants": []}`. Every non-2xx is an error, a 404 included. A 2xx without the
+  `participants` array, or with a duplicate identity, is a malformed answer.
 
 ## `GET /v1/scene-rooms`
 
-Every canonical scene room, Genesis or world, that LiveKit counts at least one participant in,
-from one LiveKit `ListRooms` call. Lobbies, islands, voice and other rooms are left out.
+Every canonical Genesis City (`scene:main:...`) or world scene room that LiveKit counts at least
+one participant in, from one LiveKit `ListRooms` call. A player chooses the realm a Genesis scene
+token names, so rooms of other shared realms are left out, as are rooms whose names the roster
+route would refuse, lobbies, islands, voice and other rooms.
 
 `200`:
 
@@ -78,7 +89,8 @@ from one LiveKit `ListRooms` call. Lobbies, islands, voice and other rooms are l
   included, as LiveKit last updated it. A listed room is a candidate: before starting a pod, the
   controller reads its strict roster. LiveKit writes the count even at zero, so a room without it
   is a malformed answer (503).
-- The list is complete or the answer is a 503; it is never partial.
+- The list is complete or the answer is a 503; it is never partial. A 2xx without the `rooms`
+  array is a malformed answer.
 
 ## Errors
 
@@ -88,7 +100,7 @@ The gatekeeper error envelope, `{"error": "<label or message>", "message"?: "...
 |---|---|---|---|
 | 400 | `{"error": "Not a scene room"}` | the realm or scene does not name a canonical scene room | do not retry |
 | 401 | `{"error": "Access denied, ..."}` | unsigned, wrong signer, or no authoritative address configured | configuration fault |
-| 503 | `{"error": "livekit-unavailable", "message": "LiveKit could not be read"}` | LiveKit unconfigured, unreachable, timed out, any non-2xx answer except a Twirp `not_found` room, or a malformed answer | keep the last known state: do not stamp a room empty, retry next pass |
+| 503 | `{"error": "livekit-unavailable", "message": "LiveKit could not be read"}` | LiveKit unconfigured, unreachable, timed out, any non-2xx answer, or a malformed answer | keep the last known state: do not stamp a room empty, retry next pass |
 
 Each route makes one LiveKit call with the gatekeeper's 5 s admin deadline, the same as the
 controller's client timeout; a timeout on either side is an error to the controller, never an
@@ -100,7 +112,11 @@ empty room.
   occupied scene room it has no pod for within one reconciliation pass.
 - LiveKit shape, checked against `livekit-server` 1.13.11 in dev mode: `ListRooms` writes
   `num_participants` (snake case, a number) for every room, `0` included; `ListParticipants` for
-  a room that does not exist answers `200 {"participants": []}`.
+  a room that does not exist answers `200 {"participants": []}`; with no rooms, `ListRooms`
+  answers `200 {"rooms": []}`.
 - Not verified here: how soon `num_participants` follows a join. A room whose count still reads
   `0` is found on the next pass.
 - Cost: one LiveKit call per request; no fan-out.
+- Bound: the filter bounds what the list answers, not what LiveKit sends. `ListRooms` has no
+  pagination and returns every room, including rooms of realms players name, so a LiveKit
+  answer over the 8 MiB admin limit makes the list a 503 until rooms close.

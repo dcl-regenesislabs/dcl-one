@@ -1,9 +1,13 @@
 //! The strict scene room reads through the mounted gatekeeper router, against a local Twirp
-//! fixture: a LiveKit failure is a 503, only a Twirp `not_found` room reads as empty.
+//! fixture: anything but a complete LiveKit answer is a 503, never an empty room.
 
 use super::*;
+use crate::shared::test_keys::{Shape, signed_at};
 
 type Reply = (u16, String);
+
+const NO_ROOMS: &str = r#"{"rooms":[]}"#;
+const NO_PARTICIPANTS: &str = r#"{"participants":[]}"#;
 
 #[derive(Default)]
 struct Twirp {
@@ -20,6 +24,7 @@ fn reply((status, body): Reply) -> axum::response::Response {
         .unwrap()
 }
 
+/// A Twirp RoomService answering as LiveKit does when nothing is set: empty lists.
 async fn twirp(fixture: Arc<Twirp>) -> (Settings, tokio::task::JoinHandle<()>) {
     let rooms = fixture.clone();
     let app = axum::Router::new()
@@ -27,7 +32,7 @@ async fn twirp(fixture: Arc<Twirp>) -> (Settings, tokio::task::JoinHandle<()>) {
             "/twirp/livekit.RoomService/ListRooms",
             axum::routing::post(move || {
                 let rooms = rooms.clone();
-                async move { reply(rooms.rooms.lock().clone().unwrap_or((200, "{}".into()))) }
+                async move { reply(rooms.rooms.lock().clone().unwrap_or((200, NO_ROOMS.into()))) }
             }),
         )
         .route(
@@ -44,7 +49,7 @@ async fn twirp(fixture: Arc<Twirp>) -> (Settings, tokio::task::JoinHandle<()>) {
                             .participants
                             .lock()
                             .clone()
-                            .unwrap_or((200, "{}".into())),
+                            .unwrap_or((200, NO_PARTICIPANTS.into())),
                     )
                 }
             }),
@@ -56,13 +61,12 @@ async fn twirp(fixture: Arc<Twirp>) -> (Settings, tokio::task::JoinHandle<()>) {
     (settings, task)
 }
 
-async fn read(
+async fn send(
     settings: Settings,
-    key: Option<&str>,
     prefix: &str,
-    local: &str,
+    path: &str,
+    headers: HeaderMap,
 ) -> (StatusCode, serde_json::Value) {
-    let path = format!("{prefix}{local}");
     let router = crate::gatekeeper::router(lazy_state(settings));
     let app = if prefix.is_empty() {
         router
@@ -71,23 +75,36 @@ async fn read(
     };
     let mut request = Request::builder()
         .method("GET")
-        .uri(&path)
+        .uri(path)
         .body(Body::empty())
         .unwrap();
-    if let Some(key) = key {
-        *request.headers_mut() = signed(key, "get", &path, "{}").await;
-    }
+    *request.headers_mut() = headers;
     body_json(app.oneshot(request).await.unwrap()).await
 }
 
+async fn read(
+    settings: Settings,
+    key: Option<&str>,
+    prefix: &str,
+    local: &str,
+) -> (StatusCode, serde_json::Value) {
+    let path = format!("{prefix}{local}");
+    let headers = match key {
+        Some(key) => signed(key, "get", &path, "{}").await,
+        None => HeaderMap::new(),
+    };
+    send(settings, prefix, &path, headers).await
+}
+
 const PREFIXES: [&str; 2] = ["", "/comms-gatekeeper"];
+const ROSTER: &str = "/v1/scene-rooms/main/bafkreigenesis";
 
 fn participant(identity: &str, sid: &str) -> serde_json::Value {
     serde_json::json!({ "identity": identity, "sid": sid })
 }
 
 #[tokio::test]
-async fn the_list_names_every_occupied_scene_room_and_nothing_else() {
+async fn the_list_names_every_occupied_genesis_and_world_scene_room_and_nothing_else() {
     let world_room = crate::rooms::worlds_service_scene_room(
         &crate::world_identity::WorldName::parse("Boedo.dcl.eth").unwrap(),
         &crate::world_identity::SceneId::parse("bafkreiworld").unwrap(),
@@ -99,9 +116,12 @@ async fn the_list_names_every_occupied_scene_room_and_nothing_else() {
             { "name": "scene:main:bafkreigenesis", "sid": "RM_1", "num_participants": 2 },
             { "name": world_room, "sid": "RM_2", "numParticipants": "1" },
             { "name": "scene:main:bafkreiempty", "sid": "RM_3", "num_participants": 0 },
-            { "name": "world-boedo.dcl.eth", "sid": "RM_5", "num_participants": 3 },
-            { "name": "island-I1", "sid": "RM_6", "num_participants": 4 },
-            { "name": "private-messages", "sid": "RM_7", "num_participants": 9 },
+            { "name": "scene:any-realm-a-player-signs:bafkreigenesis", "sid": "RM_4", "num_participants": 1 },
+            { "name": "scene:MAIN:bafkreigenesis", "sid": "RM_5", "num_participants": 1 },
+            { "name": "scene:main:boedo.dcl.eth", "sid": "RM_6", "num_participants": 1 },
+            { "name": "world-boedo.dcl.eth", "sid": "RM_7", "num_participants": 3 },
+            { "name": "island-I1", "sid": "RM_8", "num_participants": 4 },
+            { "name": "private-messages", "sid": "RM_9", "num_participants": 9 },
         ]})
         .to_string(),
     ));
@@ -122,22 +142,36 @@ async fn the_list_names_every_occupied_scene_room_and_nothing_else() {
         expected.sort_by(|a, b| a["room"].as_str().cmp(&b["room"].as_str()));
         assert_eq!(body, serde_json::json!({ "rooms": expected }));
     }
+    let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", "/v1/scene-rooms").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     task.abort();
 }
 
 #[tokio::test]
-async fn a_failed_or_malformed_room_list_is_a_503() {
+async fn an_empty_room_list_is_an_empty_answer() {
+    let (settings, task) = twirp(Arc::new(Twirp::default())).await;
+    let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", "/v1/scene-rooms").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({ "rooms": [] }));
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_failed_incomplete_or_malformed_room_list_is_a_503() {
     for answer in [
+        (200, "{}".to_owned()),
+        (200, r#"{"rooms":null}"#.to_owned()),
         (500, r#"{"code":"internal","msg":"boom"}"#.to_owned()),
+        (404, r#"{"code":"not_found","msg":"not found"}"#.to_owned()),
         (
             200,
-            r#"{"rooms":[{"name":"scene:main:x","num_participants":-1}]}"#.to_owned(),
+            r#"{"rooms":[{"name":"scene:main:x","sid":"RM_1","num_participants":-1}]}"#.to_owned(),
         ),
-        (200, "not json".to_owned()),
         (
             200,
             r#"{"rooms":[{"name":"scene:main:x","sid":"RM_1"}]}"#.to_owned(),
         ),
+        (200, "not json".to_owned()),
     ] {
         let fixture = Arc::new(Twirp::default());
         *fixture.rooms.lock() = Some(answer.clone());
@@ -169,13 +203,7 @@ async fn the_roster_lists_each_wallet_once_and_never_the_server() {
     ));
     let (settings, task) = twirp(fixture.clone()).await;
     for prefix in PREFIXES {
-        let (status, body) = read(
-            settings.clone(),
-            Some(AUTHORITATIVE_KEY),
-            prefix,
-            "/v1/scene-rooms/main/bafkreigenesis",
-        )
-        .await;
+        let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), prefix, ROSTER).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(
             body,
@@ -191,7 +219,7 @@ async fn the_roster_lists_each_wallet_once_and_never_the_server() {
         settings,
         Some(AUTHORITATIVE_KEY),
         "",
-        "/v1/scene-rooms/Boedo.dcl.eth/bafkreiworld",
+        "/v1/scene-rooms/boedo.dcl.eth/bafkreiworld",
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -205,17 +233,33 @@ async fn the_roster_lists_each_wallet_once_and_never_the_server() {
 }
 
 #[tokio::test]
-async fn only_a_twirp_not_found_room_reads_empty() {
+async fn only_a_complete_roster_reads_empty() {
     for (answer, expected) in [
+        ((200, NO_PARTICIPANTS.to_owned()), StatusCode::OK),
         (
-            (404, r#"{"code":"not_found","msg":"requested room does not exist"}"#.to_owned()),
+            (
+                200,
+                serde_json::json!({ "participants": [participant("authoritative-server", "PA_1")] })
+                    .to_string(),
+            ),
             StatusCode::OK,
         ),
+        ((200, "{}".to_owned()), StatusCode::SERVICE_UNAVAILABLE),
         (
-            (200, serde_json::json!({ "participants": [participant("authoritative-server", "PA_1")] }).to_string()),
-            StatusCode::OK,
+            (200, r#"{"participants":null}"#.to_owned()),
+            StatusCode::SERVICE_UNAVAILABLE,
         ),
-        ((404, "404 page not found".to_owned()), StatusCode::SERVICE_UNAVAILABLE),
+        (
+            (
+                404,
+                r#"{"code":"not_found","msg":"requested room does not exist"}"#.to_owned(),
+            ),
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+        (
+            (404, "404 page not found".to_owned()),
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
         (
             (500, r#"{"code":"internal","msg":"boom"}"#.to_owned()),
             StatusCode::SERVICE_UNAVAILABLE,
@@ -224,17 +268,22 @@ async fn only_a_twirp_not_found_room_reads_empty() {
             (200, r#"{"participants":[{"identity":"0xabc"}]}"#.to_owned()),
             StatusCode::SERVICE_UNAVAILABLE,
         ),
+        (
+            (
+                200,
+                serde_json::json!({ "participants": [
+                    participant("0x00000000000000000000000000000000000000aa", "PA_1"),
+                    participant("0x00000000000000000000000000000000000000aa", "PA_2"),
+                ]})
+                .to_string(),
+            ),
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
     ] {
         let fixture = Arc::new(Twirp::default());
         *fixture.participants.lock() = Some(answer.clone());
         let (settings, task) = twirp(fixture).await;
-        let (status, body) = read(
-            settings,
-            Some(AUTHORITATIVE_KEY),
-            "",
-            "/v1/scene-rooms/main/bafkreigenesis",
-        )
-        .await;
+        let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", ROSTER).await;
         assert_eq!(status, expected, "{answer:?}: {body}");
         if expected == StatusCode::OK {
             assert_eq!(body["participants"], serde_json::json!([]));
@@ -251,7 +300,7 @@ async fn an_unreachable_or_unconfigured_livekit_is_a_503() {
     let mut unconfigured = closed.clone();
     unconfigured.livekit.configured = false;
     for settings in [closed, unconfigured] {
-        for local in ["/v1/scene-rooms", "/v1/scene-rooms/main/bafkreigenesis"] {
+        for local in ["/v1/scene-rooms", ROSTER] {
             let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", local).await;
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{local}: {body}");
             assert_eq!(body["error"], "livekit-unavailable");
@@ -262,7 +311,7 @@ async fn an_unreachable_or_unconfigured_livekit_is_a_503() {
 #[tokio::test]
 async fn only_the_authoritative_key_reads_scene_rooms() {
     let unset = Settings::for_tests();
-    for local in ["/v1/scene-rooms", "/v1/scene-rooms/main/bafkreigenesis"] {
+    for local in ["/v1/scene-rooms", ROSTER] {
         for (settings, key) in [
             (with_authoritative(AUTHORITATIVE_KEY), None),
             (with_authoritative(AUTHORITATIVE_KEY), Some(OUTSIDER_KEY)),
@@ -275,33 +324,91 @@ async fn only_the_authoritative_key_reads_scene_rooms() {
 }
 
 #[tokio::test]
-async fn a_signature_opens_only_the_room_it_names() {
-    let app = axum::Router::new().nest(
-        "/comms-gatekeeper",
-        crate::gatekeeper::router(lazy_state(with_authoritative(AUTHORITATIVE_KEY))),
-    );
-    let mut request = Request::builder()
-        .method("GET")
-        .uri("/comms-gatekeeper/v1/scene-rooms/main/bafkreiother")
-        .body(Body::empty())
-        .unwrap();
-    *request.headers_mut() = signed(
-        AUTHORITATIVE_KEY,
-        "get",
-        "/comms-gatekeeper/v1/scene-rooms/main/bafkreigenesis",
-        "{}",
-    )
-    .await;
-    let (status, body) = body_json(app.oneshot(request).await.unwrap()).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+async fn an_expired_signature_is_refused() {
+    let stale = (chrono::Utc::now().timestamp_millis() - 10 * 60 * 1000).to_string();
+    for local in ["/v1/scene-rooms", ROSTER] {
+        let path = format!("/comms-gatekeeper{local}");
+        let headers = signed_at(
+            AUTHORITATIVE_KEY,
+            Shape::V6,
+            "get",
+            &path,
+            "{}",
+            "{}",
+            &stale,
+        )
+        .await;
+        let (status, body) = send(
+            with_authoritative(AUTHORITATIVE_KEY),
+            "/comms-gatekeeper",
+            &path,
+            headers,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{local}: {body}");
+    }
 }
 
 #[tokio::test]
-async fn a_name_that_is_not_a_scene_room_is_a_400() {
+async fn a_signature_opens_only_the_path_it_names() {
+    for (signed_local, sent_local) in [
+        (ROSTER, "/v1/scene-rooms/main/bafkreiother"),
+        (ROSTER, "/v1/scene-rooms"),
+        ("/v1/scene-rooms", ROSTER),
+    ] {
+        let headers = signed(
+            AUTHORITATIVE_KEY,
+            "get",
+            &format!("/comms-gatekeeper{signed_local}"),
+            "{}",
+        )
+        .await;
+        let (status, body) = send(
+            with_authoritative(AUTHORITATIVE_KEY),
+            "/comms-gatekeeper",
+            &format!("/comms-gatekeeper{sent_local}"),
+            headers,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "{signed_local} -> {sent_local}: {body}"
+        );
+    }
+}
+
+/// A signature over the path the proxy says the client asked for (`x-original-path`) opens the
+/// route only when that path ends with the route's own.
+#[tokio::test]
+async fn the_proxy_original_path_is_a_candidate_only_for_the_same_route() {
+    let (settings, task) = twirp(Arc::new(Twirp::default())).await;
+    for (original, expected) in [
+        (format!("/comms-gatekeeper{ROSTER}"), StatusCode::OK),
+        (
+            "/comms-gatekeeper/v1/scene-rooms/main/bafkreiother".to_owned(),
+            StatusCode::UNAUTHORIZED,
+        ),
+    ] {
+        let mut headers = signed(AUTHORITATIVE_KEY, "get", &original, "{}").await;
+        headers.insert("x-original-path", HeaderValue::from_str(&original).unwrap());
+        let (status, body) = send(settings.clone(), "", ROSTER, headers).await;
+        assert_eq!(status, expected, "{original}: {body}");
+    }
+    task.abort();
+}
+
+#[tokio::test]
+async fn non_canonical_input_is_a_400() {
     for local in [
         "/v1/scene-rooms/main/a:b",
         "/v1/scene-rooms/a:b/bafkreigenesis",
         "/v1/scene-rooms/boedo.dcl.eth/a%20b",
+        "/v1/scene-rooms/MAIN/bafkreigenesis",
+        "/v1/scene-rooms/Boedo.dcl.eth/bafkreiworld",
+        "/v1/scene-rooms/main/%20bafkreigenesis",
+        "/v1/scene-rooms/main/boedo.dcl.eth",
+        "/v1/scene-rooms/hela/bafkreigenesis",
     ] {
         let (status, body) = read(
             with_authoritative(AUTHORITATIVE_KEY),

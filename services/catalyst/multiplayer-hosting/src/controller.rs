@@ -448,8 +448,8 @@ impl Controller {
             .activity(&target.realm, &target.entity_hash, entity.base_parcel)
             .await
         {
-            Ok(Activity::Active) => {}
-            Ok(Activity::Superseded { .. } | Activity::Vacant) => {
+            Ok(Activity::Active { .. }) => {}
+            Ok(Activity::Superseded { .. } | Activity::Vacant | Activity::Misplaced) => {
                 return Start::Skipped("not_active");
             }
             Err(error) => {
@@ -787,6 +787,10 @@ impl Controller {
                 tracing::warn!(%error, pod = name, "checking the scene is active");
                 Decision::Nothing
             }
+            // Its base is not one the server holds the scene at: its key names another scene.
+            Ok(Activity::Misplaced) => Decision::Stop {
+                reason: "misplaced",
+            },
             Ok(Activity::Superseded { current }) => {
                 // Drain: no new client joins a superseded scene's room. Start its replacement
                 // when players are already in the new one.
@@ -801,7 +805,7 @@ impl Controller {
             }
             // Nothing active at the base is no proof of a supersession (an undeployed scene or
             // a content outage): the roster alone decides.
-            Ok(Activity::Active | Activity::Vacant) => match self.roster(&target).await {
+            Ok(Activity::Active { .. } | Activity::Vacant) => match self.roster(&target).await {
                 Ok(wallets) if !wallets.is_empty() => Decision::Occupied {
                     clear: since.is_some(),
                     crash_looping: pods::crash_looping(pod),

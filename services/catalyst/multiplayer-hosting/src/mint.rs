@@ -19,6 +19,9 @@
 //! digest-pinned images recorded on it is one the controller created as it is; any other shape
 //! is refused. Without that policy this check proves nothing.
 //!
+//! The scene must be active at its base and held at exactly the pod's recorded parcels (its
+//! footprint on the content server, never the metadata's list); otherwise `not-assigned`.
+//!
 //! A realm dropped from the allow list or added to the deny list is refused as `not-assigned`
 //! (the controller stops its pods on its next pass). A scene with nothing active at its base
 //! parcel is `upstream-unavailable`, never `superseded`: a content server that lost its view must
@@ -457,7 +460,19 @@ impl Minter {
             )
             .await
         {
-            Ok(Activity::Active) => {}
+            // Minted only over the parcels the server holds the scene at: a pod given other
+            // parcels (or a base outside them) is not the scene's.
+            Ok(Activity::Active { footprint }) => {
+                let mut held = footprint;
+                let mut given = assignment.parcels.clone();
+                held.sort();
+                given.sort();
+                given.dedup();
+                if held != given {
+                    return Err(Refusal::NotAssigned);
+                }
+            }
+            Ok(Activity::Misplaced) => return Err(Refusal::NotAssigned),
             Ok(Activity::Superseded { .. }) => return Err(Refusal::Superseded),
             Ok(Activity::Vacant) => {
                 tracing::warn!(

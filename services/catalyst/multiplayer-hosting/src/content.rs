@@ -1,8 +1,13 @@
 //! The scene entity and whether it is still the one active at its base parcel, read from the
 //! content servers with a 5 s deadline. Genesis City: `POST <content>/entities/active` by id
 //! (metadata) and by pointer (activity). A world: `GET <worlds>/contents/{hash}` (metadata) and
-//! `POST <worlds>/world/{name}/scenes` by the base parcel (activity, per scene: the worlds
-//! `/entities/active` answers only a world's newest scene).
+//! `POST <worlds>/world/{name}/scenes` by the base parcel (its footprint and activity, per
+//! scene: the worlds `/entities/active` answers only a world's newest scene).
+//!
+//! A scene's parcels are its footprint, the parcels the server holds it at (Genesis City: the
+//! entity's `pointers`; a world: its scene entry's `parcels`), never the metadata's own list. Its
+//! base is `scene.base`, else the first metadata parcel; a base outside the footprint names no
+//! scene. The scene insights server derives a scene's key by the same rule.
 
 use std::time::Duration;
 
@@ -23,19 +28,21 @@ pub struct SceneEntity {
     /// `metadata.worldConfiguration.name`, lowercase.
     pub world_name: Option<String>,
     pub base_parcel: Parcel,
+    /// The footprint.
     pub parcels: Vec<Parcel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Activity {
-    Active,
+    /// The scene is active at its base, held at `footprint`.
+    Active { footprint: Vec<Parcel> },
     /// Another entity is active at the scene's base parcel.
-    Superseded {
-        current: String,
-    },
+    Superseded { current: String },
     /// Nothing is active there (a 404 or an empty answer): an undeployed scene or a content
     /// server that lost its view, never read as a supersession.
     Vacant,
+    /// The scene is active, but the server does not hold it at the base the pod was given.
+    Misplaced,
 }
 
 #[derive(Clone)]
@@ -116,73 +123,103 @@ impl ContentClient {
         realm: &str,
         hash: &str,
     ) -> Result<Option<SceneEntity>, Unavailable> {
-        let raw = if realm == GENESIS_REALM {
+        if realm == GENESIS_REALM {
             let list = self
                 .post(
                     &format!("{}/entities/active", self.content_url),
                     &json!({ "ids": [hash] }),
                 )
                 .await?;
-            list.and_then(|v| {
+            let entity = list.and_then(|v| {
                 v.as_array()?
                     .iter()
                     .find(|e| e.get("id").and_then(Value::as_str) == Some(hash))
                     .cloned()
-            })
-        } else {
-            self.get(&format!("{}/contents/{hash}", self.worlds_url))
-                .await?
+            });
+            return Ok(entity.and_then(|e| scene_entity(&e, &parcels_of(e.get("pointers")))));
+        }
+        let Some(entity) = self
+            .get(&format!("{}/contents/{hash}", self.worlds_url))
+            .await?
+        else {
+            return Ok(None);
         };
-        Ok(raw.as_ref().and_then(scene_entity))
+        let Some(base) = metadata_base(&entity) else {
+            return Ok(None);
+        };
+        let footprint = self
+            .world_entry(realm, base, hash)
+            .await?
+            .map(|entry| parcels_of(entry.get("parcels")))
+            .unwrap_or_default();
+        Ok(scene_entity(&entity, &footprint))
     }
 
-    /// Whether `hash` is still the entity active at `base` in `realm`.
+    /// The entries of `realm`'s scenes holding `base`.
+    async fn world_entries(&self, realm: &str, base: Parcel) -> Result<Vec<Value>, Unavailable> {
+        let url = format!(
+            "{}/world/{}/scenes",
+            self.worlds_url,
+            urlencoding_path(realm)
+        );
+        Ok(self
+            .post(&url, &json!({ "coordinates": [base.to_string()] }))
+            .await?
+            .and_then(|v| v.get("scenes")?.as_array().cloned())
+            .unwrap_or_default())
+    }
+
+    /// `hash`'s entry among the world scenes holding `base`.
+    async fn world_entry(
+        &self,
+        realm: &str,
+        base: Parcel,
+        hash: &str,
+    ) -> Result<Option<Value>, Unavailable> {
+        Ok(self
+            .world_entries(realm, base)
+            .await?
+            .into_iter()
+            .find(|e| e.get("entityId").and_then(Value::as_str) == Some(hash)))
+    }
+
+    /// Whether `hash` is still the entity active at `base` in `realm`, and its footprint.
     pub async fn activity(
         &self,
         realm: &str,
         hash: &str,
         base: Parcel,
     ) -> Result<Activity, Unavailable> {
-        let current = if realm == GENESIS_REALM {
+        // The entity held at `base`: its id and footprint.
+        let current: Option<(String, Vec<Parcel>)> = if realm == GENESIS_REALM {
             self.post(
                 &format!("{}/entities/active", self.content_url),
                 &json!({ "pointers": [base.to_string()] }),
             )
             .await?
             .and_then(|v| {
-                v.as_array()?
-                    .first()?
-                    .get("id")?
-                    .as_str()
-                    .map(str::to_owned)
+                let first = v.as_array()?.first()?.clone();
+                let id = first.get("id")?.as_str()?.to_owned();
+                Some((id, parcels_of(first.get("pointers"))))
             })
         } else {
-            let url = format!(
-                "{}/world/{}/scenes",
-                self.worlds_url,
-                urlencoding_path(realm)
-            );
-            self.post(&url, &json!({ "coordinates": [base.to_string()] }))
-                .await?
-                .and_then(|v| {
-                    v.get("scenes")?
-                        .as_array()?
-                        .iter()
-                        .filter_map(|s| s.get("entityId")?.as_str())
-                        .find(|id| *id == hash)
-                        .or_else(|| {
-                            v.get("scenes")?
-                                .as_array()?
-                                .first()?
-                                .get("entityId")?
-                                .as_str()
-                        })
-                        .map(str::to_owned)
-                })
+            let entries = self.world_entries(realm, base).await?;
+            let id_of = |e: &Value| e.get("entityId").and_then(Value::as_str).map(str::to_owned);
+            entries
+                .iter()
+                .find(|e| id_of(e).as_deref() == Some(hash))
+                .or_else(|| entries.first())
+                .and_then(|e| Some((id_of(e)?, parcels_of(e.get("parcels")))))
         };
         Ok(match current {
-            Some(id) if id == hash => Activity::Active,
-            Some(current) => Activity::Superseded { current },
+            Some((id, footprint)) if id == hash => {
+                if footprint.contains(&base) {
+                    Activity::Active { footprint }
+                } else {
+                    Activity::Misplaced
+                }
+            }
+            Some((current, _)) => Activity::Superseded { current },
             None => Activity::Vacant,
         })
     }
@@ -247,30 +284,48 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
-/// The entity's multiplayer flag, world and parcels. The base is `scene.base`, else the first
-/// parcel; an entity without a parseable base reads as nothing.
-pub fn scene_entity(entity: &Value) -> Option<SceneEntity> {
-    let metadata = entity.get("metadata")?;
-    let scene = metadata.get("scene");
-    let parcels: Vec<Parcel> = scene
-        .and_then(|s| s.get("parcels"))
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|p| p.as_str().and_then(Parcel::parse))
-                .collect()
-        })
-        .unwrap_or_default();
-    let base_parcel = scene
+/// The base the metadata names: `scene.base`, else its first parcel.
+fn metadata_base(entity: &Value) -> Option<Parcel> {
+    let scene = entity.get("metadata")?.get("scene");
+    scene
         .and_then(|s| s.get("base"))
         .and_then(Value::as_str)
         .and_then(Parcel::parse)
-        .or_else(|| parcels.first().copied())?;
-    let parcels = if parcels.is_empty() {
-        vec![base_parcel]
-    } else {
-        parcels
-    };
+        .or_else(|| {
+            scene
+                .and_then(|s| s.get("parcels"))
+                .and_then(Value::as_array)
+                .and_then(|list| list.first())
+                .and_then(Value::as_str)
+                .and_then(Parcel::parse)
+        })
+}
+
+/// The parcels of a server-side list (`pointers`, a scene entry's `parcels`), each once; anything
+/// else in it is skipped.
+pub fn parcels_of(list: Option<&Value>) -> Vec<Parcel> {
+    let mut parcels: Vec<Parcel> = Vec::new();
+    for p in list
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str().and_then(Parcel::parse))
+    {
+        if !parcels.contains(&p) {
+            parcels.push(p);
+        }
+    }
+    parcels
+}
+
+/// The entity's multiplayer flag, world and base over `footprint`, the parcels the server holds
+/// it at. A base outside the footprint, or no footprint, reads as nothing.
+pub fn scene_entity(entity: &Value, footprint: &[Parcel]) -> Option<SceneEntity> {
+    let metadata = entity.get("metadata")?;
+    let base_parcel = metadata_base(entity)?;
+    if !footprint.contains(&base_parcel) {
+        return None;
+    }
     Some(SceneEntity {
         multiplayer: truthy(metadata.get("authoritativeMultiplayer")),
         world_name: metadata
@@ -279,7 +334,7 @@ pub fn scene_entity(entity: &Value) -> Option<SceneEntity> {
             .map(|n| n.trim().to_lowercase())
             .filter(|n| !n.is_empty()),
         base_parcel,
-        parcels,
+        parcels: footprint.to_vec(),
     })
 }
 
@@ -288,7 +343,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_flag_base_and_world() {
+    fn reads_the_flag_base_and_world_over_the_footprint() {
         let entity = json!({
             "metadata": {
                 "authoritativeMultiplayer": true,
@@ -296,20 +351,33 @@ mod tests {
                 "scene": { "base": " 0, 01", "parcels": ["0,1", "0,0", "junk"] }
             }
         });
+        let footprint = parcels_of(Some(&json!(["0,1", "0,2", "0,1", "junk"])));
         assert_eq!(
-            scene_entity(&entity),
+            scene_entity(&entity, &footprint),
             Some(SceneEntity {
                 multiplayer: true,
                 world_name: Some("boedo.dcl.eth".into()),
                 base_parcel: Parcel { x: 0, y: 1 },
-                parcels: vec![Parcel { x: 0, y: 1 }, Parcel { x: 0, y: 0 }],
+                // The server's parcels, never the metadata's.
+                parcels: vec![Parcel { x: 0, y: 1 }, Parcel { x: 0, y: 2 }],
             })
         );
         let plain = json!({ "metadata": { "scene": { "parcels": ["3,4"] } } });
-        let read = scene_entity(&plain).unwrap();
+        let read = scene_entity(&plain, &[Parcel { x: 3, y: 4 }]).unwrap();
         assert!(!read.multiplayer);
         assert_eq!(read.base_parcel, Parcel { x: 3, y: 4 });
-        assert_eq!(scene_entity(&json!({ "metadata": {} })), None);
+        assert_eq!(scene_entity(&json!({ "metadata": {} }), &footprint), None);
+    }
+
+    /// Metadata naming a base the server does not hold the scene at names no scene, so it can
+    /// never take another scene's key (`genesis:<base>`, `world:<world>:<base>`).
+    #[test]
+    fn a_base_outside_the_footprint_names_no_scene() {
+        let entity = json!({
+            "metadata": { "scene": { "base": "5,5", "parcels": ["5,5", "0,0"] } }
+        });
+        assert_eq!(scene_entity(&entity, &[Parcel { x: 0, y: 0 }]), None);
+        assert_eq!(scene_entity(&entity, &[]), None);
     }
 
     #[test]

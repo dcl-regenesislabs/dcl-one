@@ -67,6 +67,9 @@ struct World {
     world_parcels: HashMap<String, Vec<String>>,
     /// realm location -> `/about` realmName
     realm_names: HashMap<String, String>,
+    /// entity id -> the parcels the server holds it at (Genesis `pointers`, a world entry's
+    /// `parcels`), when not the default
+    footprints: HashMap<String, Vec<String>>,
 }
 
 impl World {
@@ -206,7 +209,12 @@ async fn active_entities(State(w): State<Shared>, Json(body): Json<Value>) -> Re
     let w = w.lock();
     let entity = |id: &str| {
         w.entities.get(id).map(|(base, multiplayer)| {
-            json!({"id": id, "pointers": [base], "metadata": {"authoritativeMultiplayer": multiplayer, "scene": {"base": base, "parcels": [base, "9,9"]}}})
+            let pointers = w
+                .footprints
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| vec![base.clone(), "9,9".into()]);
+            json!({"id": id, "pointers": pointers, "metadata": {"authoritativeMultiplayer": multiplayer, "scene": {"base": base, "parcels": [base, "9,9"]}}})
         })
     };
     let out: Vec<Value> = if let Some(ids) = body["ids"].as_array() {
@@ -247,12 +255,20 @@ async fn world_scenes(
     Json(body): Json<Value>,
 ) -> Response {
     let coordinate = body["coordinates"][0].as_str().unwrap().to_owned();
+    let w = w.lock();
     let scenes: Vec<Value> = w
-        .lock()
         .world_entities
         .iter()
-        .filter(|(_, (name, base))| name.to_lowercase() == world && *base == coordinate)
-        .map(|(id, _)| json!({"entityId": id}))
+        .filter_map(|(id, (name, base))| {
+            let parcels = w
+                .footprints
+                .get(id)
+                .or_else(|| w.world_parcels.get(id))
+                .cloned()
+                .unwrap_or_else(|| vec![base.clone()]);
+            (name.to_lowercase() == world && parcels.contains(&coordinate))
+                .then(|| json!({"entityId": id, "parcels": parcels}))
+        })
         .collect();
     Json(json!({"scenes": scenes, "total": scenes.len()})).into_response()
 }
@@ -1672,4 +1688,49 @@ async fn one_address_s_junk_tokens_cannot_hold_the_token_reviews() {
         StatusCode::UNAUTHORIZED,
         "another address is still reviewed"
     );
+}
+
+#[tokio::test]
+async fn a_scene_lives_on_the_parcels_the_server_holds_it_at() {
+    let h = harness().await;
+    // The metadata lists 5,5 and 9,9; the server holds the scene at 5,5 and 5,6.
+    h.world
+        .lock()
+        .footprints
+        .insert(SCENE_B.into(), vec!["5,5".into(), "5,6".into()]);
+    h.controller.handle_event(&join(SCENE_B)).await;
+    let pod = h.pod(SCENE_B).unwrap();
+    assert_eq!(
+        pod["metadata"]["annotations"]["hosting.decentraland.org/parcels"],
+        "5,5;5,6"
+    );
+
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    let want = json!({"v": 1, "want": ["storage-delegation"], "engineStart": 0});
+    assert_eq!(h.mint(&token, want.clone()).await.0, StatusCode::OK);
+    // The server no longer holds it at the parcels the pod was given: no mint.
+    h.world
+        .lock()
+        .footprints
+        .insert(SCENE_A.into(), vec!["1,2".into()]);
+    let (status, body) = h.mint(&token, want.clone()).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::FORBIDDEN, &json!("not-assigned"))
+    );
+    // Nor at its base: no mint, the pod stops and no join starts another.
+    h.world
+        .lock()
+        .footprints
+        .insert(SCENE_A.into(), vec!["1,3".into(), "9,9".into()]);
+    let (status, body) = h.mint(&token, want).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::FORBIDDEN, &json!("not-assigned"))
+    );
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none(), "stopped with players in the room");
+    h.controller.handle_event(&join(SCENE_A)).await;
+    assert!(h.pod(SCENE_A).is_none());
 }

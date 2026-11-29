@@ -146,6 +146,7 @@ fn a_scene_on_a_sandboxed_host_can_still_fetch_and_open_a_websocket() {
         false,
         None,
         Vec3::ZERO,
+        dcl_types::SceneWake::default(),
     );
 
     // the engine's side: grant each permission and answer each update

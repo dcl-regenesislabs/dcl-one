@@ -27,8 +27,9 @@ the path, so the signature covers them. Any other signer, an invalid or expired 
 unset `AUTHORITATIVE_SERVER_ADDRESS` is a 401.
 
 The routes live in the gatekeeper router, under the controller's existing gatekeeper base
-(`<serve>/comms-gatekeeper`), and need no new secret. They are reachable through the public
-gateway like the adapter route; only the authoritative key can read them.
+(`<serve>/comms-gatekeeper`), and need no new secret. They share the adapter route's mount, so
+a gateway that forwards `/comms-gatekeeper/*` exposes them too; only the authoritative key can
+read them.
 
 ## `GET /v1/scene-rooms/{realm}/{sceneId}`
 
@@ -53,7 +54,8 @@ The wallets in the room of scene `sceneId` (the entity hash) in `realm`.
 - `realm` is canonical: a world's lowercase name, or the Genesis realm as given.
 - `participants` are distinct lowercase wallets, sorted. The `authoritative-server` identity and
   other non-wallet identities are left out, so a room holding only the server is empty.
-- A room LiveKit answers Twirp `not_found` for does not exist and is empty (`[]`).
+- A room that does not exist is empty (`[]`): LiveKit answers `ListParticipants` for it with an
+  empty list, and a Twirp `not_found` reads the same way. Any other 404 is an error.
 
 ## `GET /v1/scene-rooms`
 
@@ -72,8 +74,10 @@ from one LiveKit `ListRooms` call. Lobbies, islands, voice and other rooms are l
 
 - Sorted by `room`. `realm` and `sceneId` are the path segments of the roster route for that
   room.
-- `numParticipants` is LiveKit's count of every identity, the authoritative server included. A
-  listed room is a candidate: before starting a pod, the controller reads its strict roster.
+- `numParticipants` is LiveKit's `num_participants`: every identity, the authoritative server
+  included, as LiveKit last updated it. A listed room is a candidate: before starting a pod, the
+  controller reads its strict roster. LiveKit writes the count even at zero, so a room without it
+  is a malformed answer (503).
 - The list is complete or the answer is a 503; it is never partial.
 
 ## Errors
@@ -89,3 +93,14 @@ The gatekeeper error envelope, `{"error": "<label or message>", "message"?: "...
 Each route makes one LiveKit call with the gatekeeper's 5 s admin deadline, the same as the
 controller's client timeout; a timeout on either side is an error to the controller, never an
 empty room.
+
+## Feasibility
+
+- Outcome: the controller never stops a pod because LiveKit could not be read, and finds an
+  occupied scene room it has no pod for within one reconciliation pass.
+- LiveKit shape, checked against `livekit-server` 1.13.11 in dev mode: `ListRooms` writes
+  `num_participants` (snake case, a number) for every room, `0` included; `ListParticipants` for
+  a room that does not exist answers `200 {"participants": []}`.
+- Not verified here: how soon `num_participants` follows a join. A room whose count still reads
+  `0` is found on the next pass.
+- Cost: one LiveKit call per request; no fan-out.

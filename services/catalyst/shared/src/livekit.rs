@@ -846,7 +846,8 @@ impl<'a> RoomServiceClient<'a> {
         .await
     }
 
-    /// Every room with LiveKit's participant count (every identity, servers included).
+    /// Every room with LiveKit's participant count (every identity, servers included); a room
+    /// without the count is a malformed answer, since LiveKit writes it even at zero.
     pub async fn room_counts(&self) -> Result<Vec<(String, u32)>, RoomServiceError> {
         let body = self.call("ListRooms", "", serde_json::json!({})).await?;
         room_inventory(&body)?
@@ -856,7 +857,6 @@ impl<'a> RoomServiceClient<'a> {
                     .as_str()
                     .ok_or(RoomServiceError::InvalidResponse)?;
                 let count = match proto_field(room, "num_participants", "numParticipants") {
-                    None | Some(serde_json::Value::Null) => 0,
                     Some(serde_json::Value::Number(n)) => n
                         .as_u64()
                         .and_then(|n| u32::try_from(n).ok())
@@ -864,7 +864,7 @@ impl<'a> RoomServiceClient<'a> {
                     Some(serde_json::Value::String(s)) => {
                         s.parse().map_err(|_| RoomServiceError::InvalidResponse)?
                     }
-                    Some(_) => return Err(RoomServiceError::InvalidResponse),
+                    _ => return Err(RoomServiceError::InvalidResponse),
                 };
                 Ok((name.to_owned(), count))
             })

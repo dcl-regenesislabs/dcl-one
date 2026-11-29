@@ -99,7 +99,6 @@ async fn the_list_names_every_occupied_scene_room_and_nothing_else() {
             { "name": "scene:main:bafkreigenesis", "sid": "RM_1", "num_participants": 2 },
             { "name": world_room, "sid": "RM_2", "numParticipants": "1" },
             { "name": "scene:main:bafkreiempty", "sid": "RM_3", "num_participants": 0 },
-            { "name": "scene:main:bafkreiunset", "sid": "RM_4" },
             { "name": "world-boedo.dcl.eth", "sid": "RM_5", "num_participants": 3 },
             { "name": "island-I1", "sid": "RM_6", "num_participants": 4 },
             { "name": "private-messages", "sid": "RM_7", "num_participants": 9 },
@@ -135,6 +134,10 @@ async fn a_failed_or_malformed_room_list_is_a_503() {
             r#"{"rooms":[{"name":"scene:main:x","num_participants":-1}]}"#.to_owned(),
         ),
         (200, "not json".to_owned()),
+        (
+            200,
+            r#"{"rooms":[{"name":"scene:main:x","sid":"RM_1"}]}"#.to_owned(),
+        ),
     ] {
         let fixture = Arc::new(Twirp::default());
         *fixture.rooms.lock() = Some(answer.clone());

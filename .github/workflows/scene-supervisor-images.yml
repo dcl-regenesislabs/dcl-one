@@ -104,8 +104,11 @@ jobs:
             'hosting.decentraland.org/base-parcel="0,0"' \
             'hosting.decentraland.org/execution-id="6f1c3e9a-0000-4000-8000-000000000001"' > "$dir/annotations"
           chmod 644 "$dir/annotations"
+          # the shared emptyDir as the pod's fsGroup leaves it: group 65532, setgid, 2770
+          docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
+            --opt o=uid=0,gid=65532,mode=2770 scene-control > /dev/null
           run=(docker run --read-only --cap-drop ALL --security-opt no-new-privileges
-            --mount type=tmpfs,destination=/run/scene-control,tmpfs-mode=1777
+            --mount type=volume,src=scene-control,dst=/run/scene-control
             -v "$dir/annotations:/etc/scene-pod/annotations:ro"
             -e MINT_URL=http://mint.invalid/internal/multiplayer-hosting/mint/v1)
           # without the supervisor's own volume the start count cannot be kept: setup fails
@@ -120,7 +123,22 @@ jobs:
           curl -sf http://127.0.0.1:9090/health/started
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9090/health/ready)" = 503
           curl -sf http://127.0.0.1:9090/metrics | grep -q '^scene_supervisor_scene_ready 0'
+          # the engine runs as another user: only the shared group reaches the 0660 FIFOs
+          engine=(docker run --rm --read-only --cap-drop ALL --user 1000:1000
+            --mount type=volume,src=scene-control,dst=/run/scene-control)
+          busybox=busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+          if timeout 30 "${engine[@]}" "$busybox" sh -c 'exec 3</run/scene-control/ctl.in'; then
+            echo "an engine outside the shared group opened the FIFOs"; exit 1
+          fi
+          timeout 30 "${engine[@]}" --group-add 65532 "$busybox" \
+            sh -c 'exec 3</run/scene-control/ctl.in 4>/run/scene-control/ctl.out'
+          for _ in $(seq 50); do
+            curl -sf http://127.0.0.1:9090/metrics | grep -q '^scene_supervisor_engine_connections_total 1' && break
+            sleep 0.2
+          done
+          curl -sf http://127.0.0.1:9090/metrics | grep -q '^scene_supervisor_engine_connections_total 1'
           docker rm -f supervisor
+          docker volume rm scene-control
           mkdir -p .cache/scene-supervisor-image
           docker save scene-supervisor:ci | gzip > .cache/scene-supervisor-image/image.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

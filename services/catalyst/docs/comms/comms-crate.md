@@ -737,19 +737,21 @@ right to create pods in the scenes namespace only.
   `GET /comms-gatekeeper/v1/scene-rooms/{realm}/{sceneId}`, and each pass also reads the occupied
   scene rooms, `GET /comms-gatekeeper/v1/scene-rooms`, and starts every listed room without a pod.
   Both routes are signed by the authoritative key and answer an error, never an empty room, when
-  LiveKit cannot be read; an error stamps and stops nothing. They are pending in a separate
+  LiveKit cannot be read; an error never stamps a room empty or stops a pod. They are pending in a separate
   gatekeeper package ([#2801](https://github.com/decentraland/dcl-one/pull/2801)). The webhook
   publishes each canonical scene and world room join and leave on the feed (`gatekeeper::webhook`).
 - It keeps the legacy guards: 6 starts per 60 s per replica (retries take at most half), a
   failure cooldown held on the pod, denied world names, the realm-name check against the entity's own world name
   and the non-multiplayer verdict cache. A soft cap of 200 scene pods
   (`MULTIPLAYER_HOSTING_MAX_SCENE_PODS`) bounds cost; it counts the last pass plus this replica's
-  starts since, so two replicas can overshoot it by a few starts. Metadata comes from `/content/entities/active` and
-  `/content/contents/{hash}` (5 s timeout, verdict cached per entity hash). An allow-list of
+  starts since, so two replicas can overshoot it by a few starts. Metadata comes from the content
+  server's `POST /entities/active` for Genesis City and the worlds content server's
+  `/contents/{hash}` and `POST /world/{name}/scenes` for a world (5 s timeout, verdict cached per
+  entity hash). An allow-list of
   worlds gates hosting until it is widened: `MULTIPLAYER_HOSTING_ALLOWED_REALMS`, empty by default,
   so nothing is hosted until realms are listed. A scene with more than
   `MULTIPLAYER_HOSTING_MAX_SCENE_PARCELS` parcels (default 4096) is not hosted.
-- `/debug/*` answers only signed fetches from configured admin wallets, otherwise 403; local preview is deferred (503).
+- It serves only the mint endpoint, `/metrics` and `/health/*`: the legacy `/debug/*` routes are not carried over, and local preview is not hosted.
 
 **Credentials.** The controller holds the authoritative key and mints for scene pods; there is
 no separate minter. It signs `POST /get-server-scene-adapter` for the room adapter (the
@@ -767,7 +769,9 @@ only; credits delegations need the engine change in the
   credentials, pointed at this deployment's services by per-service URL overrides
   (`--<service> <url>`); accepting `--gateway` in headless is a follow-up. Its `HOME` is an
   `emptyDir` (`MULTIPLAYER_HOSTING_ENGINE_HOME_SIZE`, 1 GiB) for session logs, scene locks and the
-  asset cache; past it the kubelet evicts the pod and the controller replaces it. The one engine change left: report a room joined only once LiveKit confirms it.
+  asset cache; past it the kubelet evicts the pod and the controller replaces it. Besides the
+  [control-channel additions](multiplayer-hosting-channels.md#engine-control-channel-additions),
+  one engine change is left: report a room joined only once LiveKit confirms it.
 - Pods mint on the images recorded on them at creation; a change to the configured images never
   stops or refuses a running pod, which is replaced by the current pair when its room empties
   ([contract](multiplayer-hosting-channels.md#mint-endpoint)).

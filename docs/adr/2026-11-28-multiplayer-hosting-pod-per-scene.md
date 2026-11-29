@@ -52,7 +52,8 @@ is stuck (still `Pending`, or waiting on an image pull or container creation,
 failed and refused minting for the failure cooldown, so the cooldown lives in
 the cluster: both replicas and a restarted controller honour it. When the
 cooldown ends either replica deletes it and starts the room again if the roster
-reads players. A pod deleted or drained from outside is restarted at once.
+reads players. A pod deleted or drained from outside is restarted at once when
+its room has players.
 Retries take at most half the start cap, and one start per window is kept for a
 retry, so neither fresh joins nor failing scenes starve. An empty room still
 gets the normal grace stop.
@@ -80,8 +81,9 @@ to that record, whatever the current configuration says. New pods always get the
 current pair; an old pod keeps minting until it stops for its own reasons, and is
 replaced by the current pair when its room empties. This trusts the admission
 policy to let only the controller create or change scene pods, to refuse
-ephemeral containers, and to refuse any update to a container image or to the
-pod's annotations other than the room-empty time and the one-time failure stamp.
+ephemeral containers, and to refuse any update to a container image, a label or
+a hosting annotation other than the room-empty time and the one-time failure
+stamp.
 The mint refuses a pod that is not exactly the engine and the supervisor sidecar.
 
 **Scene pod.** Two containers. The engine container holds no credentials and no
@@ -99,15 +101,20 @@ filesystem, no capabilities, no privilege escalation); and the engine's own
 Landlock and seccomp sandbox
 ([#2781](https://github.com/decentraland/dcl-one/issues/2781)). No sandboxed
 container runtime or per-pod virtual machine for now. Accepted limit: scenes on
-one node share a kernel, so a kernel-level escape can reach other scenes on that
-node, not the authoritative key or platform services. Revisit before hosting
-arbitrary creators' scenes.
+one node share a kernel, and a kernel-level escape is root on that node. Network
+policy is enforced on the node itself, so root gets past it: it reaches the other
+scenes on that node, the private network, the instance metadata endpoint (the
+node's cloud role) and the kubelet's credentials. The authoritative key is out of
+its reach only because the controller never runs on the tainted pool. Revisit
+before hosting arbitrary creators' scenes.
 
 **Telemetry.** The supervisor exports the scene's logs and stats over OTLP to a
 telemetry collector in the cluster. The collector alone holds the store's writer
 credentials, overwrites the scene labels on every record from the sending pod's
-identity, and enforces the per-scene daily quota centrally. The store is a second
-ClickHouse instance in the cluster with the legacy tables and 7-day retention.
+identity. The per-scene daily quota is not built yet; the open proposal enforces
+it in the store rather than in the collector. The store is its own ClickHouse
+instance in the cluster, not the legacy store, with the legacy tables and 7-day
+retention.
 The creator insights service runs in the cluster as its own horizontally scalable
 deployment with only reader credentials and keeps the legacy contract.
 

@@ -9,9 +9,10 @@
 //! | 78 | a fatal refusal from the mint endpoint, or `scene-failed` | the controller stamps `hosting.decentraland.org/failed-at` and keeps the pod for the failure cooldown, then deletes it and replaces it while the room has players |
 //! | 143 | SIGTERM or SIGINT | the kubelet restarts the supervisor |
 //!
-//! A kubelet restart never fails the pod. During the cooldown the kubelet still restarts the
-//! supervisor; each run is refused `403 terminating` and exits 78 again, under the kubelet's
-//! back-off, until the controller deletes the pod.
+//! A kubelet restart never fails the pod. After a 78 the kubelet still restarts the supervisor:
+//! once the pod is stamped, its next mint is refused `403 terminating` and it exits 78 again,
+//! under the kubelet's back-off, until the controller deletes the pod. A restart that mints
+//! before the stamp lands runs the scene until that refusal.
 
 /// `409 superseded`, after `remove-scene`. The only clean completion.
 pub const SUPERSEDED: i32 = 0;

@@ -323,6 +323,8 @@ impl Telemetry {
         let flushed = async {
             self.flush_logs(Some(until)).await;
             self.flush_metrics(Some(until)).await;
+            // a periodic export still in flight holds the batch before the terminal event
+            let _ = tokio::time::timeout_at(until, self.0.flush.lock()).await;
         };
         // the exports end by `until`; the margin covers reading the token
         if tokio::time::timeout(self.0.timings.shutdown + SHUTDOWN_MARGIN, flushed)
@@ -427,23 +429,33 @@ mod tests {
     use super::*;
     use crate::annotations::sample_file;
 
-    /// A collector that never answers holds a periodic export; the final flush still ends by
-    /// the shutdown budget, and its failed batch is counted.
-    #[test]
-    fn the_final_flush_ends_within_the_shutdown_budget() {
+    /// A periodic export in flight against a collector that answers it after `periodic` and
+    /// the final batch after `last`, then the final flush with a 300 ms budget; returns the
+    /// bodies the collector received, how long `stop()` took and the rendered series.
+    fn final_flush(periodic: Duration, last: Duration) -> (Vec<String>, Duration, String) {
         let recorder = crate::metrics::test_recorder();
         let handle = recorder.handle();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        dcl_metrics::with_local_recorder(&recorder, || {
+        let received: Arc<Mutex<Vec<String>>> = Arc::default();
+        let took = dcl_metrics::with_local_recorder(&recorder, || {
             runtime.block_on(async {
                 let app = axum::Router::new().route(
                     "/v1/{signal}",
-                    axum::routing::post(|| async {
-                        tokio::time::sleep(Duration::from_secs(60)).await;
-                        axum::http::StatusCode::OK
+                    axum::routing::post({
+                        let received = received.clone();
+                        move |body: String| async move {
+                            let delay = if body.contains("in the periodic export") {
+                                periodic
+                            } else {
+                                last
+                            };
+                            tokio::time::sleep(delay).await;
+                            received.lock().unwrap().push(body);
+                            axum::http::StatusCode::OK
+                        }
                     }),
                 );
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -474,20 +486,40 @@ mod tests {
                     let telemetry = telemetry.clone();
                     async move { telemetry.flush_logs(None).await }
                 });
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
                 telemetry.engine_log(Severity::Error, "the last line");
                 let started = Instant::now();
                 telemetry.stop().await;
-                assert!(
-                    started.elapsed() < Duration::from_secs(2),
-                    "{:?}",
-                    started.elapsed()
-                );
+                let took = started.elapsed();
                 periodic.abort();
                 std::fs::remove_file(token).unwrap();
-            });
+                took
+            })
         });
-        let text = handle.render();
+        let received = received.lock().unwrap().clone();
+        (received, took, handle.render())
+    }
+
+    #[test]
+    fn the_final_flush_waits_for_a_periodic_export_in_flight() {
+        let (received, _, _) = final_flush(Duration::from_millis(150), Duration::ZERO);
+        assert!(
+            received
+                .iter()
+                .any(|b| b.contains("in the periodic export")),
+            "{received:?}"
+        );
+        assert!(
+            received.iter().any(|b| b.contains("the last line")),
+            "{received:?}"
+        );
+    }
+
+    #[test]
+    fn the_final_flush_ends_within_the_shutdown_budget() {
+        let (received, took, text) = final_flush(Duration::from_secs(60), Duration::from_secs(60));
+        assert!(received.is_empty());
+        assert!(took < Duration::from_secs(2), "{took:?}");
         assert!(
             text.contains(r#"telemetry_logs_dropped_total{reason="export_failed"} 1"#),
             "{text}"

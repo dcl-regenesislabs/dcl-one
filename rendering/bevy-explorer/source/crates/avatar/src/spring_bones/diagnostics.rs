@@ -56,9 +56,7 @@ fn spring_bones_command(
     if let Some(value) = request.enabled {
         // for this run only: the settings panel shows it, disabled, and the config file keeps
         // the player's setting
-        if config.graphics.spring_bones != value {
-            config.override_for_run(ConfigValue::SpringBones(value));
-        }
+        config.override_for_run(ConfigValue::SpringBones(value));
     }
     let player = player.single().ok();
     let avatar = avatars

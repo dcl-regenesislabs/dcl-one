@@ -112,7 +112,7 @@ pub struct SceneUpdates {
     pub eligible_jobs: usize,
     pub loop_end_time: Instant,
     /// The frame length `run_scene_loop` last targeted (vsync refresh rate or the fps target,
-    /// with the session override); None when the target is uncapped (fps 0).
+    /// a run's override included); None when the target is uncapped (fps 0).
     pub frame_target: Option<Duration>,
     pub scene_queue: VecDeque<(Entity, FloatOrd)>,
     /// Engine frames since startup (one per `update_scene_priority` run).

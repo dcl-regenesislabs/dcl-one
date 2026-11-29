@@ -234,7 +234,8 @@ change.
 page param, console command or host value that sets a player setting is an
 `AppConfig::override_for_run`, with the setting disabled while it holds, never a write to the
 field: `AppConfig::save` writes the player's values. A change the player makes (a setting, a
-preset) goes through `AppConfig::change_players`. [Recipes](recipes.md#a-new-engine-parameter)
+preset) goes through `AppConfig::change_players`; so does `/debug_settings`, the debug panel's
+copy of the settings panel. [Recipes](recipes.md#a-new-engine-parameter)
 
 ## Not findings
 

@@ -39,7 +39,7 @@ pub struct FrameInputs {
     pub js_heap: Option<JsHeapDataPoint>,
     /// The latest entity count; `None` before the first.
     pub entity_count: Option<u32>,
-    /// The effective frame-rate target: the session override, else the configured target;
+    /// The effective frame-rate target: the configured one, a run's override included;
     /// `None` with vsync on or uncapped.
     pub target_fps: Option<f32>,
     /// The session and focus signals the sampling status follows.

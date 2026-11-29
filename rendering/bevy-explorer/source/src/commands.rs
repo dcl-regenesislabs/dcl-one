@@ -290,7 +290,8 @@ pub fn run_overrides(
                 ));
             }
         };
-        // a mutable borrow alone would apply and save the settings again
+        // `cleared` holds only overrides in force, so a clear with nothing to end never marks
+        // the config changed
         for field in cleared {
             config.end_override(field);
         }

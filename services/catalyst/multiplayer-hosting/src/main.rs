@@ -38,6 +38,13 @@ async fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let cli = Cli::parse();
+    let fallbacks = cli.engine_service_urls.production_fallbacks();
+    if !fallbacks.is_empty() {
+        tracing::warn!(
+            services = fallbacks.join(","),
+            "no base-domain in MULTIPLAYER_HOSTING_ENGINE_SERVICE_URLS: scene engines reach these services on decentraland.org"
+        );
+    }
     let key = Arc::new(key_from_env()?);
     tracing::info!(address = key.address(), "authoritative key loaded");
 

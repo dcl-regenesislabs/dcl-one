@@ -17,8 +17,9 @@
 //! - `multiplayer_hosting_occupied_failures_total`: pods that failed while their room had players
 //!   (or its roster could not be read); each is replaced after the scene's cooldown;
 //! - `multiplayer_hosting_failing_occupied_scenes`: scenes with players whose pod is in
-//!   `CrashLoopBackOff` or awaits replacement after a failure, as of the last pass. Alert when
-//!   it stays above zero.
+//!   `CrashLoopBackOff` or awaits replacement after a failure, as of the last pass. It drops
+//!   while a replacement or a restarted container briefly runs, so alert on
+//!   `max_over_time(...[15m]) > 0`, or on the failure counter's `increase`.
 //!
 //! [`serve`] answers `/metrics`, `/health/live` and `/health/ready` (ready after a pass).
 

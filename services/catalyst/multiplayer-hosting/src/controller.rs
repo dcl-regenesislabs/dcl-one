@@ -618,20 +618,25 @@ impl Controller {
 
         // A pod that was live last pass and is gone without this replica deleting it (evicted,
         // drained, or the other replica's stop) may leave players behind: its room is retried.
-        let (vanished, deleted) = {
+        // One that read occupied was not an empty-room stop: it counts as a failure here too, so
+        // the other replica's failure stop is not undone before the cooldown.
+        let vanished: Vec<(Target, bool)> = {
             let mut previous = self.previous.lock();
             let deleted = std::mem::take(&mut *self.deleted.lock());
-            let vanished: Vec<Target> = previous
+            let vanished = previous
                 .0
                 .iter()
                 .filter(|(name, _)| !live.contains_key(*name) && !deleted.contains(*name))
-                .map(|(_, t)| t.clone())
+                .map(|(name, t)| (t.clone(), previous.1.contains(name)))
                 .collect();
             *previous = (live.clone(), occupied);
-            (vanished, deleted)
+            vanished
         };
-        drop(deleted);
-        for target in vanished {
+        for (target, was_occupied) in vanished {
+            if was_occupied {
+                self.guards
+                    .cool_down(&target.entity_hash, Instant::now(), true);
+            }
             self.remember(target);
         }
 

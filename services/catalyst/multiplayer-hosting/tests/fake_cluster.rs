@@ -304,6 +304,8 @@ async fn server_adapter(headers: HeaderMap) -> Response {
 struct Harness {
     world: Shared,
     controller: Controller,
+    /// The other replica, on the same cluster.
+    second: Controller,
     minter: Arc<Minter>,
 }
 
@@ -372,20 +374,24 @@ async fn harness() -> Harness {
     let key = Arc::new(dcl_auth::Wallet::from_hex(KEY).unwrap());
     let content = ContentClient::new(&cli.content_url, &cli.worlds_content_url).unwrap();
     let gatekeeper = Gatekeeper::new(&cli.gatekeeper_url, key.clone()).unwrap();
-    let controller = Controller::new(
-        Pods::new(client.clone(), NS),
-        PodTemplate::from_cli(&cli),
-        content.clone(),
-        gatekeeper.clone(),
-        Guards::new(
-            &cli.allowed_realms,
-            "",
-            6,
-            Duration::from_secs(60),
-            Duration::from_secs(60),
-        ),
-        cli.empty_grace(),
-    );
+    let replica = || {
+        Controller::new(
+            Pods::new(client.clone(), NS),
+            PodTemplate::from_cli(&cli),
+            content.clone(),
+            gatekeeper.clone(),
+            Guards::new(
+                &cli.allowed_realms,
+                "",
+                6,
+                Duration::from_secs(60),
+                Duration::from_secs(60),
+            ),
+            cli.empty_grace(),
+        )
+    };
+    let controller = replica();
+    let second = replica();
     let minter = Arc::new(Minter::new(
         client,
         NS,
@@ -411,6 +417,7 @@ async fn harness() -> Harness {
     Harness {
         world,
         controller,
+        second,
         minter,
     }
 }
@@ -997,6 +1004,11 @@ fn fail(h: &Harness, scene: &str, kind: &str) {
             pod["status"]["initContainerStatuses"][0]["lastState"] =
                 json!({"terminated": {"exitCode": 78}});
         }),
+        // The supervisor exited 78 and the kubelet has not restarted it yet.
+        "fatal-now" => h.edit_pod(scene, |pod| {
+            pod["status"]["initContainerStatuses"][0]["state"] =
+                json!({"terminated": {"exitCode": 78}});
+        }),
         "evicted" => h.edit_pod(scene, |pod| {
             pod["status"]["phase"] = json!("Failed");
             pod["status"]["reason"] = json!("Evicted");
@@ -1015,20 +1027,20 @@ async fn an_occupied_scene_is_replaced_after_every_cooldown_without_a_join() {
     h.controller.handle_event(&join(SCENE_A)).await;
     h.controller.reconcile().await.unwrap();
     let mut uid = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
-    // More failures than the old lifetime budget of 6, of every kind.
-    for kind in ["failed", "evicted", "fatal", "deleted"].repeat(2) {
+    // Eight failures of every kind: there is no lifetime count.
+    for kind in ["failed", "evicted", "fatal", "fatal-now", "deleted"].repeat(2) {
         fail(&h, SCENE_A, kind);
         h.controller.reconcile().await.unwrap();
-        if kind != "deleted" {
-            assert!(h.pod(SCENE_A).is_none(), "{kind}: cooling down");
-            h.controller.reconcile().await.unwrap();
-            assert!(h.pod(SCENE_A).is_none(), "{kind}: still cooling down");
-            tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
-            h.controller.reconcile().await.unwrap();
-        }
+        assert!(h.pod(SCENE_A).is_none(), "{kind}: cooling down");
+        h.controller.reconcile().await.unwrap();
+        assert!(h.pod(SCENE_A).is_none(), "{kind}: still cooling down");
+        tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
+        h.controller.reconcile().await.unwrap();
         let pod = h.pod(SCENE_A).unwrap_or_else(|| panic!("{kind}: replaced"));
         assert_ne!(pod["metadata"]["uid"], uid, "{kind}");
         uid = pod["metadata"]["uid"].clone();
+        // A pass that sees it running with players.
+        h.controller.reconcile().await.unwrap();
     }
 
     // A failed pod whose room emptied is not replaced.
@@ -1050,6 +1062,28 @@ async fn an_occupied_scene_is_replaced_after_every_cooldown_without_a_join() {
     h.world.lock().rooms.insert("1,2".into(), wallet());
     h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_A).is_none(), "dropped once read empty");
+}
+
+#[tokio::test]
+async fn the_other_replica_waits_out_the_cooldown_too() {
+    let cooldown = Duration::from_millis(300);
+    let mut h = harness().await;
+    h.controller.guards = guards(6, Duration::from_millis(1), cooldown);
+    h.second.guards = guards(6, Duration::from_millis(1), cooldown);
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.controller.reconcile().await.unwrap();
+    h.second.reconcile().await.unwrap();
+    // The first replica stops the failed pod; the second finds it gone.
+    fail(&h, SCENE_A, "fatal");
+    h.controller.reconcile().await.unwrap();
+    h.second.reconcile().await.unwrap();
+    assert!(
+        h.pod(SCENE_A).is_none(),
+        "neither replica skips the cooldown"
+    );
+    tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
+    h.second.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_some(), "replaced after it");
 }
 
 #[tokio::test]

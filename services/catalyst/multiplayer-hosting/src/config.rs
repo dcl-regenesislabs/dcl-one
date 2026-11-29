@@ -55,8 +55,11 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_SUPERVISOR_IMAGE", value_parser = pinned_image)]
     pub supervisor_image: String,
 
-    /// The engine's per-service URL overrides, `service=url` joined by commas; each becomes
-    /// `--<service> <url>` (`--base-domain` composes legacy host names).
+    /// The engine's per-service overrides, `service=value` joined by commas; each becomes
+    /// `--<service> <value>`. `base-domain=<domain>` composes every service not listed as
+    /// `<sub>.<domain>`; `pulse-server` is `host[:port]`, `ethereum-rpc` and `social-rpc` are
+    /// ws(s) URLs, the rest http(s) URLs. Without `base-domain`, a service not listed is a
+    /// `decentraland.org` host, which the controller warns about at startup.
     #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_SERVICE_URLS", default_value = "", value_parser = service_urls)]
     pub engine_service_urls: ServiceUrls,
 
@@ -80,6 +83,15 @@ pub struct Cli {
         default_value = "512Mi"
     )]
     pub memory_limit: String,
+
+    /// The engine's writable `HOME` (an `emptyDir` at `/data`): its session log, scene locks and
+    /// asset cache. Past it the kubelet evicts the pod, which is then replaced.
+    #[arg(
+        long,
+        env = "MULTIPLAYER_HOSTING_ENGINE_HOME_SIZE",
+        default_value = "1Gi"
+    )]
+    pub engine_home_size: String,
 
     /// Unset: no CPU limit.
     #[arg(long, env = "MULTIPLAYER_HOSTING_CPU_LIMIT")]
@@ -269,22 +281,126 @@ pub fn image_digest(image: &str) -> Option<&str> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServiceUrls(pub Vec<(String, String)>);
 
+/// The engine's service override flags (`system_api_types::services`) and `base-domain`; an
+/// unknown flag makes the engine exit 78 on every start, so it is refused here.
+const ENGINE_SERVICES: &[&str] = &[
+    "base-domain",
+    "realm-provider",
+    "catalyst",
+    "worlds-server",
+    "places",
+    "comms-gatekeeper",
+    "preview-gatekeeper",
+    "auth-api",
+    "auth-page",
+    "abgen-cdn",
+    "storage",
+    "ethereum-rpc",
+    "social-rpc",
+    "social-api",
+    "opensea",
+    "reels",
+    "map-api",
+    "camera-reel",
+    "events",
+    "badges",
+    "notifications",
+    "assets-cdn",
+    "marketplace-api",
+    "autotranslate",
+    "dcl-lists",
+    "archipelago-stats",
+    "builder-api",
+    "feature-flags",
+    "pulse-server",
+];
+
+/// The services a scene server reaches; without `base-domain`, one not overridden is a
+/// `decentraland.org` host.
+pub const SERVER_SERVICES: &[&str] = &[
+    "realm-provider",
+    "catalyst",
+    "worlds-server",
+    "places",
+    "comms-gatekeeper",
+    "abgen-cdn",
+    "storage",
+    "ethereum-rpc",
+    "social-rpc",
+    "social-api",
+    "opensea",
+    "feature-flags",
+    "pulse-server",
+];
+
+impl ServiceUrls {
+    /// The server services that fall back to `decentraland.org`: none once `base-domain` is set.
+    pub fn production_fallbacks(&self) -> Vec<&'static str> {
+        let set = |name: &str| self.0.iter().any(|(s, _)| s == name);
+        if set("base-domain") {
+            return Vec::new();
+        }
+        SERVER_SERVICES
+            .iter()
+            .copied()
+            .filter(|s| !set(s))
+            .collect()
+    }
+}
+
+/// `host` or `host:port`: a DNS name or IPv4 address and an optional port, nothing else.
+fn authority(raw: &str, port: bool) -> bool {
+    let (host, rest) = match raw.rsplit_once(':') {
+        Some((h, p)) if port => (h, Some(p)),
+        _ => (raw, None),
+    };
+    let host_ok = !host.is_empty()
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        });
+    host_ok && rest.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p > 0))
+}
+
 fn service_urls(raw: &str) -> Result<ServiceUrls, String> {
     let mut out = Vec::new();
     for item in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let (service, value) = item
             .split_once('=')
             .ok_or_else(|| format!("`{item}` is not service=url"))?;
-        if service.is_empty()
-            || !service
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        {
-            return Err(format!("`{service}` is not a service name"));
+        if !ENGINE_SERVICES.contains(&service) {
+            return Err(format!("`{service}` is not an engine service flag"));
         }
-        let url = url::Url::parse(value).map_err(|e| format!("`{value}`: {e}"))?;
-        if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
-            return Err(format!("`{value}` is not an http or ws url"));
+        match service {
+            // An authority: the engine's transport supplies the port when there is none.
+            "pulse-server" if !authority(value, true) => {
+                return Err(format!("`{value}` is not host[:port]"));
+            }
+            "base-domain" if !authority(value, false) => {
+                return Err(format!("`{value}` is not a domain"));
+            }
+            "pulse-server" | "base-domain" => {}
+            _ => {
+                let url = url::Url::parse(value).map_err(|e| format!("`{value}`: {e}"))?;
+                let websocket = matches!(service, "ethereum-rpc" | "social-rpc");
+                let schemes: &[&str] = if websocket {
+                    &["ws", "wss"]
+                } else {
+                    &["http", "https"]
+                };
+                if !schemes.contains(&url.scheme()) {
+                    return Err(format!("`{value}` is not a {} url", schemes.join(" or ")));
+                }
+            }
+        }
+        if out.iter().any(|(s, _)| s == service) {
+            return Err(format!("`{service}` is given twice"));
         }
         out.push((service.to_owned(), value.to_owned()));
     }
@@ -406,6 +522,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn pulse_takes_an_authority_and_the_base_domain_a_domain() {
+        let ok = |v: &str| parse(&["--engine-service-urls", v]).is_ok();
+        assert!(ok("pulse-server=pulse.example.org"));
+        assert!(ok("pulse-server=10.0.0.7:7777"));
+        assert!(ok("base-domain=example.org"));
+        for bad in [
+            "pulse-server=wss://pulse.example.org",
+            "pulse-server=pulse.example.org/x",
+            "pulse-server=pulse.example.org:0",
+            "pulse-server=pulse.example.org:99999",
+            "pulse-server=",
+            "base-domain=https://example.org",
+            "base-domain=example.org:443",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn services_left_on_production_hosts_are_named() {
+        let urls = |v: &str| {
+            parse(&["--engine-service-urls", v])
+                .unwrap()
+                .engine_service_urls
+        };
+        let some = urls("catalyst=https://node.example.org,pulse-server=pulse.example.org");
+        let fallbacks = some.production_fallbacks();
+        assert!(fallbacks.contains(&"comms-gatekeeper"));
+        assert!(!fallbacks.contains(&"catalyst") && !fallbacks.contains(&"pulse-server"));
+        assert!(
+            urls("base-domain=example.org")
+                .production_fallbacks()
+                .is_empty()
+        );
+        assert_eq!(urls("").production_fallbacks().len(), SERVER_SERVICES.len());
+    }
+
+    #[test]
     fn images_must_be_pinned_by_digest() {
         assert!(parse(&["--engine-image", "registry.example.org/engine:latest"]).is_err());
         assert!(parse(&["--engine-image", "registry.example.org/engine@sha256:abc"]).is_err());
@@ -419,7 +573,7 @@ pub(crate) mod tests {
     fn lists_parse() {
         let cli = parse(&[
             "--engine-service-urls",
-            "catalyst=https://node.example.org, pulse-server=wss://pulse.example.org/x",
+            "catalyst=https://node.example.org, pulse-server=pulse.example.org:7777",
             "--node-selector",
             "pool=scenes,arch=arm64",
             "--tolerations",
@@ -431,6 +585,16 @@ pub(crate) mod tests {
         assert_eq!(cli.tolerations.0[1].value, None);
         assert!(parse(&["--engine-service-urls", "Catalyst=https://x"]).is_err());
         assert!(parse(&["--engine-service-urls", "catalyst=file:///etc"]).is_err());
+        assert!(parse(&["--engine-service-urls", "catalyts=https://x"]).is_err());
+        assert!(parse(&["--engine-service-urls", "catalyst=wss://x"]).is_err());
+        assert!(parse(&["--engine-service-urls", "social-rpc=https://x"]).is_err());
+        assert!(
+            parse(&[
+                "--engine-service-urls",
+                "catalyst=https://a,catalyst=https://b"
+            ])
+            .is_err()
+        );
         assert!(parse(&["--tolerations", "a=b:Sometimes"]).is_err());
         assert!(parse(&["--credits-delegation-ttl-minutes", "16"]).is_err());
         assert!(parse(&["--empty-grace-secs", "86401"]).is_err());

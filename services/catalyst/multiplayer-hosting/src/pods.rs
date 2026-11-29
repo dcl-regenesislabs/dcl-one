@@ -34,6 +34,8 @@ pub const CONTROL_DIR: &str = "/run/scene-control";
 pub const STARTS_DIR: &str = "/run/scene-supervisor";
 pub const PODINFO_DIR: &str = "/etc/scene-pod";
 pub const TOKENS_DIR: &str = "/var/run/secrets/tokens";
+/// The engine's `HOME`: its session log, scene locks and asset cache, under the read-only root.
+pub const ENGINE_HOME: &str = "/data";
 pub const SUPERVISOR_PORT: i32 = 9090;
 /// The supervisor's exit codes: 75 `scene-broken` (restarted by the kubelet), 78 a fatal mint
 /// refusal or `scene-failed` (the pod is replaced after the scene's cooldown).
@@ -60,6 +62,7 @@ pub struct PodTemplate {
     pub node_selector: BTreeMap<String, String>,
     pub tolerations: Vec<crate::config::Toleration>,
     pub mint_url: String,
+    pub engine_home_size: String,
     pub telemetry_url: Option<String>,
     pub env: Option<String>,
     /// The engine's per-scene, per-tick log budget (`DCL_SCENE_LOG_MAX_LINES`,
@@ -114,6 +117,7 @@ impl PodTemplate {
             node_selector: cli.node_selector.0.clone(),
             tolerations: cli.tolerations.0.clone(),
             mint_url: cli.mint_url.clone(),
+            engine_home_size: cli.engine_home_size.clone(),
             telemetry_url: cli.telemetry_url.clone(),
             env: cli.env.clone(),
             log_max_lines: log_budget(
@@ -177,7 +181,10 @@ impl PodTemplate {
         if let Some(cpu) = &self.cpu_limit {
             limits.insert("cpu".into(), Quantity(cpu.clone()));
         }
-        let mut engine_env = vec![env("SCENE_CONTROL_DIR", CONTROL_DIR)];
+        let mut engine_env = vec![
+            env("HOME", ENGINE_HOME),
+            env("SCENE_CONTROL_DIR", CONTROL_DIR),
+        ];
         if let Some(n) = self.log_max_lines {
             engine_env.push(env("DCL_SCENE_LOG_MAX_LINES", &n.to_string()));
         }
@@ -201,6 +208,7 @@ impl PodTemplate {
             volume_mounts: Some(vec![
                 mount("control", CONTROL_DIR, false),
                 mount("engine-tmp", "/tmp", false),
+                mount("engine-home", ENGINE_HOME, false),
             ]),
             ..Default::default()
         };
@@ -295,6 +303,7 @@ impl PodTemplate {
             empty("control", "1Mi"),
             empty("supervisor-state", "1Mi"),
             empty("engine-tmp", "256Mi"),
+            empty("engine-home", &self.engine_home_size),
             Volume {
                 name: "tokens".into(),
                 projected: Some(ProjectedVolumeSource {
@@ -624,7 +633,18 @@ mod tests {
             .iter()
             .map(|m| m.name.as_str())
             .collect();
-        assert_eq!(mounts, ["control", "engine-tmp"]);
+        assert_eq!(mounts, ["control", "engine-tmp", "engine-home"]);
+        let home = spec
+            .volumes
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|v| v.name == "engine-home")
+            .unwrap();
+        assert_eq!(
+            home.empty_dir.as_ref().unwrap().size_limit,
+            Some(Quantity("1Gi".into()))
+        );
         assert_eq!(
             engine.command.as_ref().unwrap(),
             &[
@@ -650,6 +670,7 @@ mod tests {
         assert_eq!(
             env,
             [
+                ("HOME", "/data"),
                 ("SCENE_CONTROL_DIR", "/run/scene-control"),
                 ("DCL_SCENE_LOG_MAX_LINES", "1000"),
                 ("DCL_SCENE_LOG_MAX_LINE_BYTES", "8192"),

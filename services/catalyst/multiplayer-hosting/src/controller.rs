@@ -342,6 +342,9 @@ impl Controller {
         if self.guards.known_too_large(&target.entity_hash) {
             return Start::Refused(Refusal::TooManyParcels);
         }
+        if self.guards.known_grant_too_large(&target.entity_hash) {
+            return Start::Refused(Refusal::GrantTooLarge);
+        }
         if self
             .guards
             .cooling_down(&target.entity_hash, Instant::now())
@@ -417,6 +420,17 @@ impl Controller {
                 return Start::Error;
             }
         };
+        // Pulse refuses a grant over its payload limit; the realm name is part of it.
+        if !crate::grant::fits(&realm, &target.entity_hash, &entity.parcels) {
+            if self.guards.grant_too_large(&target.entity_hash) {
+                tracing::warn!(
+                    scene = target.entity_hash,
+                    parcels = entity.parcels.len(),
+                    "not hosting a scene whose listener grant is over Pulse's limit"
+                );
+            }
+            return Start::Refused(Refusal::GrantTooLarge);
+        }
         if let Err(refusal) = self.guards.take_start(Instant::now()) {
             return Start::Refused(refusal);
         }

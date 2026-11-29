@@ -59,6 +59,8 @@ struct World {
     review_overrides: HashMap<String, Value>,
     /// The roster route answers 503.
     roster_down: bool,
+    /// world entity id -> its parcels, when not just the base
+    world_parcels: HashMap<String, Vec<String>>,
     /// realm location -> `/about` realmName
     realm_names: HashMap<String, String>,
 }
@@ -222,11 +224,13 @@ async fn active_entities(State(w): State<Shared>, Json(body): Json<Value>) -> Re
 }
 
 async fn world_entity(State(w): State<Shared>, Path(hash): Path<String>) -> Response {
-    match w.lock().world_entities.get(&hash) {
+    let w = w.lock();
+    let parcels = w.world_parcels.get(&hash).cloned();
+    match w.world_entities.get(&hash) {
         Some((world, base)) => Json(json!({"type": "scene", "pointers": [base], "metadata": {
             "authoritativeMultiplayer": true,
             "worldConfiguration": {"name": world},
-            "scene": {"base": base, "parcels": [base]}
+            "scene": {"base": base, "parcels": parcels.unwrap_or_else(|| vec![base.clone()])}
         }}))
         .into_response(),
         None => status(404, "NotFound"),
@@ -558,7 +562,7 @@ async fn a_pod_mints_only_for_its_own_scene() {
     );
     let grant = body["pulseGrant"]["payload"].as_str().unwrap();
     assert!(grant.starts_with(&format!(
-        "Decentraland scene listener grant\nVersion: 1\nRealm: main\nSceneId: bafkreiscenea\nSession: {SESSION}\nParcels: 1,2;9,9\nExpiration: "
+        "Decentraland scene listener grant\nVersion: 1\nRealm: main\nSceneId: bafkreiscenea\nSession: {SESSION}\nRects: 1,2,1,2;9,9,9,9\nExpiration: "
     )));
 
     // Pod B's token yields B's scene, never A's: the request names no scene.
@@ -1119,4 +1123,47 @@ async fn a_superseded_scene_drains_and_its_replacement_starts() {
     });
     h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_A).is_none());
+}
+
+#[tokio::test]
+async fn a_scene_whose_grant_would_not_fit_gets_no_pod() {
+    use catalyst_comms::rooms::worlds_service_scene_room;
+    use catalyst_comms::world_identity::{SceneId, WorldName};
+    let h = harness().await;
+    // A checkerboard merges into no rect: one rect per parcel, past Pulse's 1536 bytes.
+    let board: Vec<String> = (0..20)
+        .flat_map(|x| {
+            (0..20)
+                .filter(move |y| (x + y) % 2 == 0)
+                .map(move |y| format!("{x},{y}"))
+        })
+        .collect();
+    {
+        let mut w = h.world.lock();
+        w.world_entities.insert(
+            "bafkreiboard".into(),
+            ("boedo.dcl.eth".into(), "0,0".into()),
+        );
+        w.world_parcels.insert("bafkreiboard".into(), board);
+        w.realm_names
+            .insert("boedo.dcl.eth".into(), "boedo.dcl.eth".into());
+        w.rooms.insert("boedo.dcl.eth:0,0".into(), wallet());
+    }
+    let world = WorldName::parse("boedo.dcl.eth").unwrap();
+    let room = worlds_service_scene_room(&world, &SceneId::parse("bafkreiboard").unwrap());
+    let event = RoomEvent {
+        room,
+        room_type: RoomType::World as i32,
+        realm_name: "boedo.dcl.eth".into(),
+        scene_id: "bafkreiboard".into(),
+        ..join("bafkreiboard")
+    };
+    h.controller.handle_event(&event).await;
+    assert!(h.world.lock().pods.is_empty());
+    let target = Target::of("boedo.dcl.eth", "bafkreiboard").unwrap();
+    assert_eq!(
+        h.controller.ensure(&target, false).await,
+        Start::Refused(catalyst_multiplayer_hosting::guards::Refusal::GrantTooLarge)
+    );
+    assert!(h.controller.guards.known_grant_too_large("bafkreiboard"));
 }

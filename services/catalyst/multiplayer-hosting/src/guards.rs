@@ -30,6 +30,8 @@ pub enum Refusal {
     Denied,
     NotMultiplayer,
     TooManyParcels,
+    /// The scene's Pulse grant would be over Pulse's payload limit.
+    GrantTooLarge,
     Cooldown,
     StartCap,
 }
@@ -41,6 +43,7 @@ impl Refusal {
             Refusal::Denied => "denied",
             Refusal::NotMultiplayer => "not_multiplayer",
             Refusal::TooManyParcels => "too_many_parcels",
+            Refusal::GrantTooLarge => "grant_too_large",
             Refusal::Cooldown => "cooldown",
             Refusal::StartCap => "start_cap",
         }
@@ -60,6 +63,7 @@ pub struct Guards {
     not_multiplayer: Verdicts,
     max_parcels: usize,
     too_large: Verdicts,
+    grant_too_large: Verdicts,
 }
 
 /// Entity hashes with a fixed verdict, bounded by evicting the oldest.
@@ -126,6 +130,7 @@ impl Guards {
             not_multiplayer: Verdicts::default(),
             max_parcels: DEFAULT_MAX_SCENE_PARCELS,
             too_large: Verdicts::default(),
+            grant_too_large: Verdicts::default(),
         }
     }
 
@@ -164,6 +169,15 @@ impl Guards {
 
     pub fn known_too_large(&self, hash: &str) -> bool {
         self.too_large.contains(hash)
+    }
+
+    pub fn known_grant_too_large(&self, hash: &str) -> bool {
+        self.grant_too_large.contains(hash)
+    }
+
+    /// Caches a scene whose grant does not fit; `true` the first time, so the caller logs once.
+    pub fn grant_too_large(&self, hash: &str) -> bool {
+        self.grant_too_large.insert(hash)
     }
 
     /// Refuses a scene over the parcel cap and caches the verdict; `Err(true)` the first time

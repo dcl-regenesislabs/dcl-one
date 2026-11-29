@@ -417,6 +417,10 @@ jobs:
             cargo test --all --profile ci-test --locked --timings --no-run --message-format=json-render-diagnostics > target/cargo-messages/native-tests.jsonl
           fi
           python3 "$GITHUB_WORKSPACE/tooling/dev-regressions.py" --bevy-artifacts target/cargo-messages/native-tests.jsonl
+          # the scene host and scene runner test binaries, which the next Linux step reruns with the sandbox required
+          [ "$RUNNER_OS" != Linux ] || jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null
+              and (.package_id | test("/crates/(scene_runner|dcl_deno_ipc)#")))
+              | "\(.manifest_path) \(.executable)"' target/cargo-messages/native-tests.jsonl > target/sandboxed-tests.txt
           cargo test --all --profile ci-test --locked -- --test-threads=1
       - name: Test environment and shadow shader pipelines
         if: runner.os == 'Linux'
@@ -436,10 +440,7 @@ jobs:
         env:
           DCL_SCENE_HOST_SANDBOX: require
         run: |
-          # the test binaries the native suite built, each from its package directory as Cargo runs it
-          jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable != null
-              and (.package_id | test("/crates/(scene_runner|dcl_deno_ipc)#")))
-              | "\(.manifest_path) \(.executable)"' target/cargo-messages/native-tests.jsonl > target/sandboxed-tests.txt
+          # the test binaries the native suite listed, each run from its package directory as Cargo runs it
           [ "$(wc -l < target/sandboxed-tests.txt)" -ge 4 ] || { cat target/sandboxed-tests.txt; exit 1; }
           while read -r manifest executable; do
             (cd "$(dirname "$manifest")" && "$executable" --test-threads=1)
@@ -612,7 +613,7 @@ jobs:
           set -o pipefail
           ../../../apps/bevy-explorer/dist/headless/native/headless \
             --realm https://decentraland.github.io/scene-explorer-tests/scene-explorer-tests \
-            --location 52,-52 --server-mode --preview --scene-host-sandbox require --timeout 30 2>&1 | tee smoke.log
+            --location 52,-52 --server-mode --preview --timeout 30 --scene-host-sandbox require 2>&1 | tee smoke.log
       - name: Assert scenes ticked
         run: |
           if ! grep -q "first tick reached" smoke.log; then

@@ -459,19 +459,19 @@ fn graph_where(f: &NftFilters) -> Value {
         w["id_in"] = json!(f.ids);
     }
     if let Some(mn) = f.min_distance_to_plaza {
-        w["searchDistanceToPlaza_gte"] = json!(super::casts::saturating_i64(mn));
+        w["searchDistanceToPlaza_gte"] = json!(super::casts::f64_to_i64(mn));
     }
     if let Some(mx) = f.max_distance_to_plaza {
-        w["searchDistanceToPlaza_lte"] = json!(super::casts::saturating_i64(mx));
+        w["searchDistanceToPlaza_lte"] = json!(super::casts::f64_to_i64(mx));
     }
     if f.adjacent_to_road {
         w["searchAdjacentToRoad"] = json!(true);
     }
     if let Some(mn) = f.min_estate_size {
-        w["searchEstateSize_gte"] = json!(super::casts::saturating_i64(mn));
+        w["searchEstateSize_gte"] = json!(super::casts::f64_to_i64(mn));
     }
     if let Some(mx) = f.max_estate_size {
-        w["searchEstateSize_lte"] = json!(super::casts::saturating_i64(mx));
+        w["searchEstateSize_lte"] = json!(super::casts::f64_to_i64(mx));
     }
     if f.emote_has_sound {
         w["searchEmoteHasSound"] = json!(true);

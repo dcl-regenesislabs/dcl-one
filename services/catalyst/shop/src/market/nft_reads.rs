@@ -1107,11 +1107,11 @@ fn push_filters(b: &mut Builder, f: &NftFilters, wheres: &mut Vec<String>) {
         wheres.push("c.emote_outcome_type IS NULL".into());
     }
     if let Some(mn) = f.min_estate_size {
-        let p = b.bind_i64(super::casts::saturating_i64(mn));
+        let p = b.bind_i64(super::casts::f64_to_i64(mn));
         wheres.push(format!("(c.category <> 'estate' OR c.estate_size >= {p})"));
     }
     if let Some(mx) = f.max_estate_size {
-        let p = b.bind_i64(super::casts::saturating_i64(mx));
+        let p = b.bind_i64(super::casts::f64_to_i64(mx));
         wheres.push(format!("(c.category <> 'estate' OR c.estate_size <= {p})"));
     }
     if matches!(f.category, Some(NftCategory::Estate))
@@ -1122,11 +1122,11 @@ fn push_filters(b: &mut Builder, f: &NftFilters, wheres: &mut Vec<String>) {
         wheres.push("(c.category <> 'estate' OR c.estate_size > 0)".into());
     }
     if let Some(mn) = f.min_distance_to_plaza {
-        let p = b.bind_i64(super::casts::saturating_i64(mn));
+        let p = b.bind_i64(super::casts::f64_to_i64(mn));
         wheres.push(format!("c.distance_to_plaza >= {p}"));
     }
     if let Some(mx) = f.max_distance_to_plaza {
-        let p = b.bind_i64(super::casts::saturating_i64(mx));
+        let p = b.bind_i64(super::casts::f64_to_i64(mx));
         wheres.push(format!("c.distance_to_plaza <= {p}"));
     }
     if f.adjacent_to_road {

@@ -137,7 +137,11 @@ jobs:
             sleep 0.2
           done
           curl -sf http://127.0.0.1:9090/metrics | grep -q '^scene_supervisor_engine_connections_total 1'
-          docker rm -f supervisor
+          curl -sf http://127.0.0.1:9090/health/live
+          # as PID 1 it handles SIGTERM itself and exits 143, never 0
+          docker stop -t 30 supervisor
+          test "$(docker inspect supervisor --format '{{.State.ExitCode}}')" = 143
+          docker rm supervisor
           docker volume rm scene-control
           mkdir -p .cache/scene-supervisor-image
           docker save scene-supervisor:ci | gzip > .cache/scene-supervisor-image/image.tar.gz

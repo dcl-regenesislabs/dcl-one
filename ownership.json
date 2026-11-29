@@ -189,6 +189,7 @@
         "/services/catalyst/comms/",
         "/services/catalyst/message-router/",
         "/services/catalyst/scene-supervisor/",
+        "/.github/workflows/scene-supervisor-images.yml",
         "/services/catalyst/cast-bot/",
         "/.github/workflows/cast-presenter.yml",
         "/library/vendor/rusty_enet/",

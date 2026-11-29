@@ -50,6 +50,40 @@ class PublicationTest(unittest.TestCase):
         self.assertIn('quay.io/example/dcl-one-gateway:main', indexes[0])
         self.assertIn(f'quay.io/example/dcl-one-gateway:sha-{sha}', indexes[0])
 
+    def test_scene_supervisor_publishes_both_architectures_to_its_own_repository(self):
+        sha = 'b' * 40
+        env = {'GITHUB_SHA': sha, 'GITHUB_REF': 'refs/heads/main',
+               'QUAY_SCENE_SUPERVISOR_REPOSITORY': 'quay.io/example/dcl-one-scene-supervisor',
+               'QUAY_USERNAME': 'example+test', 'QUAY_TOKEN': 'test-only'}
+
+        def command(*args, **kwargs):
+            output = ''
+            if args[:2] == ('skopeo', 'inspect'):
+                arch = 'arm64' if '-arm64-' in args[3] else 'amd64'
+                self.assertEqual(args[3],
+                    f'docker-archive:/archives/scene-supervisor-image-linux-{arch}-{sha}/image.tar.gz')
+                output = json.dumps({'architecture': arch, 'os': 'linux', 'config': {'Labels': {
+                    'org.opencontainers.image.revision': sha}}})
+            elif args[:2] == ('skopeo', 'copy'):
+                Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '2' * 64)
+            elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
+                output = json.dumps({'manifests': [
+                    {'platform': {'os': 'linux', 'architecture': arch}} for arch in ('amd64', 'arm64')]})
+            return subprocess.CompletedProcess(args, 0, stdout=output)
+
+        with patch.dict(publish.os.environ, env, clear=True), \
+                patch('sys.argv', ['image-publish.py', '/archives', '--component', 'scene-supervisor']), \
+                patch.object(publish, 'run', side_effect=command) as commands, \
+                patch('sys.stdout', new_callable=io.StringIO):
+            publish.main()
+        calls = [call.args for call in commands.call_args_list]
+        copies = [call for call in calls if call[:2] == ('skopeo', 'copy')]
+        self.assertEqual([call[-1] for call in copies], [
+            f'docker://quay.io/example/dcl-one-scene-supervisor:sha-{sha}-{arch}' for arch in ('amd64', 'arm64')])
+        indexes = [call for call in calls if call[:4] == ('docker', 'buildx', 'imagetools', 'create')]
+        self.assertEqual(len(indexes), 1)
+        self.assertIn('quay.io/example/dcl-one-scene-supervisor:main', indexes[0])
+
     def test_apis_and_sites_publish_both_architectures_from_renamed_artifacts(self):
         sha = 'a' * 40
         env = {'GITHUB_SHA': sha, 'GITHUB_REF': 'refs/heads/main',

@@ -81,6 +81,7 @@
 /services/catalyst/comms/ @decentraland/apis
 /services/catalyst/message-router/ @decentraland/apis
 /services/catalyst/scene-supervisor/ @decentraland/apis
+/.github/workflows/scene-supervisor-images.yml @decentraland/apis
 /services/catalyst/cast-bot/ @decentraland/apis
 /.github/workflows/cast-presenter.yml @decentraland/apis
 /library/vendor/rusty_enet/ @decentraland/apis

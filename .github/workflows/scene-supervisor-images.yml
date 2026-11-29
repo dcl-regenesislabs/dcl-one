@@ -1,0 +1,133 @@
+name: Scene Supervisor / Images
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - '.cargo/config.toml'
+      - 'services/catalyst/Cargo.*'
+      - 'services/catalyst/rust-toolchain.toml'
+      - 'services/catalyst/scene-supervisor/**'
+      - 'library/dcl-metrics/**'
+      - 'tooling/image-publish.py'
+      - 'tooling/tests/test_image_publish.py'
+      - '.github/workflows/scene-supervisor-images.yml'
+  pull_request:
+    paths:
+      - '.cargo/config.toml'
+      - 'services/catalyst/Cargo.*'
+      - 'services/catalyst/rust-toolchain.toml'
+      - 'services/catalyst/scene-supervisor/**'
+      - 'library/dcl-metrics/**'
+      - 'tooling/image-publish.py'
+      - 'tooling/tests/test_image_publish.py'
+      - '.github/workflows/scene-supervisor-images.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested scene supervisor image to Quay
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: scene-supervisor-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner == 'ubuntu-26.04' && (vars.RUNNER_LINUX_X86 || 'ubuntu-26.04')
+      || matrix.runner == 'ubuntu-26.04-arm' && (vars.RUNNER_LINUX_ARM || 'ubuntu-26.04-arm')
+      || matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test publication guards and the toolchain pin
+        run: |
+          python3 -m unittest discover -s tooling/tests -p test_image_publish.py -v
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' services/catalyst/rust-toolchain.toml)
+          grep -q "^FROM rust:${channel}-" services/catalyst/scene-supervisor/Dockerfile \
+            || { echo "the Dockerfile's Rust is not ${channel}"; exit 1; }
+      - name: Build the image
+        run: |
+          docker build --build-arg "VCS_REF=$GITHUB_SHA" \
+            -f services/catalyst/scene-supervisor/Dockerfile -t scene-supervisor:ci .
+      - name: Run the image as the scene pod does
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect scene-supervisor:ci --format '{{.Architecture}} {{.Config.User}} {{index .Config.Labels "org.opencontainers.image.revision"}}')" \
+            = "$ARCH 65532:65532 $GITHUB_SHA"
+          docker run --rm scene-supervisor:ci --help > /dev/null
+          dir=$(mktemp -d)
+          printf '%s\n' \
+            'hosting.decentraland.org/realm="example.dcl.eth"' \
+            'hosting.decentraland.org/scene-key="world:example.dcl.eth:0,0"' \
+            'hosting.decentraland.org/entity-hash="bafkreiexample"' \
+            'hosting.decentraland.org/urn="urn:decentraland:entity:bafkreiexample?=&baseUrl=https://content.example/contents/"' \
+            'hosting.decentraland.org/base-parcel="0,0"' \
+            'hosting.decentraland.org/execution-id="6f1c3e9a-0000-4000-8000-000000000001"' > "$dir/annotations"
+          chmod 644 "$dir/annotations"
+          run=(docker run --read-only --cap-drop ALL --security-opt no-new-privileges
+            --mount type=tmpfs,destination=/run/scene-control,tmpfs-mode=1777
+            -v "$dir/annotations:/etc/scene-pod/annotations:ro"
+            -e MINT_URL=http://mint.invalid/internal/multiplayer-hosting/mint/v1)
+          # without the supervisor's own volume the start count cannot be kept: setup fails
+          code=0; timeout 30 "${run[@]}" --rm scene-supervisor:ci || code=$?
+          test "$code" = 1
+          "${run[@]}" -d --name supervisor -p 127.0.0.1:9090:9090 \
+            --mount type=tmpfs,destination=/run/scene-supervisor,tmpfs-mode=1777 scene-supervisor:ci
+          for _ in $(seq 50); do
+            curl -sf http://127.0.0.1:9090/health/started && break
+            sleep 0.2
+          done
+          curl -sf http://127.0.0.1:9090/health/started
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9090/health/ready)" = 503
+          curl -sf http://127.0.0.1:9090/metrics | grep -q '^scene_supervisor_scene_ready 0'
+          docker rm -f supervisor
+          mkdir -p .cache/scene-supervisor-image
+          docker save scene-supervisor:ci | gzip > .cache/scene-supervisor-image/image.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scene-supervisor-image-linux-${{ matrix.arch }}-${{ github.sha }}
+          path: .cache/scene-supervisor-image/image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  publish:
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      ((github.event_name == 'push' && vars.QUAY_SCENE_SUPERVISOR_REPOSITORY != '') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      QUAY_SCENE_SUPERVISOR_REPOSITORY: ${{ vars.QUAY_SCENE_SUPERVISOR_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scene-supervisor-image-linux-amd64-${{ github.sha }}
+          path: .cache/scene-supervisor-publish/scene-supervisor-image-linux-amd64-${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scene-supervisor-image-linux-arm64-${{ github.sha }}
+          path: .cache/scene-supervisor-publish/scene-supervisor-image-linux-arm64-${{ github.sha }}
+      - name: Install the image transfer tool
+        run: sudo apt-get update && sudo apt-get install -y skopeo
+      - name: Publish the tested archives and verify both architectures
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+        run: python3 tooling/image-publish.py .cache/scene-supervisor-publish --component scene-supervisor

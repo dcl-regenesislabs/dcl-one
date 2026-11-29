@@ -1,0 +1,14 @@
+# Context allowlist: cargo loads every workspace member, so each needs its manifest and sources.
+*
+!.cargo/config.toml
+!services/catalyst/Cargo.toml
+!services/catalyst/Cargo.lock
+!services/catalyst/src
+!services/catalyst/*/Cargo.toml
+!services/catalyst/*/src
+!library/dcl-*/Cargo.toml
+!library/dcl-*/src
+!library/vendor/rusty_enet/Cargo.toml
+!library/vendor/rusty_enet/src
+!apps/dcl-scene-cli/Cargo.toml
+!apps/dcl-scene-cli/src

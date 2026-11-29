@@ -703,7 +703,9 @@ right to create pods in the scenes namespace only.
   carries its scene key, realm, base parcel, entity hash and execution id, and the time its room
   emptied, so a controller restart leaves engines running and the stop deadline survives.
   Both replicas act on every event: a create of an existing pod name is a no-op and a delete is
-  idempotent. The restart budget reads the pod's own restart status. Start caps, the failure
+  idempotent. The restart budget reads the pod's own restart status (more than 6 engine restarts
+  over the pod's lifetime fails the scene with a cooldown) and the supervisor's exit code
+  ([contract](multiplayer-hosting-channels.md#mint-endpoint)). Start caps, the failure
   cooldown and the verdict cache are per-replica memory that a restart clears, so two replicas
 allow up to twice the per-replica start cap.
 - It reconciles room occupancy against `GET /scene-participants` on start and periodically,
@@ -714,7 +716,9 @@ allow up to twice the per-replica start cap.
   cooldown, denied world names, the realm-name check against the entity's own world name and the
   non-multiplayer verdict cache. Metadata comes from `/content/entities/active` and
   `/content/contents/{hash}` (5 s timeout, verdict cached per entity hash). An allow-list of
-  worlds gates hosting until it is widened.
+  worlds gates hosting until it is widened: `MULTIPLAYER_HOSTING_ALLOWED_REALMS`, empty by default,
+  so nothing is hosted until realms are listed. A scene with more than
+  `MULTIPLAYER_HOSTING_MAX_SCENE_PARCELS` parcels (default 4096) is not hosted.
 - `/debug/*` answers only signed fetches from configured admin wallets, otherwise 403; local preview is deferred (503).
 
 **Credentials.** The controller holds the authoritative key and mints for scene pods; there is
@@ -760,7 +764,7 @@ its own horizontally scalable deployment with reader credentials only; it keeps 
 
 **Shared rules.**
 - Presence, world capacity and the room-empty rule exclude `authoritative-server`.
-- Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener handshake only from `AUTHORITATIVE_SERVER_ADDRESS` and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), and refuses every listener with neither; the parcel scope is not yet enforced, and a keyless engine pod has no listener credential yet. The decided fix is a controller-signed scene-listener grant bound to the engine's session address ([contract](multiplayer-hosting-channels.md#pulse-scene-listener-grant)); with it, `PULSE_SCENE_LISTENER_WALLETS` is a development path only. Verify this requirement through the private acceptance review.
+- Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener with a scene-listener grant signed by `AUTHORITATIVE_SERVER_ADDRESS` and bound to the address that signs its handshake ([contract](multiplayer-hosting-channels.md#pulse-scene-listener-grant)): the handshake AoI must lie inside the grant's realm and parcels, and later updates are clipped to it. Without a grant it admits only `AUTHORITATIVE_SERVER_ADDRESS` itself and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), unscoped; `PULSE_SCENE_LISTENER_WALLETS` is a development path, and Pulse warns at startup when it is set. Every other listener is refused with disconnect 20. An orchestrated engine opens its listener only with a grant from `add-scene`. Verify this requirement through the private acceptance review.
 
 ## Acceptance evidence
 

@@ -6,7 +6,8 @@ page; a change to a field changes this page in the same change. Design:
 [§ Scene host](comms-crate.md#scene-host) and the
 [pod-per-scene ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md).
 
-None of these channels is built yet. Versioning is additive throughout: a consumer ignores
+Pulse's side of the scene-listener grant and the engine's grant commands are built; the other
+channels are not yet. Versioning is additive throughout: a consumer ignores
 fields it does not know, and a breaking change takes a new version (`v2` route, `v: 2` envelope,
 new proto field or new command).
 
@@ -117,14 +118,31 @@ the credential.
 | Status | `error` | Supervisor action |
 |---|---|---|
 | 400 | `bad-request` | fatal: exit 78 |
-| 401 | `unauthenticated` | re-read the token; retry once, then exit 78 |
-| 403 | `not-assigned`, `image-not-pinned`, `terminating`, `stale-engine` | exit 78 (`stale-engine`: re-read the restart count and retry once) |
+| 401 | `unauthenticated` (token missing, invalid or for another audience) | re-read the token; retry once, then exit 78 |
+| 403 | `not-assigned`, `image-not-pinned`, `terminating` | exit 78 |
+| 403 | `stale-engine` | retry up to 5 times, 5 s apart, re-reading the restart count each time and keeping the newer count for the rest of the run; then exit 78 |
 | 409 | `superseded` (the entity is no longer active) | send `remove-scene`, exit 0 |
 | 429 | `rate-limited`, with `Retry-After` seconds | wait `Retry-After` |
-| 503 | `upstream-unavailable` (gatekeeper or content server) | retry with exponential backoff from 1 s to 30 s, full jitter |
+| 503 | `upstream-unavailable`: the TokenReview, the cluster API, the gatekeeper or the content server failed | retry with exponential backoff from 1 s to 30 s, full jitter |
 
-The supervisor gives each request a 10 s deadline. Exit 78 counts toward the controller's restart
-budget as a fatal refusal.
+The supervisor gives each request a 10 s deadline. The image check compares the pod's specified
+container images with the pinned ones; the digest the runtime actually pulled is left to the
+admission policy.
+
+**Supervisor exit codes.** The controller reads them from the supervisor container's last
+termination:
+
+| Code | When | Controller |
+|---|---|---|
+| 0 | `409 superseded`, after `remove-scene` | done; the only clean completion |
+| 1 | setup error before the control channel opens | counted restart |
+| 75 | `scene-broken` | counted restart |
+| 78 | fatal mint refusal, or the engine's `scene-failed` | deletes the pod and starts the failure cooldown |
+| 143 | SIGTERM or SIGINT | counted restart |
+
+**Restart budget.** When the engine container's `restartCount` over the pod's lifetime exceeds 6
+(`MULTIPLAYER_HOSTING_RESTART_BUDGET`), the controller marks the scene failed, deletes the pod and
+starts the failure cooldown. The kubelet's restart backoff spaces the restarts.
 
 **Rate limits.** Per pod UID, in each controller replica: a token bucket of 12 requests, refilled
 one every 5 s. Per kind, at most one storage delegation every 30 s and one credits delegation every
@@ -132,6 +150,14 @@ one every 5 s. Per kind, at most one storage delegation every 30 s and one credi
 5 minutes left, otherwise `429`.
 
 ## Engine control channel additions
+
+**Bridge.** The engine and supervisor containers share an `emptyDir` holding two FIFOs, `ctl.in`
+and `ctl.out`. The engine container runs
+`sh -c 'exec headless "$@" <ctl.in >ctl.out'` with its `--orchestrated` arguments, so the
+protocol below is unchanged on the engine's stdin and stdout. The supervisor runs as a native
+sidecar (an init container that keeps running), creates the FIFOs and opens them once per engine
+incarnation; the engine's stdout reaching EOF ends that incarnation. Closing `ctl.in` when the
+supervisor exits is EOF on the engine's stdin, and the engine exits.
 
 The existing protocol (`rendering/bevy-explorer/source/src/bin/headless.rs`): one JSON command
 per stdin line; control events on stdout as `@bevy-ctl {json}`; scene logs as `@scene-log`;
@@ -194,7 +220,11 @@ Expiration: <RFC 3339, UTC>
 
 **Signature.** EIP-191 `personal_sign` over the payload bytes by the authoritative key, as
 `0x`-prefixed 65-byte hex. Pulse recovers the signer and requires it to equal
-`AUTHORITATIVE_SERVER_ADDRESS`. Lifetime: 60 minutes; Pulse allows 30 s of clock skew.
+`AUTHORITATIVE_SERVER_ADDRESS`. Lifetime: 60 minutes; Pulse allows 30 s of clock skew and
+refuses an `Expiration` further ahead than the lifetime.
+
+The controller issues grants with a 55-minute lifetime, under that ceiling with room for
+clock skew.
 
 **Binding.** Pulse admits the listener only when the address that signed the handshake's
 `auth_chain` equals `Session`. Every pod's engine has its own guest address, so pods never collide
@@ -222,14 +252,15 @@ Field 3 stays unused.
 - Handshake: the AoI must name exactly the grant's realm, and every parcel rectangle must lie
   inside the grant's parcels. Otherwise Pulse refuses the session with disconnect reason 20.
 - `SceneListenerUpdate`: rectangles outside the grant are clipped to it; the update is applied
-  and `pulse_scene_listener_aoi_clipped_total` counts it. The grant pinned at the handshake applies
-  for the whole session, even past its expiry.
+  and `pulse_scene_listener_aoi_clipped_total` counts it; an update clipped to nothing leaves the
+  listener observing nothing. The grant pinned at the handshake applies for the whole session, even
+  past its expiry.
 - `PULSE_SCENE_LISTENER_MAX_PARCELS` still applies.
 
 **Disconnect reason.** `SceneListenerGrantRejected = 20` in `comms::pulse::hardening::DisconnectReason`.
 It covers a missing, malformed, expired, wrongly signed or wrongly bound grant, and an
-out-of-scope handshake. The engine treats it as terminal for that grant (never retried with the
-same grant), unlike 15, 16 and 19, which it retries.
+out-of-scope handshake. The engine treats it as terminal for that grant: it never retries with the
+same grant, and dials again once a new grant arrives.
 
 **Development path.** `PULSE_SCENE_LISTENER_WALLETS` stays as an unscoped allow-list for local
 development: a listed wallet is admitted without a grant. Production deployments leave it
@@ -237,9 +268,12 @@ unset, and Pulse logs a warning at startup when it is set.
 
 ## Telemetry export
 
-Supervisor → collector, OTLP over HTTP. The supervisor authenticates with a second projected
-service account token (audience `scene-telemetry`). The collector resolves the pod by TokenReview,
-reads the annotations above by pod UID, and overwrites the scene key, realm, base parcel, entity
-hash and execution id on every record. It enforces the per-scene daily quota (lines and bytes)
-keyed by scene key. Records over quota are dropped and counted. Record shape and metric names
-follow the legacy telemetry schema (#2787).
+Supervisor → collector, OTLP over HTTP with the protobuf JSON encoding (`/v1/logs`,
+`/v1/metrics`). The supervisor authenticates with a second projected service account token
+(audience `scene-telemetry`, at most 10 minutes). The collector verifies the token as an OIDC
+token (signature against the cluster's issuer keys, audience, expiry), finds the pod by the
+request's source address, and requires the token's pod UID to match that pod. It does not call
+TokenReview, so a deleted pod's token stays valid until it expires. The collector reads the
+annotations above for that pod and overwrites the scene key, realm, base parcel, entity hash and
+execution id on every record. Record shape and metric names follow the legacy telemetry schema
+(#2787). The per-scene daily quota (lines and bytes, keyed by scene key) is not built yet.

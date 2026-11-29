@@ -703,14 +703,18 @@ right to create pods in the scenes namespace only.
   carries its scene key, realm, base parcel, entity hash and execution id, and the time its room
   emptied, so a controller restart leaves engines running and the stop deadline survives.
   Both replicas act on every event: a create of an existing pod name is a no-op and a delete is
-  idempotent. The restart budget reads the pod's own restart status (more than 6 engine restarts
-  over the pod's lifetime fails the scene with a cooldown) and the supervisor's exit code
+  idempotent. The restart budget reads the pod's own restart status (more than 6 engine and
+  supervisor restarts over the pod's lifetime, or a container in `CrashLoopBackOff`, fails the
+  scene with a cooldown) and the supervisor's exit code
   ([contract](multiplayer-hosting-channels.md#mint-endpoint)). Start caps, the failure
   cooldown and the verdict cache are per-replica memory that a restart clears, so two replicas
 allow up to twice the per-replica start cap.
 - It reconciles room occupancy against `GET /scene-participants` on start and periodically,
   since `comms.room_events.v1` is at most once: a missed leave must not keep a pod forever and a
-  missed join must not leave a room without a server. The webhook publishes each canonical scene
+  missed join must not leave a room without a server. A breaker guards against reading a LiveKit
+  failure as empty rooms: when more than half the pods occupied in the previous pass
+  (`MULTIPLAYER_HOSTING_EMPTY_BREAKER_SHARE`, at least `MULTIPLAYER_HOSTING_EMPTY_BREAKER_MIN_PODS`,
+  3) read empty in one pass, that pass stamps and stops none. The webhook publishes each canonical scene
   and world room join and leave there (`gatekeeper::webhook`).
 - It keeps the legacy guards: 6 starts per 60 s, a restart budget with backoff, a failure
   cooldown, denied world names, the realm-name check against the entity's own world name and the
@@ -764,7 +768,7 @@ its own horizontally scalable deployment with reader credentials only; it keeps 
 
 **Shared rules.**
 - Presence, world capacity and the room-empty rule exclude `authoritative-server`.
-- Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener with a scene-listener grant signed by `AUTHORITATIVE_SERVER_ADDRESS` and bound to the address that signs its handshake ([contract](multiplayer-hosting-channels.md#pulse-scene-listener-grant)): the handshake AoI must lie inside the grant's realm and parcels, and later updates are clipped to it. Without a grant it admits only `AUTHORITATIVE_SERVER_ADDRESS` itself and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), unscoped; `PULSE_SCENE_LISTENER_WALLETS` is a development path, and Pulse warns at startup when it is set. Every other listener is refused with disconnect 20. An orchestrated engine opens its listener only with a grant from `add-scene`. Verify this requirement through the private acceptance review.
+- Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener with a scene-listener grant signed by `AUTHORITATIVE_SERVER_ADDRESS` and bound to the address that signs its handshake ([contract](multiplayer-hosting-channels.md#pulse-scene-listener-grant)): the handshake AoI must lie inside the grant's realm and parcels, and later updates are clipped to it. Without a grant it admits only `AUTHORITATIVE_SERVER_ADDRESS` itself and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), unscoped; `PULSE_SCENE_LISTENER_WALLETS` is a development path, and Pulse warns at startup when it is set. Every other listener is refused with disconnect 20. An engine started with `--require-pulse-grant` opens its listener only with a grant from `add-scene`. Verify this requirement through the private acceptance review.
 
 ## Acceptance evidence
 

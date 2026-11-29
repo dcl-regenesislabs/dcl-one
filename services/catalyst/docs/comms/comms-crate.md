@@ -67,7 +67,7 @@ the player report routes under the gatekeeper's own mount (the intake is the
 | `CommsState::revoke(RoomRevocation)`, the one revocation entry point | worlds permission edits |
 | `CommsState::live_participants`, as Explore's `places::live::Participants` through root `serve_adapters::CommsParticipants` | explore live counts, the presence archive |
 | ban status, presence, voice rooms | worlds policy and publish; social, `/worlds/status`; social call signalling |
-| signed `POST /get-server-scene-adapter`, `GET /scene-participants` | the `multiplayer-hosting` controller |
+| signed `POST /get-server-scene-adapter`, `GET /scene-participants` | scene hosts |
 
 ## Placement
 
@@ -180,7 +180,7 @@ including pings, when deciding that a peer is unreachable.
 | message router → social tables | shared SQL reads of `social.communities` and `social.community_members` on its own pool (`DATABASE.md` "Message router workload") |
 | Explorer ↔ message router | data packets on the private messages room, topic `community:<id>` |
 | gatekeeper → every `serve`, `multiplayer-hosting` controller | `RoomEvent` on `comms.room_events.v1`: each replica applies World joins and leaves to its social online view; the controller starts and stops scene pods |
-| `multiplayer-hosting` controller → gatekeeper | signed `POST /get-server-scene-adapter`, `GET /scene-participants` (public routes) |
+| `multiplayer-hosting` controller → gatekeeper | signed `POST /get-server-scene-adapter`, `GET /v1/scene-rooms` and `GET /v1/scene-rooms/{realm}/{sceneId}` (public routes; the last two pending in #2801) |
 | `multiplayer-hosting` controller → cluster API | create, list, watch and delete scene pods in the scenes namespace |
 | scene pod supervisor → controller | the mint endpoint: room adapter and storage and credits delegations for the pod's own scene, authenticated by pod identity |
 | scene pod supervisor ↔ engine | stdin/stdout JSON lines (`add-scene`, delegation renewals, `@bevy-ctl` events, `@scene-log` and `@scene-stats` lines) |
@@ -367,7 +367,7 @@ Types, subjects and caps: `comms::protocol::bus`. Record reviewed channel contra
 | Statistics observation | connector → Pulse | `archipelago.statistics.observations.v2` | ≤64 KiB and broker limit; queue 1,024; 2 s including registration | Pulse incarnation/generation and increasing cursor; at most once; no event retry | `serve` pub, Pulse sub |
 | Statistics changes and recovery | Pulse → every `serve` | `archipelago.statistics.snapshots.v1` | each frame ≤min(64 KiB, broker limit); transfer ≤64 MiB; changes on observation; recovery requested every 5 s at transfer boundaries | finite queued prefix, then complete checkpoint; retain last complete view on gaps | Pulse pub, `serve` sub |
 | Control position | connector → Pulse | `archipelago.control.position.v1` | 640 B | next heartbeat | `serve` pub, Pulse sub |
-| Room event | webhook → every `serve`, `multiplayer-hosting` | `comms.room_events.v1` | 4 KiB; never fails the webhook | duplicates and disorder are harmless (per-sid, leave is final); each replica's 30 s complete LiveKit read; `GET /scene-participants` | `serve` pub and sub, `multiplayer-hosting` controller sub |
+| Room event | webhook → every `serve`, `multiplayer-hosting` | `comms.room_events.v1` | 4 KiB; never fails the webhook | duplicates and disorder are harmless (per-sid, leave is final); each replica's 30 s complete LiveKit read; the controller's strict `GET /v1/scene-rooms` reads | `serve` pub and sub, `multiplayer-hosting` controller sub |
 
 A publish returns after bounded local SDK acceptance: `Submitted` proves neither broker authorization nor delivery. Require per-process NATS credentials and subject permissions matching the producer/consumer table. Verify deployment enforcement through the private release review.
 
@@ -704,37 +704,44 @@ right to create pods in the scenes namespace only.
   carries its scene key, realm, base parcel, entity hash and execution id, and the time its room
   emptied, so a controller restart leaves engines running and the stop deadline survives.
   Both replicas act on every event: a create of an existing pod name is a no-op and a delete is
-  idempotent. Start caps, the failure cooldown and the verdict cache are per-replica memory
-  that a restart clears, so two replicas allow up to twice the per-replica start cap.
+  idempotent. The start window and the verdict cache are per-replica memory that a restart
+  clears, so two replicas allow up to twice the per-replica start cap. The failure cooldown is
+  held on the pod, so both replicas and a controller restart honour it.
 - While a scene's room has players it never gives up on that scene. Container restarts never fail
   a pod: the kubelet's CrashLoopBackOff spaces them, up to 5 minutes, and a crash-looping pod in an
-  occupied room is kept and reported. A pod in phase `Failed` (evicted included), or whose
-  supervisor's current or last termination is exit 78
-  ([contract](multiplayer-hosting-channels.md#mint-endpoint)), is deleted; its scene cools down
-  (`MULTIPLAYER_HOSTING_FAILURE_COOLDOWN_SECS`, 60 s) and its room is retried on every pass after
-  the cooldown, without a new join, until the roster reads it empty. A pod that read occupied and
-  is gone without this replica deleting it gets the same cooldown and retry. A retry takes a start
-  only while the window holds fewer than half the start cap (at least one), so failing scenes
-  never starve fresh joins. An empty room still gets the normal grace stop.
+  occupied room is kept and reported. A pod fails when it is in phase `Failed` (evicted
+  included), when its supervisor's current or last termination is exit 78
+  ([contract](multiplayer-hosting-channels.md#mint-endpoint)), or when it is stuck: created more
+  than `MULTIPLAYER_HOSTING_STUCK_AFTER_SECS` (300) ago and still `Pending`, or a container waits
+  on an image pull or a container-create error. A failed pod is kept and stamped
+  `hosting.decentraland.org/failed-at`, which refuses it minting, for the failure cooldown
+  (`MULTIPLAYER_HOSTING_FAILURE_COOLDOWN_SECS`, 60 s); its deterministic name holds both replicas
+  and any join off. Once the cooldown ends, either replica deletes it and starts the room again if
+  the strict roster reads players. A pod deleted or drained from outside is restarted at once
+  when its room has players. Retries take at most half the start cap, and one start per window is
+  kept for a retry while a failed scene awaits replacement, so neither fresh joins nor retries
+  starve. An empty room still gets the normal grace stop.
 - It reports failures with `multiplayer_hosting_occupied_failures_total` (counter),
   `multiplayer_hosting_failing_occupied_scenes` (gauge) and `multiplayer_hosting_starts_total{outcome="pod_cap"}`.
   Alert on `max_over_time(multiplayer_hosting_failing_occupied_scenes[15m]) > 0` or on the
   counter's `increase`: the gauge drops to 0 while a replacement or a restarted container briefly
-  runs. Warnings carry `scene` and `room`: "a scene pod failed while its room has players;
+  runs. Room events not queued because the pending set is full count as
+  `multiplayer_hosting_room_events_total{outcome="pending_full"}` (the occupied list retries them),
+  and a failed pod deleted after its cooldown as `multiplayer_hosting_stops_total{reason="failed"}`.
+  Warnings carry `scene` and `room`: "a scene pod failed while its room has players;
   replacing it after the cooldown" (with `failures`), and "a scene pod is crash looping while its
   room has players", logged once when the pod enters that state.
-- It reconciles room occupancy against `GET /scene-participants` on start and periodically,
-  since `comms.room_events.v1` is at most once: a missed leave must not keep a pod forever and a
-  missed join must not leave a room without a server. A breaker guards against reading a LiveKit
-  failure as empty rooms: when more than half the pods occupied in the previous pass
-  (`MULTIPLAYER_HOSTING_EMPTY_BREAKER_SHARE`, at least `MULTIPLAYER_HOSTING_EMPTY_BREAKER_MIN_PODS`,
-  3) read empty in one pass, that pass stamps and stops none. The webhook publishes each canonical scene
-  and world room join and leave there (`gatekeeper::webhook`). A strict roster read that answers
-  503 when LiveKit cannot be read, and a list of occupied scene rooms, are pending in a separate
-  gatekeeper package ([#2801](https://github.com/decentraland/dcl-one/pull/2801)); the controller
-  still reads `GET /scene-participants`.
+- It reconciles room occupancy on start and on every pass, since `comms.room_events.v1` is at
+  most once: a missed leave must not keep a pod forever and a missed join must not leave a room
+  without a server. It reads each pod's room with the gatekeeper's strict roster,
+  `GET /comms-gatekeeper/v1/scene-rooms/{realm}/{sceneId}`, and each pass also reads the occupied
+  scene rooms, `GET /comms-gatekeeper/v1/scene-rooms`, and starts every listed room without a pod.
+  Both routes are signed by the authoritative key and answer an error, never an empty room, when
+  LiveKit cannot be read; an error stamps and stops nothing. They are pending in a separate
+  gatekeeper package ([#2801](https://github.com/decentraland/dcl-one/pull/2801)). The webhook
+  publishes each canonical scene and world room join and leave on the feed (`gatekeeper::webhook`).
 - It keeps the legacy guards: 6 starts per 60 s per replica (retries take at most half), a
-  failure cooldown, denied world names, the realm-name check against the entity's own world name
+  failure cooldown held on the pod, denied world names, the realm-name check against the entity's own world name
   and the non-multiplayer verdict cache. A soft cap of 200 scene pods
   (`MULTIPLAYER_HOSTING_MAX_SCENE_PODS`) bounds cost; it counts the last pass plus this replica's
   starts since, so two replicas can overshoot it by a few starts. Metadata comes from `/content/entities/active` and

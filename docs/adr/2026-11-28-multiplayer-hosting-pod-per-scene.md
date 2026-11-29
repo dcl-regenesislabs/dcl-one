@@ -34,8 +34,9 @@ hash and therefore a new pod; the old one drains.
 scene pods. It keeps no state of its own: on start it rebuilds its view from the
 scene pods in the cluster, and the deterministic pod name fences two replicas
 starting the same scene. It consumes room joins and leaves, reconciles occupancy
-against the gatekeeper's `GET /scene-participants` on start and periodically
-(the feed is at most once), and stops a pod 60 seconds (configurable) after its
+on start and on every pass (the feed is at most once) against the gatekeeper's
+strict scene-room reads, which answer an error rather than an empty room when
+LiveKit cannot be read, and stops a pod 60 seconds (configurable) after its
 room empties. It carries over the legacy guards: start caps, the kubelet's
 restart backoff, a failure cooldown with retries while the room has players, a
 scene pod cap, denied world names, the realm-name check against the entity's own
@@ -45,19 +46,21 @@ world name and the non-multiplayer verdict cache.
 that scene. Container restarts never fail a pod: the kubelet's CrashLoopBackOff
 spaces them, up to 5 minutes, for as long as the pod lives, and a crash-looping
 pod in an occupied room is kept and reported. A pod in phase `Failed` (evicted
-included), or whose supervisor's current or last termination is exit 78, is
-deleted. Its scene starts a failure cooldown, and its room is retried on every
-reconciliation pass after the cooldown, without a new join, until the roster
-reads it empty. A pod that read occupied and is gone without this replica
-deleting it gets the same cooldown and retry. A scene whose pod failed since its
-room last emptied takes a start only while the replica's start window holds
-fewer than half the start cap (at least one), so failing scenes never starve
-fresh joins. An empty room still gets the normal grace stop.
+included), whose supervisor's current or last termination is exit 78, or that
+is stuck (still `Pending`, or waiting on an image pull or container creation,
+5 minutes after it was created) has failed. It is kept, stamped with the time it
+failed and refused minting for the failure cooldown, so the cooldown lives in
+the cluster: both replicas and a restarted controller honour it. When the
+cooldown ends either replica deletes it and starts the room again if the roster
+reads players. A pod deleted or drained from outside is restarted at once.
+Retries take at most half the start cap, and one start per window is kept for a
+retry, so neither fresh joins nor failing scenes starve. An empty room still
+gets the normal grace stop.
 
 **Guard limits.** Each replica allows 6 starts per 60 s, of which retries take at
-most half, and keeps its failure cooldown and start window in memory, so a
-controller restart clears them; the legacy service also keeps its cooldown in
-memory and has no global start cap. A soft cap of 200 scene pods bounds cost.
+most half, and keeps its start window in memory, so a controller restart clears
+it; the legacy service has no global start cap either. A soft cap of 200 scene
+pods bounds cost.
 
 **Credentials stay in the controller.** There is no separate minter service. The
 controller holds the authoritative key: it signs the gatekeeper's
@@ -76,8 +79,10 @@ creation. The mint accepts a pod whose spec images are pinned by digest and equa
 to that record, whatever the current configuration says. New pods always get the
 current pair; an old pod keeps minting until it stops for its own reasons, and is
 replaced by the current pair when its room empties. This trusts the admission
-policy to let only the controller create or change scene pods, and to refuse any
-update to a container image or to the recorded image annotations.
+policy to let only the controller create or change scene pods, to refuse
+ephemeral containers, and to refuse any update to a container image or to the
+pod's annotations other than the room-empty time and the one-time failure stamp.
+The mint refuses a pod that is not exactly the engine and the supervisor sidecar.
 
 **Scene pod.** Two containers. The engine container holds no credentials and no
 service account token. A supervisor sidecar holds the pod identity token, bridges
@@ -153,10 +158,11 @@ The channel contracts are in
 - Start latency includes pod scheduling, and image pull on a new node. The
   engine itself is live within half a second of its container starting; #2779
   measures the rest and decides whether a warm pool is needed.
-- Each controller replica keeps its own start window, failure cooldown and
-  non-multiplayer verdict cache in memory. With two replicas the effective start
-  cap is twice the per-replica cap (12 per 60 s), the pod cap can overshoot by a
-  few starts, and a restart clears the cooldown and cache.
+- Each controller replica keeps its own start window and non-multiplayer
+  verdict cache in memory. With two replicas the effective start cap is twice the
+  per-replica cap (12 per 60 s), the pod cap can overshoot by a few starts, and a
+  restart clears the window and cache. The failure cooldown survives, on the pod.
+- A failed pod holds its node resources until its cooldown ends.
 - A broken scene with players keeps costing starts, one per cooldown, for as long
   as its room has players; the retry share and the pod cap bound that cost.
 - The controller holds both the authoritative key and pod-create rights in the

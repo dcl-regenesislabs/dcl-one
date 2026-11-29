@@ -322,16 +322,27 @@ async fn only_a_complete_roster_reads_empty() {
     }
 }
 
-#[tokio::test(start_paused = true)]
+/// Real time: a paused clock can fire the deadline before a live fixture answers.
+#[tokio::test]
 async fn a_livekit_that_never_answers_is_a_503_at_the_deadline() {
     let fixture = Arc::new(Twirp::default());
     fixture
         .hang
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let (settings, task) = twirp(fixture).await;
-    for local in ["/v1/scene-rooms", ROSTER] {
-        let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", local).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{local}: {body}");
+    let started = std::time::Instant::now();
+    let (list, roster) = tokio::join!(
+        read(
+            settings.clone(),
+            Some(AUTHORITATIVE_KEY),
+            "",
+            "/v1/scene-rooms"
+        ),
+        read(settings, Some(AUTHORITATIVE_KEY), "", ROSTER),
+    );
+    assert!(started.elapsed() >= std::time::Duration::from_secs(4));
+    for (status, body) in [list, roster] {
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
         assert_eq!(body["error"], "livekit-unavailable");
     }
     task.abort();

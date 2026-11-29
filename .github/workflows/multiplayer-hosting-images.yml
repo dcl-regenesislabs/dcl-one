@@ -3,14 +3,25 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # The catalyst.nix source fileset, and the image's own inputs.
     paths:
       - 'flake.*'
+      - 'rust-toolchain*'
       - 'services/catalyst/**'
       - '!services/catalyst/docs/**'
+      - 'schemas/**'
+      - 'apps/ui3/public/assets/event-default.webp'
+      - 'apps/dcl-scene-cli/Cargo.toml'
+      - 'apps/dcl-scene-cli/src/main.rs'
       - 'library/dcl-*/**'
+      - 'library/vendor/rusty_enet/**'
+      - 'library/protocol/proto/**'
+      - 'library/catalyst-api/openapi/**'
+      - '.cargo/config.toml'
       - 'infra/containers/images.nix'
       - 'infra/packages/default.nix'
       - 'infra/packages/catalyst.nix'
+      - 'infra/packages/patched-source.nix'
       - 'infra/packages/multiplayer-hosting.nix'
       - 'tooling/image-publish.py'
       - 'tooling/tests/test_image_publish.py'
@@ -18,12 +29,22 @@ on:
   pull_request:
     paths:
       - 'flake.*'
-      - 'services/catalyst/Cargo.*'
-      - 'services/catalyst/rust-toolchain*'
-      - 'services/catalyst/multiplayer-hosting/**'
+      - 'rust-toolchain*'
+      - 'services/catalyst/**'
+      - '!services/catalyst/docs/**'
+      - 'schemas/**'
+      - 'apps/ui3/public/assets/event-default.webp'
+      - 'apps/dcl-scene-cli/Cargo.toml'
+      - 'apps/dcl-scene-cli/src/main.rs'
+      - 'library/dcl-*/**'
+      - 'library/vendor/rusty_enet/**'
+      - 'library/protocol/proto/**'
+      - 'library/catalyst-api/openapi/**'
+      - '.cargo/config.toml'
       - 'infra/containers/images.nix'
       - 'infra/packages/default.nix'
       - 'infra/packages/catalyst.nix'
+      - 'infra/packages/patched-source.nix'
       - 'infra/packages/multiplayer-hosting.nix'
       - 'tooling/image-publish.py'
       - 'tooling/tests/test_image_publish.py'
@@ -40,15 +61,35 @@ concurrency:
   group: multiplayer-hosting-images-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  arches:
+    # Pull requests build amd64 only unless an input that can differ by architecture changes.
+    runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        run: |
+          matrix='[{"arch":"amd64","runner":"ubuntu-26.04"},{"arch":"arm64","runner":"ubuntu-26.04-arm"}]'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+              'flake.*' 'rust-toolchain*' .cargo infra/packages infra/containers/images.nix \
+              'services/catalyst/rust-toolchain*' 'services/catalyst/Cargo.*' 'services/catalyst/**/Cargo.toml' \
+              'library/**/Cargo.toml' 'tooling/image-*' .github/workflows/multiplayer-hosting-images.yml; then
+            matrix='[{"arch":"amd64","runner":"ubuntu-26.04"}]'
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Image architectures: $matrix"
   build:
+    needs: arches
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-26.04
-          - arch: arm64
-            runner: ubuntu-26.04-arm
+        include: ${{ fromJSON(needs.arches.outputs.matrix) }}
     runs-on: ${{ matrix.runner == 'ubuntu-26.04' && (vars.RUNNER_LINUX_X86 || 'ubuntu-26.04')
       || matrix.runner == 'ubuntu-26.04-arm' && (vars.RUNNER_LINUX_ARM || 'ubuntu-26.04-arm')
       || matrix.runner }}

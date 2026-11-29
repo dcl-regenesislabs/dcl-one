@@ -23,6 +23,8 @@ chain_index = 4
 land_authz = 5
 # the community chat message router: its own process over db, shared and config
 message_router = 5
+# the scene pod supervisor: its own process in each scene pod, using no application module
+scene_supervisor = 5
 content = 6
 explore = 7
 # comms: pulse, the archipelago connector, the gatekeeper and live presence; worlds and social call it

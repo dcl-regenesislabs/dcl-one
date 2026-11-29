@@ -188,6 +188,7 @@
       "paths": [
         "/services/catalyst/comms/",
         "/services/catalyst/message-router/",
+        "/services/catalyst/scene-supervisor/",
         "/services/catalyst/cast-bot/",
         "/.github/workflows/cast-presenter.yml",
         "/library/vendor/rusty_enet/",

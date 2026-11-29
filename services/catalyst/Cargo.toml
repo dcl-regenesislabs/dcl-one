@@ -73,6 +73,7 @@ members = [
     "land-authz",
     "message-router",
     "price",
+    "scene-supervisor",
     "shared",
     "shop",
     "social",

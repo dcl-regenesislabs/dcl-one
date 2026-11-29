@@ -1,0 +1,239 @@
+//! The supervisor's Prometheus series and its `/metrics`, `/health/live` and `/health/ready`
+//! listener. Ready means the current engine reported `scene-live`. The `telemetry_*` and
+//! `scene_stats_snapshots_rejected_total` series keep the legacy server's names.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use axum::http::StatusCode;
+use dcl_metrics::{
+    CounterFamily, Descriptor, GaugeFamily, PrometheusBuilder, PrometheusHandle, Registry, Unit,
+};
+
+const MINT_RESPONSES: CounterFamily<2> = CounterFamily::new(
+    "scene_supervisor_mint_responses_total",
+    "Mint endpoint answers by purpose and outcome.",
+    Some(Unit::Count),
+    &["purpose", "outcome"],
+);
+const ENGINE_CONNECTIONS: CounterFamily<0> = CounterFamily::new(
+    "scene_supervisor_engine_connections_total",
+    "Engine incarnations that opened the control channel.",
+    Some(Unit::Count),
+    &[],
+);
+const ENGINE_LINES_DROPPED: CounterFamily<1> = CounterFamily::new(
+    "scene_supervisor_engine_lines_dropped_total",
+    "Engine stdout lines dropped by reason.",
+    Some(Unit::Count),
+    &["reason"],
+);
+const COMMANDS_DROPPED: CounterFamily<0> = CounterFamily::new(
+    "scene_supervisor_commands_dropped_total",
+    "Commands not written because the engine was gone or not reading.",
+    Some(Unit::Count),
+    &[],
+);
+const READY: GaugeFamily<0> = GaugeFamily::new(
+    "scene_supervisor_scene_ready",
+    "1 while the current engine has the scene live.",
+    None,
+    &[],
+);
+const LOGS_DROPPED: CounterFamily<1> = CounterFamily::new(
+    "telemetry_logs_dropped_total",
+    "Scene log lines not exported, by reason.",
+    Some(Unit::Count),
+    &["reason"],
+);
+const EXPORT_FAILURES: CounterFamily<1> = CounterFamily::new(
+    "telemetry_export_failures_total",
+    "Failed OTLP export batches by signal.",
+    Some(Unit::Count),
+    &["signal"],
+);
+const METRIC_FIELDS_DROPPED: CounterFamily<1> = CounterFamily::new(
+    "telemetry_metric_fields_dropped_total",
+    "Scene stats fields not exported, by reason.",
+    Some(Unit::Count),
+    &["reason"],
+);
+const METRIC_SNAPSHOTS_DROPPED: CounterFamily<1> = CounterFamily::new(
+    "telemetry_metric_snapshots_dropped_total",
+    "Scene stats snapshots not exported, by reason.",
+    Some(Unit::Count),
+    &["reason"],
+);
+const STATS_REJECTED: CounterFamily<1> = CounterFamily::new(
+    "scene_stats_snapshots_rejected_total",
+    "Scene stats snapshots refused by the sanitizer, by reason.",
+    Some(Unit::Count),
+    &["reason"],
+);
+
+const FAMILIES: &[Descriptor] = &[
+    MINT_RESPONSES.descriptor,
+    ENGINE_CONNECTIONS.descriptor,
+    ENGINE_LINES_DROPPED.descriptor,
+    COMMANDS_DROPPED.descriptor,
+    READY.descriptor,
+    LOGS_DROPPED.descriptor,
+    EXPORT_FAILURES.descriptor,
+    METRIC_FIELDS_DROPPED.descriptor,
+    METRIC_SNAPSHOTS_DROPPED.descriptor,
+    STATS_REJECTED.descriptor,
+];
+
+pub fn mint_response(purpose: &'static str, outcome: &'static str) {
+    MINT_RESPONSES.handle([purpose, outcome]).increment(1);
+}
+
+pub fn engine_connected() {
+    ENGINE_CONNECTIONS.handle([]).increment(1);
+}
+
+pub fn engine_line_dropped(reason: &'static str) {
+    ENGINE_LINES_DROPPED.handle([reason]).increment(1);
+}
+
+pub fn command_dropped() {
+    COMMANDS_DROPPED.handle([]).increment(1);
+}
+
+pub fn logs_dropped(reason: &'static str, count: u64) {
+    LOGS_DROPPED.handle([reason]).increment(count);
+}
+
+pub fn export_failed(signal: &'static str) {
+    EXPORT_FAILURES.handle([signal]).increment(1);
+}
+
+pub fn metric_field_dropped(reason: &'static str) {
+    METRIC_FIELDS_DROPPED.handle([reason]).increment(1);
+}
+
+pub fn metric_snapshots_dropped(reason: &'static str, count: u64) {
+    METRIC_SNAPSHOTS_DROPPED.handle([reason]).increment(count);
+}
+
+pub fn stats_rejected(reason: &'static str) {
+    STATS_REJECTED.handle([reason]).increment(1);
+}
+
+/// The readiness answer and its gauge.
+#[derive(Clone, Default)]
+pub struct Readiness(Arc<AtomicBool>);
+
+impl Readiness {
+    pub fn set(&self, ready: bool) {
+        self.0.store(ready, Ordering::Release);
+        READY.handle([]).set(if ready { 1.0 } else { 0.0 });
+    }
+
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+pub fn prometheus_builder() -> PrometheusBuilder {
+    Registry::new(&[FAMILIES])
+        .and_then(|registry| registry.builder(PrometheusBuilder::new()))
+        .unwrap_or_else(|_| PrometheusBuilder::new())
+}
+
+/// Installs the process recorder once at startup.
+pub fn install() -> anyhow::Result<PrometheusHandle> {
+    let handle = Registry::new(&[FAMILIES])?.install(PrometheusBuilder::new())?;
+    READY.handle([]).set(0.0);
+    Ok(handle)
+}
+
+pub fn router(handle: PrometheusHandle, readiness: Readiness) -> axum::Router {
+    use axum::routing::get;
+    axum::Router::new()
+        .route("/metrics", get(move || dcl_metrics::render(handle.clone())))
+        .route("/health/live", get(|| async { "alive" }))
+        .route(
+            "/health/ready",
+            get(move || {
+                let ready = readiness.get();
+                async move {
+                    if ready {
+                        (StatusCode::OK, "ready")
+                    } else {
+                        (StatusCode::SERVICE_UNAVAILABLE, "scene not live")
+                    }
+                }
+            }),
+        )
+}
+
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    handle: PrometheusHandle,
+    readiness: Readiness,
+) -> anyhow::Result<()> {
+    tokio::spawn(dcl_metrics::upkeep(handle.clone()));
+    axum::serve(listener, router(handle, readiness)).await?;
+    Ok(())
+}
+
+pub async fn bind(bind: SocketAddr) -> anyhow::Result<tokio::net::TcpListener> {
+    tokio::net::TcpListener::bind(bind)
+        .await
+        .map_err(|e| anyhow::anyhow!("binding SCENE_SUPERVISOR_BIND {bind}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    async fn get(app: &axum::Router, path: &str) -> (StatusCode, String) {
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::get(path)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn readiness_follows_the_scene_and_series_render() {
+        let recorder = prometheus_builder().build_recorder();
+        let handle = recorder.handle();
+        let readiness = Readiness::default();
+        dcl_metrics::with_local_recorder(&recorder, || {
+            mint_response("initial", "ok");
+            logs_dropped("rate_limit", 2);
+            readiness.set(true);
+        });
+        let app = router(handle, readiness.clone());
+        assert_eq!(get(&app, "/health/ready").await.0, StatusCode::OK);
+        let (_, text) = get(&app, "/metrics").await;
+        assert!(
+            text.contains(
+                r#"scene_supervisor_mint_responses_total{purpose="initial",outcome="ok"} 1"#
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#"telemetry_logs_dropped_total{reason="rate_limit"} 2"#),
+            "{text}"
+        );
+        readiness.0.store(false, Ordering::Release);
+        assert_eq!(
+            get(&app, "/health/ready").await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+}

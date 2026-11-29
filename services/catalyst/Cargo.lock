@@ -2161,6 +2161,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalyst-scene-supervisor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "clap",
+ "dcl-metrics",
+ "getrandom 0.4.3",
+ "nix",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "catalyst-shared"
 version = "0.1.0"
 dependencies = [

@@ -691,7 +691,8 @@ As built, hosting is still `worlds::scene_state`: the old own-socket contract (`
 one in-process V8 isolate per scene), which cannot run current SDK multiplayer scenes. The
 decided target uses the room-participant contract (the server joins the scene's LiveKit room
 as `authoritative-server`) with one pod per scene
-([ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md)). None of it is built yet.
+([ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md)). Only the scene pod
+supervisor is built; the controller, the engine additions and the collector are not.
 
 **Controller.** `multiplayer-hosting` runs as its own deployment with two replicas and the
 right to create pods in the scenes namespace only.
@@ -737,6 +738,14 @@ only; credits delegations need the engine change in the
   same scene's room), answers delegation requests from the mint endpoint, maps `scene-live`,
   `scene-broken` and fatal refusals to pod readiness and exit codes, and exports the scene's
   `@scene-log` and `@scene-stats` lines over OTLP with the legacy per-scene rate limit.
+  It is `catalyst-scene-supervisor` (`services/catalyst/scene-supervisor`), a separate binary.
+  The two containers share a volume holding two FIFOs that the supervisor creates, `ctl.in` and
+  `ctl.out`; the engine container's entrypoint only redirects the engine's stdin and stdout to
+  them, so it needs a shell and no credentials. Each engine run is one incarnation, counted in
+  `engine-starts` on the same volume (the mint request's `engineStart`). The supervisor's
+  `/health/ready` answers 200 once the scene is live. It exits 0 on SIGTERM and after
+  `remove-scene` on `409 superseded`, 75 on `scene-broken` and 78 on a fatal refusal (a mint
+  refusal or `scene-failed`). Its exit closes the engine's stdin, and the engine then exits 0.
 - Isolation: a dedicated, tainted node pool on ARM64; the restricted pod security level; network
   policy that admits only LiveKit, Pulse, the mint endpoint, the telemetry collector and public
   endpoints; non-root, read-only root filesystem, no capabilities, no privilege escalation; and

@@ -1,0 +1,41 @@
+[package]
+name = "catalyst-scene-supervisor"
+version.workspace = true
+edition = "2024"
+description = "Scene pod supervisor: bridges the headless engine's control channel, mints the pod's scene credentials and exports the scene's telemetry"
+publish = false
+
+[lib]
+name = "catalyst_scene_supervisor"
+path = "src/lib.rs"
+
+# Its own process in each scene pod, never linked into `catalyst`.
+[[bin]]
+name = "catalyst-scene-supervisor"
+path = "src/main.rs"
+
+[dependencies]
+dcl-metrics.workspace = true
+tokio.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+url.workspace = true
+getrandom.workspace = true
+# mkfifo for the control channel's pipes on the shared volume
+nix = { version = "0.31.3", default-features = false, features = ["fs"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

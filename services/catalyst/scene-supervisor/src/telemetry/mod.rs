@@ -1,0 +1,427 @@
+//! Scene telemetry export (`multiplayer-hosting-channels.md`, "Telemetry export"; legacy
+//! `scene-telemetry/component.ts`): the pod's `@scene-log` and `@scene-stats` lines, sent over
+//! OTLP/HTTP to the collector with the pod's `scene-telemetry` token.
+//!
+//! Logs are batched every second, in a queue bounded at 20,000 records whose last 1,000 slots
+//! are kept for drop notices; scene lines go through the per-scene budget ([`limiter`]) and a
+//! limited scene gets a WARN notice at most every 10 s. Stats are exported every 10 s, at most
+//! 2,000 pending snapshots. A failed batch is dropped and counted, never retried: retrying an
+//! ambiguous insert could double a sum. The daily quota is the collector's.
+//!
+//! Records carry the scene labels from the pod's annotations; the collector overwrites them
+//! from the pod's identity.
+
+pub mod limiter;
+pub mod otlp;
+pub mod stats;
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::annotations::SceneMeta;
+use crate::engine::TelemetrySink;
+use crate::metrics;
+use limiter::{Limiter, Limits};
+use otlp::{Exporter, LogRecord, Severity};
+use stats::Snapshot;
+
+const LOG_MAX_QUEUE: usize = 20_000;
+const NOTICE_RESERVE: usize = 1_000;
+const LOG_MAX_BATCH: usize = 2_000;
+const METRIC_MAX_PENDING: usize = 2_000;
+const METRIC_MAX_BATCH: usize = 500;
+const MAX_BODY_UTF16: usize = 32 * 1024;
+const NOTICE_INTERVAL_MS: u64 = 10_000;
+
+/// Cadences; the defaults are the legacy exporter's.
+#[derive(Clone, Debug)]
+pub struct Timings {
+    pub log_flush: Duration,
+    pub metric_flush: Duration,
+    pub sweep: Duration,
+    pub shutdown: Duration,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        Self {
+            log_flush: Duration::from_secs(1),
+            metric_flush: Duration::from_secs(10),
+            sweep: Duration::from_secs(10),
+            shutdown: Duration::from_secs(5),
+        }
+    }
+}
+
+pub struct Config {
+    pub exporter: Option<Exporter>,
+    pub limits: Limits,
+    pub timings: Timings,
+    pub service_name: String,
+    pub instance_id: String,
+    pub environment: String,
+}
+
+struct State {
+    limiter: Limiter,
+    logs: VecDeque<LogRecord>,
+    /// Queued plus in an export.
+    pending_logs: usize,
+    seq: u64,
+    snapshots: VecDeque<Snapshot>,
+    pending_snapshots: usize,
+    order: stats::Ordering,
+    stopped: bool,
+}
+
+struct Shared {
+    exporter: Option<Exporter>,
+    entity_hash: String,
+    resource: Vec<(String, String)>,
+    scene: Vec<(String, String)>,
+    timings: Timings,
+    epoch: Instant,
+    state: Mutex<State>,
+    flush: tokio::sync::Mutex<()>,
+}
+
+#[derive(Clone)]
+pub struct Telemetry(Arc<Shared>);
+
+fn wall_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// Truncates to the legacy bound in UTF-16 units, never splitting a character.
+fn truncate_body(body: &str) -> String {
+    let mut units = 0;
+    for (index, c) in body.char_indices() {
+        units += c.len_utf16();
+        if units > MAX_BODY_UTF16 {
+            return format!("{}…[truncated]", &body[..index]);
+        }
+    }
+    body.to_owned()
+}
+
+fn severity_of(level: &str) -> Severity {
+    match level.to_ascii_lowercase().as_str() {
+        "error" => Severity::Error,
+        "warn" | "warning" => Severity::Warn,
+        "debug" | "trace" => Severity::Debug,
+        _ => Severity::Info,
+    }
+}
+
+/// Drops the engine's leading level word when it repeats the record's level.
+fn normalize_body(level: &str, msg: &str) -> String {
+    let token = format!("{} ", level.to_ascii_uppercase());
+    msg.strip_prefix(token.as_str())
+        .filter(|_| token.len() > 1)
+        .unwrap_or(msg)
+        .to_owned()
+}
+
+impl Telemetry {
+    pub fn new(meta: &SceneMeta, config: Config) -> Self {
+        let mut scene = vec![
+            ("dcl.scene.key".to_owned(), meta.scene_key.clone()),
+            ("dcl.scene.entity_id".to_owned(), meta.entity_hash.clone()),
+            ("dcl.execution.id".to_owned(), meta.execution_id.clone()),
+            ("dcl.realm".to_owned(), meta.realm.clone()),
+        ];
+        if let Some(parcel) = &meta.base_parcel {
+            scene.push(("dcl.scene.base_parcel".to_owned(), parcel.clone()));
+        }
+        let resource = vec![
+            ("service.name".to_owned(), config.service_name),
+            ("service.instance.id".to_owned(), config.instance_id),
+            ("deployment.environment".to_owned(), config.environment),
+        ];
+        let state = State {
+            limiter: Limiter::new(config.limits, NOTICE_INTERVAL_MS, 0),
+            logs: VecDeque::new(),
+            pending_logs: 0,
+            seq: 0,
+            snapshots: VecDeque::new(),
+            pending_snapshots: 0,
+            order: stats::Ordering::default(),
+            stopped: config.exporter.is_none(),
+        };
+        Self(Arc::new(Shared {
+            exporter: config.exporter,
+            entity_hash: meta.entity_hash.clone(),
+            resource,
+            scene,
+            timings: config.timings,
+            epoch: Instant::now(),
+            state: Mutex::new(state),
+            flush: tokio::sync::Mutex::new(()),
+        }))
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.0.exporter.is_some()
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn monotonic_ms(&self) -> u64 {
+        u64::try_from(self.0.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Starts the flush and sweep loops.
+    pub fn start(&self) {
+        if !self.enabled() {
+            return;
+        }
+        let timings = self.0.timings.clone();
+        let this = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(timings.log_flush);
+            loop {
+                tick.tick().await;
+                this.flush_logs().await;
+            }
+        });
+        let this = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(timings.metric_flush);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                this.flush_metrics().await;
+            }
+        });
+        let this = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(timings.sweep);
+            loop {
+                tick.tick().await;
+                let now = this.monotonic_ms();
+                let mut state = this.state();
+                if let Some(summary) = state.limiter.sweep(now) {
+                    push_notice(&mut state, &summary.notice());
+                }
+            }
+        });
+    }
+
+    /// A record about the scene from the supervisor or engine (`dcl.log.source` `engine`).
+    pub fn engine_log(&self, severity: Severity, body: &str) {
+        self.emit(severity, "engine", body);
+    }
+
+    fn emit(&self, severity: Severity, source: &'static str, body: &str) {
+        let now = self.monotonic_ms();
+        let mut state = self.state();
+        if state.stopped {
+            return;
+        }
+        let body = truncate_body(body);
+        // a full queue is checked first, so a collector outage does not drain the budget
+        if state.pending_logs >= LOG_MAX_QUEUE - NOTICE_RESERVE {
+            metrics::logs_dropped("queue_full", 1);
+            return;
+        }
+        let bytes = u64::try_from(body.len()).unwrap_or(u64::MAX);
+        let (allowed, notice) = state.limiter.take(bytes, now);
+        if allowed {
+            push(&mut state, severity, source, body);
+        } else {
+            metrics::logs_dropped("rate_limit", 1);
+        }
+        if let Some(summary) = notice {
+            push_notice(&mut state, &summary.notice());
+        }
+    }
+
+    async fn flush_logs(&self) {
+        let Some(exporter) = &self.0.exporter else {
+            return;
+        };
+        let _one = self.0.flush.lock().await;
+        loop {
+            let batch: Vec<LogRecord> = {
+                let mut state = self.state();
+                let n = state.logs.len().min(LOG_MAX_BATCH);
+                state.logs.drain(..n).collect()
+            };
+            if batch.is_empty() {
+                return;
+            }
+            let body = otlp::logs_body(&self.0.resource, &self.0.scene, &batch);
+            exporter.export("logs", &body).await;
+            let mut state = self.state();
+            state.pending_logs = state.pending_logs.saturating_sub(batch.len());
+        }
+    }
+
+    async fn flush_metrics(&self) {
+        let Some(exporter) = &self.0.exporter else {
+            return;
+        };
+        loop {
+            let batch: Vec<Snapshot> = {
+                let mut state = self.state();
+                let n = state.snapshots.len().min(METRIC_MAX_BATCH);
+                state.snapshots.drain(..n).collect()
+            };
+            if batch.is_empty() {
+                return;
+            }
+            if let Some(body) = otlp::metrics_body(&self.0.resource, &self.0.scene, &batch)
+                && !exporter.export("metrics", &body).await
+            {
+                metrics::metric_snapshots_dropped(
+                    "export_failed",
+                    u64::try_from(batch.len()).unwrap_or(0),
+                );
+            }
+            let mut state = self.state();
+            state.pending_snapshots = state.pending_snapshots.saturating_sub(batch.len());
+        }
+    }
+
+    /// Drains pending notices and flushes what is queued, within the shutdown budget.
+    pub async fn stop(&self) {
+        {
+            let now = self.monotonic_ms();
+            let mut state = self.state();
+            if let Some(summary) = state.limiter.drain(now) {
+                push_notice(&mut state, &summary.notice());
+            }
+            state.stopped = true;
+        }
+        if !self.enabled() {
+            return;
+        }
+        let flushed = async {
+            self.flush_logs().await;
+            self.flush_metrics().await;
+        };
+        if tokio::time::timeout(self.0.timings.shutdown, flushed)
+            .await
+            .is_err()
+        {
+            let state = self.state();
+            metrics::logs_dropped(
+                "shutdown_timeout",
+                u64::try_from(state.logs.len()).unwrap_or(0),
+            );
+            metrics::metric_snapshots_dropped(
+                "shutdown_timeout",
+                u64::try_from(state.snapshots.len()).unwrap_or(0),
+            );
+        }
+    }
+}
+
+fn push(state: &mut State, severity: Severity, source: &'static str, body: String) {
+    state.seq += 1;
+    state.pending_logs += 1;
+    state.logs.push_back(LogRecord {
+        at_ms: wall_ms(),
+        severity,
+        source,
+        body,
+        event_id: uuid::Uuid::new_v4().to_string(),
+        seq: state.seq,
+    });
+}
+
+/// Notices bypass the budget, not the queue bound.
+fn push_notice(state: &mut State, body: &str) {
+    if state.pending_logs < LOG_MAX_QUEUE {
+        push(state, Severity::Warn, "engine", body.to_owned());
+    }
+}
+
+impl TelemetrySink for Telemetry {
+    fn new_incarnation(&self) {
+        self.state().order = stats::Ordering::default();
+    }
+
+    fn scene_log(&self, raw: &str) {
+        let Ok(Value::Object(line)) = serde_json::from_str::<Value>(raw) else {
+            metrics::engine_line_dropped("unparsable");
+            return;
+        };
+        if line.get("scene").and_then(Value::as_str) != Some(self.0.entity_hash.as_str()) {
+            metrics::engine_line_dropped("foreign_scene");
+            return;
+        }
+        let level = match line.get("level") {
+            Some(Value::String(level)) => level.clone(),
+            Some(other) => other.to_string(),
+            None => String::new(),
+        };
+        // engine internals attributed to the scene are not the creator's logs
+        if level == "system" {
+            return;
+        }
+        let msg = match line.get("msg") {
+            Some(Value::String(msg)) => msg.clone(),
+            Some(other) => other.to_string(),
+            None => String::new(),
+        };
+        self.emit(severity_of(&level), "scene", &normalize_body(&level, &msg));
+    }
+
+    fn scene_stats(&self, raw: &str) {
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
+            metrics::engine_line_dropped("unparsable");
+            return;
+        };
+        if value.get("scene").and_then(Value::as_str) != Some(self.0.entity_hash.as_str()) {
+            metrics::engine_line_dropped("foreign_scene");
+            return;
+        }
+        let mut state = self.state();
+        if state.stopped {
+            return;
+        }
+        let Some(snapshot) = stats::sanitize(&value, wall_ms(), &mut state.order) else {
+            return;
+        };
+        if state.pending_snapshots >= METRIC_MAX_PENDING {
+            metrics::metric_snapshots_dropped("queue_full", 1);
+            return;
+        }
+        state.pending_snapshots += 1;
+        state.snapshots.push_back(snapshot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bodies_are_normalized_and_bounded() {
+        assert_eq!(normalize_body("log", "LOG \"hi\" 1"), "\"hi\" 1");
+        assert_eq!(normalize_body("error", "ERROR boom"), "boom");
+        assert_eq!(normalize_body("log", "ERROR boom"), "ERROR boom");
+        assert_eq!(severity_of("log"), Severity::Info);
+        assert_eq!(severity_of("Warning"), Severity::Warn);
+        assert_eq!(severity_of("trace"), Severity::Debug);
+        let long = "é".repeat(MAX_BODY_UTF16 + 5);
+        let cut = truncate_body(&long);
+        assert!(cut.ends_with("…[truncated]"));
+        assert_eq!(
+            cut.chars().count(),
+            MAX_BODY_UTF16 + "…[truncated]".chars().count()
+        );
+        // a surrogate pair at the boundary is not split
+        let emoji = format!("{}😀", "a".repeat(MAX_BODY_UTF16 - 1));
+        assert_eq!(
+            truncate_body(&emoji),
+            format!("{}…[truncated]", "a".repeat(MAX_BODY_UTF16 - 1))
+        );
+    }
+}

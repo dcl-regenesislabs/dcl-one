@@ -9,35 +9,19 @@ use bevy::prelude::Resource;
 use dcl_component::proto_components::pulse;
 
 /// Ask for a new grant when the current one expires within this.
-pub const RENEW_WITHIN_MS: i64 = 5 * 60 * 1000;
+pub(crate) const RENEW_WITHIN_MS: i64 = 5 * 60 * 1000;
 /// At most one request per scene in this many seconds, unless a refusal asks.
-pub const REQUEST_THROTTLE_SECS: f64 = 30.0;
+pub(crate) const REQUEST_THROTTLE_SECS: f64 = 30.0;
 
-/// A grant as the supervisor passes it: the signed text and its signature.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-pub struct ListenerGrant {
-    pub payload: String,
-    pub signature: String,
-}
-
-impl ListenerGrant {
-    /// `Expiration` in unix milliseconds; `None` when the payload has no readable one.
-    pub fn expires_at_ms(&self) -> Option<i64> {
-        let value = self
-            .payload
-            .split('\n')
-            .find_map(|line| line.strip_prefix("Expiration: "))?;
-        chrono::DateTime::parse_from_rfc3339(value)
-            .ok()
-            .map(|at| at.timestamp_millis())
-    }
-
-    pub fn to_proto(&self) -> pulse::SceneListenerGrant {
-        pulse::SceneListenerGrant {
-            payload: self.payload.clone(),
-            signature: self.signature.clone(),
-        }
-    }
+/// A grant's `Expiration` in unix milliseconds; `None` when the payload has no readable one.
+pub(crate) fn expires_at_ms(grant: &pulse::SceneListenerGrant) -> Option<i64> {
+    let value = grant
+        .payload
+        .split('\n')
+        .find_map(|line| line.strip_prefix("Expiration: "))?;
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|at| at.timestamp_millis())
 }
 
 /// What the supervisor must be told, by scene hash.
@@ -53,7 +37,7 @@ pub enum GrantEvent {
 
 #[derive(Default)]
 struct Slot {
-    grant: Option<ListenerGrant>,
+    grant: Option<pulse::SceneListenerGrant>,
     /// Pulse refused this scene's grant since it last accepted one.
     refused: bool,
     /// The replacement was refused too and the scene reported broken: no more requests.
@@ -84,11 +68,16 @@ impl PulseListenerGrants {
         self.required
     }
 
-    /// Stores a new grant for `scene`; the session open at the time keeps the one it has.
-    pub fn set(&mut self, scene: &str, grant: ListenerGrant) {
+    /// Stores a new grant for `scene`; the session open at the time keeps the one it has. A grant
+    /// whose `Expiration` cannot be read is refused, and `false` returned.
+    pub fn set(&mut self, scene: &str, grant: pulse::SceneListenerGrant) -> bool {
+        if expires_at_ms(&grant).is_none() {
+            return false;
+        }
         let slot = self.slots.entry(scene.to_owned()).or_default();
         slot.grant = Some(grant);
         slot.broken = false;
+        true
     }
 
     pub fn remove(&mut self, scene: &str) {
@@ -102,7 +91,7 @@ impl PulseListenerGrants {
     }
 
     /// The scene the listener observes, and its grant.
-    pub fn listened(&self) -> Option<(&str, &ListenerGrant)> {
+    pub fn listened(&self) -> Option<(&str, &pulse::SceneListenerGrant)> {
         self.slots
             .iter()
             .find_map(|(scene, slot)| Some((scene.as_str(), slot.grant.as_ref()?)))
@@ -118,12 +107,12 @@ impl PulseListenerGrants {
 
     /// Whether a listener session may open now. A grant expiring within [`RENEW_WITHIN_MS`]
     /// asks for a new one; an expired one waits for it.
-    pub fn ready_to_dial(&mut self, now_ms: i64, now: f64) -> bool {
+    pub(crate) fn ready_to_dial(&mut self, now_ms: i64, now: f64) -> bool {
         let Some((scene, grant)) = self.listened() else {
             return !self.required;
         };
         let scene = scene.to_owned();
-        let expires_at = grant.expires_at_ms().unwrap_or(i64::MIN);
+        let expires_at = expires_at_ms(grant).unwrap_or(i64::MIN);
         if expires_at.saturating_sub(now_ms) < RENEW_WITHIN_MS {
             self.request(&scene, now, false);
         }
@@ -132,7 +121,7 @@ impl PulseListenerGrants {
 
     /// Keeps asking, every [`REQUEST_THROTTLE_SECS`], for the grant of a required scene whose
     /// grant was refused and not yet replaced, so a lost response does not leave it waiting.
-    pub fn poll(&mut self, now: f64) {
+    pub(crate) fn poll(&mut self, now: f64) {
         if !self.required {
             return;
         }
@@ -148,7 +137,7 @@ impl PulseListenerGrants {
     }
 
     /// Pulse accepted a handshake carrying `scene`'s grant.
-    pub fn on_accepted(&mut self, scene: &str) {
+    pub(crate) fn on_accepted(&mut self, scene: &str) {
         if let Some(slot) = self.slots.get_mut(scene) {
             slot.refused = false;
         }
@@ -157,7 +146,7 @@ impl PulseListenerGrants {
     /// Pulse refused the grant of `scene` carrying `signature` (disconnect 20). That grant is
     /// discarded; one that replaced it meanwhile is kept and tried next. A new one is asked for,
     /// unless this was already the replacement for a refused one.
-    pub fn on_refused(&mut self, scene: &str, signature: &str, now: f64) {
+    pub(crate) fn on_refused(&mut self, scene: &str, signature: &str, now: f64) {
         let Some(slot) = self.slots.get_mut(scene) else {
             return;
         };
@@ -202,13 +191,13 @@ mod tests {
 
     const NOW_MS: i64 = 1_800_000_000_000;
 
-    fn grant(expires_at_ms: i64) -> ListenerGrant {
+    fn grant(expires_at_ms: i64) -> pulse::SceneListenerGrant {
         let expiration = chrono::DateTime::from_timestamp_millis(expires_at_ms)
             .unwrap()
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        ListenerGrant {
+        pulse::SceneListenerGrant {
             payload: format!(
-                "Decentraland scene listener grant\nVersion: 1\nRealm: r\nSceneId: s\nSession: 0x00\nParcels: 0,0\nExpiration: {expiration}"
+                "Decentraland scene listener grant\nVersion: 1\nRealm: r\nSceneId: s\nSession: 0x0000000000000000000000000000000000000001\nRects: 0,0,0,0\nExpiration: {expiration}"
             ),
             signature: "0x00".into(),
         }
@@ -288,7 +277,7 @@ mod tests {
         assert_eq!(grants.listened().map(|(scene, _)| scene), Some("a"));
         grants.remove("a");
         assert_eq!(grants.listened().map(|(scene, _)| scene), Some("b"));
-        assert_eq!(grant(NOW_MS).expires_at_ms(), Some(NOW_MS - NOW_MS % 1000));
+        assert_eq!(expires_at_ms(&grant(NOW_MS)), Some(NOW_MS - NOW_MS % 1000));
     }
 
     #[test]
@@ -322,6 +311,17 @@ mod tests {
             optional.drain_events().is_empty(),
             "only a required listener polls"
         );
+    }
+
+    #[test]
+    fn an_unreadable_expiration_is_not_stored() {
+        let mut grants = PulseListenerGrants::required();
+        let mut unreadable = grant(NOW_MS + 3_600_000);
+        unreadable.payload = unreadable
+            .payload
+            .replace("Expiration: ", "Expiration: soon ");
+        assert!(!grants.set("scene", unreadable));
+        assert!(!grants.has("scene"));
     }
 
     #[test]

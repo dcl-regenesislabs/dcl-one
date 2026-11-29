@@ -221,6 +221,7 @@ impl Harness {
         world.insert_resource(realm(HOME));
         world.init_resource::<Wallet>();
         world.init_resource::<Time>();
+        world.init_resource::<crate::pulse::grant::PulseListenerGrants>();
         world.init_resource::<Events<PlayerTeleported>>();
         Self {
             world,
@@ -1661,11 +1662,11 @@ fn retry_polling_waits_for_an_established_connection_and_a_link() {
     assert_eq!(session.resyncs[0], (0, 1));
 }
 
-fn granted(expires_in_secs: i64) -> crate::pulse::grant::ListenerGrant {
+fn granted(expires_in_secs: i64) -> pulse::SceneListenerGrant {
     let expiration = chrono::Utc::now() + chrono::TimeDelta::try_seconds(expires_in_secs).unwrap();
-    crate::pulse::grant::ListenerGrant {
+    pulse::SceneListenerGrant {
         payload: format!(
-            "Decentraland scene listener grant\nVersion: 1\nRealm: home\nSceneId: scene\nSession: 0x00\nRects: 0,0,0,0\nExpiration: {}",
+            "Decentraland scene listener grant\nVersion: 1\nRealm: home\nSceneId: scene\nSession: 0x0000000000000000000000000000000000000001\nRects: 0,0,0,0\nExpiration: {}",
             expiration.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         ),
         signature: "0x00".to_owned(),
@@ -1764,7 +1765,7 @@ fn the_listener_handshake_carries_the_grant() {
     else {
         panic!("a listener sends a listener handshake");
     };
-    assert_eq!(handshake.grant, Some(grant.to_proto()));
+    assert_eq!(handshake.grant, Some(grant));
 }
 
 /// Signs a listener handshake from `Idle` and returns it.

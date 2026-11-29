@@ -952,12 +952,11 @@ fn pump_pulse(
     sinks: Query<&PulseSink>,
     world_hold: Option<Res<WorldHold>>,
     mut realm_rooms: Query<&mut RoomRecovery, With<RealmRoom>>,
-    grants: Option<ResMut<PulseListenerGrants>>,
+    mut grants: ResMut<PulseListenerGrants>,
 ) {
     let Some(session) = session else {
         return;
     };
-    let mut grants = grants.map(ResMut::into_inner);
     let session = session.into_inner();
     let now = time.elapsed_secs_f64();
     let in_world = in_world(&player);
@@ -979,7 +978,10 @@ fn pump_pulse(
             recovery.failure = Some(FailureKind::IdentityConflict);
         }
     }
-    follow_grant(session, &sinks, grants.as_deref_mut(), now);
+    // Only a discarded grant changes which scene is listened; the rest is bookkeeping that must
+    // not wake `update_listener_aoi` every frame.
+    let tracked = grants.bypass_change_detection();
+    let discarded = follow_grant(session, &sinks, tracked, now);
     drive_connection(
         session,
         &sinks,
@@ -988,7 +990,7 @@ fn pump_pulse(
         in_world,
         world_hold.is_some(),
         profile_version,
-        grants.as_deref_mut(),
+        tracked,
         now,
     );
     flush_replay(session, &sinks, &realm);
@@ -1003,35 +1005,42 @@ fn pump_pulse(
     );
     retry_resyncs(session, Instant::now(), now);
     flush_listener_aoi(session, now);
-    if let (Connection::Established, Some((scene, _)), Some(grants)) =
-        (&session.state, &session.grant_carried, grants)
-    {
-        grants.on_accepted(scene);
+    if let (Connection::Established, Some((scene, _))) = (&session.state, &session.grant_carried) {
+        tracked.on_accepted(scene);
+    }
+    if discarded {
+        grants.set_changed();
     }
 }
 
 /// A listener's grant against what Pulse did with it. A refused grant is discarded and the
 /// session waits in `Down` for its replacement rather than ending; a session whose grant no
 /// longer belongs to the listened scene is closed so the next one carries the right grant.
+/// Whether a grant was discarded.
 fn follow_grant(
     session: &mut PulseSession,
     sinks: &Query<&PulseSink>,
-    grants: Option<&mut PulseListenerGrants>,
+    grants: &mut PulseListenerGrants,
     now: f64,
-) {
+) -> bool {
     let refused = std::mem::take(&mut session.grant_refused);
-    let Some(grants) = grants.filter(|grants| grants.is_required()) else {
-        return;
-    };
+    if !grants.is_required() {
+        if refused {
+            warn!("pulse: terminal disconnect — not reconnecting until restart");
+        }
+        return false;
+    }
     grants.poll(now);
     if refused {
-        if let Some((scene, signature)) = session.grant_carried.take() {
-            grants.on_refused(&scene, &signature, now);
+        info!("pulse: listener grant refused — waiting for a new one");
+        let discarded = session.grant_carried.take();
+        if let Some((scene, signature)) = &discarded {
+            grants.on_refused(scene, signature, now);
         }
         // terminal for that grant only: `drive_connection` dials again once a usable one lands
         session.policy.reset();
         session.state = Connection::Down { respawn_at: now };
-        return;
+        return discarded.is_some();
     }
     let listened = grants.listened().map(|(scene, _)| scene);
     if session.link.is_some()
@@ -1044,6 +1053,7 @@ fn follow_grant(
         session.grant_carried = None;
         lost_connection(session, sinks, Failure::Unreached, now);
     }
+    false
 }
 
 fn retry_resyncs(session: &mut PulseSession, now: Instant, stats_now: f64) {
@@ -1246,7 +1256,7 @@ fn drive_connection(
     in_world: bool,
     world_held: bool,
     profile_version: i32,
-    mut grants: Option<&mut PulseListenerGrants>,
+    grants: &mut PulseListenerGrants,
     now: f64,
 ) {
     match &mut session.state {
@@ -1271,10 +1281,8 @@ fn drive_connection(
             }
             // a listener dials only with a grant it can use, when one is required
             if matches!(session.role, PulseRole::Listener(_))
-                && grants
-                    .as_deref_mut()
-                    .filter(|grants| grants.is_required())
-                    .is_some_and(|grants| !grants.ready_to_dial(unix_millis(), now))
+                && grants.is_required()
+                && !grants.ready_to_dial(unix_millis(), now)
             {
                 return;
             }
@@ -1304,7 +1312,7 @@ fn drive_connection(
             );
             // A required grant gone while the link came up (its scene removed): close and wait in
             // `Down` for one, rather than sign a handshake Pulse can only refuse.
-            let required = grants.as_deref().filter(|grants| grants.is_required());
+            let required = Some(&*grants).filter(|grants| grants.is_required());
             if matches!(session.role, PulseRole::Listener(_))
                 && required.is_some_and(|grants| grants.listened().is_none())
             {
@@ -1323,7 +1331,7 @@ fn drive_connection(
                 let listened = required.and_then(PulseListenerGrants::listened);
                 session.grant_carried = listened
                     .map(|(scene, listened)| (scene.to_owned(), listened.signature.clone()));
-                *grant = listened.map(|(_, listened)| listened.to_proto());
+                *grant = listened.map(|(_, listened)| listened.clone());
             }
             // What the handshake carries is what the server will hold once it is accepted; a
             // change that lands while it is in flight goes out as an update afterwards — a
@@ -1575,7 +1583,10 @@ fn lost_connection(
                 PulseRole::Player(_) => "the realm changes",
                 PulseRole::Listener(_) => "restart",
             };
-            warn!("pulse: terminal disconnect — not reconnecting until {until}");
+            // a refused grant is `follow_grant`'s to report: it may revive the session
+            if !session.grant_refused {
+                warn!("pulse: terminal disconnect — not reconnecting until {until}");
+            }
             Connection::Dead
         }
     };
@@ -1664,8 +1675,7 @@ fn update_listener_aoi(
     mut announced_default: Local<Option<String>>,
     mut scene_definitions: Local<HashSet<AssetId<EntityDefinition>>>,
     mut rebuild_pending: Local<bool>,
-    grants: Option<Res<PulseListenerGrants>>,
-    mut listened_scene: Local<Option<Option<String>>>,
+    grants: Res<PulseListenerGrants>,
 ) {
     // The whole map is rebuilt from scratch below, so only do it when one of its inputs moved: the
     // loaded scene definitions, the scene→context registry, a context's state landing (spawned by
@@ -1694,15 +1704,14 @@ fn update_listener_aoi(
     }
     // kept until a complete rebuild, so a change seen before the listener exists is not lost
     // With grants required, only the granted scene is announced: Pulse refuses the rest.
-    let granted_only = grants.as_deref().filter(|grants| grants.is_required());
-    let listened = granted_only.map(|grants| grants.listened().map(|(scene, _)| scene.to_owned()));
-    let listened_changed = *listened_scene != listened;
-    listened_scene.clone_from(&listened);
+    let listened = grants
+        .is_required()
+        .then(|| grants.listened().map(|(scene, _)| scene.to_owned()));
     *rebuild_pending |= definitions_changed
         || crdt_contexts.is_changed()
         || scene_realms.is_changed()
         || !added_states.is_empty()
-        || listened_changed;
+        || (grants.is_required() && grants.is_changed());
 
     let Some(session) = session else {
         return;

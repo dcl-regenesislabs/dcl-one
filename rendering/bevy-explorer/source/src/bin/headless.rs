@@ -248,7 +248,7 @@ enum ControlCommand {
         realm: String,
         /// Pulse scene-listener grant; required for the engine's listener in orchestrated mode.
         #[serde(rename = "pulseGrant")]
-        pulse_grant: Option<comms::pulse::grant::ListenerGrant>,
+        pulse_grant: Option<dcl_component::proto_components::pulse::SceneListenerGrant>,
     },
     RemoveScene {
         #[serde(rename = "sceneId")]
@@ -269,7 +269,7 @@ enum ControlCommand {
     PulseGrantResponse {
         #[serde(rename = "sceneId")]
         scene_id: Option<String>,
-        grant: Option<comms::pulse::grant::ListenerGrant>,
+        grant: Option<dcl_component::proto_components::pulse::SceneListenerGrant>,
     },
 }
 
@@ -1030,9 +1030,13 @@ fn drain_control_commands(
                 }
             }
             ControlCommand::PulseGrantResponse { scene_id, grant } => {
-                webgpu_build::headless::grant_response(&mut grants, scene_id, grant, |scene| {
-                    orch.wanted.contains_key(scene)
-                });
+                if let Some(event) =
+                    webgpu_build::headless::grant_response(&mut grants, scene_id, grant, |scene| {
+                        orch.wanted.contains_key(scene)
+                    })
+                {
+                    ctl_emit(&event);
+                }
             }
         }
     }
@@ -1044,7 +1048,8 @@ fn emit_pulse_grant_events(mut grants: ResMut<comms::pulse::grant::PulseListener
     if !grants.has_events() {
         return;
     }
-    for event in grants.drain_events() {
+    // draining events changes no grant, so it must not wake the listener's AoI rebuild
+    for event in grants.bypass_change_detection().drain_events() {
         ctl_emit(&webgpu_build::headless::grant_control_event(&event));
     }
 }

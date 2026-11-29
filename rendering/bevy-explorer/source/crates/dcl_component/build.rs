@@ -187,6 +187,8 @@ fn gen_sdk_components() -> Result<()> {
         "UpdateModelType",
         "VideoTracksActiveStreamsResponse",
         "VideoTracksActiveStreamsData",
+        // the Pulse scene-listener grant, as the orchestrator's control channel carries it
+        "SceneListenerGrant",
     ];
 
     for component in serde_components {

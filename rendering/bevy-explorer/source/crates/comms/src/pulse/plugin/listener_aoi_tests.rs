@@ -20,6 +20,7 @@ impl Aoi {
         app.init_resource::<Assets<EntityDefinition>>()
             .add_event::<AssetEvent<EntityDefinition>>()
             .init_resource::<CurrentRealm>()
+            .init_resource::<crate::pulse::grant::PulseListenerGrants>()
             .insert_resource(SceneRealms(HashMap::from_iter([
                 (SCENE.to_owned(), REALM.to_owned()),
                 (OTHER.to_owned(), REALM.to_owned()),

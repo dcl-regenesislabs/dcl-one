@@ -708,8 +708,8 @@ right to create pods in the scenes namespace only.
 allow up to twice the per-replica start cap.
 - It reconciles room occupancy against `GET /scene-participants` on start and periodically,
   since `comms.room_events.v1` is at most once: a missed leave must not keep a pod forever and a
-  missed join must not leave a room without a server. The gatekeeper subscribes to that subject
-  but does not publish it yet ([#1461](https://github.com/decentraland/dcl-one/issues/1461)).
+  missed join must not leave a room without a server. The webhook publishes each canonical scene
+  and world room join and leave there (`gatekeeper::webhook`).
 - It keeps the legacy guards: 6 starts per 60 s, a restart budget with backoff, a failure
   cooldown, denied world names, the realm-name check against the entity's own world name and the
   non-multiplayer verdict cache. Metadata comes from `/content/entities/active` and

@@ -119,9 +119,9 @@ pub fn from_seconds_to_milliseconds(time: f64) -> i64 {
     #[allow(clippy::cast_precision_loss, reason = "10^11 is exact in f64")]
     let threshold = super::nft_index::LEGACY_EXPIRY_UNIT_THRESHOLD as f64;
     if time < threshold {
-        super::casts::saturating_i64((time * 1000.0).round())
+        super::casts::f64_to_i64((time * 1000.0).round())
     } else {
-        super::casts::saturating_i64(time.round())
+        super::casts::f64_to_i64(time.round())
     }
 }
 

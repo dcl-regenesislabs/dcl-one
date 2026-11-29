@@ -98,8 +98,9 @@ message SceneListenerHandshakeRequest {
   repeated SceneListenerAoi aoi = 2;
   // Mirrors HandshakeRequest.protocol_features; a client that omits it decodes to 0 = baseline wire.
   uint32 protocol_features = 4;
+  reserved 3;
   // The realm and parcels this listener may observe, signed by the authoritative key and bound to
-  // the address that signs auth_chain. Field 3 stays unused.
+  // the address that signs auth_chain. dcl-one only: not in upstream decentraland/protocol yet.
   SceneListenerGrant grant = 5;
 }
 

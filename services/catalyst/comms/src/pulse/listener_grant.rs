@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use crate::pulse::hardening::SCENE_LISTENER_REALM_BUDGET_COST;
+
 use crate::protocol::pulse::decentraland::pulse::{
     ParcelRect, SceneListenerAoi, SceneListenerGrant,
 };
@@ -47,14 +49,12 @@ impl GrantError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListenerScope {
     pub realm: String,
-    pub scene_id: String,
     /// Inclusive, non-overlapping, sorted by `(min_x, min_z)`.
     pub rects: Vec<ParcelRect>,
-    /// Encoded parcel indices the rects cover.
-    pub parcels: HashSet<i32>,
 }
 
-fn area(r: &ParcelRect) -> i64 {
+/// Parcels in `r`, which must be ordered and on the map.
+pub(crate) fn area(r: &ParcelRect) -> i64 {
     (i64::from(r.max_x) - i64::from(r.min_x) + 1) * (i64::from(r.max_z) - i64::from(r.min_z) + 1)
 }
 
@@ -231,27 +231,19 @@ fn parse(payload: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Option<P
     let expires_at_ms = chrono::DateTime::parse_from_rfc3339(&expiration)
         .ok()?
         .timestamp_millis();
-    let (rects, parcels) = parse_rects(&rects, encoder, max_parcels)?;
+    let rects = parse_rects(&rects, encoder, max_parcels)?;
     Some(Parsed {
-        scope: ListenerScope {
-            realm,
-            scene_id,
-            rects,
-            parcels,
-        },
+        scope: ListenerScope { realm, rects },
         session,
         expires_at_ms,
     })
 }
 
 /// `x1,y1,x2,y2;…`: valid inclusive rects, strictly ascending by `(x1, y1)`, non-overlapping,
-/// at most `max_parcels` in all.
-fn parse_rects(
-    line: &str,
-    encoder: &ParcelEncoder,
-    max_parcels: usize,
-) -> Option<(Vec<ParcelRect>, HashSet<i32>)> {
-    let budget = crate::casts::len_i64(max_parcels);
+/// and priced as the handshake prices them: their area plus one realm within `max_parcels`.
+fn parse_rects(line: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Option<Vec<ParcelRect>> {
+    let budget = crate::casts::len_i64(max_parcels)
+        - crate::casts::len_i64(SCENE_LISTENER_REALM_BUDGET_COST);
     let mut total = 0i64;
     let mut rects: Vec<ParcelRect> = Vec::new();
     for item in line.split(';') {
@@ -276,20 +268,12 @@ fn parse_rects(
         if total > budget {
             return None;
         }
+        if rects.iter().any(|p| intersect(p, &r).is_some()) {
+            return None;
+        }
         rects.push(r);
     }
-    let mut parcels = HashSet::new();
-    for r in &rects {
-        for x in r.min_x..=r.max_x {
-            for z in r.min_z..=r.max_z {
-                // a repeat is an overlap
-                if !parcels.insert(encoder.encode(x, z)) {
-                    return None;
-                }
-            }
-        }
-    }
-    Some((rects, parcels))
+    Some(rects)
 }
 
 fn is_address(s: &str) -> bool {
@@ -318,12 +302,9 @@ mod tests {
             .map(|r| format!("{},{},{},{}", r.min_x, r.min_z, r.max_x, r.max_z))
             .collect::<Vec<_>>()
             .join(";");
-        let (rects, parcels) = parse_rects(&line, &encoder, 4096).unwrap();
         ListenerScope {
             realm: "r".into(),
-            scene_id: "s".into(),
-            rects,
-            parcels,
+            rects: parse_rects(&line, &encoder, 4096).unwrap(),
         }
     }
 
@@ -337,10 +318,11 @@ mod tests {
     #[test]
     fn rects_must_be_sorted_disjoint_valid_and_within_the_budget() {
         let encoder = ParcelEncoder::new(Default::default());
-        assert!(parse_rects("0,0,1,1;2,0,2,0", &encoder, 5).is_some());
+        let realm = SCENE_LISTENER_REALM_BUDGET_COST;
+        assert!(parse_rects("0,0,1,1;2,0,2,0", &encoder, 5 + realm).is_some());
         assert!(
-            parse_rects("0,0,1,1;2,0,2,0", &encoder, 4).is_none(),
-            "over budget"
+            parse_rects("0,0,1,1;2,0,2,0", &encoder, 4 + realm).is_none(),
+            "over budget once the realm is priced"
         );
         assert!(
             parse_rects("2,0,2,0;0,0,1,1", &encoder, 10).is_none(),
@@ -386,8 +368,7 @@ mod tests {
                 .windows(2)
                 .all(|w| (w[0].min_x, w[0].min_z) < (w[1].min_x, w[1].min_z))
         );
-        let scope = scope(rects);
-        assert_eq!(scope.parcels.len(), parcels.len());
+        assert_eq!(scope(rects).rects.iter().map(area).sum::<i64>(), covered);
     }
 
     #[test]

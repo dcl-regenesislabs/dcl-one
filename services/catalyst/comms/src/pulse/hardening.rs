@@ -2386,6 +2386,11 @@ mod tests {
         assert_eq!(DisconnectReason::InvalidEmoteField.code(), 12);
         assert_eq!(DisconnectReason::InvalidHandshakeField.code(), 15);
         assert_eq!(DisconnectReason::InvalidSceneListenerField.code(), 19);
+    }
+
+    /// Codes this fork adds; upstream Pulse has none of them.
+    #[test]
+    fn fork_disconnect_reason_codes_are_stable() {
         assert_eq!(DisconnectReason::SceneListenerGrantRejected.code(), 20);
     }
 }

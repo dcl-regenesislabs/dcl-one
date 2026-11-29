@@ -8,7 +8,10 @@ use crate::protocol::pulse::decentraland::pulse::{
     ParcelRect, SceneListenerAoi, SceneListenerGrant, SceneListenerHandshakeRequest,
     SceneListenerUpdate,
 };
-use crate::pulse::listener_grant::{GRANT_SKEW_MS, MAX_GRANT_PAYLOAD_BYTES, decompose};
+use crate::pulse::hardening::{IpWhitelist, SCENE_LISTENER_REALM_BUDGET_COST};
+use crate::pulse::listener_grant::{
+    GRANT_MAX_LIFETIME_MS, GRANT_SKEW_MS, MAX_GRANT_PAYLOAD_BYTES, area, decompose,
+};
 
 const REALM: &str = "scene.dcl.eth";
 /// The 2x2 scene at 0,0.
@@ -187,7 +190,6 @@ async fn a_valid_grant_admits_its_scene_and_is_pinned() {
             assert_eq!(wallet, f.wallet);
             assert_eq!(scope.realm, REALM);
             assert_eq!(scope.rects, vec![rect(0, 0, 1, 1)]);
-            assert_eq!(scope.parcels.len(), 4);
             assert_eq!(listener.parcel_count(), 3);
         }
         other => panic!("expected a granted listener, got {other:?}"),
@@ -198,6 +200,21 @@ async fn a_valid_grant_admits_its_scene_and_is_pinned() {
 async fn a_grant_within_the_skew_after_expiry_is_admitted() {
     let f = Fixture::new().await;
     let payload = f.payload(REALM, &f.session, RECTS, f.now_ms - GRANT_SKEW_MS + 1_000);
+    let grant = f.sign(&f.authority, payload).await;
+    let mut srv = f.server();
+    let bytes = f.handshake(aoi(REALM, vec![rect(0, 0, 0, 0)]), Some(grant));
+    assert!(matches!(
+        srv.dispatch(1, channel::RELIABLE, &bytes, f.now_ms, 0),
+        Action::AuthenticatedListener { scope: Some(_), .. }
+    ));
+}
+
+/// `Expiration` may be at most the lifetime plus the skew ahead of the server's clock.
+#[tokio::test]
+async fn a_grant_at_the_lifetime_ceiling_is_admitted() {
+    let f = Fixture::new().await;
+    let ceiling = f.now_ms + GRANT_MAX_LIFETIME_MS + GRANT_SKEW_MS;
+    let payload = f.payload(REALM, &f.session, RECTS, ceiling - 1_000);
     let grant = f.sign(&f.authority, payload).await;
     let mut srv = f.server();
     let bytes = f.handshake(aoi(REALM, vec![rect(0, 0, 0, 0)]), Some(grant));
@@ -247,15 +264,17 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
     let old_format = f
         .payload(REALM, &f.session, RECTS, hour)
         .replace("Rects: 0,0,1,1", "Parcels: 0,0;0,1;1,0;1,1");
-    let cases: Vec<(&str, Vec<SceneListenerAoi>, SceneListenerGrant)> = vec![
+    let cases: Vec<(&str, &str, Vec<SceneListenerAoi>, SceneListenerGrant)> = vec![
         (
             "wrong signer",
+            "grant_signer",
             whole.clone(),
             f.sign(&stranger, f.payload(REALM, &f.session, RECTS, hour))
                 .await,
         ),
         (
             "expired",
+            "grant_expired",
             whole.clone(),
             f.sign(
                 &f.authority,
@@ -265,6 +284,7 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
         ),
         (
             "longer than its lifetime",
+            "grant_expired",
             whole.clone(),
             f.sign(
                 &f.authority,
@@ -274,12 +294,14 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
         ),
         (
             "another session",
+            "grant_session",
             whole.clone(),
             f.sign(&f.authority, f.payload(REALM, &other_session, RECTS, hour))
                 .await,
         ),
         (
             "an uppercase session",
+            "grant_malformed",
             whole.clone(),
             f.sign(
                 &f.authority,
@@ -294,6 +316,7 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
         ),
         (
             "overlapping rects",
+            "grant_malformed",
             whole.clone(),
             f.sign(
                 &f.authority,
@@ -303,6 +326,7 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
         ),
         (
             "unsorted rects",
+            "grant_malformed",
             whole.clone(),
             f.sign(
                 &f.authority,
@@ -312,17 +336,20 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
         ),
         (
             "the parcels-list format",
+            "grant_malformed",
             whole.clone(),
             f.sign(&f.authority, old_format).await,
         ),
-        ("tampered payload", whole.clone(), tampered),
+        ("tampered payload", "grant_signer", whole.clone(), tampered),
         (
             "trailing newline",
+            "grant_malformed",
             whole.clone(),
             f.sign(&f.authority, trailing).await,
         ),
         (
             "unsigned",
+            "grant_malformed",
             whole.clone(),
             SceneListenerGrant {
                 payload: valid.payload.clone(),
@@ -331,16 +358,19 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
         ),
         (
             "aoi outside the parcels",
+            "grant_out_of_scope",
             aoi(REALM, vec![rect(0, 0, 2, 1)]),
             valid.clone(),
         ),
         (
             "aoi in another realm",
+            "grant_out_of_scope",
             aoi("other.dcl.eth", vec![rect(0, 0, 1, 1)]),
             valid.clone(),
         ),
         (
             "aoi in two realms",
+            "grant_out_of_scope",
             vec![
                 whole[0].clone(),
                 SceneListenerAoi {
@@ -351,45 +381,48 @@ async fn bad_grants_are_refused_with_the_grant_reason() {
             valid.clone(),
         ),
     ];
-    for (case, area, grant) in cases {
+    for (case, label, area, grant) in cases {
         let mut srv = f.server();
-        let action = srv.dispatch(
-            1,
-            channel::RELIABLE,
-            &f.handshake(area, Some(grant)),
-            f.now_ms,
-            0,
-        );
+        let bytes = f.handshake(area, Some(grant));
+        let mut action = Action::Ignore;
+        let metrics = crate::pulse::metrics::render_recorded(|| {
+            action = srv.dispatch(1, channel::RELIABLE, &bytes, f.now_ms, 0);
+        });
         assert!(is_grant_rejection(&action), "{case}: {action:?}");
+        assert!(
+            metrics.contains(&format!("outcome=\"{label}\"")),
+            "{case}: {metrics}"
+        );
         assert!(!srv.is_authenticated(1), "{case}");
     }
 }
 
-/// `PULSE_SCENE_LISTENER_MAX_PARCELS` bounds the grant itself.
+/// `PULSE_SCENE_LISTENER_MAX_PARCELS` bounds the grant as the handshake prices it, area plus one
+/// realm, so a handshake announcing the whole grant is never over budget.
 #[tokio::test]
 async fn a_grant_may_cover_exactly_the_parcel_budget() {
+    let max = 8 + SCENE_LISTENER_REALM_BUDGET_COST;
     let f = Fixture::new().await;
-    let area = aoi(REALM, vec![rect(0, 0, 0, 0)]);
     let mut srv = f.server();
-    srv.max_scene_listener_parcels = 8;
+    srv.max_scene_listener_parcels = max;
     let at_budget = f.grant(REALM, "0,0,3,1").await;
     assert!(matches!(
         srv.dispatch(
             1,
             channel::RELIABLE,
-            &f.handshake(area.clone(), Some(at_budget)),
+            &f.handshake(aoi(REALM, vec![rect(0, 0, 3, 1)]), Some(at_budget)),
             f.now_ms,
             0
         ),
         Action::AuthenticatedListener { scope: Some(_), .. }
     ));
     let mut srv = f.server();
-    srv.max_scene_listener_parcels = 8;
+    srv.max_scene_listener_parcels = max;
     let over = f.grant(REALM, "0,0,3,1;4,0,4,0").await;
     assert!(is_grant_rejection(&srv.dispatch(
         1,
         channel::RELIABLE,
-        &f.handshake(area, Some(over)),
+        &f.handshake(aoi(REALM, vec![rect(0, 0, 0, 0)]), Some(over)),
         f.now_ms,
         0
     )));
@@ -438,7 +471,10 @@ async fn a_large_world_scene_grant_fits_the_handshake_frame() {
     match srv.dispatch(1, channel::RELIABLE, &bytes, f.now_ms, 0) {
         Action::AuthenticatedListener {
             scope: Some(scope), ..
-        } => assert_eq!(scope.parcels.len(), parcels.len()),
+        } => assert_eq!(
+            scope.rects.iter().map(area).sum::<i64>(),
+            crate::casts::len_i64(parcels.len())
+        ),
         other => panic!("expected a granted listener, got {other:?}"),
     }
 }
@@ -555,6 +591,40 @@ async fn the_authoritative_address_signs_grants() {
         srv.dispatch(1, channel::RELIABLE, &granted, f.now_ms, 0),
         Action::AuthenticatedListener { scope: Some(_), .. }
     ));
+}
+
+/// Accepted: the authoritative address itself listens without a grant and unscoped, as the
+/// shared engines do, and its updates are not clipped.
+#[tokio::test]
+async fn the_authoritative_address_listens_unscoped_without_a_grant() {
+    let f = Fixture::new().await;
+    let mut srv = PulseServer::new();
+    let wallet = f.wallet.clone();
+    crate::pulse::env::apply_scene_listener_env(&mut srv, &|key| {
+        (key == "AUTHORITATIVE_SERVER_ADDRESS").then(|| wallet.clone())
+    })
+    .unwrap();
+    srv.peers
+        .insert(1, PeerState::new(PeerConnectionState::PendingAuth, 0));
+    let action = srv.dispatch(
+        1,
+        channel::RELIABLE,
+        &f.handshake(aoi(REALM, vec![rect(0, 0, 1, 1)]), None),
+        f.now_ms,
+        0,
+    );
+    assert!(
+        matches!(action, Action::AuthenticatedListener { scope: None, .. }),
+        "{action:?}"
+    );
+    Fixture::admit(&mut srv, 1, action);
+    let (action, _) = update(
+        &mut srv,
+        aoi("anywhere.dcl.eth", vec![rect(20, 20, 21, 21)]),
+        1_000,
+    );
+    assert_eq!(action, Action::Applied);
+    assert_eq!(observed(&srv).len(), 4, "not clipped");
 }
 
 #[tokio::test]
@@ -703,6 +773,34 @@ async fn granted_updates_over_the_rect_cap_or_budget_are_refused() {
     let mut srv = f.admitted().await;
     let (action, _) = update(&mut srv, aoi(REALM, vec![rect(1, 1, 0, 0)]), 1_000);
     assert!(is_field_rejection(&action), "an inverted rect: {action:?}");
+}
+
+/// The whitelist waives the budget only for an unscoped listener: a granted one is priced as
+/// sent, so clipping never expands more than the budget.
+#[tokio::test]
+async fn a_whitelisted_granted_listener_is_still_priced() {
+    let f = Fixture::new().await;
+    let mut srv = f.server();
+    srv.ip_limiter_options.whitelist = IpWhitelist::parse("192.0.2.1").unwrap();
+    srv.peers.get_mut(&1).unwrap().ip = Some("192.0.2.1".into());
+    srv.max_scene_listener_parcels = 4 + SCENE_LISTENER_REALM_BUDGET_COST;
+    let action = srv.dispatch(
+        1,
+        channel::RELIABLE,
+        &f.handshake(
+            aoi(REALM, vec![rect(0, 0, 1, 1)]),
+            Some(f.valid_grant().await),
+        ),
+        f.now_ms,
+        0,
+    );
+    Fixture::admit(&mut srv, 1, action);
+    let (action, _) = update(
+        &mut srv,
+        aoi(REALM, vec![rect(0, 0, 1, 1), rect(0, 0, 1, 1)]),
+        1_000,
+    );
+    assert!(is_field_rejection(&action), "{action:?}");
 }
 
 #[tokio::test]

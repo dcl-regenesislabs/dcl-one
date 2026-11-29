@@ -40,7 +40,7 @@ Annotations (all strings):
 | `hosting.decentraland.org/entity-hash` | entity hash (same as the label) | supervisor, collector |
 | `hosting.decentraland.org/urn` | `urn:decentraland:entity:<hash>?=&baseUrl=<content>/contents/` | supervisor (`add-scene` `urn`) |
 | `hosting.decentraland.org/base-parcel` | `x,y` | collector |
-| `hosting.decentraland.org/parcels` | the scene's parcels, `x,y` joined by `;`, from the entity | controller (grant scope) |
+| `hosting.decentraland.org/parcels` | the scene's parcels, `x,y` joined by `;`: where the server holds it (Genesis `pointers`, or the world scene entry's `parcels`), never the metadata's list | controller (grant scope) |
 | `hosting.decentraland.org/execution-id` | UUID, new for every pod | supervisor, collector |
 | `hosting.decentraland.org/room-empty-since` | RFC 3339 time the room emptied, absent while occupied | controller (stop deadline) |
 | `hosting.decentraland.org/engine-image` | the engine image, the full digest-pinned reference, written at creation, never patched | controller (mint image check) |
@@ -127,7 +127,7 @@ the credential.
 |---|---|---|
 | 400 | `bad-request` | fatal: exit 78 |
 | 401 | `unauthenticated` (token missing, over 4 KiB, invalid or for another audience) | re-read the token; retry once, then exit 78 |
-| 403 | `not-assigned`, including a pod whose realm is no longer allowed or is now denied | exit 78 |
+| 403 | `not-assigned`, including a pod whose realm is no longer allowed or is now denied, and a scene not held at the pod's base or at exactly its recorded parcels | exit 78 |
 | 403 | `terminating`: the pod is being deleted, or is stamped `failed-at` and held for the failure cooldown | exit 78 |
 | 403 | `image-not-pinned`: the pod is not exactly the `engine` container plus the `supervisor` native sidecar, has an ephemeral container, or a container image is not pinned by digest, differs from the pair recorded on the pod at creation, or the record is missing | exit 78 |
 | 403 | `stale-engine`, body `{"error":"stale-engine","expectedEngineStart":N}` | adopt `N` when it is ahead of the local count (never a lower one), keep it for the run and retry at once; otherwise retry up to 5 times, 5 s apart, re-reading the restart count each time; then exit 78 |
@@ -266,7 +266,7 @@ Expiration: <RFC 3339, UTC>
 
 - `Realm` is the realm string exactly as that realm's `/about` reports it, the string Pulse
   partitions players on. Pulse compares it exactly; case is not folded.
-- `Rects` lists the entity's parcels as inclusive rectangles: non-overlapping, sorted by `x1`
+- `Rects` lists the scene's parcels (where the server holds it, as above) as inclusive rectangles: non-overlapping, sorted by `x1`
   then `y1`, `x1 <= x2` and `y1 <= y2`. Build them the way the engine splits a scene's parcels:
   take the parcels in `(x, y)` order; from each parcel not yet covered, extend `y2` while the next
   parcel up is uncovered, then extend `x2` one whole column at a time while every parcel of the

@@ -1,4 +1,4 @@
-{ pkgs, catalyst, cast-bot, message-router, sites, gateway, nginx, revision }:
+{ pkgs, catalyst, cast-bot, message-router, multiplayer-hosting, sites, gateway, nginx, revision }:
 let
   inherit (pkgs) lib;
   accounts = pkgs.runCommand "foundation-container-accounts" { } ''
@@ -87,6 +87,12 @@ in {
     ];
     ExposedPorts."8080/tcp" = { };
     StopSignal = "SIGQUIT";
+  };
+  # Its own image: the controller runs in the cluster beside the scene pods, never from the APIs
+  # image (docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md).
+  image-multiplayer-hosting = image "foundation-multiplayer-hosting" multiplayer-hosting {
+    Entrypoint = [ "${lib.getExe multiplayer-hosting}" ];
+    ExposedPorts = { "5213/tcp" = { }; "5009/tcp" = { }; };
   };
   image-apis = apis image;
   image-sites = web image;

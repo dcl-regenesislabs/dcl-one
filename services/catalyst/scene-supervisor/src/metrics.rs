@@ -1,5 +1,6 @@
-//! The supervisor's Prometheus series and its `/metrics`, `/health/live` and `/health/ready`
-//! listener. Ready means the current engine reported `scene-live`. The `telemetry_*` and
+//! The supervisor's Prometheus series and its `/metrics`, `/health/live`, `/health/started`
+//! and `/health/ready` listener. Started means the control FIFOs exist, so the engine container
+//! may start (the sidecar's startup probe). Ready means the current engine reported `scene-live`. The `telemetry_*` and
 //! `scene_stats_snapshots_rejected_total` series keep the legacy server's names.
 
 use std::net::SocketAddr;
@@ -121,18 +122,30 @@ pub fn stats_rejected(reason: &'static str) {
     STATS_REJECTED.handle([reason]).increment(1);
 }
 
-/// The readiness answer and its gauge.
+/// The startup and readiness answers, and the readiness gauge.
 #[derive(Clone, Default)]
-pub struct Readiness(Arc<AtomicBool>);
+pub struct Readiness {
+    ready: Arc<AtomicBool>,
+    started: Arc<AtomicBool>,
+}
 
 impl Readiness {
     pub fn set(&self, ready: bool) {
-        self.0.store(ready, Ordering::Release);
+        self.ready.store(ready, Ordering::Release);
         READY.handle([]).set(if ready { 1.0 } else { 0.0 });
     }
 
     pub fn get(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.ready.load(Ordering::Acquire)
+    }
+
+    /// The control FIFOs exist.
+    pub fn set_started(&self) {
+        self.started.store(true, Ordering::Release);
+    }
+
+    pub fn started(&self) -> bool {
+        self.started.load(Ordering::Acquire)
     }
 }
 
@@ -154,6 +167,19 @@ pub fn router(handle: PrometheusHandle, readiness: Readiness) -> axum::Router {
     axum::Router::new()
         .route("/metrics", get(move || dcl_metrics::render(handle.clone())))
         .route("/health/live", get(|| async { "alive" }))
+        .route("/health/started", {
+            let readiness = readiness.clone();
+            get(move || {
+                let started = readiness.started();
+                async move {
+                    if started {
+                        (StatusCode::OK, "started")
+                    } else {
+                        (StatusCode::SERVICE_UNAVAILABLE, "control FIFOs not ready")
+                    }
+                }
+            })
+        })
         .route(
             "/health/ready",
             get(move || {
@@ -230,7 +256,13 @@ mod tests {
             text.contains(r#"telemetry_logs_dropped_total{reason="rate_limit"} 2"#),
             "{text}"
         );
-        readiness.0.store(false, Ordering::Release);
+        assert_eq!(
+            get(&app, "/health/started").await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        readiness.set_started();
+        assert_eq!(get(&app, "/health/started").await.0, StatusCode::OK);
+        readiness.ready.store(false, Ordering::Release);
         assert_eq!(
             get(&app, "/health/ready").await.0,
             StatusCode::SERVICE_UNAVAILABLE

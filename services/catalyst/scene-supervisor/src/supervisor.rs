@@ -16,18 +16,24 @@ use crate::annotations::SceneMeta;
 use crate::engine::{BridgeEvent, Commands, Starts};
 use crate::exit;
 use crate::metrics::Readiness;
-use crate::mint::{Kind, MintClient, MintError, Minted};
+use crate::mint::{EngineStart, Kind, MintClient, MintError, Minted};
 use crate::protocol::{Command, Event, Grant};
 use crate::telemetry::Telemetry;
 use crate::telemetry::otlp::Severity;
 
 /// Legacy throttles: a storage renewal minted at most every 30 s, credits every 25 s (cached
-/// answers in between), one room re-dial every 10 s.
+/// answers in between), one room re-dial every 10 s. A Pulse grant is minted at most every
+/// 30 s, except that one rejection in that window may ask again. An `add-scene` the engine's
+/// stdin could not take is retried every `add_retry`. After a terminal outcome the engine's
+/// stdout is read for at most `drain` before telemetry is flushed.
 #[derive(Clone, Debug)]
 pub struct Throttles {
     pub storage: Duration,
     pub credits: Duration,
     pub redial: Duration,
+    pub grant: Duration,
+    pub add_retry: Duration,
+    pub drain: Duration,
 }
 
 impl Default for Throttles {
@@ -36,6 +42,9 @@ impl Default for Throttles {
             storage: Duration::from_secs(30),
             credits: Duration::from_secs(25),
             redial: Duration::from_secs(10),
+            grant: Duration::from_secs(30),
+            add_retry: Duration::from_secs(1),
+            drain: Duration::from_secs(2),
         }
     }
 }
@@ -86,9 +95,14 @@ struct Session {
     credits: Renewal,
     assignment: Option<String>,
     grant: Option<AbortHandle>,
+    grant_last: Option<Instant>,
+    grant_bypass_used: bool,
     redial: Option<AbortHandle>,
     redial_due: Option<Instant>,
     last_redial: Option<Instant>,
+    /// An `add-scene` the engine's stdin could not take yet.
+    pending_add: Option<Command>,
+    add_due: Option<Instant>,
 }
 
 impl Session {
@@ -136,6 +150,7 @@ impl Supervisor {
         tokio::pin!(shutdown);
         let code = loop {
             let redial_due = session.as_ref().and_then(|s| s.redial_due);
+            let add_due = session.as_ref().and_then(|s| s.add_due);
             let step = tokio::select! {
                 () = &mut shutdown => {
                     tracing::info!("shutting down");
@@ -156,17 +171,47 @@ impl Supervisor {
                     }
                     Step::Continue
                 }
+                () = sleep_until(add_due) => {
+                    if let Some(s) = session.as_mut() {
+                        this.send_add(s);
+                    }
+                    Step::Continue
+                }
             };
             if let Step::Exit(code) = step {
                 break code;
             }
         };
-        if let Some(s) = session.as_mut() {
-            s.abort_all();
-        }
         this.readiness.set(false);
+        if let Some(mut s) = session.take() {
+            s.abort_all();
+            let incarnation = s.incarnation;
+            // the engine's last lines (the stack trace behind a failure) still reach telemetry:
+            // read its stdout until it ends or the drain window passes, then close its stdin,
+            // which ends it
+            let ended = disconnected(&mut events, incarnation, this.throttles.drain).await;
+            drop(s);
+            if !ended && !disconnected(&mut events, incarnation, Duration::from_millis(500)).await {
+                tracing::warn!("the engine's stdout stayed open; flushing what arrived");
+            }
+        }
         this.telemetry.stop().await;
         code
+    }
+
+    /// Sends the pending `add-scene`, or schedules another try.
+    fn send_add(&self, s: &mut Session) {
+        s.add_due = None;
+        let Some(command) = s.pending_add.take() else {
+            return;
+        };
+        if s.commands.send(&command) {
+            s.added = true;
+            tracing::info!(engine_start = s.engine_start, "add-scene sent");
+        } else {
+            s.pending_add = Some(command);
+            s.add_due = Some(Instant::now() + self.throttles.add_retry);
+        }
     }
 
     fn on_bridge(
@@ -197,9 +242,13 @@ impl Supervisor {
                     credits: Renewal::default(),
                     assignment: None,
                     grant: None,
+                    grant_last: None,
+                    grant_bypass_used: false,
                     redial: None,
                     redial_due: None,
                     last_redial: None,
+                    pending_add: None,
+                    add_due: None,
                 });
                 Step::Continue
             }
@@ -323,22 +372,12 @@ impl Supervisor {
                 }
                 Step::Continue
             }
-            Event::GrantRequest { scene } | Event::GrantRejected { scene } if self.ours(&scene) => {
-                // one mint answers a rejection and the request that follows it
-                if s.added && s.grant.is_none() {
-                    if s.address.is_some() {
-                        s.grant = Some(self.spawn_mint(
-                            s,
-                            Purpose::Grant,
-                            vec![Kind::PulseGrant],
-                            mint_tx,
-                        ));
-                    } else {
-                        tracing::warn!(
-                            "Pulse grant asked for, but the engine reported no session address"
-                        );
-                    }
-                }
+            Event::GrantRequest { scene } if self.ours(&scene) => {
+                self.request_grant(s, false, mint_tx);
+                Step::Continue
+            }
+            Event::GrantRejected { scene } if self.ours(&scene) => {
+                self.request_grant(s, true, mint_tx);
                 Step::Continue
             }
             Event::Error { scene, error } => {
@@ -356,6 +395,32 @@ impl Supervisor {
             }
             _ => Step::Continue,
         }
+    }
+
+    /// One mint in flight answers a rejection and the request after it. Mints are at most
+    /// one per grant window; one rejection inside the window may bypass it.
+    fn request_grant(&self, s: &mut Session, rejected: bool, mint_tx: &mpsc::Sender<Minting>) {
+        if !s.added || s.grant.is_some() {
+            return;
+        }
+        if s.address.is_none() {
+            tracing::warn!("Pulse grant asked for, but the engine reported no session address");
+            return;
+        }
+        let in_window = s
+            .grant_last
+            .is_some_and(|at| at.elapsed() < self.throttles.grant);
+        if in_window {
+            if !rejected || s.grant_bypass_used {
+                tracing::debug!("Pulse grant request throttled");
+                return;
+            }
+            s.grant_bypass_used = true;
+        } else {
+            s.grant_bypass_used = false;
+            s.grant_last = Some(Instant::now());
+        }
+        s.grant = Some(self.spawn_mint(s, Purpose::Grant, vec![Kind::PulseGrant], mint_tx));
     }
 
     fn start_redial(&self, s: &mut Session, mint_tx: &mpsc::Sender<Minting>) {
@@ -377,17 +442,13 @@ impl Supervisor {
         let incarnation = s.incarnation;
         let tx = mint_tx.clone();
         tokio::spawn(async move {
-            // the incarnation's count first, then re-read from the volume on a stale-engine retry
-            let first = std::sync::atomic::AtomicBool::new(true);
-            let read = move || {
-                if first.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                    engine_start
-                } else {
-                    starts.current()
-                }
+            let start = SessionStart {
+                first: std::sync::atomic::AtomicBool::new(true),
+                engine_start,
+                starts,
             };
             let result = client
-                .mint(purpose.label(), &want, address.as_deref(), &read)
+                .mint(purpose.label(), &want, address.as_deref(), &start)
                 .await;
             let _ = tx
                 .send(Minting {
@@ -441,7 +502,10 @@ impl Supervisor {
         match minting.purpose {
             Purpose::Initial => {
                 // a stale-engine retry may have settled on a later count
-                s.engine_start = minted.engine_start;
+                if s.engine_start != minted.engine_start {
+                    s.engine_start = minted.engine_start;
+                    self.telemetry.set_engine_start(s.engine_start);
+                }
                 let credits = minted.credits_delegation;
                 let expected = format!("{}:{}", self.meta.execution_id, s.engine_start);
                 if credits.as_ref().is_some_and(|c| c.assignment != expected) {
@@ -453,7 +517,10 @@ impl Supervisor {
                 s.storage.last_at = Some(Instant::now());
                 s.credits.cached = credits.as_ref().map(|c| c.delegation.clone());
                 s.credits.last_at = Some(Instant::now());
-                let sent = s.commands.send(&Command::AddScene {
+                if minted.pulse_grant.is_some() {
+                    s.grant_last = Some(Instant::now());
+                }
+                s.pending_add = Some(Command::AddScene {
                     scene_id,
                     urn: self.meta.urn.clone(),
                     realm: self.meta.realm.clone(),
@@ -463,10 +530,7 @@ impl Supervisor {
                     credits_delegation: credits.map(|c| c.delegation),
                     pulse_grant: minted.pulse_grant,
                 });
-                s.added = sent;
-                if sent {
-                    tracing::info!(engine_start = s.engine_start, "add-scene sent");
-                }
+                self.send_add(s);
             }
             Purpose::Redial => {
                 s.commands.send(&Command::AddScene {
@@ -520,6 +584,37 @@ impl Supervisor {
     }
 }
 
+/// The incarnation's count first; on a stale-engine retry the count read again from the
+/// volume, which the controller's `expectedEngineStart` may have moved forward.
+struct SessionStart {
+    first: std::sync::atomic::AtomicBool,
+    engine_start: u64,
+    starts: Starts,
+}
+
+impl EngineStart for SessionStart {
+    fn read(&self) -> u64 {
+        if self.first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.engine_start
+        } else {
+            self.starts.current().max(self.engine_start)
+        }
+    }
+
+    fn adopt(&self, expected: u64) -> bool {
+        if expected <= self.engine_start.max(self.starts.current()) {
+            return false;
+        }
+        match self.starts.adopt(expected) {
+            Ok(adopted) => adopted,
+            Err(e) => {
+                tracing::error!(error = %e, "recording the controller's engine start count");
+                false
+            }
+        }
+    }
+}
+
 /// The cached answer, while it is within the throttle window.
 fn cached(renewal: &Renewal, window: Duration) -> Option<String> {
     let fresh = renewal.last_at.is_some_and(|at| at.elapsed() < window);
@@ -530,9 +625,125 @@ fn cached(renewal: &Renewal, window: Duration) -> Option<String> {
     }
 }
 
+/// Waits up to `within` for the incarnation's stdout to end; other events are dropped.
+async fn disconnected(
+    events: &mut mpsc::Receiver<BridgeEvent>,
+    incarnation: u64,
+    within: Duration,
+) -> bool {
+    tokio::time::timeout(within, async {
+        while let Some(event) = events.recv().await {
+            if matches!(event, BridgeEvent::Disconnected { incarnation: i } if i == incarnation) {
+                return true;
+            }
+        }
+        // the bridge is gone, so is the engine's stdout
+        true
+    })
+    .await
+    .unwrap_or(false)
+}
+
 async fn sleep_until(due: Option<Instant>) {
     match due {
         Some(due) => tokio::time::sleep_until(due.into()).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotations::sample_file;
+    use crate::telemetry::{Config, Timings};
+
+    const HASH: &str = "bafkreiscene";
+
+    async fn mint_server() -> url::Url {
+        let app = axum::Router::new().route(
+            "/mint",
+            axum::routing::post(|body: axum::Json<serde_json::Value>| async move {
+                let start = &body.0["engineStart"];
+                axum::Json(serde_json::json!({
+                    "v": 1, "sceneId": HASH, "roomAdapter": "livekit:wss://x?access_token=t",
+                    "storageDelegation": "s",
+                    "creditsDelegation": {
+                        "assignment": format!("6f1c3e9a-0000-4000-8000-000000000001:{start}"),
+                        "delegation": "c"
+                    }
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}/mint").parse().unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_add_scene_the_engine_cannot_take_yet_is_retried() {
+        let dir = std::env::temp_dir().join(format!("ssv-add-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("token"), "t").unwrap();
+        let meta = SceneMeta::parse(&sample_file(HASH)).unwrap();
+        let supervisor = Supervisor {
+            telemetry: Telemetry::new(
+                &meta,
+                Config {
+                    exporter: None,
+                    limits: Default::default(),
+                    timings: Timings::default(),
+                    service_name: "s".into(),
+                    instance_id: "i".into(),
+                    environment: "dev".into(),
+                },
+            ),
+            meta,
+            mint: MintClient::new(mint_server().await, dir.join("token"), Default::default())
+                .unwrap(),
+            starts: Starts::new(dir.join("engine-starts")),
+            readiness: Readiness::default(),
+            throttles: Throttles {
+                add_retry: Duration::from_millis(50),
+                drain: Duration::from_millis(100),
+                ..Throttles::default()
+            },
+        };
+        // a rendezvous channel nobody reads: every send fails as a full queue would
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        let (events_tx, events_rx) = mpsc::channel(8);
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(supervisor.run(events_rx, async move {
+            let _ = stop_rx.await;
+        }));
+        events_tx
+            .send(BridgeEvent::Connected {
+                incarnation: 1,
+                engine_start: 0,
+                commands: Commands::new(tx),
+            })
+            .await
+            .unwrap();
+        events_tx
+            .send(BridgeEvent::Control {
+                incarnation: 1,
+                event: Event::Starting { address: None },
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // the engine starts reading: the next retry gets through
+        let line = tokio::task::spawn_blocking(move || {
+            rx.recv_timeout(Duration::from_secs(5))
+                .map(|outgoing| outgoing.line)
+        })
+        .await
+        .unwrap()
+        .expect("add-scene was never retried");
+        assert!(line.contains("\"type\":\"add-scene\""), "{line}");
+        let _ = stop_tx.send(());
+        assert_eq!(task.await.unwrap(), exit::TERMINATED);
+        drop(events_tx);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

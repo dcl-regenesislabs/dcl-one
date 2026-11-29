@@ -287,6 +287,8 @@ pub struct Snapshot {
     pub source_execution: Option<String>,
     pub window_seconds: Option<f64>,
     pub groups: BTreeMap<String, BTreeMap<String, f64>>,
+    /// Stamped by the exporter: the engine run's `engineStart`.
+    pub engine_start: Option<u64>,
 }
 
 fn field_name_ok(name: &str) -> bool {
@@ -425,6 +427,7 @@ pub fn sanitize(raw: &Value, now_ms: i64, order: &mut Ordering) -> Option<Snapsh
         source_execution: source,
         window_seconds: window,
         groups,
+        engine_start: None,
     })
 }
 

@@ -9,7 +9,9 @@
 //! ambiguous insert could double a sum. The daily quota is the collector's.
 //!
 //! Records carry the scene labels from the pod's annotations; the collector overwrites them
-//! from the pod's identity.
+//! from the pod's identity. Each also carries `dcl.engine.start`, the engine run's
+//! `engineStart` (an addition to the legacy shape), so execution id, engine start, sample
+//! execution and sample sequence identify a sample across engine restarts.
 
 pub mod limiter;
 pub mod otlp;
@@ -74,6 +76,7 @@ struct State {
     snapshots: VecDeque<Snapshot>,
     pending_snapshots: usize,
     order: stats::Ordering,
+    engine_start: Option<u64>,
     stopped: bool,
 }
 
@@ -149,6 +152,7 @@ impl Telemetry {
             snapshots: VecDeque::new(),
             pending_snapshots: 0,
             order: stats::Ordering::default(),
+            engine_start: None,
             stopped: config.exporter.is_none(),
         };
         Self(Arc::new(Shared {
@@ -210,6 +214,11 @@ impl Telemetry {
                 }
             }
         });
+    }
+
+    /// The engine run's count changed after the controller corrected it.
+    pub fn set_engine_start(&self, engine_start: u64) {
+        self.state().engine_start = Some(engine_start);
     }
 
     /// A record about the scene from the supervisor or engine (`dcl.log.source` `engine`).
@@ -332,6 +341,7 @@ fn push(state: &mut State, severity: Severity, source: &'static str, body: Strin
         body,
         event_id: uuid::Uuid::new_v4().to_string(),
         seq: state.seq,
+        engine_start: state.engine_start,
     });
 }
 
@@ -343,8 +353,10 @@ fn push_notice(state: &mut State, body: &str) {
 }
 
 impl TelemetrySink for Telemetry {
-    fn new_incarnation(&self) {
-        self.state().order = stats::Ordering::default();
+    fn new_incarnation(&self, engine_start: u64) {
+        let mut state = self.state();
+        state.order = stats::Ordering::default();
+        state.engine_start = Some(engine_start);
     }
 
     fn scene_log(&self, raw: &str) {
@@ -386,9 +398,10 @@ impl TelemetrySink for Telemetry {
         if state.stopped {
             return;
         }
-        let Some(snapshot) = stats::sanitize(&value, wall_ms(), &mut state.order) else {
+        let Some(mut snapshot) = stats::sanitize(&value, wall_ms(), &mut state.order) else {
             return;
         };
+        snapshot.engine_start = state.engine_start;
         if state.pending_snapshots >= METRIC_MAX_PENDING {
             metrics::metric_snapshots_dropped("queue_full", 1);
             return;

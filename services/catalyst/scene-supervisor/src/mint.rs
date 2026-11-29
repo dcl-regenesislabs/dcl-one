@@ -5,7 +5,9 @@
 //! a timeout, a connection error and any other 5xx are retried like `503`, any other 4xx and
 //! a `200` that breaks the response contract are fatal. Credentials are never logged.
 //! `stale-engine` is retried up to 5 times, 5 s apart, re-reading the count each time,
-//! because the pod status can lag the kubelet after an engine restart.
+//! because the pod status can lag the kubelet after an engine restart. When the refusal names
+//! `expectedEngineStart` above the local count (an engine run that never opened the FIFOs),
+//! that count is adopted, persisted and retried at once; a lower one is never adopted.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -125,7 +127,20 @@ enum Attempt {
     /// Wait this long, then try again.
     Retry(Duration),
     Unauthenticated,
-    StaleEngine,
+    /// With the controller's `expectedEngineStart`, when it sent one.
+    StaleEngine(Option<u64>),
+}
+
+/// The `engineStart` a mint sends, and the controller's correction of it.
+pub trait EngineStart: Send + Sync {
+    fn read(&self) -> u64;
+    /// Adopts `expected` when it is ahead of the local count; true when adopted.
+    fn adopt(&self, expected: u64) -> bool;
+}
+
+enum ReadError {
+    TooLarge,
+    Transport(String),
 }
 
 impl MintClient {
@@ -150,13 +165,13 @@ impl MintClient {
         purpose: &'static str,
         want: &[Kind],
         engine_address: Option<&str>,
-        engine_start: &(dyn Fn() -> u64 + Send + Sync),
+        engine_start: &dyn EngineStart,
     ) -> Result<Minted, MintError> {
         let mut backoff_attempt = 0u32;
         let mut retried_unauthenticated = false;
         let mut stale_retries = 0u32;
         loop {
-            let start = engine_start();
+            let start = engine_start.read();
             let attempt = self
                 .attempt(want, engine_address, start, &mut backoff_attempt)
                 .await;
@@ -185,16 +200,24 @@ impl MintClient {
                     metrics::mint_response(purpose, "unauthenticated");
                     retried_unauthenticated = true;
                 }
-                Attempt::StaleEngine if stale_retries < self.policy.stale_engine_retries => {
+                Attempt::StaleEngine(expected)
+                    if stale_retries < self.policy.stale_engine_retries =>
+                {
                     metrics::mint_response(purpose, "stale_engine");
                     stale_retries += 1;
-                    tokio::time::sleep(self.policy.stale_engine_delay).await;
+                    // a count the controller is ahead of was missed (an engine run that never
+                    // opened the FIFOs): adopt it and retry at once; otherwise the pod status lags
+                    if expected.is_some_and(|n| engine_start.adopt(n)) {
+                        tracing::warn!(?expected, "adopted the controller's engine start count");
+                    } else {
+                        tokio::time::sleep(self.policy.stale_engine_delay).await;
+                    }
                 }
                 Attempt::Unauthenticated => {
                     metrics::mint_response(purpose, "fatal");
                     return Err(MintError::Fatal("401 unauthenticated twice".into()));
                 }
-                Attempt::StaleEngine => {
+                Attempt::StaleEngine(_) => {
                     metrics::mint_response(purpose, "fatal");
                     return Err(MintError::Fatal(format!(
                         "403 stale-engine after {stale_retries} retries"
@@ -204,6 +227,13 @@ impl MintClient {
         }
     }
 
+    fn transient(&self, backoff_attempt: &mut u32, why: String) -> Attempt {
+        tracing::warn!(reason = %why, "mint failed; retrying");
+        let wait = self.policy.backoff(*backoff_attempt);
+        *backoff_attempt = backoff_attempt.saturating_add(1);
+        Attempt::Retry(wait)
+    }
+
     async fn attempt(
         &self,
         want: &[Kind],
@@ -211,17 +241,13 @@ impl MintClient {
         engine_start: u64,
         backoff_attempt: &mut u32,
     ) -> Attempt {
-        let mut transient = |why: String| {
-            tracing::warn!(reason = %why, "mint failed; retrying");
-            let wait = self.policy.backoff(*backoff_attempt);
-            *backoff_attempt = backoff_attempt.saturating_add(1);
-            Attempt::Retry(wait)
-        };
         let token = match std::fs::read_to_string(&self.token_path) {
             Ok(token) if !token.trim().is_empty() => token.trim().to_owned(),
             // the kubelet writes it before the container starts; a gap is a rotation in progress
-            Ok(_) => return transient("the mint token file is empty".into()),
-            Err(e) => return transient(format!("reading the mint token: {e}")),
+            Ok(_) => return self.transient(backoff_attempt, "the mint token file is empty".into()),
+            Err(e) => {
+                return self.transient(backoff_attempt, format!("reading the mint token: {e}"));
+            }
         };
         let body = Request {
             v: 1,
@@ -239,7 +265,12 @@ impl MintClient {
             .await;
         let mut response = match sent {
             Ok(response) => response,
-            Err(e) => return transient(format!("mint request: {}", without_url(&e))),
+            Err(e) => {
+                return self.transient(
+                    backoff_attempt,
+                    format!("mint request: {}", without_url(&e)),
+                );
+            }
         };
         let status = response.status().as_u16();
         let retry_after = response
@@ -249,10 +280,15 @@ impl MintClient {
             .and_then(|v| v.trim().parse::<u64>().ok());
         let body = match read_capped(&mut response).await {
             Ok(body) => body,
-            Err(why) if status == 200 => {
-                return Attempt::Fail(MintError::Fatal(format!("response body: {why}")));
+            Err(ReadError::TooLarge) => {
+                return Attempt::Fail(MintError::Fatal(format!("{status} response over 64 KiB")));
             }
-            Err(_) => Vec::new(),
+            Err(ReadError::Transport(why)) => {
+                return self.transient(
+                    backoff_attempt,
+                    format!("reading the {status} response: {why}"),
+                );
+            }
         };
         if status == 200 {
             return match serde_json::from_slice::<Minted>(&body) {
@@ -269,8 +305,9 @@ impl MintClient {
                 ))),
             };
         }
-        let code = serde_json::from_slice::<serde_json::Value>(&body)
-            .ok()
+        let error = serde_json::from_slice::<serde_json::Value>(&body).ok();
+        let code = error
+            .as_ref()
             .and_then(|v| v.get("error")?.as_str().map(crate::protocol::sanitize))
             .unwrap_or_default();
         match (status, code.as_str()) {
@@ -279,19 +316,28 @@ impl MintClient {
                 Attempt::Unauthenticated
             }
             (403, "stale-engine") => {
-                tracing::warn!(engine_start, "mint answered stale-engine");
-                Attempt::StaleEngine
+                let expected = error
+                    .as_ref()
+                    .and_then(|v| v.get("expectedEngineStart")?.as_u64());
+                tracing::warn!(engine_start, ?expected, "mint answered stale-engine");
+                Attempt::StaleEngine(expected)
             }
             (409, "superseded") => Attempt::Fail(MintError::Superseded),
             (429, _) => {
-                let wait = retry_after
-                    .map(Duration::from_secs)
-                    .map(|wait| wait.min(self.policy.retry_after_max))
-                    .unwrap_or_else(|| self.policy.backoff(*backoff_attempt));
+                let wait = match retry_after {
+                    Some(seconds) => Duration::from_secs(seconds)
+                        .max(self.policy.backoff_min)
+                        .min(self.policy.retry_after_max),
+                    None => {
+                        let wait = self.policy.backoff(*backoff_attempt);
+                        *backoff_attempt = backoff_attempt.saturating_add(1);
+                        wait
+                    }
+                };
                 tracing::warn!(wait_ms = wait.as_millis(), "mint rate limited");
                 Attempt::Retry(wait)
             }
-            (500..=599, _) => transient(format!("{status} {code}")),
+            (500..=599, _) => self.transient(backoff_attempt, format!("{status} {code}")),
             _ => Attempt::Fail(MintError::Fatal(format!("{status} {code}"))),
         }
     }
@@ -316,18 +362,18 @@ fn check_fields(minted: &Minted, want: &[Kind]) -> Result<(), String> {
     Ok(())
 }
 
-async fn read_capped(response: &mut reqwest::Response) -> Result<Vec<u8>, String> {
+async fn read_capped(response: &mut reqwest::Response) -> Result<Vec<u8>, ReadError> {
     let mut body = Vec::new();
     loop {
         match response.chunk().await {
             Ok(Some(chunk)) => {
                 if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
-                    return Err("over 64 KiB".into());
+                    return Err(ReadError::TooLarge);
                 }
                 body.extend_from_slice(&chunk);
             }
             Ok(None) => return Ok(body),
-            Err(e) => return Err(without_url(&e)),
+            Err(e) => return Err(ReadError::Transport(without_url(&e))),
         }
     }
 }
@@ -390,5 +436,98 @@ mod tests {
             serde_json::to_value(&body).unwrap(),
             serde_json::json!({"v": 1, "want": ["room-adapter", "pulse-grant"], "engineAddress": "0xab", "engineStart": 2})
         );
+    }
+
+    struct Fixed(u64);
+
+    impl EngineStart for Fixed {
+        fn read(&self) -> u64 {
+            self.0
+        }
+
+        fn adopt(&self, _: u64) -> bool {
+            false
+        }
+    }
+
+    /// Serves one raw HTTP response per connection, in order.
+    async fn raw_server(
+        responses: Vec<&'static str>,
+    ) -> (url::Url, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let served = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = served.clone();
+        tokio::spawn(async move {
+            for response in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let _ = socket.read(&mut buf).await;
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        (format!("http://{addr}/mint").parse().unwrap(), served)
+    }
+
+    fn client(url: url::Url) -> MintClient {
+        let token = std::env::temp_dir().join(format!("mint-token-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&token, "t").unwrap();
+        let policy = Policy {
+            deadline: Duration::from_secs(2),
+            backoff_min: Duration::from_millis(10),
+            backoff_max: Duration::from_millis(20),
+            ..Policy::default()
+        };
+        MintClient::new(url, token, policy).unwrap()
+    }
+
+    const OK: &str = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 39\r\nconnection: close\r\n\r\n{\"v\":1,\"sceneId\":\"h\",\"roomAdapter\":\"a\"}";
+
+    #[tokio::test]
+    async fn a_200_cut_short_is_retried() {
+        let truncated = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 500\r\nconnection: close\r\n\r\n{\"v\":1";
+        let (url, served) = raw_server(vec![truncated, OK]).await;
+        let minted = client(url)
+            .mint("test", &[Kind::RoomAdapter], None, &Fixed(0))
+            .await
+            .unwrap();
+        assert_eq!(minted.room_adapter.as_deref(), Some("a"));
+        assert_eq!(served.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn an_oversized_200_is_fatal() {
+        let big: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {n}\r\nconnection: close\r\n\r\n{}",
+                "x".repeat(MAX_RESPONSE_BYTES + 1),
+                n = MAX_RESPONSE_BYTES + 1
+            )
+            .into_boxed_str(),
+        );
+        let (url, _) = raw_server(vec![big]).await;
+        let result = client(url)
+            .mint("test", &[Kind::RoomAdapter], None, &Fixed(0))
+            .await;
+        assert!(matches!(result, Err(MintError::Fatal(_))));
+    }
+
+    #[tokio::test]
+    async fn retry_after_zero_waits_at_least_the_minimum_backoff() {
+        let limited = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 0\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+        let (url, served) = raw_server(vec![limited, limited, OK]).await;
+        let mut client = client(url);
+        client.policy.backoff_min = Duration::from_millis(150);
+        client.policy.backoff_max = Duration::from_millis(150);
+        let started = std::time::Instant::now();
+        client
+            .mint("test", &[Kind::RoomAdapter], None, &Fixed(0))
+            .await
+            .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert_eq!(served.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }

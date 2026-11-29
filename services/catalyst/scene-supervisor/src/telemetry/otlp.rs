@@ -48,6 +48,8 @@ pub struct LogRecord {
     pub body: String,
     pub event_id: String,
     pub seq: u64,
+    /// `dcl.engine.start`: the engine run's `engineStart`, so records stay unique across runs.
+    pub engine_start: Option<u64>,
 }
 
 fn string_attr(key: &str, value: &str) -> Value {
@@ -94,6 +96,9 @@ pub fn logs_body(
             attributes.push(string_attr("dcl.log.source", record.source));
             attributes.push(string_attr("dcl.event.id", &record.event_id));
             attributes.push(string_attr("dcl.event.seq", &record.seq.to_string()));
+            if let Some(start) = record.engine_start {
+                attributes.push(string_attr("dcl.engine.start", &start.to_string()));
+            }
             json!({
                 "timeUnixNano": nanos(record.at_ms),
                 "observedTimeUnixNano": nanos(record.at_ms),
@@ -156,6 +161,9 @@ pub fn metrics_body(
         if let Some(source) = &snapshot.source_execution {
             point_attributes.push(string_attr("dcl.sample.execution", source));
         }
+        if let Some(start) = snapshot.engine_start {
+            point_attributes.push(string_attr("dcl.engine.start", &start.to_string()));
+        }
         for (group, fields) in &snapshot.groups {
             for (field, value) in fields {
                 let key = format!("{group}.{field}");
@@ -210,56 +218,89 @@ pub struct Exporter {
     http: reqwest::Client,
     endpoint: String,
     token_path: PathBuf,
+    timeout: Duration,
 }
 
 impl Exporter {
     pub fn new(endpoint: &str, token_path: PathBuf, timeout: Duration) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
             .no_proxy()
-            .timeout(timeout)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
+            timeout,
             http,
             endpoint: endpoint.trim().trim_end_matches('/').to_owned(),
             token_path,
         })
     }
 
-    /// `signal` is `logs` or `metrics`; false (counted) on any failure.
+    /// `signal` is `logs` or `metrics`; false (counted) on any failure. Logs are retried on
+    /// 429, 502, 503, 504 and connection errors within the export deadline (each carries
+    /// `dcl.event.id` for dedupe); metrics never are, since a repeated sum would double.
     pub async fn export(&self, signal: &'static str, body: &Value) -> bool {
-        let ok = self.send(signal, body).await;
-        if let Err(why) = &ok {
+        let retry = signal == "logs";
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let mut backoff = Duration::from_millis(100);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let failure = match self.send(signal, body, remaining).await {
+                Ok(()) => return true,
+                Err(failure) => failure,
+            };
+            if retry && failure.retryable && remaining > backoff {
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(Duration::from_secs(2));
+                continue;
+            }
             metrics::export_failed(signal);
-            tracing::warn!(signal, reason = %why, "scene telemetry export failed");
+            tracing::warn!(signal, reason = %failure.reason, "scene telemetry export failed");
+            return false;
         }
-        ok.is_ok()
     }
 
-    async fn send(&self, signal: &'static str, body: &Value) -> Result<(), String> {
+    async fn send(
+        &self,
+        signal: &'static str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<(), Failure> {
+        let fail = |reason: String, retryable: bool| Failure { reason, retryable };
+        if timeout.is_zero() {
+            return Err(fail("export deadline passed".into(), false));
+        }
         let token = std::fs::read_to_string(&self.token_path)
-            .map_err(|e| format!("reading the telemetry token: {e}"))?;
+            .map_err(|e| fail(format!("reading the telemetry token: {e}"), false))?;
         let response = self
             .http
             .post(format!("{}/v1/{signal}", self.endpoint))
             .bearer_auth(token.trim())
             .json(body)
+            .timeout(timeout)
             .send()
             .await
             .map_err(|e| {
                 if e.is_timeout() {
-                    "timeout".to_owned()
+                    fail("timeout".into(), false)
                 } else {
-                    "transport error".to_owned()
+                    fail("transport error".into(), e.is_connect())
                 }
             })?;
-        let status = response.status();
-        if status.is_success() {
+        let status = response.status().as_u16();
+        if (200..300).contains(&status) {
             Ok(())
         } else {
-            Err(format!("collector answered {}", status.as_u16()))
+            Err(fail(
+                format!("collector answered {status}"),
+                matches!(status, 429 | 502 | 503 | 504),
+            ))
         }
     }
+}
+
+struct Failure {
+    reason: String,
+    retryable: bool,
 }
 
 #[cfg(test)]
@@ -280,6 +321,7 @@ mod tests {
             body: "hi".into(),
             event_id: "id".into(),
             seq: 7,
+            engine_start: Some(1),
         };
         let body = logs_body(&[("service.name".into(), "s".into())], &scene(), &[record]);
         let log = &body["resourceLogs"][0]["scopeLogs"][0];
@@ -301,7 +343,8 @@ mod tests {
                 "dcl.scene.key",
                 "dcl.log.source",
                 "dcl.event.id",
-                "dcl.event.seq"
+                "dcl.event.seq",
+                "dcl.engine.start"
             ]
         );
         assert_eq!(record["attributes"][3]["value"]["stringValue"], "7");
@@ -325,6 +368,7 @@ mod tests {
             source_execution: Some("42".into()),
             window_seconds: Some(10.0),
             groups,
+            engine_start: Some(1),
         };
         let body = metrics_body(&[], &scene(), &[snapshot.clone(), snapshot]).unwrap();
         let scope = &body["resourceMetrics"][0]["scopeMetrics"][0];
@@ -372,9 +416,77 @@ mod tests {
             attribute("dcl.sample.execution").unwrap()["stringValue"],
             "42"
         );
+        assert_eq!(attribute("dcl.engine.start").unwrap()["stringValue"], "1");
         assert_eq!(
             attribute("dcl.scene.key").unwrap()["stringValue"],
             "world:w:0,0"
         );
+    }
+
+    async fn collector(
+        statuses: Vec<u16>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::sync::{Arc, Mutex};
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let script = Arc::new(Mutex::new(statuses));
+        let app = axum::Router::new().route(
+            "/v1/{signal}",
+            axum::routing::post({
+                let seen = seen.clone();
+                move |axum::extract::Path(signal): axum::extract::Path<String>| {
+                    let seen = seen.clone();
+                    let script = script.clone();
+                    async move {
+                        seen.lock().unwrap().push(signal);
+                        let mut script = script.lock().unwrap();
+                        let status = if script.is_empty() {
+                            200
+                        } else {
+                            script.remove(0)
+                        };
+                        axum::http::StatusCode::from_u16(status).unwrap()
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}"), seen)
+    }
+
+    fn token() -> PathBuf {
+        let path = std::env::temp_dir().join(format!("otlp-token-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, "t").unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn logs_are_retried_on_overload_and_metrics_are_not() {
+        let (endpoint, seen) = collector(vec![503, 429, 502, 200, 503]).await;
+        let exporter = Exporter::new(&endpoint, token(), Duration::from_secs(5)).unwrap();
+        assert!(exporter.export("logs", &json!({})).await);
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            4,
+            "three retries, then delivered"
+        );
+        assert!(!exporter.export("metrics", &json!({})).await);
+        assert_eq!(seen.lock().unwrap().len(), 5, "a sum is never sent twice");
+        // a refusal is final for logs too
+        let (endpoint, seen) = collector(vec![400]).await;
+        let exporter = Exporter::new(&endpoint, token(), Duration::from_secs(5)).unwrap();
+        assert!(!exporter.export("logs", &json!({})).await);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn log_retries_stop_at_the_export_deadline() {
+        let (endpoint, seen) = collector(vec![503; 100]).await;
+        let exporter = Exporter::new(&endpoint, token(), Duration::from_millis(400)).unwrap();
+        let started = std::time::Instant::now();
+        assert!(!exporter.export("logs", &json!({})).await);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(seen.lock().unwrap().len() >= 2);
     }
 }

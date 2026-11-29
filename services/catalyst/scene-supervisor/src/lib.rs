@@ -12,8 +12,9 @@
 //! - exports the scene's logs and stats over OTLP with the legacy record shape and per-scene
 //!   log budget ([`telemetry`]).
 //!
-//! Pod contract: the supervisor starts before the engine (a sidecar) and creates the FIFOs;
-//! the engine container mounts the control volume and runs
+//! Pod contract: the supervisor starts before the engine (a sidecar whose startup probe is
+//! `/health/started`, which answers 200 once the FIFOs exist); the engine container mounts the
+//! control volume and runs
 //! `exec headless --orchestrated ... <"$SCENE_CONTROL_DIR/ctl.in" >"$SCENE_CONTROL_DIR/ctl.out"`.
 
 #![deny(
@@ -60,6 +61,9 @@ pub async fn run(setup: Setup, shutdown: impl Future<Output = ()>) -> i32 {
         tracing::error!(error = %e, "creating the control FIFOs");
         return exit::SETUP;
     }
+    // the engine container starts only after this (the startup probe on /health/started), so
+    // its first run never finds the FIFOs missing
+    setup.readiness.set_started();
     let telemetry = Telemetry::new(&setup.meta, setup.telemetry);
     telemetry.start();
     let (tx, rx) = tokio::sync::mpsc::channel(256);

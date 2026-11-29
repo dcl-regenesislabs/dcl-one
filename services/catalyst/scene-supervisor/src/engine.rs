@@ -13,6 +13,12 @@
 //!
 //! Closing `ctl.in` (supervisor exit) is EOF on the engine's stdin, and the engine exits 0.
 //!
+//! A FIFO cannot tell two engine runs apart. A next run that opens the FIFOs before the
+//! supervisor has read the previous run's EOF shares the old pipes: it may then read EOF on
+//! its stdin and exit. That needs a container restart faster than one EOF read, and the
+//! controller's `expectedEngineStart` repairs the count it leaves behind. A command queued
+//! after EOF is never written, and the bridge waits between runs.
+//!
 //! A counter file that lives as long as the pod ([`Starts`]) counts the incarnations seen, so a
 //! restarted supervisor still sends the engine container's restart count as `engineStart`.
 
@@ -33,6 +39,8 @@ use crate::protocol::{self, Command, Event, Line};
 pub const MAX_LINE_BYTES: usize = 256 * 1024;
 /// Commands waiting for the engine to read them.
 const COMMAND_QUEUE: usize = 64;
+/// Pause between one incarnation's end and listening for the next.
+const BETWEEN_INCARNATIONS: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -48,6 +56,20 @@ impl Paths {
             ctl_out: dir.join("ctl.out"),
             starts: dir.join("engine-starts"),
         }
+    }
+
+    /// Both paths are still FIFOs.
+    pub fn check_fifos(&self) -> std::io::Result<()> {
+        use std::os::unix::fs::FileTypeExt;
+        for path in [&self.ctl_in, &self.ctl_out] {
+            if !std::fs::symlink_metadata(path)?.file_type().is_fifo() {
+                return Err(std::io::Error::other(format!(
+                    "{} is no longer a FIFO",
+                    path.display()
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Creates both FIFOs unless they exist; a non-FIFO at either path is an error.
@@ -107,11 +129,27 @@ impl Starts {
     pub fn current(&self) -> u64 {
         self.read().saturating_sub(1)
     }
+
+    /// Makes `expected` the latest claimed index when it is ahead of the count; never lowers
+    /// it. True when adopted.
+    pub fn adopt(&self, expected: u64) -> std::io::Result<bool> {
+        let Some(next) = expected.checked_add(1) else {
+            return Ok(false);
+        };
+        if next <= self.read() {
+            return Ok(false);
+        }
+        let temp = self.0.with_extension("tmp");
+        std::fs::write(&temp, format!("{next}\n"))?;
+        std::fs::rename(&temp, &self.0)?;
+        Ok(true)
+    }
 }
 
 /// Where scene telemetry lines go. Called on the bridge thread; must not block.
 pub trait TelemetrySink: Send + Sync {
-    fn new_incarnation(&self);
+    /// A new engine run, with its `engineStart`.
+    fn new_incarnation(&self, engine_start: u64);
     fn scene_log(&self, raw: &str);
     fn scene_stats(&self, raw: &str);
 }
@@ -131,8 +169,8 @@ pub enum BridgeEvent {
     },
 }
 
-struct Outgoing {
-    line: String,
+pub(crate) struct Outgoing {
+    pub(crate) line: String,
     written: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -141,6 +179,11 @@ struct Outgoing {
 pub struct Commands(SyncSender<Outgoing>);
 
 impl Commands {
+    #[cfg(test)]
+    pub(crate) fn new(tx: SyncSender<Outgoing>) -> Self {
+        Self(tx)
+    }
+
     /// Queues a command; false (and counted) when the engine is gone or not reading.
     pub fn send(&self, command: &Command) -> bool {
         self.queue(command, None)
@@ -187,6 +230,11 @@ fn run(paths: &Paths, sink: &dyn TelemetrySink, events: &mpsc::Sender<BridgeEven
     let starts = Starts::new(paths.starts.clone());
     let mut incarnation = 0u64;
     loop {
+        // a FIFO replaced by something else ends the bridge, and the supervisor exits 1
+        if let Err(e) = paths.check_fifos() {
+            tracing::error!(error = %e, "the control FIFOs changed");
+            return;
+        }
         let (stdout, stdin) = match open_pair(paths) {
             Ok(pair) => pair,
             Err(e) => {
@@ -204,7 +252,7 @@ fn run(paths: &Paths, sink: &dyn TelemetrySink, events: &mpsc::Sender<BridgeEven
             }
         };
         metrics::engine_connected();
-        sink.new_incarnation();
+        sink.new_incarnation(engine_start);
         let ended = Arc::new(AtomicBool::new(false));
         let (tx, rx) = std::sync::mpsc::sync_channel(COMMAND_QUEUE);
         let writer = {
@@ -234,19 +282,77 @@ fn run(paths: &Paths, sink: &dyn TelemetrySink, events: &mpsc::Sender<BridgeEven
         {
             return;
         }
+        std::thread::sleep(BETWEEN_INCARNATIONS);
     }
 }
 
 /// Opens `ctl.out` for reading and `ctl.in` for writing at the same time; each blocks until
-/// the engine opens the other end.
+/// the engine opens the other end. When one open fails, the other is released by opening its
+/// counterpart without blocking, so a failure never leaves a thread parked on a FIFO.
 fn open_pair(paths: &Paths) -> std::io::Result<(File, File)> {
-    let out_path = paths.ctl_out.clone();
-    let reader = std::thread::spawn(move || File::open(out_path));
-    let stdin = std::fs::OpenOptions::new().write(true).open(&paths.ctl_in);
-    let stdout = reader
-        .join()
-        .map_err(|_| std::io::Error::other("FIFO open thread panicked"))?;
-    Ok((stdout?, stdin?))
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawn_open = |path: PathBuf, write: bool, tx: std::sync::mpsc::Sender<_>| {
+        std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new()
+                .read(!write)
+                .write(write)
+                .open(&path);
+            let _ = tx.send((write, file));
+        })
+    };
+    spawn_open(paths.ctl_out.clone(), false, tx.clone());
+    spawn_open(paths.ctl_in.clone(), true, tx);
+    let mut stdout = None;
+    let mut stdin = None;
+    let mut failure = None;
+    for _ in 0..2 {
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok((write, file)) => {
+                    match file {
+                        Ok(file) if write => stdin = Some(file),
+                        Ok(file) => stdout = Some(file),
+                        Err(e) => failure = Some(e),
+                    }
+                    break;
+                }
+                Err(RecvTimeoutError::Timeout) if failure.is_some() => {
+                    release(paths, stdout.is_none(), stdin.is_none());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(std::io::Error::other("FIFO open thread ended"));
+                }
+            }
+        }
+        if failure.is_some() {
+            release(paths, stdout.is_none(), stdin.is_none());
+        }
+    }
+    match (stdout, stdin, failure) {
+        (Some(stdout), Some(stdin), None) => Ok((stdout, stdin)),
+        (_, _, Some(e)) => Err(e),
+        _ => Err(std::io::Error::other("FIFO open incomplete")),
+    }
+}
+
+/// Opens, without blocking, the far end of whichever FIFO open is still parked, then closes it.
+fn release(paths: &Paths, stdout_pending: bool, stdin_pending: bool) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let nonblock = nix::fcntl::OFlag::O_NONBLOCK.bits();
+    if stdout_pending {
+        // a parked reader of ctl.out is released by a writer; fails harmlessly with no reader yet
+        let _ = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(nonblock)
+            .open(&paths.ctl_out);
+    }
+    if stdin_pending {
+        let _ = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(nonblock)
+            .open(&paths.ctl_in);
+    }
 }
 
 fn write_commands(mut stdin: File, rx: &Receiver<Outgoing>, ended: &AtomicBool) {
@@ -254,7 +360,8 @@ fn write_commands(mut stdin: File, rx: &Receiver<Outgoing>, ended: &AtomicBool) 
     while !ended.load(Ordering::Acquire) {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(outgoing) => {
-                if broken {
+                // the incarnation may have ended while this waited: never reach the next one
+                if broken || ended.load(Ordering::Acquire) {
                     metrics::command_dropped();
                     continue;
                 }
@@ -384,6 +491,36 @@ mod tests {
         let again = Starts::new(dir.join("engine-starts"));
         assert_eq!(again.current(), 1);
         assert_eq!(again.claim().unwrap(), 2);
+        // the controller's count is adopted only when ahead
+        assert!(!again.adopt(1).unwrap());
+        assert!(!again.adopt(2).unwrap());
+        assert!(again.adopt(5).unwrap());
+        assert_eq!(again.current(), 5);
+        assert_eq!(again.claim().unwrap(), 6);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_open_releases_the_other_end() {
+        let dir = std::env::temp_dir().join(format!(
+            "ssv-open-{}",
+            &uuid::Uuid::new_v4().to_string()[..8]
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::in_dir(&dir);
+        paths.create_fifos().unwrap();
+        // ctl.in gone: its open fails at once while ctl.out's reader is parked
+        std::fs::remove_file(&paths.ctl_in).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = paths.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(open_pair(&p).map(|_| ()));
+        });
+        let result = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("open_pair stayed parked");
+        assert!(result.is_err());
+        assert!(paths.check_fifos().is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -137,8 +137,18 @@ async fn serve(app: axum::Router) -> SocketAddr {
 
 /// The engine side of the FIFOs, as the engine container's shell redirects them.
 struct FakeEngine {
-    stdout: std::fs::File,
+    /// Closed when stdin ends, as the engine exits on `stdin-closed`.
+    stdout: Arc<Mutex<Option<std::fs::File>>>,
     commands: Receiver<Value>,
+}
+
+/// A dropped engine has exited: its stdout closes.
+impl Drop for FakeEngine {
+    fn drop(&mut self) {
+        if let Ok(mut stdout) = self.stdout.lock() {
+            stdout.take();
+        }
+    }
 }
 
 impl FakeEngine {
@@ -155,23 +165,28 @@ impl FakeEngine {
             .write(true)
             .open(&paths.ctl_out)
             .unwrap();
+        let stdout = Arc::new(Mutex::new(Some(stdout)));
         let (tx, commands) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdin).lines() {
-                let Ok(line) = line else { break };
-                if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
-                    break;
+        std::thread::spawn({
+            let stdout = stdout.clone();
+            move || {
+                for line in BufReader::new(stdin).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(serde_json::from_str(&line).unwrap()).is_err() {
+                        break;
+                    }
                 }
+                stdout.lock().unwrap().take();
             }
         });
         Self { stdout, commands }
     }
 
     fn emit(&mut self, line: &str) {
-        self.stdout
-            .write_all(format!("{line}\n").as_bytes())
-            .unwrap();
-        self.stdout.flush().unwrap();
+        let mut stdout = self.stdout.lock().unwrap();
+        let stdout = stdout.as_mut().expect("the engine has exited");
+        stdout.write_all(format!("{line}\n").as_bytes()).unwrap();
+        stdout.flush().unwrap();
     }
 
     fn ctl(&mut self, event: Value) {
@@ -303,6 +318,9 @@ async fn start(options: Options) -> Pod {
             storage: Duration::from_secs(60),
             credits: Duration::from_millis(300),
             redial: Duration::from_millis(300),
+            grant: Duration::from_secs(60),
+            add_retry: Duration::from_millis(50),
+            drain: Duration::from_millis(500),
         },
         readiness: readiness.clone(),
     };
@@ -438,6 +456,11 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
     assert_eq!(pod.calls().len(), 3);
     assert_eq!(pod.calls()[2].1["want"], json!(["pulse-grant"]));
     assert_eq!(pod.calls()[2].1["engineAddress"], ADDRESS);
+    // within the grant window: requests are throttled, and the one rejection bypass is spent
+    engine.ctl(json!({"type": "pulse-grant-request", "scene": HASH}));
+    engine.ctl(json!({"type": "pulse-grant-rejected", "scene": HASH}));
+    tokio::task::block_in_place(|| engine.no_command(Duration::from_millis(400)));
+    assert_eq!(pod.calls().len(), 3);
 
     // a lost room is re-dialled with a fresh adapter only
     engine.ctl(json!({"type": "scene-room-disconnected", "scene": HASH}));
@@ -555,6 +578,7 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
             Some("0,0")
         );
         assert_eq!(attr(record, "dcl.event.seq"), Some((i + 1).to_string()));
+        assert_eq!(attr(record, "dcl.engine.start").as_deref(), Some("0"));
         assert!(uuid::Uuid::parse_str(&attr(record, "dcl.event.id").unwrap()).is_ok());
     }
     let metrics: Vec<Value> = batches
@@ -585,6 +609,13 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
         .find(|m| m["name"] == "dcl.scene.cpu.percent")
         .unwrap();
     assert_eq!(percent["gauge"]["dataPoints"][0]["asDouble"], 0.5);
+    let engine_start = percent["gauge"]["dataPoints"][0]["attributes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["key"] == "dcl.engine.start")
+        .map(|a| a["value"]["stringValue"].clone());
+    assert_eq!(engine_start, Some(json!("0")));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -864,4 +895,116 @@ async fn stale_engine_is_retried_with_the_count_read_again() {
         .collect();
     assert_eq!(starts, [json!(0), json!(2)]);
     assert_eq!(pod.stop().await.0, exit::TERMINATED);
+}
+
+/// An engine run that never opened the FIFOs leaves the local count behind the pod status; the
+/// controller's `expectedEngineStart` brings it forward.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missed_engine_run_is_recovered_from_the_expected_count() {
+    let expected = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let respond: Responder = {
+        let expected = expected.clone();
+        Arc::new(move |request, n| {
+            let want = expected.load(std::sync::atomic::Ordering::SeqCst);
+            if request["engineStart"] == want {
+                grant_all(request, n)
+            } else {
+                (
+                    StatusCode::FORBIDDEN,
+                    axum::Json(json!({"error": "stale-engine", "expectedEngineStart": want})),
+                )
+                    .into_response()
+            }
+        })
+    };
+    let pod = start(Options {
+        respond,
+        ..Default::default()
+    })
+    .await;
+    let mut engine = pod.engine().await;
+    assert_eq!(
+        add_scene(&pod, &mut engine, None).await["creditsAssignment"],
+        format!("{EXECUTION}:0")
+    );
+    engine.ctl(json!({"type": "scene-live", "scene": HASH}));
+    eventually("readiness", || pod.readiness.get()).await;
+    drop(engine);
+    eventually("the engine run to end", || !pod.readiness.get()).await;
+
+    // the kubelet restarted the engine twice; the first run died before opening the FIFOs
+    expected.store(2, std::sync::atomic::Ordering::SeqCst);
+    let mut engine = pod.engine().await;
+    let add = add_scene(&pod, &mut engine, None).await;
+    assert_eq!(add["creditsAssignment"], format!("{EXECUTION}:2"));
+    let starts: Vec<Value> = pod
+        .calls()
+        .iter()
+        .map(|(_, b)| b["engineStart"].clone())
+        .collect();
+    assert_eq!(
+        starts,
+        [json!(0), json!(1), json!(2)],
+        "adopted and retried at once"
+    );
+    assert_eq!(
+        std::fs::read_to_string(pod.dir.join("engine-starts"))
+            .unwrap()
+            .trim(),
+        "3"
+    );
+
+    // a lower expectation is never adopted
+    let counter = pod.dir.join("engine-starts");
+    expected.store(1, std::sync::atomic::Ordering::SeqCst);
+    engine.ctl(json!({"type": "scene-room-disconnected", "scene": HASH}));
+    let mint = pod.mint.clone();
+    let code = pod.exit_code().await;
+    assert_eq!(code, exit::FATAL);
+    let calls = mint.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls.len(),
+        3 + 6,
+        "five delayed retries after the first refusal"
+    );
+    assert!(calls[3..].iter().all(|(_, b)| b["engineStart"] == 2));
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().trim(), "3");
+    tokio::task::block_in_place(|| engine.stdin_closed());
+}
+
+/// The lines an engine prints after a terminal event (a stack trace) are still exported.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn last_lines_after_a_failure_are_exported() {
+    let pod = start(Options::default()).await;
+    let mut engine = pod.engine().await;
+    add_scene(&pod, &mut engine, None).await;
+    engine.ctl(json!({"type": "scene-failed", "scene": HASH, "error": "boom"}));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    engine.emit(&format!(
+        "@scene-log {}",
+        json!({"scene": HASH, "level": "error", "msg": "ERROR at main.js:1"})
+    ));
+    tokio::task::block_in_place(|| engine.stdin_closed());
+    drop(engine);
+    let collector = pod.collector.clone();
+    assert_eq!(pod.exit_code().await, exit::FATAL);
+    let batches = collector.batches.lock().unwrap();
+    assert!(
+        batches
+            .iter()
+            .any(|(_, _, body)| body.to_string().contains("at main.js:1")),
+        "the line printed after scene-failed was exported"
+    );
+}
+
+/// A FIFO replaced by another file ends the supervisor with the setup code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replaced_fifo_ends_the_supervisor() {
+    let pod = start(Options::default()).await;
+    let engine = pod.engine().await;
+    let ctl_in = pod.dir.join("ctl.in");
+    drop(engine);
+    std::fs::remove_file(&ctl_in).unwrap();
+    std::fs::write(&ctl_in, "not a fifo").unwrap();
+    assert_eq!(pod.exit_code().await, exit::SETUP);
 }

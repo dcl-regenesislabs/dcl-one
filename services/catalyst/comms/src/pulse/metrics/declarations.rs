@@ -179,6 +179,12 @@ pub const FAMILIES: &[Descriptor] = &[
         Some(Unit::Count),
         &[],
     ),
+    Descriptor::counter(
+        super::AOI_CLIPPED,
+        "Scene-listener AoI updates clipped to the listener's grant.",
+        Some(Unit::Count),
+        &[],
+    ),
     Descriptor::summary(
         super::VISIBLE_SUBJECTS,
         "Number of visible subjects observed for a scene listener.",

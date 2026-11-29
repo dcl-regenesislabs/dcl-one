@@ -98,6 +98,16 @@ message SceneListenerHandshakeRequest {
   repeated SceneListenerAoi aoi = 2;
   // Mirrors HandshakeRequest.protocol_features; a client that omits it decodes to 0 = baseline wire.
   uint32 protocol_features = 4;
+  // The realm and parcels this listener may observe, signed by the authoritative key and bound to
+  // the address that signs auth_chain. Field 3 stays unused.
+  SceneListenerGrant grant = 5;
+}
+
+// A scene-listener grant: the UTF-8 grant text and its EIP-191 personal_sign signature
+// (0x-prefixed, 65 bytes) by the authoritative key.
+message SceneListenerGrant {
+  string payload = 1;
+  string signature = 2;
 }
 
 // Scene-listener AoI reassignment: replaces the area of interest announced at connect, in

@@ -6,7 +6,8 @@ page; a change to a field changes this page in the same change. Design:
 [§ Scene host](comms-crate.md#scene-host) and the
 [pod-per-scene ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md).
 
-None of these channels is built yet. Versioning is additive throughout: a consumer ignores
+Pulse's side of the scene-listener grant and the engine's grant commands are built; the other
+channels are not yet. Versioning is additive throughout: a consumer ignores
 fields it does not know, and a breaking change takes a new version (`v2` route, `v: 2` envelope,
 new proto field or new command).
 
@@ -194,7 +195,8 @@ Expiration: <RFC 3339, UTC>
 
 **Signature.** EIP-191 `personal_sign` over the payload bytes by the authoritative key, as
 `0x`-prefixed 65-byte hex. Pulse recovers the signer and requires it to equal
-`AUTHORITATIVE_SERVER_ADDRESS`. Lifetime: 60 minutes; Pulse allows 30 s of clock skew.
+`AUTHORITATIVE_SERVER_ADDRESS`. Lifetime: 60 minutes; Pulse allows 30 s of clock skew and
+refuses an `Expiration` further ahead than the lifetime.
 
 **Binding.** Pulse admits the listener only when the address that signed the handshake's
 `auth_chain` equals `Session`. Every pod's engine has its own guest address, so pods never collide
@@ -222,14 +224,15 @@ Field 3 stays unused.
 - Handshake: the AoI must name exactly the grant's realm, and every parcel rectangle must lie
   inside the grant's parcels. Otherwise Pulse refuses the session with disconnect reason 20.
 - `SceneListenerUpdate`: rectangles outside the grant are clipped to it; the update is applied
-  and `pulse_scene_listener_aoi_clipped_total` counts it. The grant pinned at the handshake applies
-  for the whole session, even past its expiry.
+  and `pulse_scene_listener_aoi_clipped_total` counts it; an update clipped to nothing leaves the
+  listener observing nothing. The grant pinned at the handshake applies for the whole session, even
+  past its expiry.
 - `PULSE_SCENE_LISTENER_MAX_PARCELS` still applies.
 
 **Disconnect reason.** `SceneListenerGrantRejected = 20` in `comms::pulse::hardening::DisconnectReason`.
 It covers a missing, malformed, expired, wrongly signed or wrongly bound grant, and an
-out-of-scope handshake. The engine treats it as terminal for that grant (never retried with the
-same grant), unlike 15, 16 and 19, which it retries.
+out-of-scope handshake. The engine treats it as terminal for that grant: it never retries with the
+same grant, and dials again once a new grant arrives.
 
 **Development path.** `PULSE_SCENE_LISTENER_WALLETS` stays as an unscoped allow-list for local
 development: a listed wallet is admitted without a grant. Production deployments leave it

@@ -38,11 +38,15 @@ pub enum DisconnectReason {
     SceneListenerIpLimitExceeded = 18,
 
     InvalidSceneListenerField = 19,
+
+    /// A scene-listener grant was missing, malformed, expired, wrongly signed or bound, or the
+    /// handshake AoI fell outside it.
+    SceneListenerGrantRejected = 20,
 }
 
 impl DisconnectReason {
-    /// Every reason, in code order (1 to 19).
-    pub const ALL: [DisconnectReason; 19] = [
+    /// Every reason, in code order (1 to 20).
+    pub const ALL: [DisconnectReason; 20] = [
         DisconnectReason::Graceful,
         DisconnectReason::AuthTimeout,
         DisconnectReason::AuthFailed,
@@ -62,6 +66,7 @@ impl DisconnectReason {
         DisconnectReason::IpConnectionLimitExceeded,
         DisconnectReason::SceneListenerIpLimitExceeded,
         DisconnectReason::InvalidSceneListenerField,
+        DisconnectReason::SceneListenerGrantRejected,
     ];
 
     pub fn code(self) -> u32 {
@@ -1314,7 +1319,8 @@ mod tests {
             PacketCorrupted => Some(IpConnectionLimitExceeded),
             IpConnectionLimitExceeded => Some(SceneListenerIpLimitExceeded),
             SceneListenerIpLimitExceeded => Some(InvalidSceneListenerField),
-            InvalidSceneListenerField => None,
+            InvalidSceneListenerField => Some(SceneListenerGrantRejected),
+            SceneListenerGrantRejected => None,
         }
     }
 
@@ -2380,5 +2386,6 @@ mod tests {
         assert_eq!(DisconnectReason::InvalidEmoteField.code(), 12);
         assert_eq!(DisconnectReason::InvalidHandshakeField.code(), 15);
         assert_eq!(DisconnectReason::InvalidSceneListenerField.code(), 19);
+        assert_eq!(DisconnectReason::SceneListenerGrantRejected.code(), 20);
     }
 }

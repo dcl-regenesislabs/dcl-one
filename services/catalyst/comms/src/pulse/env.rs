@@ -116,7 +116,7 @@ pub const ENV_DOCS: &[(&str, &str)] = &[
     ),
     (
         "PULSE_SCENE_LISTENER_WALLETS",
-        "comma-separated wallets allowed to open a scene listener, in addition to AUTHORITATIVE_SERVER_ADDRESS; with neither set every listener handshake is refused",
+        "development only: comma-separated wallets allowed to open an unscoped scene listener without a grant, in addition to AUTHORITATIVE_SERVER_ADDRESS, which also signs scene-listener grants; with neither set only a granted listener is admitted, and only once AUTHORITATIVE_SERVER_ADDRESS is set",
     ),
     (
         "PULSE_IP_LIMITER_ENABLED",
@@ -548,21 +548,25 @@ fn limiter_options_from_lookup(
 fn scene_listener_wallets_from(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> anyhow::Result<std::collections::HashSet<String>> {
+    let mut wallets = wallets_from(env, "PULSE_SCENE_LISTENER_WALLETS")?;
+    wallets.extend(wallets_from(env, "AUTHORITATIVE_SERVER_ADDRESS")?);
+    Ok(wallets)
+}
+
+fn wallets_from(
+    env: &dyn Fn(&str) -> Option<String>,
+    key: &str,
+) -> anyhow::Result<std::collections::HashSet<String>> {
     let mut wallets = std::collections::HashSet::new();
-    for key in [
-        "PULSE_SCENE_LISTENER_WALLETS",
-        "AUTHORITATIVE_SERVER_ADDRESS",
-    ] {
-        for wallet in env(key)
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|wallet| !wallet.is_empty())
-        {
-            let address = crate::Address::parse(wallet)
-                .map_err(|e| anyhow::anyhow!("{key} must list wallet addresses: {e}"))?;
-            wallets.insert(address.as_str().to_owned());
-        }
+    for wallet in env(key)
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|wallet| !wallet.is_empty())
+    {
+        let address = crate::Address::parse(wallet)
+            .map_err(|e| anyhow::anyhow!("{key} must list wallet addresses: {e}"))?;
+        wallets.insert(address.as_str().to_owned());
     }
     Ok(wallets)
 }
@@ -580,12 +584,18 @@ fn scene_listener_allow_list(
     Ok(listeners)
 }
 
-/// The scene-listener allow-list `run_from_env` gives the server.
+/// The scene-listener allow-list and grant signers `run_from_env` gives the server.
 pub(crate) fn apply_scene_listener_env(
     server: &mut PulseServer,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> anyhow::Result<()> {
+    if !wallets_from(env, "PULSE_SCENE_LISTENER_WALLETS")?.is_empty() {
+        tracing::warn!(
+            "PULSE_SCENE_LISTENER_WALLETS is set: those wallets open unscoped scene listeners without a grant; development only"
+        );
+    }
     server.scene_listener_wallets = Some(scene_listener_allow_list(env)?);
+    server.scene_listener_grant_signers = wallets_from(env, "AUTHORITATIVE_SERVER_ADDRESS")?;
     Ok(())
 }
 

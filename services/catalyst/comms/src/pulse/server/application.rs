@@ -548,6 +548,7 @@ mod tests {
                 &rig.server.encoder,
                 &SceneListenerCellMapper::new(&rig.server.grids, &rig.server.encoder),
             )),
+            scope: None,
             features: 0,
         };
         for (peer, action) in [

@@ -93,6 +93,7 @@ pub enum Action {
         session: String,
         duplicate_of: Option<u32>,
         listener: Arc<SceneListenerState>,
+        scope: Option<Arc<crate::pulse::listener_grant::ListenerScope>>,
         features: u32,
     },
 
@@ -240,9 +241,13 @@ pub struct PulseServer {
 
     pub max_scene_listener_parcels: usize,
 
-    /// Wallets (lowercase) that may hold a scene listener; `None` admits any
+    /// Wallets (lowercase) that may hold a scene listener without a grant; `None` admits any
     /// authenticated wallet and is for embedded use only.
     pub scene_listener_wallets: Option<std::collections::HashSet<String>>,
+
+    /// Addresses (lowercase) whose signature a scene-listener grant may carry; empty refuses
+    /// every grant.
+    pub scene_listener_grant_signers: std::collections::HashSet<String>,
 
     /// Live connection limits and trusted source IPs. The whitelist also exempts the parcel
     /// budget and is read on every listener announcement, including established sessions.
@@ -333,6 +338,7 @@ impl PulseServer {
             max_realm_length: DEFAULT_MAX_REALM_LENGTH,
             max_scene_listener_parcels: scene_listener_max_parcels_from_env(),
             scene_listener_wallets: None,
+            scene_listener_grant_signers: std::collections::HashSet::new(),
             ip_limiter_options: IpLimiterOptions::default(),
             ip_limiter: IpLimiter::default(),
             flag_snapshots: None,
@@ -660,20 +666,26 @@ impl PulseServer {
             Admission::Deny(action) => return *action,
         };
 
-        if self
-            .scene_listener_wallets
-            .as_ref()
-            .is_some_and(|allowed| !allowed.contains(&admitted.wallet.to_ascii_lowercase()))
-        {
-            crate::pulse::metrics::handshake("legacy", "listener_not_allowed");
-            if let Some(state) = self.peers.get_mut(&peer) {
-                state.connection_state = PeerConnectionState::PendingDisconnect;
-            }
-            return Action::Reject {
-                reply: None,
-                reason: DisconnectReason::AuthFailed,
+        // A presented grant is always verified; without one only the allow-list admits.
+        let scope =
+            match &req.grant {
+                Some(grant) => match self.verify_listener_grant(grant, &admitted.session, now_ms) {
+                    Ok(scope) => Some(Arc::new(scope)),
+                    Err(error) => {
+                        crate::pulse::metrics::handshake("legacy", error.label());
+                        return self.refuse_listener_grant(peer);
+                    }
+                },
+                None => {
+                    if self.scene_listener_wallets.as_ref().is_some_and(|allowed| {
+                        !allowed.contains(&admitted.wallet.to_ascii_lowercase())
+                    }) {
+                        crate::pulse::metrics::handshake("legacy", "listener_not_allowed");
+                        return self.refuse_listener_grant(peer);
+                    }
+                    None
+                }
             };
-        }
 
         let enforce_budget = self.enforces_listener_budget(peer, &req.aoi);
         let Some(listener) = self.build_listener(&req.aoi, enforce_budget) else {
@@ -685,6 +697,14 @@ impl PulseServer {
                 reason: DisconnectReason::InvalidHandshakeField,
             };
         };
+
+        if scope
+            .as_ref()
+            .is_some_and(|scope| !scope.admits(&self.encoder, &req.aoi))
+        {
+            crate::pulse::metrics::handshake("legacy", "grant_out_of_scope");
+            return self.refuse_listener_grant(peer);
+        }
 
         if !self
             .ip_limiter
@@ -703,7 +723,35 @@ impl PulseServer {
             session: admitted.session,
             duplicate_of: admitted.duplicate_of,
             listener: Arc::new(listener),
+            scope,
             features: grantable_features(req.protocol_features & SERVER_FEATURES),
+        }
+    }
+
+    fn verify_listener_grant(
+        &self,
+        grant: &crate::protocol::pulse::decentraland::pulse::SceneListenerGrant,
+        session: &str,
+        now_ms: i64,
+    ) -> Result<crate::pulse::listener_grant::ListenerScope, crate::pulse::listener_grant::GrantError>
+    {
+        crate::pulse::listener_grant::verify(
+            grant,
+            &self.scene_listener_grant_signers,
+            &session.to_ascii_lowercase(),
+            now_ms,
+            &self.encoder,
+            self.max_scene_listener_parcels,
+        )
+    }
+
+    fn refuse_listener_grant(&mut self, peer: u32) -> Action {
+        if let Some(state) = self.peers.get_mut(&peer) {
+            state.connection_state = PeerConnectionState::PendingDisconnect;
+        }
+        Action::Reject {
+            reply: None,
+            reason: DisconnectReason::SceneListenerGrantRejected,
         }
     }
 
@@ -730,8 +778,31 @@ impl PulseServer {
             return self.reject_gameplay(peer, DisconnectReason::DiscreteEventRateExceeded);
         }
 
-        let enforce_budget = self.enforces_listener_budget(peer, &req.aoi);
-        let Some(updated) = self.build_listener(&req.aoi, enforce_budget) else {
+        let scope = self
+            .peers
+            .get(&peer)
+            .and_then(|state| state.scene_listener_scope.clone());
+        let aoi = match &scope {
+            Some(scope) => {
+                let (clipped, cut) = scope.clip(&self.encoder, &req.aoi);
+                if cut {
+                    crate::pulse::metrics::scene_listener_aoi_clipped();
+                }
+                clipped
+            }
+            None => req.aoi,
+        };
+        let updated = if aoi.is_empty() && scope.is_some() {
+            // clipped to nothing: observes nothing
+            Some(SceneListenerState::new(
+                HashMap::new(),
+                std::collections::HashSet::new(),
+            ))
+        } else {
+            let enforce_budget = self.enforces_listener_budget(peer, &aoi);
+            self.build_listener(&aoi, enforce_budget)
+        };
+        let Some(updated) = updated else {
             if let Some(state) = self.peers.get_mut(&peer) {
                 state.connection_state = PeerConnectionState::PendingDisconnect;
             }
@@ -1133,6 +1204,7 @@ impl PulseServer {
                 session,
                 duplicate_of,
                 listener,
+                scope,
                 features,
             } => {
                 if !self.peers.contains_key(&peer) {
@@ -1158,6 +1230,7 @@ impl PulseServer {
                     s.connection_state = PeerConnectionState::Authenticated;
                     s.features = features;
                     s.scene_listener = Some(listener);
+                    s.scene_listener_scope = scope;
                 }
 
                 self.pre_auth.release_on_promotion(peer);

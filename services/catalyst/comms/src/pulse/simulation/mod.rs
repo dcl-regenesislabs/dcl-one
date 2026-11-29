@@ -64,6 +64,10 @@ pub struct PeerState {
     /// handle rather than the parcel sets.
     pub scene_listener: Option<Arc<SceneListenerState>>,
 
+    /// The grant a scene listener was admitted with, pinned for the session; its updates are
+    /// clipped to it. `None` for a listener admitted without one.
+    pub scene_listener_scope: Option<Arc<crate::pulse::listener_grant::ListenerScope>>,
+
     /// Latched by accepted realm changes until this observer is simulated.
     pub observer_views_invalidated: bool,
     pub resync_requests: Option<HashMap<u32, u32>>,
@@ -82,6 +86,7 @@ impl PeerState {
             ip: None,
             features: 0,
             scene_listener: None,
+            scene_listener_scope: None,
             observer_views_invalidated: false,
             resync_requests: None,
         }

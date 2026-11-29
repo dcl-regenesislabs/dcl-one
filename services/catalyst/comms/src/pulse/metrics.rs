@@ -38,6 +38,7 @@ const CONNECTED: &str = "pulse_scene_listener_connected";
 const FORBIDDEN_DROPPED: &str = "pulse_scene_listener_forbidden_messages_dropped_total";
 const VISIBLE_SUBJECTS: &str = "pulse_scene_listener_visible_subjects";
 const PARCELS: &str = "pulse_scene_listener_parcels";
+const AOI_CLIPPED: &str = "pulse_scene_listener_aoi_clipped_total";
 const RESYNC_SEQ_GAP: &str = "pulse_resync_seq_gap";
 const HANDSHAKES: &str = "pulse_handshakes_total";
 pub(crate) const ENET_SOCKET_ERRORS: &str = "pulse_enet_socket_errors_total";
@@ -218,6 +219,10 @@ pub fn scene_listener_visible_subjects(n: usize) {
 
 pub fn scene_listener_parcels(n: usize) {
     histogram!(PARCELS).record(crate::casts::usize_f64(n));
+}
+
+pub fn scene_listener_aoi_clipped() {
+    counter!(AOI_CLIPPED).increment(1);
 }
 
 /// Tracks upstream Pulse `PulseMetrics.Simulation.RESYNC_SEQ_GAP_BUCKETS`; move it only in

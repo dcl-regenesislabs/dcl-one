@@ -205,6 +205,13 @@ def pre_push_steps(changed):
                 steps.append(Step('gateway smoke', 'docker load --input .cache/gateway-image && '
                                   'python3 infra/gateway/smoke.py --revision "$(git rev-parse HEAD)" '
                                   f'--arch {arch}', tools=('docker',)))
+    # Its full build runs in CI; locally the image's own inputs are checked to evaluate.
+    if touches(changed, 'infra/packages/scene-insights.nix', 'infra/packages/default.nix',
+               'infra/containers/images.nix', '.github/workflows/scene-insights-images.yml'):
+        system = image_system()
+        steps.append(Step('scene-insights image', None if system is None else
+                          f'nix eval --raw .#packages.{system}.image-scene-insights.drvPath',
+                          tools=('nix',)))
     bevy = triggered('bevy-explorer-ci.yml', changed, event='push')
     if bevy:
         steps.append(Step('bevy-explorer formatting', 'cd rendering/bevy-explorer/source && cargo fmt --all -- --check', tools=('cargo',)))

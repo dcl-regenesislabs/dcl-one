@@ -1,4 +1,4 @@
-{ pkgs, catalyst, cast-bot, message-router, sites, gateway, nginx, revision }:
+{ pkgs, catalyst, cast-bot, message-router, scene-insights, sites, gateway, nginx, revision }:
 let
   inherit (pkgs) lib;
   accounts = pkgs.runCommand "foundation-container-accounts" { } ''
@@ -87,6 +87,12 @@ in {
     ];
     ExposedPorts."8080/tcp" = { };
     StopSignal = "SIGQUIT";
+  };
+  # Its own image: the insights API scales apart from the node and holds only the telemetry
+  # store's reader password (docs/adr/2026-11-29-scene-insights-server.md).
+  image-scene-insights = image "foundation-scene-insights" scene-insights {
+    Entrypoint = [ "${lib.getExe scene-insights}" ];
+    ExposedPorts."5000/tcp" = { };
   };
   image-apis = apis image;
   image-sites = web image;

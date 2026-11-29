@@ -15,9 +15,16 @@ SPEC.loader.exec_module(publish)
 
 class PublicationTest(unittest.TestCase):
     def test_gateway_uses_its_own_artifacts_and_publishes_both_architectures(self):
+        self.check_own_component('gateway')
+
+    def test_scene_insights_uses_its_own_artifacts_and_publishes_both_architectures(self):
+        self.check_own_component('scene-insights')
+
+    def check_own_component(self, component):
         sha = 'a' * 40
+        variable = f'QUAY_{component.upper().replace("-", "_")}_REPOSITORY'
         env = {'GITHUB_SHA': sha, 'GITHUB_REF': 'refs/heads/main',
-               'QUAY_GATEWAY_REPOSITORY': 'quay.io/example/dcl-one-gateway',
+               variable: f'quay.io/example/dcl-one-{component}',
                'QUAY_USERNAME': 'example+test', 'QUAY_TOKEN': 'test-only'}
 
         def command(*args, **kwargs):
@@ -25,7 +32,7 @@ class PublicationTest(unittest.TestCase):
             if args[:2] == ('skopeo', 'inspect'):
                 arch = 'arm64' if '-arm64-' in args[3] else 'amd64'
                 self.assertEqual(args[3],
-                    f'docker-archive:/archives/gateway-image-linux-{arch}-{sha}/image.tar.gz')
+                    f'docker-archive:/archives/{component}-image-linux-{arch}-{sha}/image.tar.gz')
                 output = json.dumps({'architecture': arch, 'os': 'linux', 'config': {'Labels': {
                     'org.opencontainers.image.revision': sha}}})
             elif args[:2] == ('skopeo', 'copy'):
@@ -36,7 +43,7 @@ class PublicationTest(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, stdout=output)
 
         with patch.dict(publish.os.environ, env, clear=True), \
-                patch('sys.argv', ['image-publish.py', '/archives', '--component', 'gateway']), \
+                patch('sys.argv', ['image-publish.py', '/archives', '--component', component]), \
                 patch.object(publish, 'run', side_effect=command) as commands, \
                 patch('sys.stdout', new_callable=io.StringIO):
             publish.main()
@@ -44,11 +51,11 @@ class PublicationTest(unittest.TestCase):
         self.assertTrue(all(call[:2] == ('skopeo', 'inspect') for call in calls[:2]))
         copies = [call for call in calls if call[:2] == ('skopeo', 'copy')]
         self.assertEqual([call[-1] for call in copies], [
-            f'docker://quay.io/example/dcl-one-gateway:sha-{sha}-{arch}' for arch in ('amd64', 'arm64')])
+            f'docker://quay.io/example/dcl-one-{component}:sha-{sha}-{arch}' for arch in ('amd64', 'arm64')])
         indexes = [call for call in calls if call[:4] == ('docker', 'buildx', 'imagetools', 'create')]
         self.assertEqual(len(indexes), 1)
-        self.assertIn('quay.io/example/dcl-one-gateway:main', indexes[0])
-        self.assertIn(f'quay.io/example/dcl-one-gateway:sha-{sha}', indexes[0])
+        self.assertIn(f'quay.io/example/dcl-one-{component}:main', indexes[0])
+        self.assertIn(f'quay.io/example/dcl-one-{component}:sha-{sha}', indexes[0])
 
     def test_apis_and_sites_publish_both_architectures_from_renamed_artifacts(self):
         sha = 'a' * 40

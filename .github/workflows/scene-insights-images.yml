@@ -1,0 +1,159 @@
+name: Scene Insights / Images
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    # The catalyst.nix source fileset, and the image's own inputs.
+    paths:
+      - 'flake.*'
+      - 'rust-toolchain*'
+      - 'services/catalyst/**'
+      - '!services/catalyst/docs/**'
+      - 'schemas/**'
+      - 'apps/ui3/public/assets/event-default.webp'
+      - 'apps/dcl-scene-cli/Cargo.toml'
+      - 'apps/dcl-scene-cli/src/main.rs'
+      - 'library/dcl-*/**'
+      - 'library/vendor/rusty_enet/**'
+      - 'library/protocol/proto/**'
+      - 'library/catalyst-api/openapi/**'
+      - '.cargo/config.toml'
+      - 'infra/containers/images.nix'
+      - 'infra/packages/default.nix'
+      - 'infra/packages/catalyst.nix'
+      - 'infra/packages/patched-source.nix'
+      - 'infra/packages/scene-insights.nix'
+      - 'tooling/image-publish.py'
+      - 'tooling/tests/test_image_publish.py'
+      - '.github/workflows/scene-insights-images.yml'
+  pull_request:
+    paths:
+      - 'flake.*'
+      - 'rust-toolchain*'
+      - 'services/catalyst/**'
+      - '!services/catalyst/docs/**'
+      - 'schemas/**'
+      - 'apps/ui3/public/assets/event-default.webp'
+      - 'apps/dcl-scene-cli/Cargo.toml'
+      - 'apps/dcl-scene-cli/src/main.rs'
+      - 'library/dcl-*/**'
+      - 'library/vendor/rusty_enet/**'
+      - 'library/protocol/proto/**'
+      - 'library/catalyst-api/openapi/**'
+      - '.cargo/config.toml'
+      - 'infra/containers/images.nix'
+      - 'infra/packages/default.nix'
+      - 'infra/packages/catalyst.nix'
+      - 'infra/packages/patched-source.nix'
+      - 'infra/packages/scene-insights.nix'
+      - 'tooling/image-publish.py'
+      - 'tooling/tests/test_image_publish.py'
+      - '.github/workflows/scene-insights-images.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested scene insights image to Quay
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: scene-insights-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  arches:
+    # Pull requests build amd64 only unless an input that can differ by architecture changes.
+    runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        run: |
+          matrix='[{"arch":"amd64","runner":"ubuntu-26.04"},{"arch":"arm64","runner":"ubuntu-26.04-arm"}]'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+              'flake.*' 'rust-toolchain*' .cargo infra/packages infra/containers/images.nix \
+              'services/catalyst/rust-toolchain*' 'services/catalyst/Cargo.*' 'services/catalyst/**/Cargo.toml' \
+              'library/**/Cargo.toml' 'tooling/image-*' .github/workflows/scene-insights-images.yml; then
+            matrix='[{"arch":"amd64","runner":"ubuntu-26.04"}]'
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Image architectures: $matrix"
+  build:
+    needs: arches
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.arches.outputs.matrix) }}
+    runs-on: ${{ matrix.runner == 'ubuntu-26.04' && (vars.RUNNER_LINUX_X86 || 'ubuntu-26.04')
+      || matrix.runner == 'ubuntu-26.04-arm' && (vars.RUNNER_LINUX_ARM || 'ubuntu-26.04-arm')
+      || matrix.runner }}
+    # Compiles the scene insights share of the catalyst workspace from cold.
+    timeout-minutes: 90
+    steps:
+      - name: Preserve disk headroom on small runners
+        run: |
+          available=$(df --output=avail -B1 / | tail -n 1)
+          if [ "$available" -lt "$((50 * 1024 * 1024 * 1024))" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/share/swift /opt/ghc /usr/local/.ghcup
+          fi
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: Test the publication guards
+        run: python3 -m unittest discover -s tooling/tests -p test_image_publish.py -v
+      - name: Build the scene insights image
+        run: |
+          mkdir -p .cache/scene-insights-image
+          nix build .#image-scene-insights --out-link .cache/scene-insights-image/result -L
+          cp -L .cache/scene-insights-image/result .cache/scene-insights-image/image.tar.gz
+          docker load --input .cache/scene-insights-image/image.tar.gz
+      - name: Smoke test the exact image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          image=foundation-scene-insights:nix
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
+          docker run --rm --read-only --network none "$image" --help | grep -q SCENE_INSIGHTS_CLICKHOUSE_URL
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scene-insights-image-linux-${{ matrix.arch }}-${{ github.sha }}
+          path: .cache/scene-insights-image/image.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  publish:
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      ((github.event_name == 'push' && vars.QUAY_SCENE_INSIGHTS_REPOSITORY != '') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      QUAY_SCENE_INSIGHTS_REPOSITORY: ${{ vars.QUAY_SCENE_INSIGHTS_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scene-insights-image-linux-amd64-${{ github.sha }}
+          path: .cache/scene-insights-publish/scene-insights-image-linux-amd64-${{ github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scene-insights-image-linux-arm64-${{ github.sha }}
+          path: .cache/scene-insights-publish/scene-insights-image-linux-arm64-${{ github.sha }}
+      - name: Install the image transfer tool
+        run: sudo apt-get update && sudo apt-get install -y skopeo
+      - name: Publish the tested archives and verify both architectures
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
+        run: python3 tooling/image-publish.py .cache/scene-insights-publish --component scene-insights

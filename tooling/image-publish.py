@@ -11,7 +11,7 @@ import tempfile
 
 PLATFORMS = {'apis': ('amd64', 'arm64'), 'sites': ('amd64', 'arm64'), 'gateway': ('amd64', 'arm64'),
              'bevy-explorer-web': ('amd64', 'arm64'), 'bevy-explorer-headless': ('amd64',),
-             'sites-polygon-credits': ('amd64', 'arm64')}
+             'sites-polygon-credits': ('amd64', 'arm64'), 'scene-insights': ('amd64', 'arm64')}
 # A component built for one deployment (image-sites-polygon-credits): published into its base
 # component's repository under its own tag suffix, never under the base's tags.
 VARIANTS = {'sites-polygon-credits': ('sites', 'polygon-credits')}

@@ -200,6 +200,14 @@ class CiLocalTest(unittest.TestCase):
                      'rendering/bevy-explorer/patches/bevy/series/0001-scene-spawner.patch'):
             self.assertFalse(ci.triggered('bevy-explorer-headless.yml', {name}, event='push'), name)
 
+    def test_scene_insights_image_inputs_are_checked_to_evaluate(self):
+        changed = {'infra/packages/scene-insights.nix'}
+        self.assertTrue(ci.triggered('scene-insights-images.yml', changed))
+        self.assertTrue(ci.triggered('scene-insights-images.yml', {'services/catalyst/scene-insights/src/lib.rs'}))
+        self.assertIn('scene-insights image', [step.name for step in ci.pre_push_steps(changed)])
+        self.assertNotIn('scene-insights image',
+                         [step.name for step in ci.pre_push_steps({'services/catalyst/comms/src/lib.rs'})])
+
     def test_gateway_edits_select_explorer_contract_but_not_application_images(self):
         changed = {'infra/gateway/gateway.py'}
         self.assertTrue(ci.triggered('gateway-images.yml', changed))

@@ -1,13 +1,14 @@
 //! The Pulse scene-listener grant (channels contract "Pulse scene-listener grant"): the realm,
 //! scene, parcels and engine session address a listener may observe, signed EIP-191 by the
-//! authoritative key, for 60 minutes.
+//! authoritative key. Pulse refuses an `Expiration` past 60 min + 30 s, so grants live 55 min to
+//! absorb clock skew.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 
 use crate::assignment::Parcel;
 
 pub const HEADER: &str = "Decentraland scene listener grant";
-pub const LIFETIME: chrono::Duration = chrono::Duration::minutes(60);
+pub const LIFETIME: chrono::Duration = chrono::Duration::minutes(55);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Grant {
@@ -103,7 +104,7 @@ mod tests {
                 at() + LIFETIME
             )
             .unwrap(),
-            "Decentraland scene listener grant\nVersion: 1\nRealm: boedo.dcl.eth\nSceneId: bafkreiScene\nSession: 0xabcdef0123456789abcdef0123456789abcdef01\nParcels: -1,5;1,-2;1,0\nExpiration: 2026-11-28T13:00:00Z"
+            "Decentraland scene listener grant\nVersion: 1\nRealm: boedo.dcl.eth\nSceneId: bafkreiScene\nSession: 0xabcdef0123456789abcdef0123456789abcdef01\nParcels: -1,5;1,-2;1,0\nExpiration: 2026-11-28T12:55:00Z"
         );
     }
 
@@ -150,5 +151,157 @@ mod tests {
             key.address()
         );
         assert!(!grant.payload.ends_with('\n'));
+    }
+
+    /// Pulse's verifier (`comms::pulse::listener_grant::{verify, parse}` at #2797, commit
+    /// c013830ed8576b31a22d4fbc91e42e74348b690e), copied here until it is on main: the signer,
+    /// the seven lines in order, a lowercase realm and session, unique parcels within the
+    /// limit, and an expiration within the lifetime plus skew.
+    fn pulse_verify(
+        payload: &str,
+        signature: &str,
+        signer: &str,
+        session: &str,
+        now_ms: i64,
+        max_parcels: usize,
+    ) -> Result<(String, String, usize), &'static str> {
+        const SKEW_MS: i64 = 30_000;
+        const MAX_LIFETIME_MS: i64 = 60 * 60 * 1000;
+        if !signature.starts_with("0x") {
+            return Err("malformed");
+        }
+        let recovered =
+            dcl_auth::recover_address(payload.as_bytes(), signature).map_err(|_| "signature")?;
+        if recovered.to_ascii_lowercase() != signer {
+            return Err("signer");
+        }
+        let mut lines = payload.split('\n');
+        if lines.next() != Some(HEADER) {
+            return Err("malformed");
+        }
+        let mut field = |name: &str| {
+            lines
+                .next()
+                .and_then(|l| l.strip_prefix(name))
+                .and_then(|l| l.strip_prefix(": "))
+                .map(str::to_owned)
+                .ok_or("malformed")
+        };
+        if field("Version")? != "1" {
+            return Err("malformed");
+        }
+        let realm = field("Realm")?;
+        let scene_id = field("SceneId")?;
+        let granted = field("Session")?;
+        let parcels = field("Parcels")?;
+        let expiration = field("Expiration")?;
+        if lines.next().is_some()
+            || realm.is_empty()
+            || realm != realm.to_lowercase()
+            || scene_id.is_empty()
+        {
+            return Err("malformed");
+        }
+        let address = granted.strip_prefix("0x").is_some_and(|h| {
+            h.len() == 40 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        });
+        if !address {
+            return Err("malformed");
+        }
+        let expires = DateTime::parse_from_rfc3339(&expiration)
+            .map_err(|_| "malformed")?
+            .timestamp_millis();
+        let mut set = std::collections::HashSet::new();
+        for parcel in parcels.split(';') {
+            let (x, z) = parcel.split_once(',').ok_or("malformed")?;
+            let xz: (i32, i32) = (
+                x.parse().map_err(|_| "malformed")?,
+                z.parse().map_err(|_| "malformed")?,
+            );
+            if !set.insert(xz) || set.len() > max_parcels {
+                return Err("malformed");
+            }
+        }
+        if now_ms > expires + SKEW_MS || expires > now_ms + MAX_LIFETIME_MS + SKEW_MS {
+            return Err("expired");
+        }
+        if granted != session {
+            return Err("session");
+        }
+        Ok((realm, scene_id, set.len()))
+    }
+
+    #[test]
+    fn pulse_s_verifier_accepts_the_grant() {
+        let key = dcl_auth::Wallet::from_hex(
+            "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
+        )
+        .unwrap();
+        let session = "0xAbCdEf0123456789aBcDeF0123456789ABCDEF01";
+        let parcels = [
+            Parcel { x: 1, y: 0 },
+            Parcel { x: 0, y: 0 },
+            Parcel { x: 1, y: 0 },
+        ];
+        let now = at();
+        let grant = sign(
+            &key,
+            "Boedo.dcl.eth",
+            "bafkreiscene",
+            session,
+            &parcels,
+            now,
+        )
+        .unwrap();
+        let now_ms = now.timestamp_millis();
+        let lower = session.to_lowercase();
+        assert_eq!(
+            pulse_verify(
+                &grant.payload,
+                &grant.signature,
+                &key.address(),
+                &lower,
+                now_ms,
+                300
+            ),
+            Ok(("boedo.dcl.eth".into(), "bafkreiscene".into(), 2))
+        );
+        // Pulse's clock up to 5 minutes behind the controller's still accepts the grant.
+        let behind = |minutes: i64| now_ms - minutes * 60 * 1000;
+        let check = |now_ms| {
+            pulse_verify(
+                &grant.payload,
+                &grant.signature,
+                &key.address(),
+                &lower,
+                now_ms,
+                300,
+            )
+        };
+        assert!(check(behind(5)).is_ok());
+        assert_eq!(check(behind(6)), Err("expired"));
+        assert_eq!(
+            pulse_verify(
+                &grant.payload,
+                &grant.signature,
+                &key.address(),
+                "0x0000000000000000000000000000000000000001",
+                now_ms,
+                300
+            ),
+            Err("session")
+        );
+        assert_eq!(
+            pulse_verify(
+                &grant.payload,
+                &grant.signature,
+                &key.address(),
+                &lower,
+                now_ms,
+                1
+            ),
+            Err("malformed"),
+            "over PULSE_SCENE_LISTENER_MAX_PARCELS"
+        );
     }
 }

@@ -222,25 +222,32 @@ pub struct Exporter {
 }
 
 impl Exporter {
-    pub fn new(endpoint: &str, token_path: PathBuf, timeout: Duration) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+    pub fn new(
+        endpoint: &url::Url,
+        token_path: PathBuf,
+        timeout: Duration,
+    ) -> anyhow::Result<Self> {
         Ok(Self {
             timeout,
-            http,
-            endpoint: endpoint.trim().trim_end_matches('/').to_owned(),
+            http: crate::http_client()?,
+            endpoint: endpoint.as_str().trim_end_matches('/').to_owned(),
             token_path,
         })
     }
 
     /// `signal` is `logs` or `metrics`; false (counted) on any failure. Logs are retried on
     /// 429, 502, 503, 504 and connection errors within the export deadline (each carries
-    /// `dcl.event.id` for dedupe); metrics never are, since a repeated sum would double.
-    pub async fn export(&self, signal: &'static str, body: &Value) -> bool {
+    /// `dcl.event.id` for dedupe); metrics never are, since a repeated sum would double. The
+    /// export ends by its timeout or `until`, whichever comes first.
+    pub async fn export(
+        &self,
+        signal: &'static str,
+        body: &Value,
+        until: Option<tokio::time::Instant>,
+    ) -> bool {
         let retry = signal == "logs";
         let deadline = tokio::time::Instant::now() + self.timeout;
+        let deadline = until.map_or(deadline, |until| until.min(deadline));
         let mut backoff = Duration::from_millis(100);
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -425,7 +432,7 @@ mod tests {
 
     async fn collector(
         statuses: Vec<u16>,
-    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    ) -> (url::Url, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::sync::{Arc, Mutex};
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let script = Arc::new(Mutex::new(statuses));
@@ -452,7 +459,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (format!("http://{addr}"), seen)
+        (format!("http://{addr}").parse().unwrap(), seen)
     }
 
     fn token() -> PathBuf {
@@ -465,18 +472,18 @@ mod tests {
     async fn logs_are_retried_on_overload_and_metrics_are_not() {
         let (endpoint, seen) = collector(vec![503, 429, 502, 200, 503]).await;
         let exporter = Exporter::new(&endpoint, token(), Duration::from_secs(5)).unwrap();
-        assert!(exporter.export("logs", &json!({})).await);
+        assert!(exporter.export("logs", &json!({}), None).await);
         assert_eq!(
             seen.lock().unwrap().len(),
             4,
             "three retries, then delivered"
         );
-        assert!(!exporter.export("metrics", &json!({})).await);
+        assert!(!exporter.export("metrics", &json!({}), None).await);
         assert_eq!(seen.lock().unwrap().len(), 5, "a sum is never sent twice");
         // a refusal is final for logs too
         let (endpoint, seen) = collector(vec![400]).await;
         let exporter = Exporter::new(&endpoint, token(), Duration::from_secs(5)).unwrap();
-        assert!(!exporter.export("logs", &json!({})).await);
+        assert!(!exporter.export("logs", &json!({}), None).await);
         assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
@@ -485,7 +492,7 @@ mod tests {
         let (endpoint, seen) = collector(vec![503; 100]).await;
         let exporter = Exporter::new(&endpoint, token(), Duration::from_millis(400)).unwrap();
         let started = std::time::Instant::now();
-        assert!(!exporter.export("logs", &json!({})).await);
+        assert!(!exporter.export("logs", &json!({}), None).await);
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(seen.lock().unwrap().len() >= 2);
     }

@@ -124,12 +124,7 @@ impl Limiter {
             self.dropped_bytes += bytes;
             self.window_start.get_or_insert(now_ms);
         }
-        let notice = if self.notice_due(now_ms) {
-            self.take_summary(now_ms)
-        } else {
-            None
-        };
-        (allowed, notice)
+        (allowed, self.sweep(now_ms))
     }
 
     /// The pending notice once its interval has passed.

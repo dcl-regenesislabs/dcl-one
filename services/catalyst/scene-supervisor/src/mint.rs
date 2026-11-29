@@ -145,13 +145,8 @@ enum ReadError {
 
 impl MintClient {
     pub fn new(url: url::Url, token_path: PathBuf, policy: Policy) -> anyhow::Result<Self> {
-        // in-cluster calls that carry a token never go through a proxy
-        let http = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
         Ok(Self {
-            http,
+            http: crate::http_client()?,
             url,
             token_path,
             policy,
@@ -323,6 +318,11 @@ impl MintClient {
                 Attempt::StaleEngine(expected)
             }
             (409, "superseded") => Attempt::Fail(MintError::Superseded),
+            // `terminating` includes a pod held for the failure cooldown: exiting 78 again is
+            // what the contract asks, and the kubelet's back-off spaces the retries
+            (403, "not-assigned" | "image-not-pinned" | "terminating") => {
+                Attempt::Fail(MintError::Fatal(format!("{status} {code}")))
+            }
             (429, _) => {
                 let wait = match retry_after {
                     Some(seconds) => Duration::from_secs(seconds)

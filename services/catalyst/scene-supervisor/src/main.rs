@@ -32,8 +32,11 @@ async fn main() {
         .with_target(false)
         .json()
         .init();
-    let code = match setup().await {
-        Ok(setup) => run(setup, shutdown_signal()).await,
+    // installed first: as PID 1 the process would otherwise ignore SIGTERM until they are
+    let signals = shutdown_signals();
+    let (listener_failed, failed) = tokio::sync::oneshot::channel();
+    let code = match setup(listener_failed).await {
+        Ok(setup) => run(setup, shutdown(signals, failed)).await,
         Err(e) => {
             tracing::error!(error = %e, "scene supervisor setup failed");
             exit::SETUP
@@ -42,7 +45,7 @@ async fn main() {
     std::process::exit(code);
 }
 
-async fn setup() -> anyhow::Result<Setup> {
+async fn setup(listener_failed: tokio::sync::oneshot::Sender<()>) -> anyhow::Result<Setup> {
     let cli = Cli::parse();
     cli.check()?;
     let meta = SceneMeta::load(&cli.annotations)?;
@@ -54,7 +57,8 @@ async fn setup() -> anyhow::Result<Setup> {
         async move {
             if let Err(e) = metrics::serve(listener, handle, readiness).await {
                 tracing::error!(error = %e, "the health listener stopped");
-                std::process::exit(exit::SETUP);
+                // ends the run through its drain and telemetry flush
+                let _ = listener_failed.send(());
             }
         }
     });
@@ -99,17 +103,30 @@ async fn setup() -> anyhow::Result<Setup> {
     })
 }
 
-async fn shutdown_signal() {
+type Signals = Option<(tokio::signal::unix::Signal, tokio::signal::unix::Signal)>;
+
+fn shutdown_signals() -> Signals {
     use tokio::signal::unix::{SignalKind, signal};
-    let (Ok(mut interrupt), Ok(mut term)) = (
+    match (
         signal(SignalKind::interrupt()),
         signal(SignalKind::terminate()),
-    ) else {
-        tracing::error!("installing signal handlers");
-        return std::future::pending().await;
+    ) {
+        (Ok(interrupt), Ok(term)) => Some((interrupt, term)),
+        _ => {
+            tracing::error!("installing signal handlers");
+            None
+        }
+    }
+}
+
+/// SIGTERM or SIGINT, or the health listener failing; resolves to the exit code.
+async fn shutdown(signals: Signals, listener_failed: tokio::sync::oneshot::Receiver<()>) -> i32 {
+    let Some((mut interrupt, mut term)) = signals else {
+        return exit::SETUP;
     };
     tokio::select! {
-        _ = interrupt.recv() => {}
-        _ = term.recv() => {}
+        _ = interrupt.recv() => exit::TERMINATED,
+        _ = term.recv() => exit::TERMINATED,
+        Ok(()) = listener_failed => exit::SETUP,
     }
 }

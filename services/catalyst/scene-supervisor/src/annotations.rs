@@ -80,10 +80,15 @@ impl SceneMeta {
     }
 }
 
+/// `x,y` as the controller writes it: each an optional `-` and 1 to 10 digits (an `i64`).
 fn is_parcel(value: &str) -> bool {
-    let mut parts = value.split(',');
-    let ok = |p: Option<&str>| p.is_some_and(|p| p.parse::<i32>().is_ok());
-    ok(parts.next()) && ok(parts.next()) && parts.next().is_none()
+    let number = |p: &str| {
+        let digits = p.strip_prefix('-').unwrap_or(p);
+        (1..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+    };
+    value
+        .split_once(',')
+        .is_some_and(|(x, y)| number(x) && number(y))
 }
 
 /// The kubelet writes one `key="value"` per line, the value quoted as Go's `%q`.
@@ -206,6 +211,11 @@ mod tests {
             SceneMeta::parse(&text),
             Err(AnnotationsError::Malformed(BASE_PARCEL))
         ));
+        assert!(is_parcel("-9999999999,0"));
+        assert!(is_parcel("2147483648,-150"));
+        for bad in ["12345678901,0", "1,2,3", "1, 2", "+1,2", ",1", "-,1"] {
+            assert!(!is_parcel(bad), "{bad}");
+        }
         let text = sample_file("bafk/../x");
         assert!(matches!(
             SceneMeta::parse(&text),

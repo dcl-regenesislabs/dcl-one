@@ -17,7 +17,7 @@ use crate::engine::{BridgeEvent, Commands, Starts};
 use crate::exit;
 use crate::metrics::Readiness;
 use crate::mint::{EngineStart, Kind, MintClient, MintError, Minted};
-use crate::protocol::{Command, Event, Grant};
+use crate::protocol::{Command, Event, LogGate};
 use crate::telemetry::Telemetry;
 use crate::telemetry::otlp::Severity;
 
@@ -137,24 +137,25 @@ enum Step {
 }
 
 impl Supervisor {
-    /// Runs until a terminal outcome or `shutdown`; returns the exit code after flushing
-    /// telemetry.
+    /// Runs until a terminal outcome or `shutdown` (which yields its own exit code); returns
+    /// the exit code after flushing telemetry.
     pub async fn run(
         self,
         mut events: mpsc::Receiver<BridgeEvent>,
-        shutdown: impl std::future::Future<Output = ()>,
+        shutdown: impl std::future::Future<Output = i32>,
     ) -> i32 {
         let this = Arc::new(self);
         let (mint_tx, mut mint_rx) = mpsc::channel::<Minting>(16);
         let mut session: Option<Session> = None;
         tokio::pin!(shutdown);
+        let mut heartbeat = tokio::time::interval(crate::metrics::HEARTBEAT);
         let code = loop {
             let redial_due = session.as_ref().and_then(|s| s.redial_due);
             let add_due = session.as_ref().and_then(|s| s.add_due);
             let step = tokio::select! {
-                () = &mut shutdown => {
-                    tracing::info!("shutting down");
-                    break exit::TERMINATED;
+                code = &mut shutdown => {
+                    tracing::info!(code, "shutting down");
+                    break code;
                 }
                 event = events.recv() => match event {
                     Some(event) => this.on_bridge(event, &mut session, &mint_tx),
@@ -175,6 +176,10 @@ impl Supervisor {
                     if let Some(s) = session.as_mut() {
                         this.send_add(s);
                     }
+                    Step::Continue
+                }
+                _ = heartbeat.tick() => {
+                    this.readiness.beat();
                     Step::Continue
                 }
             };
@@ -268,8 +273,9 @@ impl Supervisor {
     }
 
     fn ours(&self, scene: &str) -> bool {
+        static GATE: LogGate = LogGate::new("foreign_scene");
         let ours = scene == self.meta.entity_hash;
-        if !ours {
+        if !ours && GATE.allow() {
             tracing::warn!(scene = %crate::protocol::sanitize(scene), "event for another scene ignored");
         }
         ours
@@ -322,7 +328,11 @@ impl Supervisor {
                     Severity::Warn,
                     "scene room disconnected; reconnecting with a fresh adapter",
                 );
-                if s.added && s.redial.is_none() && s.redial_due.is_none() {
+                if s.added
+                    && s.redial.is_none()
+                    && s.redial_due.is_none()
+                    && s.pending_add.is_none()
+                {
                     let due = s.last_redial.map(|at| at + self.throttles.redial);
                     match due {
                         Some(due) if due > Instant::now() => s.redial_due = Some(due),
@@ -381,9 +391,11 @@ impl Supervisor {
                 Step::Continue
             }
             Event::Error { scene, error } => {
+                static GATE: LogGate = LogGate::new("engine_error");
                 if scene
                     .as_deref()
                     .is_none_or(|scene| scene == self.meta.entity_hash)
+                    && GATE.allow()
                 {
                     tracing::error!(%error, "engine error");
                 }
@@ -533,7 +545,9 @@ impl Supervisor {
                 self.send_add(s);
             }
             Purpose::Redial => {
-                s.commands.send(&Command::AddScene {
+                // the engine reports a disconnect once, so a re-dial its stdin could not take
+                // yet is retried like the first `add-scene`
+                s.pending_add = Some(Command::AddScene {
                     scene_id,
                     urn: self.meta.urn.clone(),
                     realm: self.meta.realm.clone(),
@@ -543,6 +557,7 @@ impl Supervisor {
                     credits_delegation: None,
                     pulse_grant: None,
                 });
+                self.send_add(s);
             }
             Purpose::Storage => {
                 if let Some(delegation) = minted.storage_delegation {
@@ -570,13 +585,8 @@ impl Supervisor {
             }
             Purpose::Grant => {
                 if let Some(grant) = minted.pulse_grant {
-                    s.commands.send(&Command::PulseGrantResponse {
-                        scene_id,
-                        grant: Grant {
-                            payload: grant.payload,
-                            signature: grant.signature,
-                        },
-                    });
+                    s.commands
+                        .send(&Command::PulseGrantResponse { scene_id, grant });
                 }
             }
         }
@@ -681,7 +691,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_add_scene_the_engine_cannot_take_yet_is_retried() {
+    async fn add_scenes_the_engine_cannot_take_yet_are_retried() {
         let dir = std::env::temp_dir().join(format!("ssv-add-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("token"), "t").unwrap();
@@ -715,6 +725,7 @@ mod tests {
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
         let task = tokio::spawn(supervisor.run(events_rx, async move {
             let _ = stop_rx.await;
+            exit::TERMINATED
         }));
         events_tx
             .send(BridgeEvent::Connected {
@@ -733,14 +744,35 @@ mod tests {
             .unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
         // the engine starts reading: the next retry gets through
-        let line = tokio::task::spawn_blocking(move || {
-            rx.recv_timeout(Duration::from_secs(5))
-                .map(|outgoing| outgoing.line)
+        let (line, rx) = tokio::task::spawn_blocking(move || {
+            let line = rx
+                .recv_timeout(Duration::from_secs(5))
+                .map(|outgoing| outgoing.line);
+            (line, rx)
         })
         .await
-        .unwrap()
-        .expect("add-scene was never retried");
+        .unwrap();
+        let line = line.expect("add-scene was never retried");
         assert!(line.contains("\"type\":\"add-scene\""), "{line}");
+        // the engine reports a lost room once: a re-dial it cannot take yet is retried too
+        events_tx
+            .send(BridgeEvent::Control {
+                incarnation: 1,
+                event: Event::RoomDisconnected { scene: HASH.into() },
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (line, rx) = tokio::task::spawn_blocking(move || {
+            let line = rx.recv_timeout(Duration::from_secs(5)).map(|o| o.line);
+            (line, rx)
+        })
+        .await
+        .unwrap();
+        let line = line.expect("the re-dial was never retried");
+        assert!(line.contains("\"type\":\"add-scene\""), "{line}");
+        assert!(!line.contains("storageDelegation"), "{line}");
+        drop(rx);
         let _ = stop_tx.send(());
         assert_eq!(task.await.unwrap(), exit::TERMINATED);
         drop(events_tx);

@@ -126,6 +126,43 @@ pub fn sanitize(text: &str) -> String {
         .collect()
 }
 
+/// Bounds the supervisor's own logs of engine output at one site: at most
+/// [`LogGate::PER_MINUTE`] a minute, the rest counted, so an engine cannot flood stdout.
+pub struct LogGate {
+    site: &'static str,
+    window: std::sync::Mutex<Option<(std::time::Instant, u32)>>,
+}
+
+impl LogGate {
+    pub const PER_MINUTE: u32 = 10;
+
+    pub const fn new(site: &'static str) -> Self {
+        Self {
+            site,
+            window: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// True when this line may be logged.
+    pub fn allow(&self) -> bool {
+        let now = std::time::Instant::now();
+        let mut window = self
+            .window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (start, count) = match *window {
+            Some((start, count)) if now.duration_since(start).as_secs() < 60 => (start, count),
+            _ => (now, 0),
+        };
+        let allowed = count < Self::PER_MINUTE;
+        *window = Some((start, count.saturating_add(1)));
+        if !allowed {
+            crate::metrics::engine_log_suppressed(self.site);
+        }
+        allowed
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct Grant {
     pub payload: String,
@@ -191,6 +228,15 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_gate_lets_a_bounded_number_through() {
+        let gate = LogGate::new("test");
+        let allowed = (0..LogGate::PER_MINUTE * 3)
+            .filter(|_| gate.allow())
+            .count();
+        assert_eq!(allowed, LogGate::PER_MINUTE as usize);
+    }
 
     #[test]
     fn classifies_by_prefix() {

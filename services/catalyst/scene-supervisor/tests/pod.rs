@@ -301,7 +301,7 @@ async fn start(options: Options) -> Pod {
         telemetry: telemetry::Config {
             exporter: Some(
                 Exporter::new(
-                    &format!("http://{otlp_addr}/"),
+                    &format!("http://{otlp_addr}/").parse().unwrap(),
                     dir.join("telemetry-token"),
                     Duration::from_secs(2),
                 )
@@ -332,6 +332,7 @@ async fn start(options: Options) -> Pod {
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let task = tokio::spawn(run(setup, async move {
         let _ = rx.await;
+        exit::TERMINATED
     }));
     Pod {
         dir,
@@ -690,6 +691,15 @@ async fn fatal_refusals_exit_78() {
             Arc::new(|_: &Value, _| error(StatusCode::FORBIDDEN, "not-assigned")),
             1,
         ),
+        // stamped `failed-at`: each kubelet restart in the cooldown is refused once
+        (
+            Arc::new(|_: &Value, _| error(StatusCode::FORBIDDEN, "terminating")),
+            1,
+        ),
+        (
+            Arc::new(|_: &Value, _| error(StatusCode::FORBIDDEN, "image-not-pinned")),
+            1,
+        ),
         (
             Arc::new(|_: &Value, _| error(StatusCode::FORBIDDEN, "stale-engine")),
             6,
@@ -852,6 +862,7 @@ exit 3"#
         .arg("-c")
         .arg(script)
         .env("SCENE_CONTROL_DIR", &pod.dir)
+        .kill_on_drop(true)
         .spawn()
         .unwrap();
     eventually("readiness", || pod.readiness.get()).await;

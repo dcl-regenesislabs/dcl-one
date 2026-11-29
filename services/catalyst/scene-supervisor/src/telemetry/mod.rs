@@ -37,6 +37,7 @@ const METRIC_MAX_PENDING: usize = 2_000;
 const METRIC_MAX_BATCH: usize = 500;
 const MAX_BODY_UTF16: usize = 32 * 1024;
 const NOTICE_INTERVAL_MS: u64 = 10_000;
+const SHUTDOWN_MARGIN: Duration = Duration::from_millis(500);
 
 /// Cadences; the defaults are the legacy exporter's.
 #[derive(Clone, Debug)]
@@ -190,7 +191,7 @@ impl Telemetry {
             let mut tick = tokio::time::interval(timings.log_flush);
             loop {
                 tick.tick().await;
-                this.flush_logs().await;
+                this.flush_logs(None).await;
             }
         });
         let this = self.clone();
@@ -199,7 +200,7 @@ impl Telemetry {
             tick.tick().await;
             loop {
                 tick.tick().await;
-                this.flush_metrics().await;
+                this.flush_metrics(None).await;
             }
         });
         let this = self.clone();
@@ -250,11 +251,16 @@ impl Telemetry {
         }
     }
 
-    async fn flush_logs(&self) {
+    /// Exports the queued logs. The periodic flush exports one batch set at a time; the final
+    /// flush (`until` set) does not wait for one in flight, since each takes its own records.
+    async fn flush_logs(&self, until: Option<tokio::time::Instant>) {
         let Some(exporter) = &self.0.exporter else {
             return;
         };
-        let _one = self.0.flush.lock().await;
+        let _one = match until {
+            None => Some(self.0.flush.lock().await),
+            Some(_) => None,
+        };
         loop {
             let batch: Vec<LogRecord> = {
                 let mut state = self.state();
@@ -265,13 +271,15 @@ impl Telemetry {
                 return;
             }
             let body = otlp::logs_body(&self.0.resource, &self.0.scene, &batch);
-            exporter.export("logs", &body).await;
+            if !exporter.export("logs", &body, until).await {
+                metrics::logs_dropped("export_failed", u64::try_from(batch.len()).unwrap_or(0));
+            }
             let mut state = self.state();
             state.pending_logs = state.pending_logs.saturating_sub(batch.len());
         }
     }
 
-    async fn flush_metrics(&self) {
+    async fn flush_metrics(&self, until: Option<tokio::time::Instant>) {
         let Some(exporter) = &self.0.exporter else {
             return;
         };
@@ -285,7 +293,7 @@ impl Telemetry {
                 return;
             }
             if let Some(body) = otlp::metrics_body(&self.0.resource, &self.0.scene, &batch)
-                && !exporter.export("metrics", &body).await
+                && !exporter.export("metrics", &body, until).await
             {
                 metrics::metric_snapshots_dropped(
                     "export_failed",
@@ -297,7 +305,8 @@ impl Telemetry {
         }
     }
 
-    /// Drains pending notices and flushes what is queued, within the shutdown budget.
+    /// Drains pending notices and flushes what is queued, within the shutdown budget: the final
+    /// exports end by it even when a periodic one is in flight or the collector hangs.
     pub async fn stop(&self) {
         {
             let now = self.monotonic_ms();
@@ -310,11 +319,13 @@ impl Telemetry {
         if !self.enabled() {
             return;
         }
+        let until = tokio::time::Instant::now() + self.0.timings.shutdown;
         let flushed = async {
-            self.flush_logs().await;
-            self.flush_metrics().await;
+            self.flush_logs(Some(until)).await;
+            self.flush_metrics(Some(until)).await;
         };
-        if tokio::time::timeout(self.0.timings.shutdown, flushed)
+        // the exports end by `until`; the margin covers reading the token
+        if tokio::time::timeout(self.0.timings.shutdown + SHUTDOWN_MARGIN, flushed)
             .await
             .is_err()
         {
@@ -414,6 +425,74 @@ impl TelemetrySink for Telemetry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::annotations::sample_file;
+
+    /// A collector that never answers holds a periodic export; the final flush still ends by
+    /// the shutdown budget, and its failed batch is counted.
+    #[test]
+    fn the_final_flush_ends_within_the_shutdown_budget() {
+        let recorder = crate::metrics::test_recorder();
+        let handle = recorder.handle();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        dcl_metrics::with_local_recorder(&recorder, || {
+            runtime.block_on(async {
+                let app = axum::Router::new().route(
+                    "/v1/{signal}",
+                    axum::routing::post(|| async {
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        axum::http::StatusCode::OK
+                    }),
+                );
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+                let token = std::env::temp_dir().join(format!("ssv-tt-{}", uuid::Uuid::new_v4()));
+                std::fs::write(&token, "t").unwrap();
+                let endpoint = format!("http://{addr}").parse().unwrap();
+                let telemetry = Telemetry::new(
+                    &SceneMeta::parse(&sample_file("bafkreiscene")).unwrap(),
+                    Config {
+                        exporter: Some(
+                            Exporter::new(&endpoint, token.clone(), Duration::from_secs(8))
+                                .unwrap(),
+                        ),
+                        limits: Limits::default(),
+                        timings: Timings {
+                            shutdown: Duration::from_millis(300),
+                            ..Timings::default()
+                        },
+                        service_name: "s".into(),
+                        instance_id: "i".into(),
+                        environment: "dev".into(),
+                    },
+                );
+                telemetry.engine_log(Severity::Info, "in the periodic export");
+                let periodic = tokio::spawn({
+                    let telemetry = telemetry.clone();
+                    async move { telemetry.flush_logs(None).await }
+                });
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                telemetry.engine_log(Severity::Error, "the last line");
+                let started = Instant::now();
+                telemetry.stop().await;
+                assert!(
+                    started.elapsed() < Duration::from_secs(2),
+                    "{:?}",
+                    started.elapsed()
+                );
+                periodic.abort();
+                std::fs::remove_file(token).unwrap();
+            });
+        });
+        let text = handle.render();
+        assert!(
+            text.contains(r#"telemetry_logs_dropped_total{reason="export_failed"} 1"#),
+            "{text}"
+        );
+    }
 
     #[test]
     fn bodies_are_normalized_and_bounded() {

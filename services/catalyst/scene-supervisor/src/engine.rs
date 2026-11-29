@@ -451,8 +451,11 @@ fn route(
                 .blocking_send(BridgeEvent::Control { incarnation, event })
                 .is_ok(),
             None => {
+                static GATE: protocol::LogGate = protocol::LogGate::new("unparsable");
                 metrics::engine_line_dropped("unparsable");
-                tracing::warn!(line = %protocol::sanitize(raw), "unparsable control event");
+                if GATE.allow() {
+                    tracing::warn!(line = %protocol::sanitize(raw), "unparsable control event");
+                }
                 true
             }
         },

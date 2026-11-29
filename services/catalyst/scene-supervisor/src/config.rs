@@ -46,7 +46,7 @@ pub struct Cli {
 
     /// The collector's OTLP/HTTP base URL; telemetry export is off when unset.
     #[arg(long, env = "OTEL_EXPORTER_OTLP_ENDPOINT")]
-    pub otlp_endpoint: Option<String>,
+    pub otlp_endpoint: Option<url::Url>,
 
     /// The projected token with audience `scene-telemetry`.
     #[arg(
@@ -123,8 +123,7 @@ impl Cli {
             matches!(self.mint_url.scheme(), "http" | "https"),
             "MINT_URL must be http or https"
         );
-        if let Some(endpoint) = &self.otlp_endpoint {
-            let url = url::Url::parse(endpoint.trim())?;
+        if let Some(url) = &self.otlp_endpoint {
             anyhow::ensure!(
                 matches!(url.scheme(), "http" | "https"),
                 "OTEL_EXPORTER_OTLP_ENDPOINT must be http or https"

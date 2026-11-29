@@ -44,6 +44,15 @@ use mint::MintClient;
 use supervisor::{Supervisor, Throttles};
 use telemetry::Telemetry;
 
+/// The client for the mint endpoint and the collector: in-cluster calls that carry a token
+/// never go through a proxy or follow a redirect.
+pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
 /// Everything [`run`] needs, built by `main` from [`config::Cli`] or by tests.
 pub struct Setup {
     pub meta: SceneMeta,
@@ -55,8 +64,9 @@ pub struct Setup {
 }
 
 /// Creates the FIFOs, starts the bridge and telemetry, and supervises until a terminal
-/// outcome or `shutdown`. Returns the process exit code.
-pub async fn run(setup: Setup, shutdown: impl Future<Output = ()>) -> i32 {
+/// outcome or `shutdown`, which resolves to the exit code to end with. Returns the process
+/// exit code.
+pub async fn run(setup: Setup, shutdown: impl Future<Output = i32>) -> i32 {
     if let Err(e) = setup.paths.create_fifos() {
         tracing::error!(error = %e, "creating the control FIFOs");
         return exit::SETUP;

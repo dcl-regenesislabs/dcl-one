@@ -36,6 +36,12 @@ const COMMANDS_DROPPED: CounterFamily<0> = CounterFamily::new(
     Some(Unit::Count),
     &[],
 );
+const ENGINE_LOGS_SUPPRESSED: CounterFamily<1> = CounterFamily::new(
+    "scene_supervisor_engine_logs_suppressed_total",
+    "Supervisor log lines about engine output left out over the per-minute bound, by site.",
+    Some(Unit::Count),
+    &["site"],
+);
 const READY: GaugeFamily<0> = GaugeFamily::new(
     "scene_supervisor_scene_ready",
     "1 while the current engine has the scene live.",
@@ -78,6 +84,7 @@ const FAMILIES: &[Descriptor] = &[
     ENGINE_CONNECTIONS.descriptor,
     ENGINE_LINES_DROPPED.descriptor,
     COMMANDS_DROPPED.descriptor,
+    ENGINE_LOGS_SUPPRESSED.descriptor,
     READY.descriptor,
     LOGS_DROPPED.descriptor,
     EXPORT_FAILURES.descriptor,
@@ -102,6 +109,10 @@ pub fn command_dropped() {
     COMMANDS_DROPPED.handle([]).increment(1);
 }
 
+pub fn engine_log_suppressed(site: &'static str) {
+    ENGINE_LOGS_SUPPRESSED.handle([site]).increment(1);
+}
+
 pub fn logs_dropped(reason: &'static str, count: u64) {
     LOGS_DROPPED.handle([reason]).increment(count);
 }
@@ -122,14 +133,36 @@ pub fn stats_rejected(reason: &'static str) {
     STATS_REJECTED.handle([reason]).increment(1);
 }
 
-/// The startup and readiness answers, and the readiness gauge.
+/// A control loop that has not beaten for this long is not alive; it beats every
+/// [`HEARTBEAT`].
+pub const LIVENESS_STALE: std::time::Duration = std::time::Duration::from_secs(30);
+pub const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The liveness, startup and readiness answers, and the readiness gauge.
 #[derive(Clone, Default)]
 pub struct Readiness {
     ready: Arc<AtomicBool>,
     started: Arc<AtomicBool>,
+    beat: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
 
 impl Readiness {
+    /// The control loop is turning.
+    pub fn beat(&self) {
+        *self
+            .beat
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
+    }
+
+    /// Alive unless the control loop has beaten and then stopped for [`LIVENESS_STALE`].
+    pub fn alive(&self) -> bool {
+        self.beat
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_none_or(|at| at.elapsed() < LIVENESS_STALE)
+    }
+
     pub fn set(&self, ready: bool) {
         self.ready.store(ready, Ordering::Release);
         READY.handle([]).set(if ready { 1.0 } else { 0.0 });
@@ -149,10 +182,12 @@ impl Readiness {
     }
 }
 
-pub fn prometheus_builder() -> PrometheusBuilder {
+/// A recorder with the supervisor's series, for `dcl_metrics::with_local_recorder`.
+#[cfg(test)]
+pub(crate) fn test_recorder() -> dcl_metrics::PrometheusRecorder {
     Registry::new(&[FAMILIES])
-        .and_then(|registry| registry.builder(PrometheusBuilder::new()))
-        .unwrap_or_else(|_| PrometheusBuilder::new())
+        .and_then(|registry| registry.build_recorder(PrometheusBuilder::new()))
+        .expect("the supervisor's series register")
 }
 
 /// Installs the process recorder once at startup.
@@ -166,7 +201,19 @@ pub fn router(handle: PrometheusHandle, readiness: Readiness) -> axum::Router {
     use axum::routing::get;
     axum::Router::new()
         .route("/metrics", get(move || dcl_metrics::render(handle.clone())))
-        .route("/health/live", get(|| async { "alive" }))
+        .route("/health/live", {
+            let readiness = readiness.clone();
+            get(move || {
+                let alive = readiness.alive();
+                async move {
+                    if alive {
+                        (StatusCode::OK, "alive")
+                    } else {
+                        (StatusCode::SERVICE_UNAVAILABLE, "control loop stalled")
+                    }
+                }
+            })
+        })
         .route("/health/started", {
             let readiness = readiness.clone();
             get(move || {
@@ -235,7 +282,7 @@ mod tests {
 
     #[tokio::test]
     async fn readiness_follows_the_scene_and_series_render() {
-        let recorder = prometheus_builder().build_recorder();
+        let recorder = test_recorder();
         let handle = recorder.handle();
         let readiness = Readiness::default();
         dcl_metrics::with_local_recorder(&recorder, || {
@@ -262,6 +309,15 @@ mod tests {
         );
         readiness.set_started();
         assert_eq!(get(&app, "/health/started").await.0, StatusCode::OK);
+        assert_eq!(get(&app, "/health/live").await.0, StatusCode::OK);
+        *readiness.beat.lock().unwrap() =
+            std::time::Instant::now().checked_sub(LIVENESS_STALE + LIVENESS_STALE);
+        assert_eq!(
+            get(&app, "/health/live").await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        readiness.beat();
+        assert_eq!(get(&app, "/health/live").await.0, StatusCode::OK);
         readiness.ready.store(false, Ordering::Release);
         assert_eq!(
             get(&app, "/health/ready").await.0,

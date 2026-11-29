@@ -128,6 +128,7 @@ impl ReconnectPolicy {
                 | PulseDisconnect::InvalidHandshakeField
                 | PulseDisconnect::PacketCorrupted
                 | PulseDisconnect::InvalidSceneListenerField
+                | PulseDisconnect::SceneListenerGrantRejected
                 | PulseDisconnect::Unknown(_) => return Next::Dead,
                 PulseDisconnect::None
                 | PulseDisconnect::Graceful

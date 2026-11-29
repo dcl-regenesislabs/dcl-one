@@ -133,6 +133,9 @@ pub enum PulseDisconnect {
     /// `SceneListenerUpdate` carried an invalid AoI (no rects, inverted/out-of-range rect, or over
     /// the server's parcel budget). The AoI in force when it arrived is untouched.
     InvalidSceneListenerField,
+    /// The scene-listener grant was refused (missing, expired, wrongly signed or bound, or the
+    /// AoI outside it). Never retried with the same grant.
+    SceneListenerGrantRejected,
     /// A code this client build doesn't recognise. Treated as terminal to be safe.
     Unknown(u32),
 }
@@ -166,6 +169,7 @@ impl PulseDisconnect {
             17 => Self::IpConnectionLimitExceeded,
             18 => Self::SceneListenerIpLimitExceeded,
             19 => Self::InvalidSceneListenerField,
+            20 => Self::SceneListenerGrantRejected,
             other => Self::Unknown(other),
         }
     }

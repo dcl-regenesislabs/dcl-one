@@ -7,6 +7,8 @@
 
 mod app;
 mod logs;
+mod pulse_grant;
+pub use pulse_grant::{grant_control_event, starting_event};
 mod stats;
 pub use stats::{scene_stats_sample, source_window_seconds, EmittedSceneStats};
 #[cfg(target_arch = "wasm32")]

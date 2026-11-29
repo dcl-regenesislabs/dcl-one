@@ -238,6 +238,9 @@ enum ControlCommand {
         /// its parcels from 0,0, so this is what tells two cohosted worlds' `0,0` apart — and
         /// getting it wrong is silent, not loud, which is why it is not optional.
         realm: String,
+        /// Pulse scene-listener grant; required for the engine's listener in orchestrated mode.
+        #[serde(rename = "pulseGrant")]
+        pulse_grant: Option<comms::pulse::grant::ListenerGrant>,
     },
     RemoveScene {
         #[serde(rename = "sceneId")]
@@ -252,6 +255,13 @@ enum ControlCommand {
         #[serde(rename = "sceneId")]
         scene_id: Option<String>,
         delegation: Option<String>,
+    },
+    /// Answers `pulse-grant-request` with a new grant for that scene.
+    #[serde(rename = "pulse-grant-response")]
+    PulseGrantResponse {
+        #[serde(rename = "sceneId")]
+        scene_id: Option<String>,
+        grant: Option<comms::pulse::grant::ListenerGrant>,
     },
 }
 
@@ -404,6 +414,7 @@ fn main() -> AppExit {
         wallet.is_guest(),
         "orchestrated engine must run with a guest wallet"
     );
+    let starting = webgpu_build::headless::starting_event(&args.realm, &wallet);
 
     webgpu_build::headless::assemble(
         &mut app,
@@ -479,6 +490,7 @@ fn main() -> AppExit {
                     reap_terminal_scene_rooms,
                     report_disconnected_scene_rooms,
                     project_server_scene_rooms,
+                    emit_pulse_grant_events,
                 ),
             )
             .add_systems(
@@ -489,7 +501,9 @@ fn main() -> AppExit {
                     emit_failed_scene_status,
                 ),
             );
-        ctl_emit(&serde_json::json!({"type": "starting", "realm": args.realm}));
+        // the Pulse listener opens a session only with a grant from the orchestrator
+        app.insert_resource(comms::pulse::grant::PulseListenerGrants::required());
+        ctl_emit(&starting);
     } else if args.server_mode {
         // before the scene loads: the lifecycle spawns the SceneHash, loading starts next frame
         app.add_systems(
@@ -891,6 +905,7 @@ fn drain_control_commands(
     scenes: Query<&RendererSceneContext>,
     mut delegations: ResMut<StorageDelegations>,
     config: Res<AppConfig>,
+    mut grants: ResMut<comms::pulse::grant::PulseListenerGrants>,
 ) {
     let store_delegation = |scene_id: &str, encoded: &str, delegations: &mut StorageDelegations| {
         match StorageDelegation::parse(encoded, &map_realm_name(&config.home_realm())) {
@@ -930,9 +945,18 @@ fn drain_control_commands(
                 adapter,
                 storage_delegation,
                 realm,
+                pulse_grant,
             } => {
                 if let Some(encoded) = &storage_delegation {
                     store_delegation(&scene_id, encoded, &mut delegations);
+                }
+                // a re-sent add-scene keeps the grant it does not replace
+                match pulse_grant {
+                    Some(grant) => grants.set(&scene_id, grant),
+                    None if !grants.has(&scene_id) => ctl_emit(&serde_json::json!({
+                        "type": "error", "scene": scene_id, "error": "pulse grant missing"
+                    })),
+                    None => {}
                 }
                 scene_realms.0.insert(scene_id.clone(), realm);
                 ctl_emit(&serde_json::json!({"type": "scene-added", "scene": scene_id}));
@@ -975,6 +999,7 @@ fn drain_control_commands(
                 orch.wanted.remove(&scene_id);
                 orch.removed.insert(scene_id.clone());
                 delegations.by_scene.remove(&scene_id);
+                grants.remove(&scene_id);
                 scene_realms.0.remove(&scene_id);
                 // the crdt context is NOT despawned here: the scene tears down over the
                 // following frames and must still resolve it; reap_scene_contexts
@@ -997,7 +1022,26 @@ fn drain_control_commands(
                     store_delegation(scene_id, encoded, &mut delegations);
                 }
             }
+            ControlCommand::PulseGrantResponse { scene_id, grant } => {
+                // only for a scene still hosted
+                if let (Some(scene_id), Some(grant)) = (scene_id, grant) {
+                    if orch.wanted.contains_key(&scene_id) {
+                        grants.set(&scene_id, grant);
+                    }
+                }
+            }
         }
+    }
+}
+
+/// Tell the orchestrator what the Pulse listener needs from it: a new grant, a refused one, or
+/// a scene whose fresh grant was refused too.
+fn emit_pulse_grant_events(mut grants: ResMut<comms::pulse::grant::PulseListenerGrants>) {
+    if !grants.has_events() {
+        return;
+    }
+    for event in grants.drain_events() {
+        ctl_emit(&webgpu_build::headless::grant_control_event(&event));
     }
 }
 

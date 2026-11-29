@@ -3576,6 +3576,7 @@ dependencies = [
  "bevy_kira_audio",
  "bimap",
  "bitflags 2.13.1",
+ "chrono",
  "cid",
  "clap",
  "common",

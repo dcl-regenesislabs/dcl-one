@@ -1,0 +1,45 @@
+[package]
+name = "catalyst-scene-insights"
+version.workspace = true
+edition = "2024"
+description = "Scene insights: the creator read API over the multiplayer scene telemetry store (logs, live tail, executions, metrics)"
+publish = false
+
+[lib]
+name = "catalyst_scene_insights"
+path = "src/lib.rs"
+
+# Its own deployment, never linked into `catalyst`.
+[[bin]]
+name = "catalyst-scene-insights"
+path = "src/main.rs"
+
+[dependencies]
+catalyst-shared = { path = "../shared" }
+dcl-auth.workspace = true
+dcl-http.workspace = true
+tokio.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+clap.workspace = true
+uuid.workspace = true
+base64.workspace = true
+moka.workspace = true
+futures.workspace = true
+parking_lot.workspace = true
+ipnet.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util.workspace = true
+
+[lints]
+workspace = true

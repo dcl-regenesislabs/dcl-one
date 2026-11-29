@@ -1,0 +1,286 @@
+//! Every query against a real ClickHouse that has the scene telemetry schema loaded
+//! (`scene_logs`, `otel_metrics_gauge`, `otel_metrics_sum`). It skips unless
+//! `SCENE_INSIGHTS_TEST_CLICKHOUSE_URL` is set; `SCENE_INSIGHTS_TEST_CLICKHOUSE_USER`,
+//! `_PASSWORD` and `_DATABASE` (default `scene_telemetry`) name a user that may also insert. Each
+//! run writes under fresh scene keys, so it can share a store with other runs.
+
+#![allow(clippy::unwrap_used, reason = "test support")]
+
+use std::time::Duration;
+
+use catalyst_scene_insights::cursor::TailPosition;
+use catalyst_scene_insights::queries::{self, LogFilters, LogRow, MetricKind, Order, Series};
+use catalyst_scene_insights::range::Range;
+use catalyst_scene_insights::store::{Store, StoreConfig};
+
+struct Env {
+    url: String,
+    user: String,
+    password: String,
+    database: String,
+}
+
+fn env() -> Option<Env> {
+    let var = |name: &str| std::env::var(format!("SCENE_INSIGHTS_TEST_CLICKHOUSE_{name}")).ok();
+    Some(Env {
+        url: var("URL")?,
+        user: var("USER").unwrap_or_else(|| "default".into()),
+        password: var("PASSWORD").unwrap_or_default(),
+        database: var("DATABASE").unwrap_or_else(|| "scene_telemetry".into()),
+    })
+}
+
+async fn exec(env: &Env, sql: String) {
+    let mut url = reqwest::Url::parse(&format!("{}/", env.url.trim_end_matches('/'))).unwrap();
+    url.query_pairs_mut().append_pair("database", &env.database);
+    let response = reqwest::Client::new()
+        .post(url)
+        .header("X-ClickHouse-User", &env.user)
+        .header("X-ClickHouse-Key", &env.password)
+        .body(sql)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    assert!(status.is_success(), "{}", response.text().await.unwrap());
+}
+
+fn log_values(
+    key: &str,
+    ts_ns: i64,
+    seq: u64,
+    severity: u8,
+    body: &str,
+    execution: &str,
+    id: u128,
+) -> String {
+    format!(
+        "(fromUnixTimestamp64Nano(toInt64({ts_ns})), toDateTime(intDiv({ts_ns}, 1000000000)), {severity}, '', '{body}', \
+'{key}', 'bafyentity', '{execution}', toUUID('{}'), {seq}, 'scene-pod-a', 'scene')",
+        uuid::Uuid::from_u128(id)
+    )
+}
+
+#[tokio::test]
+async fn every_query_runs_on_the_store_and_stays_in_its_scene() {
+    let Some(env) = env() else {
+        return;
+    };
+    let run = uuid::Uuid::new_v4().simple().to_string();
+    let key = format!("world:test-{run}.dcl.eth:0,0");
+    let other = format!("world:test-{run}.dcl.eth:9,9");
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let t0 = (now_ms - 120_000) * 1_000_000;
+
+    // Three lines of the scene (two in the same nanosecond, told apart by Seq) and one of another.
+    exec(
+        &env,
+        format!(
+            "INSERT INTO scene_logs (Timestamp, TimestampTime, SeverityNumber, SeverityText, Body, SceneKey, \
+EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
+            log_values(&key, t0, 1, 9, "player joined", "exec-1", 1),
+            log_values(&key, t0 + 1_000_000_000, 2, 17, "boom 50% off", "exec-1", 2),
+            log_values(&key, t0 + 1_000_000_000, 3, 13, "careful", "exec-2", 3),
+            log_values(&other, t0 + 2_000_000_000, 1, 17, "boom elsewhere", "exec-9", 4),
+        ),
+    )
+    .await;
+    let metric_attrs = |k: &str, exec: &str| {
+        format!(
+            "map('dcl.scene.key', '{k}', 'dcl.execution.id', '{exec}', 'dcl.scene.entity_id', 'bafyentity')"
+        )
+    };
+    exec(
+        &env,
+        format!(
+            "INSERT INTO otel_metrics_gauge (ServiceName, MetricName, MetricUnit, Attributes, TimeUnix, Value) VALUES \
+('svc', 'dcl.scene.mem.heap_used', 'bytes', {}, fromUnixTimestamp64Nano(toInt64({t0})), 10), \
+('svc', 'dcl.scene.mem.heap_used', 'bytes', {}, fromUnixTimestamp64Nano(toInt64({})), 30), \
+('svc', 'dcl.scene.mem.heap_used', 'bytes', {}, fromUnixTimestamp64Nano(toInt64({t0})), 999)",
+            metric_attrs(&key, "exec-1"),
+            metric_attrs(&key, "exec-1"),
+            t0 + 1_000_000_000,
+            metric_attrs(&other, "exec-9"),
+        ),
+    )
+    .await;
+    exec(
+        &env,
+        format!(
+            "INSERT INTO otel_metrics_sum (ServiceName, MetricName, MetricUnit, Attributes, TimeUnix, Value, AggregationTemporality, IsMonotonic) VALUES \
+('svc', 'dcl.scene.logs.lines', '1', {}, fromUnixTimestamp64Nano(toInt64({t0})), 20, 1, true), \
+('svc', 'not.a.scene.metric', '1', {}, fromUnixTimestamp64Nano(toInt64({t0})), 1, 1, true)",
+            metric_attrs(&key, "exec-2"),
+            metric_attrs(&key, "exec-2"),
+        ),
+    )
+    .await;
+
+    let store = Store::new(StoreConfig {
+        url: env.url.clone(),
+        user: env.user.clone(),
+        password: env.password.clone(),
+        database: env.database.clone(),
+        max_concurrent: 4,
+        query_timeout: Duration::from_secs(10),
+    })
+    .unwrap();
+    assert!(store.ping().await);
+    let range = Range {
+        from_ms: now_ms - 600_000,
+        to_ms: now_ms,
+    };
+
+    // Newest first, two per page, then the rest after the cursor.
+    let page: Vec<LogRow> = store
+        .rows(&queries::search_logs(
+            &key,
+            range,
+            &LogFilters::default(),
+            Order::Desc,
+            None,
+            2,
+            8192,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.iter().map(|r| r.seq).collect::<Vec<_>>(), [3, 2]);
+    let rest: Vec<LogRow> = store
+        .rows(&queries::search_logs(
+            &key,
+            range,
+            &LogFilters::default(),
+            Order::Desc,
+            Some(page[1].search_cursor()),
+            10,
+            8192,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        rest.iter().map(|r| r.message.as_str()).collect::<Vec<_>>(),
+        ["player joined"]
+    );
+
+    let filters = LogFilters {
+        min_level: Some(2),
+        sources: vec!["scene".into()],
+        execution: Some("exec-1".into()),
+        text: Some("50% OFF".into()),
+    };
+    let hits: Vec<LogRow> = store
+        .rows(&queries::search_logs(
+            &key,
+            range,
+            &filters,
+            Order::Asc,
+            None,
+            10,
+            4,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        (hits[0].level, hits[0].message.as_str(), hits[0].truncated),
+        (3, "boom", 1)
+    );
+
+    let executions: Vec<queries::ExecutionRow> = store
+        .rows(&queries::executions(&key, range, None, 100))
+        .await
+        .unwrap();
+    let mut ids: Vec<_> = executions
+        .iter()
+        .map(|e| (e.execution_id.as_str(), e.lines))
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [("exec-1", 2), ("exec-2", 1)]);
+
+    // The tail: from a minute back, every line of the scene and none of the other.
+    let start: Vec<queries::StartRow> = store.rows(&queries::tail_start(&key, 0)).await.unwrap();
+    assert!((start[0].start_ms - chrono::Utc::now().timestamp_millis()).abs() < 60_000);
+    let retention_s = (now_ms - 7 * 86_400_000) / 1000;
+    let polled: Vec<LogRow> = store
+        .rows(&queries::tail_poll(
+            &key,
+            TailPosition::after_inserted(now_ms - 60_000),
+            retention_s,
+            0,
+            2,
+            8192,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(polled.len(), 2);
+    let after: Vec<LogRow> = store
+        .rows(&queries::tail_poll(
+            &key,
+            polled[1].tail_position(),
+            retention_s,
+            0,
+            10,
+            8192,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(after.len(), 1);
+    assert!(
+        polled
+            .iter()
+            .chain(&after)
+            .all(|r| !r.message.contains("elsewhere"))
+    );
+    let replay: Vec<LogRow> = store
+        .rows(&queries::tail_replay(
+            &key,
+            start[0].start_ms + 60_000,
+            retention_s,
+            2,
+            8192,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(replay.iter().map(|r| r.seq).collect::<Vec<_>>(), [3, 2]);
+
+    let names: Vec<queries::MetricNameRow> = store
+        .rows(&queries::metric_names(&key, range, Some("svc"), 100))
+        .await
+        .unwrap();
+    assert_eq!(
+        names
+            .iter()
+            .map(|n| (n.name.as_str(), n.kind.as_str(), n.unit.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("dcl.scene.logs.lines", "sum", "1"),
+            ("dcl.scene.mem.heap_used", "gauge", "bytes")
+        ]
+    );
+    let series = |kind, metric, execution| Series {
+        kind,
+        metric,
+        range,
+        step_s: 3600,
+        execution,
+        service: None,
+        max_buckets: 1500,
+    };
+    let gauge: Vec<queries::BucketRow> = store
+        .rows(&queries::metric_series(
+            &key,
+            &series(MetricKind::Gauge, "dcl.scene.mem.heap_used", Some("exec-1")),
+        ))
+        .await
+        .unwrap();
+    let total: f64 = gauge.iter().filter_map(|b| b.b).fold(0.0, f64::max);
+    assert_eq!(total, 30.0, "the other scene's 999 is never read");
+    let sum: Vec<queries::BucketRow> = store
+        .rows(&queries::metric_series(
+            &key,
+            &series(MetricKind::Sum, "dcl.scene.logs.lines", None),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(sum.iter().filter_map(|b| b.a).sum::<f64>(), 20.0);
+}

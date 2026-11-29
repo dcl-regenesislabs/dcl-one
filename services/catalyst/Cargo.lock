@@ -2161,6 +2161,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalyst-scene-insights"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.23.1",
+ "catalyst-shared",
+ "chrono",
+ "clap",
+ "dcl-auth",
+ "dcl-http",
+ "futures",
+ "http-body-util",
+ "ipnet",
+ "moka",
+ "parking_lot",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "catalyst-shared"
 version = "0.1.0"
 dependencies = [

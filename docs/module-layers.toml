@@ -17,6 +17,8 @@ shared = 3
 # conformance fixtures the tests share; depends on nothing in the app
 testing = 3
 config = 4
+# the scene insights API: its own process over shared, reading the telemetry store and the node's public routes
+scene_insights = 4
 storage = 4
 price = 4
 chain_index = 4

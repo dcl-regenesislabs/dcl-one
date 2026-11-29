@@ -9,6 +9,14 @@
 //! dropped at the end; the profile contract runs on the process's scratch
 //! database. Both skip without the variable.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,6 +25,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode, header};
 use bytes::Bytes;
+use catalyst_shared::test_keys::ENTITY_KEY;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -34,8 +43,7 @@ use crate::shared::signed_fetch::{
 use crate::storage::Storage;
 use crate::validator::fake_chain::{self, FakeChain, Query, Reply};
 
-/// Hardhat accounts #0 and #1: the LAND owner and a stranger.
-const OWNER_KEY: &str = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+/// Hardhat account #1, a stranger to the LAND that `ENTITY_KEY` (account #0) owns.
 const STRANGER_KEY: &str = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 
 fn key(hex: &str) -> PrivateKeySigner {
@@ -49,6 +57,10 @@ fn address(signer: &PrivateKeySigner) -> String {
 /// An entity file signed by `signer`: its bytes, id and auth chain.
 async fn signed_entity(signer: &PrivateKeySigner, entity: Value) -> (Bytes, String, Value) {
     let bytes = Bytes::from(serde_json::to_vec(&entity).unwrap());
+    signed_entity_bytes(signer, bytes).await
+}
+
+async fn signed_entity_bytes(signer: &PrivateKeySigner, bytes: Bytes) -> (Bytes, String, Value) {
     let id = hash_bytes_v1(&bytes);
     let signature = signer
         .sign_message(id.as_bytes())
@@ -218,11 +230,14 @@ fn attach(
             ..Default::default()
         },
     );
-    let deployer =
-        WriteDeployer::with_optional_eip1654(state.pool.clone(), state.storage.clone(), None)
-            .with_land_authz(land)
-            .with_validator(Arc::new(sources))
-            .with_denylist(state.denylist.clone());
+    let deployer = WriteDeployer::new(
+        state.pool.clone(),
+        state.storage.clone(),
+        None,
+        Arc::new(sources),
+    )
+    .with_land_authz(land)
+    .with_denylist(state.denylist.clone());
     assert!(state.attach_writes(enabled, Arc::new(deployer)));
 }
 
@@ -399,6 +414,43 @@ async fn the_write_routes_answer_their_gates_in_order() {
 /// `SYNC_SOURCE` names a peer (its default does) the node is an unsynced copy
 /// of that peer and keeps the bootstrapping refusal; with no source at all (an
 /// island or a journey node) it is its own authority and a deploy passes.
+/// `READ_ONLY=true` refuses the write routes with upstream's not-found even
+/// on a node whose write path is attached and on (the refusal wins), and
+/// the console's toggle cannot lift it.
+#[tokio::test]
+async fn read_only_refuses_writes_whatever_the_switch_and_toggle_say() {
+    let settings = Settings {
+        read_only: true,
+        ..Settings::for_tests()
+    };
+    let node = deploying_node("read-only-env", settings).await;
+    let router = node.router();
+    assert!(node.state.writes_enabled() && node.state.is_read_only());
+    let not_found = (StatusCode::NOT_FOUND, Bytes::from_static(b"Not found"));
+    let chain = json!([{"type": "SIGNER", "payload": "0xabc"}]);
+    assert!(
+        node.state.set_read_only(false),
+        "the toggle answers the value in force"
+    );
+    for req in [
+        deploy_request("/content/entities", "bafy", &chain, &[]),
+        deploy_request("/entities", "bafy", &chain, &[]),
+        Request::delete("/scenes/0,0").body(Body::empty()).unwrap(),
+        Request::get("/content/entities")
+            .body(Body::empty())
+            .unwrap(),
+    ] {
+        let (status, _, body) = call(&router, req).await;
+        assert_eq!((status, body), not_found);
+    }
+
+    // Without it the same node takes the deploy as far as the deployer.
+    let open = deploying_node("read-only-off", Settings::for_tests()).await;
+    assert!(!open.state.is_read_only());
+    let (status, _, _) = call(&open.router(), form_request("203.0.113.40", &entity_form())).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn serve_unsynced_takes_deploys_only_with_no_sync_source() {
     for (i, (source, takes_deploys)) in [
@@ -515,6 +567,58 @@ async fn an_unsynced_copy_takes_the_deploy_types_it_names() {
     );
 }
 
+/// A synced node takes a deploy of a type once that type bootstrapped: a
+/// partially synced node (`PHASED_SYNC`, profiles still bootstrapping) takes a
+/// scene and refuses a profile, and a `Failed` sync refuses both.
+#[tokio::test]
+async fn a_deploy_waits_until_its_type_bootstrapped() {
+    let node = TestNode::without_db("deploy-type-gate").await;
+    attach(&node.state, true, None, None);
+    let entity = |kind: &str| {
+        Bytes::from(
+            json!({"version": "v3", "type": kind, "pointers": ["0x00000000000000000000000000000000000000aa"],
+                   "timestamp": chrono::Utc::now().timestamp_millis(), "content": [], "metadata": {}})
+            .to_string(),
+        )
+    };
+    let partial = SyncState::PartiallySynced {
+        ready_types: vec!["scene".into()],
+    };
+    for (state, kind, taken) in [
+        (partial.clone(), "scene", true),
+        (partial, "profile", false),
+        (SyncState::Failed, "scene", false),
+        (SyncState::Syncing, "profile", true),
+    ] {
+        node.state.sync.set_state(state.clone());
+        let file = entity(kind);
+        let id = crate::auth::hash_bytes_v1(&file);
+        let (status, _, body) = call(
+            &node.router(),
+            deploy_request(
+                "/content/entities",
+                &id,
+                &unsigned_chain(&id),
+                &[(&id, &file)],
+            ),
+        )
+        .await;
+        let refused = (status, json_of(&body))
+            == (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": writes::BOOTSTRAPPING_MESSAGE}),
+            );
+        assert_eq!(!refused, taken, "{state:?} {kind}: {status} {body:?}");
+        if taken {
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{state:?} {kind}: passed the gate to validation: {body:?}"
+            );
+        }
+    }
+}
+
 /// Pointers are lowercased as the entity file is read, so two that differ
 /// only by case are the same pointer twice.
 #[tokio::test]
@@ -545,94 +649,6 @@ async fn pointers_differing_only_by_case_are_repeated() {
     );
 }
 
-/// A switch that is on still waits for the restore stamps: a stale backup
-/// stamp answers the content 503 naming the stamp and its age, on the
-/// deploy and the unpublish alike, before the read-only and bootstrapping
-/// gates; a fresh one lets the request on to them.
-#[tokio::test]
-async fn a_stale_restore_stamp_holds_content_writes_and_names_it() {
-    use crate::shared::writes::restore::{
-        lab::{HOUR, StampLab},
-        scoped,
-    };
-    let node = TestNode::without_db("write-gates-held").await;
-    let router = node.router();
-    attach(&node.state, true, None, None);
-    let chain = json!([{"type": "SIGNER", "payload": "0xabc"}]);
-    let lab = StampLab::fresh();
-    scoped(lab.stamps.clone(), async {
-        let (_, _, body) = call(
-            &router,
-            deploy_request("/content/entities", "bafy", &chain, &[]),
-        )
-        .await;
-        assert_eq!(
-            json_of(&body),
-            json!({"error": writes::BOOTSTRAPPING_MESSAGE}),
-            "fresh stamps pass the request on to the next gate"
-        );
-        lab.advance(30 * HOUR);
-        let held = "content writes are held on this node: the last complete backup (backup.json) is 31 h old, past WRITES_BACKUP_MAX_AGE_HOURS=26";
-        let (status, headers, body) = call(
-            &router,
-            deploy_request("/content/entities", "bafy", &chain, &[]),
-        )
-        .await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(headers[header::RETRY_AFTER], "3600");
-        assert_eq!(json_of(&body), json!({"error": held}));
-        let (status, _, body) = call(
-            &router,
-            Request::delete("/content/scenes/0,0")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(
-            (status, json_of(&body)),
-            (StatusCode::SERVICE_UNAVAILABLE, json!({"error": held}))
-        );
-    })
-    .await;
-}
-
-/// Content stores blobs: a backup that left them out (`--no-blobs`) holds
-/// its writes, naming the stamp.
-#[tokio::test]
-async fn a_backup_without_blobs_holds_content_writes() {
-    use crate::shared::writes::restore::{Stamp, lab::StampLab, scoped};
-    let node = TestNode::without_db("write-gates-no-blobs").await;
-    let router = node.router();
-    attach(&node.state, true, None, None);
-    let chain = json!([{"type": "SIGNER", "payload": "0xabc"}]);
-    let lab = StampLab::fresh();
-    lab.write_json(
-        Stamp::Backup,
-        json!({
-            "kind": "backup",
-            "completed_at": (lab.now() - chrono::Duration::hours(1)).to_rfc3339(),
-            "snapshot": "20261002T020000Z",
-            "manifest_sha256": "ab",
-            "blobs": { "included": false },
-        }),
-    );
-    scoped(lab.stamps.clone(), async {
-        let (status, _, body) = call(
-            &router,
-            deploy_request("/content/entities", "bafy", &chain, &[]),
-        )
-        .await;
-        assert_eq!(
-            (status, json_of(&body)),
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                json!({"error": "content writes are held on this node: the last complete backup (backup.json) left the blobs out (backup.sh --no-blobs)"})
-            )
-        );
-    })
-    .await;
-}
-
 /// A database of its own, created from `CATALYST_TEST_DATABASE_URL` with
 /// schema.sql applied; dropped by [`OwnDb::drop_now`].
 struct OwnDb {
@@ -642,7 +658,7 @@ struct OwnDb {
 }
 
 impl OwnDb {
-    async fn create(tag: &str) -> Option<Self> {
+    async fn create() -> Option<Self> {
         let base = std::env::var("CATALYST_TEST_DATABASE_URL").ok()?;
         let opts: PgConnectOptions = base.parse().unwrap();
         let admin = PgPoolOptions::new()
@@ -650,26 +666,8 @@ impl OwnDb {
             .connect_with(opts.database("postgres"))
             .await
             .unwrap();
-        let name = format!(
-            "catalyst_test_{tag}_{}",
-            &uuid::Uuid::new_v4().simple().to_string()[..12]
-        );
-        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
-            .execute(&admin)
-            .await
-            .unwrap();
-        let mut url = url::Url::parse(&base).unwrap();
-        url.set_path(&format!("/{name}"));
-        let pool = crate::db::connect_pool(
-            url.as_str(),
-            &crate::db::PoolSettings {
-                max_connections: 6,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        crate::db::apply_schema(&pool).await.unwrap();
+        let pool = crate::db::scratch::isolated_pool(6).await?;
+        let name = pool.connect_options().get_database().unwrap().to_string();
         Some(Self { admin, name, pool })
     }
 
@@ -723,24 +721,22 @@ async fn index_land_events(pool: &PgPool, grants: &[(&'static str, (i32, i32), &
                 account: transfer.then(|| address.to_string()),
                 operator: (!transfer).then(|| address.to_string()),
                 approved: None,
+                from_address: None,
+                tx_hash: None,
             }
         })
         .collect();
     let mut conn = pool.acquire().await.unwrap();
     indexer::insert_events(&mut conn, &events).await.unwrap();
-    indexer::set_cursor(&mut conn, crate::land_authz::NETWORK_MAINNET, start + 100)
+    indexer::set_cursor(&mut conn, &settings, start + 100, None)
         .await
         .unwrap();
     drop(conn);
     indexer::fold(pool, &settings, None).await.unwrap();
     assert!(
-        indexer::mark_folded(
-            pool,
-            crate::land_authz::NETWORK_MAINNET,
-            (start + 100) as u64
-        )
-        .await
-        .unwrap()
+        indexer::mark_folded(pool, &settings, (start + 100) as u64)
+            .await
+            .unwrap()
     );
 }
 
@@ -752,8 +748,17 @@ async fn index_land_events(pool: &PgPool, grants: &[(&'static str, (i32, i32), &
 /// unpublish; the owner can, once, and the parcel is empty afterwards.
 #[tokio::test]
 async fn a_signed_scene_deploys_serves_and_unpublishes_end_to_end() {
-    require_test_db!(Some(db) = OwnDb::create("contentw").await);
-    let (owner, stranger) = (key(OWNER_KEY), key(STRANGER_KEY));
+    signed_scene_roundtrip(false).await;
+}
+
+#[tokio::test]
+async fn a_signed_positional_scene_keeps_metadata_and_immutable_bytes() {
+    signed_scene_roundtrip(true).await;
+}
+
+async fn signed_scene_roundtrip(positional: bool) {
+    require_test_db!(Some(db) = OwnDb::create().await);
+    let (owner, stranger) = (key(ENTITY_KEY), key(STRANGER_KEY));
     let (x, y) = (37, -11);
     let parcel = format!("{x},{y}");
     index_land(&db.pool, &address(&owner), &[(x, y), (x + 1, y)]).await;
@@ -774,7 +779,6 @@ async fn a_signed_scene_deploys_serves_and_unpublishes_end_to_end() {
         db.pool.clone(),
         Outbound::for_tests(),
         crate::land_authz::Settings::for_tests(),
-        None,
     ));
     let chain = fake_chain::serve(fake_chain::land_owners(vec![
         (address(&owner), x.into(), y.into()),
@@ -786,8 +790,25 @@ async fn a_signed_scene_deploys_serves_and_unpublishes_end_to_end() {
 
     let code = Bytes::from_static(b"export function onUpdate() {}");
     let code_hash = hash_bytes_v1(&code);
-    let (entity_bytes, entity_id, chain) =
-        signed_entity(&owner, scene(&[&parcel], &[("bin/index.js", &code_hash)])).await;
+    let metadata = format!(
+        r#"{{"display":{{"title":"write path e2e"}},"main":"bin/index.js","scene":{{"base":"{parcel}","parcels":["{parcel}"]}},"extra":{{"z":9007199254740993,"a":18446744073709551615,"nested":{{"z":"é","a":"quoted\\\""}}}}}}"#
+    );
+    let timestamp = chrono::Utc::now().timestamp_millis();
+    let raw = if positional {
+        format!(
+            r#"["untrusted-document-id","scene",["{parcel}"],{timestamp},[{{"file":"bin/index.js","hash":"{code_hash}"}}],"v3",{metadata}]"#
+        )
+    } else {
+        format!(
+            r#"{{"id":"untrusted-document-id","version":"v3","type":"scene","pointers":["{parcel}"],"timestamp":{timestamp},"content":[{{"file":"bin/index.js","hash":"{code_hash}"}}],"metadata":{metadata},"unused":1e400}}"#
+        )
+    };
+    let semantic: crate::entity::Entity = serde_json::from_str(&raw).unwrap();
+    assert_eq!(
+        semantic.metadata,
+        Some(serde_json::from_str(&metadata).unwrap())
+    );
+    let (entity_bytes, entity_id, chain) = signed_entity_bytes(&owner, Bytes::from(raw)).await;
     state
         .deployments_cache
         .insert("stale".into(), Bytes::from_static(b"[]"));
@@ -802,6 +823,32 @@ async fn a_signed_scene_deploys_serves_and_unpublishes_end_to_end() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", json_of(&body));
+    let stored: String = sqlx::query_scalar(
+        "SELECT entity_metadata::text FROM content.deployments WHERE entity_id=$1",
+    )
+    .bind(&entity_id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, format!(r#"{{"v":{metadata}}}"#));
+    eprintln!("validated_local_sql={stored}");
+    let selected = crate::queries::active_entity_docs_with_ordered_metadata_by_pointers(
+        &db.pool,
+        std::slice::from_ref(&parcel),
+    )
+    .await
+    .unwrap();
+    assert_eq!(selected.len(), 1);
+    let selected_text = std::str::from_utf8(&selected[0].json).unwrap();
+    assert!(selected_text.contains(&format!(r#""metadata":{metadata}"#)));
+    let ordinary =
+        crate::queries::active_entity_docs_by_pointers(&db.pool, std::slice::from_ref(&parcel))
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&selected[0].json).unwrap(),
+        serde_json::from_slice::<Value>(&ordinary[0].json).unwrap()
+    );
     let created = json_of(&body)["creationTimestamp"].as_i64().unwrap();
     assert!((created - chrono::Utc::now().timestamp_millis()).abs() < 60_000);
     assert!(
@@ -847,28 +894,52 @@ async fn a_signed_scene_deploys_serves_and_unpublishes_end_to_end() {
         "creationTimestamp is the stored localTimestamp"
     );
 
-    // A replay answers the stored timestamp before any check: inside the
-    // pointer's rate-limit window, with no files and a chain that would not
-    // verify.
+    // A replay is answered before the pointer's rate-limit window
+    // (`a_replay_proves_what_a_fresh_deploy_proves_first`).
     let deployer = state.deployer().unwrap().clone();
     assert!(deployer.is_rate_limited("scene", &parcel));
-    for (replay_chain, files) in [
-        (chain.clone(), vec![(entity_id.as_str(), &entity_bytes)]),
-        (
-            json!([{"type": "SIGNER", "payload": "0xabc", "signature": ""}]),
-            vec![],
+    let (status, _, body) = call(
+        &router,
+        deploy_request(
+            "/entities",
+            &entity_id,
+            &chain,
+            &[(&entity_id, &entity_bytes)],
         ),
-    ] {
-        let (status, _, body) = call(
-            &router,
-            deploy_request("/entities", &entity_id, &replay_chain, &files),
+    )
+    .await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (StatusCode::OK, json!({"creationTimestamp": created}))
+    );
+    // An otherwise valid ordinary scene string reaches the database expression index.
+    // Failure leaves immutable bytes available but commits no deployment state.
+    state.deployer().unwrap().clear_rate_limits();
+    let nul_raw = String::from_utf8(entity_bytes.to_vec())
+        .unwrap()
+        .replace("write path e2e", r#"write\u0000path"#);
+    let nul_raw = nul_raw.replace(&timestamp.to_string(), &(timestamp + 1).to_string());
+    let (nul_bytes, nul_id, nul_chain) = signed_entity_bytes(&owner, Bytes::from(nul_raw)).await;
+    let (nul_status, _, nul_body) = call(
+        &router,
+        deploy_request(
+            "/content/entities",
+            &nul_id,
+            &nul_chain,
+            &[(&nul_id, &nul_bytes), (&code_hash, &code)],
+        ),
+    )
+    .await;
+    assert_eq!(
+        (nul_status, json_of(&nul_body)),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"errors": [super::write_deployer::UNSTORABLE_TEXT_MESSAGE]})
         )
-        .await;
-        assert_eq!(
-            (status, json_of(&body)),
-            (StatusCode::OK, json!({"creationTimestamp": created}))
-        );
-    }
+    );
+    let nul_rows: (i64,i64,i64) = sqlx::query_as("SELECT (SELECT count(*) FROM content.deployments WHERE entity_id=$1),(SELECT count(*) FROM content.local_entities WHERE entity_id=$1),(SELECT count(*) FROM content.forward_outbox WHERE entity_id=$1)").bind(&nul_id).fetch_one(&db.pool).await.unwrap();
+    assert_eq!(nul_rows, (0, 0, 0));
+    assert_eq!(storage.retrieve(&nul_id).await.unwrap(), Some(nul_bytes));
     deployer.clear_rate_limits();
     assert_eq!(
         deployer
@@ -1012,8 +1083,8 @@ async fn a_signed_scene_deploys_serves_and_unpublishes_end_to_end() {
 /// scene occupied one of them before.
 #[tokio::test]
 async fn unpublishing_a_scene_needs_rights_on_every_parcel_and_empties_them() {
-    require_test_db!(Some(db) = OwnDb::create("contentu").await);
-    let (owner, neighbour) = (key(OWNER_KEY), key(STRANGER_KEY));
+    require_test_db!(Some(db) = OwnDb::create().await);
+    let (owner, neighbour) = (key(ENTITY_KEY), key(STRANGER_KEY));
     let (x, y) = (41, -13);
     let (a, b) = (format!("{x},{y}"), format!("{},{y}", x + 1));
     // The owner holds (x, y) and operates (x + 1, y), which the neighbour owns.
@@ -1051,7 +1122,6 @@ async fn unpublishing_a_scene_needs_rights_on_every_parcel_and_empties_them() {
         db.pool.clone(),
         Outbound::for_tests(),
         crate::land_authz::Settings::for_tests(),
-        None,
     ));
     // Deploys ask the chain; the unpublish route reads the LAND index.
     let fake = fake_chain::serve(fake_chain::land_owners(vec![
@@ -1145,80 +1215,101 @@ enum Race {
     Unpublished { local: String, pointer: String },
 }
 
-/// The marketplace subgraph on the loopback: `owner` owns every parcel asked
-/// for, and each request first runs the armed [`Race`] against `pool`.
-async fn serve_racing_land_subgraph(
-    pool: PgPool,
-    owner: String,
-    race: Arc<parking_lot::Mutex<Option<Race>>>,
-) -> String {
-    use axum::extract::State;
-    type Shared = (PgPool, String, Arc<parking_lot::Mutex<Option<Race>>>);
-    async fn graphql(
-        State(shared): State<Arc<Shared>>,
-        axum::Json(body): axum::Json<Value>,
-    ) -> axum::Json<Value> {
-        let (pool, owner, race) = &*shared;
-        let armed = race.lock().take();
-        match armed {
-            Some(Race::PeerReplaces {
-                local,
-                peer,
-                pointer,
-            }) => {
-                let id: i32 = sqlx::query_scalar(
-                    "INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id,
-                         entity_metadata, entity_timestamp, entity_pointers, local_timestamp, auth_chain)
-                     VALUES ('0xpeer', 'v3', 'scene', $1, NULL, timezone('UTC', now()), ARRAY[$2],
-                             timezone('UTC', now()), '[]'::json)
-                     RETURNING id",
-                )
-                .bind(&peer)
+/// Runs `race` against `pool`.
+async fn run_race(pool: &PgPool, race: Race) {
+    match race {
+        Race::PeerReplaces {
+            local,
+            peer,
+            pointer,
+        } => {
+            let id: i32 = sqlx::query_scalar(
+                "INSERT INTO content.deployments (deployer_address, version, entity_type, entity_id,
+                     entity_metadata, entity_timestamp, entity_pointers, local_timestamp, auth_chain)
+                 VALUES ('0xpeer', 'v3', 'scene', $1, NULL, timezone('UTC', now()), ARRAY[$2],
+                         timezone('UTC', now()), '[]'::json)
+                 RETURNING id",
+            )
+            .bind(&peer)
+            .bind(&pointer)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "UPDATE content.deployments SET deleter_deployment = $2 WHERE entity_id = $1",
+            )
+            .bind(&local)
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+            sqlx::query("UPDATE content.active_pointers SET entity_id = $2 WHERE pointer = $1")
                 .bind(&pointer)
-                .fetch_one(pool)
-                .await
-                .unwrap();
-                sqlx::query(
-                    "UPDATE content.deployments SET deleter_deployment = $2 WHERE entity_id = $1",
-                )
-                .bind(&local)
-                .bind(id)
+                .bind(&peer)
                 .execute(pool)
                 .await
                 .unwrap();
-                sqlx::query("UPDATE content.active_pointers SET entity_id = $2 WHERE pointer = $1")
-                    .bind(&pointer)
-                    .bind(&peer)
-                    .execute(pool)
-                    .await
-                    .unwrap();
-            }
-            Some(Race::Unpublished { local, pointer }) => {
-                super::land_publish::unpublish_local_scene(pool, &pointer, &local)
-                    .await
-                    .unwrap();
-            }
-            None => {}
         }
-        let xs: Vec<String> = serde_json::from_value(body["variables"]["xs"].clone()).unwrap();
-        let ys: Vec<String> = serde_json::from_value(body["variables"]["ys"].clone()).unwrap();
-        let nfts: Vec<Value> = xs
-            .iter()
-            .flat_map(|x| ys.iter().map(move |y| (x, y)))
-            .map(|(x, y)| {
-                json!({"id": format!("0xland-{x}-{y}"), "searchParcelX": x, "searchParcelY": y,
-                       "owner": {"id": owner}, "parcel": {"estate": null}})
-            })
-            .collect();
-        axum::Json(json!({"data": {"nfts": nfts}}))
+        Race::Unpublished { local, pointer } => {
+            super::land_publish::unpublish_local_scene(pool, &pointer, &local)
+                .await
+                .unwrap();
+        }
     }
-    let app = Router::new()
-        .route("/", axum::routing::post(graphql))
-        .with_state(Arc::new((pool, owner, race)));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    format!("http://{addr}/")
+}
+
+/// Sends `req` while a transaction holds `land_authz.token_right`, so the
+/// route's LAND rights read waits after its lookup; once that read is seen
+/// waiting behind this test's lock holder, runs `race`, then releases the
+/// table and answers the route's response.
+async fn send_racing_the_rights_read(
+    router: &Router,
+    pool: &PgPool,
+    req: Request<Body>,
+    race: Race,
+) -> (StatusCode, HeaderMap, Bytes) {
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE land_authz.token_right IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *lock)
+        .await
+        .unwrap();
+    let route = tokio::spawn({
+        let router = router.clone();
+        async move { call(&router, req).await }
+    });
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        // A backend of this database waiting on this table behind the lock
+        // holder: scratch clones share relation OIDs, so neither the name nor
+        // the OID alone tells this test's route from another clone's.
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks l \
+             JOIN pg_stat_activity a ON a.pid = l.pid \
+             WHERE NOT l.granted AND l.mode = 'AccessShareLock' \
+               AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+               AND l.relation = 'land_authz.token_right'::regclass \
+               AND $1 = ANY(pg_blocking_pids(l.pid))",
+        )
+        .bind(holder)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting > 0 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the route never reached its LAND rights read"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    run_race(pool, race).await;
+    lock.rollback().await.unwrap();
+    route.await.unwrap()
 }
 
 /// A local scene on `pointer`, as the deploy function leaves it.
@@ -1252,18 +1343,8 @@ async fn seed_local_scene(pool: &PgPool, entity_id: &str, pointer: &str) {
 /// the scene down first leaves this one a 404.
 #[tokio::test]
 async fn an_unpublish_raced_by_another_write_answers_409_or_404() {
-    require_test_db!(Some(db) = OwnDb::create("contentr").await);
-    let owner = key(OWNER_KEY);
-    let race = Arc::new(parking_lot::Mutex::new(None));
-    let subgraph = serve_racing_land_subgraph(db.pool.clone(), address(&owner), race.clone()).await;
-    let market = Arc::new(crate::chain_index::ChainIndex::new(
-        Outbound::for_tests(),
-        crate::chain_index::IndexSettings {
-            marketplace_subgraph_url: Some(subgraph),
-            ..crate::chain_index::IndexSettings::for_tests()
-        },
-    ));
-    market.allow_loopback_for_tests();
+    require_test_db!(Some(db) = OwnDb::create().await);
+    let owner = key(ENTITY_KEY);
 
     let tmp = std::env::temp_dir().join(format!(
         "catalyst-write-path-{}-{}",
@@ -1281,27 +1362,28 @@ async fn an_unpublish_raced_by_another_write_answers_409_or_404() {
         db.pool.clone(),
         Outbound::for_tests(),
         crate::land_authz::Settings::for_tests(),
-        Some(market),
     ));
     attach(&state, true, Some(land), None);
     let router = build_router(state.clone());
 
     let (replaced, gone) = ("23,-7", "29,-7");
+    index_land(&db.pool, &address(&owner), &[(23, -7), (29, -7)]).await;
     seed_local_scene(&db.pool, "bafylocalreplaced", replaced).await;
     seed_local_scene(&db.pool, "bafylocalgone", gone).await;
 
-    *race.lock() = Some(Race::PeerReplaces {
-        local: "bafylocalreplaced".into(),
-        peer: "bafypeerreplacing".into(),
-        pointer: replaced.into(),
-    });
     let path = format!("/content/scenes/{replaced}");
-    let (status, _, body) = call(&router, signed_delete(&owner, &path).await).await;
+    let (status, _, body) = send_racing_the_rights_read(
+        &router,
+        &db.pool,
+        signed_delete(&owner, &path).await,
+        Race::PeerReplaces {
+            local: "bafylocalreplaced".into(),
+            peer: "bafypeerreplacing".into(),
+            pointer: replaced.into(),
+        },
+    )
+    .await;
     assert_eq!(status, StatusCode::CONFLICT, "{}", json_of(&body));
-    assert!(
-        race.lock().is_none(),
-        "the race ran during the rights check"
-    );
     let tombstoned: Option<chrono::NaiveDateTime> = sqlx::query_scalar(
         "SELECT tombstoned_at FROM content.local_entities WHERE entity_id = 'bafylocalreplaced'",
     )
@@ -1320,12 +1402,17 @@ async fn an_unpublish_raced_by_another_write_answers_409_or_404() {
             .unwrap();
     assert_eq!(holder, "bafypeerreplacing");
 
-    *race.lock() = Some(Race::Unpublished {
-        local: "bafylocalgone".into(),
-        pointer: gone.into(),
-    });
     let path = format!("/content/scenes/{gone}");
-    let (status, _, body) = call(&router, signed_delete(&owner, &path).await).await;
+    let (status, _, body) = send_racing_the_rights_read(
+        &router,
+        &db.pool,
+        signed_delete(&owner, &path).await,
+        Race::Unpublished {
+            local: "bafylocalgone".into(),
+            pointer: gone.into(),
+        },
+    )
+    .await;
     assert_eq!(
         (status, json_of(&body)),
         (
@@ -1363,6 +1450,101 @@ fn profile(owner: &str, wearables: &[&str]) -> Value {
 
 const PROFILE_CLIENT_IP: &str = "203.0.113.30";
 
+#[tokio::test]
+async fn a_profile_with_nul_metadata_preserves_the_write_error_and_active_profile() {
+    let node = TestNode::with_db("profile-metadata-validity")
+        .await
+        .expect("test database required");
+    node.state.sync.set_state(SyncState::Syncing);
+    attach(&node.state, true, None, None);
+    let owner = PrivateKeySigner::random();
+    let pointer = address(&owner);
+    let mut entity = profile(&pointer, &[]);
+    entity["metadata"]["avatars"][0]["description"] = json!(r"literal \u0000 is valid");
+    let (bytes, accepted, chain) = signed_entity(&owner, entity.clone()).await;
+    let (status, _, body) = call(
+        &node.router(),
+        deploy_request(
+            "/content/entities",
+            &accepted,
+            &chain,
+            &[(&accepted, &bytes)],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", json_of(&body));
+    let before: String = sqlx::query_scalar(
+        "SELECT entity_metadata::text FROM content.deployments WHERE entity_id=$1",
+    )
+    .bind(&accepted)
+    .fetch_one(&node.state.pool)
+    .await
+    .unwrap();
+    // The accepted profile reserves this pointer's rate window. Clear that independent
+    // gate so the schema-valid successor reaches persistence rather than an early 400.
+    let deployer = node.state.deployer().unwrap();
+    deployer.clear_rate_limits();
+    assert!(!deployer.is_rate_limited("profile", &pointer));
+    entity["timestamp"] = json!(entity["timestamp"].as_i64().unwrap() + 1);
+    entity["metadata"]["avatars"][0]["version"] = json!(2);
+    entity["metadata"]["avatars"][0]["description"] = json!("escaped \0 is invalid");
+    let (bytes, rejected, chain) = signed_entity(&owner, entity).await;
+    assert!(
+        node.state
+            .storage
+            .retrieve(&rejected)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let (status, headers, body) = call(
+        &node.router(),
+        deploy_request(
+            "/content/entities",
+            &rejected,
+            &chain,
+            &[(&rejected, &bytes)],
+        ),
+    )
+    .await;
+    // The request's own text, so a 400 the client does not retry.
+    assert_eq!(
+        (status, json_of(&body)),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"errors": [super::write_deployer::UNSTORABLE_TEXT_MESSAGE]})
+        )
+    );
+    assert!(headers.get(header::RETRY_AFTER).is_none());
+    assert_eq!(
+        node.state.storage.retrieve(&rejected).await.unwrap(),
+        Some(bytes),
+        "the validator must pass and immutable bytes must reach persistence before JSONB refuses metadata"
+    );
+    let after: String = sqlx::query_scalar(
+        "SELECT entity_metadata::text FROM content.deployments WHERE entity_id=$1",
+    )
+    .bind(&accepted)
+    .fetch_one(&node.state.pool)
+    .await
+    .unwrap();
+    assert_eq!(after, before);
+    assert_eq!(
+        active_by_pointers(&node.router(), &[&pointer]).await[0]["id"],
+        accepted
+    );
+    let present: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM content.deployments WHERE entity_id=$1)")
+            .bind(&rejected)
+            .fetch_one(&node.state.pool)
+            .await
+            .unwrap();
+    assert!(
+        !present,
+        "invalid metadata must not reach peers or JSONB readers"
+    );
+}
+
 /// The old `profile_batch_no_overlay` contract on the write path: with no
 /// escrow lease anywhere, a worn item counts for the wallet that holds that
 /// token and for no one else (alice holds token 7 of item 1, bob token 9 of
@@ -1373,6 +1555,8 @@ const PROFILE_CLIENT_IP: &str = "203.0.113.30";
 #[tokio::test]
 async fn a_profile_deploy_keeps_owner_scope_without_usage_grants() {
     require_test_db!(Some(pool) = crate::db::scratch::pool(4).await);
+    let recorder = crate::series::test_support::recorder();
+    let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
     let (alice, bob) = (PrivateKeySigner::random(), PrivateKeySigner::random());
     let contract =
         format!("0x{}", &uuid::Uuid::new_v4().simple().to_string()[..32]).to_string() + "00000000";
@@ -1488,6 +1672,38 @@ async fn a_profile_deploy_keeps_owner_scope_without_usage_grants() {
         state.deploy_quota.counted_for(PROFILE_CLIENT_IP),
         6,
         "the 400s and 200s all count"
+    );
+    let rendered = recorder.handle().render();
+    let sample = |name: &str, labels: &[(&str, &str)]| {
+        crate::series::test_support::sample(&rendered, name, labels)
+    };
+    use crate::series::{DEPLOYMENTS_ENDPOINT, TOTAL_DEPLOYMENTS};
+    assert_eq!(
+        sample(DEPLOYMENTS_ENDPOINT.descriptor.name, &[("kind", "success")]),
+        Some(3.0)
+    );
+    assert_eq!(
+        sample(
+            DEPLOYMENTS_ENDPOINT.descriptor.name,
+            &[("kind", "validation_error")]
+        ),
+        Some(3.0)
+    );
+    assert_eq!(
+        sample(
+            TOTAL_DEPLOYMENTS.descriptor.name,
+            &[("entity_type", "profile"), ("deployment_context", "LOCAL")]
+        ),
+        Some(3.0),
+        "each stored profile counts once"
+    );
+    assert_eq!(
+        sample(
+            crate::series::RATE_LIMITER_KEYS.descriptor.name,
+            &[("entity_type", "profile"), ("cache_type", "deployment")]
+        ),
+        Some(1.0),
+        "the last deploy's pointer, after the window was cleared"
     );
 
     let mut scope: HashMap<String, String> = HashMap::new();
@@ -1726,7 +1942,7 @@ async fn the_burst_limit_counts_a_direct_socket_not_its_header() {
 
 #[tokio::test]
 async fn a_body_past_the_upload_budget_is_shed_with_retry_after() {
-    let capacity = super::create_entity::MAX_DEPLOYMENT_BYTES as u64;
+    let capacity = Settings::for_tests().max_upload_total_bytes as u64;
     let settings = Settings {
         max_in_memory_deployment_bytes: capacity,
         ..Settings::for_tests()
@@ -1758,15 +1974,16 @@ async fn a_body_past_the_upload_budget_is_shed_with_retry_after() {
     );
 }
 
-/// Upstream's multipart limits (`multipart.ts`), each a 413 with its text:
-/// 3000 files, 100 MiB per file (named by the part's file name), and a
-/// declared body past the total plus framing, refused unread.
+/// Upstream's multipart limits (`multipart.ts`) at their `MAX_UPLOAD_*`
+/// defaults, each a 413 with its text: 3000 files, 100 MiB per file (named by
+/// the part's file name), and a declared body past the 2 GiB total plus
+/// framing, refused unread.
 #[tokio::test]
 async fn a_form_past_upstreams_multipart_limits_is_413() {
     let node = deploying_node("multipart-limits", Settings::for_tests()).await;
     let router = node.router();
     let one = Bytes::from_static(b"x");
-    let names: Vec<String> = (0..=super::create_entity::MAX_DEPLOY_FILES)
+    let names: Vec<String> = (0..=Settings::for_tests().max_upload_file_count)
         .map(|i| format!("bafyfile{i}"))
         .collect();
     let files: Vec<(&str, &Bytes)> = names.iter().map(|n| (n.as_str(), &one)).collect();
@@ -1783,7 +2000,7 @@ async fn a_form_past_upstreams_multipart_limits_is_413() {
         )
     );
 
-    let big = Bytes::from(vec![0u8; super::create_entity::MAX_DEPLOY_FILE_BYTES + 1]);
+    let big = Bytes::from(vec![0u8; Settings::for_tests().max_upload_file_bytes + 1]);
     let (status, _, body) = call(
         &router,
         deploy_request(
@@ -1803,7 +2020,7 @@ async fn a_form_past_upstreams_multipart_limits_is_413() {
     );
     drop(big);
 
-    let max_body = super::create_entity::max_deployment_body_bytes(32);
+    let max_body = super::create_entity::max_deployment_body_bytes(&Settings::for_tests());
     let mut declared = form_request("203.0.113.15", &entity_form());
     declared
         .headers_mut()
@@ -1814,10 +2031,171 @@ async fn a_form_past_upstreams_multipart_limits_is_413() {
         (
             StatusCode::PAYLOAD_TOO_LARGE,
             json!({"error": format!(
-                "The request body is too large. The maximum allowed total upload size is 209715200 bytes plus multipart framing ({max_body} bytes in all)."
+                "The request body is too large. The maximum allowed total upload size is 2147483648 bytes plus multipart framing ({max_body} bytes in all)."
             )})
         )
     );
+}
+
+/// The `MAX_UPLOAD_*` limits are the configured ones: a form at each passes
+/// the reader and reaches the deployer, one past it is a 413 naming it, a
+/// declared body past the configured total plus framing is refused unread,
+/// and the upload budget never sits below one maximal form.
+#[tokio::test]
+async fn the_upload_limits_follow_their_configuration() {
+    let settings = Settings {
+        max_upload_file_count: 2,
+        max_upload_file_bytes: 1000,
+        max_upload_total_bytes: 1500,
+        ..Settings::for_tests()
+    };
+    let node = deploying_node("configured-upload-limits", settings.clone()).await;
+    let router = node.router();
+    let fields: usize = entity_form().iter().map(|(_, v)| v.len()).sum();
+    let send = |files: Vec<(String, Bytes)>| {
+        let router = router.clone();
+        async move {
+            let files: Vec<(&str, &Bytes)> = files.iter().map(|(n, b)| (n.as_str(), b)).collect();
+            let chain = &entity_form()[1].1;
+            let req = deploy_request(
+                "/content/entities",
+                "bafy",
+                &serde_json::from_str(chain).unwrap(),
+                &files,
+            );
+            let (status, _, body) = call(&router, req).await;
+            (status, json_of(&body))
+        }
+    };
+    let file = |name: &str, n: usize| (name.to_string(), Bytes::from(vec![b'x'; n]));
+    let reached = (
+        StatusCode::BAD_REQUEST,
+        json!({"errors": ["Failed to find the entity file."]}),
+    );
+    let too_large = |text: &str| (StatusCode::PAYLOAD_TOO_LARGE, json!({"error": text}));
+
+    assert_eq!(
+        send(vec![file("a", 1000)]).await,
+        reached,
+        "a file at its cap"
+    );
+    assert_eq!(
+        send(vec![file("a", 1001)]).await,
+        too_large("File 'a' is too large. The maximum allowed size per file is 1000 bytes.")
+    );
+    assert_eq!(
+        send(vec![file("a", 1), file("b", 1)]).await,
+        reached,
+        "two files"
+    );
+    assert_eq!(
+        send(vec![file("a", 1), file("b", 1), file("c", 1)]).await,
+        too_large("Too many files in the request. The maximum allowed is 2.")
+    );
+    let left = 1500 - fields;
+    assert_eq!(
+        send(vec![file("a", 1000), file("b", left - 1000)]).await,
+        reached,
+        "every value at the total"
+    );
+    assert_eq!(
+        send(vec![file("a", 1000), file("b", left - 999)]).await,
+        too_large(
+            "The request body is too large. The maximum allowed total upload size is 1500 bytes."
+        )
+    );
+
+    let max_body = super::create_entity::max_deployment_body_bytes(&settings);
+    assert_eq!(max_body, 1500 + (2 + 32 + 1) * (16 * 1024 + 128));
+    for (declared, expected) in [
+        (max_body, StatusCode::BAD_REQUEST),
+        (max_body + 1, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let mut req = form_request("203.0.113.16", &entity_form());
+        req.headers_mut()
+            .insert(header::CONTENT_LENGTH, HeaderValue::from(declared));
+        // Only the declaration is checked: the short body ends the form early.
+        let (status, _, _) = call(&router, req).await;
+        assert_eq!(status, expected, "declared {declared}");
+    }
+
+    // The spool budget never sits below one maximal form, files charged;
+    // the memory budget never below one request's share.
+    let mib = 1024 * 1024;
+    let floored = deploying_node(
+        "configured-upload-budget",
+        Settings {
+            max_upload_total_bytes: 64 * mib,
+            max_in_flight_upload_bytes: 1,
+            max_in_memory_deployment_bytes: 1,
+            ..Settings::for_tests()
+        },
+    )
+    .await;
+    let footprint = 64 * mib as u64 + 3001 * super::create_entity::SPOOL_FILE_OVERHEAD_BYTES;
+    let one = floored.state.spool_budget.try_reserve(footprint);
+    assert!(one.is_some(), "the spool fits one maximal form");
+    drop(one);
+    assert!(
+        floored
+            .state
+            .spool_budget
+            .try_reserve(footprint + 1)
+            .is_none()
+    );
+    let min = super::upload_admission::MIN_UPLOAD_RESERVATION_BYTES;
+    assert!(floored.state.upload_budget.try_reserve(min).is_some());
+    assert!(
+        spool_is_empty(&node.state).await,
+        "refused forms leave no spool"
+    );
+}
+
+/// A spool the disk refuses (here a folder that cannot be created, as a
+/// full or failing disk refuses a write) answers upstream's 503 with
+/// `Retry-After`, the client told to retry.
+#[tokio::test]
+async fn an_unwritable_spool_answers_503() {
+    let recorder = crate::series::test_support::recorder();
+    let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
+    let blocker =
+        std::env::temp_dir().join(format!("catalyst-spool-blocker-{}", uuid::Uuid::new_v4()));
+    std::fs::write(&blocker, b"a file, not a folder").unwrap();
+    let settings = Settings {
+        upload_spool_folder: Some(blocker.join("spool")),
+        ..Settings::for_tests()
+    };
+    let node = deploying_node("spool-unwritable", settings).await;
+    let (status, headers, body) =
+        call(&node.router(), form_request("203.0.113.41", &entity_form())).await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": super::create_entity::SPOOL_UNAVAILABLE_MESSAGE})
+        )
+    );
+    assert_eq!(headers[header::RETRY_AFTER], "30");
+    assert_eq!(node.state.spool_budget.reserved(), 0);
+    let rendered = recorder.handle().render();
+    assert_eq!(
+        crate::series::test_support::sample(
+            &rendered,
+            crate::metrics::SPOOL_FAILURES.descriptor.name,
+            &[("route", "content-entities")]
+        ),
+        Some(1.0)
+    );
+    assert_eq!(
+        crate::series::test_support::sample(
+            &rendered,
+            crate::series::UPLOAD_BUDGET_ACTIVE.descriptor.name,
+            &[("budget", "disk")]
+        ),
+        Some(0.0),
+        "the refused request let its share go"
+    );
+    let _ = std::fs::remove_file(&blocker);
 }
 
 /// A form the parser cannot read answers upstream's fixed 400, never the
@@ -1918,7 +2296,7 @@ async fn only_forms_that_were_read_count_toward_the_quota() {
 /// full upload budget.
 #[tokio::test]
 async fn a_spent_quota_is_answered_before_the_upload_budget() {
-    let capacity = super::create_entity::MAX_DEPLOYMENT_BYTES as u64;
+    let capacity = Settings::for_tests().max_upload_total_bytes as u64;
     let settings = Settings {
         post_entities_daily_quota_max: 1,
         max_in_memory_deployment_bytes: capacity,
@@ -1940,6 +2318,8 @@ async fn a_spent_quota_is_answered_before_the_upload_budget() {
 /// before its body is read; another client is admitted.
 #[tokio::test]
 async fn a_source_past_its_uploads_in_flight_is_turned_away() {
+    let recorder = crate::series::test_support::recorder();
+    let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
     let settings = Settings {
         max_concurrent_uploads_per_source: 1,
         ..Settings::for_tests()
@@ -1969,6 +2349,14 @@ async fn a_source_past_its_uploads_in_flight_is_turned_away() {
         StatusCode::BAD_REQUEST,
         "admitted once its upload ends"
     );
+    assert_eq!(
+        crate::series::test_support::sample(
+            &recorder.handle().render(),
+            crate::series::UPLOAD_BUDGET_REJECTIONS.descriptor.name,
+            &[("budget", "source"), ("reason", "source_concurrency")]
+        ),
+        Some(1.0)
+    );
 }
 
 /// A body still arriving at the upload timeout answers upstream's 408 with
@@ -1976,6 +2364,8 @@ async fn a_source_past_its_uploads_in_flight_is_turned_away() {
 #[tokio::test]
 async fn a_body_past_the_upload_timeout_is_408_with_what_arrived() {
     use futures::StreamExt;
+    let recorder = crate::series::test_support::recorder();
+    let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
     let settings = Settings {
         multipart_upload_timeout: std::time::Duration::from_millis(50),
         ..Settings::for_tests()
@@ -2011,6 +2401,67 @@ async fn a_body_past_the_upload_timeout_is_408_with_what_arrived() {
         0,
         "an unread form is not counted"
     );
+    let rendered = recorder.handle().render();
+    assert_eq!(
+        crate::series::test_support::sample(
+            &rendered,
+            crate::series::MULTIPART_TIMEOUTS.descriptor.name,
+            &[]
+        ),
+        Some(1.0)
+    );
+    assert_eq!(
+        crate::series::test_support::sample(
+            &rendered,
+            crate::series::MULTIPART_ABORTS.descriptor.name,
+            &[("reason", "client_closed")]
+        ),
+        None,
+        "a timed-out body is not a client abort"
+    );
+}
+
+/// A client that closes its connection while its body is received counts
+/// one `dcl_multipart_upload_aborts_total{reason="client_closed"}`.
+#[tokio::test]
+async fn a_client_closing_mid_body_counts_one_abort() {
+    use tokio::io::AsyncWriteExt;
+    let recorder = crate::series::test_support::recorder();
+    let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
+    let node = deploying_node("client-abort", Settings::for_tests()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(axum::serve(listener, node.router()).into_future());
+
+    let part = "--b\r\nContent-Disposition: form-data; name=\"entityId\"\r\n\r\nbafy\r\n\
+                --b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f\"\r\n\
+                Content-Type: application/octet-stream\r\n\r\npartial bytes";
+    let head = format!(
+        "POST /content/entities HTTP/1.1\r\nHost: localhost\r\n\
+         Content-Type: multipart/form-data; boundary=b\r\nContent-Length: 100000\r\n\
+         X-Real-IP: 203.0.113.60\r\n\r\n{part}"
+    );
+    let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+    client.write_all(head.as_bytes()).await.unwrap();
+    client.flush().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    drop(client);
+
+    let aborts = || {
+        crate::series::test_support::sample(
+            &recorder.handle().render(),
+            crate::series::MULTIPART_ABORTS.descriptor.name,
+            &[("reason", "client_closed")],
+        )
+    };
+    for _ in 0..100 {
+        if aborts().is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(aborts(), Some(1.0));
+    server.abort();
 }
 
 /// An unsynced copy taking only scenes: a form with no typed entity file is
@@ -2127,6 +2578,41 @@ async fn deploys_the_node_cannot_decide_are_given_back() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "a 400 is kept");
 }
 
+/// An undecided deploy asking more than one access batch keeps its quota
+/// charge: the request itself can drive the check past its deadline. One that
+/// fits the batch exactly is given back.
+#[tokio::test]
+async fn an_undecided_oversized_deploy_keeps_its_quota_charge() {
+    let settings = Settings {
+        post_entities_daily_quota_max: 1,
+        ..Settings::for_tests()
+    };
+    let node = deploying_node("quota-oversized", settings).await;
+    let router = node.router();
+    let signer = PrivateKeySigner::random();
+    let parcels: Vec<String> = (0..101).map(|x| format!("{x},0")).collect();
+    let parcels: Vec<&str> = parcels.iter().map(String::as_str).collect();
+    let (file, id, chain) = signed_entity(&signer, scene(&parcels, &[])).await;
+    let mut req = deploy_request("/content/entities", &id, &chain, &[(&id, &file)]);
+    req.headers_mut()
+        .insert("x-real-ip", HeaderValue::from_static("203.0.113.15"));
+    let (status, _, body) = call(&router, req).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body:?}");
+    assert_eq!(node.state.deploy_quota.counted_for("203.0.113.15"), 1);
+    let (status, _, _) = call(&router, form_request("203.0.113.15", &entity_form())).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    let parcels: Vec<String> = (0..100).map(|x| format!("{x},1")).collect();
+    let parcels: Vec<&str> = parcels.iter().map(String::as_str).collect();
+    let (file, id, chain) = signed_entity(&signer, scene(&parcels, &[])).await;
+    let mut req = deploy_request("/content/entities", &id, &chain, &[(&id, &file)]);
+    req.headers_mut()
+        .insert("x-real-ip", HeaderValue::from_static("203.0.113.16"));
+    let (status, _, body) = call(&router, req).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body:?}");
+    assert_eq!(node.state.deploy_quota.counted_for("203.0.113.16"), 0);
+}
+
 #[tokio::test]
 async fn a_request_without_a_client_address_skips_the_quota() {
     let settings = Settings {
@@ -2143,51 +2629,318 @@ async fn a_request_without_a_client_address_skips_the_quota() {
     }
 }
 
+/// The deploy spool computes each part's CIDv0 as well: an entity named by
+/// its CIDv0 (`Qm...`) is found among the spooled parts and goes on to the
+/// signature check.
 #[tokio::test]
-async fn a_chunked_body_reserves_the_whole_body_cap() {
-    let cap = super::create_entity::MAX_DEPLOYMENT_BYTES as u64;
-    let settings = Settings {
-        max_in_memory_deployment_bytes: 2 * cap,
-        ..Settings::for_tests()
-    };
-    let node = deploying_node("upload-budget-chunked", settings).await;
-    let router = node.router();
-    let _held = node.state.upload_budget.try_reserve(cap + 1).unwrap();
-
-    let mut chunked = form_request("203.0.113.12", &entity_form());
-    chunked.headers_mut().remove(header::CONTENT_LENGTH);
-    let (status, _, _) = call(&router, chunked).await;
-    assert_eq!(
-        status,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "the cap does not fit"
+async fn an_entity_named_by_its_cid_v0_is_found_through_the_spool() {
+    let node = deploying_node("spool-cid-v0", Settings::for_tests()).await;
+    let entity = Bytes::from(
+        json!({"version": "v3", "type": "scene", "pointers": ["0,0"], "timestamp": 1, "content": []})
+            .to_string(),
     );
-
-    let (status, _, _) = call(&router, form_request("203.0.113.12", &entity_form())).await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "a declared small body fits"
+    let id = crate::auth::hash_bytes(&entity);
+    assert!(id.starts_with("Qm"));
+    let chain = serde_json::from_str::<Value>(&entity_form()[1].1).unwrap();
+    let req = deploy_request("/content/entities", &id, &chain, &[(&id, &entity)]);
+    let (status, _, body) = call(&node.router(), req).await;
+    let errors = json_of(&body)["errors"].clone();
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{errors}");
+    assert!(
+        errors[0]
+            .as_str()
+            .is_some_and(|e| e.starts_with("The signature is invalid.")),
+        "the entity file was found and its chain checked: {errors}"
     );
 }
 
+/// A chunked body (no `Content-Length`) holds only its directory's charge of
+/// the spool budget and grows it with what it spools: it is admitted beside
+/// uploads that leave little room, and refused with 503 once it outgrows it,
+/// the bytes it had sent recorded (a declared body refused unread is not).
 #[tokio::test]
-async fn a_cancelled_request_returns_its_reservation_and_source_share() {
-    let cap = super::create_entity::MAX_DEPLOYMENT_BYTES as u64;
+async fn a_chunked_body_grows_its_spool_reservation_as_it_arrives() {
+    let recorder = dcl_metrics::PrometheusBuilder::new().build_recorder();
+    let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
+    let refused_after = || {
+        recorder.handle().render().lines().find_map(|line| {
+            line.strip_prefix(
+                "upload_budget_refused_received_bytes_count{route=\"content-entities\"} ",
+            )
+            .map(str::to_string)
+        })
+    };
+    let min = super::upload_admission::MIN_UPLOAD_RESERVATION_BYTES;
     let settings = Settings {
-        max_in_memory_deployment_bytes: cap,
+        max_upload_total_bytes: 64 * 1024 * 1024,
+        max_upload_file_count: 4,
+        max_in_flight_upload_bytes: 1,
+        ..Settings::for_tests()
+    };
+    let capacity = super::create_entity::max_spool_footprint(&settings);
+    let node = deploying_node("spool-budget-chunked", settings).await;
+    let router = node.router();
+    let budget = &node.state.spool_budget;
+    let held = budget.try_reserve(capacity - min).unwrap();
+
+    let chunked = |files: &[(&str, &Bytes)]| {
+        let chain = serde_json::from_str::<Value>(&entity_form()[1].1).unwrap();
+        let mut req = deploy_request("/content/entities", "bafy", &chain, files);
+        req.headers_mut().remove(header::CONTENT_LENGTH);
+        req
+    };
+    // A declared body past the room left is refused unread.
+    let mut declared = form_request("203.0.113.42", &entity_form());
+    declared
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, HeaderValue::from(min + 1));
+    let (status, headers, body) = call(&router, declared).await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": super::upload_admission::BUDGET_EXHAUSTED_MESSAGE})
+        ),
+        "a declared body that does not fit"
+    );
+    assert_eq!(headers[header::RETRY_AFTER], "30");
+    assert_eq!(refused_after(), None, "refused before its body");
+
+    let small = Bytes::from_static(b"small");
+    let (status, _, body) = call(&router, chunked(&[("a", &small)])).await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"errors": ["Failed to find the entity file."]})
+        ),
+        "a small chunked body fits in the room left"
+    );
+    let large = Bytes::from(vec![b'x'; min as usize]);
+    let (status, headers, body) = call(&router, chunked(&[("a", &large)])).await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": super::upload_admission::BUDGET_EXHAUSTED_MESSAGE})
+        ),
+        "one that outgrows it is refused as it arrives"
+    );
+    assert_eq!(headers[header::RETRY_AFTER], "30");
+    assert_eq!(
+        refused_after().as_deref(),
+        Some("1"),
+        "refused after its bytes"
+    );
+    assert_eq!(
+        budget.reserved(),
+        capacity - min,
+        "both gave their share back"
+    );
+    drop(held);
+    assert!(spool_is_empty(&node.state).await);
+}
+
+/// Whether the request spool holds nothing, once the removals the ended
+/// requests started have run.
+async fn spool_is_empty(state: &SharedState) -> bool {
+    for _ in 0..300 {
+        let empty = std::fs::read_dir(&state.spool_root)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(true);
+        if empty {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
+/// A slow sender declaring the largest form holds only what it has sent:
+/// its spool reservation is its bytes spooled and their charges, and its
+/// source lease the bytes received, so another deploy from the same source or another one
+/// is admitted beside it, as upstream admits on the declared size and grows
+/// with the bytes spooled.
+#[tokio::test]
+async fn a_slow_sender_holds_only_what_it_sent() {
+    let total = 64 * 1024 * 1024;
+    let settings = Settings {
+        max_upload_total_bytes: total,
+        max_upload_file_count: 4,
+        max_in_flight_upload_bytes: 1,
+        max_in_flight_upload_bytes_per_source: total as u64,
+        ..Settings::for_tests()
+    };
+    let node = deploying_node("slow-sender", settings).await;
+    let router = node.router();
+    let spool = &node.state.spool_budget;
+    let declared = super::create_entity::max_deployment_body_bytes(&node.state.settings);
+
+    let (mut tx, rx) = futures::channel::mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+    let boundary = "catalyst-admission-boundary";
+    let chain = entity_form()[1].1.clone();
+    tx.try_send(Ok(Bytes::from(format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"entityId\"\r\n\r\nbafy\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"authChain\"\r\n\r\n{chain}\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"a\"; filename=\"a\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\n"
+    ))))
+    .unwrap();
+    let sent = 300 * 1024;
+    tx.try_send(Ok(Bytes::from(vec![b'x'; sent]))).unwrap();
+    let req = Request::post("/content/entities")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .header(header::CONTENT_LENGTH, declared)
+        .header("x-real-ip", "203.0.113.20")
+        .body(Body::from_stream(rx))
+        .unwrap();
+    let pending = tokio::spawn(router.clone().oneshot(req));
+    let mut waited = 0;
+    while spool.reserved() == 0 || !node.state.spool_root.exists() {
+        assert!(waited < 500, "the slow sender was never admitted");
+        waited += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    // The fields count towards the spooled total too.
+    let most = sent as u64 + 4096 + 2 * super::create_entity::SPOOL_FILE_OVERHEAD_BYTES;
+    assert!(
+        (super::create_entity::SPOOL_FILE_OVERHEAD_BYTES..=most).contains(&spool.reserved()),
+        "the undelivered bytes of the declared body are not held: {}",
+        spool.reserved()
+    );
+    assert_eq!(
+        node.state.upload_budget.reserved(),
+        0,
+        "nor any memory while the body arrives"
+    );
+
+    for ip in ["203.0.113.20", "203.0.113.21"] {
+        let (status, _, body) = call(&router, form_request(ip, &entity_form())).await;
+        assert_eq!(
+            (status, json_of(&body)),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({"errors": ["Failed to find the entity file."]})
+            ),
+            "a deploy from {ip} is admitted beside the slow sender"
+        );
+    }
+    let sources = &node.state.source_uploads;
+    let mut beside = sources
+        .try_acquire("203.0.113.20", total as u64 - sent as u64 - 4096)
+        .unwrap()
+        .expect("the source's share holds only the bytes received");
+    assert!(
+        !beside.grow(total as u64),
+        "a lease grows only into the share left"
+    );
+    drop(beside);
+
+    pending.abort();
+    let _ = pending.await;
+    drop(tx);
+    assert_eq!(spool.reserved(), 0);
+    assert!(spool_is_empty(&node.state).await);
+}
+
+/// Bodies that send nothing hold only their directory's charge of the spool
+/// budget, so idle chunked requests, here more than one maximal form's
+/// worth of upstream's 16 MiB minimum, do not turn a real deploy away.
+#[tokio::test]
+async fn idle_bodies_do_not_fill_the_spool_budget() {
+    let settings = Settings {
+        max_upload_total_bytes: 64 * 1024 * 1024,
+        max_upload_file_count: 4,
+        max_in_flight_upload_bytes: 1,
+        ..Settings::for_tests()
+    };
+    let node = deploying_node("idle-bodies", settings).await;
+    let router = node.router();
+    let spool = &node.state.spool_budget;
+    let idle = 8;
+    assert!(
+        idle * super::upload_admission::MIN_UPLOAD_RESERVATION_BYTES > spool.capacity(),
+        "a 16 MiB minimum each would fill the budget"
+    );
+
+    let mut senders = Vec::new();
+    let mut pending = Vec::new();
+    for i in 0..idle {
+        let (tx, rx) = futures::channel::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
+        let req = Request::post("/content/entities")
+            .header(
+                header::CONTENT_TYPE,
+                "multipart/form-data; boundary=catalyst-idle-boundary",
+            )
+            .header("x-real-ip", format!("203.0.113.{}", 60 + i))
+            .body(Body::from_stream(rx))
+            .unwrap();
+        senders.push(tx);
+        pending.push(tokio::spawn(router.clone().oneshot(req)));
+    }
+    let idle_dirs = || {
+        std::fs::read_dir(&node.state.spool_root)
+            .map(|entries| entries.count() as u64)
+            .unwrap_or(0)
+    };
+    let mut waited = 0;
+    while idle_dirs() < idle {
+        assert!(waited < 500, "the idle bodies were never admitted");
+        waited += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        spool.reserved(),
+        idle * super::create_entity::SPOOL_FILE_OVERHEAD_BYTES,
+        "each holds its directory's charge only"
+    );
+
+    let (status, _, body) = call(&router, form_request("203.0.113.59", &entity_form())).await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"errors": ["Failed to find the entity file."]})
+        ),
+        "a deploy beside the idle bodies is admitted"
+    );
+
+    for request in pending {
+        request.abort();
+        let _ = request.await;
+    }
+    drop(senders);
+    assert_eq!(spool.reserved(), 0);
+    assert!(spool_is_empty(&node.state).await);
+}
+
+/// A client that disconnects mid-upload gives back its budgets and source
+/// share, and its spooled part is removed.
+#[tokio::test]
+async fn a_disconnected_upload_returns_its_reservations_and_spool() {
+    let settings = Settings {
         max_concurrent_uploads_per_source: 1,
         ..Settings::for_tests()
     };
     let node = deploying_node("upload-budget-cancel", settings).await;
     let router = node.router();
 
-    let (mut tx, rx) = futures::channel::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
+    let (mut tx, rx) = futures::channel::mpsc::channel::<Result<Bytes, std::io::Error>>(4);
     let boundary = "catalyst-admission-boundary";
+    let chain = entity_form()[1].1.clone();
     tx.try_send(Ok(Bytes::from(format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"entityId\"\r\n\r\nba"
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"entityId\"\r\n\r\nbafy\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"authChain\"\r\n\r\n{chain}\r\n\
+         --{boundary}\r\nContent-Disposition: form-data; name=\"a\"; filename=\"a\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\n"
     ))))
     .unwrap();
+    tx.try_send(Ok(Bytes::from(vec![b'x'; 300 * 1024])))
+        .unwrap();
     let req = Request::post("/content/entities")
         .header(
             header::CONTENT_TYPE,
@@ -2198,13 +2951,31 @@ async fn a_cancelled_request_returns_its_reservation_and_source_share() {
         .unwrap();
     let pending = tokio::spawn(router.clone().oneshot(req));
 
-    let budget = &node.state.upload_budget;
+    let spooled = |state: &SharedState| {
+        std::fs::read_dir(&state.spool_root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|dir| {
+                std::fs::read_dir(dir.path())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+            })
+            .any(|part| part.metadata().is_ok_and(|m| m.len() > 0))
+    };
     let mut waited = 0;
-    while budget.try_reserve(1).is_some() {
-        assert!(waited < 500, "the request never reserved");
+    while !spooled(&node.state) {
+        assert!(waited < 500, "the request never spooled its part");
         waited += 1;
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    assert_eq!(
+        node.state.upload_budget.reserved(),
+        0,
+        "memory is reserved once the form is read, not while it arrives"
+    );
+    assert!(node.state.spool_budget.reserved() > 0);
     let sources = &node.state.source_uploads;
     assert!(
         sources.try_acquire("203.0.113.13", 1).is_err(),
@@ -2213,26 +2984,41 @@ async fn a_cancelled_request_returns_its_reservation_and_source_share() {
     pending.abort();
     let _ = pending.await;
     drop(tx);
-    assert!(
-        budget.try_reserve(cap).is_some(),
-        "the aborted request gave its reservation back"
-    );
+    assert_eq!(node.state.upload_budget.reserved(), 0);
+    assert_eq!(node.state.spool_budget.reserved(), 0);
     assert!(
         matches!(sources.try_acquire("203.0.113.13", 1), Ok(Some(_))),
         "the aborted request gave its source's upload back"
+    );
+    assert!(
+        spool_is_empty(&node.state).await,
+        "its spooled part is removed"
     );
 }
 
 /// A database that drops its first `fail_first` connections (a lookup that
 /// fails at once and is passed over) and holds every later one unanswered.
 async fn stalling_pool(fail_first: usize) -> (PgPool, tokio::task::JoinHandle<()>) {
+    let (pool, server, _) = counted_stalling_pool(fail_first).await;
+    (pool, server)
+}
+
+/// [`stalling_pool`] and how many connections it accepted.
+async fn counted_stalling_pool(
+    fail_first: usize,
+) -> (
+    PgPool,
+    tokio::task::JoinHandle<()>,
+    Arc<std::sync::atomic::AtomicUsize>,
+) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let accepted_count = Arc::clone(&count);
     let server = tokio::spawn(async move {
-        let mut accepted = 0;
         let mut held = Vec::new();
         while let Ok((socket, _)) = listener.accept().await {
-            accepted += 1;
+            let accepted = accepted_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             if accepted > fail_first {
                 held.push(socket);
             }
@@ -2242,7 +3028,7 @@ async fn stalling_pool(fail_first: usize) -> (PgPool, tokio::task::JoinHandle<()
         .acquire_timeout(std::time::Duration::from_secs(60))
         .connect_lazy(&format!("postgres://nobody@{addr}/nowhere"))
         .unwrap();
-    (pool, server)
+    (pool, server, count)
 }
 
 async fn stalled_deploying_node(
@@ -2299,12 +3085,45 @@ async fn a_deploy_skips_the_request_timeout_and_answers_503_at_its_processing_de
     server.abort();
 }
 
-/// A deploy stalled after its pointer claim (the newer-entity lookup on a
-/// database that never answers) holds its upload budget, its source's share
-/// and its pointer until its processing deadline, then lets all three go.
+/// A partial batch not decided within `DEPLOYMENT_PROCESSING_TIMEOUT_MS`
+/// answers the same 503, counted as a staging `error`.
 #[tokio::test]
-async fn a_deploy_past_its_processing_deadline_releases_its_budget_share_and_claim() {
-    let cap = super::create_entity::MAX_DEPLOYMENT_BYTES as u64;
+async fn a_partial_batch_past_its_processing_deadline_is_a_staging_error() {
+    let recorder = crate::series::test_support::recorder();
+    let _metrics = dcl_metrics::set_default_local_recorder(&recorder);
+    let settings = Settings {
+        deployment_processing_timeout: std::time::Duration::from_millis(300),
+        ..Settings::for_tests()
+    };
+    // A form without files skips the byte-rate probe; staging stalls.
+    let (node, server) = stalled_deploying_node("partial-deadline", 0, settings).await;
+    let mut form = entity_form();
+    form.push(("partial".to_string(), "true".to_string()));
+    let (status, _, body) = call(&node.router(), form_request("203.0.113.42", &form)).await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"errors": ["Deployment processing exceeded the 300ms deadline."]})
+        )
+    );
+    assert_eq!(
+        crate::series::test_support::sample(
+            &recorder.handle().render(),
+            crate::series::PARTIAL_STAGING.descriptor.name,
+            &[("kind", "error")]
+        ),
+        Some(1.0)
+    );
+    server.abort();
+}
+
+/// A deploy stalled before validation (the newer-entity lookup on a database
+/// that never answers) holds its upload budget and its source's share until
+/// its processing deadline, then lets both go; it never holds its pointer.
+#[tokio::test]
+async fn a_deploy_stalled_before_validation_holds_no_pointer_and_releases_its_budget_and_share() {
+    let cap = Settings::for_tests().max_upload_total_bytes as u64;
     let settings = Settings {
         max_in_memory_deployment_bytes: cap,
         max_concurrent_uploads_per_source: 1,
@@ -2312,10 +3131,13 @@ async fn a_deploy_past_its_processing_deadline_releases_its_budget_share_and_cla
         ..Settings::for_tests()
     };
     // The replay lookup's connection fails at once; the next one stalls.
-    let (node, server) = stalled_deploying_node("processing-stall", 1, settings).await;
+    let (pool, server, accepted) = counted_stalling_pool(1).await;
+    let node = TestNode::with_pool_settings("processing-stall", pool, settings).await;
+    attach(&node.state, true, None, None);
+    node.state.sync.set_state(SyncState::Syncing);
     let router = node.router();
     let parcel = "71,-71";
-    let (bytes, id, chain) = signed_entity(&key(OWNER_KEY), scene(&[parcel], &[])).await;
+    let (bytes, id, chain) = signed_entity(&key(ENTITY_KEY), scene(&[parcel], &[])).await;
     let mut req = deploy_request("/content/entities", &id, &chain, &[(&id, &bytes)]);
     req.headers_mut()
         .insert("x-real-ip", HeaderValue::from_static("203.0.113.41"));
@@ -2325,16 +3147,24 @@ async fn a_deploy_past_its_processing_deadline_releases_its_budget_share_and_cla
     };
 
     let deployer = node.state.deployer().unwrap().clone();
+    let (budget, sources) = (&node.state.upload_budget, &node.state.source_uploads);
     let mut waited = 0;
-    while !deployer.holds_pointer("scene", parcel) {
-        assert!(waited < 150, "the deploy never claimed its pointer");
+    // The second connection is the newer-entity lookup, which stalls.
+    while accepted.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+        assert!(
+            waited < 150,
+            "the deploy never reached its newer-entity lookup"
+        );
         waited += 1;
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    let (budget, sources) = (&node.state.upload_budget, &node.state.source_uploads);
     assert!(
         budget.try_reserve(cap).is_none(),
         "the deploy holds its reservation"
+    );
+    assert!(
+        !deployer.holds_pointer("scene", parcel),
+        "an unvalidated deploy holds no pointer"
     );
     assert!(
         sources.try_acquire("203.0.113.41", 1).is_err(),
@@ -2363,4 +3193,408 @@ async fn a_deploy_past_its_processing_deadline_releases_its_budget_share_and_cla
         "the source's upload is released"
     );
     server.abort();
+}
+
+/// A re-post of a deployed entity proves what a fresh deploy proves first:
+/// its entity file, which parses, and a chain that signs the id at the
+/// entity's timestamp. Signed, it answers the stored timestamp past the
+/// pointer's rate-limit window and the request TTL, and writes nothing;
+/// without its entity file or a signing chain it gets a fresh deploy's error.
+#[tokio::test]
+async fn a_replay_proves_what_a_fresh_deploy_proves_first() {
+    require_test_db!(Some(db) = OwnDb::create().await);
+    let (owner, stranger) = (key(ENTITY_KEY), key(STRANGER_KEY));
+    let (x, y) = (41, -13);
+    let parcel = format!("{x},{y}");
+    index_land(&db.pool, &address(&owner), &[(x, y)]).await;
+    let tmp = std::env::temp_dir().join(format!(
+        "catalyst-write-replay-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let storage = Arc::new(Storage::from_config(&tmp).await.unwrap());
+    let state = Arc::new(ContentState::new(
+        db.pool.clone(),
+        Settings::for_tests(),
+        storage,
+    ));
+    state.sync.set_state(SyncState::Syncing);
+    let land = Arc::new(LandAuthzState::new(
+        db.pool.clone(),
+        Outbound::for_tests(),
+        crate::land_authz::Settings::for_tests(),
+    ));
+    let chain_rpc = fake_chain::serve(fake_chain::land_owners(vec![(
+        address(&owner),
+        x.into(),
+        y.into(),
+    )]))
+    .await;
+    attach(&state, true, Some(land), Some(&chain_rpc));
+    let router = build_router(state.clone());
+    let deployer = state.deployer().unwrap().clone();
+
+    // An entity signed an hour ago, older than `REQUEST_TTL_BACKWARDS`,
+    // published as a partial upload begun then publishes it.
+    let signed_at = chrono::Utc::now().timestamp_millis() - 3_600_000;
+    let code = Bytes::from_static(b"replayed scene code");
+    let code_hash = hash_bytes_v1(&code);
+    let mut old = scene(&[&parcel], &[("bin/index.js", &code_hash)]);
+    old["timestamp"] = json!(signed_at);
+    let (entity_bytes, entity_id, chain) = signed_entity(&owner, old).await;
+    let created = deployer
+        .deploy_entity_anchored(
+            vec![entity_bytes.clone(), code],
+            &entity_id,
+            chain.clone(),
+            "LOCAL",
+            Some(signed_at),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{:?}", e.errors()));
+    assert!(deployer.is_rate_limited("scene", &parcel));
+    let written = || async {
+        sqlx::query_as::<_, (i64, i64, String)>(
+            "SELECT (SELECT count(*) FROM content.deployments WHERE entity_id=$1),
+                    (SELECT count(*) FROM content.local_entities WHERE entity_id=$1),
+                    (SELECT local_timestamp::text FROM content.deployments WHERE entity_id=$1)",
+        )
+        .bind(&entity_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+    };
+    let before = written().await;
+    assert_eq!((before.0, before.1), (1, 1));
+
+    let other_bytes = Bytes::from_static(b"{\"not\":\"the entity\"}");
+    let signer_only = json!([{"type": "SIGNER", "payload": address(&stranger), "signature": ""}]);
+    let other_id_signed = signed_entity_bytes(&stranger, other_bytes.clone()).await.2;
+    let missing = json!({"errors": ["Failed to find the entity file."]});
+    let signature = Value::Null;
+    let ok = json!({"creationTimestamp": created});
+    let stranger_signed = signed_entity_bytes(&stranger, entity_bytes.clone()).await.2;
+    for (case, replay_chain, files, expected) in [
+        (
+            "signed",
+            chain.clone(),
+            vec![(entity_id.as_str(), &entity_bytes)],
+            (StatusCode::OK, ok.clone()),
+        ),
+        (
+            "the entity file under another part name",
+            chain.clone(),
+            vec![
+                (entity_id.as_str(), &other_bytes),
+                ("entity", &entity_bytes),
+            ],
+            (StatusCode::OK, ok.clone()),
+        ),
+        // Access is not checked again: any wallet signing the id replays.
+        (
+            "another wallet signing the id",
+            stranger_signed,
+            vec![(entity_id.as_str(), &entity_bytes)],
+            (StatusCode::OK, ok),
+        ),
+        (
+            "no entity file",
+            chain.clone(),
+            vec![],
+            (StatusCode::BAD_REQUEST, missing.clone()),
+        ),
+        (
+            "a file that is not the entity",
+            chain.clone(),
+            vec![(entity_id.as_str(), &other_bytes)],
+            (StatusCode::BAD_REQUEST, missing),
+        ),
+        (
+            "a signer without a signed link",
+            signer_only,
+            vec![(entity_id.as_str(), &entity_bytes)],
+            (StatusCode::BAD_REQUEST, signature.clone()),
+        ),
+        (
+            "a signature that does not recover",
+            unsigned_chain(&entity_id),
+            vec![(entity_id.as_str(), &entity_bytes)],
+            (StatusCode::BAD_REQUEST, signature.clone()),
+        ),
+        (
+            "a chain signing another id",
+            other_id_signed,
+            vec![(entity_id.as_str(), &entity_bytes)],
+            (StatusCode::BAD_REQUEST, signature),
+        ),
+    ] {
+        let (status, headers, body) = call(
+            &router,
+            deploy_request("/entities", &entity_id, &replay_chain, &files),
+        )
+        .await;
+        let body = json_of(&body);
+        if expected.1.is_null() {
+            assert_eq!(status, expected.0, "{case}: {body}");
+            let error = body["errors"][0].as_str().unwrap_or_default();
+            assert!(
+                error.starts_with("The signature is invalid."),
+                "{case}: {body}"
+            );
+        } else {
+            assert_eq!((status, body), expected, "{case}");
+        }
+        assert!(headers.get(header::RETRY_AFTER).is_none(), "{case}");
+        assert_eq!(written().await, before, "{case}: a replay writes nothing");
+    }
+
+    // An id, content hash or pointer denylisted since the deploy gets a
+    // fresh deploy's refusal.
+    for (listed, error) in [
+        (
+            &entity_id,
+            format!("The entity {entity_id} is denylisted on this node."),
+        ),
+        (
+            &code_hash,
+            format!("These content files are denylisted on this node: {code_hash}"),
+        ),
+        (
+            &parcel,
+            format!("These pointers are denylisted on this node: {parcel}"),
+        ),
+    ] {
+        state.denylist.operator_insert(listed);
+        let (status, _, body) = call(
+            &router,
+            deploy_request(
+                "/entities",
+                &entity_id,
+                &chain,
+                &[(entity_id.as_str(), &entity_bytes)],
+            ),
+        )
+        .await;
+        state.denylist.operator_remove(listed);
+        assert_eq!(
+            (status, json_of(&body)),
+            (StatusCode::BAD_REQUEST, json!({"errors": [error]})),
+            "{listed}"
+        );
+        assert_eq!(
+            written().await,
+            before,
+            "{listed}: a denylisted replay writes nothing"
+        );
+    }
+
+    // A deploy whose text the database cannot store is the request's fault:
+    // 400 without `Retry-After`, nothing written.
+    deployer.clear_rate_limits();
+    let mut nul = scene(&[&parcel], &[]);
+    nul["metadata"]["display"]["title"] = json!("write\u{0}path");
+    let (nul_bytes, nul_id, nul_chain) = signed_entity(&owner, nul).await;
+    let (status, headers, body) = call(
+        &router,
+        deploy_request("/entities", &nul_id, &nul_chain, &[(&nul_id, &nul_bytes)]),
+    )
+    .await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"errors": [super::write_deployer::UNSTORABLE_TEXT_MESSAGE]})
+        )
+    );
+    assert!(headers.get(header::RETRY_AFTER).is_none());
+    let stored: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM content.deployments WHERE entity_id=$1")
+            .bind(&nul_id)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, 0);
+    let _ = std::fs::remove_dir_all(&tmp);
+    db.drop_now().await;
+}
+
+/// A replay of a contract-wallet (EIP-1654) chain is asked of its contract
+/// again; while that cannot be checked (no `ETH_RPC_URL`) it answers 503, a
+/// failure the client chose, so its quota charge is kept.
+#[tokio::test]
+async fn a_replay_whose_contract_wallet_cannot_be_checked_is_503_and_counted() {
+    require_test_db!(Some(db) = OwnDb::create().await);
+    let settings = Settings {
+        post_entities_daily_quota_max: 1,
+        ..Settings::for_tests()
+    };
+    let node = super::tests::support::TestNode::with_pool_settings(
+        "replay-eip1654",
+        db.pool.clone(),
+        settings,
+    )
+    .await;
+    attach(&node.state, true, None, None);
+    node.state.sync.set_state(SyncState::Syncing);
+    let router = node.router();
+    let (entity_bytes, entity_id, owner_chain) =
+        signed_entity(&key(ENTITY_KEY), scene(&["7,7"], &[])).await;
+    seed_local_scene(&db.pool, &entity_id, "7,7").await;
+    let chain = serde_json::to_value(
+        crate::sync_test_support::signed_chain_behind_contract(
+            &entity_id,
+            &(chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339(),
+        )
+        .await,
+    )
+    .unwrap();
+
+    let mut req = deploy_request(
+        "/content/entities",
+        &entity_id,
+        &chain,
+        &[(entity_id.as_str(), &entity_bytes)],
+    );
+    req.headers_mut()
+        .insert("x-real-ip", HeaderValue::from_static("203.0.113.17"));
+    let (status, headers, body) = call(&router, req).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body:?}");
+    assert!(
+        json_of(&body)["errors"][0]
+            .as_str()
+            .is_some_and(|e| e.starts_with("The signature is invalid.")),
+        "{body:?}"
+    );
+    assert!(headers.contains_key(header::RETRY_AFTER));
+    assert_eq!(node.state.deploy_quota.counted_for("203.0.113.17"), 1);
+    // The charge is kept: that source's next re-post, even with the owner's
+    // chain, gets the quota answer; from another source it is answered.
+    let owner_replay = || {
+        deploy_request(
+            "/content/entities",
+            &entity_id,
+            &owner_chain,
+            &[(entity_id.as_str(), &entity_bytes)],
+        )
+    };
+    let mut req = owner_replay();
+    req.headers_mut()
+        .insert("x-real-ip", HeaderValue::from_static("203.0.113.17"));
+    let (status, _, body) = call(&router, req).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body:?}");
+    let mut req = owner_replay();
+    req.headers_mut()
+        .insert("x-real-ip", HeaderValue::from_static("203.0.113.18"));
+    let (status, _, body) = call(&router, req).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+
+    drop(node);
+    db.drop_now().await;
+}
+
+/// A form of many sub-MiB parts that together outweigh the memory budget
+/// (at its floor, one request's most) deploys: no part is read onto the
+/// heap, only the entity file; once deployed, the blobs are stored by hard
+/// link, both reservations are back and the spool is empty.
+#[tokio::test]
+async fn many_small_parts_outweighing_the_memory_budget_deploy_through_the_spool() {
+    require_test_db!(Some(db) = OwnDb::create().await);
+    let owner = key(ENTITY_KEY);
+    let parcels = [(43, -13), (44, -13), (45, -13)];
+    let pointers: Vec<String> = parcels.iter().map(|(x, y)| format!("{x},{y}")).collect();
+    index_land(&db.pool, &address(&owner), &parcels).await;
+    let tmp = std::env::temp_dir().join(format!(
+        "catalyst-write-spool-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    let storage = Arc::new(Storage::from_config(&tmp).await.unwrap());
+    let settings = Settings {
+        max_in_memory_deployment_bytes: 0,
+        max_upload_file_bytes: 1024 * 1024,
+        ..Settings::for_tests()
+    };
+    let state = Arc::new(ContentState::new(
+        db.pool.clone(),
+        settings,
+        storage.clone(),
+    ));
+    state.sync.set_state(SyncState::Syncing);
+    let land = Arc::new(LandAuthzState::new(
+        db.pool.clone(),
+        Outbound::for_tests(),
+        crate::land_authz::Settings::for_tests(),
+    ));
+    let chain_rpc = fake_chain::serve(fake_chain::land_owners(
+        parcels
+            .iter()
+            .map(|&(x, y)| (address(&owner), x.into(), y.into()))
+            .collect(),
+    ))
+    .await;
+    attach(&state, true, Some(land), Some(&chain_rpc));
+    let router = build_router(state.clone());
+
+    let file = |seed: u8| {
+        Bytes::from(
+            (0..768 * 1024u32)
+                .map(|i| (i % 251) as u8 ^ seed)
+                .collect::<Vec<u8>>(),
+        )
+    };
+    let blobs: Vec<Bytes> = (1..=40).map(file).collect();
+    let hashes: Vec<String> = blobs.iter().map(|b| hash_bytes_v1(b)).collect();
+    let names: Vec<String> = (1..=40).map(|i| format!("models/{i}.bin")).collect();
+    let content: Vec<(&str, &str)> = names
+        .iter()
+        .zip(&hashes)
+        .map(|(n, h)| (n.as_str(), h.as_str()))
+        .collect();
+    let pointer_refs: Vec<&str> = pointers.iter().map(String::as_str).collect();
+    let (entity_bytes, entity_id, chain) =
+        signed_entity(&owner, scene(&pointer_refs, &content)).await;
+    let mut parts: Vec<(&str, &Bytes)> = vec![(entity_id.as_str(), &entity_bytes)];
+    parts.extend(hashes.iter().map(String::as_str).zip(blobs.iter()));
+    let body_bytes: u64 = blobs.iter().map(|b| b.len() as u64).sum();
+    let memory_capacity = state.upload_budget.capacity();
+    assert_eq!(
+        memory_capacity,
+        super::create_entity::max_heap_share(&state.settings),
+        "the budget sits at its floor"
+    );
+    assert!(
+        body_bytes > memory_capacity,
+        "the files outweigh the memory budget"
+    );
+
+    // Were the parts read onto the heap, the deploy would be refused.
+    let copies = crate::storage::store_file_copy_fallbacks();
+    let (status, _, body) = call(
+        &router,
+        deploy_request("/entities", &entity_id, &chain, &parts),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", json_of(&body));
+    assert_eq!(
+        crate::storage::store_file_copy_fallbacks(),
+        copies,
+        "the spooled files are hard-linked into the store, not copied"
+    );
+    assert_eq!(
+        (
+            state.upload_budget.reserved(),
+            state.spool_budget.reserved()
+        ),
+        (0, 0),
+        "both reservations are given back"
+    );
+    for (hash, bytes) in hashes.iter().zip(&blobs) {
+        assert_eq!(storage.retrieve(hash).await.unwrap().as_ref(), Some(bytes));
+    }
+    assert!(
+        spool_is_empty(&state).await,
+        "the spool is empty after the deploy"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+    db.drop_now().await;
 }

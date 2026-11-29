@@ -170,6 +170,9 @@
       "/notifications/confirm-email"
     ];
   }
+  # Badges at the root: only the wallet reads the web profile uses. The base of
+  # upstream's other paths is <node>/badges (or badges.<domain>): root /badges
+  # is that prefix and root /categories is places'.
   {
     key = "~ \"^/users/0x[0-9a-fA-F]{40}/(badges|preview)$\"";
     to = "/badges$uri";
@@ -270,6 +273,15 @@
     ];
   }
   {
+    key = "^~ /v1/historical/";
+    to = "/marketplace-api$uri";
+    probe = [
+      "POST"
+      "/v1/historical/head"
+      "/marketplace-api/v1/historical/head"
+    ];
+  }
+  {
     key = "^~ /v1/nfts";
     to = "/marketplace-api$uri";
     probe = [
@@ -330,6 +342,15 @@
       "GET"
       "/v1/owners"
       "/marketplace-api/v1/owners"
+    ];
+  }
+  {
+    key = "= /v1/rates/mana-usd";
+    to = "/marketplace-api$uri";
+    probe = [
+      "GET"
+      "/v1/rates/mana-usd"
+      "/marketplace-api/v1/rates/mana-usd"
     ];
   }
   {

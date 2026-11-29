@@ -21,6 +21,7 @@ pub mod chain;
 pub mod executions;
 pub mod facts;
 pub mod feed_rate;
+pub(crate) mod history;
 pub mod quote;
 pub mod tracker;
 pub mod venues;
@@ -30,12 +31,12 @@ pub mod wire;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::shared::routing::{erase, get, post};
 use alloy_primitives::Address;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::Response;
-use axum::routing::{get, post};
 use sqlx::PgPool;
 
 use crate::auth::eip1654::Eip1654Validator;
@@ -49,7 +50,7 @@ use crate::types::ChainId;
 pub struct Settings {
     /// `DATA_WRITES_ENABLED`.
     pub writes_enabled: bool,
-    /// Between two tracker passes (the market indexes' cadence by default).
+    /// Between two tracker passes (`MARKETPLACE_EXECUTIONS_TRACK_INTERVAL_SECS`).
     pub track_interval: Duration,
     /// `COLLECTIONS_CHAIN_ID`: which book of venues the process settles on
     /// ([`settlement_book`]).
@@ -106,7 +107,8 @@ fn settlement_book_for(
         ChainId::POLYGON => Ok(venues::Book::production(rpc)),
         ChainId::AMOY => {
             anyhow::ensure!(
-                market.settings.eth_network.trim() != "mainnet",
+                crate::shared::network::ChainPair::from_eth_network(&market.settings.eth_network)
+                    != Some(crate::shared::network::ChainPair::Mainnet),
                 "COLLECTIONS_CHAIN_ID is Amoy (80002) but ETH_NETWORK is mainnet: \
                  the Shop's testnet venues need a testnet node"
             );
@@ -116,7 +118,7 @@ fn settlement_book_for(
                 .indexes
                 .chain_id(crate::market::chain_walk::ChainNet::Matic);
             anyhow::ensure!(
-                indexed == ChainId::AMOY.0 as i64,
+                u64::try_from(indexed) == Ok(ChainId::AMOY.0),
                 "COLLECTIONS_CHAIN_ID is Amoy (80002) but MARKETPLACE_INDEX_CHAIN_ID_MATIC is {indexed}: \
                  an index of another chain would confirm Amoy's trades"
             );
@@ -220,7 +222,8 @@ impl State {
         .await
     }
 
-    /// The signer of a write, as an address; 401 with the lambdas envelope otherwise.
+    /// The signer of a write, as an address; 401 with the lambdas envelope
+    /// otherwise, or 429 when the client source's contract-wallet checks are spent.
     pub async fn require_signer(
         &self,
         headers: &HeaderMap,
@@ -236,6 +239,12 @@ impl State {
                     "the signer is not an address",
                 )
             }),
+            // The client source spent its contract-wallet checks: retry later.
+            Err(e @ signed_fetch::SignedFetchError::RateLimited) => Err(error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too Many Requests",
+                &e.to_string(),
+            )),
             Err(e) => {
                 tracing::debug!(error = %e, "auth chain verification failed on a mana route");
                 Err(error(
@@ -278,7 +287,7 @@ pub fn shop_router(state: SharedState) -> Router {
         .route(actions::ROUTE, post(actions::post_action))
         .route(
             executions::ROUTE,
-            post(executions::post_execution).get(executions::list_executions),
+            post(executions::post_execution).get(erase(executions::list_executions)),
         )
         .route(executions::ROUTE_ONE, get(executions::get_execution))
         .layer(DefaultBodyLimit::max(128 * 1024))

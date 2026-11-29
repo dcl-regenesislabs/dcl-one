@@ -1,253 +1,24 @@
-//! Legacy uWS GET scrape contract, reading the one existing process recorder.
-//! This family filter does not establish label/instrumentation or reset parity.
-use super::State as RpcState;
-use axum::{
-    body::Body,
-    extract::{Request, State},
-    http::{StatusCode, header},
-    middleware::Next,
-    response::{IntoResponse, Response},
-};
-use std::sync::Arc;
-
+//! Social HTTP, RPC and subscription observations for the process recorder.
+use axum::{body::Body, extract::Request, http::header, middleware::Next, response::Response};
 // The pinned source registers all metadata, but prom-client only creates
 // unlabelled counters and gauges before their first observation.
-const DECLARATIONS: &[(&str, &str, &str)] = &[
-    (
-        "http_request_duration_seconds",
-        "histogram",
-        "Request duration in seconds.",
-    ),
-    (
-        "http_requests_total",
-        "counter",
-        "Total number of HTTP requests",
-    ),
-    (
-        "http_request_size_bytes",
-        "histogram",
-        "Duration of HTTP requests size in bytes",
-    ),
-    (
-        "wkc_logger_logs_total",
-        "counter",
-        "Log amounts per logger and level",
-    ),
-    (
-        "ws_active_connections_by_protocol",
-        "gauge",
-        "Active WebSocket connections by protocol",
-    ),
-    (
-        "ws_connection_duration_seconds_by_protocol",
-        "histogram",
-        "WebSocket connection duration by protocol",
-    ),
-    (
-        "ws_auth_errors_by_protocol",
-        "counter",
-        "Authentication failures by protocol and cause",
-    ),
-    (
-        "ws_admission_evictions",
-        "counter",
-        "Oldest WebSocket connections closed to keep an address within its connection cap",
-    ),
-    (
-        "ws_admission_rejections",
-        "counter",
-        "Subscription starts rejected by the per-address rate limit",
-    ),
-    (
-        "ws_active_connections",
-        "gauge",
-        "Number of WebSocket active connections",
-    ),
-    (
-        "ws_connections_rejected",
-        "counter",
-        "Number of WebSocket connections rejected because the pool reached WS_MAX_CONCURRENT_CONNECTIONS",
-    ),
-    (
-        "ws_messages_received",
-        "counter",
-        "Number of WebSocket messages received",
-    ),
-    (
-        "ws_messages_sent",
-        "counter",
-        "Number of outbound WebSocket messages accepted by the socket (sent or buffered)",
-    ),
-    ("ws_errors", "counter", "Number of WebSocket errors"),
-    (
-        "ws_close_codes",
-        "counter",
-        "Number of WebSocket close codes",
-    ),
-    (
-        "ws_transport_errors",
-        "counter",
-        "Number of WebSocket transport errors",
-    ),
-    (
-        "ws_auth_errors",
-        "counter",
-        "Number of WebSocket authentication errors",
-    ),
-    (
-        "ws_auth_race_condition_aborted",
-        "counter",
-        "Number of authentication attempts aborted due to connection closed during auth",
-    ),
-    (
-        "ws_idle_timeouts",
-        "counter",
-        "Number of WebSocket idle timeouts",
-    ),
-    (
-        "ws_connection_duration_seconds",
-        "histogram",
-        "Duration of WebSocket connections in seconds",
-    ),
-    (
-        "rpc_procedure_call_total",
-        "counter",
-        "Total number of RPC procedure calls",
-    ),
-    (
-        "rpc_procedure_call_duration_seconds",
-        "histogram",
-        "Duration of RPC procedure calls in seconds",
-    ),
-    (
-        "rpc_in_procedure_call_size_bytes",
-        "histogram",
-        "Size of incoming RPC procedure call payloads in bytes",
-    ),
-    (
-        "rpc_out_procedure_call_size_bytes",
-        "histogram",
-        "Size of outgoing RPC procedure call payloads in bytes",
-    ),
-    (
-        "rpc_updates_sent_on_subscription",
-        "counter",
-        "Number of updates sent on RPC subscription streams",
-    ),
-    (
-        "stream_ws_messages_received",
-        "counter",
-        "Number of messages received on the plain WebSocket stream protocol",
-    ),
-    (
-        "stream_ws_updates_sent",
-        "counter",
-        "Number of updates sent on plain WebSocket stream subscriptions",
-    ),
-    (
-        "stream_ws_errors",
-        "counter",
-        "Number of errors reported on the plain WebSocket stream protocol",
-    ),
-    (
-        "stream_ws_authentications",
-        "counter",
-        "Successful plain WebSocket stream authentications by handshake method",
-    ),
-    (
-        "stream_ws_close_codes",
-        "counter",
-        "Number of plain WebSocket stream protocol close codes",
-    ),
-    (
-        "ws_unexpected_send_result_events",
-        "counter",
-        "Number of unexpected send result events",
-    ),
-    (
-        "ws_backpressure_events",
-        "counter",
-        "Number of WebSocket messages that encountered backpressure or were dropped",
-    ),
-    (
-        "ws_drain_events",
-        "counter",
-        "Number of WebSocket drain events",
-    ),
-    (
-        "ws_message_size_bytes",
-        "histogram",
-        "Size of WebSocket messages in bytes",
-    ),
-    (
-        "ws_queue_vs_backpressure_ratio",
-        "gauge",
-        "Ratio of message queue size to uWebSocket buffered amount",
-    ),
-    (
-        "subscribers_local_count",
-        "gauge",
-        "Number of local in-memory subscriber emitters",
-    ),
-    (
-        "subscribers_generators_count",
-        "gauge",
-        "Number of active async generators across all subscribers",
-    ),
-    (
-        "subscribers_stale_cleaned",
-        "counter",
-        "Number of stale subscribers removed by reconciliation",
-    ),
-    (
-        "subscribers_stale_connections_cleaned",
-        "counter",
-        "Number of stale connections (socket gone, address still active) removed by reconciliation",
-    ),
-    (
-        "subscription_duplicates_total",
-        "counter",
-        "Number of duplicate stream subscriptions rejected by the per-(address, event) guard",
-    ),
-    (
-        "subscription_updates_dropped_total",
-        "counter",
-        "Number of subscription updates dropped because a connection's value queue overflowed (slow consumer)",
-    ),
-    (
-        "friendship_rate_limiter_unavailable",
-        "counter",
-        "Number of friendship/block mutations allowed because the Redis rate limiter was unreachable",
-    ),
-    (
-        "ai_compliance_validation_duration_seconds",
-        "histogram",
-        "Duration of AI compliance validation in seconds",
-    ),
-    (
-        "ai_compliance_validation_total",
-        "counter",
-        "Total number of AI compliance validations (compliant, non-compliant, failed)",
-    ),
-];
-
 pub(super) fn register() {
-    metrics::gauge!("ws_active_connections").increment(0.0);
-    metrics::counter!("ws_connections_rejected").increment(0);
-    metrics::counter!("ws_messages_received").increment(0);
-    metrics::counter!("ws_messages_sent").increment(0);
-    metrics::counter!("ws_errors").increment(0);
-    metrics::counter!("ws_transport_errors").increment(0);
-    metrics::counter!("ws_auth_race_condition_aborted").increment(0);
-    metrics::counter!("ws_idle_timeouts").increment(0);
-    metrics::counter!("ws_unexpected_send_result_events").increment(0);
-    metrics::counter!("ws_drain_events").increment(0);
-    metrics::gauge!("ws_queue_vs_backpressure_ratio").increment(0.0);
-    metrics::gauge!("subscribers_local_count").increment(0.0);
-    metrics::gauge!("subscribers_generators_count").increment(0.0);
-    metrics::counter!("subscribers_stale_cleaned").increment(0);
-    metrics::counter!("subscribers_stale_connections_cleaned").increment(0);
-    metrics::counter!("friendship_rate_limiter_unavailable").increment(0);
+    dcl_metrics::gauge!("ws_active_connections").increment(0.0);
+    dcl_metrics::counter!("ws_connections_rejected").increment(0);
+    dcl_metrics::counter!("ws_messages_received").increment(0);
+    dcl_metrics::counter!("ws_messages_sent").increment(0);
+    dcl_metrics::counter!("ws_errors").increment(0);
+    dcl_metrics::counter!("ws_transport_errors").increment(0);
+    dcl_metrics::counter!("ws_auth_race_condition_aborted").increment(0);
+    dcl_metrics::counter!("ws_idle_timeouts").increment(0);
+    dcl_metrics::counter!("ws_unexpected_send_result_events").increment(0);
+    dcl_metrics::counter!("ws_drain_events").increment(0);
+    dcl_metrics::gauge!("ws_queue_vs_backpressure_ratio").increment(0.0);
+    dcl_metrics::gauge!("subscribers_local_count").increment(0.0);
+    dcl_metrics::gauge!("subscribers_generators_count").increment(0.0);
+    dcl_metrics::counter!("subscribers_stale_cleaned").increment(0);
+    dcl_metrics::counter!("subscribers_stale_connections_cleaned").increment(0);
+    dcl_metrics::counter!("friendship_rate_limiter_unavailable").increment(0);
 }
 
 // Preserve the two source transports' casing without admitting extension methods
@@ -308,12 +79,12 @@ pub(super) fn http_finished(
 ) {
     let method = http_method_label(&method);
     let code = code.to_string();
-    metrics::counter!("http_requests_total", "method" => method, "handler" => handler, "code" => code.clone()).increment(1);
-    metrics::histogram!("http_request_duration_seconds", "method" => method, "handler" => handler, "code" => code).record(started.elapsed().as_secs_f64());
+    dcl_metrics::counter!("http_requests_total", "method" => method, "handler" => handler, "code" => code.clone()).increment(1);
+    dcl_metrics::histogram!("http_request_duration_seconds", "method" => method, "handler" => handler, "code" => code).record(started.elapsed().as_secs_f64());
 }
 
 pub(super) fn log(logger: &'static str, level: &'static str) {
-    metrics::counter!("wkc_logger_logs_total", "logger" => logger, "level" => match level { "debug" => "DEBUG", "info" => "INFO", "warn" => "WARNING", "error" => "ERROR", value => value }).increment(1);
+    dcl_metrics::counter!("wkc_logger_logs_total", "logger" => logger, "level" => match level { "debug" => "DEBUG", "info" => "INFO", "warn" => "WARNING", "error" => "ERROR", value => value }).increment(1);
 }
 
 fn procedure_label(name: &str) -> String {
@@ -337,7 +108,9 @@ pub(crate) fn json_bytes(value: &serde_json::Value) -> usize {
                 5
             }
         }
-        Value::String(value) => serde_json::to_string(value).unwrap().len(),
+        Value::String(value) => serde_json::to_string(value)
+            .expect("a string serializes to JSON")
+            .len(),
         Value::Number(value) => {
             if let Some(value) = value.as_i64() {
                 return value.to_string().len();
@@ -345,12 +118,18 @@ pub(crate) fn json_bytes(value: &serde_json::Value) -> usize {
             if let Some(value) = value.as_u64() {
                 return value.to_string().len();
             }
-            let value = value.as_f64().unwrap();
+            let Some(value) = value.as_f64() else {
+                return value.to_string().len();
+            };
             if value == 0.0 {
                 1
             } else if value.abs() >= 1e21 || value.abs() < 1e-6 {
                 let text = format!("{value:e}");
-                text.len() + usize::from(!text.split_once('e').unwrap().1.starts_with('-'))
+                text.len()
+                    + usize::from(
+                        text.split_once('e')
+                            .is_some_and(|(_, exponent)| !exponent.starts_with('-')),
+                    )
             } else {
                 value.to_string().len()
             }
@@ -362,7 +141,11 @@ pub(crate) fn json_bytes(value: &serde_json::Value) -> usize {
             2 + values
                 .iter()
                 .map(|(key, value)| {
-                    serde_json::to_string(key).unwrap().len() + 1 + json_bytes(value)
+                    serde_json::to_string(key)
+                        .expect("a string serializes to JSON")
+                        .len()
+                        + 1
+                        + json_bytes(value)
                 })
                 .sum::<usize>()
                 + values.len().saturating_sub(1)
@@ -372,16 +155,16 @@ pub(crate) fn json_bytes(value: &serde_json::Value) -> usize {
 
 pub(super) fn rpc_request(name: &str, request: &serde_json::Value) -> std::time::Instant {
     let started = std::time::Instant::now();
-    metrics::histogram!("rpc_in_procedure_call_size_bytes", "procedure" => procedure_label(name))
-        .record(json_bytes(request) as f64);
+    dcl_metrics::histogram!("rpc_in_procedure_call_size_bytes", "procedure" => procedure_label(name))
+        .record(crate::casts::approx_len_f64(json_bytes(request)));
     started
 }
 
 pub(super) fn rpc_finished(name: &str, code: &'static str, started: std::time::Instant) {
     let procedure = procedure_label(name);
-    metrics::counter!("rpc_procedure_call_total", "code" => code, "procedure" => procedure.clone())
+    dcl_metrics::counter!("rpc_procedure_call_total", "code" => code, "procedure" => procedure.clone())
         .increment(1);
-    metrics::histogram!("rpc_procedure_call_duration_seconds", "code" => code, "procedure" => procedure).record(started.elapsed().as_secs_f64());
+    dcl_metrics::histogram!("rpc_procedure_call_duration_seconds", "code" => code, "procedure" => procedure).record(started.elapsed().as_secs_f64());
 }
 
 fn response_code(response: &serde_json::Value) -> &'static str {
@@ -409,7 +192,7 @@ fn response_code(response: &serde_json::Value) -> &'static str {
 
 pub(super) fn rpc_response(name: &str, response: &serde_json::Value, started: std::time::Instant) {
     let code = response_code(response);
-    metrics::histogram!("rpc_out_procedure_call_size_bytes", "code" => code, "procedure" => procedure_label(name)).record(json_bytes(response) as f64);
+    dcl_metrics::histogram!("rpc_out_procedure_call_size_bytes", "code" => code, "procedure" => procedure_label(name)).record(crate::casts::approx_len_f64(json_bytes(response)));
     rpc_finished(name, code, started);
 }
 
@@ -430,7 +213,7 @@ impl RpcStream {
         self.failed = true;
     }
     pub(super) fn update(&self, event: &'static str) {
-        metrics::counter!("rpc_updates_sent_on_subscription", "event" => event).increment(1);
+        dcl_metrics::counter!("rpc_updates_sent_on_subscription", "event" => event).increment(1);
     }
 }
 impl Drop for RpcStream {
@@ -443,116 +226,50 @@ impl Drop for RpcStream {
     }
 }
 
-pub(super) async fn serve_if_requested(
-    State(state): State<Arc<RpcState>>,
-    request: Request<Body>,
-    next: Next,
-) -> Response {
-    let configured = state
-        .settings
-        .metrics_path
-        .as_deref()
-        .filter(|path| !path.is_empty())
-        .unwrap_or("/metrics");
-    let path = format!("/social-rpc{configured}");
-    // /status was registered before metrics on the source uWS app.
-    if request.method() != axum::http::Method::GET
-        || request.uri().path() != path
-        || configured == "/status"
-    {
-        let uri = request.uri().path();
-        if !uri.starts_with("/social-rpc") {
-            return next.run(request).await;
-        }
-        if matches!(uri, "/social-rpc/info" | "/social-rpc/health") {
-            return next.run(request).await;
-        }
-        let get = request.method() == axum::http::Method::GET;
-        let upgrade = request.headers().contains_key(header::SEC_WEBSOCKET_KEY);
-        let handler = if get && uri == "/social-rpc/status" {
-            "/status"
-        } else if uri == "/social-rpc/health/live" {
-            "/health/live"
-        } else if get
-            && uri.starts_with("/social-rpc/v1/users/")
-            && uri.ends_with("/privacy-settings")
-        {
-            "/v1/users/:address/privacy-settings"
-        } else if upgrade && uri == "/social-rpc" {
-            "/ws"
-        } else if upgrade && uri == "/social-rpc/v1/stream" {
-            "/v1/stream"
-        } else {
-            ""
-        };
-        let started = std::time::Instant::now();
-        let method = request.method().as_str().to_ascii_lowercase();
-        let response = next.run(request).await;
-        http_finished(method, handler, response.status().as_u16(), started);
-        return response;
+pub(super) async fn record_request(request: Request<Body>, next: Next) -> Response {
+    let uri = request.uri().path();
+    if !uri.starts_with("/social-rpc") {
+        return next.run(request).await;
     }
-    if let Some(expected) = state
-        .settings
-        .metrics_bearer_token
-        .as_deref()
-        .filter(|token| !token.is_empty())
-    {
-        let mut parts = request
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|header| header.to_str().ok())
-            .unwrap_or("")
-            .split(' ');
-        let scheme = parts.next();
-        let presented = parts.next();
-        if scheme != Some("Bearer")
-            || !presented.is_some_and(|presented| {
-                crate::auth::admin_bearer::timing_safe_eq(presented.as_bytes(), expected.as_bytes())
-            })
-        {
-            return StatusCode::UNAUTHORIZED.into_response();
-        }
+    if matches!(uri, "/social-rpc/info" | "/social-rpc/health") {
+        return next.run(request).await;
     }
-    // Authorization precedes rendering. Dropping the request future needs no
-    // write into a disconnected uWS response object in this HTTP transport.
-    let rendered = state
-        .settings
-        .metrics_handle
-        .as_ref()
-        .map(|handle| handle.render())
-        .unwrap_or_default();
-    (
-        [(
-            header::CONTENT_TYPE,
-            "text/plain; version=0.0.4; charset=utf-8",
-        )],
-        filter_families(&rendered),
-    )
-        .into_response()
+    let get = request.method() == axum::http::Method::GET;
+    let upgrade = request.headers().contains_key(header::SEC_WEBSOCKET_KEY);
+    let handler = if get && uri == "/social-rpc/status" {
+        "/status"
+    } else if uri == "/social-rpc/health/live" {
+        "/health/live"
+    } else if get && uri.starts_with("/social-rpc/v1/users/") && uri.ends_with("/privacy-settings")
+    {
+        "/v1/users/:address/privacy-settings"
+    } else if upgrade && uri == "/social-rpc" {
+        "/ws"
+    } else if upgrade && uri == "/social-rpc/v1/stream" {
+        "/v1/stream"
+    } else {
+        ""
+    };
+    let started = std::time::Instant::now();
+    let method = request.method().as_str().to_ascii_lowercase();
+    let response = next.run(request).await;
+    http_finished(method, handler, response.status().as_u16(), started);
+    response
 }
 
-pub(super) fn filter_families(rendered: &str) -> String {
-    let mut out = String::new();
-    for (family, kind, help) in DECLARATIONS {
-        out.push_str(&format!("# HELP {family} {help}\n# TYPE {family} {kind}\n"));
-        for line in rendered.lines().filter(|line| !line.starts_with('#')) {
-            let name = line.split(['{', ' ']).next().unwrap_or("");
-            if name == *family
-                || ["_sum", "_count", "_bucket"]
-                    .iter()
-                    .any(|suffix| name.strip_suffix(suffix) == Some(*family))
-            {
-                out.push_str(line);
-                out.push('\n');
-            }
-        }
-    }
-    out
-}
-
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
+    use super::super::State as RpcState;
     use super::*;
+    use axum::http::StatusCode;
+    use std::sync::Arc;
 
     fn samples<'a>(rendered: &'a str, name: &str) -> Vec<&'a str> {
         rendered
@@ -573,11 +290,9 @@ mod tests {
             let lower = method.to_ascii_lowercase();
             assert_eq!(http_method_label(&lower), lower);
         }
-        let recorder = crate::comms::metrics::prometheus_builder()
-            .unwrap()
-            .build_recorder();
+        let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
         let handle = recorder.handle();
-        metrics::with_local_recorder(&recorder, || {
+        dcl_metrics::with_local_recorder(&recorder, || {
             for i in 0..256 {
                 let method = format!("X-METRIC-{i}");
                 assert_eq!(http_method_label(&method), "other");
@@ -615,13 +330,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn json_bytes_matches_javascript_number_serialization() {
+        for (value, expected) in [
+            (serde_json::json!(0), 1),
+            (serde_json::json!(-3), 2),
+            (serde_json::json!(u64::MAX), 20),
+            (serde_json::json!(0.0), 1),
+            (serde_json::json!(1.5), 3),
+            (serde_json::json!(-0.25), 5),
+            // JSON.stringify: "1e+21" and "1e-7".
+            (serde_json::json!(1e21), 5),
+            (serde_json::json!(1e-7), 4),
+            (serde_json::json!([1, 2.5, null]), 12),
+            (serde_json::json!({"k": 1}), 7),
+        ] {
+            assert_eq!(json_bytes(&value), expected, "{value}");
+        }
+        match serde_json::from_str::<serde_json::Value>("1e400") {
+            // Only with serde_json's arbitrary_precision: as_f64 is None, so the raw text is used.
+            Ok(value) => assert_eq!(json_bytes(&value), 5),
+            // Default build: out of range, and the fallback is unreachable.
+            Err(error) => assert!(error.to_string().contains("out of range"), "{error}"),
+        }
+    }
+
     #[tokio::test]
     async fn real_http_extension_methods_share_bounded_counter_and_histogram_labels() {
-        let recorder = crate::comms::metrics::prometheus_builder()
-            .unwrap()
-            .build_recorder();
+        let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
         let handle = recorder.handle();
-        let _recording = metrics::set_default_local_recorder(&recorder);
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://localhost/unused")
             .unwrap();
@@ -735,20 +473,12 @@ mod tests {
     }
 
     #[test]
-    fn source_registration_has_exact_metadata_and_only_sixteen_initial_zeros() {
+    fn source_registration_seeds_sixteen_initial_zeros_in_the_process_recorder() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("DCL_ONE_ROOT"), "/services/catalyst/tests/fixtures/conformance/social/application-metrics-source-cases.json"))).unwrap();
-        let recorder = crate::comms::metrics::prometheus_builder()
-            .unwrap()
-            .build_recorder();
+        let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
         let handle = recorder.handle();
-        metrics::with_local_recorder(&recorder, register);
-        let rendered = filter_families(&handle.render());
-        let metadata = |body: &str| {
-            body.lines()
-                .filter(|line| line.starts_with('#'))
-                .map(str::to_owned)
-                .collect::<std::collections::BTreeSet<_>>()
-        };
+        dcl_metrics::with_local_recorder(&recorder, register);
+        let rendered = handle.render();
         let samples = |body: &str| {
             body.lines()
                 .filter(|line| !line.starts_with('#') && !line.is_empty())
@@ -756,38 +486,24 @@ mod tests {
                 .collect::<std::collections::BTreeSet<_>>()
         };
         assert_eq!(
-            metadata(&rendered),
-            metadata(fixture["initial"].as_str().unwrap())
-        );
-        assert_eq!(
             samples(&rendered),
             samples(fixture["initial"].as_str().unwrap())
         );
         assert_eq!(samples(&rendered).len(), 16);
-        metrics::with_local_recorder(&recorder, || {
-            metrics::counter!("shop_orders_total").increment(99)
-        });
-        assert!(!filter_families(&handle.render()).contains("shop_orders_total"));
     }
     #[tokio::test]
-    async fn status_privacy_health_and_fallback_emit_source_http_labels_and_scraping_is_unmeasured()
-    {
+    async fn status_privacy_health_and_fallback_emit_source_http_labels() {
         use tower::ServiceExt;
         let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("DCL_ONE_ROOT"), "/services/catalyst/tests/fixtures/conformance/social/application-metrics-source-cases.json"))).unwrap();
-        let recorder = crate::comms::metrics::prometheus_builder()
-            .unwrap()
-            .build_recorder();
+        let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
         let handle = recorder.handle();
-        let _recording = metrics::set_default_local_recorder(&recorder);
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://localhost/unused")
             .unwrap();
         let state = Arc::new(RpcState::new(
             pool,
-            super::super::Settings {
-                metrics_handle: Some(handle.clone()),
-                ..Default::default()
-            },
+            super::super::Settings::default(),
             None,
             Arc::new(crate::comms::gatekeeper::voice::rooms::NoVoiceRuntime),
         ));
@@ -797,6 +513,7 @@ mod tests {
             ("GET", "/social-rpc/v1/users/invalid/privacy-settings", 400),
             ("POST", "/social-rpc/health/live", 200),
             ("HEAD", "/social-rpc/missing", 404),
+            ("GET", "/social-rpc/metrics", 404),
         ] {
             let response = app
                 .clone()
@@ -811,17 +528,6 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status().as_u16(), status);
         }
-        let before = handle.render();
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .uri("/social-rpc/metrics")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
         let rendered = handle.render();
         for item in fixture["httpObservations"]
             .as_array()
@@ -855,11 +561,6 @@ mod tests {
             };
             assert_eq!(matching(&rendered).len(), 1, "{item}");
             assert!(matching(&rendered)[0].ends_with(" 1"), "{item}");
-            assert_eq!(
-                matching(&before),
-                matching(&rendered),
-                "scrape changed {name}"
-            );
         }
         assert!(
             !rendered.contains("http_request_size_bytes_bucket"),
@@ -871,11 +572,9 @@ mod tests {
     fn unary_wrapper_sizes_codes_and_thrown_errors_match_source_observations() {
         let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("DCL_ONE_ROOT"), "/services/catalyst/tests/fixtures/conformance/social/application-metrics-source-cases.json"))).unwrap();
         for case in fixture["unary"].as_array().unwrap() {
-            let recorder = crate::comms::metrics::prometheus_builder()
-                .unwrap()
-                .build_recorder();
+            let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
             let handle = recorder.handle();
-            metrics::with_local_recorder(&recorder, || {
+            dcl_metrics::with_local_recorder(&recorder, || {
                 let name = case["procedure"].as_str().unwrap();
                 let started = rpc_request(name, &case["params"]);
                 if case["throws"] == true {
@@ -972,11 +671,9 @@ mod tests {
             .nest("/social-api", gateway)
             .route("/other-domain", axum::routing::get(|| async { "native" }));
         for case in fixture["apiCases"].as_array().unwrap() {
-            let recorder = crate::comms::metrics::prometheus_builder()
-                .unwrap()
-                .build_recorder();
+            let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
             let handle = recorder.handle();
-            let _recording = metrics::set_default_local_recorder(&recorder);
+            let _recording = dcl_metrics::set_default_local_recorder(&recorder);
             let body = case["body"].as_str().unwrap_or("");
             let mut request = Request::builder()
                 .method(case["method"].as_str().unwrap())
@@ -1049,11 +746,9 @@ mod tests {
                 );
             }
         }
-        let recorder = crate::comms::metrics::prometheus_builder()
-            .unwrap()
-            .build_recorder();
+        let recorder = crate::rpc::metrics_builder().unwrap().build_recorder();
         let handle = recorder.handle();
-        let _recording = metrics::set_default_local_recorder(&recorder);
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
         for path in ["/social-api/federation/metrics-fixture", "/other-domain"] {
             assert_eq!(
                 app.clone()

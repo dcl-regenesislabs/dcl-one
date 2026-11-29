@@ -1,3 +1,10 @@
+#![deny(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss
+)]
+
 use anyhow::Result;
 use dcl_preview_tunnel::{AppState, Config, router};
 use std::net::SocketAddr;
@@ -12,7 +19,23 @@ const ENV_DOCS: &[(&str, &str)] = &[
     ),
     (
         "TUNNEL_TOKENS",
-        "comma-separated bearer tokens required to open a trunk (default empty = no auth)",
+        "comma-separated bearer tokens required to open a trunk (required unless TUNNEL_ALLOW_ANONYMOUS)",
+    ),
+    (
+        "TUNNEL_BODY_TIMEOUT_SECS",
+        "seconds a proxied request body may take to arrive (default 60, min 1)",
+    ),
+    (
+        "TUNNEL_ALLOW_ANONYMOUS",
+        "true to accept trunks without a token, for a local relay only (default false)",
+    ),
+    (
+        "TUNNEL_MAX_AGENTS",
+        "tunnel ids held at once, connected or in grace (default 256)",
+    ),
+    (
+        "TUNNEL_MAX_CHANNELS",
+        "concurrent proxied requests and websockets per agent (default 256)",
     ),
     (
         "TUNNEL_ALLOW_IDS",
@@ -70,6 +93,11 @@ fn init_tracing(default_filter: &str) {
         .init();
 }
 
+#[allow(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "the binary writes to the terminal"
+)]
 fn handle_standard_args(service_name: &str, env_docs: &[(&str, &str)]) {
     let Some(first) = std::env::args().nth(1) else {
         return;
@@ -95,6 +123,7 @@ fn handle_standard_args(service_name: &str, env_docs: &[(&str, &str)]) {
     }
 }
 
+#[allow(clippy::print_stdout, reason = "the binary writes to the terminal")]
 fn print_help(service_name: &str, env_docs: &[(&str, &str)]) {
     println!("{} \u{2014} env-configured service", service_name);
     println!();

@@ -1,4 +1,4 @@
-//! Executable counterexamples from the Rocq CRDT development -- now regression
+//! Executable counterexamples from the CRDT proof development -- now regression
 //! pins for the fixes.
 //!
 //! Every test here is a **refutation witness**: it asserts the behaviour a
@@ -15,6 +15,11 @@
 //!
 //! The oracle for every A-vs-B disagreement is upstream `@dcl/ecs`
 //! (`js-sdk-toolchain/packages/@dcl/ecs`); the relevant citations are inline.
+
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test fixtures use small literal values"
+)]
 
 use crate::scene_state::crdt::{
     ApplyResult, CrdtEngine, CrdtMessage, decode_batch, decode_client_batch, encode_batch,

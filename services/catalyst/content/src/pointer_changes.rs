@@ -33,7 +33,7 @@ pub async fn get_pointer_changes(
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(body))
-        .unwrap())
+        .expect("a constant status and header always build a response"))
 }
 
 fn parse_pointer_changes_options(query_string: &str) -> AppResult<PointerChangesQueryOptions> {
@@ -136,6 +136,10 @@ async fn fetch_pointer_changes(state: &SharedState, query_string: &str) -> AppRe
     .map_err(|e| AppError::Internal(e.to_string()))
 }
 
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -17,7 +17,7 @@ pub struct Cli {
     pub nats_url: String,
 
     /// The gatekeeper's base, e.g. `<serve>/comms-gatekeeper`: `POST /get-server-scene-adapter`
-    /// and `GET /scene-participants` are under it.
+    /// and the signed `GET /v1/scene-rooms` routes are under it.
     #[arg(long, env = "MULTIPLAYER_HOSTING_GATEKEEPER_URL")]
     pub gatekeeper_url: String,
 
@@ -69,17 +69,17 @@ pub struct Cli {
 
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_MEMORY_REQUEST",
+        env = "MULTIPLAYER_HOSTING_MEMORY_REQUEST", value_parser = quantity,
         default_value = "384Mi"
     )]
     pub memory_request: String,
 
-    #[arg(long, env = "MULTIPLAYER_HOSTING_CPU_REQUEST", default_value = "250m")]
+    #[arg(long, env = "MULTIPLAYER_HOSTING_CPU_REQUEST", value_parser = quantity, default_value = "250m")]
     pub cpu_request: String,
 
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_MEMORY_LIMIT",
+        env = "MULTIPLAYER_HOSTING_MEMORY_LIMIT", value_parser = quantity,
         default_value = "512Mi"
     )]
     pub memory_limit: String,
@@ -88,13 +88,13 @@ pub struct Cli {
     /// asset cache. Past it the kubelet evicts the pod, which is then replaced.
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_ENGINE_HOME_SIZE",
+        env = "MULTIPLAYER_HOSTING_ENGINE_HOME_SIZE", value_parser = quantity,
         default_value = "1Gi"
     )]
     pub engine_home_size: String,
 
     /// Unset: no CPU limit.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_CPU_LIMIT")]
+    #[arg(long, env = "MULTIPLAYER_HOSTING_CPU_LIMIT", value_parser = quantity)]
     pub cpu_limit: Option<String>,
 
     /// The scene node pool's labels, `key=value` joined by commas.
@@ -148,8 +148,8 @@ pub struct Cli {
     pub reconcile_interval_secs: u64,
 
     /// Pod starts per window in this replica (the legacy 6 per 60 s). A scene whose pod failed
-    /// since its room last emptied takes a start only while the window holds fewer than half
-    /// the cap (at least one), so fresh joins keep the rest.
+    /// since its room last emptied takes at most half the cap, and fresh starts leave it the
+    /// last slot until one retry has started in the window, so neither starves the other.
     #[arg(long, env = "MULTIPLAYER_HOSTING_START_CAP", default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..))]
     pub start_cap: u32,
 
@@ -162,10 +162,11 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_MAX_SCENE_PODS", default_value_t = 200, value_parser = clap::value_parser!(u32).range(1..))]
     pub max_scene_pods: u32,
 
-    /// How long a scene whose pod failed (phase `Failed`, evicted, supervisor exit 78) is not
-    /// started again, in this replica's memory. While its room has players it is started again
-    /// after each cooldown, without a new join. Container restarts never fail a pod: the kubelet
-    /// backs them off, up to 5 minutes.
+    /// How long a failed pod (phase `Failed`, evicted, supervisor exit 78, or stuck) is kept,
+    /// stamped `hosting.decentraland.org/failed-at` and refused minting, before it is deleted
+    /// and its room started again if the roster reads players. Held in the cluster, so both
+    /// replicas and a controller restart honour it. Container restarts never fail a pod: the
+    /// kubelet backs them off, up to 5 minutes.
     #[arg(
         long,
         env = "MULTIPLAYER_HOSTING_FAILURE_COOLDOWN_SECS",
@@ -208,14 +209,11 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_RECONCILE_CONCURRENCY", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=64))]
     pub reconcile_concurrency: u32,
 
-    /// The share of the pods occupied in the previous pass that may read empty in one pass;
-    /// past it (and at least `EMPTY_BREAKER_MIN_PODS`) the pass stamps and stops none, since
-    /// the roster reads a LiveKit failure as an empty room.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_EMPTY_BREAKER_SHARE", default_value_t = 0.5, value_parser = share)]
-    pub empty_breaker_share: f64,
-
-    #[arg(long, env = "MULTIPLAYER_HOSTING_EMPTY_BREAKER_MIN_PODS", default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
-    pub empty_breaker_min_pods: u32,
+    /// How long a scene pod may stay `Pending` (unschedulable, or its supervisor never started)
+    /// or wait on its image or container creation before it counts as failed and is replaced
+    /// after the cooldown.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_STUCK_AFTER_SECS", default_value_t = 300, value_parser = clap::value_parser!(u64).range(30..=DAY_SECS))]
+    pub stuck_after_secs: u64,
 
     /// The engine's `DCL_SCENE_LOG_MAX_LINES` (per scene, per tick); an invalid value is not set.
     #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINES", default_value = crate::pods::DEFAULT_LOG_MAX_LINES)]
@@ -250,10 +248,42 @@ pub fn key_from_env() -> anyhow::Result<dcl_auth::Wallet> {
 /// The longest duration setting, in seconds: time arithmetic on it cannot overflow.
 pub const DAY_SECS: u64 = 86_400;
 
-fn share(raw: &str) -> Result<f64, String> {
-    match raw.parse::<f64>() {
-        Ok(v) if v.is_finite() && v > 0.0 && v <= 1.0 => Ok(v),
-        _ => Err(format!("`{raw}` is not a share in (0, 1]")),
+/// A Kubernetes quantity (`512Mi`, `250m`, `1.5`, `1e3`), so a bad value fails at startup instead
+/// of every pod create.
+fn quantity(raw: &str) -> Result<String, String> {
+    let (number, suffix) = raw
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '+'))
+        .map_or((raw, ""), |i| raw.split_at(i));
+    let digits = number.strip_prefix('+').unwrap_or(number);
+    let number_ok = !digits.is_empty()
+        && digits != "."
+        && digits.matches('.').count() <= 1
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    let suffix_ok = matches!(
+        suffix,
+        "" | "Ki"
+            | "Mi"
+            | "Gi"
+            | "Ti"
+            | "Pi"
+            | "Ei"
+            | "n"
+            | "u"
+            | "m"
+            | "k"
+            | "M"
+            | "G"
+            | "T"
+            | "P"
+            | "E"
+    ) || suffix
+        .strip_prefix(['e', 'E'])
+        .map(|e| e.strip_prefix(['+', '-']).unwrap_or(e))
+        .is_some_and(|e| !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit()));
+    if number_ok && suffix_ok {
+        Ok(raw.to_owned())
+    } else {
+        Err(format!("`{raw}` is not a Kubernetes quantity"))
     }
 }
 
@@ -507,10 +537,7 @@ pub(crate) mod tests {
         assert_eq!(cli.credits_delegation_ttl_minutes, 15);
         assert_eq!(cli.scene_service_account, "scene-pod");
         assert_eq!(cli.max_scene_parcels, 4096);
-        assert_eq!(
-            (cli.empty_breaker_share, cli.empty_breaker_min_pods),
-            (0.5, 3)
-        );
+        assert_eq!(cli.stuck_after_secs, 300);
         assert_eq!(cli.reconcile_concurrency, 8);
         assert_eq!(
             (
@@ -599,8 +626,13 @@ pub(crate) mod tests {
         assert!(parse(&["--credits-delegation-ttl-minutes", "16"]).is_err());
         assert!(parse(&["--empty-grace-secs", "86401"]).is_err());
         assert!(parse(&["--reconcile-interval-secs", "0"]).is_err());
-        assert!(parse(&["--empty-breaker-share", "0"]).is_err());
-        assert!(parse(&["--empty-breaker-share", "1.5"]).is_err());
+        for good in ["512Mi", "250m", "1", "1.5", "1e3", "2Gi"] {
+            assert!(parse(&["--memory-limit", good]).is_ok(), "{good}");
+        }
+        for bad in ["512MB", "lots", "", "1.2.3", "Mi", "1e"] {
+            assert!(parse(&["--engine-home-size", bad]).is_err(), "{bad}");
+        }
+        assert!(parse(&["--cpu-limit", "two"]).is_err());
         assert!(parse(&["--max-scene-pods", "0"]).is_err());
     }
 }

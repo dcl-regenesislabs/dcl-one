@@ -1,23 +1,23 @@
 //! The controller's series, recorded through `dcl-metrics`:
 //!
 //! - `multiplayer_hosting_room_events_total{outcome}`: `handled`, `ignored`, `malformed`,
-//!   `dropped` (every handler busy);
+//!   `dropped` (every handler busy), `pending_full` (a room not queued; the occupied list
+//!   retries it);
 //! - `multiplayer_hosting_starts_total{outcome}`: `created`, `exists`, `terminating`, `error`,
 //!   and each guard's refusal;
-//! - `multiplayer_hosting_stops_total{reason}`: `empty`, `superseded`, `completed`, `failed`,
-//!   `malformed`;
+//! - `multiplayer_hosting_stops_total{reason}`: `empty`, `superseded`, `completed`, `failed`
+//!   (a failed or stuck pod deleted after its cooldown), `malformed`;
 //! - `multiplayer_hosting_mints_total{kind,outcome}`: one per kind asked, `ok` or `fail`;
 //! - `multiplayer_hosting_mint_refusals_total{error}`: the contract's error codes;
 //! - `multiplayer_hosting_reconcile_total{outcome}`: `ok` or `error`;
-//! - `multiplayer_hosting_empty_breaker_total`: passes that stamped and stopped no pod because
-//!   too many rooms read empty at once (a LiveKit failure reads as an empty roster);
 //! - `multiplayer_hosting_token_reviews_total{source}`: mint tokens resolved by `review` or
 //!   `cache`;
 //! - `multiplayer_hosting_scene_pods`: the managed pods seen by the last pass;
-//! - `multiplayer_hosting_occupied_failures_total`: pods that failed while their room had players
-//!   (or its roster could not be read); each is replaced after the scene's cooldown;
+//! - `multiplayer_hosting_occupied_failures_total`: pods found failed or stuck while their room
+//!   had players (or its roster could not be read), counted by the replica that stamped
+//!   `failed-at`; each is replaced after the cooldown;
 //! - `multiplayer_hosting_failing_occupied_scenes`: scenes with players whose pod is in
-//!   `CrashLoopBackOff` or awaits replacement after a failure, as of the last pass. It drops
+//!   `CrashLoopBackOff` or is stamped `failed-at` and cooling down, as of the last pass. It drops
 //!   while a replacement or a restarted container briefly runs, so alert on
 //!   `max_over_time(...[15m]) > 0`, or on the failure counter's `increase`.
 //!
@@ -68,12 +68,6 @@ const RECONCILE: CounterFamily<1> = CounterFamily::new(
     Some(Unit::Count),
     &["outcome"],
 );
-const BREAKER: CounterFamily<0> = CounterFamily::new(
-    "multiplayer_hosting_empty_breaker_total",
-    "Reconciliation passes that stamped and stopped no pod because too many rooms read empty.",
-    Some(Unit::Count),
-    &[],
-);
 const TOKEN_REVIEWS: CounterFamily<1> = CounterFamily::new(
     "multiplayer_hosting_token_reviews_total",
     "Mint tokens resolved, by source: `review` (a TokenReview) or `cache`.",
@@ -107,7 +101,6 @@ const FAMILIES: &[Descriptor] = &[
     MINTS.descriptor,
     REFUSALS.descriptor,
     RECONCILE.descriptor,
-    BREAKER.descriptor,
     TOKEN_REVIEWS.descriptor,
     PODS.descriptor,
     OCCUPIED_FAILURES.descriptor,
@@ -140,10 +133,6 @@ pub fn reconcile(ok: bool) {
     RECONCILE
         .handle([if ok { "ok" } else { "error" }])
         .increment(1);
-}
-
-pub fn breaker() {
-    BREAKER.handle([]).increment(1);
 }
 
 pub fn token_review(source: &'static str) {

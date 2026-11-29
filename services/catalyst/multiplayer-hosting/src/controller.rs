@@ -1,10 +1,15 @@
 //! Room events in, scene pods out. Every replica takes every event (no queue group): a create of
 //! an existing pod name is success and a delete is idempotent. Occupancy is never kept in
 //! memory: a join clears the pod's `room-empty-since`, a leave reads the roster and stamps it,
-//! and each reconciliation pass rebuilds everything from the pods, the content servers and
-//! `GET /scene-participants`, since the event feed is at most once. While a room has players the
-//! controller never gives up on its scene: a failed pod is replaced after each cooldown, and a
-//! start refused for a retryable reason is tried again every pass until the roster reads empty.
+//! and each reconciliation pass rebuilds everything from the pods, the content servers and the
+//! gatekeeper's strict rosters and occupied-room list, since the event feed is at most once. A
+//! roster LiveKit could not answer is an error, never an empty room.
+//!
+//! While a room has players the controller never gives up on its scene. A failed pod is kept,
+//! stamped `failed-at`, for the failure cooldown: its deterministic name holds both replicas
+//! (and any join) off, and it survives a controller restart. Then it is deleted and its room
+//! started again if the roster reads players. Each pass also starts every occupied room the
+//! gatekeeper lists without a pod; the in-memory pending set is only a fast path.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -19,7 +24,7 @@ use crate::comms::protocol::bus::wallet_token;
 use crate::comms::rooms::{gatekeeper_scene_room, worlds_service_scene_room};
 use crate::comms::world_identity::{SceneId, WorldName};
 use crate::content::{Activity, ContentClient};
-use crate::gatekeeper::Gatekeeper;
+use crate::gatekeeper::{Gatekeeper, GatekeeperError};
 use crate::guards::{Guards, Refusal};
 use crate::metrics;
 use crate::pods::{self, Created, Health, PodTemplate, Pods};
@@ -29,28 +34,22 @@ const PENDING_MAX: usize = 10_000;
 /// Knobs of the reconciliation pass.
 #[derive(Debug, Clone)]
 pub struct Tuning {
-    /// Pods reconciled at once.
+    /// Pods reconciled, and rooms started, at once.
     pub concurrency: usize,
-    /// The share of last pass's occupied pods that may read empty before the pass stamps none.
-    pub breaker_share: f64,
-    pub breaker_min_pods: usize,
+    /// How long a pod may stay `Pending` or wait on its image before it counts as failed.
+    pub stuck_after: chrono::Duration,
 }
 
 impl Default for Tuning {
     fn default() -> Self {
         Self {
             concurrency: 8,
-            breaker_share: 0.5,
-            breaker_min_pods: 3,
+            stuck_after: chrono::Duration::seconds(300),
         }
     }
 }
 
-fn as_f64(n: usize) -> f64 {
-    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
-}
-
-/// What one pod's reconciliation decided, applied after the breaker has seen the whole pass.
+/// What one pod's reconciliation decided.
 #[derive(Debug)]
 enum Decision {
     Nothing,
@@ -58,12 +57,20 @@ enum Decision {
     Stop {
         reason: &'static str,
     },
-    /// The pod failed: stop it, cool its scene down and retry the room, which the retry reads
-    /// again (a LiveKit failure reads as an empty room).
+    /// The pod failed: stamp `failed-at` and keep it for the cooldown.
     Failed {
         target: Target,
+        reason: &'static str,
         /// The roster read players, or could not be read.
         occupied: bool,
+    },
+    /// Stamped and still cooling down.
+    Cooling {
+        occupied: bool,
+    },
+    /// The cooldown ended: delete it and start the room again if it has players.
+    Replace {
+        target: Target,
     },
     /// The roster reads players: clear the stamp if there is one.
     Occupied {
@@ -76,8 +83,6 @@ enum Decision {
         /// Stop now (past the grace period), else stamp.
         stop: bool,
         stamped: bool,
-        /// Read from the roster, so the breaker counts it.
-        from_roster: bool,
         reason: &'static str,
     },
 }
@@ -171,7 +176,6 @@ impl Start {
                 | Start::Terminating
                 | Start::Refused(Refusal::StartCap)
                 | Start::Refused(Refusal::PodCap)
-                | Start::Refused(Refusal::Cooldown)
         )
     }
 }
@@ -189,10 +193,19 @@ pub struct Controller {
     pending: Mutex<HashSet<Target>>,
     /// Occupied pods in `CrashLoopBackOff` last pass, logged once when they enter it.
     crash_looping: Mutex<HashSet<String>>,
-    /// Last pass: every live pod's target by name, and the pods whose room read occupied.
-    previous: Mutex<(HashMap<String, Target>, HashSet<String>)>,
+    /// Last pass: every live pod's target by name.
+    previous: Mutex<HashMap<String, Target>>,
     /// Pods this replica deleted since the last pass.
     deleted: Mutex<HashSet<String>>,
+}
+
+/// An empty roster, a refused one (not a scene room), or players.
+fn read_empty(roster: &Result<Vec<String>, GatekeeperError>) -> Option<bool> {
+    match roster {
+        Ok(wallets) => Some(wallets.is_empty()),
+        Err(GatekeeperError::Refused(_)) => Some(true),
+        Err(GatekeeperError::Unavailable(_)) => None,
+    }
 }
 
 impl Controller {
@@ -223,6 +236,12 @@ impl Controller {
     pub fn with_tuning(mut self, tuning: Tuning) -> Self {
         self.tuning = tuning;
         self
+    }
+
+    async fn roster(&self, target: &Target) -> Result<Vec<String>, GatekeeperError> {
+        self.gatekeeper
+            .roster(&target.realm, &target.entity_hash, &target.room)
+            .await
     }
 
     pub async fn handle_event(&self, event: &RoomEvent) {
@@ -263,15 +282,8 @@ impl Controller {
                 }
             }
             (RoomEventKind::Left, Some(pod)) if pods::empty_since(&pod).is_none() => {
-                let Some(assignment) = pods::assignment_of(&pod) else {
-                    return;
-                };
-                match self
-                    .gatekeeper
-                    .participants(&assignment.location(), assignment.base_parcel)
-                    .await
-                {
-                    Ok(Some(wallets)) if !wallets.is_empty() => {}
+                match self.roster(&target).await {
+                    Ok(wallets) if !wallets.is_empty() => {}
                     Ok(_) => {
                         self.stamp(
                             &target.pod_name(),
@@ -291,6 +303,12 @@ impl Controller {
         let mut pending = self.pending.lock();
         if pending.len() < PENDING_MAX {
             pending.insert(target);
+        } else if !pending.contains(&target) {
+            metrics::event("pending_full");
+            tracing::warn!(
+                room = target.room,
+                "the pending set is full; the occupied list retries it"
+            );
         }
     }
 
@@ -304,8 +322,8 @@ impl Controller {
         }
     }
 
-    /// Starts `target`'s pod unless a guard refuses. With `only_if_occupied`, a room the roster
-    /// reads empty is skipped.
+    /// Starts `target`'s pod unless a guard refuses. With `only_if_occupied`, a room the strict
+    /// roster reads empty is skipped.
     pub async fn ensure(&self, target: &Target, only_if_occupied: bool) -> Start {
         let name = target.pod_name();
         if !self.starting.lock().insert(name.clone()) {
@@ -333,7 +351,7 @@ impl Controller {
         }
         if matches!(outcome, Start::Created | Start::Exists) {
             // Watched from now, so a pod gone before the next pass is still noticed.
-            self.previous.lock().0.insert(name.clone(), target.clone());
+            self.previous.lock().insert(name.clone(), target.clone());
         }
         if matches!(outcome, Start::Created | Start::Exists) || !outcome.retry() {
             self.pending.lock().remove(target);
@@ -341,28 +359,45 @@ impl Controller {
         outcome
     }
 
-    async fn try_start(&self, target: &Target, only_if_occupied: bool) -> Start {
+    /// The refusals that need no network call, in order of cost.
+    fn cheap_refusal(&self, target: &Target) -> Option<Start> {
         if let Err(refusal) = self.guards.realm(&target.realm) {
-            return Start::Refused(refusal);
+            return Some(Start::Refused(refusal));
         }
         // A scene whose realm cannot be written into a claim could never mint.
         if !crate::shared::authoritative_delegation::is_claim_world(&target.realm) {
-            return Start::Skipped("unclaimable");
+            return Some(Start::Skipped("unclaimable"));
         }
         if self.guards.known_not_multiplayer(&target.entity_hash) {
-            return Start::Refused(Refusal::NotMultiplayer);
+            return Some(Start::Refused(Refusal::NotMultiplayer));
         }
         if self.guards.known_too_large(&target.entity_hash) {
-            return Start::Refused(Refusal::TooManyParcels);
+            return Some(Start::Refused(Refusal::TooManyParcels));
         }
         if self.guards.known_grant_too_large(&target.entity_hash) {
-            return Start::Refused(Refusal::GrantTooLarge);
+            return Some(Start::Refused(Refusal::GrantTooLarge));
         }
-        if self
-            .guards
-            .cooling_down(&target.entity_hash, Instant::now())
-        {
-            return Start::Refused(Refusal::Cooldown);
+        None
+    }
+
+    async fn try_start(&self, target: &Target, only_if_occupied: bool) -> Start {
+        if let Some(refused) = self.cheap_refusal(target) {
+            return refused;
+        }
+        let running = self.previous.lock().len();
+        if let Err(refusal) = self.guards.pods(running) {
+            return Start::Refused(refusal);
+        }
+        let retry = self.guards.recovering(&target.entity_hash);
+        if !self.guards.can_start(Instant::now(), retry) {
+            return Start::Refused(Refusal::StartCap);
+        }
+        if only_if_occupied {
+            match read_empty(&self.roster(target).await) {
+                Some(false) => {}
+                Some(true) => return Start::Skipped("empty"),
+                None => return Start::Error,
+            }
         }
         let entity = match self
             .content
@@ -415,17 +450,6 @@ impl Controller {
                 return Start::Error;
             }
         }
-        if only_if_occupied {
-            match self
-                .gatekeeper
-                .participants(&target.realm, entity.base_parcel)
-                .await
-            {
-                Ok(Some(wallets)) if !wallets.is_empty() => {}
-                Ok(_) => return Start::Skipped("empty"),
-                Err(_) => return Start::Error,
-            }
-        }
         let realm = match self.content.realm_name(&target.realm).await {
             Ok(realm) => realm,
             Err(error) => {
@@ -444,20 +468,8 @@ impl Controller {
             }
             return Start::Refused(Refusal::GrantTooLarge);
         }
-        let running = self.previous.lock().0.len();
-        if let Err(refusal) = self.guards.pods(running) {
-            return Start::Refused(refusal);
-        }
-        let retry = self.guards.recovering(&target.entity_hash);
         if let Err(refusal) = self.guards.take_start(Instant::now(), retry) {
             return Start::Refused(refusal);
-        }
-        if retry {
-            tracing::info!(
-                scene = target.entity_hash,
-                room = target.room,
-                "replacing a failed scene pod while its room has players"
-            );
         }
         let assignment = Assignment {
             room: target.room.clone(),
@@ -469,26 +481,34 @@ impl Controller {
             execution_id: uuid::Uuid::new_v4().to_string(),
         };
         match self.pods.create(&self.template.pod(&assignment)).await {
-            Ok(Created::Created) => Start::Created,
+            Ok(Created::Created) => {
+                if retry {
+                    self.guards.replaced(&target.entity_hash);
+                    tracing::info!(
+                        scene = target.entity_hash,
+                        room = target.room,
+                        "replaced a failed scene pod while its room has players"
+                    );
+                }
+                Start::Created
+            }
             Ok(Created::Exists) => {
-                self.guards.return_start();
+                self.guards.return_start(retry);
                 Start::Exists
             }
             Ok(Created::Terminating) => {
-                self.guards.return_start();
+                self.guards.return_start(retry);
                 Start::Terminating
             }
             Err(error) => {
-                self.guards.return_start();
+                self.guards.return_start(retry);
                 tracing::warn!(%error, "creating the scene pod");
                 Start::Error
             }
         }
     }
 
-    /// One pass over every managed pod, then the rooms joined without one. Decisions are made
-    /// for every pod first, so the breaker can refuse a pass that would empty too many rooms
-    /// at once: the roster reads a LiveKit failure as an empty room.
+    /// One pass over every managed pod, then the occupied rooms without one.
     pub async fn reconcile(&self) -> kube::Result<()> {
         use futures::StreamExt;
         let pods = self.pods.list().await?;
@@ -517,36 +537,8 @@ impl Controller {
                 .collect()
                 .await;
 
-        let previously_occupied = self.previous.lock().1.clone();
-        let emptied = decisions
-            .iter()
-            .filter(|(pod, d)| {
-                matches!(
-                    d,
-                    Decision::Empty {
-                        from_roster: true,
-                        ..
-                    }
-                ) && pod
-                    .metadata
-                    .name
-                    .as_ref()
-                    .is_some_and(|n| previously_occupied.contains(n))
-            })
-            .count();
-        let tripped = emptied >= self.tuning.breaker_min_pods
-            && as_f64(emptied) > self.tuning.breaker_share * as_f64(previously_occupied.len());
-        if tripped {
-            metrics::breaker();
-            tracing::warn!(
-                emptied,
-                occupied = previously_occupied.len(),
-                "too many rooms read empty at once; stamping and stopping none this pass"
-            );
-        }
-
-        let mut occupied = HashSet::new();
         let mut looping = HashSet::new();
+        let mut failing = 0;
         for (pod, decision) in decisions {
             let Some(name) = pod.metadata.name.as_deref() else {
                 continue;
@@ -559,29 +551,48 @@ impl Controller {
                     self.stop(name, uid, None, reason).await;
                     live.remove(name);
                 }
-                Decision::Failed { target, occupied } => {
+                Decision::Failed {
+                    target,
+                    reason,
+                    occupied,
+                } => {
+                    if let Err(error) = self.pods.set_failed_at(name, rv, now).await {
+                        tracing::warn!(%error, pod = name, "stamping failed-at");
+                        continue;
+                    }
                     let failures =
                         self.guards
-                            .cool_down(&target.entity_hash, Instant::now(), occupied);
+                            .failed(&target.entity_hash, Instant::now(), occupied);
                     if occupied {
+                        failing += 1;
                         metrics::occupied_failure();
                         tracing::warn!(
                             pod = name,
                             scene = target.entity_hash,
                             room = target.room,
+                            reason,
                             failures,
                             "a scene pod failed while its room has players; replacing it after the cooldown"
                         );
                     }
-                    self.remember(target);
-                    self.stop(name, uid, None, "failed").await;
+                    if self.guards.cooldown().is_zero() {
+                        self.replace(name, uid, target).await;
+                        live.remove(name);
+                    }
+                }
+                Decision::Cooling { occupied } => {
+                    if occupied {
+                        failing += 1;
+                    }
+                }
+                Decision::Replace { target } => {
+                    self.replace(name, uid, target).await;
                     live.remove(name);
                 }
                 Decision::Occupied {
                     clear,
                     crash_looping,
                 } => {
-                    occupied.insert(name.to_owned());
                     if crash_looping {
                         looping.insert(name.to_owned());
                     }
@@ -590,18 +601,9 @@ impl Controller {
                     }
                 }
                 Decision::Empty {
-                    from_roster: true, ..
-                } if tripped => {
-                    // Keep the previous reading until the roster agrees with itself again.
-                    if previously_occupied.contains(name) {
-                        occupied.insert(name.to_owned());
-                    }
-                }
-                Decision::Empty {
                     stop,
                     stamped,
                     reason,
-                    ..
                 } => {
                     if stop {
                         self.stop(name, uid, rv, reason).await;
@@ -618,44 +620,53 @@ impl Controller {
 
         // A pod that was live last pass and is gone without this replica deleting it (evicted,
         // drained, or the other replica's stop) may leave players behind: its room is retried.
-        // One that read occupied was not an empty-room stop: it counts as a failure here too, so
-        // the other replica's failure stop is not undone before the cooldown.
-        let vanished: Vec<(Target, bool)> = {
+        let vanished: Vec<Target> = {
             let mut previous = self.previous.lock();
             let deleted = std::mem::take(&mut *self.deleted.lock());
             let vanished = previous
-                .0
                 .iter()
                 .filter(|(name, _)| !live.contains_key(*name) && !deleted.contains(*name))
-                .map(|(name, t)| (t.clone(), previous.1.contains(name)))
+                .map(|(_, t)| t.clone())
                 .collect();
-            *previous = (live.clone(), occupied);
+            *previous = live.clone();
             vanished
         };
-        for (target, was_occupied) in vanished {
-            if was_occupied {
-                self.guards
-                    .cool_down(&target.entity_hash, Instant::now(), true);
-            }
+        for target in vanished {
             self.remember(target);
         }
 
-        let due: Vec<Target> = {
+        // The occupied list is the source of truth for rooms without a pod; pending is the fast
+        // path while it cannot be read.
+        let mut due: HashSet<Target> = {
             let mut pending = self.pending.lock();
             pending.retain(|t| !live.contains_key(&t.pod_name()));
-            pending.iter().cloned().collect()
+            pending.clone()
         };
-        for target in due {
-            self.ensure(&target, true).await;
+        match self.gatekeeper.occupied_rooms().await {
+            Ok(rooms) => due.extend(
+                rooms
+                    .into_iter()
+                    .filter_map(|r| Target::of(&r.realm, &r.scene_id).filter(|t| t.room == r.room))
+                    .filter(|t| !live.contains_key(&t.pod_name()))
+                    .filter(|t| self.cheap_refusal(t).is_none()),
+            ),
+            Err(error) => tracing::warn!(%error, "reading the occupied scene rooms"),
+        }
+        let started: Vec<(Target, Start)> = futures::stream::iter(due)
+            .map(|target| async move {
+                let outcome = self.ensure(&target, true).await;
+                (target, outcome)
+            })
+            .buffer_unordered(self.tuning.concurrency.max(1))
+            .collect()
+            .await;
+        for (target, outcome) in started {
+            if outcome.retry() {
+                self.remember(target);
+            }
         }
 
-        let awaiting = self
-            .pending
-            .lock()
-            .iter()
-            .filter(|t| self.guards.failed_occupied(&t.entity_hash))
-            .count();
-        metrics::failing(looping.len() + awaiting);
+        metrics::failing(looping.len() + failing);
         let mut previous_looping = self.crash_looping.lock();
         for name in looping.difference(&previous_looping) {
             if let Some(target) = live.get(name) {
@@ -671,6 +682,12 @@ impl Controller {
         Ok(())
     }
 
+    /// Deletes a failed pod whose cooldown ended and queues its room, which the start reads.
+    async fn replace(&self, name: &str, uid: Option<&str>, target: Target) {
+        self.stop(name, uid, None, "failed").await;
+        self.remember(target);
+    }
+
     async fn decide(&self, pod: &k8s_openapi::api::core::v1::Pod, now: DateTime<Utc>) -> Decision {
         let Some(name) = pod.metadata.name.as_deref() else {
             return Decision::Nothing;
@@ -684,31 +701,42 @@ impl Controller {
                 reason: "malformed",
             };
         };
+        if pod.metadata.deletion_timestamp.is_some() {
+            return Decision::Nothing;
+        }
         let target = Target {
             room: assignment.room.clone(),
             realm: assignment.location(),
             entity_hash: assignment.entity_hash.clone(),
         };
-        match pods::health(pod) {
+        // Once stamped, the stamp decides: the kubelet restarts the supervisor and a later exit
+        // hides the 78.
+        if let Some(at) = pods::failed_at(pod) {
+            let cooldown =
+                chrono::Duration::from_std(self.guards.cooldown()).unwrap_or(chrono::Duration::MAX);
+            if at + cooldown <= now {
+                return Decision::Replace { target };
+            }
+            let occupied = read_empty(&self.roster(&target).await) != Some(true);
+            return Decision::Cooling { occupied };
+        }
+        let failed = match pods::health(pod) {
             Health::Terminating => return Decision::Nothing,
             Health::Completed => {
                 return Decision::Stop {
                     reason: "completed",
                 };
             }
-            Health::Failed => {
-                let roster = self
-                    .gatekeeper
-                    .participants(&assignment.location(), assignment.base_parcel)
-                    .await;
-                let empty = matches!(roster, Ok(None))
-                    || matches!(roster, Ok(Some(ref wallets)) if wallets.is_empty());
-                return Decision::Failed {
-                    target,
-                    occupied: !empty,
-                };
-            }
-            Health::Running => {}
+            Health::Failed => Some("failed"),
+            Health::Running => pods::stuck(pod, now, self.tuning.stuck_after).then_some("stuck"),
+        };
+        if let Some(reason) = failed {
+            let occupied = read_empty(&self.roster(&target).await) != Some(true);
+            return Decision::Failed {
+                target,
+                reason,
+                occupied,
+            };
         }
         let since = pods::empty_since(pod);
         let expired = since.is_some_and(|t| t + self.grace <= now);
@@ -734,26 +762,20 @@ impl Controller {
                 Decision::Empty {
                     stop: expired,
                     stamped: since.is_some(),
-                    from_roster: false,
                     reason: "superseded",
                 }
             }
-            Ok(Activity::Active) => match self
-                .gatekeeper
-                .participants(&assignment.location(), assignment.base_parcel)
-                .await
-            {
-                Ok(Some(wallets)) if !wallets.is_empty() => Decision::Occupied {
+            Ok(Activity::Active) => match self.roster(&target).await {
+                Ok(wallets) if !wallets.is_empty() => Decision::Occupied {
                     clear: since.is_some(),
                     crash_looping: pods::crash_looping(pod),
                 },
                 Ok(_) => Decision::Empty {
                     stop: expired,
                     stamped: since.is_some(),
-                    from_roster: true,
                     reason: "empty",
                 },
-                // Never stop on a roster that could not be read.
+                // Never stamp or stop on a roster that could not be read.
                 Err(error) => {
                     tracing::warn!(%error, pod = name, "reading the room roster");
                     Decision::Nothing

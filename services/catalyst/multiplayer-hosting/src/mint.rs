@@ -5,7 +5,15 @@
 //! at creation (whatever the controller's images are now, so a pod outlives any number of
 //! rotations; the runtime's `imageID` of a multi-architecture image names the platform manifest,
 //! so the spec is compared) and on the engine incarnation the caller names, and that the entity
-//! is still the active one.
+//! is still the active one. A pod stamped `failed-at` is refused as `terminating`: it is kept
+//! only to hold the failure cooldown.
+//!
+//! Trust: the pod object is the anchor. The scene namespace's admission policy lets only the
+//! controller's service account create pods, refuses on UPDATE any change of an image or a
+//! `hosting.decentraland.org/` annotation other than `room-empty-since` and the one-time
+//! `failed-at`, refuses ephemeral containers, and injects no sidecar. So a pod whose spec holds
+//! exactly the `engine` container and the `supervisor` sidecar on the digest-pinned images
+//! recorded on it is one the controller created as it is; any other shape is refused.
 //!
 //! Errors not spelled out by the contract: a token that does not resolve to a pod of the scene
 //! service account in the scene namespace is 401 `unauthenticated`; a pod that is gone, has
@@ -313,10 +321,10 @@ impl Minter {
             return Err(Refusal::NotAssigned);
         }
         let assignment = pods::assignment_of(pod).ok_or(Refusal::NotAssigned)?;
-        if pod.metadata.deletion_timestamp.is_some() {
+        if pod.metadata.deletion_timestamp.is_some() || pods::failed_at(pod).is_some() {
             return Err(Refusal::Terminating);
         }
-        if !images_as_recorded(pod) {
+        if !as_created(pod) || !images_as_recorded(pod) {
             return Err(Refusal::ImageNotPinned);
         }
         let restarts = pods::container_status(pod, ENGINE).map_or(0, |c| c.restart_count);
@@ -493,7 +501,22 @@ impl Minter {
     }
 }
 
-/// The request body, or `bad-request`.
+/// Exactly the `engine` container and the `supervisor` native sidecar, and no ephemeral
+/// container.
+pub fn as_created(pod: &Pod) -> bool {
+    let Some(spec) = pod.spec.as_ref() else {
+        return false;
+    };
+    let names = |c: &[k8s_openapi::api::core::v1::Container]| {
+        c.iter().map(|c| c.name.clone()).collect::<Vec<_>>()
+    };
+    let init = spec.init_containers.as_deref().unwrap_or_default();
+    names(&spec.containers) == [ENGINE]
+        && names(init) == [SUPERVISOR]
+        && init[0].restart_policy.as_deref() == Some("Always")
+        && spec.ephemeral_containers.as_ref().is_none_or(Vec::is_empty)
+}
+
 /// The pod's engine and supervisor images are pinned by digest and still the ones recorded on it
 /// at creation.
 pub fn images_as_recorded(pod: &Pod) -> bool {
@@ -506,6 +529,7 @@ pub fn images_as_recorded(pod: &Pod) -> bool {
         && pods::container_image(pod, SUPERVISOR) == Some(supervisor)
 }
 
+/// The request body, or `bad-request`.
 pub fn parse_request(body: &[u8]) -> Result<MintRequest, Refusal> {
     if body.len() > MAX_REQUEST_BYTES {
         return Err(Refusal::BadRequest);

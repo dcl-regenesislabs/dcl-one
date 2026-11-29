@@ -20,7 +20,8 @@ use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
 
 use crate::assignment::{
-    ANNOTATION_ENGINE_IMAGE, ANNOTATION_ROOM_EMPTY_SINCE, ANNOTATION_SUPERVISOR_IMAGE, Assignment,
+    ANNOTATION_ENGINE_IMAGE, ANNOTATION_FAILED_AT, ANNOTATION_ROOM_EMPTY_SINCE,
+    ANNOTATION_SUPERVISOR_IMAGE, Assignment,
 };
 use crate::config::Cli;
 
@@ -423,6 +424,41 @@ pub fn health(pod: &Pod) -> Health {
     }
 }
 
+/// Waiting reasons a container does not leave on its own.
+const STUCK_REASONS: &[&str] = &[
+    "ImagePullBackOff",
+    "ErrImagePull",
+    "InvalidImageName",
+    "CreateContainerError",
+    "CreateContainerConfigError",
+];
+
+/// Created at least `after` ago and still `Pending` (unschedulable, or its supervisor never
+/// started), or a container waits on its image or its creation. `CrashLoopBackOff` is not
+/// stuck: the kubelet retries it.
+pub fn stuck(pod: &Pod, now: chrono::DateTime<chrono::Utc>, after: chrono::Duration) -> bool {
+    let Some(created) = pod
+        .metadata
+        .creation_timestamp
+        .as_ref()
+        .and_then(|t| chrono::DateTime::from_timestamp(t.0.as_second(), 0))
+    else {
+        return false;
+    };
+    if created + after > now {
+        return false;
+    }
+    let pending = pod.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Pending");
+    pending
+        || statuses(pod).any(|c| {
+            c.state
+                .as_ref()
+                .and_then(|s| s.waiting.as_ref())
+                .and_then(|w| w.reason.as_deref())
+                .is_some_and(|r| STUCK_REASONS.contains(&r))
+        })
+}
+
 /// Either container waits in `CrashLoopBackOff`.
 pub fn crash_looping(pod: &Pod) -> bool {
     statuses(pod).any(|c| {
@@ -474,6 +510,15 @@ pub fn recorded_images(pod: &Pod) -> Option<(&str, &str)> {
         annotations.get(ANNOTATION_ENGINE_IMAGE)?.as_str(),
         annotations.get(ANNOTATION_SUPERVISOR_IMAGE)?.as_str(),
     ))
+}
+
+pub fn failed_at(pod: &Pod) -> Option<chrono::DateTime<chrono::Utc>> {
+    pod.metadata
+        .annotations
+        .as_ref()?
+        .get(ANNOTATION_FAILED_AT)
+        .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+        .map(|t| t.with_timezone(&chrono::Utc))
 }
 
 pub fn empty_since(pod: &Pod) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -563,6 +608,26 @@ impl Pods {
             ..DeleteParams::default()
         };
         self.api.delete_opt(name, &params).await.map(|_| ())
+    }
+
+    /// Stamps `failed-at` once, on that version of the pod.
+    pub async fn set_failed_at(
+        &self,
+        name: &str,
+        resource_version: Option<&str>,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> kube::Result<()> {
+        let value = at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let mut patch = serde_json::json!({
+            "metadata": { "annotations": { ANNOTATION_FAILED_AT: value } }
+        });
+        if let Some(rv) = resource_version {
+            patch["metadata"]["resourceVersion"] = serde_json::json!(rv);
+        }
+        self.api
+            .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
+            .await
+            .map(|_| ())
     }
 
     /// Sets or clears `room-empty-since` (a merge patch: the other annotations are untouched).
@@ -903,6 +968,54 @@ mod tests {
         });
         let pod = with_status(container(ENGINE, 1, None), supervisor, "Running");
         assert_eq!(health(&pod), Health::Failed);
+    }
+
+    #[test]
+    fn a_pod_waiting_on_its_image_or_its_node_is_stuck_after_a_while() {
+        use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+        let now = chrono::Utc::now();
+        let after = chrono::Duration::seconds(300);
+        let waiting = |reason: &str| {
+            let mut engine = container(ENGINE, 0, None);
+            engine.state = Some(ContainerState {
+                waiting: Some(k8s_openapi::api::core::v1::ContainerStateWaiting {
+                    reason: Some(reason.into()),
+                    message: None,
+                }),
+                ..Default::default()
+            });
+            engine
+        };
+        let aged = |mut pod: Pod, secs: i64| {
+            let at = (now - chrono::Duration::seconds(secs)).timestamp();
+            pod.metadata.creation_timestamp =
+                Some(Time(k8s_openapi::jiff::Timestamp::from_second(at).unwrap()));
+            pod
+        };
+        let pull = || {
+            with_status(
+                waiting("ImagePullBackOff"),
+                container(SUPERVISOR, 0, None),
+                "Running",
+            )
+        };
+        assert!(stuck(&aged(pull(), 301), now, after));
+        assert!(!stuck(&aged(pull(), 10), now, after), "not yet");
+        let unschedulable = with_status(
+            container(ENGINE, 0, None),
+            container(SUPERVISOR, 0, None),
+            "Pending",
+        );
+        assert!(stuck(&aged(unschedulable, 301), now, after));
+        let looping = with_status(
+            waiting("CrashLoopBackOff"),
+            container(SUPERVISOR, 0, None),
+            "Running",
+        );
+        assert!(
+            !stuck(&aged(looping, 3000), now, after),
+            "left to the kubelet"
+        );
     }
 
     #[test]

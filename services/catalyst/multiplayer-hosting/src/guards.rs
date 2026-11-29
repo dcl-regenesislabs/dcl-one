@@ -1,9 +1,11 @@
 //! The legacy service's start guards, in this replica's memory (a restart clears them, and two
 //! replicas allow twice the start cap): the realms hosted and denied, a cap on pod starts per
-//! window (a scene recovering from a failure takes only part of it, so fresh joins keep the
-//! rest), a cooldown after a scene's pod failed, a cap on scene pods, a cap on a scene's parcels
-//! (Pulse's listener budget), and the caches of entities known not to be multiplayer or too large
-//! (an entity hash's metadata never changes).
+//! window (a scene recovering from a failure takes at most half of it and is always left one,
+//! so neither fresh joins nor retries starve), a cap on scene pods, a cap on a scene's parcels
+//! (Pulse's listener budget), the caches of entities known not to be multiplayer or too large
+//! (an entity hash's metadata never changes), and the scenes whose pod failed since their room
+//! last emptied. The failure cooldown itself is held in the cluster: a failed pod is kept,
+//! stamped `failed-at`, until it ends (`controller`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -33,7 +35,6 @@ pub enum Refusal {
     TooManyParcels,
     /// The scene's Pulse grant would be over Pulse's payload limit.
     GrantTooLarge,
-    Cooldown,
     StartCap,
     /// The scene pods running reached `MULTIPLAYER_HOSTING_MAX_SCENE_PODS`.
     PodCap,
@@ -47,7 +48,6 @@ impl Refusal {
             Refusal::NotMultiplayer => "not_multiplayer",
             Refusal::TooManyParcels => "too_many_parcels",
             Refusal::GrantTooLarge => "grant_too_large",
-            Refusal::Cooldown => "cooldown",
             Refusal::StartCap => "start_cap",
             Refusal::PodCap => "pod_cap",
         }
@@ -62,7 +62,8 @@ pub struct Guards {
     cap: u32,
     window: Duration,
     cooldown: Duration,
-    starts: Mutex<VecDeque<Instant>>,
+    /// Starts in the window, and whether each was a retry.
+    starts: Mutex<VecDeque<(Instant, bool)>>,
     failed: Mutex<HashMap<String, Failed>>,
     max_pods: usize,
     not_multiplayer: Verdicts,
@@ -73,13 +74,15 @@ pub struct Guards {
 
 /// A scene whose pod failed since its room last emptied.
 struct Failed {
-    until: Instant,
+    at: Instant,
     count: u32,
     /// Its room had players (or an unreadable roster) at the last failure.
     occupied: bool,
+    /// Not replaced since the last failure.
+    awaiting: bool,
 }
 
-/// Failure records older than this past their cooldown are dropped.
+/// Failure records older than this are dropped.
 const FAILED_RETENTION: Duration = Duration::from_secs(crate::config::DAY_SECS);
 /// The default cap on scene pods, the legacy `MAX_CONCURRENT_SCENE_WORKERS`.
 pub const DEFAULT_MAX_SCENE_PODS: usize = 200;
@@ -222,23 +225,26 @@ impl Guards {
         Err(self.too_large.insert(hash))
     }
 
-    pub fn cooling_down(&self, hash: &str, now: Instant) -> bool {
-        self.failed.lock().get(hash).is_some_and(|f| f.until > now)
+    /// How long a failed pod is kept before it is replaced.
+    pub fn cooldown(&self) -> Duration {
+        self.cooldown
     }
 
-    /// Records a failure of `hash`'s pod and starts its cooldown; the failures since its room
-    /// last emptied.
-    pub fn cool_down(&self, hash: &str, now: Instant, occupied: bool) -> u32 {
+    /// Records a failure of `hash`'s pod; the failures this replica saw since its room last
+    /// emptied.
+    pub fn failed(&self, hash: &str, now: Instant, occupied: bool) -> u32 {
         let mut failed = self.failed.lock();
-        failed.retain(|_, f| f.until + FAILED_RETENTION > now);
+        failed.retain(|_, f| f.at + FAILED_RETENTION > now);
         let entry = failed.entry(hash.to_owned()).or_insert(Failed {
-            until: now,
+            at: now,
             count: 0,
             occupied,
+            awaiting: true,
         });
-        entry.until = now + self.cooldown;
+        entry.at = now;
         entry.count = entry.count.saturating_add(1);
         entry.occupied = occupied;
+        entry.awaiting = true;
         entry.count
     }
 
@@ -252,33 +258,61 @@ impl Guards {
         self.failed.lock().contains_key(hash)
     }
 
+    /// `hash`'s replacement was created.
+    pub fn replaced(&self, hash: &str) {
+        if let Some(f) = self.failed.lock().get_mut(hash) {
+            f.awaiting = false;
+        }
+    }
+
     /// Forgets `hash`'s failures: its room emptied or it is no longer hosted.
     pub fn settled(&self, hash: &str) {
         self.failed.lock().remove(hash);
     }
 
-    /// Takes one start from the window, or refuses. A retry takes one only while the window
-    /// holds fewer than half the cap (at least one), so failing scenes never starve fresh joins.
+    /// Whether a start would be taken now, without taking it.
+    pub fn can_start(&self, now: Instant, retry: bool) -> bool {
+        self.admit(&mut self.starts.lock(), now, retry)
+    }
+
+    /// Takes one start from the window, or refuses. A retry takes one while the window holds
+    /// fewer than half the cap, or when no retry has started in it; a fresh start leaves the
+    /// last slot to a retry while a failed scene awaits replacement and none has started.
     pub fn take_start(&self, now: Instant, retry: bool) -> Result<(), Refusal> {
         let mut starts = self.starts.lock();
+        if !self.admit(&mut starts, now, retry) {
+            return Err(Refusal::StartCap);
+        }
+        starts.push_back((now, retry));
+        Ok(())
+    }
+
+    fn admit(&self, starts: &mut VecDeque<(Instant, bool)>, now: Instant, retry: bool) -> bool {
         while starts
             .front()
-            .is_some_and(|t| now.saturating_duration_since(*t) >= self.window)
+            .is_some_and(|(t, _)| now.saturating_duration_since(*t) >= self.window)
         {
             starts.pop_front();
         }
         let cap = usize::try_from(self.cap).unwrap_or(usize::MAX);
-        let limit = if retry { (cap / 2).max(1) } else { cap };
-        if starts.len() >= limit {
-            return Err(Refusal::StartCap);
+        let total = starts.len();
+        let retried = starts.iter().any(|(_, r)| *r);
+        if total >= cap {
+            return false;
         }
-        starts.push_back(now);
-        Ok(())
+        if retry {
+            return !retried || total < (cap / 2).max(1);
+        }
+        let awaiting = self.failed.lock().values().any(|f| f.awaiting);
+        !(awaiting && !retried && cap > 1 && total + 1 >= cap)
     }
 
-    /// Gives back a start whose pod was not created.
-    pub fn return_start(&self) {
-        self.starts.lock().pop_back();
+    /// Gives back a start of that kind whose pod was not created.
+    pub fn return_start(&self, retry: bool) {
+        let mut starts = self.starts.lock();
+        if let Some(i) = starts.iter().rposition(|(_, r)| *r == retry) {
+            starts.remove(i);
+        }
     }
 }
 
@@ -326,7 +360,8 @@ mod tests {
             g.take_start(t0, false).unwrap();
         }
         assert_eq!(g.take_start(t0, false), Err(Refusal::StartCap));
-        g.return_start();
+        g.return_start(false);
+        assert!(g.can_start(t0, false));
         assert_eq!(g.take_start(t0, false), Ok(()));
         assert_eq!(
             g.take_start(t0 + Duration::from_secs(59), false),
@@ -352,6 +387,36 @@ mod tests {
     }
 
     #[test]
+    fn a_retry_always_gets_one_start_per_window() {
+        let g = guards("*");
+        let t0 = Instant::now();
+        g.failed("broken", t0, true);
+        // Steady fresh demand fills all but the last slot, which waits for the retry.
+        for _ in 0..5 {
+            g.take_start(t0, false).unwrap();
+        }
+        assert_eq!(g.take_start(t0, false), Err(Refusal::StartCap));
+        assert_eq!(g.take_start(t0, true), Ok(()));
+        // Replaced: fresh joins get the whole window again.
+        g.replaced("broken");
+        let t1 = t0 + Duration::from_secs(60);
+        for _ in 0..6 {
+            g.take_start(t1, false).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_returned_start_is_one_of_its_kind() {
+        let g = guards("*");
+        let t0 = Instant::now();
+        g.take_start(t0, true).unwrap();
+        g.take_start(t0, false).unwrap();
+        g.return_start(true);
+        let kinds: Vec<bool> = g.starts.lock().iter().map(|(_, r)| *r).collect();
+        assert_eq!(kinds, [false], "the fresh start stays");
+    }
+
+    #[test]
     fn the_pod_cap_refuses_at_the_limit() {
         let g = guards("*").with_max_pods(2);
         assert_eq!(g.pods(1), Ok(()));
@@ -360,19 +425,17 @@ mod tests {
     }
 
     #[test]
-    fn cooldown_expires() {
+    fn failures_are_recorded_until_the_room_settles() {
         let g = guards("*");
         let t0 = Instant::now();
-        assert_eq!(g.cool_down("a", t0, true), 1);
-        assert!(g.cooling_down("a", t0 + Duration::from_secs(59)));
-        assert!(!g.cooling_down("a", t0 + Duration::from_secs(60)));
-        assert!(!g.cooling_down("b", t0));
-        // Still recovering after the cooldown, until its room empties.
-        assert!(g.recovering("a"));
-        assert_eq!(g.cool_down("a", t0 + Duration::from_secs(61), true), 2);
+        assert_eq!(g.failed("a", t0, true), 1);
+        assert!(g.recovering("a") && g.failed_occupied("a"));
+        assert!(!g.recovering("b"));
+        assert_eq!(g.failed("a", t0 + Duration::from_secs(61), false), 2);
+        assert!(!g.failed_occupied("a"));
         g.settled("a");
         assert!(!g.recovering("a"));
-        assert_eq!(g.cool_down("a", t0, true), 1);
+        assert_eq!(g.failed("a", t0, true), 1);
     }
 
     #[test]

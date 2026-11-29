@@ -1,17 +1,20 @@
-//! The gatekeeper's two routes for the host: the room adapter, a signed fetch by the
-//! authoritative key (the gatekeeper alone holds the LiveKit secret), and the room roster, which
-//! reads only wallets, so the `authoritative-server` participant never counts.
+//! The gatekeeper's routes for the host, each a signed fetch by the authoritative key (the
+//! gatekeeper alone holds the LiveKit secret): the room adapter, a scene room's strict roster
+//! (wallets only, so the `authoritative-server` participant never counts) and the list of
+//! occupied scene rooms. A roster or list LiveKit could not answer is an error, never empty.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::assignment::{GENESIS_REALM, Parcel};
+use crate::assignment::GENESIS_REALM;
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const ADAPTER_PATH: &str = "/get-server-scene-adapter";
-pub const PARTICIPANTS_PATH: &str = "/scene-participants";
+/// The strict roster (`/{realm}/{sceneId}`) and the occupied list (#2801's contract,
+/// `docs/comms/gatekeeper-scene-rooms.md`).
+pub const SCENE_ROOMS_PATH: &str = "/v1/scene-rooms";
 
 #[derive(Debug, thiserror::Error)]
 pub enum GatekeeperError {
@@ -95,46 +98,95 @@ impl Gatekeeper {
             .ok_or_else(|| GatekeeperError::Unavailable("the answer has no adapter".into()))
     }
 
-    /// The wallets in the room of the scene active at `base` in `realm`; `None` when no scene
-    /// stands there (404). A LiveKit failure on the gatekeeper's side reads as an empty room.
-    pub async fn participants(
-        &self,
-        realm: &str,
-        base: Parcel,
-    ) -> Result<Option<Vec<String>>, GatekeeperError> {
-        let mut url = self.url(PARTICIPANTS_PATH);
-        url.query_pairs_mut()
-            .append_pair("pointer", &base.to_string())
-            .append_pair("realm_name", realm);
-        let response = self
-            .http
-            .get(url)
+    /// A signed `GET` of `path` under the gatekeeper's base; only a 200 is an answer.
+    async fn signed_get(&self, url: url::Url) -> Result<Value, GatekeeperError> {
+        let headers = signed_headers(&self.key, "get", url.path(), "{}", now_ms())
+            .map_err(|_| GatekeeperError::Unavailable("signing failed".into()))?;
+        let mut request = self.http.get(url);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = request
             .send()
             .await
             .map_err(|e| GatekeeperError::Unavailable(e.without_url().to_string()))?;
         let status = response.status();
-        if status == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None);
+        if status == reqwest::StatusCode::BAD_REQUEST {
+            return Err(GatekeeperError::Refused(400));
         }
-        if !status.is_success() {
+        // 404 (a gatekeeper without the route), 401 and 503 are errors, never an empty room.
+        if status != reqwest::StatusCode::OK {
             return Err(GatekeeperError::Unavailable(format!("status {status}")));
         }
-        let body: Value = response
+        response
             .json()
             .await
-            .map_err(|_| GatekeeperError::Unavailable("unreadable roster".into()))?;
-        let addresses = body
-            .pointer("/data/addresses")
-            .and_then(Value::as_array)
-            .ok_or_else(|| GatekeeperError::Unavailable("the roster has no addresses".into()))?;
-        Ok(Some(
-            addresses
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-        ))
+            .map_err(|_| GatekeeperError::Unavailable("unreadable answer".into()))
     }
+
+    /// The wallets in `room`, the room of scene `scene_id` in `realm` (a world name or `main`),
+    /// read strictly: a LiveKit failure is an error, never an empty room. The answer must name
+    /// `room`.
+    pub async fn roster(
+        &self,
+        realm: &str,
+        scene_id: &str,
+        room: &str,
+    ) -> Result<Vec<String>, GatekeeperError> {
+        let mut url = self.url(SCENE_ROOMS_PATH);
+        url.path_segments_mut()
+            .map_err(|_| GatekeeperError::Unavailable("the gatekeeper url has no path".into()))?
+            .push(realm)
+            .push(scene_id);
+        let body = self.signed_get(url).await?;
+        if body.get("room").and_then(Value::as_str) != Some(room) {
+            return Err(GatekeeperError::Unavailable(
+                "the roster names another room".into(),
+            ));
+        }
+        let participants = body
+            .get("participants")
+            .and_then(Value::as_array)
+            .ok_or_else(|| GatekeeperError::Unavailable("the roster has no participants".into()))?;
+        participants
+            .iter()
+            .map(|p| {
+                p.as_str().map(str::to_owned).ok_or_else(|| {
+                    GatekeeperError::Unavailable("a participant is not a string".into())
+                })
+            })
+            .collect()
+    }
+
+    /// Every canonical scene room LiveKit counts a participant in, complete or an error. A
+    /// listed room is a candidate only: its count includes the authoritative server.
+    pub async fn occupied_rooms(&self) -> Result<Vec<SceneRoom>, GatekeeperError> {
+        let body = self.signed_get(self.url(SCENE_ROOMS_PATH)).await?;
+        let rooms = body
+            .get("rooms")
+            .and_then(Value::as_array)
+            .ok_or_else(|| GatekeeperError::Unavailable("the answer has no rooms".into()))?;
+        rooms
+            .iter()
+            .map(|r| {
+                let field = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_owned);
+                Some(SceneRoom {
+                    room: field("room")?,
+                    realm: field("realm")?,
+                    scene_id: field("sceneId")?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| GatekeeperError::Unavailable("a malformed room".into()))
+    }
+}
+
+/// A scene room the gatekeeper lists as occupied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SceneRoom {
+    pub room: String,
+    pub realm: String,
+    pub scene_id: String,
 }
 
 /// The metadata the gatekeeper reads the room from: `realmName` and `sceneId`, as the legacy
@@ -222,6 +274,32 @@ mod tests {
         assert_eq!(verified.signer.as_str(), key.address());
         assert_eq!(verified.metadata["realmName"], "boedo.dcl.eth");
         assert_eq!(verified.metadata["sceneId"], "bafkreiscene");
+    }
+
+    /// The roster fetch verifies under its mount prefix, a mixed-case scene id included (the
+    /// payload lowercases the path on both sides).
+    #[tokio::test]
+    async fn the_gatekeeper_verifier_accepts_the_roster_fetch() {
+        use axum::http::{HeaderMap, HeaderName, HeaderValue};
+        use dcl_auth::signed_fetch::SignedPath;
+        let key = dcl_auth::Wallet::from_hex(KEY).unwrap();
+        let path = "/comms-gatekeeper/v1/scene-rooms/main/bafkreiSceneMixedCase";
+        let mut headers = HeaderMap::new();
+        for (name, value) in signed_headers(&key, "get", path, "{}", now_ms()).unwrap() {
+            headers.insert(
+                HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_str(&value).unwrap(),
+            );
+        }
+        let verified = crate::comms::gatekeeper::auth::verify_server_signed_fetch(
+            &headers,
+            "get",
+            &SignedPath::new(path, "/v1/scene-rooms/main/bafkreiSceneMixedCase"),
+            None,
+        )
+        .await
+        .expect("the gatekeeper accepts the roster fetch");
+        assert_eq!(verified.signer.as_str(), key.address());
     }
 
     #[test]

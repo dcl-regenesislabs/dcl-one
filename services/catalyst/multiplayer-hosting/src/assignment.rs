@@ -29,6 +29,9 @@ pub const ANNOTATION_ROOM_EMPTY_SINCE: &str = "hosting.decentraland.org/room-emp
 /// The images the pod was created with; the mint accepts a pod whose spec still names them.
 pub const ANNOTATION_ENGINE_IMAGE: &str = "hosting.decentraland.org/engine-image";
 pub const ANNOTATION_SUPERVISOR_IMAGE: &str = "hosting.decentraland.org/supervisor-image";
+/// When the controller found the pod failed; the pod is kept, and minting refused, until the
+/// failure cooldown ends. Added once, never changed.
+pub const ANNOTATION_FAILED_AT: &str = "hosting.decentraland.org/failed-at";
 
 /// The realm of a Genesis City scene.
 pub const GENESIS_REALM: &str = "main";

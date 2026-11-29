@@ -107,8 +107,9 @@ async fn main() -> anyhow::Result<()> {
         )
         .with_tuning(Tuning {
             concurrency: cli.reconcile_concurrency as usize,
-            breaker_share: cli.empty_breaker_share,
-            breaker_min_pods: cli.empty_breaker_min_pods as usize,
+            stuck_after: chrono::Duration::seconds(
+                i64::try_from(cli.stuck_after_secs).unwrap_or(i64::MAX),
+            ),
         }),
     );
 

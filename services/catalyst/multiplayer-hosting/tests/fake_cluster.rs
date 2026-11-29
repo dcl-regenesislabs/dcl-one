@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -59,8 +59,10 @@ struct World {
     next_rv: u64,
     /// token -> a TokenReview status answered as is
     review_overrides: HashMap<String, Value>,
-    /// The roster route answers 503.
+    /// The roster routes answer 503 (LiveKit unreadable).
     roster_down: bool,
+    /// The roster routes answer 404 (a gatekeeper without them).
+    roster_missing: bool,
     /// world entity id -> its parcels, when not just the base
     world_parcels: HashMap<String, Vec<String>>,
     /// realm location -> `/about` realmName
@@ -255,22 +257,63 @@ async fn world_scenes(
     Json(json!({"scenes": scenes, "total": scenes.len()})).into_response()
 }
 
-async fn participants(
+/// The roster key of `scene` in `realm`: its pointer, prefixed with the world for a world scene.
+fn room_key(w: &World, realm: &str, scene: &str) -> Option<String> {
+    if realm == "main" {
+        return w.entities.get(scene).map(|(base, _)| base.clone());
+    }
+    w.world_entities
+        .get(scene)
+        .map(|(_, base)| format!("{realm}:{base}"))
+}
+
+async fn scene_roster(
     State(w): State<Shared>,
-    Query(q): Query<HashMap<String, String>>,
+    Path((realm, scene)): Path<(String, String)>,
 ) -> Response {
-    if w.lock().roster_down {
-        return status(503, "Unavailable");
+    let w = w.lock();
+    if w.roster_down {
+        return status(503, "livekit-unavailable");
     }
-    let key = if q["realm_name"] == "main" {
-        q["pointer"].clone()
-    } else {
-        format!("{}:{}", q["realm_name"], q["pointer"])
+    if w.roster_missing {
+        return status(404, "NotFound");
+    }
+    let Some(target) = Target::of(&realm, &scene) else {
+        return status(400, "Not a scene room");
     };
-    match w.lock().rooms.get(&key) {
-        Some(wallets) => Json(json!({"ok": true, "data": {"addresses": wallets}})).into_response(),
-        None => status(404, "NotFound"),
+    let participants = room_key(&w, &realm, &scene)
+        .and_then(|k| w.rooms.get(&k).cloned())
+        .unwrap_or_default();
+    Json(json!({"room": target.room, "realm": realm, "sceneId": scene, "participants": participants}))
+        .into_response()
+}
+
+async fn occupied_rooms(State(w): State<Shared>) -> Response {
+    let w = w.lock();
+    if w.roster_down {
+        return status(503, "livekit-unavailable");
     }
+    if w.roster_missing {
+        return status(404, "NotFound");
+    }
+    let genesis = w.entities.keys().map(|id| ("main".to_owned(), id.clone()));
+    let worlds = w
+        .world_entities
+        .iter()
+        .map(|(id, (world, _))| (world.to_lowercase(), id.clone()));
+    let rooms: Vec<Value> = genesis
+        .chain(worlds)
+        .filter(|(realm, id)| {
+            room_key(&w, realm, id)
+                .and_then(|k| w.rooms.get(&k))
+                .is_some_and(|r| !r.is_empty())
+        })
+        .filter_map(|(realm, id)| {
+            let target = Target::of(&realm, &id)?;
+            Some(json!({"room": target.room, "realm": realm, "sceneId": id, "numParticipants": 2}))
+        })
+        .collect();
+    Json(json!({"rooms": rooms})).into_response()
 }
 
 async fn genesis_about() -> Response {
@@ -336,7 +379,11 @@ async fn harness() -> Harness {
             "/worlds-content-server/world/{name}/scenes",
             post(world_scenes),
         )
-        .route("/comms-gatekeeper/scene-participants", get(participants))
+        .route(
+            "/comms-gatekeeper/v1/scene-rooms/{realm}/{scene}",
+            get(scene_roster),
+        )
+        .route("/comms-gatekeeper/v1/scene-rooms", get(occupied_rooms))
         .route(
             "/comms-gatekeeper/get-server-scene-adapter",
             post(server_adapter),
@@ -718,12 +765,10 @@ async fn an_emptied_room_s_pod_stops_after_the_grace_period() {
         pod["status"]["phase"] = json!("Failed");
     });
     h.controller.reconcile().await.unwrap();
-    assert!(h.pod(SCENE_B).is_none());
+    // Kept, stamped, for the cooldown: its name holds any start off.
+    assert!(failed_at(&h, SCENE_B).is_string());
     let target = Target::of("main", SCENE_B).unwrap();
-    assert!(matches!(
-        h.controller.ensure(&target, false).await,
-        Start::Refused(_)
-    ));
+    assert_eq!(h.controller.ensure(&target, false).await, Start::Exists);
 }
 
 #[tokio::test]
@@ -850,43 +895,6 @@ async fn a_leave_that_empties_the_room_stamps_it() {
 }
 
 #[tokio::test]
-async fn many_rooms_reading_empty_at_once_stamp_none() {
-    let h = harness().await;
-    let scenes = ["bafkreic1", "bafkreic2", "bafkreic3", "bafkreic4"];
-    {
-        let mut w = h.world.lock();
-        for (i, scene) in scenes.iter().enumerate() {
-            let base = format!("{i},9");
-            w.entities.insert((*scene).into(), (base.clone(), true));
-            w.active.insert(base.clone(), (*scene).into());
-            w.rooms.insert(base, wallet());
-        }
-    }
-    for scene in scenes {
-        h.controller.handle_event(&join(scene)).await;
-    }
-    h.controller.reconcile().await.unwrap();
-    // LiveKit fails: the roster reads every room empty.
-    for i in 0..scenes.len() {
-        h.world.lock().rooms.insert(format!("{i},9"), vec![]);
-    }
-    h.controller.reconcile().await.unwrap();
-    for scene in scenes {
-        assert!(
-            empty_since(&h, scene).is_null(),
-            "the breaker stamped {scene}"
-        );
-    }
-    // One room of four emptying is stamped as usual.
-    for i in 1..scenes.len() {
-        h.world.lock().rooms.insert(format!("{i},9"), wallet());
-    }
-    h.controller.reconcile().await.unwrap();
-    assert!(empty_since(&h, scenes[0]).is_string());
-    assert!(empty_since(&h, scenes[1]).is_null());
-}
-
-#[tokio::test]
 async fn a_roster_that_cannot_be_read_never_stops_a_pod() {
     let h = harness().await;
     h.controller.handle_event(&join(SCENE_A)).await;
@@ -896,6 +904,28 @@ async fn a_roster_that_cannot_be_read_never_stops_a_pod() {
     h.world.lock().roster_down = true;
     h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_A).is_some());
+    // A gatekeeper without the strict routes (404) is an error too, never an empty room.
+    {
+        let mut w = h.world.lock();
+        w.roster_down = false;
+        w.roster_missing = true;
+    }
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_some());
+    // Nor is an unstamped pod stamped on a leave it cannot confirm.
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["annotations"]
+            .as_object_mut()
+            .unwrap()
+            .remove(ANNOTATION_ROOM_EMPTY_SINCE);
+    });
+    h.world.lock().rooms.insert("1,2".into(), vec![]);
+    let leave = RoomEvent {
+        kind: RoomEventKind::Left as i32,
+        ..join(SCENE_A)
+    };
+    h.controller.handle_event(&leave).await;
+    assert!(empty_since(&h, SCENE_A).is_null());
 }
 
 #[tokio::test]
@@ -926,6 +956,8 @@ async fn a_failed_or_vanished_pod_with_players_is_restarted_after_its_cooldown()
         Duration::from_secs(60),
         Duration::from_secs(0),
     );
+    // Scene B stays empty, so the starts here are A's alone.
+    h.world.lock().rooms.insert("5,5".into(), vec![]);
     h.controller.handle_event(&join(SCENE_A)).await;
     let first = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
     h.edit_pod(SCENE_A, |pod| {
@@ -951,12 +983,27 @@ async fn a_failed_or_vanished_pod_with_players_is_restarted_after_its_cooldown()
 async fn a_failed_pod_waits_out_its_cooldown() {
     let h = harness().await;
     h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    let uid = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
     h.edit_pod(SCENE_A, |pod| {
         pod["status"]["initContainerStatuses"][0]["lastState"] =
             json!({"terminated": {"exitCode": 78}});
     });
     h.controller.reconcile().await.unwrap();
-    assert!(h.pod(SCENE_A).is_none(), "cooling down: not restarted yet");
+    let stamped = failed_at(&h, SCENE_A);
+    assert!(stamped.is_string());
+    // The kubelet restarts the supervisor and its last exit changes: the stamp still decides.
+    h.edit_pod(SCENE_A, |pod| {
+        pod["status"]["initContainerStatuses"][0]["lastState"] =
+            json!({"terminated": {"exitCode": 1}});
+    });
+    h.controller.reconcile().await.unwrap();
+    let pod = h.pod(SCENE_A).unwrap();
+    assert_eq!(pod["metadata"]["uid"], uid, "kept for the cooldown");
+    assert_eq!(failed_at(&h, SCENE_A), stamped, "stamped once");
+    // It mints nothing while it cools down.
+    let want = json!({"v": 1, "want": ["room-adapter"], "engineStart": 0});
+    assert_eq!(h.mint(&token, want).await.1["error"], "terminating");
 }
 
 #[tokio::test]
@@ -981,6 +1028,22 @@ async fn a_crash_looping_pod_with_players_is_left_to_the_kubelet() {
     });
     h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_A).is_none());
+}
+
+fn failed_at(h: &Harness, scene: &str) -> Value {
+    h.pod(scene).unwrap()["metadata"]["annotations"]["hosting.decentraland.org/failed-at"].clone()
+}
+
+/// Another controller on the same cluster, as after a restart.
+fn harness_controller(h: &Harness) -> Controller {
+    Controller::new(
+        h.second.pods.clone(),
+        h.second.template.clone(),
+        h.second.content.clone(),
+        h.second.gatekeeper.clone(),
+        guards(6, Duration::from_secs(60), Duration::from_secs(60)),
+        Duration::from_secs(60),
+    )
 }
 
 fn add_scene(h: &Harness, id: &str, base: &str) {
@@ -1009,6 +1072,10 @@ fn fail(h: &Harness, scene: &str, kind: &str) {
             pod["status"]["initContainerStatuses"][0]["state"] =
                 json!({"terminated": {"exitCode": 78}});
         }),
+        "stuck" => h.edit_pod(scene, |pod| {
+            pod["metadata"]["creationTimestamp"] = json!("2026-01-01T00:00:00Z");
+            pod["status"]["phase"] = json!("Pending");
+        }),
         "evicted" => h.edit_pod(scene, |pod| {
             pod["status"]["phase"] = json!("Failed");
             pod["status"]["reason"] = json!("Evicted");
@@ -1028,20 +1095,28 @@ async fn an_occupied_scene_is_replaced_after_every_cooldown_without_a_join() {
     h.controller.reconcile().await.unwrap();
     let mut uid = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
     // Eight failures of every kind: there is no lifetime count.
-    for kind in ["failed", "evicted", "fatal", "fatal-now", "deleted"].repeat(2) {
+    for kind in ["failed", "evicted", "fatal", "fatal-now", "stuck"].repeat(2) {
         fail(&h, SCENE_A, kind);
         h.controller.reconcile().await.unwrap();
-        assert!(h.pod(SCENE_A).is_none(), "{kind}: cooling down");
         h.controller.reconcile().await.unwrap();
-        assert!(h.pod(SCENE_A).is_none(), "{kind}: still cooling down");
+        let cooling = h.pod(SCENE_A).unwrap();
+        assert_eq!(
+            cooling["metadata"]["uid"], uid,
+            "{kind}: kept for the cooldown"
+        );
+        assert!(failed_at(&h, SCENE_A).is_string(), "{kind}: stamped");
         tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
         h.controller.reconcile().await.unwrap();
         let pod = h.pod(SCENE_A).unwrap_or_else(|| panic!("{kind}: replaced"));
         assert_ne!(pod["metadata"]["uid"], uid, "{kind}");
+        assert!(failed_at(&h, SCENE_A).is_null(), "{kind}: a fresh pod");
         uid = pod["metadata"]["uid"].clone();
-        // A pass that sees it running with players.
-        h.controller.reconcile().await.unwrap();
     }
+
+    // Deleted from outside (drained): no failure, started again at once.
+    fail(&h, SCENE_A, "deleted");
+    h.controller.reconcile().await.unwrap();
+    assert_ne!(h.pod(SCENE_A).unwrap()["metadata"]["uid"], uid);
 
     // A failed pod whose room emptied is not replaced.
     fail(&h, SCENE_A, "failed");
@@ -1059,31 +1134,63 @@ async fn an_occupied_scene_is_replaced_after_every_cooldown_without_a_join() {
     h.world.lock().rooms.insert("1,2".into(), vec![]);
     tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
     h.controller.reconcile().await.unwrap();
-    h.world.lock().rooms.insert("1,2".into(), wallet());
-    h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_A).is_none(), "dropped once read empty");
 }
 
 #[tokio::test]
-async fn the_other_replica_waits_out_the_cooldown_too() {
-    let cooldown = Duration::from_millis(300);
+async fn the_other_replica_and_a_restart_wait_out_the_cooldown_too() {
+    let cooldown = Duration::from_millis(400);
     let mut h = harness().await;
     h.controller.guards = guards(6, Duration::from_millis(1), cooldown);
     h.second.guards = guards(6, Duration::from_millis(1), cooldown);
+    // The second replica only ever saw the join, and got `Exists`.
     h.controller.handle_event(&join(SCENE_A)).await;
-    h.controller.reconcile().await.unwrap();
-    h.second.reconcile().await.unwrap();
-    // The first replica stops the failed pod; the second finds it gone.
+    h.second.handle_event(&join(SCENE_A)).await;
+    let uid = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
     fail(&h, SCENE_A, "fatal");
     h.controller.reconcile().await.unwrap();
+    // A join during the cooldown, the other replica's pass: the stamped pod holds both off.
+    let target = Target::of("main", SCENE_A).unwrap();
+    assert_eq!(h.second.ensure(&target, false).await, Start::Exists);
+    h.second.handle_event(&join(SCENE_A)).await;
     h.second.reconcile().await.unwrap();
-    assert!(
-        h.pod(SCENE_A).is_none(),
-        "neither replica skips the cooldown"
-    );
+    assert_eq!(h.pod(SCENE_A).unwrap()["metadata"]["uid"], uid);
+    // Both replicas restarted: a fresh controller reads the stamp from the pod.
+    let mut restarted = harness_controller(&h);
+    restarted.guards = guards(6, Duration::from_millis(1), cooldown);
+    restarted.reconcile().await.unwrap();
+    assert_eq!(h.pod(SCENE_A).unwrap()["metadata"]["uid"], uid);
     tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
-    h.second.reconcile().await.unwrap();
-    assert!(h.pod(SCENE_A).is_some(), "replaced after it");
+    restarted.reconcile().await.unwrap();
+    assert_ne!(
+        h.pod(SCENE_A).unwrap()["metadata"]["uid"],
+        uid,
+        "replaced after it"
+    );
+}
+
+#[tokio::test]
+async fn a_cooldown_of_zero_replaces_in_the_same_pass() {
+    let mut h = harness().await;
+    h.controller.guards = guards(6, Duration::from_millis(1), Duration::ZERO);
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let uid = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
+    fail(&h, SCENE_A, "failed");
+    h.controller.reconcile().await.unwrap();
+    assert_ne!(h.pod(SCENE_A).unwrap()["metadata"]["uid"], uid);
+}
+
+#[tokio::test]
+async fn after_a_restart_the_occupied_list_starts_rooms_without_a_join() {
+    let h = harness().await;
+    // No event reached any replica; both rooms have players.
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_some() && h.pod(SCENE_B).is_some());
+    // While LiveKit cannot be read, nothing is started from the list.
+    let h = harness().await;
+    h.world.lock().roster_down = true;
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none());
 }
 
 #[tokio::test]
@@ -1106,6 +1213,10 @@ async fn failing_scenes_never_take_the_starts_fresh_joins_need() {
     for (i, id) in broken.iter().chain(&fresh).enumerate() {
         add_scene(&h, id, &format!("{i},20"));
     }
+    // The harness's own scenes stay out of the way; fresh rooms fill on their joins.
+    for base in ["1,2", "5,5", "4,20", "5,20", "6,20", "7,20"] {
+        h.world.lock().rooms.insert(base.into(), vec![]);
+    }
     for id in broken {
         h.controller.handle_event(&join(id)).await;
     }
@@ -1121,7 +1232,11 @@ async fn failing_scenes_never_take_the_starts_fresh_joins_need() {
     assert_eq!(replaced, 3);
 
     // Fresh joins still get the other half.
-    for id in fresh {
+    for (i, id) in fresh.iter().enumerate() {
+        h.world
+            .lock()
+            .rooms
+            .insert(format!("{},20", i + 4), wallet());
         h.controller.handle_event(&join(id)).await;
     }
     let started = fresh.iter().filter(|id| h.pod(id).is_some()).count();
@@ -1157,6 +1272,7 @@ async fn a_pod_keeps_minting_on_its_own_images_through_any_rotation() {
     h.controller.handle_event(&join(SCENE_A)).await;
     let token = h.token_for(SCENE_A);
     let want = json!({"v": 1, "want": ["room-adapter"], "engineStart": 0});
+    h.world.lock().rooms.insert("5,5".into(), vec![]);
 
     // Two rotations later the first pod still mints; a new pod gets the current pair.
     for (engine, supervisor) in [(OLD_ENGINE, OLD_SUPERVISOR), (ENGINE_3, SUPERVISOR_3)] {
@@ -1169,6 +1285,7 @@ async fn a_pod_keeps_minting_on_its_own_images_through_any_rotation() {
         h.pod(SCENE_A).unwrap()["spec"]["containers"][0]["image"],
         ENGINE
     );
+    h.world.lock().rooms.insert("5,5".into(), wallet());
     h.controller.handle_event(&join(SCENE_B)).await;
     let b = h.pod(SCENE_B).unwrap();
     assert_eq!(b["spec"]["containers"][0]["image"], ENGINE_3);
@@ -1203,6 +1320,53 @@ async fn a_pod_keeps_minting_on_its_own_images_through_any_rotation() {
         pod["spec"]["containers"][0]["image"] = json!("registry.example.org/engine:latest");
     });
     assert_eq!(h.mint(&token, want).await.1["error"], "image-not-pinned");
+}
+
+#[tokio::test]
+async fn a_pod_of_another_shape_is_refused() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    let want = json!({"v": 1, "want": ["room-adapter"], "engineStart": 0});
+    let original = h.pod(SCENE_A).unwrap();
+    let reset = |h: &Harness| {
+        let original = original.clone();
+        h.edit_pod(SCENE_A, move |pod| *pod = original);
+    };
+    type Edit = (&'static str, fn(&mut Value));
+    let edits: [Edit; 4] = [
+        ("an extra container", |pod| {
+            pod["spec"]["containers"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name": "sidecar", "image": ENGINE}));
+        }),
+        ("an extra init container", |pod| {
+            pod["spec"]["initContainers"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name": "init", "image": ENGINE}));
+        }),
+        ("an ephemeral container", |pod| {
+            pod["spec"]["ephemeralContainers"] = json!([{"name": "debug", "image": ENGINE}]);
+        }),
+        ("a supervisor that is not a sidecar", |pod| {
+            pod["spec"]["initContainers"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("restartPolicy");
+        }),
+    ];
+    assert_eq!(h.mint(&token, want.clone()).await.0, StatusCode::OK);
+    for (what, edit) in edits {
+        h.edit_pod(SCENE_A, edit);
+        assert_eq!(
+            h.mint(&token, want.clone()).await.1["error"],
+            "image-not-pinned",
+            "{what}"
+        );
+        reset(&h);
+    }
 }
 
 #[tokio::test]

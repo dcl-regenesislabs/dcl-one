@@ -1,7 +1,7 @@
 use std::{cmp::Ordering, collections::BTreeSet};
 
-use bevy::{diagnostic::FrameCount, math::FloatOrd, prelude::*};
-use common::structs::{AppConfig, PrimaryUser};
+use bevy::{math::FloatOrd, prelude::*};
+use common::structs::{AppConfig, MonotonicTimestamp, PrimaryUser};
 use dcl_component::CrdtType;
 use dcl_component::{
     proto_components::sdk::components::{
@@ -10,7 +10,10 @@ use dcl_component::{
     SceneComponentId,
 };
 use dcl_types::interface::ComponentPosition;
-use livestream_manager::{ActiveReceiver, ReceiverImage, ReceiverVolume, TransmissionImageResized};
+use livestream_manager::{
+    is_livekit_video, ActiveReceiver, ReceiverImage, ReceiverVolume, SelectedVideoReceiver,
+    TransmissionImageResized,
+};
 use scene_runner::{
     renderer_context::RendererSceneContext,
     update_world::{material::VideoTextureOutput, AddCrdtInterfaceExt},
@@ -25,7 +28,7 @@ use crate::audio_source_native::AudioSourcePluginImpl;
 use crate::audio_source_wasm::AudioSourcePluginImpl;
 use crate::{
     audio_source::AudioSourcePlugin, AVPlayer, AVPlayerConfig, AudioStream, InScene,
-    ShouldBePlaying, Stream, VideoPlayer, LIVEKIT_VIDEO_STREAM,
+    ShouldBePlaying, Stream, VideoPlayer,
 };
 #[cfg(any(feature = "ffmpeg", feature = "html"))]
 use crate::{video_player::VideoPlayerPlugin, video_stream::VideoSink, AVPlayerSinks, AVSinks};
@@ -45,9 +48,11 @@ impl Plugin for AVPlayerPlugin {
         app.add_plugins(VideoPlayerPlugin);
         #[cfg(all(not(test), feature = "ffmpeg"))]
         app.add_plugins(AudioSinkPlugin);
-        crate::debug_panel::register(app);
+        app.add_plugins(crate::debug_panel::MediaDebugPanelPlugin);
         app.add_plugins(AudioSourcePlugin);
         app.add_plugins(AudioSourcePluginImpl);
+        app.init_resource::<MonotonicTimestamp<PbAudioEvent>>();
+        app.init_resource::<MonotonicTimestamp<PbVideoEvent>>();
 
         app.add_crdt_lww_component::<PbAudioStream, AudioStream>(
             SceneComponentId::AUDIO_STREAM,
@@ -94,7 +99,6 @@ impl Plugin for AVPlayerPlugin {
     }
 }
 
-#[expect(clippy::type_complexity)]
 fn av_player_on_insert<T: AVPlayer>(
     trigger: Trigger<OnInsert, T>,
     mut commands: Commands,
@@ -155,7 +159,8 @@ fn av_player_on_remove<T: AVPlayer>(
     mut commands: Commands,
     mut av_players: AVPlayerQuery<T>,
     mut renderer_scene_contexts: Query<&mut RendererSceneContext>,
-    frame: Res<FrameCount>,
+    audio_timestamp: Res<MonotonicTimestamp<PbAudioEvent>>,
+    video_timestamp: Res<MonotonicTimestamp<PbVideoEvent>>,
     #[cfg(any(feature = "ffmpeg", feature = "html"))] time: Res<Time>,
 ) {
     let entity = trigger.target();
@@ -166,6 +171,7 @@ fn av_player_on_remove<T: AVPlayer>(
         InScene,
         ShouldBePlaying<T>,
         Stream,
+        SelectedVideoReceiver,
     )>();
     #[cfg(feature = "ffmpeg")]
     commands.entity(entity).try_remove::<AVSinks<T>>();
@@ -199,7 +205,8 @@ fn av_player_on_remove<T: AVPlayer>(
     push_state_to_crdt::<T>(
         &mut renderer_scene_context,
         container_entity,
-        &frame,
+        &audio_timestamp,
+        &video_timestamp,
         VideoState::VsNone,
         #[cfg(any(feature = "ffmpeg", feature = "html"))]
         av_sinks
@@ -208,7 +215,6 @@ fn av_player_on_remove<T: AVPlayer>(
     );
 }
 
-#[expect(clippy::type_complexity)]
 fn stream_on_add<T: AVPlayer>(
     trigger: Trigger<OnAdd, Stream>,
     mut commands: Commands,
@@ -249,7 +255,6 @@ fn video_texture_output_replaced(trigger: Trigger<OnReplace, VideoTextureOutput>
     debug!("VideoTextureOutput replaced into {}", entity);
 }
 
-#[expect(clippy::type_complexity)]
 fn should_be_playing_on_add<T: AVPlayer>(
     trigger: Trigger<OnAdd, ShouldBePlaying<T>>,
     mut commands: Commands,
@@ -279,7 +284,8 @@ fn should_be_playing_on_remove<T: AVPlayer>(
     mut commands: Commands,
     av_players: Query<(&ContainerEntity, Has<Stream>), With<T>>,
     mut renderer_scene_contexts: Query<&mut RendererSceneContext>,
-    frame: Res<FrameCount>,
+    audio_timestamp: Res<MonotonicTimestamp<PbAudioEvent>>,
+    video_timestamp: Res<MonotonicTimestamp<PbVideoEvent>>,
 ) {
     let entity = trigger.target();
     debug!("Stream {} no longer playing.", entity);
@@ -303,14 +309,14 @@ fn should_be_playing_on_remove<T: AVPlayer>(
     push_state_to_crdt::<T>(
         &mut renderer_scene_context,
         container_entity,
-        &frame,
+        &audio_timestamp,
+        &video_timestamp,
         VideoState::VsPaused,
         #[cfg(any(feature = "ffmpeg", feature = "html"))]
         None,
     );
 }
 
-#[expect(clippy::type_complexity)]
 fn av_player_is_in_scene(
     mut commands: Commands,
     av_players: Query<
@@ -338,7 +344,6 @@ fn av_player_is_in_scene(
     }
 }
 
-#[expect(clippy::type_complexity)]
 fn audio_stream_should_be_playing(
     mut commands: Commands,
     av_players: Query<(
@@ -395,7 +400,6 @@ impl Ord for ShouldBePlayingCandidate {
     }
 }
 
-#[expect(clippy::type_complexity, reason = "Queries are complex")]
 fn video_player_should_be_playing(
     mut commands: Commands,
     av_players: Query<(
@@ -414,7 +418,7 @@ fn video_player_should_be_playing(
     for (entity, source, config, has_in_scene, has_should_be_playing, global_transform) in
         av_players
     {
-        if !config.playing() || (&**source == LIVEKIT_VIDEO_STREAM && !has_in_scene) {
+        if !config.playing() || (is_livekit_video(source) && !has_in_scene) {
             if has_should_be_playing {
                 scratch_shouldnt_be_playing.push(entity);
             }
@@ -467,7 +471,7 @@ fn video_player_should_be_playing(
 }
 
 fn receiver_image_added(
-    trigger: Trigger<OnAdd, ReceiverImage>,
+    trigger: Trigger<OnInsert, ReceiverImage>,
     mut commands: Commands,
     video_players: Query<&ReceiverImage, (With<VideoPlayer>, With<Stream>)>,
 ) {
@@ -499,34 +503,35 @@ fn receiver_image_updated(
 pub(crate) fn push_state_to_crdt<T: AVPlayer>(
     context: &mut RendererSceneContext,
     container: &ContainerEntity,
-    frame: &FrameCount,
+    audio_timestamp: &MonotonicTimestamp<PbAudioEvent>,
+    video_timestamp: &MonotonicTimestamp<PbVideoEvent>,
     new_state: VideoState,
     #[cfg(any(feature = "ffmpeg", feature = "html"))] video: Option<&mut VideoSink>,
 ) {
     if T::HAS_VIDEO {
         #[cfg(any(feature = "ffmpeg", feature = "html"))]
         if let Some(video) = video {
-            push_video_event(context, container, frame, new_state, video);
+            push_video_event(context, container, video_timestamp, new_state, video);
         } else {
-            push_timeless_video_event(context, container, frame, new_state);
+            push_timeless_video_event(context, container, video_timestamp, new_state);
         }
 
         #[cfg(not(any(feature = "ffmpeg", feature = "html")))]
-        push_timeless_video_event(context, container, frame, new_state);
+        push_timeless_video_event(context, container, video_timestamp, new_state);
     } else {
-        push_audio_event(context, container, frame, new_state);
+        push_audio_event(context, container, audio_timestamp, new_state);
     }
 }
 
 fn push_audio_event(
     context: &mut RendererSceneContext,
     container: &ContainerEntity,
-    frame: &FrameCount,
+    timestamp: &MonotonicTimestamp<PbAudioEvent>,
     new_state: VideoState,
 ) {
     trace!("send audio event = {:?}", new_state);
     let event = PbAudioEvent {
-        timestamp: frame.0,
+        timestamp: timestamp.next_timestamp(),
         state: new_state as i32,
     };
     context.update_crdt(
@@ -541,13 +546,13 @@ fn push_audio_event(
 fn push_video_event(
     context: &mut RendererSceneContext,
     container: &ContainerEntity,
-    frame: &FrameCount,
+    timestamp: &MonotonicTimestamp<PbVideoEvent>,
     new_state: VideoState,
     #[cfg(any(feature = "ffmpeg", feature = "html"))] video: &mut VideoSink,
 ) {
     trace!("send current time = {}", video.current_time);
     let event = PbVideoEvent {
-        timestamp: frame.0,
+        timestamp: timestamp.next_timestamp(),
         tick_number: context.tick_number,
         current_offset: video.current_time as f32,
         video_length: video.length.unwrap_or(-1.0) as f32,
@@ -564,12 +569,12 @@ fn push_video_event(
 fn push_timeless_video_event(
     context: &mut RendererSceneContext,
     container: &ContainerEntity,
-    frame: &FrameCount,
+    timestamp: &MonotonicTimestamp<PbVideoEvent>,
     new_state: VideoState,
 ) {
     trace!("send video event = {:?}", new_state);
     let event = PbVideoEvent {
-        timestamp: frame.0,
+        timestamp: timestamp.next_timestamp(),
         tick_number: context.tick_number,
         current_offset: -1.,
         video_length: -1.,
@@ -606,6 +611,40 @@ mod tests {
         ));
 
         world
+    }
+
+    #[test]
+    fn selected_tracks_keep_the_video_limit_and_current_scene_requirement() {
+        let mut world = base_world();
+        let mut screens = Vec::new();
+        for distance in [1., 2., 0.] {
+            let mut screen = world.spawn((
+                VideoPlayerSource("livekit-video://speaker/TR_camera".to_owned()),
+                VideoPlayerConfig {
+                    playing: true,
+                    volume: 1.,
+                    playback_rate: 1.,
+                    r#loop: false,
+                },
+                Transform::from_translation(Vec3::new(distance, 0., 0.)),
+            ));
+            if distance > 0. {
+                screen.insert(InScene);
+            }
+            screens.push(screen.id());
+        }
+        world
+            .run_system_cached(video_player_should_be_playing)
+            .unwrap();
+        assert!(world
+            .entity(screens[0])
+            .contains::<ShouldBePlaying<VideoPlayer>>());
+        assert!(!world
+            .entity(screens[1])
+            .contains::<ShouldBePlaying<VideoPlayer>>());
+        assert!(!world
+            .entity(screens[2])
+            .contains::<ShouldBePlaying<VideoPlayer>>());
     }
 
     #[test]
@@ -851,7 +890,7 @@ mod tests {
 
         let screen_1 = world
             .spawn((
-                VideoPlayerSource(LIVEKIT_VIDEO_STREAM.to_owned()),
+                VideoPlayerSource(livestream_manager::LIVEKIT_CURRENT_STREAM.to_owned()),
                 VideoPlayerConfig {
                     playing: true,
                     volume: 1.,
@@ -953,5 +992,53 @@ mod tests {
         assert_eq!(set.get(&entity_1).unwrap(), &entity_1);
         assert_eq!(set.get(&entity_2).unwrap(), &entity_2);
         assert_eq!(set.get(&entity_3).unwrap(), &entity_3);
+    }
+    #[test]
+    fn toolkit_two_stage_restarts_seek_but_repeated_state_and_controls_do_not() {
+        #[derive(Resource, Default)]
+        struct Seeks(usize);
+        let mut app = App::new();
+        app.init_resource::<Seeks>();
+        app.add_observer(av_player_on_insert::<VideoPlayer>);
+        app.add_observer(
+            |_: Trigger<OnInsert, crate::VideoPlayerPosition>, mut seeks: ResMut<Seeks>| {
+                seeks.0 += 1;
+            },
+        );
+        let mut data = PbVideoPlayer {
+            src: "video.mp4".to_owned(),
+            playing: Some(true),
+            volume: Some(1.),
+            ..Default::default()
+        };
+        let player = app.world_mut().spawn(VideoPlayer(data.clone())).id();
+        let initial = app.world().resource::<Seeks>().0;
+        for restart in 1..=3 {
+            for (playing, position) in [(false, -1.), (true, 0.)] {
+                data.playing = Some(playing);
+                data.position = Some(position);
+                app.world_mut()
+                    .entity_mut(player)
+                    .insert(VideoPlayer(data.clone()));
+                app.update();
+            }
+            assert_eq!(app.world().resource::<Seeks>().0, initial + 2 * restart);
+            for _ in 0..60 {
+                app.world_mut()
+                    .entity_mut(player)
+                    .insert(VideoPlayer(data.clone()));
+                app.update();
+                assert_eq!(app.world().resource::<Seeks>().0, initial + 2 * restart);
+            }
+            for playing in [false, true] {
+                data.position = None;
+                data.playing = Some(playing);
+                data.volume = Some(0.5);
+                app.world_mut()
+                    .entity_mut(player)
+                    .insert(VideoPlayer(data.clone()));
+                assert_eq!(app.world().resource::<Seeks>().0, initial + 2 * restart);
+            }
+        }
     }
 }

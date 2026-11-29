@@ -43,6 +43,7 @@ fn start_scene(
         false,
         None,
         Vec3::ZERO,
+        dcl_types::SceneWake::default(),
     );
     (scene, renderer)
 }

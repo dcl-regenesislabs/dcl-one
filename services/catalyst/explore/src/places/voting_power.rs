@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::auth::is_eth_address;
 use crate::http::Outbound;
 
 /// `AbortSignal.timeout(10000)` (`Snapshot/utils.ts:92`).
@@ -89,10 +90,15 @@ pub fn score_request(address: &str) -> Value {
 /// JavaScript's `(x || 0) | 0`: a missing, null or NaN `vp` is 0, anything
 /// else truncated toward zero and wrapped to a signed 32-bit integer
 /// (`Snapshot/utils.ts:100`).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the value is wrapped into [0, 2^32) first, so u32 holds it"
+)]
 pub fn to_int32(vp: Option<f64>) -> i32 {
     let v = vp.filter(|v| v.is_finite()).unwrap_or(0.0).trunc();
     let wrapped = (v % 4_294_967_296.0 + 4_294_967_296.0) % 4_294_967_296.0;
-    (wrapped as u32) as i32
+    (wrapped as u32).cast_signed()
 }
 
 /// `body?.result?.vp` as the stored score.
@@ -102,11 +108,6 @@ pub fn score_from_response(body: &Value) -> i32 {
             .and_then(|r| r.get("vp"))
             .and_then(Value::as_f64),
     )
-}
-
-/// validator.js `isEthereumAddress`: `^(0x)[0-9a-fA-F]{40}$`.
-fn is_ethereum_address(s: &str) -> bool {
-    s.len() == 42 && s.starts_with("0x") && s[2..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The score API client: `None` as the endpoint asks nothing and scores
@@ -158,7 +159,10 @@ impl Client {
     /// `fetchScore(address)`: the signer's voting power, 0 when it cannot be
     /// had (`Snapshot/utils.ts:72-105`).
     pub async fn fetch_score(&self, address: &str) -> f64 {
-        if !is_ethereum_address(address) {
+        // validator.js `isEthereumAddress` (`/^(0x)[0-9a-f]{40}$/i`) also
+        // takes a `0X` prefix, which no signer address the callers pass is
+        // spelled with.
+        if !is_eth_address(address) {
             return 0.0;
         }
         let Some(endpoint) = self.endpoint.as_deref() else {

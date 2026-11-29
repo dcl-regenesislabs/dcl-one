@@ -119,9 +119,12 @@ pub(crate) fn valid_eth_address(s: &str) -> bool {
 }
 
 fn chain_id(network: &str) -> u64 {
+    if let Some(pair) = crate::shared::network::ChainPair::from_eth_network(network)
+        && let Ok(id) = u64::try_from(pair.chain_ids().0)
+    {
+        return id;
+    }
     match network {
-        "mainnet" => 1,
-        "sepolia" => 11_155_111,
         "goerli" => 5,
         _ => 1,
     }

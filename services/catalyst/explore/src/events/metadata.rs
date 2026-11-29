@@ -30,7 +30,7 @@ fn text<'a>(raw: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
 /// with `position=x,y` and, when the event names a server, `realm=server`
 /// (URLSearchParams encoding). Fixtures `events.create.minimal_success`,
 /// `.world_success`.
-pub(super) fn jump_in_url(server: Option<&str>, x: i32, y: i32) -> String {
+pub(super) fn jump_in_url(server: Option<&str>, x: i64, y: i64) -> String {
     let mut url = format!(
         "{JUMP_IN_SITE_URL}/events?position={}",
         urlencoding::encode(&format!("{x},{y}"))
@@ -45,8 +45,8 @@ pub(super) fn jump_in_url(server: Option<&str>, x: i32, y: i32) -> String {
 fn target(raw: &Map<String, Value>) -> String {
     jump_in_url(
         text(raw, "server"),
-        raw.get("x").and_then(Value::as_i64).unwrap_or(0) as i32,
-        raw.get("y").and_then(Value::as_i64).unwrap_or(0) as i32,
+        raw.get("x").and_then(Value::as_i64).unwrap_or(0),
+        raw.get("y").and_then(Value::as_i64).unwrap_or(0),
     )
 }
 
@@ -214,12 +214,12 @@ mod tests {
         settings.network = "ethereum-sepolia".into();
         settings.land_registry = format!("0x{:040x}", uuid::Uuid::new_v4().as_u128());
         settings.estate_registry = format!("0x{:040x}", uuid::Uuid::new_v4().as_u128());
-        let places = crate::places::PlacesComponent::new(pool.clone(), "https://content.example");
+        let places =
+            crate::places::PlacesComponent::new(pool.clone(), "https://content.example", None);
         places.set_land_authz(std::sync::Arc::new(crate::land_authz::LandAuthzState::new(
             pool.clone(),
             crate::http::Outbound::for_tests(),
             settings.clone(),
-            None,
         )));
         let mut tx = pool.begin().await.unwrap();
         let id = uuid::Uuid::new_v4().to_string();

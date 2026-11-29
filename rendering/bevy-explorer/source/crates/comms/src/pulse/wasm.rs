@@ -34,7 +34,7 @@ use super::framing::{
     frame_datagram, frame_stream, StreamAssembler, CHANNEL_SEQUENCED, CHANNEL_UNSEQUENCED,
 };
 use super::transport::{
-    collapse_inputs, PulseDisconnect, PulseDriverChannels, PulseFrame, PulseReliability,
+    collapse_inputs, FrameKind, PulseDisconnect, PulseDriverChannels, PulseFrame, PulseReliability,
     PulseStatus, PulseTransportConfig,
 };
 
@@ -45,6 +45,12 @@ const STOP_POLL_MS: u32 = 200;
 /// How long the session may take to come up: the same 10 s the native driver allows the ENet
 /// connect.
 const CONNECT_TIMEOUT_MS: u32 = 10_000;
+
+/// How many inbound datagrams the browser may queue before `read_datagrams` reads them. The
+/// browser default is 1 and silently drops datagrams beyond it, so a burst of deltas sent in one
+/// server tick would lose all but one, each loss costing a resync. Matches the inbound channel's
+/// capacity.
+const INCOMING_DATAGRAM_QUEUE: f64 = 1024.0;
 
 pub(super) fn spawn(
     config: PulseTransportConfig,
@@ -65,6 +71,8 @@ async fn run(config: PulseTransportConfig, channels: PulseDriverChannels, stop: 
         outbound,
         inbound,
         status,
+        // No acknowledgements to gate on: the report stays empty.
+        uplink: _,
     } = channels;
 
     let _ = status.try_send(PulseStatus::Connecting);
@@ -116,6 +124,7 @@ async fn run(config: PulseTransportConfig, channels: PulseDriverChannels, stop: 
         .unchecked_into::<ReadableStreamDefaultReader>();
 
     let datagrams = transport.datagrams();
+    datagrams.set_incoming_high_water_mark(INCOMING_DATAGRAM_QUEUE);
     let datagram_writer = match datagrams.writable().get_writer() {
         Ok(writer) => writer,
         Err(err) => {
@@ -210,6 +219,10 @@ async fn pump_outbound(
         }
 
         for frame in collapse_inputs(batch) {
+            // Nothing held back here to withdraw.
+            if frame.kind == FrameKind::WithdrawTeleport {
+                continue;
+            }
             match frame.reliability {
                 PulseReliability::Reliable => {
                     // The reliable channel is a single ordered stream: a failed write means it's

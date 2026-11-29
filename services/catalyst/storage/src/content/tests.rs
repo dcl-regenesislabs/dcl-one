@@ -1,3 +1,8 @@
+#![allow(
+    clippy::cast_possible_truncation,
+    reason = "test fixtures use small literal values"
+)]
+
 use super::*;
 use crate::wait_for_staging_cleanup;
 
@@ -24,7 +29,9 @@ fn strings(ids: &[&str]) -> Vec<String> {
 }
 
 #[cfg(unix)]
+#[allow(unsafe_code, reason = "reads the effective uid through libc")]
 fn running_as_root() -> bool {
+    // SAFETY: geteuid(2) takes no arguments and cannot fail.
     unsafe { libc::geteuid() == 0 }
 }
 
@@ -482,6 +489,7 @@ async fn instances_over_one_root_agree_only_when_shared() {
 
 #[cfg(unix)]
 #[tokio::test]
+#[allow(unsafe_code, reason = "makes a FIFO through libc")]
 async fn a_fifo_at_a_content_path_is_rejected_not_awaited() {
     let (tmp, storage) = fresh("fifo").await;
     let path = resolve_file_path(storage.root(), HASH).unwrap();
@@ -491,6 +499,7 @@ async fn a_fifo_at_a_content_path_is_rejected_not_awaited() {
 
     let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
     assert_eq!(
+        // SAFETY: `c_path` is a valid NUL-terminated string that outlives the call.
         unsafe { libc::mkfifo(c_path.as_ptr(), 0o644) },
         0,
         "failed to create the test FIFO"
@@ -839,6 +848,7 @@ async fn store_file_links_a_spooled_file_and_leaves_the_source() {
         Bytes::from_static(b"spooled bytes")
     );
     assert!(src.is_file(), "the caller owns the spooled source");
+    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         let stored = storage.file_path(HASH).await.unwrap().unwrap();
@@ -858,6 +868,63 @@ async fn store_file_links_a_spooled_file_and_leaves_the_source() {
         strings(&[HASH]),
         "no staging file, nothing from tmp"
     );
+
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+}
+
+#[tokio::test]
+async fn touch_restarts_a_present_blobs_age_and_reports_an_absent_one() {
+    let (tmp, storage) = fresh("touch").await;
+    storage.store(HASH, Bytes::from_static(b"x")).await.unwrap();
+    let path = storage.file_path(HASH).await.unwrap().unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+
+    assert!(storage.touch(HASH).await.unwrap());
+    let age = std::fs::metadata(&path)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .elapsed()
+        .unwrap_or_default();
+    assert!(age < std::time::Duration::from_secs(60), "{age:?}");
+    assert_eq!(storage.retrieve(HASH).await.unwrap().unwrap(), "x");
+    assert!(!storage.touch(OTHER).await.unwrap());
+
+    let _ = tokio::fs::remove_dir_all(&tmp).await;
+}
+
+/// A blob the process may not write (blobs are stored `0644`, and a copy may be read-only) is
+/// still touched by its owner: setting the times to now needs write permission or ownership.
+#[cfg(unix)]
+#[tokio::test]
+async fn touch_needs_no_write_permission_on_an_owned_blob() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (tmp, storage) = fresh("touch-read-only").await;
+    storage.store(HASH, Bytes::from_static(b"x")).await.unwrap();
+    let path = storage.file_path(HASH).await.unwrap().unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+        .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+    assert!(storage.touch(HASH).await.unwrap());
+    let age = std::fs::metadata(&path)
+        .unwrap()
+        .modified()
+        .unwrap()
+        .elapsed()
+        .unwrap_or_default();
+    assert!(age < std::time::Duration::from_secs(60), "{age:?}");
 
     let _ = tokio::fs::remove_dir_all(&tmp).await;
 }

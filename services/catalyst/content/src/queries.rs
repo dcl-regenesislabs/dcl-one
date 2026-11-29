@@ -8,6 +8,7 @@
 //! pool pins `TimeZone=UTC`, so `date_part('epoch', col) * 1000` is the wire
 //! millisecond value and `to_timestamp($n / 1000.0)` the matching bound.
 
+use crate::shared::casts::{ApproxF64, f64_to_i64, index_usize, len_i64};
 use bytes::Bytes;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -76,15 +77,20 @@ impl EntityDoc {
 /// Fail closed: an entity carrying no string `id` cannot be checked against
 /// the denylist, so it is dropped rather than served.
 pub fn retain_non_denylisted(docs: &mut Vec<EntityDoc>, denylist: &super::Denylist) {
-    docs.retain(|doc| !doc.id.is_empty() && !denylist.contains(&doc.id));
+    docs.retain(|doc| non_denylisted(&doc.id, denylist));
+}
+
+/// Whether a read may serve the entity `id` ([`retain_non_denylisted`]'s test).
+pub fn non_denylisted(id: &str, denylist: &super::Denylist) -> bool {
+    !id.is_empty() && !denylist.contains(id)
 }
 
 #[derive(Debug, sqlx::FromRow)]
-struct ActiveEntityRow {
+struct ActiveEntityRow<M = Value> {
     entity_id: String,
     entity_type: String,
     entity_pointers: Vec<String>,
-    entity_metadata: Option<Value>,
+    entity_metadata: Option<M>,
     entity_timestamp: f64,
     version: String,
     content_json: Value,
@@ -129,7 +135,7 @@ pub(crate) fn js_truthy(value: &Value) -> bool {
 /// (`decentraland/catalyst:src/logic/entities/component.ts:125-135`). A struct
 /// keeps its field order where a `Map` would sort the keys.
 #[derive(serde::Serialize)]
-struct ActiveEntityJson {
+struct ActiveEntityJson<M = Value> {
     id: String,
     #[serde(rename = "type")]
     entity_type: String,
@@ -138,7 +144,7 @@ struct ActiveEntityJson {
     version: String,
     timestamp: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    metadata: Option<Value>,
+    metadata: Option<M>,
 }
 
 /// A `date_part('epoch', ..) * 1000` double as upstream sends it, a JS number:
@@ -147,19 +153,27 @@ struct ActiveEntityJson {
 pub(crate) fn js_millis(ms: f64) -> Value {
     const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
     if ms.fract() == 0.0 && ms.abs() <= MAX_SAFE_INTEGER {
-        json!(ms as i64)
+        json!(f64_to_i64(ms))
     } else {
         json!(ms)
     }
 }
 
 fn row_to_doc(row: ActiveEntityRow) -> EntityDoc {
+    let metadata = unwrap_metadata(row.entity_metadata.as_ref());
+    serialize_row(row, metadata).expect("JSON values serialize")
+}
+
+fn serialize_row<M, S: serde::Serialize>(
+    row: ActiveEntityRow<M>,
+    metadata: Option<S>,
+) -> Result<EntityDoc, sqlx::Error> {
     let content: Vec<Value> = parse_content_json(&row.content_json)
         .into_iter()
         .map(|(key, hash)| json!({"file": key, "hash": hash}))
         .collect();
     let doc = ActiveEntityJson {
-        metadata: unwrap_metadata(row.entity_metadata.as_ref()),
+        metadata,
         id: row.entity_id,
         entity_type: row.entity_type,
         pointers: row.entity_pointers,
@@ -167,10 +181,10 @@ fn row_to_doc(row: ActiveEntityRow) -> EntityDoc {
         version: row.version,
         timestamp: js_millis(row.entity_timestamp),
     };
-    EntityDoc {
-        json: Bytes::from(serde_json::to_vec(&doc).unwrap_or_default()),
+    Ok(EntityDoc {
+        json: Bytes::from(serde_json::to_vec(&doc).map_err(|e| sqlx::Error::Decode(Box::new(e)))?),
         id: doc.id,
-    }
+    })
 }
 
 // Content lists sort by file name under upstream's collation: upstream reads
@@ -179,18 +193,40 @@ fn row_to_doc(row: ActiveEntityRow) -> EntityDoc {
 // cache in the entity's own order until evicted). The heap (ctid) order this
 // used to follow is the entity's order only until a prune leaves holes.
 const CONTENT_ORDER: &str = r#"ORDER BY cf.key COLLATE "en_US.utf8""#;
-const ACTIVE_ENTITY_PROJECTION: &str = r#"
+#[derive(Clone, Copy)]
+enum MetadataProjection {
+    Json,
+    #[cfg(any(test, feature = "test-support"))]
+    Text,
+    TextThumbnail,
+}
+
+fn active_entity_projection(mode: MetadataProjection) -> String {
+    let metadata = match mode {
+        MetadataProjection::Json => "dep.entity_metadata",
+        _ => "dep.entity_metadata::text AS entity_metadata",
+    };
+    let files = match mode {
+        MetadataProjection::TextThumbnail => {
+            "AND cf.key = CASE WHEN json_typeof(dep.entity_metadata -> 'v' -> 'display' -> 'navmapThumbnail') = 'string' THEN dep.entity_metadata -> 'v' -> 'display' ->> 'navmapThumbnail' END AND cf.key <> ''"
+        }
+        _ => "",
+    };
+    format!(
+        r#"
     dep.entity_id,
     dep.entity_type,
     dep.entity_pointers,
-    dep.entity_metadata,
+    {metadata},
     date_part('epoch', dep.entity_timestamp) * 1000 AS entity_timestamp,
     dep.version,
     COALESCE(
         (SELECT json_agg(json_build_object('key', cf.key, 'hash', cf.content_hash) ORDER BY cf.key COLLATE "en_US.utf8")
-         FROM content.content_files cf WHERE cf.deployment = dep.id),
+         FROM content.content_files cf WHERE cf.deployment = dep.id {files}),
         '[]'::json
-    ) AS content_json"#;
+    ) AS content_json"#
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MaskedColumns {
@@ -201,7 +237,7 @@ pub struct MaskedColumns {
 impl MaskedColumns {
     pub(super) fn projection(self) -> String {
         if self.content {
-            return ACTIVE_ENTITY_PROJECTION.to_string();
+            return active_entity_projection(MetadataProjection::Json);
         }
         let metadata = if self.metadata {
             "dep.entity_metadata"
@@ -226,6 +262,21 @@ async fn entity_docs_by_pointers(
     pointers: &[String],
     projection: &str,
 ) -> Result<Vec<EntityDoc>, sqlx::Error> {
+    Ok(entity_rows_by_pointers::<Value>(pool, pointers, projection)
+        .await?
+        .into_iter()
+        .map(row_to_doc)
+        .collect())
+}
+
+async fn entity_rows_by_pointers<M>(
+    pool: &PgPool,
+    pointers: &[String],
+    projection: &str,
+) -> Result<Vec<ActiveEntityRow<M>>, sqlx::Error>
+where
+    M: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin,
+{
     if pointers.is_empty() {
         return Ok(vec![]);
     }
@@ -236,7 +287,7 @@ async fn entity_docs_by_pointers(
     // deduplicated here. Ordered by each entity's smallest matching pointer
     // in byte order, so the answer does not depend on the plan or the
     // cluster's collation.
-    let rows: Vec<ActiveEntityRow> = sqlx::query_as(AssertSqlSafe(format!(
+    let rows: Vec<ActiveEntityRow<M>> = sqlx::query_as(AssertSqlSafe(format!(
         "WITH keys AS (
              SELECT ap.entity_id, min(ap.pointer COLLATE \"C\") AS first_pointer
              FROM content.active_pointers ap
@@ -252,7 +303,7 @@ async fn entity_docs_by_pointers(
     .bind(&lower)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(row_to_doc).collect())
+    Ok(rows)
 }
 
 async fn entity_docs_by_ids(
@@ -279,14 +330,113 @@ pub async fn active_entity_docs_by_pointers(
     pool: &PgPool,
     pointers: &[String],
 ) -> Result<Vec<EntityDoc>, sqlx::Error> {
-    entity_docs_by_pointers(pool, pointers, ACTIVE_ENTITY_PROJECTION).await
+    entity_docs_by_pointers(
+        pool,
+        pointers,
+        &active_entity_projection(MetadataProjection::Json),
+    )
+    .await
+}
+
+#[derive(sqlx::FromRow)]
+struct ActiveSceneRow {
+    entity_id: String,
+    entity_pointers: Vec<String>,
+    entity_timestamp: f64,
+    base: Option<String>,
+}
+
+/// One entry of `GET /entities/active/scenes`: `pointers` is every parcel the
+/// scene spans (the validator holds them equal to `scene.parcels`), `base` its
+/// `scene.base`, `null` when the metadata carries no string there.
+#[derive(serde::Serialize)]
+pub struct ActiveScene {
+    pub id: String,
+    pub pointers: Vec<String>,
+    pub timestamp: Value,
+    pub base: Option<String>,
+}
+
+/// Every active scene, ordered by id. The scene ids come from
+/// `active_pointers` by its type index, so the scan covers the active pointers
+/// of scenes, not every scene deployment ever made; the join re-checks type
+/// and activity on the deployment row.
+pub async fn active_scenes(pool: &PgPool) -> Result<Vec<ActiveScene>, sqlx::Error> {
+    let rows: Vec<ActiveSceneRow> = sqlx::query_as(
+        "SELECT dep.entity_id, dep.entity_pointers,
+                date_part('epoch', dep.entity_timestamp) * 1000 AS entity_timestamp,
+                CASE WHEN json_typeof(dep.entity_metadata -> 'v' -> 'scene' -> 'base') = 'string'
+                     THEN dep.entity_metadata -> 'v' -> 'scene' ->> 'base' END AS base
+         FROM (SELECT DISTINCT entity_id FROM content.active_pointers
+               WHERE entity_type = 'scene') ap
+         INNER JOIN content.deployments dep ON dep.entity_id = ap.entity_id
+         WHERE dep.entity_type = 'scene' AND dep.deleter_deployment IS NULL
+         ORDER BY dep.entity_id COLLATE \"C\"",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| ActiveScene {
+            id: row.entity_id,
+            pointers: row.entity_pointers,
+            timestamp: js_millis(row.entity_timestamp),
+            base: row.base,
+        })
+        .collect())
+}
+
+/// Active selection with the metadata order retained by the stored JSON text.
+/// Ordinary content reads keep their existing JSON value projection.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn active_entity_docs_with_ordered_metadata_by_pointers(
+    pool: &PgPool,
+    pointers: &[String],
+) -> Result<Vec<EntityDoc>, sqlx::Error> {
+    ordered_entity_docs_by_pointers(pool, pointers, MetadataProjection::Text).await
+}
+
+/// The same selected documents and metadata, with only the referenced thumbnail file.
+/// Statistics never consume the other content files; (deployment, key) is unique.
+pub async fn active_entity_docs_with_ordered_metadata_and_thumbnail_by_pointers(
+    pool: &PgPool,
+    pointers: &[String],
+) -> Result<Vec<EntityDoc>, sqlx::Error> {
+    ordered_entity_docs_by_pointers(pool, pointers, MetadataProjection::TextThumbnail).await
+}
+
+async fn ordered_entity_docs_by_pointers(
+    pool: &PgPool,
+    pointers: &[String],
+    mode: MetadataProjection,
+) -> Result<Vec<EntityDoc>, sqlx::Error> {
+    let projection = active_entity_projection(mode);
+    entity_rows_by_pointers::<String>(pool, pointers, &projection)
+        .await?
+        .into_iter()
+        .map(|row| {
+            let wrapper = row
+                .entity_metadata
+                .as_deref()
+                .map(serde_json::from_str::<crate::OrderedJson>)
+                .transpose()
+                .map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+            let metadata = wrapper.as_ref().and_then(|m| m.get("v"));
+            serialize_row(row, metadata)
+        })
+        .collect()
 }
 
 pub async fn active_entity_docs_by_ids(
     pool: &PgPool,
     ids: &[String],
 ) -> Result<Vec<EntityDoc>, sqlx::Error> {
-    entity_docs_by_ids(pool, ids, ACTIVE_ENTITY_PROJECTION).await
+    entity_docs_by_ids(
+        pool,
+        ids,
+        &active_entity_projection(MetadataProjection::Json),
+    )
+    .await
 }
 
 pub async fn masked_entity_docs_by_pointers(
@@ -317,15 +467,18 @@ fn escape_like(s: &str) -> String {
         .replace('_', "\\_")
 }
 
-/// Entities whose active pointer starts with `prefix` (a collection URN);
-/// `total` counts matching pointers, the page walks them in pointer order.
+/// Entities whose active pointer starts with `prefix` (a collection URN) in
+/// any letter case; `total` counts matching pointers, the page walks them in
+/// pointer order. Pointers are stored lowercased, so lowercasing the prefix
+/// compares case-insensitively and keeps `active_pointers_pointer_ops_idx`.
 pub async fn active_entity_docs_by_prefix(
     pool: &PgPool,
     prefix: &str,
     offset: i64,
     limit: i64,
 ) -> Result<PrefixDocsResult, sqlx::Error> {
-    let pattern = format!("{}%", escape_like(prefix));
+    let pattern = format!("{}%", escape_like(&prefix.to_lowercase()));
+    let projection = active_entity_projection(MetadataProjection::Json);
     let total: i64 = sqlx::query_scalar(
         r"SELECT count(*) FROM content.active_pointers p WHERE p.pointer LIKE $1 ESCAPE '\'",
     )
@@ -337,7 +490,7 @@ pub async fn active_entity_docs_by_prefix(
               SELECT p.entity_id, row_number() OVER (ORDER BY p.pointer) AS ord
               FROM content.active_pointers p WHERE p.pointer LIKE $1 ESCAPE '\'
           )
-          SELECT {ACTIVE_ENTITY_PROJECTION}
+          SELECT {projection}
           FROM ids
           INNER JOIN content.deployments dep ON dep.entity_id = ids.entity_id
           WHERE ids.ord > $2 AND ids.ord <= $2 + $3
@@ -452,7 +605,7 @@ fn time_bound(
     tuple: Option<(&str, &str)>,
     param_idx: &mut usize,
 ) -> TimeBound {
-    let ms = ms as f64;
+    let ms = ms.approx_f64();
     match tuple {
         Some((cmp, last_id)) => {
             let next = *param_idx;
@@ -632,8 +785,8 @@ pub async fn get_deployments(
     query = query.bind(fetch_limit).bind(offset);
 
     let mut rows = query.fetch_all(pool).await?;
-    let more_data = rows.len() as i64 > limit;
-    rows.truncate(limit as usize);
+    let more_data = len_i64(rows.len()) > limit;
+    rows.truncate(index_usize(limit));
 
     let deployments = rows
         .into_iter()
@@ -646,7 +799,7 @@ pub async fn get_deployments(
                 entity_version: d.version.clone(),
                 entity_type: d.entity_type,
                 entity_id: d.entity_id,
-                entity_timestamp: d.entity_timestamp as i64,
+                entity_timestamp: f64_to_i64(d.entity_timestamp),
                 deployed_by: d.deployer_address,
                 pointers: Some(d.entity_pointers),
                 content: Some(content_items),
@@ -656,9 +809,9 @@ pub async fn get_deployments(
                 audit_info: Some(AuditInfo {
                     version: d.version,
                     auth_chain: d.auth_chain.unwrap_or_else(|| Value::Array(vec![])),
-                    local_timestamp: d.local_timestamp as i64,
+                    local_timestamp: f64_to_i64(d.local_timestamp),
                 }),
-                local_timestamp: d.local_timestamp as i64,
+                local_timestamp: f64_to_i64(d.local_timestamp),
             }
         })
         .collect();
@@ -809,21 +962,21 @@ pub async fn get_pointer_changes(
     query = query.bind(fetch_limit).bind(offset);
 
     let mut rows = query.fetch_all(pool).await?;
-    let more_data = rows.len() as i64 > limit;
-    rows.truncate(limit as usize);
+    let more_data = len_i64(rows.len()) > limit;
+    rows.truncate(index_usize(limit));
 
     let deltas = rows
         .into_iter()
         .map(|r| PointerChangeDelta {
-            deployment_id: r.deployment_id as i64,
+            deployment_id: i64::from(r.deployment_id),
             entity_type: r.entity_type,
             entity_id: r.entity_id,
             pointers: r.entity_pointers,
-            entity_timestamp: r.entity_timestamp as i64,
+            entity_timestamp: f64_to_i64(r.entity_timestamp),
             deployer_address: r.deployer_address,
             version: r.version,
             auth_chain: r.auth_chain,
-            local_timestamp: r.local_timestamp as i64,
+            local_timestamp: f64_to_i64(r.local_timestamp),
         })
         .collect();
 
@@ -897,7 +1050,7 @@ pub async fn failed_deployments(
         .map(|r| FailedDeploymentResponse {
             entity_id: r.entity_id,
             entity_type: r.entity_type,
-            failure_timestamp: r.failure_timestamp as i64,
+            failure_timestamp: f64_to_i64(r.failure_timestamp),
             // Upstream's only reason; the description says which kind.
             reason: "Deployment error".to_string(),
             auth_chain: r.auth_chain,
@@ -905,7 +1058,7 @@ pub async fn failed_deployments(
             // Upstream leaves the key out for a failure outside a snapshot.
             snapshot_hash: Some(r.snapshot_hash).filter(|h| !h.is_empty()),
             retry_count: r.retry_count,
-            next_retry_at: r.next_retry_at as i64,
+            next_retry_at: f64_to_i64(r.next_retry_at),
         })
         .collect())
 }
@@ -927,8 +1080,8 @@ pub fn provenance_json(
     json!({
         "signer": signer,
         "origin": origin,
-        "publishedAt": published_at as i64,
-        "tombstonedAt": tombstoned_at.map(|t| t as i64),
+        "publishedAt": f64_to_i64(published_at),
+        "tombstonedAt": tombstoned_at.map(f64_to_i64),
         "superseded": superseded,
         "status": status,
     })
@@ -1023,12 +1176,12 @@ pub async fn all_snapshots(pool: &PgPool) -> Result<Vec<SnapshotMetadata>, sqlx:
         .map(|r| SnapshotMetadata {
             hash: r.hash.unwrap_or_default(),
             time_range: TimeRange {
-                init_timestamp: r.init_ts_ms as i64,
-                end_timestamp: r.end_ts_ms as i64,
+                init_timestamp: f64_to_i64(r.init_ts_ms),
+                end_timestamp: f64_to_i64(r.end_ts_ms),
             },
-            number_of_entities: r.number_of_entities.max(0) as u64,
+            number_of_entities: u64::try_from(r.number_of_entities).unwrap_or(0),
             replaced_snapshot_hashes: Some(r.replaced_hashes),
-            generation_timestamp: r.gen_ts_ms as i64,
+            generation_timestamp: f64_to_i64(r.gen_ts_ms),
         })
         .collect())
 }

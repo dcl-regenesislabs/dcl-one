@@ -3,6 +3,7 @@ import type { DeepReadonlyObject, Entity, IEngine } from '../engine'
 import { EntityState } from '../engine/entity'
 import type { PBTriggerAreaResult } from '../components'
 import { TriggerAreaEventType } from '../components'
+import { getWorldTransform } from '../runtime/helpers/tree'
 
 /**
  * @public
@@ -77,16 +78,29 @@ type TriggerAreaEntityState = {
 }
 
 /**
+ * getWorldTransform throws on a cyclic parent chain. Thrown from a system, that would stop
+ * the engine update for the whole scene every tick, so the caller keeps its cached values
+ * instead.
+ */
+function tryGetWorldTransform(engine: IEngine, entity: Entity): ReturnType<typeof getWorldTransform> | null {
+  try {
+    return getWorldTransform(engine, entity)
+  } catch {
+    return null
+  }
+}
+
+/**
  * Builds a synthetic PBTriggerAreaResult for a per-tick onStay callback.
  *
- * Transform components are resolved at call time so that scene-owned entities report
- * up-to-date position/rotation/scale. For player-avatar triggerers (reserved entities
- * without a scene-side Transform), there is no scene Transform component, so the cached
- * values from the last ENTER or wire-STAY event are used as-is. These cached values may
- * be slightly stale for the current frame — this is expected and acceptable for the
- * avatar case.
+ * Transforms are resolved at call time so that entities with a Transform report
+ * up-to-date position/rotation/scale. The values are in scene coordinates with the full
+ * parent chain and any AvatarAttach applied, not the entity's local Transform. An entity
+ * without a Transform, or with a cyclic parent chain, keeps the values from its ENTER
+ * event; they do not follow the entity while it stays.
  */
 function buildSyntheticStayResult(
+  engine: IEngine,
   cached: DeepReadonlyObject<PBTriggerAreaResult>,
   triggerAreaEntity: Entity,
   triggererEntity: Entity,
@@ -114,20 +128,20 @@ function buildSyntheticStayResult(
     trigger
   }
 
-  // Refresh trigger-area entity transform when it is scene-owned.
-  const triggerAreaTransform = Transform.getOrNull(triggerAreaEntity)
-  if (triggerAreaTransform !== null) {
-    result.triggeredEntityPosition = { ...triggerAreaTransform.position }
-    result.triggeredEntityRotation = { ...triggerAreaTransform.rotation }
+  // Refresh the trigger-area entity's world transform when it has a Transform.
+  const triggerAreaWorld = Transform.has(triggerAreaEntity) ? tryGetWorldTransform(engine, triggerAreaEntity) : null
+  if (triggerAreaWorld) {
+    result.triggeredEntityPosition = { ...triggerAreaWorld.position }
+    result.triggeredEntityRotation = { ...triggerAreaWorld.rotation }
   }
 
-  // Refresh triggerer transform when it is scene-owned.
-  // For player-avatar entities (reserved, no scene-side Transform) the cached values are kept.
-  const triggererTransform = Transform.getOrNull(triggererEntity)
-  if (triggererTransform !== null && result.trigger) {
-    result.trigger.position = { ...triggererTransform.position }
-    result.trigger.rotation = { ...triggererTransform.rotation }
-    result.trigger.scale = { ...triggererTransform.scale }
+  // Refresh the triggerer's world transform when it has a Transform.
+  // Without one, the cached values are kept.
+  const triggererWorld = Transform.has(triggererEntity) ? tryGetWorldTransform(engine, triggererEntity) : null
+  if (triggererWorld && result.trigger) {
+    result.trigger.position = { ...triggererWorld.position }
+    result.trigger.rotation = { ...triggererWorld.rotation }
+    result.trigger.scale = { ...triggererWorld.scale }
   }
 
   return result
@@ -287,7 +301,7 @@ export function createTriggerAreaEventsSystem(engine: IEngine): TriggerAreaEvent
         const onStay = data.triggerCallbackMap.get(TriggerAreaEventType.TAET_STAY)!
         const currentTimestamp = Date.now()
         for (const [triggererEntity, cachedResult] of data.insideTriggerers) {
-          onStay(buildSyntheticStayResult(cachedResult, entity, triggererEntity, currentTimestamp, Transform))
+          onStay(buildSyntheticStayResult(engine, cachedResult, entity, triggererEntity, currentTimestamp, Transform))
         }
       }
     }

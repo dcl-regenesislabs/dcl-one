@@ -1,4 +1,4 @@
-SCENE_COMPILED_JS_SIZE_PROD=297.6k bytes
+SCENE_COMPILED_JS_SIZE_PROD=297.7k bytes
 (start empty vm 0.21.0-3680274614.commit-1808aa1)
   OPCODES ~= 0k
   MALLOC_COUNT = 1005
@@ -9,8 +9,8 @@ EVAL test/snapshots/production-bundles/cube-deleted.js
   REQUIRE: ~system/Runtime
   REQUIRE: ~system/Runtime
   OPCODES ~= 84k
-  MALLOC_COUNT = 16366
-  ALIVE_OBJS_DELTA ~= 3.64k
+  MALLOC_COUNT = 16371
+  ALIVE_OBJS_DELTA ~= 3.65k
 CALL onStart()
   OPCODES ~= 0k
   MALLOC_COUNT = -14
@@ -43,4 +43,4 @@ CALL onUpdate(0.1)
   OPCODES ~= 7k
   MALLOC_COUNT = 1
   ALIVE_OBJS_DELTA ~= 0.00k
-  MEMORY_USAGE_COUNT ~= 1205.15k bytes
+  MEMORY_USAGE_COUNT ~= 1205.38k bytes

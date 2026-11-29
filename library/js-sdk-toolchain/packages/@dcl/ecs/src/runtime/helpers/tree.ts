@@ -1,6 +1,8 @@
 import * as components from '../../components'
 import type { Entity } from '../../engine/entity'
 import type { ComponentDefinition, IEngine } from '../../engine'
+import type { TransformComponent } from '../../components/manual/Transform'
+import { defineTransformDefinition } from '../../components/manual/Transform'
 import type { Vector3Type } from '../../schemas/custom/Vector3'
 import type { QuaternionType } from '../../schemas/custom/Quaternion'
 
@@ -124,7 +126,7 @@ function computeAvatarAttachedWorldTransform(
  * or searches for a remote player by matching their address.
  */
 function findPlayerTransform(
-  Transform: ReturnType<typeof components.Transform>,
+  Transform: TransformComponent,
   PlayerIdentityData: ReturnType<typeof components.PlayerIdentityData> | null,
   localPlayerEntity: Entity,
   avatarId: string | undefined
@@ -161,7 +163,7 @@ function findPlayerTransform(
  * @throws Error if a circular dependency is detected in the entity hierarchy
  */
 function getWorldTransformInternal(
-  Transform: ReturnType<typeof components.Transform>,
+  Transform: TransformComponent,
   AvatarAttach: ReturnType<typeof components.AvatarAttach> | null,
   PlayerIdentityData: ReturnType<typeof components.PlayerIdentityData> | null,
   PlayerEntity: Entity,
@@ -357,8 +359,10 @@ export type WorldTransformEngine = Pick<IEngine, 'getEntitiesWith' | 'defineComp
  * Computes the world transform for an entity using the provided engine.
  * This is a convenience wrapper that initializes the required components.
  */
-function getWorldTransform(engine: WorldTransformEngine, entity: Entity): WorldTransform {
-  const Transform = components.Transform(engine)
+export function getWorldTransform(engine: WorldTransformEngine, entity: Entity): WorldTransform {
+  // Not components.Transform(engine): that builds a new extended object on every call,
+  // and only getOrNull is needed here.
+  const Transform = defineTransformDefinition(engine)
   const AvatarAttach = components.AvatarAttach(engine)
   const PlayerIdentityData = components.PlayerIdentityData(engine)
   return getWorldTransformInternal(Transform, AvatarAttach, PlayerIdentityData, engine.PlayerEntity, entity)

@@ -146,10 +146,20 @@ export const TransformSchema: ISchema<TransformType> = {
  */
 export type TransformTypeWithOptionals = Partial<TransformType>
 
+/**
+ * @internal
+ * The plain Transform definition, without the extended helpers. Cheaper than
+ * defineTransformComponent for code that only reads values, because it does not
+ * build a new extended object on every call.
+ */
+export function defineTransformDefinition(engine: Pick<IEngine, 'defineComponentFromSchema'>): TransformComponent {
+  return engine.defineComponentFromSchema('core::Transform', TransformSchema)
+}
+
 export function defineTransformComponent(
   engine: Pick<IEngine, 'defineComponentFromSchema'>
 ): TransformComponentExtended {
-  const transformDef = engine.defineComponentFromSchema('core::Transform', TransformSchema)
+  const transformDef = defineTransformDefinition(engine)
 
   return {
     ...transformDef,

@@ -208,6 +208,68 @@ describe('Trigger Area Events Helper System should', () => {
     expect(onStay.mock.calls[1][0].trigger.position).toMatchObject(P1)
   })
 
+  it('synthesized stay reports scene-relative world transforms for parented entities', async () => {
+    const parent = engine.addEntity()
+    Transform.create(parent, {
+      position: { x: 8, y: 1, z: 8 },
+      rotation: Quaternion.fromEulerDegrees(0, 90, 0),
+      scale: { x: 2, y: 2, z: 2 }
+    })
+
+    const entity = engine.addEntity()
+    triggerAreaComponent.setBox(entity)
+    Transform.create(entity, { position: { x: 0, y: 0, z: 1 }, parent })
+
+    const triggerer = engine.addEntity()
+    Transform.create(triggerer, {
+      position: { x: 1, y: 0, z: 0 },
+      rotation: Quaternion.fromEulerDegrees(0, 90, 0),
+      scale: { x: 0.5, y: 1, z: 1 },
+      parent
+    })
+
+    const onStay = jest.fn()
+    triggerAreaEventsSystem.onTriggerStay(entity, onStay)
+    addTriggerResult(entity, TriggerAreaEventType.TAET_ENTER, 450, triggerer)
+
+    await engine.update(1)
+    expect(onStay).toHaveBeenCalledTimes(1)
+    const stay = onStay.mock.calls[0][0]
+
+    // Parent yaw 90: local +x maps to world -z, local +z to world +x; parent scale 2 doubles offsets.
+    const close = (actual: { [k: string]: number }, expected: { [k: string]: number }) => {
+      for (const k of Object.keys(expected)) expect(actual[k]).toBeCloseTo(expected[k])
+    }
+    close(stay.triggeredEntityPosition, { x: 10, y: 1, z: 8 })
+    close(stay.triggeredEntityRotation, Quaternion.fromEulerDegrees(0, 90, 0))
+    close(stay.trigger.position, { x: 8, y: 1, z: 6 })
+    close(stay.trigger.rotation, Quaternion.fromEulerDegrees(0, 180, 0))
+    close(stay.trigger.scale, { x: 1, y: 2, z: 2 })
+  })
+
+  it('synthesized stay keeps cached values for a cyclic parent chain without stopping the update', async () => {
+    const entity = engine.addEntity()
+    triggerAreaComponent.setBox(entity)
+    const triggerer = engine.addEntity()
+    Transform.create(triggerer, { position: { x: 1, y: 2, z: 3 } })
+    Transform.getMutable(triggerer).parent = triggerer
+
+    const onStay = jest.fn()
+    triggerAreaEventsSystem.onTriggerStay(entity, onStay)
+    const laterSystem = jest.fn()
+    engine.addSystem(laterSystem)
+
+    const cachedPos = { x: 4, y: 5, z: 6 }
+    addTriggerResult(entity, TriggerAreaEventType.TAET_ENTER, 460, triggerer, cachedPos)
+
+    await engine.update(1)
+    expect(onStay).toHaveBeenCalledTimes(1)
+    expect(onStay.mock.calls[0][0].trigger.position).toMatchObject(cachedPos)
+    expect(laterSystem).toHaveBeenCalledTimes(1)
+    engine.removeSystem(laterSystem)
+    triggerAreaEventsSystem.removeOnTriggerStay(entity)
+  })
+
   it('synthesized stay falls back to cached values when triggerer has no Transform', async () => {
     const entity = engine.addEntity()
     triggerAreaComponent.setBox(entity)

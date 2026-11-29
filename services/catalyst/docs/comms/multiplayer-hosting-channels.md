@@ -6,8 +6,8 @@ page; a change to a field changes this page in the same change. Design:
 [§ Scene host](comms-crate.md#scene-host) and the
 [pod-per-scene ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md).
 
-Pulse's side of the scene-listener grant and the engine's grant commands are built; the other
-channels are not yet. Versioning is additive throughout: a consumer ignores
+The controller, the supervisor, Pulse's side of the scene-listener grant and the engine's grant
+commands are built in their open pull requests; no channel is merged yet. Versioning is additive throughout: a consumer ignores
 fields it does not know, and a breaking change takes a new version (`v2` route, `v: 2` envelope,
 new proto field or new command).
 

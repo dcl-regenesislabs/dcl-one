@@ -90,7 +90,8 @@ pub enum Refusal {
     NotAssigned,
     ImageNotPinned,
     Terminating,
-    StaleEngine,
+    /// Carries the engine container's restart count, the `engineStart` the pod should send.
+    StaleEngine(i32),
     Superseded,
     RateLimited(u64),
     Upstream,
@@ -104,7 +105,7 @@ impl Refusal {
             Refusal::NotAssigned => "not-assigned",
             Refusal::ImageNotPinned => "image-not-pinned",
             Refusal::Terminating => "terminating",
-            Refusal::StaleEngine => "stale-engine",
+            Refusal::StaleEngine(_) => "stale-engine",
             Refusal::Superseded => "superseded",
             Refusal::RateLimited(_) => "rate-limited",
             Refusal::Upstream => "upstream-unavailable",
@@ -118,7 +119,7 @@ impl Refusal {
             Refusal::NotAssigned
             | Refusal::ImageNotPinned
             | Refusal::Terminating
-            | Refusal::StaleEngine => StatusCode::FORBIDDEN,
+            | Refusal::StaleEngine(_) => StatusCode::FORBIDDEN,
             Refusal::Superseded => StatusCode::CONFLICT,
             Refusal::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
             Refusal::Upstream => StatusCode::SERVICE_UNAVAILABLE,
@@ -129,8 +130,13 @@ impl Refusal {
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
         metrics::refusal(self.code());
-        let mut response =
-            (self.status(), axum::Json(json!({ "error": self.code() }))).into_response();
+        let body = match self {
+            Refusal::StaleEngine(expected) => {
+                json!({ "error": self.code(), "expectedEngineStart": expected })
+            }
+            _ => json!({ "error": self.code() }),
+        };
+        let mut response = (self.status(), axum::Json(body)).into_response();
         if let Refusal::RateLimited(secs) = self {
             response.headers_mut().insert(
                 header::RETRY_AFTER,
@@ -162,9 +168,22 @@ pub struct Minter {
     pub key: Arc<dcl_auth::Wallet>,
     pub storage_ttl: Duration,
     pub credits_ttl: Duration,
+    /// Image pairs still accepted while a rotation drains.
+    pub previous_images: Vec<(String, String)>,
     bucket: RateLimiter,
     minted: Mutex<HashMap<(String, Kind), Minted>>,
+    review_slots: tokio::sync::Semaphore,
+    /// `sha256(token)` to the pod it resolved to, and until when.
+    reviewed: Mutex<HashMap<[u8; 32], (String, String, std::time::Instant)>>,
 }
+
+/// TokenReviews in flight at once, and how long one waits for a slot.
+pub const REVIEW_CONCURRENCY: usize = 8;
+pub const REVIEW_WAIT: Duration = Duration::from_secs(5);
+/// How long a resolved token is trusted without another review; the token itself lives
+/// 10 minutes and the pod is read on every request.
+pub const REVIEW_CACHE_TTL: Duration = Duration::from_secs(30);
+pub const REVIEW_CACHE_MAX: usize = 4096;
 
 impl Minter {
     #[expect(
@@ -195,9 +214,43 @@ impl Minter {
             key,
             storage_ttl,
             credits_ttl,
+            previous_images: Vec::new(),
             bucket: RateLimiter::new(BUCKET, REFILL * BUCKET),
             minted: Mutex::default(),
+            review_slots: tokio::sync::Semaphore::new(REVIEW_CONCURRENCY),
+            reviewed: Mutex::default(),
         }
+    }
+
+    pub fn with_previous_images(mut self, pairs: Vec<(String, String)>) -> Self {
+        self.previous_images = pairs;
+        self
+    }
+
+    /// A token's pod, from the cache or a TokenReview: at most [`REVIEW_CONCURRENCY`] reviews
+    /// at once, and a resolved token reused for [`REVIEW_CACHE_TTL`].
+    async fn resolve(&self, token: &str) -> Result<(String, String), Refusal> {
+        use sha2::Digest;
+        let key: [u8; 32] = sha2::Sha256::digest(token.as_bytes()).into();
+        let now = std::time::Instant::now();
+        if let Some((name, uid, until)) = self.reviewed.lock().get(&key)
+            && *until > now
+        {
+            metrics::token_review("cache");
+            return Ok((name.clone(), uid.clone()));
+        }
+        let _slot = tokio::time::timeout(REVIEW_WAIT, self.review_slots.acquire())
+            .await
+            .map_err(|_| Refusal::Upstream)?
+            .map_err(|_| Refusal::Upstream)?;
+        let (name, uid) = self.review(token).await?;
+        metrics::token_review("review");
+        let mut reviewed = self.reviewed.lock();
+        reviewed.retain(|_, (_, _, until)| *until > now);
+        if reviewed.len() < REVIEW_CACHE_MAX {
+            reviewed.insert(key, (name.clone(), uid.clone(), now + REVIEW_CACHE_TTL));
+        }
+        Ok((name, uid))
     }
 
     pub fn router(self: Arc<Self>) -> axum::Router {
@@ -207,7 +260,7 @@ impl Minter {
     }
 
     /// The pod a token belongs to: `(name, uid)`.
-    async fn review(&self, token: &str) -> Result<(String, String), Refusal> {
+    pub async fn review(&self, token: &str) -> Result<(String, String), Refusal> {
         let review = TokenReview {
             spec: TokenReviewSpec {
                 token: Some(token.to_owned()),
@@ -273,17 +326,19 @@ impl Minter {
         if pod.metadata.deletion_timestamp.is_some() {
             return Err(Refusal::Terminating);
         }
-        for (name, image) in [
-            (ENGINE, &self.engine_image),
-            (SUPERVISOR, &self.supervisor_image),
-        ] {
-            if pods::container_image(pod, name) != Some(image.as_str()) {
-                return Err(Refusal::ImageNotPinned);
-            }
+        let running = (
+            pods::container_image(pod, ENGINE),
+            pods::container_image(pod, SUPERVISOR),
+        );
+        let pinned = std::iter::once((&self.engine_image, &self.supervisor_image))
+            .chain(self.previous_images.iter().map(|(e, s)| (e, s)))
+            .any(|(e, s)| running == (Some(e.as_str()), Some(s.as_str())));
+        if !pinned {
+            return Err(Refusal::ImageNotPinned);
         }
         let restarts = pods::container_status(pod, ENGINE).map_or(0, |c| c.restart_count);
         if engine_start != restarts {
-            return Err(Refusal::StaleEngine);
+            return Err(Refusal::StaleEngine(restarts));
         }
         Ok(assignment)
     }
@@ -325,7 +380,7 @@ impl Minter {
     }
 
     async fn mint(&self, token: &str, request: MintRequest) -> Result<Value, Refusal> {
-        let (name, uid) = self.review(token).await?;
+        let (name, uid) = self.resolve(token).await?;
         if let Err(denial) = self.bucket.reserve(&uid, 1) {
             let secs = match denial {
                 RateLimitDenial::RetryAfter(d) => d.as_secs().max(1),
@@ -339,7 +394,7 @@ impl Minter {
         })?;
         let assignment = self.authorize(pod.as_ref(), &uid, request.engine_start)?;
         let scope = DelegationScope {
-            world: assignment.realm.clone(),
+            world: assignment.location(),
             scene_id: assignment.entity_hash.clone(),
             parcel: assignment.base_parcel.to_string(),
         };
@@ -359,7 +414,7 @@ impl Minter {
         match self
             .content
             .activity(
-                &assignment.realm,
+                &assignment.location(),
                 &assignment.entity_hash,
                 assignment.base_parcel,
             )
@@ -419,7 +474,7 @@ impl Minter {
             Kind::RoomAdapter => {
                 let adapter = self
                     .gatekeeper
-                    .server_adapter(&assignment.realm, &assignment.entity_hash)
+                    .server_adapter(&assignment.location(), &assignment.entity_hash)
                     .await
                     .map_err(|error| {
                         tracing::warn!(%error, "minting the room adapter");
@@ -550,7 +605,7 @@ mod tests {
             (Refusal::NotAssigned, 403, "not-assigned"),
             (Refusal::ImageNotPinned, 403, "image-not-pinned"),
             (Refusal::Terminating, 403, "terminating"),
-            (Refusal::StaleEngine, 403, "stale-engine"),
+            (Refusal::StaleEngine(2), 403, "stale-engine"),
             (Refusal::Superseded, 409, "superseded"),
             (Refusal::RateLimited(3), 429, "rate-limited"),
             (Refusal::Upstream, 503, "upstream-unavailable"),

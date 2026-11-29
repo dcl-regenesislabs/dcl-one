@@ -25,6 +25,10 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_CONTENT_URL")]
     pub content_url: String,
 
+    /// The node's `/about`, which names Genesis City's realm; unset: the content URL's node.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_GENESIS_ABOUT_URL")]
+    pub genesis_about_url: Option<String>,
+
     /// The worlds content server, e.g. `<serve>/worlds-content-server`.
     #[arg(long, env = "MULTIPLAYER_HOSTING_WORLDS_CONTENT_URL")]
     pub worlds_content_url: String,
@@ -120,19 +124,20 @@ pub struct Cli {
     #[arg(
         long,
         env = "MULTIPLAYER_HOSTING_EMPTY_GRACE_SECS",
-        default_value_t = 60
+        default_value_t = 60,
+        value_parser = clap::value_parser!(u64).range(0..=DAY_SECS)
     )]
     pub empty_grace_secs: u64,
 
     /// How often occupancy, activity and pod health are reconciled.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_RECONCILE_INTERVAL_SECS", default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, env = "MULTIPLAYER_HOSTING_RECONCILE_INTERVAL_SECS", default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub reconcile_interval_secs: u64,
 
     /// Pod starts per window in this replica.
     #[arg(long, env = "MULTIPLAYER_HOSTING_START_CAP", default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..))]
     pub start_cap: u32,
 
-    #[arg(long, env = "MULTIPLAYER_HOSTING_START_WINDOW_SECS", default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
+    #[arg(long, env = "MULTIPLAYER_HOSTING_START_WINDOW_SECS", default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=DAY_SECS))]
     pub start_window_secs: u64,
 
     /// Container restarts a pod may take before it is stopped and its scene cools down; the
@@ -144,7 +149,8 @@ pub struct Cli {
     #[arg(
         long,
         env = "MULTIPLAYER_HOSTING_FAILURE_COOLDOWN_SECS",
-        default_value_t = 60
+        default_value_t = 60,
+        value_parser = clap::value_parser!(u64).range(0..=DAY_SECS)
     )]
     pub failure_cooldown_secs: u64,
 
@@ -173,9 +179,37 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_MAX_SCENE_PARCELS", default_value_t = 4096, value_parser = clap::value_parser!(u32).range(1..))]
     pub max_scene_parcels: u32,
 
-    /// Room events handled at once; past it an event is dropped and reconciliation recovers.
+    /// Room events handled at once; past it a join is queued for the reconciliation pass's
+    /// retry and a leave is dropped (the pass reads the roster).
     #[arg(long, env = "MULTIPLAYER_HOSTING_EVENT_CONCURRENCY", default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
     pub event_concurrency: u32,
+
+    /// Pods reconciled at once in a pass.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_RECONCILE_CONCURRENCY", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=64))]
+    pub reconcile_concurrency: u32,
+
+    /// The share of the pods occupied in the previous pass that may read empty in one pass;
+    /// past it (and at least `EMPTY_BREAKER_MIN_PODS`) the pass stamps and stops none, since
+    /// the roster reads a LiveKit failure as an empty room.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_EMPTY_BREAKER_SHARE", default_value_t = 0.5, value_parser = share)]
+    pub empty_breaker_share: f64,
+
+    #[arg(long, env = "MULTIPLAYER_HOSTING_EMPTY_BREAKER_MIN_PODS", default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
+    pub empty_breaker_min_pods: u32,
+
+    /// Image pairs still accepted by the mint endpoint while a rotation drains,
+    /// `engine,supervisor` (each pinned by digest) joined by `;`. Pods on them keep minting and
+    /// are replaced by the current images when their room empties.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_PREVIOUS_IMAGES", default_value = "", value_parser = image_pairs)]
+    pub previous_images: ImagePairs,
+
+    /// The engine's `DCL_SCENE_LOG_MAX_LINES` (per scene, per tick); an invalid value is not set.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINES", default_value = crate::pods::DEFAULT_LOG_MAX_LINES)]
+    pub engine_log_max_lines: String,
+
+    /// The engine's `DCL_SCENE_LOG_MAX_LINE_BYTES`; an invalid value is not set.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINE_BYTES", default_value = crate::pods::DEFAULT_LOG_MAX_LINE_BYTES)]
+    pub engine_log_max_line_bytes: String,
 }
 
 impl Cli {
@@ -197,6 +231,33 @@ pub fn key_from_env() -> anyhow::Result<dcl_auth::Wallet> {
             )
         })?;
     crate::parse_authoritative_key(&raw)
+}
+
+/// The longest duration setting, in seconds: time arithmetic on it cannot overflow.
+pub const DAY_SECS: u64 = 86_400;
+
+fn share(raw: &str) -> Result<f64, String> {
+    match raw.parse::<f64>() {
+        Ok(v) if v.is_finite() && v > 0.0 && v <= 1.0 => Ok(v),
+        _ => Err(format!("`{raw}` is not a share in (0, 1]")),
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImagePairs(pub Vec<(String, String)>);
+
+fn image_pairs(raw: &str) -> Result<ImagePairs, String> {
+    let mut out = Vec::new();
+    for pair in raw.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        let (engine, supervisor) = pair
+            .split_once(',')
+            .ok_or_else(|| format!("`{pair}` is not engine,supervisor"))?;
+        out.push((
+            pinned_image(engine.trim())?,
+            pinned_image(supervisor.trim())?,
+        ));
+    }
+    Ok(ImagePairs(out))
 }
 
 /// An image reference pinned by digest.
@@ -344,6 +405,18 @@ pub(crate) mod tests {
         assert_eq!(cli.credits_delegation_ttl_minutes, 15);
         assert_eq!(cli.scene_service_account, "scene-pod");
         assert_eq!(cli.max_scene_parcels, 4096);
+        assert_eq!(
+            (cli.empty_breaker_share, cli.empty_breaker_min_pods),
+            (0.5, 3)
+        );
+        assert_eq!(cli.reconcile_concurrency, 8);
+        assert_eq!(
+            (
+                cli.engine_log_max_lines.as_str(),
+                cli.engine_log_max_line_bytes.as_str()
+            ),
+            ("1000", "8192")
+        );
     }
 
     #[test]
@@ -374,5 +447,15 @@ pub(crate) mod tests {
         assert!(parse(&["--engine-service-urls", "catalyst=file:///etc"]).is_err());
         assert!(parse(&["--tolerations", "a=b:Sometimes"]).is_err());
         assert!(parse(&["--credits-delegation-ttl-minutes", "16"]).is_err());
+        assert!(parse(&["--empty-grace-secs", "86401"]).is_err());
+        assert!(parse(&["--reconcile-interval-secs", "0"]).is_err());
+        assert!(parse(&["--empty-breaker-share", "0"]).is_err());
+        assert!(parse(&["--empty-breaker-share", "1.5"]).is_err());
+        let rotated = parse(&["--previous-images", &format!("{ENGINE},{SUPERVISOR}")]).unwrap();
+        assert_eq!(
+            rotated.previous_images.0,
+            [(ENGINE.to_owned(), SUPERVISOR.to_owned())]
+        );
+        assert!(parse(&["--previous-images", "registry.example.org/engine:old,x"]).is_err());
     }
 }

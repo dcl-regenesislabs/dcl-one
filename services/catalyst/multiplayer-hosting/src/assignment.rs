@@ -108,7 +108,8 @@ pub fn parse_parcels(raw: &str) -> Option<Vec<Parcel>> {
 pub struct Assignment {
     /// The canonical LiveKit room.
     pub room: String,
-    /// The world name (lowercase) for a world scene, [`GENESIS_REALM`] for Genesis City.
+    /// The realm name exactly as the realm's `/about` reports it (`configurations.realmName`):
+    /// what players announce to Pulse, so the grant and `add-scene` carry it unchanged.
     pub realm: String,
     pub entity_hash: String,
     pub base_parcel: Parcel,
@@ -119,8 +120,19 @@ pub struct Assignment {
 }
 
 impl Assignment {
+    /// The world of a world scene's room, lowercase.
+    pub fn world(&self) -> Option<String> {
+        crate::comms::rooms::decode_world_scene_room(&self.room).map(|(w, _)| w.key().to_owned())
+    }
+
     pub fn is_world(&self) -> bool {
-        self.realm != GENESIS_REALM
+        self.world().is_some()
+    }
+
+    /// Where the scene lives for the gatekeeper, the content servers and storage: its world's
+    /// name (lowercase), or [`GENESIS_REALM`].
+    pub fn location(&self) -> String {
+        self.world().unwrap_or_else(|| GENESIS_REALM.to_owned())
     }
 
     pub fn pod_name(&self) -> String {
@@ -129,8 +141,8 @@ impl Assignment {
 
     /// The legacy telemetry scope: `world:<world>:<base>` or `genesis:<base>`.
     pub fn scene_key(&self) -> String {
-        if self.is_world() {
-            format!("world:{}:{}", self.realm, self.base_parcel)
+        if let Some(world) = self.world() {
+            format!("world:{world}:{}", self.base_parcel)
         } else {
             format!("genesis:{}", self.base_parcel)
         }
@@ -204,8 +216,11 @@ pub(crate) mod tests {
 
     pub(crate) fn world_assignment() -> Assignment {
         Assignment {
-            room: "w1:f:boedo.dcl.ethbafkreiscene".into(),
-            realm: "boedo.dcl.eth".into(),
+            room: crate::comms::rooms::worlds_service_scene_room(
+                &crate::comms::world_identity::WorldName::parse("boedo.dcl.eth").unwrap(),
+                &crate::comms::world_identity::SceneId::parse("bafkreiscene").unwrap(),
+            ),
+            realm: "Boedo.dcl.eth".into(),
             entity_hash: "bafkreiscene".into(),
             base_parcel: Parcel { x: 0, y: 0 },
             parcels: vec![Parcel { x: 0, y: 0 }, Parcel { x: 0, y: 1 }],
@@ -264,6 +279,7 @@ pub(crate) mod tests {
     #[test]
     fn genesis_scene_key_has_no_realm() {
         let a = Assignment {
+            room: "scene:main:bafkreiscene".into(),
             realm: GENESIS_REALM.into(),
             base_parcel: Parcel { x: -12, y: 80 },
             ..world_assignment()

@@ -60,12 +60,38 @@ pub struct PodTemplate {
     pub mint_url: String,
     pub telemetry_url: Option<String>,
     pub env: Option<String>,
+    /// The engine's per-scene, per-tick log budget (`DCL_SCENE_LOG_MAX_LINES`,
+    /// `DCL_SCENE_LOG_MAX_LINE_BYTES`); unset when the configured value is invalid.
+    pub log_max_lines: Option<u32>,
+    pub log_max_line_bytes: Option<u32>,
+}
+
+/// The legacy service's engine log budget: 1000 lines per tick, 8192 bytes per line.
+pub const DEFAULT_LOG_MAX_LINES: &str = "1000";
+pub const DEFAULT_LOG_MAX_LINE_BYTES: &str = "8192";
+
+/// A positive 31-bit count, else `None` (and a warning): an invalid budget is left to the
+/// engine's own default rather than refusing to start.
+pub fn log_budget(name: &str, raw: &str) -> Option<u32> {
+    match raw.trim().parse::<u32>() {
+        Ok(n) if (1..=0x7fff_ffff).contains(&n) => Some(n),
+        _ => {
+            tracing::warn!(
+                setting = name,
+                value = raw,
+                "invalid engine log budget; not set"
+            );
+            None
+        }
+    }
 }
 
 impl PodTemplate {
     pub fn from_cli(cli: &Cli) -> Self {
         let mut engine_args = vec![
             "--orchestrated".to_owned(),
+            // No Pulse listener session without the controller's grant.
+            "--require-pulse-grant".to_owned(),
             "--scene-threads".to_owned(),
             cli.scene_threads.to_string(),
         ];
@@ -88,6 +114,14 @@ impl PodTemplate {
             mint_url: cli.mint_url.clone(),
             telemetry_url: cli.telemetry_url.clone(),
             env: cli.env.clone(),
+            log_max_lines: log_budget(
+                "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINES",
+                &cli.engine_log_max_lines,
+            ),
+            log_max_line_bytes: log_budget(
+                "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINE_BYTES",
+                &cli.engine_log_max_line_bytes,
+            ),
         }
     }
 
@@ -141,11 +175,18 @@ impl PodTemplate {
         if let Some(cpu) = &self.cpu_limit {
             limits.insert("cpu".into(), Quantity(cpu.clone()));
         }
+        let mut engine_env = vec![env("SCENE_CONTROL_DIR", CONTROL_DIR)];
+        if let Some(n) = self.log_max_lines {
+            engine_env.push(env("DCL_SCENE_LOG_MAX_LINES", &n.to_string()));
+        }
+        if let Some(n) = self.log_max_line_bytes {
+            engine_env.push(env("DCL_SCENE_LOG_MAX_LINE_BYTES", &n.to_string()));
+        }
         let engine = Container {
             name: ENGINE.into(),
             image: Some(self.engine_image.clone()),
             command: Some(self.engine_command()),
-            env: Some(vec![env("SCENE_CONTROL_DIR", CONTROL_DIR)]),
+            env: Some(engine_env),
             resources: Some(ResourceRequirements {
                 requests: Some(BTreeMap::from([
                     ("memory".into(), Quantity(self.memory_request.clone())),
@@ -199,6 +240,12 @@ impl PodTemplate {
                 container_port: SUPERVISOR_PORT,
                 ..Default::default()
             }]),
+            // The engine container starts only once the FIFOs exist.
+            startup_probe: Some(Probe {
+                failure_threshold: Some(60),
+                period_seconds: Some(1),
+                ..probe("/health/started")
+            }),
             readiness_probe: Some(probe("/health/ready")),
             liveness_probe: Some(probe("/health/live")),
             resources: Some(ResourceRequirements {
@@ -351,9 +398,12 @@ pub fn health(pod: &Pod, restart_budget: i32) -> Health {
         Some("Failed") => return Health::Failed,
         _ => {}
     }
-    // A supervisor restart ends the engine's incarnation too, so the engine's count covers both.
-    let restarts = container_status(pod, ENGINE).map_or(0, |c| c.restart_count);
-    if restarts > restart_budget {
+    // Over the pod's lifetime: a user decision on a window is pending.
+    let restarts: i32 = statuses(pod)
+        .filter(|c| c.name == ENGINE || c.name == SUPERVISOR)
+        .map(|c| c.restart_count)
+        .sum();
+    if restarts > restart_budget || statuses(pod).any(crash_looping) {
         return Health::Failed;
     }
     match container_status(pod, SUPERVISOR).and_then(last_exit) {
@@ -361,6 +411,14 @@ pub fn health(pod: &Pod, restart_budget: i32) -> Health {
         Some(0) => Health::Completed,
         _ => Health::Running,
     }
+}
+
+fn crash_looping(c: &ContainerStatus) -> bool {
+    c.state
+        .as_ref()
+        .and_then(|s| s.waiting.as_ref())
+        .and_then(|w| w.reason.as_deref())
+        == Some("CrashLoopBackOff")
 }
 
 /// The exit code of the container's current termination, else its last one.
@@ -466,24 +524,40 @@ impl Pods {
         }
     }
 
-    /// Idempotent: a pod already gone is success.
-    pub async fn delete(&self, name: &str) -> kube::Result<()> {
-        self.api
-            .delete_opt(name, &DeleteParams::default())
-            .await
-            .map(|_| ())
+    /// Idempotent: a pod already gone is success. `uid` (and `resource_version`, when the
+    /// decision was made on a snapshot of the pod) must still match, so a recreated or changed
+    /// pod is never deleted on a stale reading.
+    pub async fn delete(
+        &self,
+        name: &str,
+        uid: Option<&str>,
+        resource_version: Option<&str>,
+    ) -> kube::Result<()> {
+        let params = DeleteParams {
+            preconditions: Some(kube::api::Preconditions {
+                uid: uid.map(str::to_owned),
+                resource_version: resource_version.map(str::to_owned),
+            }),
+            ..DeleteParams::default()
+        };
+        self.api.delete_opt(name, &params).await.map(|_| ())
     }
 
     /// Sets or clears `room-empty-since` (a merge patch: the other annotations are untouched).
+    /// With `resource_version`, the patch applies only to that version of the pod.
     pub async fn set_empty_since(
         &self,
         name: &str,
+        resource_version: Option<&str>,
         since: Option<chrono::DateTime<chrono::Utc>>,
     ) -> kube::Result<()> {
         let value = since.map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
-        let patch = serde_json::json!({
+        let mut patch = serde_json::json!({
             "metadata": { "annotations": { ANNOTATION_ROOM_EMPTY_SINCE: value } }
         });
+        if let Some(rv) = resource_version {
+            patch["metadata"]["resourceVersion"] = serde_json::json!(rv);
+        }
         self.api
             .patch(name, &PatchParams::default(), &Patch::Merge(&patch))
             .await
@@ -546,13 +620,28 @@ mod tests {
                 r#"exec headless "$@" <"$SCENE_CONTROL_DIR/ctl.in" >"$SCENE_CONTROL_DIR/ctl.out""#,
                 "headless",
                 "--orchestrated",
+                "--require-pulse-grant",
                 "--scene-threads",
                 "2",
                 "--catalyst",
                 "https://node.example.org"
             ]
         );
-        assert_eq!(engine.env.as_ref().unwrap()[0].name, "SCENE_CONTROL_DIR");
+        let env: Vec<_> = engine
+            .env
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|e| (e.name.as_str(), e.value.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            env,
+            [
+                ("SCENE_CONTROL_DIR", "/run/scene-control"),
+                ("DCL_SCENE_LOG_MAX_LINES", "1000"),
+                ("DCL_SCENE_LOG_MAX_LINE_BYTES", "8192"),
+            ]
+        );
     }
 
     #[test]
@@ -586,6 +675,15 @@ mod tests {
         assert_eq!(env["SCENE_SUPERVISOR_BIND"], "0.0.0.0:9090");
         assert!(env["MINT_URL"].ends_with("/internal/multiplayer-hosting/mint/v1"));
         assert!(!env.contains_key("OTEL_EXPORTER_OTLP_ENDPOINT"));
+        let started = supervisor
+            .startup_probe
+            .as_ref()
+            .unwrap()
+            .http_get
+            .as_ref()
+            .unwrap();
+        assert_eq!(started.path.as_deref(), Some("/health/started"));
+        assert_eq!(started.port, IntOrString::Int(9090));
         let ready = supervisor
             .readiness_probe
             .as_ref()
@@ -617,6 +715,26 @@ mod tests {
         assert_eq!(mint.expiration_seconds, Some(600));
         let telemetry = sources[1].service_account_token.as_ref().unwrap();
         assert_eq!(telemetry.audience.as_deref(), Some(TELEMETRY_AUDIENCE));
+    }
+
+    #[test]
+    fn an_invalid_log_budget_is_left_unset() {
+        assert_eq!(log_budget("x", "1000"), Some(1000));
+        for bad in ["0", "-1", "lots", "", "2147483648"] {
+            assert_eq!(log_budget("x", bad), None, "{bad}");
+        }
+        let mut template = template();
+        template.log_max_lines = None;
+        let pod = template.pod(&assignment());
+        let engine = &pod.spec.unwrap().containers[0];
+        assert!(
+            !engine
+                .env
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|e| e.name == "DCL_SCENE_LOG_MAX_LINES")
+        );
     }
 
     #[test]
@@ -678,18 +796,28 @@ mod tests {
     }
 
     #[test]
-    fn health_reads_the_engine_s_restarts_and_the_supervisor_s_exit() {
+    fn health_counts_both_containers_restarts_against_the_budget() {
         let pod = |engine, supervisor| with_status(engine, supervisor, "Running");
         assert_eq!(
             health(
                 &pod(
-                    container(ENGINE, 6, Some(0)),
-                    container(SUPERVISOR, 6, Some(75))
+                    container(ENGINE, 3, Some(0)),
+                    container(SUPERVISOR, 3, Some(75))
                 ),
                 6
             ),
             Health::Running,
             "scene-broken restarts are counted, within the budget"
+        );
+        assert_eq!(
+            health(
+                &pod(
+                    container(ENGINE, 4, Some(1)),
+                    container(SUPERVISOR, 3, Some(75))
+                ),
+                6
+            ),
+            Health::Failed
         );
         assert_eq!(
             health(
@@ -701,28 +829,28 @@ mod tests {
             ),
             Health::Failed
         );
+    }
+
+    #[test]
+    fn health_reads_the_supervisor_s_exit_codes() {
+        let pod = |supervisor| with_status(container(ENGINE, 1, None), supervisor, "Running");
         assert_eq!(
-            health(
-                &pod(
-                    container(ENGINE, 1, Some(0)),
-                    container(SUPERVISOR, 1, Some(78))
-                ),
-                6
-            ),
+            health(&pod(container(SUPERVISOR, 1, Some(78))), 6),
             Health::Failed,
             "a fatal refusal is not retried"
         );
         assert_eq!(
-            health(
-                &pod(
-                    container(ENGINE, 1, Some(0)),
-                    container(SUPERVISOR, 1, Some(0))
-                ),
-                6
-            ),
+            health(&pod(container(SUPERVISOR, 1, Some(0))), 6),
             Health::Completed,
             "superseded"
         );
+        for code in [1, 75, 143] {
+            assert_eq!(
+                health(&pod(container(SUPERVISOR, 1, Some(code))), 6),
+                Health::Running,
+                "exit {code} is a counted restart"
+            );
+        }
         assert_eq!(
             health(
                 &with_status(
@@ -734,5 +862,33 @@ mod tests {
             ),
             Health::Failed
         );
+    }
+
+    #[test]
+    fn the_current_termination_wins_over_the_last_one() {
+        let mut supervisor = container(SUPERVISOR, 1, Some(0));
+        supervisor.state = Some(ContainerState {
+            terminated: Some(ContainerStateTerminated {
+                exit_code: 78,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let pod = with_status(container(ENGINE, 1, None), supervisor, "Running");
+        assert_eq!(health(&pod, 6), Health::Failed);
+    }
+
+    #[test]
+    fn a_crash_looping_container_is_failing() {
+        let mut engine = container(ENGINE, 1, Some(1));
+        engine.state = Some(ContainerState {
+            waiting: Some(k8s_openapi::api::core::v1::ContainerStateWaiting {
+                reason: Some("CrashLoopBackOff".into()),
+                message: None,
+            }),
+            ..Default::default()
+        });
+        let pod = with_status(engine, container(SUPERVISOR, 0, None), "Running");
+        assert_eq!(health(&pod, 6), Health::Failed);
     }
 }

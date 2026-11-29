@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
+use crate::assignment::GENESIS_REALM;
+
 pub const VERDICT_CACHE_MAX: usize = 10_000;
 /// Pulse's default `PULSE_SCENE_LISTENER_MAX_PARCELS`.
 pub const DEFAULT_MAX_SCENE_PARCELS: usize = 4096;
@@ -47,6 +49,7 @@ impl Refusal {
 
 pub struct Guards {
     allow_all: bool,
+    allow_genesis: bool,
     allowed: HashSet<String>,
     denied: HashSet<String>,
     cap: u32,
@@ -100,9 +103,19 @@ impl Guards {
                 .filter(|s| !s.is_empty())
                 .collect::<HashSet<_>>()
         };
-        let allowed = list(allowed);
+        // `main` names Genesis City exactly; a world entry is compared without `.dcl.eth`, so
+        // `main` must not reach the world `main.dcl.eth`.
+        let allow_genesis = allowed.split(',').any(|e| e.trim() == GENESIS_REALM);
+        let worlds = allowed
+            .split(',')
+            .map(str::trim)
+            .filter(|e| *e != GENESIS_REALM)
+            .collect::<Vec<_>>()
+            .join(",");
+        let allowed = list(&worlds);
         Self {
             allow_all: allowed.contains("*"),
+            allow_genesis,
             allowed,
             denied: list(denied),
             cap,
@@ -124,6 +137,13 @@ impl Guards {
 
     /// The realm checks that need no entity: `realm` is a world name or `main`.
     pub fn realm(&self, realm: &str) -> Result<(), Refusal> {
+        if realm == GENESIS_REALM {
+            return if self.allow_all || self.allow_genesis {
+                Ok(())
+            } else {
+                Err(Refusal::NotAllowed)
+            };
+        }
         let realm = normalize_world(realm);
         if self.denied.contains(&realm) {
             return Err(Refusal::Denied);
@@ -220,6 +240,15 @@ mod tests {
         assert_eq!(all.realm("other.dcl.eth"), Ok(()));
         assert_eq!(all.realm("dev"), Err(Refusal::Denied));
         assert_eq!(guards("").realm("main"), Err(Refusal::NotAllowed));
+        // `main` is Genesis City only, never the world `main.dcl.eth`.
+        let genesis = guards("main");
+        assert_eq!(genesis.realm("main"), Ok(()));
+        assert_eq!(genesis.realm("main.dcl.eth"), Err(Refusal::NotAllowed));
+        assert_eq!(
+            guards("main.dcl.eth").realm("main"),
+            Err(Refusal::NotAllowed)
+        );
+        assert_eq!(guards("main.dcl.eth").realm("main.dcl.eth"), Ok(()));
     }
 
     #[test]

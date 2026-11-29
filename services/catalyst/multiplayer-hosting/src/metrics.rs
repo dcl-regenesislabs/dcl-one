@@ -9,6 +9,10 @@
 //! - `multiplayer_hosting_mints_total{kind,outcome}`: one per kind asked, `ok` or `fail`;
 //! - `multiplayer_hosting_mint_refusals_total{error}`: the contract's error codes;
 //! - `multiplayer_hosting_reconcile_total{outcome}`: `ok` or `error`;
+//! - `multiplayer_hosting_empty_breaker_total`: passes that stamped and stopped no pod because
+//!   too many rooms read empty at once (a LiveKit failure reads as an empty roster);
+//! - `multiplayer_hosting_token_reviews_total{source}`: mint tokens resolved by `review` or
+//!   `cache`;
 //! - `multiplayer_hosting_scene_pods`: the managed pods seen by the last pass.
 //!
 //! [`serve`] answers `/metrics`, `/health/live` and `/health/ready` (ready after a pass).
@@ -58,6 +62,18 @@ const RECONCILE: CounterFamily<1> = CounterFamily::new(
     Some(Unit::Count),
     &["outcome"],
 );
+const BREAKER: CounterFamily<0> = CounterFamily::new(
+    "multiplayer_hosting_empty_breaker_total",
+    "Reconciliation passes that stamped and stopped no pod because too many rooms read empty.",
+    Some(Unit::Count),
+    &[],
+);
+const TOKEN_REVIEWS: CounterFamily<1> = CounterFamily::new(
+    "multiplayer_hosting_token_reviews_total",
+    "Mint tokens resolved, by source: `review` (a TokenReview) or `cache`.",
+    Some(Unit::Count),
+    &["source"],
+);
 const PODS: GaugeFamily<0> = GaugeFamily::new(
     "multiplayer_hosting_scene_pods",
     "Managed scene pods seen by the last pass.",
@@ -72,6 +88,8 @@ const FAMILIES: &[Descriptor] = &[
     MINTS.descriptor,
     REFUSALS.descriptor,
     RECONCILE.descriptor,
+    BREAKER.descriptor,
+    TOKEN_REVIEWS.descriptor,
     PODS.descriptor,
 ];
 
@@ -101,6 +119,14 @@ pub fn reconcile(ok: bool) {
     RECONCILE
         .handle([if ok { "ok" } else { "error" }])
         .increment(1);
+}
+
+pub fn breaker() {
+    BREAKER.handle([]).increment(1);
+}
+
+pub fn token_review(source: &'static str) {
+    TOKEN_REVIEWS.handle([source]).increment(1);
 }
 
 pub fn pods(count: usize) {

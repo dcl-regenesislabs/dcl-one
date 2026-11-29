@@ -31,7 +31,8 @@ pub fn session_address(raw: &str) -> Option<String> {
     (hex.len() == 40 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(lower)
 }
 
-/// The payload: seven `\n`-separated lines, no trailing newline; parcels sorted by x then y;
+/// The payload: seven `\n`-separated lines, no trailing newline; the realm as given;
+/// the session lowercased; parcels sorted by x then y;
 /// `Expiration` as RFC 3339 UTC to the second with `Z`.
 pub fn payload(
     realm: &str,
@@ -41,8 +42,8 @@ pub fn payload(
     expiration: DateTime<Utc>,
 ) -> Result<String, GrantError> {
     let session = session_address(session).ok_or(GrantError::Session)?;
-    let realm = realm.to_lowercase();
-    if [realm.as_str(), scene_id]
+    // The realm as players announce it to Pulse, compared exactly: never re-cased.
+    if [realm, scene_id]
         .iter()
         .any(|f| f.is_empty() || f.chars().any(char::is_control))
     {
@@ -104,7 +105,7 @@ mod tests {
                 at() + LIFETIME
             )
             .unwrap(),
-            "Decentraland scene listener grant\nVersion: 1\nRealm: boedo.dcl.eth\nSceneId: bafkreiScene\nSession: 0xabcdef0123456789abcdef0123456789abcdef01\nParcels: -1,5;1,-2;1,0\nExpiration: 2026-11-28T12:55:00Z"
+            "Decentraland scene listener grant\nVersion: 1\nRealm: Boedo.DCL.eth\nSceneId: bafkreiScene\nSession: 0xabcdef0123456789abcdef0123456789abcdef01\nParcels: -1,5;1,-2;1,0\nExpiration: 2026-11-28T12:55:00Z"
         );
     }
 
@@ -155,8 +156,9 @@ mod tests {
 
     /// Pulse's verifier (`comms::pulse::listener_grant::{verify, parse}` at #2797, commit
     /// c013830ed8576b31a22d4fbc91e42e74348b690e), copied here until it is on main: the signer,
-    /// the seven lines in order, a lowercase realm and session, unique parcels within the
-    /// limit, and an expiration within the lifetime plus skew.
+    /// the seven lines in order, a lowercase session, unique parcels within the limit, and an
+    /// expiration within the lifetime plus skew. The realm is compared exactly, as the #2797
+    /// review changes it.
     fn pulse_verify(
         payload: &str,
         signature: &str,
@@ -195,11 +197,7 @@ mod tests {
         let granted = field("Session")?;
         let parcels = field("Parcels")?;
         let expiration = field("Expiration")?;
-        if lines.next().is_some()
-            || realm.is_empty()
-            || realm != realm.to_lowercase()
-            || scene_id.is_empty()
-        {
+        if lines.next().is_some() || realm.is_empty() || scene_id.is_empty() {
             return Err("malformed");
         }
         let address = granted.strip_prefix("0x").is_some_and(|h| {
@@ -264,7 +262,7 @@ mod tests {
                 now_ms,
                 300
             ),
-            Ok(("boedo.dcl.eth".into(), "bafkreiscene".into(), 2))
+            Ok(("Boedo.dcl.eth".into(), "bafkreiscene".into(), 2))
         );
         // Pulse's clock up to 5 minutes behind the controller's still accepts the grant.
         let behind = |minutes: i64| now_ms - minutes * 60 * 1000;

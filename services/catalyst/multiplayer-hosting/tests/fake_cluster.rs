@@ -33,6 +33,8 @@ use catalyst_multiplayer_hosting::pods::{PodTemplate, Pods};
 const KEY: &str = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const ENGINE: &str = "registry.example.org/engine@sha256:1111111111111111111111111111111111111111111111111111111111111111";
 const SUPERVISOR: &str = "registry.example.org/supervisor@sha256:2222222222222222222222222222222222222222222222222222222222222222";
+const OLD_ENGINE: &str = "registry.example.org/engine@sha256:3333333333333333333333333333333333333333333333333333333333333333";
+const OLD_SUPERVISOR: &str = "registry.example.org/supervisor@sha256:4444444444444444444444444444444444444444444444444444444444444444";
 const NS: &str = "scenes";
 const SCENE_A: &str = "bafkreiscenea";
 const SCENE_B: &str = "bafkreisceneb";
@@ -52,6 +54,23 @@ struct World {
     /// world entity id -> (declared world name, base parcel)
     world_entities: HashMap<String, (String, String)>,
     next_uid: u32,
+    next_rv: u64,
+    /// token -> a TokenReview status answered as is
+    review_overrides: HashMap<String, Value>,
+    /// The roster route answers 503.
+    roster_down: bool,
+    /// realm location -> `/about` realmName
+    realm_names: HashMap<String, String>,
+}
+
+impl World {
+    fn bump(&mut self, name: &str) {
+        self.next_rv += 1;
+        let rv = self.next_rv.to_string();
+        if let Some(pod) = self.pods.get_mut(name) {
+            pod["metadata"]["resourceVersion"] = json!(rv);
+        }
+    }
 }
 
 type Shared = Arc<Mutex<World>>;
@@ -78,6 +97,8 @@ async fn create_pod(State(w): State<Shared>, Json(mut pod): Json<Value>) -> Resp
     }
     w.next_uid += 1;
     pod["metadata"]["uid"] = json!(format!("uid-{}", w.next_uid));
+    w.next_rv += 1;
+    pod["metadata"]["resourceVersion"] = json!(w.next_rv.to_string());
     let statuses: Vec<Value> = pod["spec"]["containers"]
         .as_array()
         .unwrap()
@@ -103,11 +124,25 @@ async fn get_pod(State(w): State<Shared>, Path((_, name)): Path<(String, String)
     }
 }
 
-async fn delete_pod(State(w): State<Shared>, Path((_, name)): Path<(String, String)>) -> Response {
-    match w.lock().pods.remove(&name) {
-        Some(pod) => Json(pod).into_response(),
-        None => status(404, "NotFound"),
+async fn delete_pod(
+    State(w): State<Shared>,
+    Path((_, name)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Response {
+    let options: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let mut w = w.lock();
+    let Some(pod) = w.pods.get(&name) else {
+        return status(404, "NotFound");
+    };
+    let preconditions = &options["preconditions"];
+    for (field, key) in [("uid", "uid"), ("resourceVersion", "resourceVersion")] {
+        if let Some(want) = preconditions[field].as_str()
+            && pod["metadata"][key].as_str() != Some(want)
+        {
+            return status(409, "Conflict");
+        }
     }
+    Json(w.pods.remove(&name).unwrap()).into_response()
 }
 
 async fn patch_pod(
@@ -119,6 +154,11 @@ async fn patch_pod(
     let Some(pod) = w.pods.get_mut(&name) else {
         return status(404, "NotFound");
     };
+    if let Some(want) = patch["metadata"]["resourceVersion"].as_str()
+        && pod["metadata"]["resourceVersion"].as_str() != Some(want)
+    {
+        return status(409, "Conflict");
+    }
     for (k, v) in patch["metadata"]["annotations"].as_object().unwrap() {
         let annotations = pod["metadata"]["annotations"].as_object_mut().unwrap();
         if v.is_null() {
@@ -127,12 +167,18 @@ async fn patch_pod(
             annotations.insert(k.clone(), v.clone());
         }
     }
-    Json(pod.clone()).into_response()
+    let pod = pod.clone();
+    let name = pod["metadata"]["name"].as_str().unwrap().to_owned();
+    w.bump(&name);
+    Json(w.pods[&name].clone()).into_response()
 }
 
 async fn token_review(State(w): State<Shared>, Json(review): Json<Value>) -> Response {
     let token = review["spec"]["token"].as_str().unwrap_or_default();
     let audience_ok = review["spec"]["audiences"] == json!(["multiplayer-hosting-mint"]);
+    if let Some(status) = w.lock().review_overrides.get(token) {
+        return Json(json!({"apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview", "metadata": {}, "spec": review["spec"], "status": status})).into_response();
+    }
     let status = match w.lock().tokens.get(token) {
         Some((name, uid)) if audience_ok => json!({
             "authenticated": true,
@@ -207,6 +253,9 @@ async fn participants(
     State(w): State<Shared>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
+    if w.lock().roster_down {
+        return status(503, "Unavailable");
+    }
     let key = if q["realm_name"] == "main" {
         q["pointer"].clone()
     } else {
@@ -214,6 +263,17 @@ async fn participants(
     };
     match w.lock().rooms.get(&key) {
         Some(wallets) => Json(json!({"ok": true, "data": {"addresses": wallets}})).into_response(),
+        None => status(404, "NotFound"),
+    }
+}
+
+async fn genesis_about() -> Response {
+    Json(json!({"configurations": {"realmName": "main"}})).into_response()
+}
+
+async fn world_about(State(w): State<Shared>, Path(name): Path<String>) -> Response {
+    match w.lock().realm_names.get(&name) {
+        Some(realm) => Json(json!({"configurations": {"realmName": realm}})).into_response(),
         None => status(404, "NotFound"),
     }
 }
@@ -259,6 +319,11 @@ async fn harness() -> Harness {
         )
         .route("/content/entities/active", post(active_entities))
         .route("/worlds-content-server/contents/{hash}", get(world_entity))
+        .route("/about", get(genesis_about))
+        .route(
+            "/worlds-content-server/world/{name}/about",
+            get(world_about),
+        )
         .route(
             "/worlds-content-server/world/{name}/scenes",
             post(world_scenes),
@@ -316,18 +381,21 @@ async fn harness() -> Harness {
         cli.empty_grace(),
         6,
     );
-    let minter = Arc::new(Minter::new(
-        client,
-        NS,
-        "scene-pod",
-        ENGINE,
-        SUPERVISOR,
-        content,
-        gatekeeper,
-        key,
-        Duration::from_secs(3600),
-        Duration::from_secs(900),
-    ));
+    let minter = Arc::new(
+        Minter::new(
+            client,
+            NS,
+            "scene-pod",
+            ENGINE,
+            SUPERVISOR,
+            content,
+            gatekeeper,
+            key,
+            Duration::from_secs(3600),
+            Duration::from_secs(900),
+        )
+        .with_previous_images(vec![(OLD_ENGINE.into(), OLD_SUPERVISOR.into())]),
+    );
     {
         let mut w = world.lock();
         for (id, base) in [(SCENE_A, "1,2"), (SCENE_B, "5,5")] {
@@ -382,7 +450,9 @@ impl Harness {
 
     fn edit_pod(&self, scene: &str, f: impl FnOnce(&mut Value)) {
         let name = assignment::pod_name(&format!("scene:main:{scene}"), scene);
-        f(self.world.lock().pods.get_mut(&name).unwrap());
+        let mut w = self.world.lock();
+        f(w.pods.get_mut(&name).unwrap());
+        w.bump(&name);
     }
 
     async fn mint(&self, token: &str, body: Value) -> (StatusCode, Value) {
@@ -654,6 +724,8 @@ async fn a_world_scene_starts_only_for_its_own_world() {
             "bafkreiforged".into(),
             ("other.dcl.eth".into(), "0,0".into()),
         );
+        w.realm_names
+            .insert("boedo.dcl.eth".into(), "Boedo.dcl.eth".into());
         w.rooms.insert(
             "boedo.dcl.eth:0,0".into(),
             vec![format!("0x{}", "cd".repeat(20))],
@@ -675,9 +747,10 @@ async fn a_world_scene_starts_only_for_its_own_world() {
     assert_eq!(pods.len(), 1);
     let pod = pods.values().next().unwrap();
     let annotations = &pod["metadata"]["annotations"];
+    // The realm exactly as the world's /about names it.
     assert_eq!(
         annotations["hosting.decentraland.org/realm"],
-        "boedo.dcl.eth"
+        "Boedo.dcl.eth"
     );
     assert_eq!(
         annotations["hosting.decentraland.org/scene-key"],
@@ -731,4 +804,319 @@ async fn a_scene_over_the_parcel_cap_gets_no_pod() {
         Start::Refused(catalyst_multiplayer_hosting::guards::Refusal::TooManyParcels)
     );
     assert!(h.controller.guards.known_too_large(SCENE_A));
+}
+
+fn name_of(scene: &str) -> String {
+    assignment::pod_name(&format!("scene:main:{scene}"), scene)
+}
+
+fn empty_since(h: &Harness, scene: &str) -> Value {
+    h.pod(scene).unwrap()["metadata"]["annotations"][ANNOTATION_ROOM_EMPTY_SINCE].clone()
+}
+
+fn wallet() -> Vec<String> {
+    vec![format!("0x{}", "ab".repeat(20))]
+}
+
+#[tokio::test]
+async fn a_leave_that_empties_the_room_stamps_it() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.world.lock().rooms.insert("1,2".into(), vec![]);
+    let leave = RoomEvent {
+        kind: RoomEventKind::Left as i32,
+        ..join(SCENE_A)
+    };
+    h.controller.handle_event(&leave).await;
+    assert!(empty_since(&h, SCENE_A).is_string());
+}
+
+#[tokio::test]
+async fn many_rooms_reading_empty_at_once_stamp_none() {
+    let h = harness().await;
+    let scenes = ["bafkreic1", "bafkreic2", "bafkreic3", "bafkreic4"];
+    {
+        let mut w = h.world.lock();
+        for (i, scene) in scenes.iter().enumerate() {
+            let base = format!("{i},9");
+            w.entities.insert((*scene).into(), (base.clone(), true));
+            w.active.insert(base.clone(), (*scene).into());
+            w.rooms.insert(base, wallet());
+        }
+    }
+    for scene in scenes {
+        h.controller.handle_event(&join(scene)).await;
+    }
+    h.controller.reconcile().await.unwrap();
+    // LiveKit fails: the roster reads every room empty.
+    for i in 0..scenes.len() {
+        h.world.lock().rooms.insert(format!("{i},9"), vec![]);
+    }
+    h.controller.reconcile().await.unwrap();
+    for scene in scenes {
+        assert!(
+            empty_since(&h, scene).is_null(),
+            "the breaker stamped {scene}"
+        );
+    }
+    // One room of four emptying is stamped as usual.
+    for i in 1..scenes.len() {
+        h.world.lock().rooms.insert(format!("{i},9"), wallet());
+    }
+    h.controller.reconcile().await.unwrap();
+    assert!(empty_since(&h, scenes[0]).is_string());
+    assert!(empty_since(&h, scenes[1]).is_null());
+}
+
+#[tokio::test]
+async fn a_roster_that_cannot_be_read_never_stops_a_pod() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["annotations"][ANNOTATION_ROOM_EMPTY_SINCE] = json!("2026-01-01T00:00:00Z");
+    });
+    h.world.lock().roster_down = true;
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_some());
+}
+
+#[tokio::test]
+async fn a_join_while_the_pod_terminates_is_retried_once_it_is_gone() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["deletionTimestamp"] = json!("2026-11-28T12:00:00Z");
+    });
+    let old_uid = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
+    h.controller.handle_event(&join(SCENE_A)).await;
+    // A pass while it still terminates keeps the room pending.
+    h.controller.reconcile().await.unwrap();
+    assert_eq!(h.pod(SCENE_A).unwrap()["metadata"]["uid"], old_uid);
+    h.world.lock().pods.remove(&name_of(SCENE_A));
+    h.controller.reconcile().await.unwrap();
+    let pod = h.pod(SCENE_A).expect("the pending join recreated the pod");
+    assert_ne!(pod["metadata"]["uid"], old_uid);
+}
+
+#[tokio::test]
+async fn a_failed_or_vanished_pod_with_players_is_restarted_after_its_cooldown() {
+    let mut h = harness().await;
+    h.controller.guards = Guards::new(
+        "main",
+        "",
+        6,
+        Duration::from_secs(60),
+        Duration::from_secs(0),
+    );
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let first = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
+    h.edit_pod(SCENE_A, |pod| {
+        pod["status"]["initContainerStatuses"][0]["lastState"] =
+            json!({"terminated": {"exitCode": 78}});
+    });
+    h.controller.reconcile().await.unwrap();
+    let second = h
+        .pod(SCENE_A)
+        .expect("restarted while the room has players")["metadata"]["uid"]
+        .clone();
+    assert_ne!(first, second);
+
+    // Evicted: gone between passes without this controller's delete.
+    h.world.lock().pods.remove(&name_of(SCENE_A));
+    h.controller.reconcile().await.unwrap();
+    let third =
+        h.pod(SCENE_A).expect("the vanished pod's room is retried")["metadata"]["uid"].clone();
+    assert_ne!(second, third);
+}
+
+#[tokio::test]
+async fn a_failed_pod_waits_out_its_cooldown() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.edit_pod(SCENE_A, |pod| {
+        pod["status"]["containerStatuses"][0]["state"] =
+            json!({"waiting": {"reason": "CrashLoopBackOff"}});
+    });
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none(), "cooling down: not restarted yet");
+}
+
+#[tokio::test]
+async fn a_pod_on_the_previous_images_keeps_minting_through_a_rotation() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    let want = json!({"v": 1, "want": ["room-adapter"], "engineStart": 0});
+    h.edit_pod(SCENE_A, |pod| {
+        pod["spec"]["containers"][0]["image"] = json!(OLD_ENGINE);
+        pod["spec"]["initContainers"][0]["image"] = json!(OLD_SUPERVISOR);
+    });
+    assert_eq!(h.mint(&token, want.clone()).await.0, StatusCode::OK);
+    // A pair mixing the two releases is neither.
+    h.edit_pod(SCENE_A, |pod| {
+        pod["spec"]["initContainers"][0]["image"] = json!(SUPERVISOR);
+    });
+    assert_eq!(h.mint(&token, want).await.1["error"], "image-not-pinned");
+}
+
+#[tokio::test]
+async fn a_stale_snapshot_never_deletes_or_patches_the_pod() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let snapshot = h.pod(SCENE_A).unwrap();
+    let uid = snapshot["metadata"]["uid"].as_str().unwrap().to_owned();
+    let rv = snapshot["metadata"]["resourceVersion"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    h.edit_pod(SCENE_A, |_| {});
+    let pods = &h.controller.pods;
+    assert!(
+        pods.delete(&name_of(SCENE_A), Some(&uid), Some(&rv))
+            .await
+            .is_err()
+    );
+    assert!(
+        pods.set_empty_since(&name_of(SCENE_A), Some(&rv), None)
+            .await
+            .is_err()
+    );
+    assert!(
+        pods.delete(&name_of(SCENE_A), Some("uid-other"), None)
+            .await
+            .is_err()
+    );
+    assert!(h.pod(SCENE_A).is_some());
+    pods.delete(&name_of(SCENE_A), Some(&uid), None)
+        .await
+        .unwrap();
+    assert!(h.pod(SCENE_A).is_none());
+}
+
+#[tokio::test]
+async fn stale_engine_names_the_expected_start() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    h.edit_pod(SCENE_A, |pod| {
+        pod["status"]["containerStatuses"][0]["restartCount"] = json!(2);
+    });
+    let (status, body) = h
+        .mint(
+            &token,
+            json!({"v": 1, "want": ["room-adapter"], "engineStart": 1}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        body,
+        json!({"error": "stale-engine", "expectedEngineStart": 2})
+    );
+}
+
+#[tokio::test]
+async fn tokens_that_do_not_resolve_to_a_scene_pod_are_unauthenticated() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let pod = h.pod(SCENE_A).unwrap();
+    let (name, uid) = (
+        pod["metadata"]["name"].as_str().unwrap().to_owned(),
+        pod["metadata"]["uid"].as_str().unwrap().to_owned(),
+    );
+    let user = |username: &str, extra: Value| {
+        json!({
+            "authenticated": true,
+            "audiences": ["multiplayer-hosting-mint"],
+            "user": {"username": username, "extra": extra}
+        })
+    };
+    let ours = format!("system:serviceaccount:{NS}:scene-pod");
+    let extra = json!({
+        "authentication.kubernetes.io/pod-name": [name],
+        "authentication.kubernetes.io/pod-uid": [uid],
+    });
+    let cases = [
+        (
+            "wrong-sa",
+            user(&format!("system:serviceaccount:{NS}:other"), extra.clone()),
+        ),
+        (
+            "wrong-ns",
+            user("system:serviceaccount:default:scene-pod", extra.clone()),
+        ),
+        ("wrong-audience", {
+            let mut s = user(&ours, extra.clone());
+            s["audiences"] = json!(["kubernetes"]);
+            s
+        }),
+        ("not-authenticated", json!({"authenticated": false})),
+        ("no-extras", user(&ours, json!({}))),
+        (
+            "missing-uid",
+            user(
+                &ours,
+                json!({"authentication.kubernetes.io/pod-name": [name]}),
+            ),
+        ),
+        (
+            "repeated-name",
+            user(
+                &ours,
+                json!({
+                    "authentication.kubernetes.io/pod-name": [name, name],
+                    "authentication.kubernetes.io/pod-uid": [uid],
+                }),
+            ),
+        ),
+    ];
+    for (token, status) in cases {
+        h.world.lock().review_overrides.insert(token.into(), status);
+        let (code, body) = h
+            .mint(
+                token,
+                json!({"v": 1, "want": ["room-adapter"], "engineStart": 0}),
+            )
+            .await;
+        assert_eq!(
+            (code, &body["error"]),
+            (StatusCode::UNAUTHORIZED, &json!("unauthenticated")),
+            "{token}"
+        );
+    }
+    h.world
+        .lock()
+        .review_overrides
+        .insert("good".into(), user(&ours, extra));
+    assert_eq!(
+        h.mint(
+            "good",
+            json!({"v": 1, "want": ["room-adapter"], "engineStart": 0})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn a_superseded_scene_drains_and_its_replacement_starts() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    {
+        let mut w = h.world.lock();
+        w.entities
+            .insert("bafkreinewer".into(), ("1,2".into(), true));
+        w.active.insert("1,2".into(), "bafkreinewer".into());
+    }
+    h.controller.reconcile().await.unwrap();
+    assert!(empty_since(&h, SCENE_A).is_string(), "the old pod drains");
+    assert!(
+        h.pod("bafkreinewer").is_some(),
+        "players are in the new room"
+    );
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["annotations"][ANNOTATION_ROOM_EMPTY_SINCE] = json!("2026-01-01T00:00:00Z");
+    });
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none());
 }

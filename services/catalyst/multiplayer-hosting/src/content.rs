@@ -40,6 +40,7 @@ pub struct ContentClient {
     http: reqwest::Client,
     content_url: String,
     worlds_url: String,
+    genesis_about_url: String,
 }
 
 impl ContentClient {
@@ -51,7 +52,49 @@ impl ContentClient {
                 .build()?,
             content_url: content_url.trim_end_matches('/').to_owned(),
             worlds_url: worlds_url.trim_end_matches('/').to_owned(),
+            genesis_about_url: format!(
+                "{}/about",
+                content_url
+                    .trim_end_matches('/')
+                    .trim_end_matches("/content")
+            ),
         })
+    }
+
+    /// The node's `/about`, which names Genesis City's realm; by default the content URL's
+    /// node (`<node>/content` → `<node>/about`).
+    pub fn with_genesis_about(mut self, url: &str) -> Self {
+        self.genesis_about_url = url.to_owned();
+        self
+    }
+
+    /// The realm name players read from the realm's `/about` (`configurations.realmName`) and
+    /// announce to Pulse: a world's `<worlds>/world/{name}/about`, Genesis City's node
+    /// `/about`. Genesis City without one is `main`; a world without one is an error.
+    pub async fn realm_name(&self, location: &str) -> Result<String, Unavailable> {
+        let genesis = location == GENESIS_REALM;
+        let url = if genesis {
+            self.genesis_about_url.clone()
+        } else {
+            format!(
+                "{}/world/{}/about",
+                self.worlds_url,
+                urlencoding_path(location)
+            )
+        };
+        let about = self
+            .get(&url)
+            .await?
+            .ok_or_else(|| Unavailable("the realm has no about".into()))?;
+        match about
+            .pointer("/configurations/realmName")
+            .and_then(Value::as_str)
+            .filter(|n| is_realm_name(n))
+        {
+            Some(name) => Ok(name.to_owned()),
+            None if genesis => Ok(GENESIS_REALM.to_owned()),
+            None => Err(Unavailable("the world's about names no realm".into())),
+        }
     }
 
     /// The content base a scene of `realm` loads from.
@@ -163,6 +206,11 @@ fn urlencoding_path(segment: &str) -> String {
         }
     }
     out
+}
+
+/// A realm name a claim line can carry as is: 1 to 255 bytes, no control characters.
+pub fn is_realm_name(name: &str) -> bool {
+    (1..=255).contains(&name.len()) && !name.chars().any(char::is_control)
 }
 
 async fn read(

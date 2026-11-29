@@ -102,7 +102,7 @@ The gatekeeper error envelope, `{"error": "<label or message>", "message"?: "...
 |---|---|---|---|
 | 400 | `{"error": "Not a scene room"}` | the realm or scene does not name a canonical scene room | do not retry |
 | 401 | `{"error": "Access denied, ..."}` | unsigned, wrong signer, or no authoritative address configured | configuration fault |
-| 503 | `{"error": "livekit-unavailable", "message": "LiveKit could not be read"}` | LiveKit unconfigured, unreachable, timed out, any non-2xx answer, or a malformed answer | keep the last known state: do not stamp a room empty, retry next pass |
+| 503 | `{"error": "livekit-unavailable", "message": "LiveKit could not be read"}` | LiveKit unconfigured, unreachable, timed out, a non-2xx answer (except the roster's missing-room 404, which is empty), or a malformed answer | keep the last known state: do not stamp a room empty, retry next pass |
 
 Each route makes one LiveKit call under the gatekeeper's 5 s admin deadline. The controller's
 5 s client timeout covers the whole request, so it usually fires first; either way the

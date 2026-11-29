@@ -19,7 +19,7 @@ separate from the current runtime described here.
 - Pulse retains unfinished takeover work in memory; gatekeeper alone applies LiveKit cleanup, confirms completion and mints under the authoritative token floor.
 - Pulse and the native Bevy client use one pinned, patched ENet source in `library/vendor/rusty_enet`. Each keeps its own transport driver; channel 1 explicitly bypasses local sender throttling while retaining sequenced-unreliable semantics. Pulse implements the opt-in 8192 payload/65536 charged queued bytes/256 command native receive boundary, with typed terminal early reason 16 and exact release; shared Explorer defaults/outgoing limits remain. Ordinary/connected event adapters preserve session ownership. No service/process/channel is added. Check current acceptance evidence in the task report before making runtime claims.
 - Public Pulse V4 and Archipelago native/negotiated V4 authentication are separate proposed capabilities, deferred pending a separate user verdict. Ordinary signed `/ws` and its configured ownership remain supported. Profile announcements require nonnegative, strictly increasing versions but do not consume the teleport/emote budget; emote IDs follow the baseline without a separate 512-character cap.
-- Scene hosting splits into the `multiplayer-hosting` controller and one engine pod per scene; Hammurabi is deprecated and never a source. See § Scene host and the [pod-per-scene ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md).
+- Scene hosting splits into a comms orchestrator and the engine runtime; Hammurabi is deprecated and never a source. See § Scene host.
 
 ## Target crate
 
@@ -67,7 +67,7 @@ the player report routes under the gatekeeper's own mount (the intake is the
 | `CommsState::revoke(RoomRevocation)`, the one revocation entry point | worlds permission edits |
 | `CommsState::live_participants`, as Explore's `places::live::Participants` through root `serve_adapters::CommsParticipants` | explore live counts, the presence archive |
 | ban status, presence, voice rooms | worlds policy and publish; social, `/worlds/status`; social call signalling |
-| signed `POST /get-server-scene-adapter`, `GET /scene-participants` | the `multiplayer-hosting` controller |
+| signed `POST /get-server-scene-adapter`, `GET /scene-participants` | scene hosts |
 
 ## Placement
 
@@ -179,13 +179,8 @@ including pings, when deciding that a peer is unreachable.
 | message router → gatekeeper | `POST /internal/message-router/token/v1` with the dedicated HMAC key `MESSAGE_ROUTER_KEY`, at start and on every reconnect |
 | message router → social tables | shared SQL reads of `social.communities` and `social.community_members` on its own pool (`DATABASE.md` "Message router workload") |
 | Explorer ↔ message router | data packets on the private messages room, topic `community:<id>` |
-| gatekeeper → every `serve`, `multiplayer-hosting` controller | `RoomEvent` on `comms.room_events.v1`: each replica applies World joins and leaves to its social online view; the controller starts and stops scene pods |
-| `multiplayer-hosting` controller → gatekeeper | signed `POST /get-server-scene-adapter`, `GET /scene-participants` (public routes) |
-| `multiplayer-hosting` controller → cluster API | create, list, watch and delete scene pods in the scenes namespace |
-| scene pod supervisor → controller | the mint endpoint: room adapter and storage and credits delegations for the pod's own scene, authenticated by pod identity |
-| scene pod supervisor ↔ engine | stdin/stdout JSON lines (`add-scene`, delegation renewals, `@bevy-ctl` events, `@scene-log` and `@scene-stats` lines) |
-| scene pod supervisor → telemetry collector | OTLP logs and metrics; the collector labels records from the sending pod's identity |
-| insights service → telemetry store | read-only queries |
+| gatekeeper → every `serve`, `multiplayer-hosting` | `RoomEvent` on `comms.room_events.v1`: each replica applies World joins and leaves to its social online view |
+| `multiplayer-hosting` → gatekeeper / engine | public routes / stdin-stdout JSON lines |
 
 `/ws` limits : `WS_MAX_SOCKETS` (default 3,000, sized by the 10 ms-per-socket
 re-announce sweep's 30 s cadence), beyond it 503 with `Retry-After: 5`; sockets that have not
@@ -238,7 +233,7 @@ handshake success and latency, upgrade 429 and 503 responses, and pending-handsh
 **Deployment.**
 - One primary is a release gate. Every API replica sets `FLEET_JOBS_ENABLED=false` (default true). Only the primary serves WebSockets; every serve supplies read-only statistics, about and realms from its retained complete snapshot. Stop the primary before its successor starts.
 - The gateway's subdomain-prefix mapping sends `archipelago-ea-stats.<domain>` to `/archipelago-ea-stats/*` and `archipelago-ea-ws-connector.<domain>` to `/archipelago-ea-ws-connector/*`. Route both connector hosts and WebSockets to the primary. Additional host aliases require explicit proxy mappings. The complete standalone mounts sit outside shared path normalization and CORS; root content `/status` remains unchanged. Existing `/ws` and `/archipelago-ea-stats/ws` entrypoints remain, with `/archipelago-ea-ws-connector/ws` available at the connector mount. No public Pulse listener is added. Shared-root `/stats/*` aliases, including `/stats/health`, remain available at the root and are excluded from the standalone Stats mount. Optional WebSocket subprotocol names are echoed in offered order; they never select authentication or enable extended control fields.
-- Key separation: only the gatekeeper holds the LiveKit secret (the message router asks it for a token); the dormant relay implementation requires a room-authority answer and has no production activation; the `multiplayer-hosting` controller holds the authoritative key and no LiveKit secret; scene pods hold no key, only their pod identity token in the supervisor container.
+- Key separation: only the gatekeeper holds the LiveKit secret (the message router asks it for a token); the dormant relay implementation requires a room-authority answer and has no production activation; `multiplayer-hosting` will hold the authoritative key; engines run as a separate user with a scrubbed environment.
 - Configured legacy ownership uses `ARCHIPELAGO_CONTROL_V4_AUDIENCE`. Pulse accepts that audience or `PULSE_V4_AUDIENCE` for its shared NATS control-position bridge; conflicting values fail startup. Neither setting enables public V4 authentication.
 - `DENY_LIST_URL` (or upstream's name `DENYLIST_JSON_URL`) is required in production; `NODE_POSTURE=mirror` defaults it to `https://config.decentraland.org/denylist.json`. Unset, the node warns at start and runs with the list off.
 - `BAN_SWEEP_INTERVAL_MS` (CLI `--ban-sweep-interval-ms`, default 30,000 ms) schedules connected-wallet ban checks after the first interval and on subsequent timer ticks. A tick during an unfinished pass is skipped; passes never overlap and skipped ticks do not accumulate. Checks retain a maximum concurrency of 20. Numeric prefixes are accepted, fractional milliseconds are truncated, and values below 1 or above 2,147,483,647 become 1 ms; an empty or nonnumeric value fails startup. Shutdown stops new passes while the current pass remains owned by the existing job shutdown deadline.
@@ -367,7 +362,7 @@ Types, subjects and caps: `comms::protocol::bus`. Record reviewed channel contra
 | Statistics observation | connector → Pulse | `archipelago.statistics.observations.v2` | ≤64 KiB and broker limit; queue 1,024; 2 s including registration | Pulse incarnation/generation and increasing cursor; at most once; no event retry | `serve` pub, Pulse sub |
 | Statistics changes and recovery | Pulse → every `serve` | `archipelago.statistics.snapshots.v1` | each frame ≤min(64 KiB, broker limit); transfer ≤64 MiB; changes on observation; recovery requested every 5 s at transfer boundaries | finite queued prefix, then complete checkpoint; retain last complete view on gaps | Pulse pub, `serve` sub |
 | Control position | connector → Pulse | `archipelago.control.position.v1` | 640 B | next heartbeat | `serve` pub, Pulse sub |
-| Room event | webhook → every `serve`, `multiplayer-hosting` | `comms.room_events.v1` | 4 KiB; never fails the webhook | duplicates and disorder are harmless (per-sid, leave is final); each replica's 30 s complete LiveKit read; `GET /scene-participants` | `serve` pub and sub, `multiplayer-hosting` controller sub |
+| Room event | webhook → every `serve`, `multiplayer-hosting` | `comms.room_events.v1` | 4 KiB; never fails the webhook | duplicates and disorder are harmless (per-sid, leave is final); each replica's 30 s complete LiveKit read; `GET /scene-participants` | `serve` pub and sub, `multiplayer-hosting` sub |
 
 A publish returns after bounded local SDK acceptance: `Submitted` proves neither broker authorization nor delivery. Require per-process NATS credentials and subject permissions matching the producer/consumer table. Verify deployment enforcement through the private release review.
 
@@ -690,79 +685,11 @@ rollout readiness through the private acceptance review before release.
 As built, hosting is still `worlds::scene_state`: the old own-socket contract (`/ws/{scene}`,
 one in-process V8 isolate per scene), which cannot run current SDK multiplayer scenes. The
 decided target uses the room-participant contract (the server joins the scene's LiveKit room
-as `authoritative-server`) with one pod per scene
-([ADR](../../../../docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md)). The controller and its mint
-endpoint are built (`services/catalyst/multiplayer-hosting`); the supervisor, Pulse's grant
-verification and the engine's control-channel additions are not.
-
-**Controller.** `multiplayer-hosting` runs as its own deployment with two replicas and the
-right to create pods in the scenes namespace only.
-- It starts a pod on the first join for a scene with `authoritativeMultiplayer`, keyed by
-  canonical room and entity hash; the pod name is derived from both, so two replicas cannot
-  start the same scene twice. A redeploy is a new entity hash: a new pod, and the old one drains.
-- It stops a pod 60 s (configurable) after its room empties and drains every pod of an undeployed scene.
-- It keeps no state of its own. On start it rebuilds from the scene pods in the cluster; each pod
-  carries its scene key, realm, base parcel, entity hash and execution id, and the time its room
-  emptied, so a controller restart leaves engines running and the stop deadline survives.
-  Both replicas act on every event: a create of an existing pod name is a no-op and a delete is
-  idempotent. The restart budget reads the pod's own restart status. Start caps, the failure
-  cooldown and the verdict cache are per-replica memory that a restart clears, so two replicas
-allow up to twice the per-replica start cap.
-- It reconciles room occupancy against `GET /scene-participants` on start and periodically,
-  since `comms.room_events.v1` is at most once: a missed leave must not keep a pod forever and a
-  missed join must not leave a room without a server. The webhook publishes each canonical scene
-  and world room join and leave there (`gatekeeper::webhook`).
-- It keeps the legacy guards: 6 starts per 60 s, a restart budget with backoff, a failure
-  cooldown, denied world names, the realm-name check against the entity's own world name and the
-  non-multiplayer verdict cache. Metadata comes from `/content/entities/active` and
-  `/content/contents/{hash}` (5 s timeout, verdict cached per entity hash). An allow-list of
-  worlds gates hosting until it is widened.
-- `/debug/*` answers only signed fetches from configured admin wallets, otherwise 403; local preview is deferred (503).
-
-**Credentials.** The controller holds the authoritative key and mints for scene pods; there is
-no separate minter. It signs `POST /get-server-scene-adapter` for the room adapter (the
-gatekeeper alone holds the LiveKit secret) and signs the 60-minute storage delegations and the
-credits delegations. A pod asks the controller's mint endpoint, which takes no scene parameter:
-the caller is authenticated by its projected service account token, and the controller mints
-only for the scene it assigned to that pod (read from the pod, so either replica answers), after
-re-checking the entity against the content server, rate limited per pod. An admission policy pins
-the scene image and security profile. The engine's control channel carries storage delegations
-only; credits delegations need the engine change in the
-[control-channel contract](multiplayer-hosting-channels.md#engine-control-channel-additions).
-
-**Scene pod.**
-- The engine container runs bevy-explorer `headless --orchestrated` with a guest wallet and no
-  credentials, pointed at this deployment's services by per-service URL overrides
-  (`--<service> <url>`); accepting `--gateway` in headless is a follow-up. The one engine change left: report a room joined only once LiveKit confirms it.
-- The supervisor container holds the pod identity token, bridges the engine's stdin/stdout control
-  channel, sends the pod's single `add-scene` (re-sent with a fresh adapter only to re-dial the
-  same scene's room), answers delegation requests from the mint endpoint, maps `scene-live`,
-  `scene-broken` and fatal refusals to pod readiness and exit codes, and exports the scene's
-  `@scene-log` and `@scene-stats` lines over OTLP with the legacy per-scene rate limit.
-- Isolation: a dedicated, tainted node pool on ARM64; the restricted pod security level; network
-  policy that admits only LiveKit, Pulse, the mint endpoint, the telemetry collector and public
-  endpoints; non-root, read-only root filesystem, no capabilities, no privilege escalation; and
-  the engine's Landlock and seccomp sandbox. Scenes on one node share its kernel, an accepted
-  limit to revisit before hosting arbitrary creators' scenes.
-- Sizing: request 384 MiB and 0.25 CPU, limit 512 MiB, from a one-scene idle run on ARM64 (flat
-  300 to 370 MiB, about 0.11 core); a run with players is pending. One-scene pods pass a small
-  `--scene-threads`.
-
-**Code.** The controller is the crate and binary `services/catalyst/multiplayer-hosting` (not
-linked by `serve`), using `kube` and `k8s-openapi`; the supervisor is a Rust binary in the catalyst
-workspace. Channel contracts (pod metadata, mint endpoint, control-channel additions, Pulse grant,
-telemetry export): [multiplayer-hosting-channels.md](multiplayer-hosting-channels.md).
-
-**Telemetry.** A collector in the cluster alone holds the store's writer credentials, overwrites
-scene labels from the sending pod's identity and enforces the per-scene daily quota. The store is
-a ClickHouse instance in the cluster with the legacy tables and 7-day retention. The creator
-insights service is the existing multiplayer scenes insights service, deployed in the cluster as
-its own horizontally scalable deployment with reader credentials only; it keeps the legacy contract
-(signed fetch, logs, live tail, metrics, executions) and is ported only if it needs real code changes.
-
-**Shared rules.**
+as `authoritative-server`):
+- `multiplayer-hosting`, a comms service run as one instance, starts a server on the first joined event for a scene with `authoritativeMultiplayer`, stops it 60 s after the room empties, reconciles against `GET /scene-participants`, keys servers by canonical room and entity hash (a redeploy drains the old one), allows 6 starts per 60 s, and pushes room tokens and 60-minute storage delegations to the engine. Metadata comes from `/content/entities/active` and `/content/contents/{hash}` (5 s timeout, verdict cached per entity hash). `/debug/*` answers only signed fetches from configured admin wallets, otherwise 403; local preview is deferred (503).
+- The runtime is upstream bevy-explorer `headless --orchestrated`, unpatched and keyless, one engine per world. The one engine change left, as an upstream PR: report a room joined only once LiveKit confirms it.
 - Presence, world capacity and the room-empty rule exclude `authoritative-server`.
-- Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener handshake only from `AUTHORITATIVE_SERVER_ADDRESS` and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), and refuses every listener with neither; the parcel scope is not yet enforced, and a keyless engine pod has no listener credential yet. The decided fix is a controller-signed scene-listener grant bound to the engine's session address ([contract](multiplayer-hosting-channels.md#pulse-scene-listener-grant)); with it, `PULSE_SCENE_LISTENER_WALLETS` is a development path only. Verify this requirement through the private acceptance review.
+- Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener handshake only from `AUTHORITATIVE_SERVER_ADDRESS` and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), and refuses every listener with neither; the parcel scope is not yet enforced. Verify this requirement through the private acceptance review.
 
 ## Acceptance evidence
 

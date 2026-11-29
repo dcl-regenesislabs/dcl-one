@@ -156,9 +156,11 @@ reads its first command.
 }
 ```
 
-`pulseGrant` is required when the engine runs as a Pulse scene listener with `--orchestrated`.
-Without it the engine does not open a listener session and emits
-`{"type":"error","scene":…,"error":"pulse grant missing"}`. Re-sending `add-scene` for a running
+The scene pod starts the engine with `--orchestrated --require-pulse-grant`. With
+`--require-pulse-grant`, `pulseGrant` is required: without it the engine opens no listener session
+and emits `{"type":"error","scene":…,"error":"pulse grant missing"}`, and the listener announces
+only the scene its grant covers. Without the flag the engine ignores `pulseGrant` and listens as
+before. Re-sending `add-scene` for a running
 scene to re-dial its room keeps the credits assignment and grant unless the command carries new ones.
 
 **Credits renewal.** It mirrors storage: the engine emits
@@ -173,8 +175,10 @@ listener session (first connect or reconnect) with a grant that expires within 5
 engine emits `{"type":"pulse-grant-request","scene":"<hash>"}`. The supervisor answers
 `{"type":"pulse-grant-response","sceneId":"<hash>","grant":{"payload":…,"signature":…}}`.
 When Pulse refuses a grant (disconnect 20), the engine emits
-`{"type":"pulse-grant-rejected","scene":"<hash>"}`, discards the grant and asks for a new one.
-A second refusal of a fresh grant is reported as `scene-broken`.
+`{"type":"pulse-grant-rejected","scene":"<hash>"}`, discards the grant it sent (a newer one that
+arrived meanwhile is kept and tried) and asks for a new one, repeating the request every 30 s
+until one arrives. A second refusal of a fresh grant is reported as `scene-broken`. A listener
+that needs a grant never stops for good on reason 20: it waits for the next grant.
 
 ## Pulse scene-listener grant
 
@@ -186,12 +190,24 @@ session address. Pulse verifies it and pins it for the session.
 ```
 Decentraland scene listener grant
 Version: 1
-Realm: <realm, lowercased>
+Realm: <realm>
 SceneId: <entity hash>
 Session: <engine address, 0x-prefixed lowercase hex>
-Parcels: <x,y;x,y;…, the entity's parcels, sorted by x then y>
+Rects: <x1,y1,x2,y2;x1,y1,x2,y2;…>
 Expiration: <RFC 3339, UTC>
 ```
+
+- `Realm` is the realm string exactly as that realm's `/about` reports it, the string Pulse
+  partitions players on. Pulse compares it exactly; case is not folded.
+- `Rects` lists the entity's parcels as inclusive rectangles: non-overlapping, sorted by `x1`
+  then `y1`, `x1 <= x2` and `y1 <= y2`. Build them the way the engine splits a scene's parcels:
+  take the parcels in `(x, y)` order; from each parcel not yet covered, extend `y2` while the next
+  parcel up is uncovered, then extend `x2` one whole column at a time while every parcel of the
+  next column from `y1` to `y2` is uncovered. Their total area is at most
+  `PULSE_SCENE_LISTENER_MAX_PARCELS`.
+- The payload is at most 1536 bytes, which keeps the handshake inside Pulse's 4096-byte
+  message. Pulse refuses a larger grant with disconnect reason 20. A scene of about 3,500 parcels
+  in an irregular shape takes 53 rectangles and about 920 bytes.
 
 **Signature.** EIP-191 `personal_sign` over the payload bytes by the authoritative key, as
 `0x`-prefixed 65-byte hex. Pulse recovers the signer and requires it to equal
@@ -222,8 +238,10 @@ Field 3 stays unused.
 
 **Scope rules.**
 - Handshake: the AoI must name exactly the grant's realm, and every parcel rectangle must lie
-  inside the grant's parcels. Otherwise Pulse refuses the session with disconnect reason 20.
-- `SceneListenerUpdate`: rectangles outside the grant are clipped to it; the update is applied
+  inside the grant's rectangles. Otherwise Pulse refuses the session with disconnect reason 20.
+- `SceneListenerUpdate`: the update is validated, priced against the budget and capped at
+  `PULSE_SCENE_LISTENER_MAX_PARCELS` rectangles as sent (otherwise disconnect 19). Rectangles outside
+  the grant are then clipped to it, overlaps are counted once; the update is applied
   and `pulse_scene_listener_aoi_clipped_total` counts it; an update clipped to nothing leaves the
   listener observing nothing. The grant pinned at the handshake applies for the whole session, even
   past its expiry.
@@ -237,6 +255,9 @@ same grant, and dials again once a new grant arrives.
 **Development path.** `PULSE_SCENE_LISTENER_WALLETS` stays as an unscoped allow-list for local
 development: a listed wallet is admitted without a grant. Production deployments leave it
 unset, and Pulse logs a warning at startup when it is set.
+
+**Authoritative address.** `AUTHORITATIVE_SERVER_ADDRESS` itself is also admitted as a listener
+without a grant, with no scope: it is the key that signs grants.
 
 ## Telemetry export
 

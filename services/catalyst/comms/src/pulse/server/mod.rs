@@ -698,10 +698,7 @@ impl PulseServer {
             };
         };
 
-        if scope
-            .as_ref()
-            .is_some_and(|scope| !scope.admits(&self.encoder, &req.aoi))
-        {
+        if scope.as_ref().is_some_and(|scope| !scope.admits(&req.aoi)) {
             crate::pulse::metrics::handshake("legacy", "grant_out_of_scope");
             return self.refuse_listener_grant(peer);
         }
@@ -784,7 +781,15 @@ impl PulseServer {
             .and_then(|state| state.scene_listener_scope.clone());
         let aoi = match &scope {
             Some(scope) => {
-                let (clipped, cut) = scope.clip(&self.encoder, &req.aoi);
+                // priced and capped as sent, so clipping work stays within the budget
+                let enforce_budget = self.enforces_listener_budget(peer, &req.aoi);
+                let rects: usize = req.aoi.iter().map(|a| a.parcel_rects.len()).sum();
+                if rects > self.max_scene_listener_parcels
+                    || !self.listener_aoi_priced(&req.aoi, enforce_budget)
+                {
+                    return self.refuse_listener_update(peer);
+                }
+                let (clipped, cut) = scope.clip(&req.aoi);
                 if cut {
                     crate::pulse::metrics::scene_listener_aoi_clipped();
                 }
@@ -803,13 +808,7 @@ impl PulseServer {
             self.build_listener(&aoi, enforce_budget)
         };
         let Some(updated) = updated else {
-            if let Some(state) = self.peers.get_mut(&peer) {
-                state.connection_state = PeerConnectionState::PendingDisconnect;
-            }
-            return Action::Reject {
-                reply: None,
-                reason: DisconnectReason::InvalidSceneListenerField,
-            };
+            return self.refuse_listener_update(peer);
         };
 
         let Some(state) = self.peers.get_mut(&peer) else {
@@ -862,55 +861,22 @@ impl PulseServer {
         aoi: &[SceneListenerAoi],
         enforce_budget: bool,
     ) -> Option<SceneListenerState> {
-        if aoi.is_empty() {
+        if !self.listener_aoi_priced(aoi, enforce_budget) {
             return None;
         }
 
-        let max_budget = i64::try_from(self.max_scene_listener_parcels).unwrap_or(i64::MAX);
-        let realm_cost = i64::try_from(SCENE_LISTENER_REALM_BUDGET_COST).unwrap_or(i64::MAX);
         let world_parcels = usize::try_from(self.encoder.max_index_exclusive()).unwrap_or(0);
-        let mut budget: i64 = 0;
         let mut parcels_by_realm: HashMap<String, std::collections::HashSet<i32>> =
             HashMap::with_capacity(aoi.len());
         let mut cell_keys = std::collections::HashSet::new();
 
         for realm_aoi in aoi {
             let realm = &realm_aoi.realm;
-            if realm.is_empty() {
-                return None;
-            }
-            if !validate::realm_length(realm, self.max_realm_length) {
-                return None;
-            }
-            if parcels_by_realm.contains_key(realm) {
-                return None;
-            }
-            if realm_aoi.parcel_rects.is_empty() {
-                return None;
-            }
-
-            budget += realm_cost;
-            if enforce_budget && budget > max_budget {
-                return None;
-            }
-
-            let mut realm_area: i64 = 0;
-            for r in &realm_aoi.parcel_rects {
-                if r.min_x > r.max_x || r.min_z > r.max_z {
-                    return None;
-                }
-                if !self.encoder.is_valid_coordinate(r.min_x, r.min_z)
-                    || !self.encoder.is_valid_coordinate(r.max_x, r.max_z)
-                {
-                    return None;
-                }
-                let area = (r.max_x - r.min_x + 1) as i64 * (r.max_z - r.min_z + 1) as i64;
-                realm_area += area;
-                budget += area;
-                if enforce_budget && budget > max_budget {
-                    return None;
-                }
-            }
+            let realm_area: i64 = realm_aoi
+                .parcel_rects
+                .iter()
+                .map(|r| (r.max_x - r.min_x + 1) as i64 * (r.max_z - r.min_z + 1) as i64)
+                .sum();
 
             let mut parcels = std::collections::HashSet::with_capacity(
                 usize::try_from(realm_area).map_or(world_parcels, |a| a.min(world_parcels)),
@@ -936,6 +902,56 @@ impl PulseServer {
         }
 
         Some(SceneListenerState::new(parcels_by_realm, cell_keys))
+    }
+
+    /// Every realm and rect of an announcement valid, and the whole priced within the budget
+    /// (waived with `enforce_budget` false), before any expansion work.
+    fn listener_aoi_priced(&self, aoi: &[SceneListenerAoi], enforce_budget: bool) -> bool {
+        if aoi.is_empty() {
+            return false;
+        }
+        let max_budget = i64::try_from(self.max_scene_listener_parcels).unwrap_or(i64::MAX);
+        let realm_cost = i64::try_from(SCENE_LISTENER_REALM_BUDGET_COST).unwrap_or(i64::MAX);
+        let mut budget: i64 = 0;
+        let mut realms = std::collections::HashSet::with_capacity(aoi.len());
+        for realm_aoi in aoi {
+            let realm = &realm_aoi.realm;
+            if realm.is_empty()
+                || !validate::realm_length(realm, self.max_realm_length)
+                || !realms.insert(realm.as_str())
+                || realm_aoi.parcel_rects.is_empty()
+            {
+                return false;
+            }
+            budget += realm_cost;
+            if enforce_budget && budget > max_budget {
+                return false;
+            }
+            for r in &realm_aoi.parcel_rects {
+                if r.min_x > r.max_x
+                    || r.min_z > r.max_z
+                    || !self.encoder.is_valid_coordinate(r.min_x, r.min_z)
+                    || !self.encoder.is_valid_coordinate(r.max_x, r.max_z)
+                {
+                    return false;
+                }
+                budget += (r.max_x - r.min_x + 1) as i64 * (r.max_z - r.min_z + 1) as i64;
+                if enforce_budget && budget > max_budget {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn refuse_listener_update(&mut self, peer: u32) -> Action {
+        if let Some(state) = self.peers.get_mut(&peer) {
+            state.connection_state = PeerConnectionState::PendingDisconnect;
+        }
+        Action::Reject {
+            reply: None,
+            reason: DisconnectReason::InvalidSceneListenerField,
+        }
     }
 
     /// Resolved once per announcement, handshake and update alike, from the address bound at

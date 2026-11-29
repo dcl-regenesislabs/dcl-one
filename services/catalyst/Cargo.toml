@@ -102,6 +102,11 @@ todo = "deny"
 unimplemented = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
+# A silently truncated, wrapped or rounded cast is a bug.
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+cast_precision_loss = "deny"
 
 [workspace.dependencies]
 # The shared crates in ../../library, named once here so members write

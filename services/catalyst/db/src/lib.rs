@@ -1,11 +1,3 @@
-// A silently truncated, wrapped or rounded cast is a bug.
-#![deny(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_precision_loss
-)]
-
 pub mod schema_migrate;
 
 use parking_lot::Mutex;

@@ -1,19 +1,22 @@
-//! The scene pod spec and the cluster calls on it. Two containers share one volume for the
-//! engine's control FIFOs: the engine (no credentials, no service account token) and the
-//! supervisor (the projected mint and telemetry tokens and the pod's annotations through the
-//! downward API). Both are non-root with a read-only root filesystem, no capabilities and no
-//! privilege escalation, under the restricted pod security level.
+//! The scene pod spec and the cluster calls on it. The supervisor runs as a native sidecar (an
+//! init container with `restartPolicy: Always`, so it is up before the engine) and creates the
+//! engine's control FIFOs on a volume both mount; the engine container only redirects its
+//! streams to them. The engine holds no credentials and no service account token; the
+//! supervisor holds the projected mint and telemetry tokens and reads the pod's annotations
+//! through the downward API. Both are non-root with a read-only root filesystem, no
+//! capabilities and no privilege escalation, under the restricted pod security level.
 
 use std::collections::BTreeMap;
 
 use k8s_openapi::api::core::v1::{
     Capabilities, Container, ContainerStatus, DownwardAPIProjection, DownwardAPIVolumeFile,
-    EmptyDirVolumeSource, EnvVar, ObjectFieldSelector, Pod, PodSecurityContext, PodSpec,
-    ProjectedVolumeSource, ResourceRequirements, SeccompProfile, SecurityContext,
+    EmptyDirVolumeSource, EnvVar, HTTPGetAction, ObjectFieldSelector, Pod, PodSecurityContext,
+    PodSpec, Probe, ProjectedVolumeSource, ResourceRequirements, SeccompProfile, SecurityContext,
     ServiceAccountTokenProjection, Toleration, Volume, VolumeMount, VolumeProjection,
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
 
 use crate::assignment::{ANNOTATION_ROOM_EMPTY_SINCE, Assignment};
@@ -24,13 +27,21 @@ pub const SUPERVISOR: &str = "supervisor";
 pub const MINT_AUDIENCE: &str = "multiplayer-hosting-mint";
 pub const TELEMETRY_AUDIENCE: &str = "scene-telemetry";
 pub const TOKEN_EXPIRATION_SECS: i64 = 600;
+/// The supervisor's defaults (`scene-supervisor` `config.rs`), set explicitly.
 pub const CONTROL_DIR: &str = "/run/scene-control";
-pub const PODINFO_DIR: &str = "/etc/scene";
-pub const TOKENS_DIR: &str = "/var/run/secrets/multiplayer-hosting";
-pub const MINT_TOKEN_FILE: &str = "mint-token";
-pub const TELEMETRY_TOKEN_FILE: &str = "telemetry-token";
-/// The UID and GID both containers run as.
+pub const STARTS_DIR: &str = "/run/scene-supervisor";
+pub const PODINFO_DIR: &str = "/etc/scene-pod";
+pub const TOKENS_DIR: &str = "/var/run/secrets/tokens";
+pub const SUPERVISOR_PORT: i32 = 9090;
+/// The supervisor's exit codes: 75 `scene-broken` (a counted restart), 78 a fatal mint refusal
+/// or `scene-failed` (the scene cools down).
+pub const EXIT_BROKEN: i32 = 75;
+pub const EXIT_FATAL: i32 = 78;
+/// The UID and GID both containers run as; the FIFOs are 0660, so they share the group.
 pub const RUN_AS: i64 = 65532;
+/// The engine's entrypoint: its arguments follow as `$@`, so none is shell-parsed.
+const ENGINE_SCRIPT: &str =
+    r#"exec headless "$@" <"$SCENE_CONTROL_DIR/ctl.in" >"$SCENE_CONTROL_DIR/ctl.out""#;
 
 /// What the pod spec takes from configuration.
 #[derive(Debug, Clone)]
@@ -48,6 +59,7 @@ pub struct PodTemplate {
     pub tolerations: Vec<crate::config::Toleration>,
     pub mint_url: String,
     pub telemetry_url: Option<String>,
+    pub env: Option<String>,
 }
 
 impl PodTemplate {
@@ -75,7 +87,20 @@ impl PodTemplate {
             tolerations: cli.tolerations.0.clone(),
             mint_url: cli.mint_url.clone(),
             telemetry_url: cli.telemetry_url.clone(),
+            env: cli.env.clone(),
         }
+    }
+
+    /// The engine container's command: `sh -c` redirecting to the FIFOs, then its arguments.
+    pub fn engine_command(&self) -> Vec<String> {
+        let mut command = vec![
+            "sh".to_owned(),
+            "-c".to_owned(),
+            ENGINE_SCRIPT.to_owned(),
+            "headless".to_owned(),
+        ];
+        command.extend(self.engine_args.iter().cloned());
+        command
     }
 
     pub fn pod(&self, assignment: &Assignment) -> Pod {
@@ -102,6 +127,15 @@ impl PodTemplate {
             value: Some(value.into()),
             value_from: None,
         };
+        let probe = |path: &str| Probe {
+            http_get: Some(HTTPGetAction {
+                path: Some(path.into()),
+                port: IntOrString::Int(SUPERVISOR_PORT),
+                ..Default::default()
+            }),
+            period_seconds: Some(5),
+            ..Default::default()
+        };
         let mut limits =
             BTreeMap::from([("memory".to_owned(), Quantity(self.memory_limit.clone()))]);
         if let Some(cpu) = &self.cpu_limit {
@@ -110,8 +144,8 @@ impl PodTemplate {
         let engine = Container {
             name: ENGINE.into(),
             image: Some(self.engine_image.clone()),
-            args: Some(self.engine_args.clone()),
-            env: Some(vec![env("CONTROL_DIR", CONTROL_DIR)]),
+            command: Some(self.engine_command()),
+            env: Some(vec![env("SCENE_CONTROL_DIR", CONTROL_DIR)]),
             resources: Some(ResourceRequirements {
                 requests: Some(BTreeMap::from([
                     ("memory".into(), Quantity(self.memory_request.clone())),
@@ -128,25 +162,45 @@ impl PodTemplate {
             ..Default::default()
         };
         let mut supervisor_env = vec![
-            env("CONTROL_DIR", CONTROL_DIR),
-            env("SCENE_SUPERVISOR_MINT_URL", &self.mint_url),
+            env("MINT_URL", &self.mint_url),
+            env("MINT_TOKEN_PATH", &format!("{TOKENS_DIR}/{MINT_AUDIENCE}")),
             env(
-                "SCENE_SUPERVISOR_MINT_TOKEN_FILE",
-                &format!("{TOKENS_DIR}/{MINT_TOKEN_FILE}"),
+                "TELEMETRY_TOKEN_PATH",
+                &format!("{TOKENS_DIR}/{TELEMETRY_AUDIENCE}"),
             ),
             env(
-                "SCENE_SUPERVISOR_TELEMETRY_TOKEN_FILE",
-                &format!("{TOKENS_DIR}/{TELEMETRY_TOKEN_FILE}"),
+                "SCENE_ANNOTATIONS_PATH",
+                &format!("{PODINFO_DIR}/annotations"),
             ),
-            env("SCENE_SUPERVISOR_PODINFO_DIR", PODINFO_DIR),
+            env("SCENE_CONTROL_DIR", CONTROL_DIR),
+            env(
+                "SCENE_ENGINE_STARTS_PATH",
+                &format!("{STARTS_DIR}/engine-starts"),
+            ),
+            env(
+                "SCENE_SUPERVISOR_BIND",
+                &format!("0.0.0.0:{SUPERVISOR_PORT}"),
+            ),
         ];
         if let Some(url) = &self.telemetry_url {
-            supervisor_env.push(env("SCENE_SUPERVISOR_TELEMETRY_URL", url));
+            supervisor_env.push(env("OTEL_EXPORTER_OTLP_ENDPOINT", url));
+        }
+        if let Some(value) = &self.env {
+            supervisor_env.push(env("ENV", value));
         }
         let supervisor = Container {
             name: SUPERVISOR.into(),
             image: Some(self.supervisor_image.clone()),
+            // A native sidecar: started before the engine, restarted whatever its exit.
+            restart_policy: Some("Always".into()),
             env: Some(supervisor_env),
+            ports: Some(vec![k8s_openapi::api::core::v1::ContainerPort {
+                name: Some("supervisor".into()),
+                container_port: SUPERVISOR_PORT,
+                ..Default::default()
+            }]),
+            readiness_probe: Some(probe("/health/ready")),
+            liveness_probe: Some(probe("/health/live")),
             resources: Some(ResourceRequirements {
                 requests: Some(BTreeMap::from([
                     ("memory".into(), Quantity("32Mi".into())),
@@ -158,16 +212,17 @@ impl PodTemplate {
             security_context: Some(hardened),
             volume_mounts: Some(vec![
                 mount("control", CONTROL_DIR, false),
+                mount("supervisor-state", STARTS_DIR, false),
                 mount("tokens", TOKENS_DIR, true),
                 mount("podinfo", PODINFO_DIR, true),
             ]),
             ..Default::default()
         };
-        let token = |audience: &str, path: &str| VolumeProjection {
+        let token = |audience: &str| VolumeProjection {
             service_account_token: Some(ServiceAccountTokenProjection {
                 audience: Some(audience.into()),
                 expiration_seconds: Some(TOKEN_EXPIRATION_SECS),
-                path: path.into(),
+                path: audience.into(),
             }),
             ..Default::default()
         };
@@ -179,30 +234,22 @@ impl PodTemplate {
             }),
             ..Default::default()
         };
+        let empty = |name: &str, size: &str| Volume {
+            name: name.into(),
+            empty_dir: Some(EmptyDirVolumeSource {
+                medium: None,
+                size_limit: Some(Quantity(size.into())),
+            }),
+            ..Default::default()
+        };
         let volumes = vec![
-            Volume {
-                name: "control".into(),
-                empty_dir: Some(EmptyDirVolumeSource {
-                    medium: None,
-                    size_limit: Some(Quantity("1Mi".into())),
-                }),
-                ..Default::default()
-            },
-            Volume {
-                name: "engine-tmp".into(),
-                empty_dir: Some(EmptyDirVolumeSource {
-                    medium: None,
-                    size_limit: Some(Quantity("256Mi".into())),
-                }),
-                ..Default::default()
-            },
+            empty("control", "1Mi"),
+            empty("supervisor-state", "1Mi"),
+            empty("engine-tmp", "256Mi"),
             Volume {
                 name: "tokens".into(),
                 projected: Some(ProjectedVolumeSource {
-                    sources: Some(vec![
-                        token(MINT_AUDIENCE, MINT_TOKEN_FILE),
-                        token(TELEMETRY_AUDIENCE, TELEMETRY_TOKEN_FILE),
-                    ]),
+                    sources: Some(vec![token(MINT_AUDIENCE), token(TELEMETRY_AUDIENCE)]),
                     default_mode: Some(0o440),
                 }),
                 ..Default::default()
@@ -215,8 +262,6 @@ impl PodTemplate {
                             items: Some(vec![
                                 field("annotations", "metadata.annotations"),
                                 field("labels", "metadata.labels"),
-                                field("name", "metadata.name"),
-                                field("uid", "metadata.uid"),
                             ]),
                         }),
                         ..Default::default()
@@ -235,7 +280,8 @@ impl PodTemplate {
                 ..Default::default()
             },
             spec: Some(PodSpec {
-                containers: vec![engine, supervisor],
+                init_containers: Some(vec![supervisor]),
+                containers: vec![engine],
                 volumes: Some(volumes),
                 service_account_name: Some(self.service_account.clone()),
                 automount_service_account_token: Some(false),
@@ -243,9 +289,8 @@ impl PodTemplate {
                 host_network: Some(false),
                 host_pid: Some(false),
                 host_ipc: Some(false),
-                // An engine crash restarts in place (a new `engineStart`); a supervisor that
-                // exits 0 (the scene was superseded) completes the pod.
-                restart_policy: Some("OnFailure".into()),
+                // The engine restarts even after exit 0: a supervisor restart closes its stdin.
+                restart_policy: Some("Always".into()),
                 termination_grace_period_seconds: Some(15),
                 node_selector: (!self.node_selector.is_empty()).then(|| self.node_selector.clone()),
                 tolerations: (!self.tolerations.is_empty()).then(|| {
@@ -289,9 +334,10 @@ fn runtime_default() -> SeccompProfile {
 pub enum Health {
     Running,
     Terminating,
-    /// The supervisor exited 0 (the scene was superseded).
+    /// The supervisor last exited 0: the scene was superseded.
     Completed,
-    /// The pod failed, or its containers restarted past the budget.
+    /// The pod failed, the supervisor refused fatally (78), or its containers restarted past
+    /// the budget: the scene cools down.
     Failed,
 }
 
@@ -305,51 +351,46 @@ pub fn health(pod: &Pod, restart_budget: i32) -> Health {
         Some("Failed") => return Health::Failed,
         _ => {}
     }
-    let containers = status
-        .and_then(|s| s.container_statuses.as_deref())
-        .unwrap_or_default();
-    let restarts: i32 = containers.iter().map(|c| c.restart_count).sum();
+    // A supervisor restart ends the engine's incarnation too, so the engine's count covers both.
+    let restarts = container_status(pod, ENGINE).map_or(0, |c| c.restart_count);
     if restarts > restart_budget {
         return Health::Failed;
     }
-    // Under `OnFailure` a container that exited 0 is not restarted: the supervisor's exit 0 is
-    // the scene's end; an engine that exited 0 alone (its stdin closed by a failing
-    // supervisor) cannot run again.
-    let clean = |name: &str| {
-        containers
-            .iter()
-            .any(|c| c.name == name && exited_cleanly(c))
+    match container_status(pod, SUPERVISOR).and_then(last_exit) {
+        Some(EXIT_FATAL) => Health::Failed,
+        Some(0) => Health::Completed,
+        _ => Health::Running,
+    }
+}
+
+/// The exit code of the container's current termination, else its last one.
+fn last_exit(c: &ContainerStatus) -> Option<i32> {
+    let terminated = |s: &Option<k8s_openapi::api::core::v1::ContainerState>| {
+        s.as_ref()?.terminated.as_ref().map(|t| t.exit_code)
     };
-    if clean(SUPERVISOR) {
-        return Health::Completed;
-    }
-    if clean(ENGINE) {
-        return Health::Failed;
-    }
-    Health::Running
+    terminated(&c.state).or_else(|| terminated(&c.last_state))
 }
 
-fn exited_cleanly(c: &ContainerStatus) -> bool {
-    c.state
-        .as_ref()
-        .and_then(|s| s.terminated.as_ref())
-        .is_some_and(|t| t.exit_code == 0)
-}
-
-pub fn container_status<'a>(pod: &'a Pod, name: &str) -> Option<&'a ContainerStatus> {
-    pod.status
-        .as_ref()?
-        .container_statuses
-        .as_ref()?
+fn statuses(pod: &Pod) -> impl Iterator<Item = &ContainerStatus> {
+    let status = pod.status.as_ref();
+    let regular = status.and_then(|s| s.container_statuses.as_deref());
+    let init = status.and_then(|s| s.init_container_statuses.as_deref());
+    regular
+        .unwrap_or_default()
         .iter()
-        .find(|c| c.name == name)
+        .chain(init.unwrap_or_default())
+}
+
+/// A container's status, the supervisor's among the init containers.
+pub fn container_status<'a>(pod: &'a Pod, name: &str) -> Option<&'a ContainerStatus> {
+    statuses(pod).find(|c| c.name == name)
 }
 
 pub fn container_image<'a>(pod: &'a Pod, name: &str) -> Option<&'a str> {
-    pod.spec
-        .as_ref()?
-        .containers
+    let spec = pod.spec.as_ref()?;
+    spec.containers
         .iter()
+        .chain(spec.init_containers.as_deref().unwrap_or_default())
         .find(|c| c.name == name)?
         .image
         .as_deref()
@@ -482,10 +523,11 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_holds_no_credentials() {
+    fn the_engine_holds_no_credentials_and_reads_its_fifos() {
         let pod = template().pod(&assignment());
         let spec = pod.spec.as_ref().unwrap();
         assert_eq!(spec.automount_service_account_token, Some(false));
+        assert_eq!(spec.containers.len(), 1);
         let engine = &spec.containers[0];
         assert_eq!(engine.name, ENGINE);
         let mounts: Vec<_> = engine
@@ -497,8 +539,12 @@ mod tests {
             .collect();
         assert_eq!(mounts, ["control", "engine-tmp"]);
         assert_eq!(
-            engine.args.as_ref().unwrap(),
+            engine.command.as_ref().unwrap(),
             &[
+                "sh",
+                "-c",
+                r#"exec headless "$@" <"$SCENE_CONTROL_DIR/ctl.in" >"$SCENE_CONTROL_DIR/ctl.out""#,
+                "headless",
                 "--orchestrated",
                 "--scene-threads",
                 "2",
@@ -506,7 +552,49 @@ mod tests {
                 "https://node.example.org"
             ]
         );
-        let supervisor = &spec.containers[1];
+        assert_eq!(engine.env.as_ref().unwrap()[0].name, "SCENE_CONTROL_DIR");
+    }
+
+    #[test]
+    fn the_supervisor_is_a_native_sidecar_with_the_tokens() {
+        let pod = template().pod(&assignment());
+        let spec = pod.spec.as_ref().unwrap();
+        let supervisor = &spec.init_containers.as_ref().unwrap()[0];
+        assert_eq!(supervisor.name, SUPERVISOR);
+        assert_eq!(supervisor.restart_policy.as_deref(), Some("Always"));
+        let env: BTreeMap<_, _> = supervisor
+            .env
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|e| (e.name.as_str(), e.value.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            env["MINT_TOKEN_PATH"],
+            "/var/run/secrets/tokens/multiplayer-hosting-mint"
+        );
+        assert_eq!(
+            env["TELEMETRY_TOKEN_PATH"],
+            "/var/run/secrets/tokens/scene-telemetry"
+        );
+        assert_eq!(env["SCENE_ANNOTATIONS_PATH"], "/etc/scene-pod/annotations");
+        assert_eq!(env["SCENE_CONTROL_DIR"], "/run/scene-control");
+        assert_eq!(
+            env["SCENE_ENGINE_STARTS_PATH"],
+            "/run/scene-supervisor/engine-starts"
+        );
+        assert_eq!(env["SCENE_SUPERVISOR_BIND"], "0.0.0.0:9090");
+        assert!(env["MINT_URL"].ends_with("/internal/multiplayer-hosting/mint/v1"));
+        assert!(!env.contains_key("OTEL_EXPORTER_OTLP_ENDPOINT"));
+        let ready = supervisor
+            .readiness_probe
+            .as_ref()
+            .unwrap()
+            .http_get
+            .as_ref()
+            .unwrap();
+        assert_eq!(ready.path.as_deref(), Some("/health/ready"));
+        assert_eq!(ready.port, IntOrString::Int(9090));
         assert!(
             supervisor
                 .volume_mounts
@@ -525,14 +613,21 @@ mod tests {
         let sources = tokens.projected.as_ref().unwrap().sources.as_ref().unwrap();
         let mint = sources[0].service_account_token.as_ref().unwrap();
         assert_eq!(mint.audience.as_deref(), Some(MINT_AUDIENCE));
+        assert_eq!(mint.path, MINT_AUDIENCE);
         assert_eq!(mint.expiration_seconds, Some(600));
+        let telemetry = sources[1].service_account_token.as_ref().unwrap();
+        assert_eq!(telemetry.audience.as_deref(), Some(TELEMETRY_AUDIENCE));
     }
 
     #[test]
     fn containers_are_hardened_and_sized() {
         let pod = template().pod(&assignment());
         let spec = pod.spec.unwrap();
-        for c in &spec.containers {
+        for c in spec
+            .containers
+            .iter()
+            .chain(spec.init_containers.as_ref().unwrap())
+        {
             let sc = c.security_context.as_ref().unwrap();
             assert_eq!(sc.allow_privilege_escalation, Some(false));
             assert_eq!(sc.read_only_root_filesystem, Some(true));
@@ -551,25 +646,27 @@ mod tests {
         let toleration = &spec.tolerations.unwrap()[0];
         assert_eq!(toleration.operator.as_deref(), Some("Equal"));
         assert_eq!(toleration.effect.as_deref(), Some("NoSchedule"));
-        assert_eq!(spec.restart_policy.as_deref(), Some("OnFailure"));
+        assert_eq!(spec.restart_policy.as_deref(), Some("Always"));
+        assert_eq!(spec.security_context.unwrap().fs_group, Some(RUN_AS));
     }
 
-    fn with_status(statuses: Vec<ContainerStatus>, phase: &str) -> Pod {
+    fn with_status(engine: ContainerStatus, supervisor: ContainerStatus, phase: &str) -> Pod {
         Pod {
             status: Some(PodStatus {
                 phase: Some(phase.into()),
-                container_statuses: Some(statuses),
+                container_statuses: Some(vec![engine]),
+                init_container_statuses: Some(vec![supervisor]),
                 ..Default::default()
             }),
             ..Default::default()
         }
     }
 
-    fn container(name: &str, restarts: i32, exit: Option<i32>) -> ContainerStatus {
+    fn container(name: &str, restarts: i32, last_exit: Option<i32>) -> ContainerStatus {
         ContainerStatus {
             name: name.into(),
             restart_count: restarts,
-            state: exit.map(|code| ContainerState {
+            last_state: last_exit.map(|code| ContainerState {
                 terminated: Some(ContainerStateTerminated {
                     exit_code: code,
                     ..Default::default()
@@ -581,35 +678,61 @@ mod tests {
     }
 
     #[test]
-    fn health_reads_restarts_and_exits() {
-        let running = with_status(
-            vec![container(ENGINE, 3, None), container(SUPERVISOR, 3, None)],
-            "Running",
+    fn health_reads_the_engine_s_restarts_and_the_supervisor_s_exit() {
+        let pod = |engine, supervisor| with_status(engine, supervisor, "Running");
+        assert_eq!(
+            health(
+                &pod(
+                    container(ENGINE, 6, Some(0)),
+                    container(SUPERVISOR, 6, Some(75))
+                ),
+                6
+            ),
+            Health::Running,
+            "scene-broken restarts are counted, within the budget"
         );
-        assert_eq!(health(&running, 6), Health::Running);
-        let over = with_status(
-            vec![container(ENGINE, 4, None), container(SUPERVISOR, 3, None)],
-            "Running",
+        assert_eq!(
+            health(
+                &pod(
+                    container(ENGINE, 7, Some(1)),
+                    container(SUPERVISOR, 0, None)
+                ),
+                6
+            ),
+            Health::Failed
         );
-        assert_eq!(health(&over, 6), Health::Failed);
-        let done = with_status(
-            vec![
-                container(ENGINE, 0, None),
-                container(SUPERVISOR, 0, Some(0)),
-            ],
-            "Running",
+        assert_eq!(
+            health(
+                &pod(
+                    container(ENGINE, 1, Some(0)),
+                    container(SUPERVISOR, 1, Some(78))
+                ),
+                6
+            ),
+            Health::Failed,
+            "a fatal refusal is not retried"
         );
-        assert_eq!(health(&done, 6), Health::Completed);
-        let orphaned = with_status(
-            vec![
-                container(ENGINE, 0, Some(0)),
-                container(SUPERVISOR, 1, None),
-            ],
-            "Running",
+        assert_eq!(
+            health(
+                &pod(
+                    container(ENGINE, 1, Some(0)),
+                    container(SUPERVISOR, 1, Some(0))
+                ),
+                6
+            ),
+            Health::Completed,
+            "superseded"
         );
-        assert_eq!(health(&orphaned, 6), Health::Failed);
-        let crashed = with_status(vec![container(ENGINE, 0, Some(1))], "Running");
-        assert_eq!(health(&crashed, 6), Health::Running);
-        assert_eq!(health(&with_status(vec![], "Failed"), 6), Health::Failed);
+        assert_eq!(
+            health(
+                &with_status(
+                    container(ENGINE, 0, None),
+                    container(SUPERVISOR, 0, None),
+                    "Failed"
+                ),
+                6
+            ),
+            Health::Failed
+        );
     }
 }

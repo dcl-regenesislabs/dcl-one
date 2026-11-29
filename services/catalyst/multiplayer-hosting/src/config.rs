@@ -30,7 +30,7 @@ pub struct Cli {
     pub worlds_content_url: String,
 
     /// The namespace scene pods run in; the controller creates pods nowhere else.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_NAMESPACE")]
+    #[arg(long, env = "MULTIPLAYER_HOSTING_NAMESPACE", default_value = "scenes")]
     pub namespace: String,
 
     /// The service account scene pods run as; a mint token from any other is refused.
@@ -95,6 +95,10 @@ pub struct Cli {
     /// The telemetry collector's OTLP endpoint, handed to the supervisor when set.
     #[arg(long, env = "MULTIPLAYER_HOSTING_TELEMETRY_URL")]
     pub telemetry_url: Option<String>,
+
+    /// The deployment's `ENV`, handed to the supervisor when set.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_ENV")]
+    pub env: Option<String>,
 
     /// The in-cluster mint listener.
     #[arg(

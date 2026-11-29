@@ -80,7 +80,14 @@ async fn create_pod(State(w): State<Shared>, Json(mut pod): Json<Value>) -> Resp
         .iter()
         .map(|c| json!({"name": c["name"], "image": c["image"], "imageID": c["image"], "ready": true, "restartCount": 0}))
         .collect();
-    pod["status"] = json!({"phase": "Running", "containerStatuses": statuses});
+    let init: Vec<Value> = pod["spec"]["initContainers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| json!({"name": c["name"], "image": c["image"], "imageID": c["image"], "ready": true, "restartCount": 0}))
+        .collect();
+    pod["status"] =
+        json!({"phase": "Running", "containerStatuses": statuses, "initContainerStatuses": init});
     w.pods.insert(name, pod.clone());
     (StatusCode::CREATED, Json(pod)).into_response()
 }
@@ -494,6 +501,14 @@ async fn unpinned_terminating_and_superseded_pods_are_refused() {
     );
     h.edit_pod(SCENE_A, |pod| {
         pod["spec"]["containers"][0]["image"] = json!(ENGINE);
+        pod["spec"]["initContainers"][0]["image"] = json!("registry.example.org/supervisor:latest");
+    });
+    assert_eq!(
+        h.mint(&token, want.clone()).await.1["error"],
+        "image-not-pinned"
+    );
+    h.edit_pod(SCENE_A, |pod| {
+        pod["spec"]["initContainers"][0]["image"] = json!(SUPERVISOR);
         pod["status"]["containerStatuses"][0]["imageID"] =
             json!("registry.example.org/engine@sha256:ffff");
     });

@@ -116,7 +116,7 @@ pub fn prometheus_builder() -> PrometheusBuilder {
 }
 
 pub fn install() -> anyhow::Result<PrometheusHandle> {
-    Ok(Registry::new(&[FAMILIES])?.install(PrometheusBuilder::new())?)
+    Registry::new(&[FAMILIES])?.install(PrometheusBuilder::new())
 }
 
 /// Ready once a reconciliation pass has completed.

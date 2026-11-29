@@ -254,6 +254,9 @@ impl Controller {
         if self.guards.known_not_multiplayer(&target.entity_hash) {
             return Start::Refused(Refusal::NotMultiplayer);
         }
+        if self.guards.known_too_large(&target.entity_hash) {
+            return Start::Refused(Refusal::TooManyParcels);
+        }
         if self
             .guards
             .cooling_down(&target.entity_hash, Instant::now())
@@ -275,6 +278,20 @@ impl Controller {
         if !entity.multiplayer {
             self.guards.remember_not_multiplayer(&target.entity_hash);
             return Start::Refused(Refusal::NotMultiplayer);
+        }
+        // Pulse refuses a listener grant over its parcel budget.
+        if let Err(first) = self
+            .guards
+            .parcels(&target.entity_hash, entity.parcels.len())
+        {
+            if first {
+                tracing::warn!(
+                    scene = target.entity_hash,
+                    parcels = entity.parcels.len(),
+                    "not hosting a scene over the parcel cap"
+                );
+            }
+            return Start::Refused(Refusal::TooManyParcels);
         }
         // The event's realm is bound to the entity's own world, never trusted alone.
         if target.realm != GENESIS_REALM && entity.world_name.as_deref() != Some(&target.realm) {

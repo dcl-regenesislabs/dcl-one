@@ -1,7 +1,8 @@
 //! The legacy service's start guards, in this replica's memory (a restart clears them, and two
 //! replicas allow twice the start cap): the realms hosted and denied, a cap on pod starts per
-//! window, a cooldown after a scene's pod failed, and the cache of entities known not to be
-//! multiplayer (an entity hash's metadata never changes).
+//! window, a cooldown after a scene's pod failed, a cap on a scene's parcels (Pulse's listener
+//! budget), and the caches of entities known not to be multiplayer or too large (an entity
+//! hash's metadata never changes).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -9,6 +10,8 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 pub const VERDICT_CACHE_MAX: usize = 10_000;
+/// Pulse's default `PULSE_SCENE_LISTENER_MAX_PARCELS`.
+pub const DEFAULT_MAX_SCENE_PARCELS: usize = 4096;
 
 /// World names compare without `.dcl.eth`, lowercase.
 fn normalize_world(name: &str) -> String {
@@ -24,6 +27,7 @@ pub enum Refusal {
     NotAllowed,
     Denied,
     NotMultiplayer,
+    TooManyParcels,
     Cooldown,
     StartCap,
 }
@@ -34,6 +38,7 @@ impl Refusal {
             Refusal::NotAllowed => "not_allowed",
             Refusal::Denied => "denied",
             Refusal::NotMultiplayer => "not_multiplayer",
+            Refusal::TooManyParcels => "too_many_parcels",
             Refusal::Cooldown => "cooldown",
             Refusal::StartCap => "start_cap",
         }
@@ -49,7 +54,35 @@ pub struct Guards {
     cooldown: Duration,
     starts: Mutex<VecDeque<Instant>>,
     cooling: Mutex<HashMap<String, Instant>>,
-    not_multiplayer: Mutex<(HashSet<String>, VecDeque<String>)>,
+    not_multiplayer: Verdicts,
+    max_parcels: usize,
+    too_large: Verdicts,
+}
+
+/// Entity hashes with a fixed verdict, bounded by evicting the oldest.
+#[derive(Default)]
+struct Verdicts(Mutex<(HashSet<String>, VecDeque<String>)>);
+
+impl Verdicts {
+    fn contains(&self, hash: &str) -> bool {
+        self.0.lock().0.contains(hash)
+    }
+
+    /// Whether `hash` was not there yet.
+    fn insert(&self, hash: &str) -> bool {
+        let mut guard = self.0.lock();
+        let (set, order) = &mut *guard;
+        if !set.insert(hash.to_owned()) {
+            return false;
+        }
+        order.push_back(hash.to_owned());
+        if order.len() > VERDICT_CACHE_MAX
+            && let Some(oldest) = order.pop_front()
+        {
+            set.remove(&oldest);
+        }
+        true
+    }
 }
 
 impl Guards {
@@ -77,8 +110,16 @@ impl Guards {
             cooldown,
             starts: Mutex::default(),
             cooling: Mutex::default(),
-            not_multiplayer: Mutex::default(),
+            not_multiplayer: Verdicts::default(),
+            max_parcels: DEFAULT_MAX_SCENE_PARCELS,
+            too_large: Verdicts::default(),
         }
+    }
+
+    /// The most parcels a hosted scene may have.
+    pub fn with_max_parcels(mut self, max_parcels: usize) -> Self {
+        self.max_parcels = max_parcels;
+        self
     }
 
     /// The realm checks that need no entity: `realm` is a world name or `main`.
@@ -94,20 +135,24 @@ impl Guards {
     }
 
     pub fn known_not_multiplayer(&self, hash: &str) -> bool {
-        self.not_multiplayer.lock().0.contains(hash)
+        self.not_multiplayer.contains(hash)
     }
 
     pub fn remember_not_multiplayer(&self, hash: &str) {
-        let mut guard = self.not_multiplayer.lock();
-        let (set, order) = &mut *guard;
-        if set.insert(hash.to_owned()) {
-            order.push_back(hash.to_owned());
-            if order.len() > VERDICT_CACHE_MAX
-                && let Some(oldest) = order.pop_front()
-            {
-                set.remove(&oldest);
-            }
+        self.not_multiplayer.insert(hash);
+    }
+
+    pub fn known_too_large(&self, hash: &str) -> bool {
+        self.too_large.contains(hash)
+    }
+
+    /// Refuses a scene over the parcel cap and caches the verdict; `Err(true)` the first time
+    /// this hash is refused, so the caller logs it once.
+    pub fn parcels(&self, hash: &str, count: usize) -> Result<(), bool> {
+        if count <= self.max_parcels {
+            return Ok(());
         }
+        Err(self.too_large.insert(hash))
     }
 
     pub fn cooling_down(&self, hash: &str, now: Instant) -> bool {
@@ -202,6 +247,17 @@ mod tests {
         assert!(g.cooling_down("a", t0 + Duration::from_secs(59)));
         assert!(!g.cooling_down("a", t0 + Duration::from_secs(60)));
         assert!(!g.cooling_down("b", t0));
+    }
+
+    #[test]
+    fn a_scene_over_the_parcel_cap_is_refused_and_cached() {
+        let g = guards("*").with_max_parcels(4);
+        assert_eq!(g.parcels("small", 4), Ok(()));
+        assert!(!g.known_too_large("small"));
+        assert_eq!(g.parcels("big", 5), Err(true));
+        assert_eq!(g.parcels("big", 5), Err(false), "logged once");
+        assert!(g.known_too_large("big"));
+        assert_eq!(guards("*").parcels("x", DEFAULT_MAX_SCENE_PARCELS), Ok(()));
     }
 
     #[test]

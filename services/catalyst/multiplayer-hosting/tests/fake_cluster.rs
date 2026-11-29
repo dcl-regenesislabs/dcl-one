@@ -710,3 +710,25 @@ async fn a_world_scene_starts_only_for_its_own_world() {
         "livekit:wss://livekit.example.org?access_token=scene:boedo.dcl.eth:bafkreiworld"
     );
 }
+
+#[tokio::test]
+async fn a_scene_over_the_parcel_cap_gets_no_pod() {
+    let mut h = harness().await;
+    // Each fake Genesis scene has two parcels.
+    h.controller.guards = Guards::new(
+        "main",
+        "",
+        6,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+    )
+    .with_max_parcels(1);
+    h.controller.handle_event(&join(SCENE_A)).await;
+    assert!(h.pod(SCENE_A).is_none());
+    let target = Target::of("main", SCENE_A).unwrap();
+    assert_eq!(
+        h.controller.ensure(&target, false).await,
+        Start::Refused(catalyst_multiplayer_hosting::guards::Refusal::TooManyParcels)
+    );
+    assert!(h.controller.guards.known_too_large(SCENE_A));
+}

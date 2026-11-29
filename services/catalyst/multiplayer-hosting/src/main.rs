@@ -91,7 +91,8 @@ async fn main() -> anyhow::Result<()> {
             cli.start_cap,
             Duration::from_secs(cli.start_window_secs),
             Duration::from_secs(cli.failure_cooldown_secs),
-        ),
+        )
+        .with_max_parcels(cli.max_scene_parcels as usize),
         cli.empty_grace(),
         cli.restart_budget,
     ));

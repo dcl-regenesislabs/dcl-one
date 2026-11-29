@@ -168,6 +168,11 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_CREDITS_DELEGATION_TTL_MINUTES", default_value_t = 15, value_parser = clap::value_parser!(u64).range(6..=15))]
     pub credits_delegation_ttl_minutes: u64,
 
+    /// The most parcels a hosted scene may have: Pulse's `PULSE_SCENE_LISTENER_MAX_PARCELS`.
+    /// A larger scene gets no pod.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_MAX_SCENE_PARCELS", default_value_t = 4096, value_parser = clap::value_parser!(u32).range(1..))]
+    pub max_scene_parcels: u32,
+
     /// Room events handled at once; past it an event is dropped and reconciliation recovers.
     #[arg(long, env = "MULTIPLAYER_HOSTING_EVENT_CONCURRENCY", default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
     pub event_concurrency: u32,
@@ -338,6 +343,7 @@ pub(crate) mod tests {
         assert_eq!(cli.storage_delegation_ttl_minutes, 60);
         assert_eq!(cli.credits_delegation_ttl_minutes, 15);
         assert_eq!(cli.scene_service_account, "scene-pod");
+        assert_eq!(cli.max_scene_parcels, 4096);
     }
 
     #[test]

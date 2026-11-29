@@ -1185,6 +1185,14 @@ async fn the_other_replica_and_a_restart_wait_out_the_cooldown_too() {
         uid,
         "replaced after it"
     );
+    // The replica that did not replace it saw the failure; once it sees the new pod, fresh
+    // joins get its whole start cap again.
+    assert!(h.second.guards.recovering(SCENE_A));
+    h.second.reconcile().await.unwrap();
+    let t0 = std::time::Instant::now();
+    for i in 0..6 {
+        assert!(h.second.guards.take_start(t0, false).is_ok(), "start {i}");
+    }
 }
 
 #[tokio::test]

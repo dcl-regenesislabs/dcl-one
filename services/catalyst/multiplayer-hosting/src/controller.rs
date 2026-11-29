@@ -263,12 +263,16 @@ impl Controller {
         };
         match (kind, pod) {
             (RoomEventKind::Joined, Some(pod)) if pod.metadata.deletion_timestamp.is_none() => {
-                // Unconditional: a clear only keeps the pod, and it changes the resource version
-                // a pending stop is conditioned on. If the stop won, the next pass starts the room.
+                // On this version of the pod: a stop that won (or any other change) fails the
+                // clear, and the room is queued for the next pass, which reads the roster.
                 if pods::empty_since(&pod).is_some()
                     && let Err(error) = self
                         .pods
-                        .set_empty_since(&target.pod_name(), None, None)
+                        .set_empty_since(
+                            &target.pod_name(),
+                            pod.metadata.resource_version.as_deref(),
+                            None,
+                        )
                         .await
                 {
                     tracing::warn!(%error, "clearing room-empty-since");
@@ -601,6 +605,11 @@ impl Controller {
                 } => {
                     if crash_looping {
                         looping.insert(name.to_owned());
+                    }
+                    // A live, unstamped pod: whichever replica replaced it, the scene no longer
+                    // holds back the last start.
+                    if let Some(a) = pods::assignment_of(pod) {
+                        self.guards.replaced(&a.entity_hash);
                     }
                     if clear && let Err(error) = self.pods.set_empty_since(name, rv, None).await {
                         tracing::warn!(%error, pod = name, "clearing room-empty-since");

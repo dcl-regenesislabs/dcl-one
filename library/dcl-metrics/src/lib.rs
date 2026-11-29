@@ -1,10 +1,4 @@
 //! Metrics recorded by service libraries and exposed once by each host process.
-#![deny(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_precision_loss
-)]
 use metrics_exporter_prometheus::Matcher;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

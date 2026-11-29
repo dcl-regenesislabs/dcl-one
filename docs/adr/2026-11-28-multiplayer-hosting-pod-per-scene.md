@@ -131,9 +131,11 @@ with the engine's per-service URL overrides (`--<service> <url>`), not
 `--base-domain`, which composes legacy host names. Accepting `--gateway` in the
 headless engine is a follow-up.
 
-**Insights service.** The existing multiplayer scenes insights service is
-deployed in the cluster first, configured with the store's reader credentials
-and the new store host. It is ported only if it needs real code changes.
+**Insights service.** The insights service is a dcl-one service
+([#2789](https://github.com/decentraland/dcl-one/issues/2789)), not the legacy
+TypeScript one. Its contract is the SDK CLI's `scene-insights` commands and the
+creator docs: signed fetch, logs, live tail served from the store, metrics and
+executions.
 
 **Pulse scene-listener grant.** The controller signs a grant of realm, scene,
 parcels, the engine's session address and expiry with the authoritative key and

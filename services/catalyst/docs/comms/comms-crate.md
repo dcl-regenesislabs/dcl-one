@@ -794,9 +794,10 @@ telemetry export): [multiplayer-hosting-channels.md](multiplayer-hosting-channel
 scene labels from the sending pod's identity. The per-scene daily quota is not built; the open
 proposal enforces it in the store's view chain rather than in the collector. The store is
 a ClickHouse instance in the cluster with the legacy tables and 7-day retention. The creator
-insights service is the existing multiplayer scenes insights service, deployed in the cluster as
-its own horizontally scalable deployment with reader credentials only; it keeps the legacy contract
-(signed fetch, logs, live tail, metrics, executions) and is ported only if it needs real code changes.
+insights service is a dcl-one service ([#2789](https://github.com/decentraland/dcl-one/issues/2789)),
+deployed in the cluster as its own horizontally scalable deployment with reader credentials only; it
+keeps the SDK CLI's contract (signed fetch, logs, live tail, metrics, executions). The legacy
+TypeScript service is not deployed.
 
 **Shared rules.**
 - Presence, world capacity and the room-empty rule exclude `authoritative-server`.

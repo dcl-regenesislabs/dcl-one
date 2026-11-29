@@ -48,9 +48,10 @@ numbers.
   carries the windows of its sampled time summed (`snapshot.hudMainThreadCost`, `null` when none
   arrived).
 - **Hiccup threshold.** The larger of 50 ms and two target frame times: 50 ms at 60 FPS and
-  above, 66.7 ms at a 30 FPS cap, 50 ms uncapped. The target is the session override
-  (`/session_graphics fps`), else the configured one, capped at the monitor's refresh rate under
-  vsync.
+  above, 66.7 ms at a 30 FPS cap, 50 ms uncapped. The target is the configured one, or the run's
+  override (`--fps`, `/fps`, `/session_graphics fps`), capped at the monitor's refresh rate under
+  vsync. A field has one override: the debug panel's 30 FPS limit shows and ends whichever fps
+  override is in force, a launch flag's included, and ending it gives the player's target back.
 - **Frame time breakdown.** Where the previous frame's wall time went, smoothed: the main world's
   schedules (`First` through `Last`), the scene loop until its deadline, the frame limiter's sleep
   (native), the render world's CPU time from `ExtractCommands` on (extraction and the swapchain wait

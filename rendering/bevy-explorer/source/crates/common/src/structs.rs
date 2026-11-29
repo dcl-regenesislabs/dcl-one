@@ -796,6 +796,7 @@ pub enum ConfigValue {
     /// From the preview's `/avatar_demo cap`, past the setting's range ([`NO_AVATAR_CAP`] for
     /// none), with Unlimited Avatars off.
     MaxAvatars {
+        #[serde(serialize_with = "serialize_avatar_cap")]
         count: usize,
         unlimited: bool,
     },
@@ -887,6 +888,14 @@ impl ConfigValue {
     }
 }
 
+/// [`NO_AVATAR_CAP`] as `"all"`, as `/avatar_demo` reports it, since JSON rounds it.
+fn serialize_avatar_cap<S: serde::Serializer>(count: &usize, s: S) -> Result<S::Ok, S::Error> {
+    match *count {
+        NO_AVATAR_CAP => s.serialize_str("all"),
+        count => s.serialize_u64(count as u64),
+    }
+}
+
 /// A value for this run, and the player's value it stands in for.
 #[derive(Clone, PartialEq)]
 pub struct ConfigOverride {
@@ -972,53 +981,62 @@ impl Default for AppConfig {
 
 impl AppConfig {
     /// Use `value` for this run only: its setting is disabled while it holds, and
-    /// [`Self::save`] writes the player's value instead.
+    /// [`Self::save`] writes the player's value instead. A field has one override: a second
+    /// value replaces the first, and ending it gives the player's value back, not the first's.
     pub fn override_for_run(&mut self, value: ConfigValue) {
-        let field = std::mem::discriminant(&value);
+        self.forget_ended_overrides();
         let earlier = self
             .overrides
             .iter()
-            .position(|o| std::mem::discriminant(&o.value) == field)
+            .position(|o| o.value.field() == value.field())
             .map(|ix| self.overrides.remove(ix));
         // a second value for a field stands in for the same player value, not for the first
         let player = match earlier {
-            Some(earlier) if earlier.holds(self) => earlier.player,
-            _ => value.read(self),
+            Some(earlier) => earlier.player,
+            None => value.read(self),
         };
         value.write(self);
-        self.overrides.push(ConfigOverride { value, player });
-    }
-
-    /// End the override of the field `field` matches: it takes the player's value again.
-    pub fn end_override(&mut self, field: impl Fn(&ConfigValue) -> bool) {
-        let (ended, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.overrides)
-            .into_iter()
-            .partition(|o| field(&o.value));
-        self.overrides = kept;
-        for o in ended {
-            if o.holds(self) {
-                o.player.write(self);
-            }
+        // the player's own value is no override: the setting is the player's again
+        if value != player {
+            self.overrides.push(ConfigOverride { value, player });
         }
     }
 
-    /// This run overrides the field `field` matches, e.g. `|v| matches!(v, ConfigValue::Vsync(_))`.
-    pub fn is_overridden(&self, field: impl Fn(&ConfigValue) -> bool) -> bool {
+    /// End the override of `field` (a [`ConfigValue::field`] name): it takes the player's value
+    /// again.
+    pub fn end_override(&mut self, field: &str) {
+        self.forget_ended_overrides();
+        if let Some(ix) = self.overrides.iter().position(|o| o.value.field() == field) {
+            self.overrides.remove(ix).player.write(self);
+        }
+    }
+
+    /// This run overrides `field` (a [`ConfigValue::field`] name).
+    pub fn is_overridden(&self, field: &str) -> bool {
         self.overrides
             .iter()
-            .any(|o| field(&o.value) && o.holds(self))
+            .any(|o| o.value.field() == field && o.holds(self))
+    }
+
+    /// Drop the overrides something else has since written over, so none can hold again later.
+    fn forget_ended_overrides(&mut self) {
+        let overrides = std::mem::take(&mut self.overrides);
+        self.overrides = overrides.into_iter().filter(|o| o.holds(self)).collect();
     }
 
     /// Apply a change the player made (a setting, a preset): it goes to the player's values, and
     /// an override still in force keeps its value for the run, its setting still disabled.
     pub fn change_players<R>(&mut self, change: impl FnOnce(&mut AppConfig) -> R) -> R {
+        self.forget_ended_overrides();
         let mut players = self.saved();
         let result = change(&mut players);
         let mut overrides = std::mem::take(&mut self.overrides);
-        for o in overrides.iter_mut().filter(|o| o.holds(self)) {
+        for o in overrides.iter_mut() {
             o.player = o.value.read(&players);
             o.value.write(&mut players);
         }
+        // a change to the run's own value leaves nothing to override
+        overrides.retain(|o| o.value != o.player);
         players.overrides = overrides;
         *self = players;
         result
@@ -3469,8 +3487,8 @@ mod tests {
         config.override_for_run(ConfigValue::FpsTarget(1000));
 
         assert_eq!(config.graphics.fps_target, 1000);
-        assert!(config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_))));
-        assert!(!config.is_overridden(|v| matches!(v, ConfigValue::Vsync(_))));
+        assert!(config.is_overridden("fps"));
+        assert!(!config.is_overridden("vsync"));
         let saved = config.saved();
         assert_eq!(saved.graphics.fps_target, 60);
     }
@@ -3483,7 +3501,7 @@ mod tests {
         // written directly, not as an override or the player's change
         config.graphics.fps_target = 30;
 
-        assert!(!config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_))));
+        assert!(!config.is_overridden("fps"));
         assert_eq!(config.saved().graphics.fps_target, 30);
     }
 
@@ -3500,14 +3518,14 @@ mod tests {
 
         assert_eq!(config.graphics.fps_target, 1000);
         assert!(!config.graphics.vsync);
-        assert!(config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_))));
+        assert!(config.is_overridden("fps"));
         assert_eq!(config.saved().graphics.fps_target, 30);
         let listed = config
             .run_overrides()
             .map(|(run, player)| (run.field(), serde_json::json!([run, player])))
             .collect::<Vec<_>>();
         assert_eq!(listed, [("fps", serde_json::json!([1000, 30]))]);
-        config.end_override(|v| matches!(v, ConfigValue::FpsTarget(_)));
+        config.end_override("fps");
         assert_eq!(config.graphics.fps_target, 30);
     }
 
@@ -3528,17 +3546,61 @@ mod tests {
     }
 
     #[test]
-    fn a_second_value_for_a_field_keeps_the_players_and_ending_it_restores_that() {
+    fn one_override_per_field_ending_a_second_value_gives_the_players_back_not_the_first() {
         let mut config = AppConfig::default();
         config.graphics.fps_target = 60;
+        // `--fps 1000`, then the host's `/session_graphics fps 30`
         config.override_for_run(ConfigValue::FpsTarget(1000));
         config.override_for_run(ConfigValue::FpsTarget(30));
 
         assert_eq!(config.graphics.fps_target, 30);
         assert_eq!(config.saved().graphics.fps_target, 60);
-        config.end_override(|v| matches!(v, ConfigValue::FpsTarget(_)));
+        config.end_override("fps");
         assert_eq!(config.graphics.fps_target, 60);
-        assert!(!config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_))));
+        assert!(!config.is_overridden("fps"));
+    }
+
+    #[test]
+    fn an_override_to_the_players_value_ends_the_override() {
+        let mut config = AppConfig::default();
+        config.graphics.spring_bones = true;
+        config.override_for_run(ConfigValue::SpringBones(false));
+        config.override_for_run(ConfigValue::SpringBones(true));
+
+        assert!(config.graphics.spring_bones);
+        assert!(!config.is_overridden("spring_bones"));
+        assert_eq!(config.run_overrides().count(), 0);
+    }
+
+    #[test]
+    fn an_override_written_over_does_not_hold_again() {
+        let mut config = AppConfig::default();
+        config.graphics.spring_bones = true;
+        config.override_for_run(ConfigValue::SpringBones(false));
+        // written directly, then the player picks a preset that turns it off
+        config.graphics.spring_bones = true;
+        config.change_players(|players| players.graphics.spring_bones = false);
+
+        assert!(!config.is_overridden("spring_bones"));
+        assert!(!config.saved().graphics.spring_bones);
+    }
+
+    #[test]
+    fn no_avatar_cap_lists_as_all() {
+        let mut config = AppConfig::default();
+        config.override_for_run(ConfigValue::MaxAvatars {
+            count: NO_AVATAR_CAP,
+            unlimited: false,
+        });
+        let (run, player) = config.run_overrides().next().unwrap();
+        assert_eq!(
+            serde_json::to_value(run).unwrap(),
+            serde_json::json!({ "count": "all", "unlimited": false })
+        );
+        assert_eq!(
+            serde_json::to_value(player).unwrap(),
+            serde_json::json!({ "count": 20, "unlimited": false })
+        );
     }
 
     #[test]

@@ -384,13 +384,12 @@ fn demo_command(
         }
         Some(DemoAction::Cap { max }) => {
             // for this run only: the config file keeps the player's cap
-            let cap = |v: &ConfigValue| matches!(v, ConfigValue::MaxAvatars { .. });
             match max {
                 Some(count) => config.override_for_run(ConfigValue::MaxAvatars {
                     count,
                     unlimited: false,
                 }),
-                None => config.end_override(cap),
+                None => config.end_override("max_avatars"),
             }
         }
         Some(DemoAction::Layout { layout }) => creator.layout = layout,
@@ -534,7 +533,7 @@ fn demo_command(
             }
         }
     }
-    cmd.reply_ok(json!({"count":count, "built":built, "shown":shown, "drawn":drawn, "cap":cap_json(config.avatar_cap()), "sessionCap":config.is_overridden(|v| matches!(v, ConfigValue::MaxAvatars { .. })).then(|| cap_json(config.avatar_cap())), "layout":creator.layout.name(), "seed":creator.seed, "maleOnly":creator.male_only, "wearables":creator.wearables.join(","), "catalog":creator.catalog.len(), "emote":creator.emote.as_deref().unwrap_or("none")}).to_string());
+    cmd.reply_ok(json!({"count":count, "built":built, "shown":shown, "drawn":drawn, "cap":cap_json(config.avatar_cap()), "sessionCap":config.is_overridden("max_avatars").then(|| cap_json(config.avatar_cap())), "layout":creator.layout.name(), "seed":creator.seed, "maleOnly":creator.male_only, "wearables":creator.wearables.join(","), "catalog":creator.catalog.len(), "emote":creator.emote.as_deref().unwrap_or("none")}).to_string());
 }
 
 /// Temporarily render a fetched profile's appearance on the local player.

@@ -13,7 +13,7 @@ use common::{
         PERF_FRAME_LIMITER_SLEEP_MS, PERF_MAIN_WORLD_SCHEDULES_MS, PERF_RENDER_WORLD_CPU_MS,
         PERF_SCENE_RUNTIME_LOOP_MS, PERF_SWAPCHAIN_PRESENT_WAIT_MS,
     },
-    structs::{AppConfig, ConfigValue},
+    structs::AppConfig,
 };
 use scene_runner::SceneLoopTiming;
 use serde_json::json;
@@ -122,7 +122,7 @@ pub(super) fn performance_state(
     #[cfg(not(all(feature = "performance-profiler", any(windows, target_os = "linux"))))]
     let system = serde_json::Value::Null;
     let override_fps = config
-        .is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_)))
+        .is_overridden("fps")
         .then_some(config.graphics.fps_target);
     input.reply_ok(
         json!({

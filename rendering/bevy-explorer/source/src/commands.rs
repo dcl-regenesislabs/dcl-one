@@ -233,11 +233,8 @@ pub fn session_graphics(
             input.reply_ok(format!("{setting} set to {value} for this session"));
         }
         _ => {
-            config.end_override(|v| match setting.as_str() {
-                "fps" => matches!(v, ConfigValue::FpsTarget(_)),
-                "grass" => matches!(v, ConfigValue::ParcelGrass(_)),
-                _ => matches!(v, ConfigValue::RenderScale(_)),
-            });
+            // the setting names are the overrides' field names
+            config.end_override(setting);
             input.reply_ok(format!("{setting} back to the player's setting"));
         }
     }
@@ -267,16 +264,19 @@ pub fn run_overrides(
         return;
     };
     if let Some(RunOverridesAction::Clear { field }) = command.action {
-        if field != "all" && !config.run_overrides().any(|(run, _)| run.field() == field) {
-            let fields = config
-                .run_overrides()
-                .map(|(run, _)| run.field())
-                .collect::<Vec<_>>();
-            return input.reply_failed(format!(
-                "{field} is not overridden: use all or one of {fields:?}"
-            ));
+        let fields = config
+            .run_overrides()
+            .map(|(run, _)| run.field())
+            .collect::<Vec<_>>();
+        match field.as_str() {
+            "all" => fields.into_iter().for_each(|f| config.end_override(f)),
+            field if fields.contains(&field) => config.end_override(field),
+            _ => {
+                return input.reply_failed(format!(
+                    "{field} is not overridden: use all or one of {fields:?}"
+                ))
+            }
         }
-        config.end_override(|v| field == "all" || v.field() == field);
     }
     let list = config
         .run_overrides()

@@ -1,4 +1,4 @@
-use common::structs::{AppConfig, ConfigValue};
+use common::structs::AppConfig;
 
 use super::{AppSetting, EnumAppSetting};
 
@@ -51,6 +51,6 @@ impl AppSetting for SpringBonesSetting {
 
     /// Rests while `/spring_bones` sets it for this run.
     fn is_disabled(config: &AppConfig) -> bool {
-        config.is_overridden(|v| matches!(v, ConfigValue::SpringBones(_)))
+        config.is_overridden("spring_bones")
     }
 }

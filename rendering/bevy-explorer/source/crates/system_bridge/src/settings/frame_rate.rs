@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use common::structs::{AppConfig, ConfigValue, UNCAPPED_FPS};
+use common::structs::{AppConfig, UNCAPPED_FPS};
 
 use super::{AppSetting, EnumAppSetting};
 
@@ -40,7 +40,7 @@ impl AppSetting for FpsTargetSetting {
 
     /// Rests while a `--fps` launch flag, `/fps` or the host sets it for this run.
     fn is_disabled(config: &AppConfig) -> bool {
-        config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_)))
+        config.is_overridden("fps")
     }
 
     fn category() -> super::SettingCategory {

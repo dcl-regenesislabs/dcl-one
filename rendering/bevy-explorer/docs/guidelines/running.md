@@ -322,8 +322,10 @@ State, in every build:
   `--scene_log_to_console`), the console commands that set a setting (`/fps`, `/scene_threads`,
   `/fog`, `/impost`, `/impost_multisample`, `/spring_bones`, `/avatar_demo cap`) and the host
   (`/session_graphics`). Their settings show the run's value, disabled; the config file keeps
-  the player's, and a preset or setting changed meanwhile changes the player's. `clear` gives a
-  field the player's value back.
+  the player's, and a preset or setting changed meanwhile changes the player's. A field has one
+  override: a later one replaces the earlier (the host's `/session_graphics fps 30` replaces
+  `--fps`), and `clear`, or ending the later one, gives the player's value back, not the earlier
+  one's. An override to the player's own value ends the override.
 - `/chat_history [count]`: the last chat messages sent and received (200 kept), oldest first,
   with the sender's address and `messageId`, and `total` counting every message so far. Commands,
   emote markers and direct messages are left out; `/dm_history` has those.

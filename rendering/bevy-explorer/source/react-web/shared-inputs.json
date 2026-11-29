@@ -10134,7 +10134,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/graphicsPresets.ts",
-      "sha256": "6a7211d159e83fb4b12e0c0c8f23f77240f4a6a057287068567d60698b129608"
+      "sha256": "f8a710830c5d833c8534db6bb0c3cd8907e842ae90013b883ecb90951cb2ed0a"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/itemPurchase.ts",

@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use common::structs::{AppConfig, ConfigValue};
+use common::structs::AppConfig;
 
 use super::{AppSetting, IntAppSetting};
 
@@ -45,7 +45,7 @@ impl AppSetting for SceneThreadsSetting {
 
     /// Rests while a `--threads` launch flag or `/scene_threads` sets it for this run.
     fn is_disabled(config: &AppConfig) -> bool {
-        config.is_overridden(|v| matches!(v, ConfigValue::SceneThreads(_)))
+        config.is_overridden("scene_threads")
     }
 
     fn category() -> super::SettingCategory {

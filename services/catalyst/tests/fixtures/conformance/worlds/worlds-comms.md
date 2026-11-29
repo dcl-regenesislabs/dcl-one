@@ -7,8 +7,9 @@ presence reads: `POST /worlds/:worldName/comms`, `POST /worlds/:worldName/scenes
 
 Pinned revisions:
 
-- Upstream: `decentraland/worlds-content-server` @ `10af5255bb04a1a28e0c26bd190317c26a6015a9` (2026-10-21).
-- dcl-one: origin/main `2da8b8aea` (2026-11-07), Rust workspace `services/catalyst`.
+- Upstream: `decentraland/worlds-content-server` @ `ebbf8d41d07973e317892067c765107d3512938e` (2026-11-12).
+- dcl-one: origin/main `2da8b8aea` (2026-11-07), Rust workspace `services/catalyst`; WC-28 and the
+  name deny-list rows: the revision that contains this file.
 
 Everything below is from reading the code; a backlog item that a dcl-one test pins names the
 test. Nothing was captured from a live server. Three upstream packages
@@ -53,6 +54,7 @@ Files read:
   - `comms/src/rooms.rs`, `worlds/src/rooms.rs` (`classify_room`, `resolve`, `world_scene`)
   - `comms/src/world_identity.rs` (`WorldName`)
   - `comms/src/access.rs`, `worlds/src/policy.rs` (`readmit`, `setting_access`, `world_admission`)
+  - `worlds/src/core/names.rs` (`NameDenyList`, `BannedNames::allows`)
   - `comms/src/gatekeeper/admission/functions.rs` (`world_secret_refund`)
   - `comms/src/deny_list.rs`
   - `shared/src/livekit.rs`, `../../library/dcl-livekit-token/src/lib.rs`
@@ -140,7 +142,7 @@ Common notes:
 | 6 | GET | `/wallet/:wallet/connected-world` | both mounts → `comms/src/presence/mod.rs` (`connected_world`) | DIVERGENT (intended only) |
 
 Counts: 6 endpoints. MATCH 0, GAP 0, DIVERGENT 6 (3 of them on intended differences only),
-MISSING 0. The three mints keep the decision-order differences of WC-09.
+MISSING 0. The three mints follow upstream's decision order (WC-09).
 
 ---
 
@@ -163,21 +165,22 @@ MISSING 0. The three mints keep the decision-order differences of WC-09.
 
 | step | upstream (`logic/comms/component.ts:68-108`, handler) | dcl-one (`world_mint.rs` `mint`) |
 |---|---|---|
-| 1 | shared-secret world and subject throttled → 429 (`handler:46-52`) | signed fetch |
+| 1 | shared-secret world and subject throttled → 429 (`handler:43-52`; the access setting comes from `getRawWorldRecords`, so a blocked or DAO-listed world still has it) | after the signed fetch, the same non-charging check (`SecretThrottle::is_limited`, `world_mint.rs:521`) → 429, on a world `world_admission` admits (WC-28) |
 | 2 | platform ban (comms-gatekeeper `/users/:a/bans`, fail-open) → 401 | operator block list / platform ban (`admission_ban`) → 401 |
 | 3 | deny list (`DENYLIST_JSON_URL`, 5 min cache, fail-open) → 401 | external deny list → 401 |
-| 4 | `isWorldValid`: a row exists and the owner is not blocked for more than 2 days → else 404 | a name that is not a world key → 404 |
-| 5 | name owner or `checkAccess` → else 401 (403 on a shared-secret world) | unknown or blocked world → 404 |
-| 6 | scene: `getWorldSceneBaseParcelIncludingUndeployed` → else 404 | scene: `SceneId::parse` + `resolve(WorldScene)` (retired scenes included, `worlds/src/rooms.rs:125-143`) → else 404 |
-| 7 | scene: comms-gatekeeper scene ban by base parcel (fail-open) → 401 | `can_access`: platform/device and scene bans (lobby too, WC-10), setting, then owner → 401/403 |
-| 8 | capacity: lobby from the 60 s cached LiveKit status, scenes live, `>= MAX_USERS_PER_WORLD` (100) → 503 | throttle reservation only for an invalid or failed secret (`world_mint.rs:524-544`) → 429 |
-| 9 | token | capacity from the live presence (`admission_occupancy`, ≤5 s sample), fail closed → 503 |
-| 10 | clear the throttle on success | token + `dcl.worldAuthorization` attribute |
+| 4 | `isWorldValid` (`logic/worlds/component.ts:71-89`): the name passes `checkNameDenyList`, a row exists and the owner is not blocked for more than 2 days → else 404 | a name that is not a world key, or a deny-listed, unknown or blocked world (`world_admission`) → 404 (WC-28) |
+| 5 | name owner or `checkAccess` → else 401 (403 on a shared-secret world) | `decide_access` (`can_access`: platform/device and scene bans, setting, then owner; the throttle reservation only for an invalid or failed secret) → 401/403/429 |
+| 6 | scene: `getWorldSceneBaseParcelIncludingUndeployed` → else 404 | scene: `SceneId::parse` + `resolve(WorldScene)` (retired scenes included, `worlds/src/rooms.rs:125-143`); a missing scene answers the world's access (step 5 without the scene) first, then 404 |
+| 7 | scene: comms-gatekeeper scene ban by base parcel (fail-open) → 401 | `decide_access` with the scene: its bans (lobby too, WC-10) → 401 |
+| 8 | capacity: lobby from the 60 s cached LiveKit status, scenes live, `>= MAX_USERS_PER_WORLD` (100) → 503 | capacity from the live presence (`admission_occupancy`, ≤5 s sample), fail closed → 503 |
+| 9 | token | token + `dcl.worldAuthorization` attribute |
+| 10 | clear the throttle on success | clear the throttle when the secret admitted the caller (WC-11) |
 
-The name deny list: upstream `getRawWorldRecords` excludes banned names, but `getBannedNames`
-strips `.dcl.eth` before comparing with full world names (`name-deny-list-checker.ts:51-54`,
-`worlds-manager.ts:344-349`), so it does not refuse `.dcl.eth` worlds on these routes. dcl-one does
-not consult it here either. MATCH in effect.
+The name deny list: `isWorldValid` asks `checkNameDenyList` before the row
+(`logic/worlds/component.ts:71-74`). It refuses a name whose whole lowercased form is in
+`BLOCKED_WORLD_NAMES`, or whose lowercased form without its first `.eth` and `.dcl` is on the DAO
+`banned-names` list (`name-deny-list-checker.ts:45-59`). dcl-one's `world_admission` asks the same
+`NameDenyList` and answers an unknown world (WC-28).
 
 ### Responses
 
@@ -192,7 +195,7 @@ not consult it here either. MATCH in effect.
 | legacy payload, re-spelled declared key | 400 `error` `Invalid chain metadata: expected "secret", got "Secret"` | the same | MATCH (WC-01) |
 | legacy payload, canonical keys; non-canonical `intent` in 6.x | 200 | 200 | MATCH |
 | EIP-1654 chain | lambdas `validate-signature`; 503 `Error connecting to catalyst "<origin>": …` if it cannot be reached | `state.eip1654()` validator; 503 `Error connecting to catalyst: …` | DIVERGENT, intended (worlds-compatibility.md "Signed-fetch refusals") |
-| unknown or blocked world | 404 `{"error":"World \"w\" is invalid or blocked."}` | 404 same text in `error` and `message` | MATCH (+`message`, intended) |
+| unknown, blocked or deny-listed world | 404 `{"error":"World \"w\" is invalid or blocked."}` | 404 same text in `error` and `message` | MATCH (+`message`, intended; deny list WC-28) |
 | world row without scenes | 200 | 200 (lobby canonical when the row exists, `worlds/src/rooms.rs:284-290`) | MATCH |
 | neither owner nor access | 401 `{"error":"You are not allowed to access world \"w\"."}` | 401 same text | MATCH (+`message`) |
 | shared secret wrong or missing | 403 `{"error":"You are not allowed to access world \"w\"."}` | the same (+`message`) | MATCH (WC-06) |
@@ -256,7 +259,7 @@ not consult it here either. MATCH in effect.
 | unsigned | 400 ADR-44 body (exact test) | the same, whatever the room id | MATCH (WC-01, WC-03) |
 | bad metadata | 400 `{"error":"Bad request","message":"Access denied, invalid metadata"}` | the same | MATCH |
 | bad room prefix | 400 `{"error":"Bad request","message":"Invalid room id requested."}` | the same body, after the metadata check | MATCH (WC-03) |
-| unknown world | 404 `{"error":"Not Found","message":"World \"w\" was not found."}` (test) | the same | MATCH (WC-04) |
+| unknown or deny-listed world | 404 `{"error":"Not Found","message":"World \"w\" was not found."}` (test) | the same | MATCH (WC-04, WC-28) |
 | not allowed | 401 `{"error":"Not Authorized","message":"You are not allowed to access world \"w\"."}` | the same | MATCH |
 | shared secret wrong | 401 Not Authorized (test `should use the IP as the rate limit subject` expects 401) | 401 `{"error":"Not Authorized","message":"You are not allowed to access world \"w\"."}` | MATCH (WC-05) |
 | throttled | 429 `{"error":"Too many shared-secret attempts. Try again later."}`, `Retry-After: 60` | the same (+`message`) | MATCH |
@@ -294,7 +297,7 @@ not consult it here either. MATCH in effect.
 | other event or room | 200 `{"message":"Skipping event"}` | 200 empty body | intended (WC-16) |
 | join/leave applied | 200, body = the request body echoed | 200 empty body | intended (WC-16) |
 | effect: NATS | `peer.<identity>.world.join` / `.leave` | `comms.room_events.v1` only | intended (worlds-compatibility.md "Room events"; WC-17) |
-| effect: presence | the in-process `peersRegistry` (feeds `connected-world`) | invalidates the presence generation, which triggers a LiveKit re-read (~5 s); voice, streaming, room metadata and the access log run too | intended (worlds-compatibility.md "Presence from LiveKit"; WC-21) |
+| effect: presence | the in-process `peersRegistry` (feeds `connected-world`) | invalidates the presence generation, which triggers a LiveKit re-read (~5 s), and every `serve` applies the published World join or leave to social online status; voice, streaming, room metadata and the access log run too | intended (worlds-compatibility.md "Presence from LiveKit"; WC-21) |
 
 LiveKit only looks at the status, so the body differences reach no client. A status other than
 2xx on a bad signature (500 here, 401 in dcl-one) is a failure either way.
@@ -312,20 +315,20 @@ LiveKit only looks at the status, so the body differences reach no client. A sta
   - On a LiveKit failure it answers zeros with `lastUpdated` = now (`comms-adapter.ts:165-175`).
 - dcl-one `presence/mod.rs` `live_data` reads the recovered view (`recovery.rs`), polled every
   30 s, or 5–6 s after a webhook hint (`recovery.rs` `spawn_recovery`):
-  - Lobby rooms only (`counts_of`, `presence/mod.rs:231-248`), counting identities other than
+  - Lobby rooms only (`Presence::counts_of`), counting identities other than
     `authoritative-server`.
   - `perWorld` is sorted by name.
-  - `lastUpdated` is the last complete observation, `1970-01-01T00:00:00.000Z` before the first.
-  - After 90 s without a complete observation, `data` is `{"totalUsers":0,"perWorld":[]}` with the
-    old `lastUpdated` (`recovery_tests.rs:134-200`).
+  - `lastUpdated` is the time of the last complete observation.
+  - Before the first complete observation and after 90 s without one, the route answers 503
+    with `Retry-After: 1`. A fresh empty observation answers zero.
 
 | field | upstream | dcl-one | verdict |
 |---|---|---|---|
-| shape | `{data:{totalUsers, perWorld:[{worldName, users}]}, lastUpdated}` | the same (`presence/mod.rs:399-454`) | MATCH |
+| shape | `{data:{totalUsers, perWorld:[{worldName, users}]}, lastUpdated}` | the same | MATCH |
 | lobby-only count | yes | yes | MATCH |
-| `lastUpdated` with no data | now | epoch, or the last success | intended (worlds-compatibility.md "Presence from LiveKit"; WC-20) |
+| LiveKit source unavailable | 200 with zero participants and a new `lastUpdated` | serves the last complete observation until it expires, then 503 | divergent (WC-20) |
 | `perWorld` order | LiveKit list order | name order | intended (WC-20, harmless) |
-| freshness | ≤60 s | ≤30 s, ~5 s after an event; empty after 90 s of failures | intended (WC-20) |
+| freshness | ≤60 s | nominally 30 s, ~5 s after a local webhook hint | intended (WC-20) |
 | one refused room in LiveKit | counted or ignored | left out; the observation publishes (`recovery_tests.rs` `a_refused_room_is_left_out_and_keeps_only_its_own_world_undetermined`) | MATCH (WC-19) |
 | CORS | server CORS | `cors_middleware` | MATCH |
 
@@ -341,13 +344,13 @@ LiveKit only looks at the status, so the body differences reach no client. A sta
   - 200 `{"wallet": <as given>, "world": <lowercase world>}`.
   - 404 `{"error":"Not Found","message":"Wallet <w> is not connected to any world"}`.
 - dcl-one `presence/mod.rs` `connected_world`, `get_peer_world`:
-  - The world comes from the recovered LiveKit view, so all replicas agree.
-  - Every world room counts, scene rooms and ENS worlds included.
+  - Each replica recovers the view from the same LiveKit source.
+  - Scene rooms, including legacy spellings that resolve to a unique catalogue scene, and ENS worlds count.
   - Case-insensitive, `authoritative-server` excluded.
   - A wallet in rooms of two different worlds is in the one it joined last (LiveKit's
-    `joinedAtMs`, else `joinedAt`); two joins at the same instant, or with no join time, answer
-    503 `Connected world could not be decided; retry shortly.`
-  - After 90 s without a complete observation, every wallet is 404.
+    `joinedAtMs`, else `joinedAt`). Equal or missing join times select the first world in name order.
+  - Before the first complete observation and after 90 s without one, the route answers 503
+    with `Retry-After: 1`. A fresh observation with no matching wallet answers 404.
 
 | case | upstream | dcl-one | verdict |
 |---|---|---|---|
@@ -355,7 +358,7 @@ LiveKit only looks at the status, so the body differences reach no client. A sta
 | not connected | 404 `{"error":"Not Found","message":"Wallet 0x… is not connected to any world"}` | the same | MATCH |
 | `/wallet//connected-world` | 404 (router, `@dcl/http-server` body not read) | 404 (no route) | MATCH (body unread) |
 | only in a scene room / an ENS world | 404 | 200 | intended (worlds-compatibility.md "Presence from LiveKit"; WC-21) |
-| in two worlds at once | 200, the last joined | 200, the last joined (503 on a tie) | MATCH (WC-21) |
+| in two worlds at once | 200, the last joined | 200, the last joined, with ties settled by world name | MATCH for distinct join times (WC-21) |
 | right after a join | immediate (on this replica) | after the next observation (~5–35 s) | intended (WC-21) |
 
 ---
@@ -478,30 +481,21 @@ Both trees advertise
      through the mints.
    - Severity: none (closed).
 
-9. **WC-09 · routes 1–2 · decision order.** Status: open for the throttle pre-check and the
-   access-before-scene order; the ban, deny-list and world steps match upstream.
-   - Upstream:
-     1. the throttle pre-check (shared-secret worlds);
-     2. platform ban;
-     3. deny list;
-     4. world valid;
-     5. owner or access;
-     6. scene exists;
-     7. scene ban;
-     8. capacity.
-   - dcl-one (`world_mint.rs` `mint`, `:399-591`): signed fetch, platform ban (`:420-435`), deny
-     list (`:436-437`), a name that is not a world key as an unknown world, 404 (`:439-442`), world
-     valid (`:462-464`), **scene resolve** (`:466-509`), access (bans, setting, owner; `:513-558`),
-     throttle reservation only for a refused or failed secret (`:524-544`), capacity (`:560-568`).
-     Combinations that answer differently:
-     - a platform-banned wallet on a throttled shared-secret world (upstream 429, here 401);
-     - an owner on a throttled shared-secret world (upstream 429, here admitted);
-     - a wallet without access asking for a missing scene (upstream 401, here 404).
-   - Proposed fix: a non-charging throttle check before the platform ban, and access before the
-     scene. Keep the reservation where it is. Both need `can_access` split into the access setting
-     and the scene ban, a change to the one permission core the scene host also uses.
-   - Left: the throttle pre-check and the access/scene order.
-   - Severity: P2.
+9. **WC-09 · routes 1–2 · decision order.** Status: MATCH, no work.
+   - Upstream: the throttle pre-check (shared-secret worlds), platform ban, deny list, world valid,
+     owner or access, scene exists, scene ban, capacity (`world-comms-handler.ts:46-52`,
+     `logic/comms/component.ts:68-108`).
+   - dcl-one (`world_mint.rs` `mint`, `:462`): signed fetch, then on a shared-secret world a
+     throttle check that charges nothing (`SecretThrottle::is_limited`, `:122`, called at `:521`),
+     platform ban, deny list, an unknown or blocked world as 404, then the access
+     (`decide_access`, `:409`) before a missing scene's 404 (`:561`), the scene's bans, capacity.
+     A throttled caller gets 429 before its ban or ownership is looked at, and a caller without
+     access to the world gets 401 for a scene that does not exist. Pinned in `tests/gatekeeper_policy.rs`
+     `the_world_mints_decide_through_the_permission_core_and_throttle_secrets` (a throttled owner, a
+     throttled platform-banned wallet, a missing or malformed scene id asked by a non-member and a
+     member). For a scene that exists, a caller both without access and banned from it gets 401 with the
+     ban's text where upstream's names the access; the status is the same (the one ban model, WC-10).
+   - Severity: none (closed).
 
 10. **WC-10 · route 1 (and 3) · scene bans refuse the lobby.** Status: intended (worlds-compatibility.md "Scene bans in the lobby").
     - Upstream: the lobby checks no scene ban. Only the scene route checks the ban of that
@@ -581,7 +575,8 @@ Both trees advertise
 17. **WC-17 · `/livekit-webhook` · NATS `peer.<identity>.world.join|leave` is not published.** Status: intended (worlds-compatibility.md "Room events").
     - Upstream: `nats.publish('peer.<identity>.world.<join|leave>')` for `.dcl.eth` lobby rooms
       (`livekit-webhook-handler.ts:62`).
-    - dcl-one: `comms.room_events.v1` only.
+    - dcl-one: `comms.room_events.v1` only. Social online status still applies World joins and
+      leaves on every replica (docs/adr/2026-11-21-world-presence-counts-as-online.md).
     - Drop-in impact: a consumer outside this tree on the same NATS that listens for the upstream
       subjects gets nothing. None exists in this tree.
     - Decision: keep. A compatibility publisher is added only if such a consumer is attached.
@@ -591,7 +586,7 @@ Both trees advertise
     - Upstream: `POST /livekit-webhook` at the root.
     - dcl-one: `serve` merges `webhook_router` at the root, under `/worlds-content-server` and under
       `/comms-gatekeeper` (`src/serve.rs:1400-1420`), behind the social writes guard, which keeps
-      `/livekit-webhook` open (`social/src/writes.rs:39-48`). The gateway alias
+      `/livekit-webhook` open (`social/src/writes.rs:38-47`). The gateway alias
       `= /livekit-webhook` → `/comms-gatekeeper$uri` (`infra/gateway/root-aliases.nix:102-108`)
       reaches the same handler. No test builds the whole `serve` router.
     - Severity: none (closed).
@@ -599,18 +594,13 @@ Both trees advertise
 19. **WC-19 · presence (routes 1–3, 5, 6) · a refused LiveKit room.** Status: MATCH, no work.
     - Upstream: `/live-data` and the capacity read take whatever LiveKit lists, prefix-filtered
       (`comms-adapter.ts:144-176`).
-    - dcl-one: `inventory` (`comms/src/presence/recovery.rs:117-193`) leaves out a room that
-      `classify_room` refuses (no catalogue row, an upstream-format `world-scene-room-…` name, an
-      uppercase or ambiguous name) and a canonical room delivered under another spelling. It fails
-      only a scope that could hold the room (`Scope::may_hold`, `presence/mod.rs:52-73`: the exact
-      room, a `w1:` room decoding to the world, or a `world-`, `scene-` or `world-scene-room-` name
-      naming the world). The published observation keeps the refused names, so an admission read of
-      such a world falls back to a scoped read that refuses it (`presence/mod.rs:287-294`). The count
-      is the `comms_presence_refused_rooms` gauge, with a warning naming up to five rooms
-      (`recovery.rs:348-355`). Pinned by `comms/src/presence/recovery_tests.rs`
-      `a_refused_room_is_left_out_and_keeps_only_its_own_world_undetermined` (a stray
-      `world-unknown.dcl.eth`, upstream-format, malformed, ambiguous, legacy and non-canonical
-      rooms).
+    - dcl-one: `inventory` leaves unresolved, malformed and ambiguous names out of public
+      presence. A legacy scene room with a unique catalogue match is visible to
+      `connected-world`. Scoped capacity reads refuse legacy and unresolved rooms that
+      could belong to the requested world or scene. `Scope::may_hold` matches the exact
+      room, a `w1:` room decoding to the world, or a `world-`, `scene-` or
+      `world-scene-room-` name naming the world. `comms_presence_refused_rooms` counts
+      names the public inventory cannot resolve. The recovery tests cover both kinds.
     - Intended (worlds-compatibility.md "Presence from LiveKit"): while such a room could belong to
       a world, that world's mints answer 503.
     - Severity: none (closed).
@@ -621,14 +611,12 @@ Both trees advertise
       - 60 s cache;
       - LiveKit list order;
       - counts every participant.
-    - dcl-one (`presence/mod.rs:231-248,431-454`):
-      - epoch before the first observation;
-      - the last success time with empty data after 90 s;
-      - ≤30 s poll;
+    - dcl-one (`live_data`):
+      - 503 before the first complete observation or when the last one is 90 s old;
+      - 30 s polling interval, with local webhook hints advancing a read;
       - name order;
       - `authoritative-server` excluded.
-    - Decision: keep. A client reading `lastUpdated` as "now" can tell from the epoch that no data
-      is in yet.
+    - A 503 response lets a client distinguish unavailable counts from a confirmed empty world.
     - Severity: P2.
 
 21. **WC-21 · `/wallet/:wallet/connected-world` · source and rules.** Status: MATCH, no work, for the winner; the rest intended (worlds-compatibility.md "Presence from LiveKit").
@@ -636,12 +624,12 @@ Both trees advertise
       - `.dcl.eth` lobby rooms only (the webhook's suffix filter);
       - the last join wins;
       - updated at once on the replica that got the webhook.
-    - dcl-one: the recovered LiveKit view (`presence/mod.rs:201-226` `get_peer_world`):
+    - dcl-one: the recovered LiveKit view (`get_peer_world`):
       - the world of the latest join, from LiveKit's `joinedAtMs`, else `joinedAt`
-        (`shared/src/livekit.rs:448-450,508-515`); a tie, or no join time, answers 503;
-      - scene rooms and ENS worlds included;
+        (`shared/src/livekit.rs`); equal join times settle by world name;
+      - scene rooms, including uniquely resolved legacy names, and ENS worlds included;
       - updated on the next observation (~5–35 s after the event);
-      - consistent across replicas.
+      - 503 when a complete observation is unavailable or expired.
 
       The winner is pinned by `recovery_tests.rs` `a_wallet_in_two_worlds_is_in_the_one_it_joined_last`
       and `shared/src/livekit.rs` `complete_empty_is_distinct_from_invalid_and_duplicate_inventory`.
@@ -701,6 +689,46 @@ Both trees advertise
     - Both trees: `fixed-adapter:signed-login:<baseUrl>/worlds/<lower>/comms`; dcl-one adds the
       SFU-down offline answer (intended).
     - Severity: none (closed). The world area owns `/about`.
+
+28. **WC-28 · routes 1–3 · the name deny list and `BLOCKED_WORLD_NAMES`.** Status: MATCH, intended edge on routes 1–2.
+    - Upstream: `isWorldValid` returns false when `checkNameDenyList` refuses the name
+      (`src/logic/worlds/component.ts:71-74`). That check refuses a name whose whole lowercased form
+      is in `BLOCKED_WORLD_NAMES` (`.env.default:97`, empty; `src/adapters/name-deny-list-checker.ts:8-13,46-49`),
+      then one whose lowercased form without its first `.eth` and `.dcl` is on the DAO
+      `banned-names` list (one-hour cache, an empty list on a fetch failure, `:21-43,50-58`). Routes
+      1–2 reach it through `assertWorldAccess` (`src/logic/comms/component.ts:54-56`) and answer 404
+      `World "w" is invalid or blocked.`; route 3 answers 404 `{"error":"Not Found","message":"World \"w\" was not found."}`
+      right after the room prefix (`src/controllers/handlers/comms-adapter-handler.ts:37-39`).
+    - dcl-one: `Policy::world_admission` answers `WorldAdmission::Unknown` for an existing world the
+      policy's `NameDenyList` refuses (`worlds/src/policy.rs:1446-1475`; the list and its matching
+      are `worlds/src/core/names.rs:31-39,51-54,134-138`). `serve` gives the policy the world
+      reads' list, `BLOCKED_WORLD_NAMES` included (`src/serve.rs:925`), and `CoreState` takes the
+      policy's (`worlds/src/core/mod.rs:322`), so the mints, `/about`, the manifest, the listings
+      and deploy validation read one instance and one hour memo, as upstream shares one
+      `nameDenyListChecker` (`src/components.ts:166`). The three mints answer it as an invalid world
+      (`comms/src/gatekeeper/admission/world_mint.rs:494-503,548-550`), and the scene-host admission
+      and the room recheck, which ask the same `world_admission`, refuse it too
+      (`comms/src/gatekeeper/admission/scene.rs:387,1004`). Pinned by `worlds/src/policy.rs`
+      `world_admission_refuses_a_deny_listed_name` and `tests/gatekeeper_policy.rs`
+      `the_mints_answer_404_for_a_deny_listed_world_name` (a DAO-listed label and a configured
+      whole name: 404 with upstream's bodies on all three routes; a world on neither: 200), and
+      `worlds/src/core/tests.rs` `the_core_and_the_comms_admission_share_one_name_deny_list` (an
+      entry seeded in the core's memo refuses `world_admission` and the manifest at once).
+    - Intended edge (worlds-compatibility.md "Shared-secret throttle"): on routes 1–2, upstream's
+      throttle pre-check reads the access setting through `getRawWorldRecords`
+      (`src/logic/access/component.ts:34-39`, before `isWorldValid` in
+      `src/controllers/handlers/world-comms-handler.ts:43-51`). That read still returns a blocked
+      world and every world the DAO list refuses: it filters by `worlds.name != ALL(getBannedNames())`
+      (`src/adapters/worlds-manager.ts:327-349`), and `getBannedNames` holds the
+      `BLOCKED_WORLD_NAMES` entries whole but each list entry only without its first `.eth` and
+      `.dcl`, case kept (`name-deny-list-checker.ts:61-65`), while `checkNameDenyList` lowercases and
+      strips the world name (`:52-53`). A stored name keeps its `.dcl.eth` or `.eth`, so it never
+      equals a stripped entry: a `<label>.dcl.eth` or `<label>.eth` refused through a listed label,
+      in any case, keeps its access setting there. A subject throttled on such a shared-secret world
+      in the last 60 s gets 429 there and 404 here; a `BLOCKED_WORLD_NAMES` world reads
+      `unrestricted`, runs no throttle and answers 404 in both. Route 3 checks `isWorldValid` before its
+      throttle, as dcl-one does.
+    - Severity: none (closed).
 
 ## Endpoints dcl-one serves in this area that upstream does not
 

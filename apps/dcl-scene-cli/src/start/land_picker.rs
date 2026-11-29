@@ -278,7 +278,7 @@ pub(super) fn land_picker(
             0 => String::new(),
             n => format!(
                 " Parcels inside its {n} estate{} are not included in this list.",
-                plural(n as usize)
+                plural(crate::casts::nonneg_usize(n))
             ),
         };
         return wrap(
@@ -346,7 +346,9 @@ pub(super) fn land_picker(
         })
         .collect();
     let mut notes: Vec<String> = Vec::new();
-    if h.parcels > h.owned.len() as i64 || h.operated > h.operated_coords.len() as i64 {
+    if h.parcels > crate::casts::len_i64(h.owned.len())
+        || h.operated > crate::casts::len_i64(h.operated_coords.len())
+    {
         notes.push(format!("The account reports {} owned and {} operated parcels; {} parcel coordinates are available here.", h.parcels, h.operated, h.coords.len()));
     }
     match r.land_use.as_ref() {
@@ -365,7 +367,7 @@ pub(super) fn land_picker(
         notes.push(format!(
             "Parcels inside {} estate{} are not included in this list.",
             h.estates,
-            plural(h.estates as usize)
+            plural(crate::casts::nonneg_usize(h.estates))
         ));
     }
     if !land_target {
@@ -445,12 +447,12 @@ fn row(prefix: &str, tok: &str, a: &Area, footprint: usize, now: i64, known: boo
         None => bits.push(format!("too small for this {footprint}-parcel scene")),
     }
     let action = if a.holds_scene {
-        r#"<span class="tgt__badge">Scene is here</span>"#.to_string()
+        r#"<span class="u-pill u-pill--default">Scene is here</span>"#.to_string()
     } else if a.fit.is_none() {
-        r#"<span class="tgt__badge">Footprint does not fit</span>"#.to_string()
+        r#"<span class="u-pill u-pill--default">Footprint does not fit</span>"#.to_string()
     } else {
         format!(
-            r#"<form method="post" action="{}/target/base"><input type="hidden" name="token" value="{}"><input type="hidden" name="destination" value="land"><input type="hidden" name="base" value="{x},{y}"><button class="deep__copy" type="submit">Move here</button></form>"#,
+            r#"<form method="post" action="{}/target/base"><input type="hidden" name="token" value="{}"><input type="hidden" name="destination" value="land"><input type="hidden" name="base" value="{x},{y}"><button class="btn btn--secondary btn--sm" type="submit">Move here</button></form>"#,
             esc(prefix),
             esc(tok),
             x = anchor.0,
@@ -508,7 +510,7 @@ fn parcel_inventory(
                 } else if *p != anchor {
                     format!("Move from {},{}", anchor.0, anchor.1)
                 } else {
-                    return format!(r#"<td><form method="post" action="{}/target/base"><input type="hidden" name="token" value="{}"><input type="hidden" name="destination" value="land"><input type="hidden" name="base" value="{},{}"><button class="deep__copy" type="submit">Move here</button></form></td>"#, esc(prefix), esc(tok), anchor.0, anchor.1);
+                    return format!(r#"<td><form method="post" action="{}/target/base"><input type="hidden" name="token" value="{}"><input type="hidden" name="destination" value="land"><input type="hidden" name="base" value="{},{}"><button class="btn btn--secondary btn--sm" type="submit">Move here</button></form></td>"#, esc(prefix), esc(tok), anchor.0, anchor.1);
                 };
                 format!("<td>{label}</td>")
             }).unwrap_or_default();
@@ -556,7 +558,7 @@ mod tests {
 
     fn holdings(coords: &[(i64, i64)]) -> Holdings {
         Holdings {
-            parcels: coords.len() as i64,
+            parcels: crate::casts::len_i64(coords.len()),
             estates: 0,
             operated: 0,
             coords: coords.to_vec(),
@@ -811,7 +813,9 @@ mod tests {
             "pinned once, ranked nowhere: {html}"
         );
         assert!(
-            html.contains("Hexabricks</span><span class=\"tgt__badge\">Scene is here</span>"),
+            html.contains(
+                "Hexabricks</span><span class=\"u-pill u-pill--default\">Scene is here</span>"
+            ),
             "{html}"
         );
         assert!(

@@ -21,16 +21,18 @@ mod room_event;
 mod track_sid;
 mod track_source;
 
+use common::sync::MutexExt;
 use std::{
     error::Error,
     fmt::{Display, Formatter},
     sync::{
         atomic::{AtomicU32, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
 };
 
 use bevy::{platform::collections::HashMap, prelude::*};
+use common::structs::{MicrophoneDevices, MicrophoneInput};
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use media::MediaId;
 use once_cell::sync::OnceCell;
@@ -64,11 +66,23 @@ pub struct RoomOptions {
 }
 
 #[derive(Debug, Clone)]
-pub struct RoomError(pub String);
+pub struct RoomError {
+    message: String,
+    pub status: Option<u16>,
+}
+
+impl From<String> for RoomError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            status: None,
+        }
+    }
+}
 
 impl Display for RoomError {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+        write!(f, "{}", self.message)
     }
 }
 
@@ -172,6 +186,8 @@ impl Default for TrackPublishOptions {
 
 #[derive(Debug, Default)]
 pub struct AudioCaptureOptions {
+    /// Preferred over other inputs while present.
+    pub device_id: Option<String>,
     pub auto_gain_control: Option<bool>,
     pub channel_count: Option<u64>,
     pub echo_cancellation: Option<bool>,
@@ -214,6 +230,18 @@ pub enum DisconnectReason {
     SignalClose = 9,
     /// the room was closed, due to all Standard and Ingress participants having left
     RoomClosed = 10,
+    /// SIP callee did not respond in time
+    UserUnavailable = 11,
+    /// SIP callee rejected the call (busy)
+    UserRejected = 12,
+    /// SIP protocol failure or unexpected response
+    SipTrunkFailure = 13,
+    /// server timed out a participant session
+    ConnectionTimeout = 14,
+    /// media stream failure or media timeout
+    MediaFailure = 15,
+    /// agent encountered an error
+    AgentError = 16,
 }
 
 impl DisconnectReason {
@@ -230,6 +258,12 @@ impl DisconnectReason {
             8 => DisconnectReason::Migration,
             9 => DisconnectReason::SignalClose,
             10 => DisconnectReason::RoomClosed,
+            11 => DisconnectReason::UserUnavailable,
+            12 => DisconnectReason::UserRejected,
+            13 => DisconnectReason::SipTrunkFailure,
+            14 => DisconnectReason::ConnectionTimeout,
+            15 => DisconnectReason::MediaFailure,
+            16 => DisconnectReason::AgentError,
             _ => return None,
         })
     }
@@ -278,6 +312,20 @@ pub enum LivekitCommand {
         request: RequestId,
         options: AudioCaptureOptions,
     },
+    SetLocalAudioEnabled {
+        track: ObjectId,
+        enabled: bool,
+    },
+    /// Moves a live track to another input in place (`None`: the system default).
+    SetLocalAudioDevice {
+        track: ObjectId,
+        device: Option<String>,
+    },
+    StopLocalAudio {
+        request: RequestId,
+        track: ObjectId,
+        release: bool,
+    },
     PublishTrack {
         request: RequestId,
         room: RoomId,
@@ -310,21 +358,55 @@ pub enum LivekitEvent {
         available: bool,
         permission: String,
     },
+    /// The browser's audio inputs changed.
+    MicrophoneDevices(Vec<MicrophoneInput>),
+    /// A local audio track captures from this input: after it is created and after each
+    /// restart, including livekit's fallback when its input ends.
+    MicrophoneTrackInput {
+        track: ObjectId,
+        input: TrackInput,
+    },
+    /// A local audio track was stopped.
+    MicrophoneTrackStopped {
+        track: ObjectId,
+    },
+}
+
+/// The input a local audio track captures from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackInput {
+    /// The browser's device id; `"default"` follows the system default.
+    pub device: String,
+    pub label: String,
+}
+
+/// The input each local audio track captures from, by track, from
+/// [`LivekitEvent::MicrophoneTrackInput`].
+#[derive(Resource, Default, Debug)]
+pub struct MicrophoneTrackInputs(HashMap<ObjectId, TrackInput>);
+
+impl MicrophoneTrackInputs {
+    pub fn get(&self, track: ObjectId) -> Option<&TrackInput> {
+        self.0.get(&track)
+    }
 }
 
 /// The page's answer to a request.
 #[derive(Debug)]
 pub enum Reply {
-    Connect(Result<ConnectedRoom, String>),
+    Connect(Result<ConnectedRoom, RoomError>),
     Close(Result<(), String>),
     PublishData(Result<(), String>),
     LocalAudioTrack(Result<LocalAudioTrack, String>),
+    LocalAudioStopped(Result<(), String>),
     Publish(Result<LocalTrackPublication, String>),
 }
 
 #[derive(Debug)]
 pub struct ConnectedRoom {
+    pub room: RoomId,
     pub name: String,
+    pub metadata: String,
     pub local_participant: LocalParticipant,
 }
 
@@ -338,10 +420,24 @@ static HOST: OnceCell<HostHandle> = OnceCell::new();
 static NEXT_ROOM_ID: AtomicU32 = AtomicU32::new(1);
 static NEXT_REQUEST_ID: AtomicU32 = AtomicU32::new(1);
 /// Engine-side: requests awaiting their [`Reply`].
-static PENDING: Mutex<Option<HashMap<RequestId, oneshot::Sender<Reply>>>> = Mutex::new(None);
-/// Engine-side: each room's event queue (the receiver is what [`Room::connect`] returns).
-static ROOM_EVENTS: Mutex<Option<HashMap<RoomId, mpsc::UnboundedSender<RoomEvent>>>> =
-    Mutex::new(None);
+static PENDING: Mutex<HashMap<RequestId, oneshot::Sender<Reply>>> = Mutex::new(HashMap::new());
+/// Engine-side: a room's event queue (the receiver is what [`Room::connect`] returns) and the
+/// metadata the page last reported for it.
+struct RoomChannel {
+    events: mpsc::UnboundedSender<RoomEvent>,
+    metadata: Arc<Mutex<String>>,
+}
+
+static ROOM_EVENTS: Mutex<HashMap<RoomId, RoomChannel>> = Mutex::new(HashMap::new());
+
+/// Removes its request from [`PENDING`] when dropped; a no-op once the reply was taken.
+struct PendingGuard(RequestId);
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        PENDING.lock_ignore_poison().remove(&self.0);
+    }
+}
 
 fn send_command(command: LivekitCommand) {
     match HOST.get() {
@@ -355,37 +451,42 @@ fn send_command(command: LivekitCommand) {
 /// Sends the command built for a fresh request id and awaits the page's reply.
 async fn request(command: impl FnOnce(RequestId) -> LivekitCommand) -> RoomResult<Reply> {
     let Some(host) = HOST.get() else {
-        return Err(RoomError("no livekit host".to_owned()));
+        return Err(RoomError::from("no livekit host".to_owned()));
     };
     let request = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
     let (sender, receiver) = oneshot::channel();
-    PENDING
-        .lock()
-        .unwrap()
-        .get_or_insert_default()
-        .insert(request, sender);
+    PENDING.lock_ignore_poison().insert(request, sender);
+    let _pending = PendingGuard(request);
     if host.commands.unbounded_send(command(request)).is_err() {
-        return Err(RoomError("livekit host is gone".to_owned()));
+        return Err(RoomError::from("livekit host is gone".to_owned()));
     }
     receiver
         .await
-        .map_err(|_| RoomError("livekit host dropped the request".to_owned()))
+        .map_err(|_| RoomError::from("livekit host dropped the request".to_owned()))
 }
 
-fn register_room_events(room: RoomId) -> mpsc::UnboundedReceiver<RoomEvent> {
+fn register_room_events(room: RoomId) -> (mpsc::UnboundedReceiver<RoomEvent>, Arc<Mutex<String>>) {
     let (sender, receiver) = mpsc::unbounded_channel();
-    ROOM_EVENTS
-        .lock()
-        .unwrap()
-        .get_or_insert_default()
-        .insert(room, sender);
-    receiver
+    let metadata = Arc::new(Mutex::new(String::new()));
+    ROOM_EVENTS.lock_ignore_poison().insert(
+        room,
+        RoomChannel {
+            events: sender,
+            metadata: metadata.clone(),
+        },
+    );
+    (receiver, metadata)
+}
+
+/// Records the metadata the page reported for `room` at connect.
+fn set_room_metadata(room: RoomId, metadata: &str) {
+    if let Some(channel) = ROOM_EVENTS.lock_ignore_poison().get(&room) {
+        metadata.clone_into(&mut channel.metadata.lock_ignore_poison());
+    }
 }
 
 fn unregister_room_events(room: RoomId) {
-    if let Some(rooms) = ROOM_EVENTS.lock().unwrap().as_mut() {
-        rooms.remove(&room);
-    }
+    ROOM_EVENTS.lock_ignore_poison().remove(&room);
 }
 
 pub fn setup_microphone_permission() {
@@ -420,7 +521,7 @@ pub struct LivekitEventReceiver(Option<UnboundedReceiver<LivekitEvent>>);
 pub fn take_event_receiver() -> LivekitEventReceiver {
     let events = HOST
         .get()
-        .and_then(|host| host.events.lock().unwrap().take());
+        .and_then(|host| host.events.lock_ignore_poison().take());
     if events.is_none() {
         warn!("no livekit host: livekit rooms will not connect");
     }
@@ -431,6 +532,8 @@ pub fn take_event_receiver() -> LivekitEventReceiver {
 pub fn dispatch_page_events(
     mut receiver: ResMut<LivekitEventReceiver>,
     mut microphone: ResMut<MicrophoneStatus>,
+    mut microphone_devices: ResMut<MicrophoneDevices>,
+    mut track_inputs: ResMut<MicrophoneTrackInputs>,
 ) {
     let Some(receiver) = receiver.0.as_mut() else {
         return;
@@ -438,11 +541,10 @@ pub fn dispatch_page_events(
     while let Ok(event) = receiver.try_recv() {
         match event {
             LivekitEvent::Reply { request, reply } => {
-                let sender = PENDING
-                    .lock()
-                    .unwrap()
-                    .as_mut()
-                    .and_then(|pending| pending.remove(&request));
+                if let Reply::Connect(Ok(connected)) = &reply {
+                    set_room_metadata(connected.room, &connected.metadata);
+                }
+                let sender = PENDING.lock_ignore_poison().remove(&request);
                 match sender {
                     Some(sender) => {
                         // the requester may have been aborted
@@ -452,14 +554,18 @@ pub fn dispatch_page_events(
                 }
             }
             LivekitEvent::Room { room, event } => {
-                let mut guard = ROOM_EVENTS.lock().unwrap();
-                let Some(sender) = guard.as_mut().and_then(|rooms| rooms.get(&room)) else {
+                let mut rooms = ROOM_EVENTS.lock_ignore_poison();
+                let Some(channel) = rooms.get(&room) else {
                     debug!("event for unknown room {room}: {event:?}");
                     continue;
                 };
-                if sender.send(event).is_err() {
+                // the metadata is written before the event that reports it is forwarded
+                if let RoomEvent::RoomMetadataChanged { metadata } = &event {
+                    channel.metadata.lock_ignore_poison().clone_from(metadata);
+                }
+                if channel.events.send(event).is_err() {
                     // the engine's LivekitRoom is gone
-                    guard.as_mut().unwrap().remove(&room);
+                    rooms.remove(&room);
                 }
             }
             LivekitEvent::Microphone {
@@ -468,6 +574,15 @@ pub fn dispatch_page_events(
             } => {
                 microphone.available = available;
                 microphone.permission = permission;
+            }
+            LivekitEvent::MicrophoneDevices(devices) => {
+                microphone_devices.replace(devices);
+            }
+            LivekitEvent::MicrophoneTrackInput { track, input } => {
+                track_inputs.0.insert(track, input);
+            }
+            LivekitEvent::MicrophoneTrackStopped { track } => {
+                track_inputs.0.remove(&track);
             }
         }
     }

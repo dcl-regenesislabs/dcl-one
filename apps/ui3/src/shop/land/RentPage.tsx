@@ -6,8 +6,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 
-import Button from "../../atoms/Button";
-import type { ShopClient } from "../api/shop";
+import { Button } from "@dcl/one-ui";
+import type { ShopClient } from "@shop/api/shop";
 import { tokenAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";
 import { chainLabel } from "@shop/model/chain";
@@ -19,10 +19,10 @@ import { optionStateText } from "@shop/payment/copy";
 import ManaGuidance, { type GuidanceRevalidation } from "../wallet/ManaGuidance";
 import { BackLink, LandTokenDetails, LandTokenHighlights, LandTokenMap } from "../detail/components/LandBranch";
 import { fetchNftResult, indexOutage, landData } from "./api";
-import { landCategoryOf, landNetwork } from "./contracts";
+import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { erc20Abi, readContract, rpcReader, txHref, type ChainReader } from "./evm";
 import { Mana, shortDateText } from "./format";
-import { BUILDER_LAND_HREF } from "./ManageAsset";
+import { CREATOR_HUB_HREF } from "./ManageAsset";
 import { acceptRentalListing, isOwnedBy, isRentalExecuted, isRentalOpen, pricePerRent, rentalEndDate, type RentalListing, type RentalTxStage } from "./rentals";
 import { fetchTiles, type TilesResult } from "./tiles";
 import { txOutcome, type TxOutcome } from "./txText";
@@ -175,8 +175,8 @@ export default function RentPage(props: RentPageProps) {
           </p>
           <ul className="shop-land-cta-list">
             <li>
-              <a href="/create/scenes">
-                Get creative with the Scene Builder<span>Easily create simpler scenes.</span>
+              <a href={CREATOR_HUB_HREF}>
+                Get creative with the Creator Hub<span>Easily create simpler scenes.</span>
               </a>
             </li>
             <li>
@@ -185,7 +185,7 @@ export default function RentPage(props: RentPageProps) {
               </a>
             </li>
             <li>
-              <a href={BUILDER_LAND_HREF}>
+              <a href={CREATOR_HUB_HREF}>
                 Manage LAND<span>Add an existing scene, or review permissions.</span>
               </a>
             </li>
@@ -332,7 +332,7 @@ export default function RentPage(props: RentPageProps) {
                   ) : null}
                   {phase.kind === "select" ? (
                     <div className="shop-land-actions">
-                      <Button onClick={() => setPhase({ kind: "confirm" })} disabled={!canRent}>
+                      <Button size="md" onClick={() => setPhase({ kind: "confirm" })} disabled={!canRent}>
                         Rent
                       </Button>
                     </div>
@@ -480,10 +480,10 @@ function ConfirmRent({
         I will be the operator of this LAND
       </label>
       <div className="shop-land-actions">
-        <Button type="submit" disabled={!priceMatches || !operatorValid}>
+        <Button size="md" type="submit" disabled={!priceMatches || !operatorValid}>
           Confirm
         </Button>
-        <Button variant="secondary" onClick={onCancel}>
+        <Button size="md" variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
       </div>

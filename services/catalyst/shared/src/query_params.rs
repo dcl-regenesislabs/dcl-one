@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use crate::js::is_js_whitespace;
+
 pub const MAX_PAGE_SIZE: u32 = 1000;
 
 pub const MAX_QUERY_PARAMS: usize = 2000;
@@ -184,20 +186,17 @@ pub fn parse_int_js(s: &str) -> Option<i64> {
     js_parse_int(s, false)
 }
 
-/// JavaScript's `WhiteSpace` and `LineTerminator`, which `parseInt` skips:
-/// Unicode `White_Space` without U+0085, plus U+FEFF.
-fn is_js_whitespace(c: char) -> bool {
-    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
-}
-
 /// The `[start, end)` of JavaScript's `elements.slice(offset, offset +
 /// limit)` over `len` elements: a negative index counts from the end.
 pub fn js_slice_range(len: usize, offset: i64, limit: i64) -> (usize, usize) {
-    let len = len as i64;
+    let len = crate::casts::len_i64(len);
     let js_index = |i: i64| if i < 0 { (len + i).max(0) } else { i.min(len) };
     let (start, end) = (js_index(offset), js_index(offset.saturating_add(limit)));
     if start < end {
-        (start as usize, end as usize)
+        (
+            crate::casts::index_usize(start),
+            crate::casts::index_usize(end),
+        )
     } else {
         (0, 0)
     }
@@ -244,8 +243,9 @@ impl JsPagination {
         let Some((start, end)) = self.bounds() else {
             return 0..0;
         };
-        let len = len as i64;
-        let at = |i: i64| if i < 0 { (len + i).max(0) } else { i.min(len) } as usize;
+        let len = crate::casts::len_i64(len);
+        let at =
+            |i: i64| crate::casts::index_usize(if i < 0 { (len + i).max(0) } else { i.min(len) });
         let (start, end) = (at(start), at(end));
         if start < end { start..end } else { 0..0 }
     }

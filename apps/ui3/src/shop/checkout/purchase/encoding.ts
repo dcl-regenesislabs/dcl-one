@@ -7,56 +7,11 @@
 
 import { encodeAbiParameters, encodeFunctionData, getAbiItem, pad, stringToHex, toFunctionSelector, toHex, type Hex } from "viem";
 
-import type { ShopCoupon } from "@catalyst-api/market/ShopCoupon";
+import { ASSET_TYPE, type ListingCoupon, type SignedTrade, type TradeAssetWire, type TradeChecksWire } from "../lib/trade";
 import { COLLECTION_STORE_ABI, CREDITS_MANAGER_ABI, MARKETPLACE_ABI } from "@shop/checkout/chain/abi";
 
 export { amoyGasOverrides } from "../chain/wallet";
-
-/** The off-chain marketplace asset types (`src/shop/evm/trade.rs`, `ASSET_TYPE_*`). */
-export const ASSET_TYPE = { ERC20: 1, USD_PEGGED_MANA: 2, ERC721: 3, COLLECTION_ITEM: 4 } as const;
-
-export type TradeAssetWire = {
-  assetType: number;
-  contractAddress: string;
-  extra?: string;
-  amount?: string;
-  tokenId?: string;
-  itemId?: string;
-  /** On-chain-shaped assets carry a generic value. */
-  value?: string;
-  beneficiary?: string;
-};
-
-export type TradeChecksWire = {
-  uses: number;
-  /** Stored in milliseconds, signed and checked on chain in seconds. */
-  expiration: number;
-  effective: number;
-  salt: string;
-  contractSignatureIndex: number;
-  signerSignatureIndex: number;
-  allowedRoot?: string;
-  externalChecks?: { contractAddress: string; selector: string; value: string; required: boolean }[];
-};
-
-/** `GET /v1/trades/{id}`: a signed listing, exactly what the marketplace verifies. */
-export type SignedTrade = {
-  id: string;
-  chainId: number;
-  /** The marketplace version the trade was signed for. */
-  contract: string;
-  signer: string;
-  signature: string;
-  network?: string;
-  type?: string;
-  createdAt?: number;
-  checks: TradeChecksWire;
-  sent: TradeAssetWire[];
-  received: TradeAssetWire[];
-};
-
-/** A creator's rate coupon with the Merkle proof for this listing's collection (the catalogue row). */
-export type ListingCoupon = ShopCoupon;
+export { ASSET_TYPE, type ListingCoupon, type SignedTrade, type TradeAssetWire, type TradeChecksWire };
 
 /** The credit fields the CreditsManager spends: a v2 authorization's `credit`. */
 export type SpendableCredit = {
@@ -70,12 +25,16 @@ export type SpendableCredit = {
   contract?: string;
 };
 
-export type CreditPurchase = { trade: SignedTrade; coupon?: ListingCoupon; credits: SpendableCredit[]; maxCreditedValue: string };
+/**
+ * `maxUncreditedValue`, set only on a credits + MANA purchase: the MANA the buyer confirmed paying from the wallet beside
+ * the credits, encoded as given (see `wrapInUseCredits`).
+ */
+export type CreditPurchase = { trade: SignedTrade; coupon?: ListingCoupon; credits: SpendableCredit[]; maxCreditedValue: string; maxUncreditedValue?: string };
 
 /** A CollectionStore mint; `priceWei` is read as late as possible, the store re-validates it on chain. */
 export type StoreItemToBuy = { collection: string; itemId: string; priceWei: string };
 
-export type StorePurchase = { item: StoreItemToBuy; credits: SpendableCredit[]; maxCreditedValue: string; chainId: number };
+export type StorePurchase = { item: StoreItemToBuy; credits: SpendableCredit[]; maxCreditedValue: string; chainId: number; maxUncreditedValue?: string };
 
 const ZERO32 = `0x${"0".repeat(64)}` as Hex;
 
@@ -242,12 +201,17 @@ function randomSalt(): Hex {
   return toHex(bytes);
 }
 
-export type EnvelopeOptions = { now?: () => number; salt?: () => Hex };
+/**
+ * `maxUncreditedValue`: the MANA a credits + MANA purchase pays from the wallet, as the buyer confirmed it; the envelope
+ * encodes it as given, apart from `maxCreditedValue`.
+ */
+export type EnvelopeOptions = { now?: () => number; salt?: () => Hex; maxUncreditedValue?: bigint };
 
 /**
  * The shared useCredits envelope. `maxUncreditedValue` (MANA the buyer pays from the wallet) is derived
  * from the server-sized `maxCreditedValue` minus what the credits hold, never from an item price: a
- * price-derived gap silently charges the difference in MANA.
+ * price-derived gap silently charges the difference in MANA. A credits + MANA purchase names it instead
+ * (`env.maxUncreditedValue`, the gap the buyer confirmed), beside a `maxCreditedValue` that is the credit's own.
  */
 export function wrapInUseCredits(
   opts: { target: string; call: ExternalCallBody; credits: SpendableCredit[]; maxCreditedValue: string },
@@ -256,7 +220,8 @@ export function wrapInUseCredits(
   const now = env.now ?? Date.now;
   const sumAvailable = opts.credits.reduce((acc, c) => acc + BigInt(c.availableAmount), 0n);
   const maxCredited = BigInt(opts.maxCreditedValue);
-  const uncredited = maxCredited - sumAvailable;
+  if (env.maxUncreditedValue !== undefined && env.maxUncreditedValue <= 0n) throw new Error("A credits + MANA purchase names a positive MANA gap");
+  const uncredited = env.maxUncreditedValue ?? maxCredited - sumAvailable;
   return {
     credits: opts.credits.map((c) => ({ value: BigInt(c.amount), expiresAt: BigInt(Math.floor(Number(c.expiresAt))), salt: idToSalt(c.id) })),
     creditsSignatures: opts.credits.map((c) => c.signature as Hex),

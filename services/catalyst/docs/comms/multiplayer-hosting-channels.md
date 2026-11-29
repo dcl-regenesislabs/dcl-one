@@ -86,7 +86,8 @@ a stale UID is refused.
 
 - `want`: one or more items; renewals ask only for what is expiring.
 - `engineAddress`: the engine's session address from its `starting` event; required with
-  `pulse-grant`.
+  `pulse-grant`. It must be `0x` and 40 hex digits; the controller lowercases it. Otherwise the
+  request is refused with 400 `bad-request`.
 - `engineStart`: the engine container's restart count at the time of the request, from the
   supervisor's own count of engine starts. It must equal the pod status's restart count for the
   engine container, so a credits assignment never outlives an engine incarnation.
@@ -107,7 +108,7 @@ a stale UID is refused.
 - `roomAdapter`: the controller obtains it from the gatekeeper's `POST /get-server-scene-adapter`,
   signed with the authoritative key, for the pod's room.
 - `storageDelegation`: the existing world-storage delegation envelope
-  (`wallet/src/delegation.rs`: base64 JSON `{ v: 1, ephemeral, scope }`), 60-minute expiry, for
+  (`rendering/bevy-explorer/source/crates/wallet/src/delegation.rs`: base64 JSON `{ v: 1, ephemeral, scope }`), 60-minute expiry, for
   the pod's world, scene and base parcel.
 - `creditsDelegation`: the same envelope with an `Audience: credits` claim, bound to the pod's
   scene. The assignment is current only while the pod and its engine incarnation are.
@@ -224,10 +225,18 @@ listener session (first connect or reconnect) with a grant that expires within 5
 engine emits `{"type":"pulse-grant-request","scene":"<hash>"}`. The supervisor answers
 `{"type":"pulse-grant-response","sceneId":"<hash>","grant":{"payload":…,"signature":…}}`.
 When Pulse refuses a grant (disconnect 20), the engine emits
-`{"type":"pulse-grant-rejected","scene":"<hash>"}`, discards the grant it sent (a newer one that
-arrived meanwhile is kept and tried) and asks for a new one, repeating the request every 30 s
-until one arrives. A second refusal of a fresh grant is reported as `scene-broken`. A listener
-that needs a grant never stops for good on reason 20: it waits for the next grant.
+`{"type":"pulse-grant-rejected","scene":"<hash>"}` and discards the grant it sent. If a newer
+grant arrived meanwhile, the engine keeps it and dials with it without asking again. Otherwise it
+asks for a new one, repeating the request every 30 s until one arrives. When the next grant is
+refused too, before Pulse accepted any, whether it was asked for or already held, the engine emits
+`scene-broken` and stops asking for that scene. A listener that needs a grant never stops for good
+on reason 20: it waits for the next grant.
+
+The engine answers a `pulse-grant-response` it cannot use with
+`{"type":"error","scene":…,"error":…}`: one with no `sceneId` or no `grant`, one for a scene it
+does not host, one sent without `--require-pulse-grant`, and a grant whose `Expiration` it cannot
+read. An `add-scene` whose `pulseGrant` has an unreadable `Expiration` gets the same error, and
+that grant is not stored.
 
 ## Pulse scene-listener grant
 
@@ -252,16 +261,18 @@ Expiration: <RFC 3339, UTC>
   then `y1`, `x1 <= x2` and `y1 <= y2`. Build them the way the engine splits a scene's parcels:
   take the parcels in `(x, y)` order; from each parcel not yet covered, extend `y2` while the next
   parcel up is uncovered, then extend `x2` one whole column at a time while every parcel of the
-  next column from `y1` to `y2` is uncovered. Their total area is at most
-  `PULSE_SCENE_LISTENER_MAX_PARCELS`.
+  next column from `y1` to `y2` is uncovered. Their total area + 4 is at most
+  `PULSE_SCENE_LISTENER_MAX_PARCELS` (4 is what Pulse charges a realm), so a handshake that
+  announces the whole grant is within the budget.
 - The payload is at most 1536 bytes, which keeps the handshake inside Pulse's 4096-byte
   message. Pulse refuses a larger grant with disconnect reason 20. A scene of about 3,500 parcels
   in an irregular shape takes 53 rectangles and about 920 bytes.
 
 **Signature.** EIP-191 `personal_sign` over the payload bytes by the authoritative key, as
 `0x`-prefixed 65-byte hex. Pulse recovers the signer and requires it to equal
-`AUTHORITATIVE_SERVER_ADDRESS`. Lifetime: 60 minutes; Pulse allows 30 s of clock skew and
-refuses an `Expiration` further ahead than the lifetime.
+`AUTHORITATIVE_SERVER_ADDRESS`. Pulse refuses an `Expiration` more than 60 minutes and 30 s
+ahead of its clock, or more than 30 s behind it. The grant carries no issue time, so this bounds
+how long a grant stays usable from the moment Pulse sees it, not how long ago it was signed.
 
 The controller issues grants with a 55-minute lifetime, under that ceiling with room for
 clock skew. It refuses to start a pod whose grant payload would exceed 1536 bytes.
@@ -281,23 +292,26 @@ message SceneListenerGrant {
 message SceneListenerHandshakeRequest {
   bytes auth_chain = 1;
   repeated SceneListenerAoi aoi = 2;
+  reserved 3;
   uint32 protocol_features = 4;
   SceneListenerGrant grant = 5;
 }
 ```
 
-Field 3 stays unused.
+Field 3 is `reserved`. `SceneListenerGrant` and field 5 exist only in dcl-one, not in upstream
+`decentraland/protocol`.
 
 **Scope rules.**
 - Handshake: the AoI must name exactly the grant's realm, and every parcel rectangle must lie
   inside the grant's rectangles. Otherwise Pulse refuses the session with disconnect reason 20.
-- `SceneListenerUpdate`: the update is validated, priced against the budget and capped at
-  `PULSE_SCENE_LISTENER_MAX_PARCELS` rectangles as sent (otherwise disconnect 19). Rectangles outside
-  the grant are then clipped to it, overlaps are counted once; the update is applied
+- `SceneListenerUpdate`: the update is validated and priced against the parcel budget as sent,
+  overlaps counted per rectangle (otherwise disconnect 19). Rectangles outside the grant are then
+  clipped to it, overlaps are counted once; the update is applied
   and `pulse_scene_listener_aoi_clipped_total` counts it; an update clipped to nothing leaves the
   listener observing nothing. The grant pinned at the handshake applies for the whole session, even
   past its expiry.
-- `PULSE_SCENE_LISTENER_MAX_PARCELS` still applies.
+- `PULSE_SCENE_LISTENER_MAX_PARCELS` still applies, and a granted listener is always priced:
+  `PULSE_IP_LIMITER_WHITELIST` waives the budget only for an unscoped listener.
 
 The engine announces its scene's exact parcels, so a one-scene listener's AoI is the grant's
 rectangles. A scene whose grant fits 1536 bytes stays well inside the engine's announcement

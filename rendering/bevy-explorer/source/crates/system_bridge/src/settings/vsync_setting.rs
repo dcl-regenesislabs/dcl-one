@@ -7,7 +7,7 @@ use bevy::{
     prelude::*,
     window::{PresentMode, PrimaryWindow},
 };
-use common::structs::AppConfig;
+use common::structs::{AppConfig, ConfigValue};
 
 use super::{AppSetting, EnumAppSetting, SettingCategory};
 
@@ -49,6 +49,11 @@ impl AppSetting for VsyncSetting {
 
     fn save(&self, config: &mut AppConfig) {
         config.graphics.vsync = matches!(self, VsyncSetting::On);
+    }
+
+    /// Rests while a `--vsync` launch flag sets it for this run.
+    fn is_disabled(config: &AppConfig) -> bool {
+        config.is_overridden(|v| matches!(v, ConfigValue::Vsync(_)))
     }
 
     fn load(config: &AppConfig) -> Self {

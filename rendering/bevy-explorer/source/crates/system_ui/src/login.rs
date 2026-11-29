@@ -633,7 +633,7 @@ fn process_login_bridge(
             SystemApi::AcceptTerms(sender) => {
                 if !config.terms_accepted() {
                     config.accepted_terms = Some(TERMS_VERSION);
-                    platform::write_config_file(&*config);
+                    config.save();
                 }
                 sender.send(());
             }
@@ -814,7 +814,7 @@ fn process_login_bridge(
                     }
                 };
                 if created {
-                    platform::write_config_file(&*config);
+                    config.save();
                 }
                 let root_address = root.address();
                 let now_millis = web_time::SystemTime::now()
@@ -878,7 +878,7 @@ fn process_login_bridge(
                 current_profile.reset_saves();
             }
             SystemApi::ForgetLogin if forget_login(&mut config) => {
-                platform::write_config_file(&*config);
+                config.save();
             }
             _ => (),
         }
@@ -901,7 +901,7 @@ fn process_login_bridge(
                     &auth,
                     guest_account,
                 ) {
-                    platform::write_config_file(&*config);
+                    config.save();
                 }
                 match ephemeral_key {
                     EphemeralKey::Local(local_wallet) => {

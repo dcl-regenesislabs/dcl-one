@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use bake_scene::DclImposterBakeScenePlugin;
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
-use common::structs::{AppConfig, DebugInfo, SceneLoadDistance};
+use common::structs::{AppConfig, ConfigValue, DebugInfo, SceneLoadDistance};
 use console::DoAddConsoleCommand;
 use render::{DclImposterRenderPlugin, DebugImpostersEnabled, SceneImposter};
 
@@ -81,7 +81,7 @@ fn set_impost_distance(
                 last + (2.0 * mip_size * mip_size).sqrt()
             })
             .unwrap_or(0.0);
-        config.scene_imposter_distances = distances;
+        config.override_for_run(ConfigValue::ImposterDistances(distances));
     }
 }
 
@@ -109,8 +109,10 @@ fn set_impost_multi(
             })
             .clamp(0, 99) as f32
             / 100.0;
-        config.scene_imposter_multisample = multisample != 0.0;
-        config.scene_imposter_multisample_amount = multisample;
+        config.override_for_run(ConfigValue::ImposterMultisample {
+            on: multisample != 0.0,
+            amount: multisample,
+        });
         input.reply_ok("imposter multisample set to {multisample}");
         for e in q.iter() {
             commands.entity(e).despawn();

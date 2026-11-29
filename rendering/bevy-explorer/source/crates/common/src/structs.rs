@@ -778,6 +778,128 @@ pub struct AppConfig {
     /// keep it. never serialized; the field-level default keeps loaded configs false
     #[serde(skip, default)]
     pub is_fresh_user_id: bool,
+    /// The values this run uses in place of the player's, from launch flags, console commands and
+    /// the host. Never serialized: [`Self::save`] writes the player's values in their place.
+    #[serde(skip, default)]
+    pub overrides: Vec<ConfigOverride>,
+}
+
+/// A config value a launch flag, a console command or a host sets for one run. Serialized as
+/// the value alone, for `/run_overrides`.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ConfigValue {
+    FpsTarget(usize),
+    /// From a host, down to [`MIN_HOST_RENDER_SCALE`].
+    RenderScale(f32),
+    ParcelGrass(ParcelGrassSetting),
+    /// From the preview's `/avatar_demo cap`, past the setting's range ([`NO_AVATAR_CAP`] for
+    /// none), with Unlimited Avatars off.
+    MaxAvatars {
+        count: usize,
+        unlimited: bool,
+    },
+    Vsync(bool),
+    Fog(FogSetting),
+    SceneThreads(usize),
+    ImposterDistances(Vec<f32>),
+    ImposterMultisample {
+        on: bool,
+        amount: f32,
+    },
+    ImposterBake(SceneImposterBake),
+    SysinfoVisible(bool),
+    SceneLogToConsole(bool),
+    SpringBones(bool),
+}
+
+impl ConfigValue {
+    fn write(&self, config: &mut AppConfig) {
+        match self {
+            Self::FpsTarget(fps) => config.graphics.fps_target = *fps,
+            Self::RenderScale(scale) => config.graphics.render_scale = *scale,
+            Self::ParcelGrass(grass) => config.parcel_grass_setting = *grass,
+            Self::MaxAvatars { count, unlimited } => {
+                config.max_avatars = *count;
+                config.max_avatars_unlimited = *unlimited;
+            }
+            Self::Vsync(on) => config.graphics.vsync = *on,
+            Self::Fog(fog) => config.graphics.fog = *fog,
+            Self::SceneThreads(threads) => config.scene_threads = *threads,
+            Self::ImposterDistances(distances) => {
+                config.scene_imposter_distances = distances.clone()
+            }
+            Self::ImposterMultisample { on, amount } => {
+                config.scene_imposter_multisample = *on;
+                config.scene_imposter_multisample_amount = *amount;
+            }
+            Self::ImposterBake(bake) => config.scene_imposter_bake = *bake,
+            Self::SysinfoVisible(on) => config.sysinfo_visible = *on,
+            Self::SceneLogToConsole(on) => config.scene_log_to_console = *on,
+            Self::SpringBones(on) => config.graphics.spring_bones = *on,
+        }
+    }
+
+    /// The value `config` holds in the field this one sets.
+    fn read(&self, config: &AppConfig) -> Self {
+        match self {
+            Self::FpsTarget(_) => Self::FpsTarget(config.graphics.fps_target),
+            Self::RenderScale(_) => Self::RenderScale(config.graphics.render_scale),
+            Self::ParcelGrass(_) => Self::ParcelGrass(config.parcel_grass_setting),
+            Self::MaxAvatars { .. } => Self::MaxAvatars {
+                count: config.max_avatars,
+                unlimited: config.max_avatars_unlimited,
+            },
+            Self::Vsync(_) => Self::Vsync(config.graphics.vsync),
+            Self::Fog(_) => Self::Fog(config.graphics.fog),
+            Self::SceneThreads(_) => Self::SceneThreads(config.scene_threads),
+            Self::ImposterDistances(_) => {
+                Self::ImposterDistances(config.scene_imposter_distances.clone())
+            }
+            Self::ImposterMultisample { .. } => Self::ImposterMultisample {
+                on: config.scene_imposter_multisample,
+                amount: config.scene_imposter_multisample_amount,
+            },
+            Self::ImposterBake(_) => Self::ImposterBake(config.scene_imposter_bake),
+            Self::SysinfoVisible(_) => Self::SysinfoVisible(config.sysinfo_visible),
+            Self::SceneLogToConsole(_) => Self::SceneLogToConsole(config.scene_log_to_console),
+            Self::SpringBones(_) => Self::SpringBones(config.graphics.spring_bones),
+        }
+    }
+
+    /// The name `/run_overrides` lists and clears the field by.
+    pub fn field(&self) -> &'static str {
+        match self {
+            Self::FpsTarget(_) => "fps",
+            Self::RenderScale(_) => "render_scale",
+            Self::ParcelGrass(_) => "grass",
+            Self::MaxAvatars { .. } => "max_avatars",
+            Self::Vsync(_) => "vsync",
+            Self::Fog(_) => "fog",
+            Self::SceneThreads(_) => "scene_threads",
+            Self::ImposterDistances(_) => "imposter_distances",
+            Self::ImposterMultisample { .. } => "imposter_multisample",
+            Self::ImposterBake(_) => "imposter_bake",
+            Self::SysinfoVisible(_) => "sysinfo_visible",
+            Self::SceneLogToConsole(_) => "scene_log_to_console",
+            Self::SpringBones(_) => "spring_bones",
+        }
+    }
+}
+
+/// A value for this run, and the player's value it stands in for.
+#[derive(Clone, PartialEq)]
+pub struct ConfigOverride {
+    value: ConfigValue,
+    player: ConfigValue,
+}
+
+impl ConfigOverride {
+    /// The field still holds the run's value. Once something else writes the field directly, that
+    /// value is the player's, and is saved.
+    fn holds(&self, config: &AppConfig) -> bool {
+        self.value.read(config) == self.value
+    }
 }
 
 /// bump to run one-time migrations of the preset-managed settings in existing configs
@@ -843,11 +965,87 @@ impl Default for AppConfig {
             settings_generation: SETTINGS_GENERATION,
             inputs_generation: INPUTS_GENERATION,
             is_fresh_user_id: true,
+            overrides: Vec::new(),
         }
     }
 }
 
 impl AppConfig {
+    /// Use `value` for this run only: its setting is disabled while it holds, and
+    /// [`Self::save`] writes the player's value instead.
+    pub fn override_for_run(&mut self, value: ConfigValue) {
+        let field = std::mem::discriminant(&value);
+        let earlier = self
+            .overrides
+            .iter()
+            .position(|o| std::mem::discriminant(&o.value) == field)
+            .map(|ix| self.overrides.remove(ix));
+        // a second value for a field stands in for the same player value, not for the first
+        let player = match earlier {
+            Some(earlier) if earlier.holds(self) => earlier.player,
+            _ => value.read(self),
+        };
+        value.write(self);
+        self.overrides.push(ConfigOverride { value, player });
+    }
+
+    /// End the override of the field `field` matches: it takes the player's value again.
+    pub fn end_override(&mut self, field: impl Fn(&ConfigValue) -> bool) {
+        let (ended, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.overrides)
+            .into_iter()
+            .partition(|o| field(&o.value));
+        self.overrides = kept;
+        for o in ended {
+            if o.holds(self) {
+                o.player.write(self);
+            }
+        }
+    }
+
+    /// This run overrides the field `field` matches, e.g. `|v| matches!(v, ConfigValue::Vsync(_))`.
+    pub fn is_overridden(&self, field: impl Fn(&ConfigValue) -> bool) -> bool {
+        self.overrides
+            .iter()
+            .any(|o| field(&o.value) && o.holds(self))
+    }
+
+    /// Apply a change the player made (a setting, a preset): it goes to the player's values, and
+    /// an override still in force keeps its value for the run, its setting still disabled.
+    pub fn change_players<R>(&mut self, change: impl FnOnce(&mut AppConfig) -> R) -> R {
+        let mut players = self.saved();
+        let result = change(&mut players);
+        let mut overrides = std::mem::take(&mut self.overrides);
+        for o in overrides.iter_mut().filter(|o| o.holds(self)) {
+            o.player = o.value.read(&players);
+            o.value.write(&mut players);
+        }
+        players.overrides = overrides;
+        *self = players;
+        result
+    }
+
+    /// The overrides in force: this run's value and the player's it stands in for.
+    pub fn run_overrides(&self) -> impl Iterator<Item = (&ConfigValue, &ConfigValue)> {
+        self.overrides
+            .iter()
+            .filter(|o| o.holds(self))
+            .map(|o| (&o.value, &o.player))
+    }
+
+    /// This config as the config file holds it: the player's values, without this run's.
+    pub fn saved(&self) -> Self {
+        let mut saved = self.clone();
+        for o in self.overrides.iter().filter(|o| o.holds(self)) {
+            o.player.write(&mut saved);
+        }
+        saved
+    }
+
+    /// Write [`Self::saved`] to the config file.
+    pub fn save(&self) {
+        platform::write_config_file(&self.saved());
+    }
+
     pub fn terms_accepted(&self) -> bool {
         self.accepted_terms.is_some_and(|v| v >= TERMS_VERSION)
     }
@@ -1223,7 +1421,7 @@ impl GraphicsSettings {
     /// Render Resolution steps in a render scale of 1: one step is 10%.
     pub const RENDER_SCALE_STEPS: i32 = 10;
     /// The lowest Render Resolution a player can choose, in steps (50%). Hosts may go lower for
-    /// the session ([`SessionGraphics::MIN_RENDER_SCALE`]).
+    /// the run ([`MIN_HOST_RENDER_SCALE`]).
     pub const MIN_PLAYER_RENDER_SCALE_STEPS: i32 = 5;
 
     /// The saved render scale at its nearest Render Resolution step within the player's range.
@@ -1298,56 +1496,34 @@ impl GraphicsSettings {
     }
 }
 
-/// Graphics a host page sets for this session only, such as the scene editor's viewport: never
-/// saved, and each one that is set wins over the player's own setting.
-#[derive(Resource, Default, Debug, Clone, PartialEq)]
-pub struct SessionGraphics {
-    pub fps_target: Option<usize>,
-    pub parcel_grass: Option<ParcelGrassSetting>,
-    pub render_scale: Option<f32>,
-    /// Set by the preview's `/avatar_demo cap`, which takes values past the setting's range and
-    /// wins over the player's setting, Unlimited Avatars included.
-    pub max_avatars: Option<usize>,
-}
+/// The lowest render scale a host can set for a run ([`ConfigValue::RenderScale`]). It is below
+/// the player's Render Resolution floor (50%) on purpose: a player needs the world sharp enough
+/// to play in, while a host such as the editor on a weak machine may trade more sharpness for
+/// frame rate.
+pub const MIN_HOST_RENDER_SCALE: f32 = 0.25;
 
-impl SessionGraphics {
-    /// The lowest render scale a host can set. It is below the player's Render Resolution floor
-    /// (50%) on purpose: a player needs the world sharp enough to play in, while a host such as
-    /// the editor on a weak machine may trade more sharpness for frame rate.
-    pub const MIN_RENDER_SCALE: f32 = 0.25;
+/// The value of "no cap" in a Max Avatars count.
+pub const NO_AVATAR_CAP: usize = usize::MAX;
 
-    pub fn fps_target(&self, config: &AppConfig) -> usize {
-        self.fps_target.unwrap_or(config.graphics.fps_target)
-    }
-
-    /// The value of "no cap" in a Max Avatars count.
-    pub const NO_AVATAR_CAP: usize = usize::MAX;
-
-    /// The session's cap if it set one, else no cap when the player turned Max Avatars off, else
-    /// the player's count.
-    pub fn max_avatars(&self, config: &AppConfig) -> usize {
-        self.max_avatars.unwrap_or(if config.max_avatars_unlimited {
-            Self::NO_AVATAR_CAP
+impl AppConfig {
+    /// No cap when Unlimited Avatars is on, else the Max Avatars count.
+    pub fn avatar_cap(&self) -> usize {
+        if self.max_avatars_unlimited {
+            NO_AVATAR_CAP
         } else {
-            config.max_avatars
-        })
+            self.max_avatars
+        }
     }
 
-    /// The frame rate the explorer paces to: the session's target, else the player's, and with
-    /// VSync on no faster than the monitor. VSync only removes tearing, so a lower target still
-    /// applies, and Max ([`UNCAPPED_FPS`]) means the monitor's rate. `refresh_hz`, when known, is
-    /// the monitor's rate rounded up past it (60 Hz gives 61), so at the monitor's rate VSync, not
-    /// the pacer's sleep, sets the frame time.
-    pub fn paced_fps(
-        session: Option<&Self>,
-        config: &AppConfig,
-        refresh_hz: Option<usize>,
-    ) -> usize {
-        let target = session.map_or(config.graphics.fps_target, |session| {
-            session.fps_target(config)
-        });
+    /// The frame rate the explorer paces to: the target, and with VSync on no faster than the
+    /// monitor. VSync only removes tearing, so a lower target still applies, and Max
+    /// ([`UNCAPPED_FPS`]) means the monitor's rate. `refresh_hz`, when known, is the monitor's
+    /// rate rounded up past it (60 Hz gives 61), so at the monitor's rate VSync, not the pacer's
+    /// sleep, sets the frame time.
+    pub fn paced_fps(&self, refresh_hz: Option<usize>) -> usize {
+        let target = self.graphics.fps_target;
         match refresh_hz {
-            Some(refresh) if config.graphics.vsync && (target == 0 || refresh <= target + 1) => {
+            Some(refresh) if self.graphics.vsync && (target == 0 || refresh <= target + 1) => {
                 refresh
             }
             _ => target,
@@ -1356,25 +1532,13 @@ impl SessionGraphics {
 
     /// [`Self::paced_fps`] as the debug panel shows it: when VSync sets the rate, the monitor's
     /// rate (60 for a 60 Hz monitor, not the pacer's 61).
-    pub fn shown_fps(
-        session: Option<&Self>,
-        config: &AppConfig,
-        refresh_hz: Option<usize>,
-    ) -> usize {
-        let fps = Self::paced_fps(session, config, refresh_hz);
-        if config.graphics.vsync && refresh_hz == Some(fps) {
+    pub fn shown_fps(&self, refresh_hz: Option<usize>) -> usize {
+        let fps = self.paced_fps(refresh_hz);
+        if self.graphics.vsync && refresh_hz == Some(fps) {
             fps.saturating_sub(1)
         } else {
             fps
         }
-    }
-
-    pub fn parcel_grass(&self, config: &AppConfig) -> ParcelGrassSetting {
-        self.parcel_grass.unwrap_or(config.parcel_grass_setting)
-    }
-
-    pub fn render_scale(&self, config: &AppConfig) -> f32 {
-        self.render_scale.unwrap_or(config.graphics.render_scale)
     }
 }
 
@@ -3267,32 +3431,25 @@ mod tests {
     #[test]
     fn vsync_caps_the_target_at_the_refresh_rate() {
         let mut config = AppConfig::default();
-        let paced = |config: &AppConfig, session: Option<&SessionGraphics>, refresh| {
-            SessionGraphics::paced_fps(session, config, refresh)
-        };
-        let thirty = SessionGraphics {
-            fps_target: Some(30),
-            ..Default::default()
-        };
         config.graphics.vsync = true;
         config.graphics.fps_target = 60;
-        assert_eq!(paced(&config, None, Some(144)), 60);
-        assert_eq!(paced(&config, None, Some(50)), 50);
+        assert_eq!(config.paced_fps(Some(144)), 60);
+        assert_eq!(config.paced_fps(Some(50)), 50);
         // a 60 Hz monitor reads as 61: VSync sets the rate
-        assert_eq!(paced(&config, None, Some(61)), 61);
-        assert_eq!(paced(&config, Some(&thirty), Some(144)), 30);
-        assert_eq!(paced(&config, None, None), 60);
+        assert_eq!(config.paced_fps(Some(61)), 61);
+        assert_eq!(config.paced_fps(None), 60);
         config.graphics.fps_target = UNCAPPED_FPS;
-        assert_eq!(paced(&config, None, Some(144)), 144);
+        assert_eq!(config.paced_fps(Some(144)), 144);
         config.graphics.vsync = false;
-        assert_eq!(paced(&config, None, Some(144)), UNCAPPED_FPS);
-        assert_eq!(paced(&config, Some(&thirty), Some(144)), 30);
+        assert_eq!(config.paced_fps(Some(144)), UNCAPPED_FPS);
+        config.graphics.fps_target = 30;
+        assert_eq!(config.paced_fps(Some(144)), 30);
     }
 
     #[test]
     fn the_shown_rate_is_the_monitors_when_vsync_sets_it() {
         let mut config = AppConfig::default();
-        let shown = |config: &AppConfig, refresh| SessionGraphics::shown_fps(None, config, refresh);
+        let shown = |config: &AppConfig, refresh| config.shown_fps(refresh);
         config.graphics.vsync = true;
         config.graphics.fps_target = UNCAPPED_FPS;
         assert_eq!(shown(&config, Some(61)), 60);
@@ -3306,15 +3463,82 @@ mod tests {
     }
 
     #[test]
-    fn unlimited_avatars_lifts_the_cap_but_keeps_the_count_and_yields_to_the_session() {
+    fn a_run_override_is_used_and_disables_its_setting_but_saves_the_players_value() {
         let mut config = AppConfig::default();
-        let mut session = SessionGraphics::default();
-        assert_eq!(session.max_avatars(&config), 20);
+        config.graphics.fps_target = 60;
+        config.override_for_run(ConfigValue::FpsTarget(1000));
+
+        assert_eq!(config.graphics.fps_target, 1000);
+        assert!(config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_))));
+        assert!(!config.is_overridden(|v| matches!(v, ConfigValue::Vsync(_))));
+        let saved = config.saved();
+        assert_eq!(saved.graphics.fps_target, 60);
+    }
+
+    #[test]
+    fn a_later_change_to_an_overridden_field_is_the_players_and_is_saved() {
+        let mut config = AppConfig::default();
+        config.graphics.fps_target = 60;
+        config.override_for_run(ConfigValue::FpsTarget(1000));
+        // written directly, not as an override or the player's change
+        config.graphics.fps_target = 30;
+
+        assert!(!config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_))));
+        assert_eq!(config.saved().graphics.fps_target, 30);
+    }
+
+    #[test]
+    fn the_players_change_to_an_overridden_field_is_saved_and_the_run_keeps_its_value() {
+        let mut config = AppConfig::default();
+        config.graphics.fps_target = 60;
+        config.override_for_run(ConfigValue::FpsTarget(1000));
+        // a preset picked during the run
+        config.change_players(|players| {
+            players.graphics.fps_target = 30;
+            players.graphics.vsync = false;
+        });
+
+        assert_eq!(config.graphics.fps_target, 1000);
+        assert!(!config.graphics.vsync);
+        assert!(config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_))));
+        assert_eq!(config.saved().graphics.fps_target, 30);
+        let listed = config
+            .run_overrides()
+            .map(|(run, player)| (run.field(), serde_json::json!([run, player])))
+            .collect::<Vec<_>>();
+        assert_eq!(listed, [("fps", serde_json::json!([1000, 30]))]);
+        config.end_override(|v| matches!(v, ConfigValue::FpsTarget(_)));
+        assert_eq!(config.graphics.fps_target, 30);
+    }
+
+    #[test]
+    fn unlimited_avatars_lifts_the_cap_but_keeps_the_count_and_yields_to_the_run() {
+        let mut config = AppConfig::default();
+        assert_eq!(config.avatar_cap(), 20);
         config.max_avatars_unlimited = true;
-        assert_eq!(session.max_avatars(&config), SessionGraphics::NO_AVATAR_CAP);
+        assert_eq!(config.avatar_cap(), NO_AVATAR_CAP);
         assert_eq!(config.max_avatars, 20);
-        session.max_avatars = Some(5);
-        assert_eq!(session.max_avatars(&config), 5);
+        config.override_for_run(ConfigValue::MaxAvatars {
+            count: 5,
+            unlimited: false,
+        });
+        assert_eq!(config.avatar_cap(), 5);
+        let saved = config.saved();
+        assert!(saved.max_avatars_unlimited && saved.max_avatars == 20);
+    }
+
+    #[test]
+    fn a_second_value_for_a_field_keeps_the_players_and_ending_it_restores_that() {
+        let mut config = AppConfig::default();
+        config.graphics.fps_target = 60;
+        config.override_for_run(ConfigValue::FpsTarget(1000));
+        config.override_for_run(ConfigValue::FpsTarget(30));
+
+        assert_eq!(config.graphics.fps_target, 30);
+        assert_eq!(config.saved().graphics.fps_target, 60);
+        config.end_override(|v| matches!(v, ConfigValue::FpsTarget(_)));
+        assert_eq!(config.graphics.fps_target, 60);
+        assert!(!config.is_overridden(|v| matches!(v, ConfigValue::FpsTarget(_))));
     }
 
     #[test]

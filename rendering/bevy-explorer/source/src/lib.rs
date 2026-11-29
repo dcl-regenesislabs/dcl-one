@@ -50,9 +50,10 @@ use common::{
     inputs::InputMap,
     sets::SetupSets,
     structs::{
-        AppConfig, AvatarDynamicState, HeadSync, IVec2Arg, LandscapeDistance, PointAtSync,
-        PrimaryCamera, PrimaryCameraRes, PrimaryPlayerRes, SceneImposterBake, SceneLoadDistance,
-        ShowOutOfBounds, StartupScene, StartupScenes, Version, GROUND_RENDERLAYER,
+        AppConfig, AvatarDynamicState, ConfigValue, FogSetting, HeadSync, IVec2Arg,
+        LandscapeDistance, PointAtSync, PrimaryCamera, PrimaryCameraRes, PrimaryPlayerRes,
+        SceneImposterBake, SceneLoadDistance, ShowOutOfBounds, StartupScene, StartupScenes,
+        Version, GROUND_RENDERLAYER,
     },
     util::UtilsPlugin,
 };
@@ -102,9 +103,10 @@ use world_ui::WorldUiPlugin;
 pub use crate::web::*;
 use crate::{
     commands::{
-        change_location, lock_preview, scene_distance, scene_threads, session_graphics, set_fps,
-        unlock_preview, ChangeLocationCommand, FpsCommand, LockPreviewCommand,
-        SceneDistanceCommand, SceneThreadsCommand, SessionGraphicsCommand, UnlockPreviewCommand,
+        change_location, lock_preview, run_overrides, scene_distance, scene_threads,
+        session_graphics, set_fps, unlock_preview, ChangeLocationCommand, FpsCommand,
+        LockPreviewCommand, RunOverridesCommand, SceneDistanceCommand, SceneThreadsCommand,
+        SessionGraphicsCommand, UnlockPreviewCommand,
     },
     ext::ReplaceIfSome,
 };
@@ -721,9 +723,7 @@ impl DecentralandApp {
             .add_plugins(ConsolePlugin {
                 add_bevy_console: true,
             })
-            .add_plugins(VisualsPlugin {
-                no_fog: decentraland_app_config.arguments.no_fog,
-            })
+            .add_plugins(VisualsPlugin)
             .add_plugins(WalletPlugin)
             .add_plugins(CommsPlugin)
             .add_plugins(SocialPlugin)
@@ -814,6 +814,7 @@ impl DecentralandApp {
         app.add_console_command::<SceneThreadsCommand, _>(scene_threads);
         app.add_console_command::<FpsCommand, _>(set_fps);
         app.add_console_command::<SessionGraphicsCommand, _>(session_graphics);
+        app.add_console_command::<RunOverridesCommand, _>(run_overrides);
         app.add_plugins(debug_panel::MemoryDebugPanelPlugin);
 
         run_small_schedules_in_order(&mut app);
@@ -845,7 +846,7 @@ fn run_small_schedules_in_order(app: &mut App) {
 
 fn save_fresh_user_id(config: Res<AppConfig>) {
     if config.is_fresh_user_id {
-        platform::write_config_file(&*config);
+        config.save();
     }
 }
 
@@ -915,34 +916,52 @@ fn update_app_config_from_arguments(
     base_app_config: &mut AppConfig,
     arguments: &DecentralandArguments,
 ) {
-    base_app_config
-        .graphics
-        .vsync
-        .replace_if_some(arguments.vsync);
-    base_app_config
-        .graphics
-        .fps_target
-        .replace_if_some(arguments.fps_target);
+    // the settings flags hold for this run only: the config file keeps the player's values
+    let flags = [
+        arguments.vsync.map(ConfigValue::Vsync),
+        arguments.fps_target.map(ConfigValue::FpsTarget),
+        arguments
+            .no_fog
+            .then_some(ConfigValue::Fog(FogSetting::Off)),
+        arguments.scene_threads.map(ConfigValue::SceneThreads),
+        arguments.scene_imposter_bake.map(ConfigValue::ImposterBake),
+        arguments
+            .scene_imposter_distances
+            .clone()
+            .map(|distances| ConfigValue::ImposterDistances(cover_imposter_mips(distances))),
+        arguments
+            .scene_imposter_multisample
+            .map(|on| ConfigValue::ImposterMultisample {
+                on,
+                amount: base_app_config.scene_imposter_multisample_amount,
+            }),
+        arguments
+            .sysinfo_visible
+            .then_some(ConfigValue::SysinfoVisible(true)),
+        arguments
+            .scene_log_to_console
+            .then_some(ConfigValue::SceneLogToConsole(true)),
+    ];
+    for value in flags.into_iter().flatten() {
+        base_app_config.override_for_run(value);
+    }
 
-    base_app_config
-        .scene_threads
-        .replace_if_some(arguments.scene_threads);
     base_app_config
         .scene_load_distance
         .replace_if_some(arguments.scene_load_distance);
     base_app_config
         .scene_unload_extra_distance
         .replace_if_some(arguments.scene_unload_extra_distance);
-    base_app_config
-        .scene_imposter_bake
-        .replace_if_some(arguments.scene_imposter_bake);
 
-    base_app_config
-        .scene_imposter_distances
-        .replace_if_some(arguments.scene_imposter_distances.clone());
-    base_app_config.scene_imposter_distances = base_app_config
-        .scene_imposter_distances
-        .iter()
+    base_app_config.scene_imposter_distances = cover_imposter_mips(std::mem::take(
+        &mut base_app_config.scene_imposter_distances,
+    ));
+}
+
+/// Each imposter distance at least as far as the diagonal of its level's tile.
+fn cover_imposter_mips(distances: Vec<f32>) -> Vec<f32> {
+    distances
+        .into_iter()
         .enumerate()
         .map(|(ix, d)| {
             let edge_distance = (1 << ix) as f32 * PARCEL_SIZE;
@@ -950,13 +969,7 @@ fn update_app_config_from_arguments(
             // println!("[{ix}] -> {}", d.max(diagonal_distance));
             d.max(diagonal_distance)
         })
-        .collect();
-
-    base_app_config
-        .scene_imposter_multisample
-        .replace_if_some(arguments.scene_imposter_multisample);
-    base_app_config.sysinfo_visible |= arguments.sysinfo_visible;
-    base_app_config.scene_log_to_console |= arguments.scene_log_to_console;
+        .collect()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1128,4 +1141,50 @@ pub fn version() -> String {
 
     #[cfg(debug_assertions)]
     "debug".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[test]
+    fn the_settings_flags_hold_for_the_run_and_are_never_saved() {
+        let player = AppConfig::default();
+        let arguments = DecentralandArguments::try_parse_from([
+            "decentra-bevy",
+            "--fps",
+            "1000",
+            "--vsync",
+            "false",
+            "--no_fog",
+            "--threads",
+            "9",
+            "--impost",
+            "50,60",
+            "--impost_multi",
+            "true",
+            "--bake",
+            "f",
+            "--sysinfo",
+            "--scene_log_to_console",
+        ])
+        .unwrap();
+        let mut config = player.clone();
+        update_app_config_from_arguments(&mut config, &arguments);
+
+        assert_eq!(config.graphics.fps_target, 1000);
+        assert!(!config.graphics.vsync);
+        assert_eq!(config.graphics.fog, FogSetting::Off);
+        assert_eq!(config.scene_threads, 9);
+        assert_eq!(config.scene_imposter_distances, vec![50.0, 60.0]);
+        assert!(config.scene_imposter_multisample);
+        assert!(config.scene_imposter_bake == SceneImposterBake::FullSpeed);
+        assert!(config.sysinfo_visible && config.scene_log_to_console);
+        assert_eq!(
+            serde_json::to_value(config.saved()).unwrap(),
+            serde_json::to_value(&player).unwrap()
+        );
+    }
 }

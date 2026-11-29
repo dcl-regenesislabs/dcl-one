@@ -11,7 +11,7 @@ use bevy::{
 use bevy_console::ConsoleCommand;
 use common::structs::{
     AppConfig, FogSetting, LandscapeDistance, LensFlare, PrimaryCamera, SceneLoadDistance,
-    SessionGraphics, StageLight, TimeOfDay,
+    StageLight, TimeOfDay, MIN_HOST_RENDER_SCALE,
 };
 use console::{AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand};
 use serde_json::json;
@@ -88,7 +88,7 @@ impl Plugin for VisualsDebugPanelPlugin {
                 "Render scale (this session)",
                 "scale",
                 "/session_graphics render_scale {value}",
-                SessionGraphics::MIN_RENDER_SCALE as f64,
+                MIN_HOST_RENDER_SCALE as f64,
                 1.0,
                 0.05,
             )],

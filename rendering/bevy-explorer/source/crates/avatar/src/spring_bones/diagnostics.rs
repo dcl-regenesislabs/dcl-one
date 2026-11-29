@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
-use common::structs::{AppConfig, PrimaryUser};
+use common::structs::{AppConfig, ConfigValue, PrimaryUser};
 use console::{AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand};
 
 use super::{SpringChains, SpringSimulation, MAX_SIMULATED_AVATARS};
@@ -27,7 +27,7 @@ impl Plugin for SpringBonesDiagnosticsPlugin {
                 ],
                 actions: &[],
                 inputs: &[DebugInput {
-                    label: "Jiggle Bones setting",
+                    label: "Jiggle Bones (this run)",
                     field: "enabled",
                     command: "/spring_bones {value}",
                     kind: DebugInputKind::Toggle,
@@ -36,7 +36,7 @@ impl Plugin for SpringBonesDiagnosticsPlugin {
     }
 }
 
-/// Read the spring bones' state, or turn the Jiggle Bones setting on or off.
+/// Read the spring bones' state, or turn them on or off for this run.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/spring_bones")]
 struct SpringBonesCommand {
@@ -54,9 +54,10 @@ fn spring_bones_command(
         return;
     };
     if let Some(value) = request.enabled {
-        // the user setting itself, so it is saved and the settings panel shows it
+        // for this run only: the settings panel shows it, disabled, and the config file keeps
+        // the player's setting
         if config.graphics.spring_bones != value {
-            config.graphics.spring_bones = value;
+            config.override_for_run(ConfigValue::SpringBones(value));
         }
     }
     let player = player.single().ok();

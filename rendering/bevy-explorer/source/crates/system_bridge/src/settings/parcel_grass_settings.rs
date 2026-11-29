@@ -1,6 +1,6 @@
 use super::SettingCategory;
 use bevy::{ecs::system::lifetimeless::SResMut, prelude::*};
-use common::structs::{AppConfig, ParcelGrassConfig, ParcelGrassSetting};
+use common::structs::{AppConfig, ConfigValue, ParcelGrassConfig, ParcelGrassSetting};
 
 use super::{AppSetting, EnumAppSetting};
 
@@ -49,6 +49,11 @@ impl AppSetting for ParcelGrassSetting {
 
     fn load(config: &AppConfig) -> Self {
         config.parcel_grass_setting
+    }
+
+    /// Rests while the host sets the grass for this run.
+    fn is_disabled(config: &AppConfig) -> bool {
+        config.is_overridden(|v| matches!(v, ConfigValue::ParcelGrass(_)))
     }
 
     fn apply(

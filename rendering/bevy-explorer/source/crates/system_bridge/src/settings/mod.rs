@@ -34,9 +34,8 @@ use common::{
     sets::SceneSets,
     structs::{
         AaSetting, AppConfig, BloomSetting, CameraSmoothing, ChatBubbleVisibility, DofSetting,
-        FogSetting, GraphicsSettings, ParcelGrassConfig, ParcelGrassSetting, PlayerLanguage,
-        PointAtMarkerVisibility, PreviewMode, PrimaryCamera, SessionGraphics, ShadowSetting,
-        SkyReflectionSetting, WindowSetting,
+        FogSetting, GraphicsSettings, ParcelGrassSetting, PlayerLanguage, PointAtMarkerVisibility,
+        PreviewMode, PrimaryCamera, ShadowSetting, SkyReflectionSetting, WindowSetting,
     },
 };
 use constrain_ui::ConstrainUiSetting;
@@ -301,14 +300,12 @@ impl Plugin for SettingBridgePlugin {
         app.add_plugins(debug_quality::DebugQualityPlugin);
         app.insert_resource(ApplyAppSettingsSchedule(schedule));
         app.init_resource::<ActiveCameras>();
-        app.init_resource::<SessionGraphics>();
         app.add_systems(
             Update,
             (
                 record_cameras,
                 apply_settings.run_if(resource_changed::<AppConfig>),
                 refresh_settings.run_if(resource_changed::<AppConfig>),
-                apply_session_grass,
             )
                 .chain(),
         );
@@ -427,7 +424,8 @@ impl Settings {
             .apply
             .take()
             .unwrap();
-        let applied = (apply)(config, value);
+        // the player's own change: an override in force keeps its value for the run
+        let applied = config.change_players(|players| (apply)(players, value));
         let setting = self
             .settings
             .iter_mut()
@@ -591,21 +589,6 @@ fn handle_settings(
     }
 }
 
-// after the settings schedule, which writes the player's own grass when it changes; like
-// `apply_setting`, only a changed value is written, since every write rebuilds the grass
-fn apply_session_grass(
-    session: Res<SessionGraphics>,
-    config: Res<AppConfig>,
-    mut grass: ResMut<ParcelGrassConfig>,
-    mut applied: Local<Option<ParcelGrassSetting>>,
-) {
-    let setting = session.parcel_grass(&config);
-    if *applied != Some(setting) {
-        *applied = Some(setting);
-        *grass = *setting;
-    }
-}
-
 fn refresh_settings(mut settings: ResMut<Settings>, config: Res<AppConfig>) {
     settings.refresh(&config);
 }
@@ -623,7 +606,7 @@ fn apply_settings(world: &mut World) {
         },
     );
 
-    platform::write_config_file(world.resource::<AppConfig>());
+    world.resource::<AppConfig>().save();
 }
 
 #[derive(Resource, Default)]

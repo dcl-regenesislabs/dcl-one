@@ -21,7 +21,7 @@ use bevy::{
     sprite::{Material2d, Material2dPlugin},
     window::{PrimaryWindow, WindowRef},
 };
-use common::structs::{AppConfig, PrimaryCamera, SessionGraphics};
+use common::structs::{AppConfig, PrimaryCamera, MIN_HOST_RENDER_SCALE};
 
 /// Contrast adaptive sharpening strength after EASU.
 pub const FSR_SHARPNESS: f32 = 0.92;
@@ -153,7 +153,6 @@ fn sync_scene_target(
     mut commands: Commands,
     windows: Query<&Window, With<PrimaryWindow>>,
     config: Res<AppConfig>,
-    session: Res<SessionGraphics>,
     mut scene_target: ResMut<SceneTarget>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<FsrMaterial>>,
@@ -166,9 +165,10 @@ fn sync_scene_target(
     else {
         return;
     };
-    let render_scale = session
-        .render_scale(&config)
-        .clamp(SessionGraphics::MIN_RENDER_SCALE, 1.0);
+    let render_scale = config
+        .graphics
+        .render_scale
+        .clamp(MIN_HOST_RENDER_SCALE, 1.0);
     let output = window.physical_size().max(UVec2::ONE);
     let size = scene_target_size(window.physical_size(), render_scale);
     let upscale = size != output;
@@ -293,16 +293,16 @@ mod tests {
 
     impl Rig {
         fn new(render_scale: Option<f32>) -> Self {
+            let mut config = AppConfig::default();
+            if let Some(scale) = render_scale {
+                config.graphics.render_scale = scale;
+            }
             let mut app = App::new();
             app.add_plugins((MinimalPlugins, AssetPlugin::default()))
                 .init_asset::<Image>()
                 .init_asset::<FsrMaterial>()
                 .init_resource::<SceneTarget>()
-                .insert_resource(AppConfig::default())
-                .insert_resource(SessionGraphics {
-                    render_scale,
-                    ..default()
-                })
+                .insert_resource(config)
                 .add_systems(Update, sync_scene_target);
             let window = app
                 .world_mut()
@@ -431,8 +431,9 @@ mod tests {
 
         rig.app
             .world_mut()
-            .resource_mut::<SessionGraphics>()
-            .render_scale = Some(1.0);
+            .resource_mut::<AppConfig>()
+            .graphics
+            .render_scale = 1.0;
         rig.frame();
         assert!(matches!(
             rig.camera(rig.primary).target,
@@ -444,8 +445,9 @@ mod tests {
 
         rig.app
             .world_mut()
-            .resource_mut::<SessionGraphics>()
-            .render_scale = Some(0.5);
+            .resource_mut::<AppConfig>()
+            .graphics
+            .render_scale = 0.5;
         rig.resize(0, 0);
         rig.frame();
         assert!(!rig.camera(rig.compositor).is_active);
@@ -508,8 +510,7 @@ mod tests {
                 }),
         );
         app.add_plugins((assets::EmbedAssetsPlugin, UpscalePlugin))
-            .insert_resource(AppConfig::default())
-            .init_resource::<SessionGraphics>();
+            .insert_resource(AppConfig::default());
         app.finish();
         app.cleanup();
 

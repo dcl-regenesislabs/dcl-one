@@ -1110,7 +1110,6 @@ fn a_hidden_players_avatar_takes_no_max_avatars_slot() {
     let mut app = App::new();
     app.init_resource::<AppConfig>();
     app.world_mut().resource_mut::<AppConfig>().max_avatars = 1;
-    app.init_resource::<SessionGraphics>();
     let world = app.world_mut();
     world.spawn((PrimaryUser::default(), GlobalTransform::default()));
     // a built avatar at `distance` from the player, under a player root shown or hidden

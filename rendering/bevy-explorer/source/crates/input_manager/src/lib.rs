@@ -852,7 +852,7 @@ fn handle_set_bindings(
             config.inputs.1.clone(),
         );
 
-        platform::write_config_file(&*config);
+        config.save();
 
         sender.send(());
     }
@@ -1024,7 +1024,7 @@ fn reset_controls_command(
         map.inputs = InputMap::default().inputs;
         config.inputs.0 = map.inputs.clone().into_iter().collect();
         config.inputs_generation = common::structs::INPUTS_GENERATION;
-        platform::write_config_file(&*config);
+        config.save();
         input.reply_ok("Controls reset to default");
     }
 }

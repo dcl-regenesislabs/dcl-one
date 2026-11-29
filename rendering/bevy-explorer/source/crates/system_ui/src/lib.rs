@@ -209,7 +209,7 @@ pub fn handle_scene_permissions(
                 } else {
                     store.remove(&result.ty);
                 }
-                platform::write_config_file(&*config);
+                config.save();
             }
             SystemApi::GetPermanentPermissions(level, sender) => {
                 let perms = match level {

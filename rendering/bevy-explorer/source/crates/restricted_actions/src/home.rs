@@ -43,7 +43,7 @@ fn handle_home_scene(
             if !matches!(ev, SystemApi::GetHomeScene(_)) {
                 config.set_changed();
             }
-            platform::write_config_file(&*config);
+            config.save();
         }
     }
 }

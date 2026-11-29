@@ -3,8 +3,8 @@ use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
 use collectibles::base_wearables;
 use common::structs::{
-    AppConfig, AttachPoints, AvatarDynamicState, EmoteCommand, EmoteMask, PrimaryUser,
-    SessionGraphics,
+    AppConfig, AttachPoints, AvatarDynamicState, ConfigValue, EmoteCommand, EmoteMask, PrimaryUser,
+    NO_AVATAR_CAP,
 };
 use comms::profile::{name_color::name_color, ProfileManager, UserProfile};
 use console::{AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand};
@@ -23,7 +23,7 @@ const DEMO_LAYOUTS: &[(&str, &str)] = &[("Grid", "grid"), ("Around", "around")];
 /// `/avatar_demo cap`'s argument: a number, or `all` for no cap.
 fn parse_cap(value: &str) -> Result<usize, String> {
     match value {
-        "all" => Ok(SessionGraphics::NO_AVATAR_CAP),
+        "all" => Ok(NO_AVATAR_CAP),
         _ => value
             .parse::<usize>()
             .ok()
@@ -34,7 +34,7 @@ fn parse_cap(value: &str) -> Result<usize, String> {
 
 /// A cap as the reply gives it: `all` for no cap.
 fn cap_json(cap: usize) -> serde_json::Value {
-    if cap == SessionGraphics::NO_AVATAR_CAP {
+    if cap == NO_AVATAR_CAP {
         json!("all")
     } else {
         json!(cap)
@@ -351,8 +351,7 @@ fn demo_command(
     mut creator: ResMut<Creator>,
     player: Query<&GlobalTransform, With<PrimaryUser>>,
     mut demos: Query<(Entity, &mut AvatarSelection), With<DemoAvatar>>,
-    config: Res<AppConfig>,
-    mut session: ResMut<SessionGraphics>,
+    mut config: ResMut<AppConfig>,
     (children, processed, drawn_meshes): (
         Query<&Children>,
         Query<&InheritedVisibility, With<AvatarProcessed>>,
@@ -384,9 +383,15 @@ fn demo_command(
             }
         }
         Some(DemoAction::Cap { max }) => {
-            // with the session's settings, not in the config: a change to the config is written
-            // to the stored one
-            session.max_avatars = max;
+            // for this run only: the config file keeps the player's cap
+            let cap = |v: &ConfigValue| matches!(v, ConfigValue::MaxAvatars { .. });
+            match max {
+                Some(count) => config.override_for_run(ConfigValue::MaxAvatars {
+                    count,
+                    unlimited: false,
+                }),
+                None => config.end_override(cap),
+            }
         }
         Some(DemoAction::Layout { layout }) => creator.layout = layout,
         Some(DemoAction::Seed { seed }) => creator.seed = seed,
@@ -529,7 +534,7 @@ fn demo_command(
             }
         }
     }
-    cmd.reply_ok(json!({"count":count, "built":built, "shown":shown, "drawn":drawn, "cap":cap_json(session.max_avatars(&config)), "sessionCap":session.max_avatars.map(cap_json), "layout":creator.layout.name(), "seed":creator.seed, "maleOnly":creator.male_only, "wearables":creator.wearables.join(","), "catalog":creator.catalog.len(), "emote":creator.emote.as_deref().unwrap_or("none")}).to_string());
+    cmd.reply_ok(json!({"count":count, "built":built, "shown":shown, "drawn":drawn, "cap":cap_json(config.avatar_cap()), "sessionCap":config.is_overridden(|v| matches!(v, ConfigValue::MaxAvatars { .. })).then(|| cap_json(config.avatar_cap())), "layout":creator.layout.name(), "seed":creator.seed, "maleOnly":creator.male_only, "wearables":creator.wearables.join(","), "catalog":creator.catalog.len(), "emote":creator.emote.as_deref().unwrap_or("none")}).to_string());
 }
 
 /// Temporarily render a fetched profile's appearance on the local player.
@@ -652,12 +657,12 @@ mod tests {
 
     #[test]
     fn a_cap_is_a_number_in_range_or_all() {
-        assert_eq!(parse_cap("all"), Ok(SessionGraphics::NO_AVATAR_CAP));
+        assert_eq!(parse_cap("all"), Ok(NO_AVATAR_CAP));
         assert_eq!(parse_cap("20"), Ok(20));
         assert_eq!(parse_cap(&MAX_CAP.to_string()), Ok(MAX_CAP));
         assert!(parse_cap("0").is_err());
         assert!(parse_cap(&(MAX_CAP + 1).to_string()).is_err());
-        assert_eq!(cap_json(SessionGraphics::NO_AVATAR_CAP), json!("all"));
+        assert_eq!(cap_json(NO_AVATAR_CAP), json!("all"));
         assert_eq!(cap_json(20), json!(20));
     }
 

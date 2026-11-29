@@ -13,8 +13,7 @@ use common::{
     perf::{HudMainThreadCostDataPoint, LongAnimationFrameSums, ReactCommitSums},
     rpc::RpcResultSender,
     structs::{
-        AppConfig, CurrentRealm, EditorMode, PreviewMode, PrimaryUser, SessionGraphics,
-        StartupScenes, WorldHold,
+        AppConfig, CurrentRealm, EditorMode, PreviewMode, PrimaryUser, StartupScenes, WorldHold,
     },
     util::JsThread,
 };
@@ -856,11 +855,10 @@ fn update_text_focus(priorities: Res<InputPriorities>, mut prev: Local<bool>, _j
 
 pub fn update_winit_fps(
     config: Res<AppConfig>,
-    session: Res<SessionGraphics>,
     mut winit: ResMut<WinitSettings>,
     mut last_target: Local<Option<usize>>,
 ) {
-    let fps_target = session.fps_target(&config);
+    let fps_target = config.graphics.fps_target;
     let target = if VIEWPORT_ACTIVE.load(Ordering::Relaxed) {
         fps_target.max(1)
     } else {

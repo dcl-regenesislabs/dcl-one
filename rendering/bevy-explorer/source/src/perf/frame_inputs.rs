@@ -16,8 +16,8 @@ use common::{
     memory::{MemoryReading, MemoryStatus},
     perf::{HudMainThreadCostDataPoint, JsHeapDataPoint, SamplingPausedReason},
     structs::{
-        AppConfig, ClientWindowFocus, CurrentRealm, OutOfWorld, PrimaryUser, SessionGraphics,
-        WorldHold, UNCAPPED_FPS,
+        AppConfig, ClientWindowFocus, CurrentRealm, OutOfWorld, PrimaryUser, WorldHold,
+        UNCAPPED_FPS,
     },
 };
 use scene_runner::{renderer_context::RendererSceneContext, SceneLoopTiming};
@@ -103,7 +103,6 @@ pub(crate) fn collect_frame_inputs_system(
     memory: Res<MemoryStatus>,
     scenes: Query<&RendererSceneContext>,
     config: Res<AppConfig>,
-    session_graphics: Option<Res<SessionGraphics>>,
     wallet: Option<Res<Wallet>>,
     world_hold: Option<Res<WorldHold>>,
     realm: Option<Res<CurrentRealm>>,
@@ -135,11 +134,8 @@ pub(crate) fn collect_frame_inputs_system(
     inputs.memory_reading = memory.reading();
     inputs.js_heap = sum_scene_js_heaps(scenes.iter());
     inputs.entity_count = latest_entity_count(&diagnostics);
-    inputs.target_fps = effective_target_fps(
-        &config,
-        session_graphics.as_deref(),
-        scene_loop.and_then(|timing| timing.refresh_hz),
-    );
+    inputs.target_fps =
+        effective_target_fps(&config, scene_loop.and_then(|timing| timing.refresh_hz));
     inputs.session = SessionSignals {
         signed_in: wallet
             .as_ref()
@@ -178,14 +174,10 @@ pub fn latest_entity_count(diagnostics: &DiagnosticsStore) -> Option<u32> {
         .map(|count| count as u32)
 }
 
-/// The effective frame-rate target: the rate the scene loop paces to ([`SessionGraphics::paced_fps`]),
+/// The effective frame-rate target: the rate the scene loop paces to ([`AppConfig::paced_fps`]),
 /// `None` when uncapped.
-pub fn effective_target_fps(
-    config: &AppConfig,
-    session: Option<&SessionGraphics>,
-    refresh_hz: Option<usize>,
-) -> Option<f32> {
-    let fps = SessionGraphics::paced_fps(session, config, refresh_hz);
+pub fn effective_target_fps(config: &AppConfig, refresh_hz: Option<usize>) -> Option<f32> {
+    let fps = config.paced_fps(refresh_hz);
     (fps > 0 && fps < UNCAPPED_FPS).then_some(fps as f32)
 }
 

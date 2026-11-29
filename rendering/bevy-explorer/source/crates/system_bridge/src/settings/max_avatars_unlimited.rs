@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use common::structs::AppConfig;
+use common::structs::{AppConfig, ConfigValue};
 
 use super::{AppSetting, EnumAppSetting};
 
@@ -49,6 +49,11 @@ impl AppSetting for UnlimitedAvatarsSetting {
         } else {
             Self::Off
         }
+    }
+
+    /// Rests while this run sets the avatar cap.
+    fn is_disabled(config: &AppConfig) -> bool {
+        config.is_overridden(|v| matches!(v, ConfigValue::MaxAvatars { .. }))
     }
 
     fn category() -> super::SettingCategory {

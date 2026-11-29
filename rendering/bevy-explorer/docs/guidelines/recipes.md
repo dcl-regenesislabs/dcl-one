@@ -81,6 +81,12 @@ unknown fields. Whether a param is trusted is the front end's concern (`lib/laun
 not the engine's. A **web-only** switch is not a `LaunchOptions` field at all: it is a page
 param handed to a wasm export, like `?guest=`.
 
+A launch option or console command that sets a player setting holds for that run only, and the
+config file keeps the player's value: set it with `AppConfig::override_for_run` and a
+`ConfigValue` for the field, never by writing the field, and disable the setting while
+`AppConfig::is_overridden` holds for it (`AppSetting::is_disabled`). `/run_overrides` lists and
+clears them.
+
 ## A new console command
 
 `app.add_console_command::<FooCommand, _>(foo_system)` with a `bevy_console::Command` struct.

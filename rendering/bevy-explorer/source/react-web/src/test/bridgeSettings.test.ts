@@ -56,6 +56,14 @@ describe('graphics presets', () => {
     expect(currentPreset(withValue(nativeDefaults(), 'Jiggle Bones', 1))).toBe(1)
   })
 
+  it('a setting disabled for the run does not stop its preset matching', () => {
+    const medium = withValue(webDefaults(), 'Jiggle Bones', 1)
+    const fpsForTheRun = withValue(medium, 'Target Frame Rate', 4)
+    expect(currentPreset(fpsForTheRun)).toBe(3)
+    const disabled = fpsForTheRun.map((s) => (s.name === 'Target Frame Rate' ? { ...s, disabled: true } : s))
+    expect(currentPreset(disabled)).toBe(1)
+  })
+
   it('Medium reads each setting off its published default', () => {
     const list = webDefaults().map((s) => (s.name === 'Shadow Distance' ? { ...s, default: 35 } : s))
     expect(target(list, 1, 'Shadow Distance')).toBe(35)

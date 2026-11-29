@@ -301,20 +301,29 @@ State, in every build:
   two runs compare the same crowd; `seed` alone goes back to a new crowd each time.
   `cap <n>` sets Max Avatars for the session only (1 to 1025), past the setting's range (1 to 100), and
   `cap all` sets no cap, as the player's Unlimited Avatars setting does, so real players and scene avatars hide no demo avatar: either wins
-  over the Max Avatars and Unlimited Avatars settings, which it neither changes nor saves, until `cap` alone goes back
-  to the setting. The reply is JSON: `count`, `built` (demo avatars whose build finished), `shown` (not
+  over the Max Avatars and Unlimited Avatars settings, which show it disabled while the config file keeps the player's
+  values, until `cap` alone goes back to the setting. The reply is JSON: `count`, `built` (demo avatars whose build finished), `shown` (not
   hidden) and `drawn` (a mesh in some view this frame), `cap` (the one in force, `"all"` for none), `sessionCap`
   (what `cap` set, else `null`),
   `layout`, `seed`, `maleOnly`, `wearables`, `catalog` (its size), `emote`; the avatars a `clear` or `remove-random`
   removes are not counted in its own reply. The Avatar debug section of the debug panel shows
   the counts and sets the cap, layout and seed. The E2E package's `avatar-sweep` drives it.
 - `/spring_bones [true|false]`: spring bones, the swing of a wearable's own bones (hair, tails,
-  capes): `enabled` (the Jiggle Bones setting, which an argument sets and saves),
+  capes): `enabled` (an argument sets it for this run: the Jiggle Bones setting shows it
+  disabled, and the config file keeps the player's),
   `simulated_avatars` of at most `max_simulated_avatars`, `simulated_chains`, and for the player's
   built avatar `player_simulated`, `chains`, `joints` (spring bones in them) and `longest_chain`,
   each `null` with a reason in `unavailable` until the avatar is built. The player is simulated
   first, then the avatars nearest the camera and in front of it. The Spring bones debug section
   reads it.
+- `/run_overrides [clear <field>|clear all]`: the values this run uses in place of the
+  player's, as JSON `[{"field", "run", "player"}]`: from the settings launch flags (`--fps`,
+  `--vsync`, `--no_fog`, `--threads`, `--impost`, `--impost_multi`, `--bake`, `--sysinfo`,
+  `--scene_log_to_console`), the console commands that set a setting (`/fps`, `/scene_threads`,
+  `/fog`, `/impost`, `/impost_multisample`, `/spring_bones`, `/avatar_demo cap`) and the host
+  (`/session_graphics`). Their settings show the run's value, disabled; the config file keeps
+  the player's, and a preset or setting changed meanwhile changes the player's. `clear` gives a
+  field the player's value back.
 - `/chat_history [count]`: the last chat messages sent and received (200 kept), oldest first,
   with the sender's address and `messageId`, and `total` counting every message so far. Commands,
   emote markers and direct messages are left out; `/dm_history` has those.

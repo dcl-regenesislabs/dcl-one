@@ -28,7 +28,7 @@ use common::{
     sets::{SceneLoopSets, SceneSets},
     structs::{
         AppConfig, AppError, CurrentRealm, DebugInfo, EditorMode, NoRenderApp, PreviewMode,
-        PrimaryCamera, PrimaryUser, SessionGraphics, TimeOfDay,
+        PrimaryCamera, PrimaryUser, TimeOfDay,
     },
     util::{dcl_assert, TryPushChildrenEx},
 };
@@ -276,7 +276,7 @@ pub struct SceneLoopTiming {
     /// Scenes still eligible for a tick when the loop ended.
     pub eligible_scene_jobs_left_count: u32,
     /// The monitor's refresh rate in whole hertz, rounded up past it (60 Hz gives 61), when winit
-    /// reports one (native only). See [`SessionGraphics::paced_fps`].
+    /// reports one (native only). See [`AppConfig::paced_fps`].
     pub refresh_hz: Option<usize>,
 }
 
@@ -525,11 +525,7 @@ fn run_scene_loop(world: &mut World) {
         .and_then(|monitor| monitor.refresh_rate_millihertz());
     // TODO this should use video mode if we add fullscreen video modes
     let refresh_hz = refresh_rate.map(|rr| ((rr as f64 + 999.0) / 1000.0).ceil() as usize);
-    let fps = SessionGraphics::paced_fps(
-        world.get_resource::<SessionGraphics>(),
-        world.resource::<AppConfig>(),
-        refresh_hz,
-    ) as f64;
+    let fps = world.resource::<AppConfig>().paced_fps(refresh_hz) as f64;
     let scene_threads = world.resource::<AppConfig>().scene_threads;
     let mut loop_schedule = world.resource_mut::<SceneLoopSchedule>();
     let mut schedule = std::mem::take(&mut loop_schedule.schedule);

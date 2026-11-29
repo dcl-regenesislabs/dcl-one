@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use common::structs::{AppConfig, FogSetting};
+use common::structs::{AppConfig, ConfigValue, FogSetting};
 
 use super::{AppSetting, EnumAppSetting};
 
@@ -38,6 +38,11 @@ impl AppSetting for FogSetting {
 
     fn load(config: &AppConfig) -> Self {
         config.graphics.fog
+    }
+
+    /// Rests while a `--no_fog` launch flag or `/fog` sets it for this run.
+    fn is_disabled(config: &AppConfig) -> bool {
+        config.is_overridden(|v| matches!(v, ConfigValue::Fog(_)))
     }
 
     fn category() -> super::SettingCategory {

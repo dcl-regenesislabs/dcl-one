@@ -43,6 +43,8 @@ Annotations (all strings):
 | `hosting.decentraland.org/parcels` | the scene's parcels, `x,y` joined by `;`, from the entity | controller (grant scope) |
 | `hosting.decentraland.org/execution-id` | UUID, new for every pod | supervisor, collector |
 | `hosting.decentraland.org/room-empty-since` | RFC 3339 time the room emptied, absent while occupied | controller (stop deadline) |
+| `hosting.decentraland.org/engine-image` | the engine image, the full digest-pinned reference, written at creation, never patched | controller (mint image check) |
+| `hosting.decentraland.org/supervisor-image` | the supervisor image, the full digest-pinned reference, written at creation, never patched | controller (mint image check) |
 
 The supervisor uses the annotations only to build `add-scene` and its local logs. Every
 credential decision is made by the controller from the pod object, never from what the
@@ -59,10 +61,11 @@ gateway). Network policy admits only scene pods.
 service account token with audience `multiplayer-hosting-mint` and a 10-minute expiry. The kubelet
 rotates it, and the supervisor re-reads the file before every request. The controller:
 
-1. validates the token with a TokenReview for that audience and takes the pod name and pod UID
-   from the result;
+1. validates the token with a TokenReview for that audience (a result is cached for 30 s) and
+   takes the pod name and pod UID from the result;
 2. loads that pod and checks the namespace, the `managed-by` label, the UID, that the pod is not
-   terminating, and that the engine and supervisor images match the pinned digests;
+   terminating, and that its engine and supervisor images are pinned by digest and equal the pair
+   recorded on it at creation;
 3. reads the scene the controller assigned to that pod from its annotations.
 
 The request names no scene. A token for another audience, a pod not created by the controller or
@@ -119,7 +122,8 @@ the credential.
 |---|---|---|
 | 400 | `bad-request` | fatal: exit 78 |
 | 401 | `unauthenticated` (token missing, invalid or for another audience) | re-read the token; retry once, then exit 78 |
-| 403 | `not-assigned`, `image-not-pinned`, `terminating` | exit 78 |
+| 403 | `not-assigned`, `terminating` | exit 78 |
+| 403 | `image-not-pinned`: a container image is not pinned by digest, or differs from the pair recorded on the pod at creation, or the record is missing | exit 78 |
 | 403 | `stale-engine`, body `{"error":"stale-engine","expectedEngineStart":N}` | adopt `N` when it is ahead of the local count (never a lower one), keep it for the run and retry at once; otherwise retry up to 5 times, 5 s apart, re-reading the restart count each time; then exit 78 |
 | 409 | `superseded` (the entity is no longer active) | send `remove-scene`, exit 0 |
 | 429 | `rate-limited`, with `Retry-After` seconds | wait `Retry-After` |
@@ -128,30 +132,29 @@ the credential.
 The supervisor gives each request a 10 s deadline; a timeout, a connection error or any other 5xx
 is retried like `503`, any other 4xx or a `200` that breaks this contract is fatal.
 
-**Images.** The image check compares the pod's specified container images with the pinned pair;
-the digest the runtime actually pulled is left to the admission policy. During a rotation,
-`MULTIPLAYER_HOSTING_PREVIOUS_IMAGES` (`engine,supervisor` pairs pinned by digest, joined by `;`)
-lists the pairs the mint still accepts. Pods on a previous pair keep minting and are replaced by
-the current images when their room empties.
+**Images.** No pod is stopped or refused minting because the configured images changed. The
+controller records the engine and supervisor images on each pod at creation, in
+`hosting.decentraland.org/engine-image` and `hosting.decentraland.org/supervisor-image`. The mint
+accepts a pod whose spec images are pinned by digest and equal to that record, whatever the
+current configuration says. New pods always get the current pair; an old pod keeps minting until
+it stops for its own reasons, and is replaced by the current pair when its room empties. The
+digest the runtime actually pulled is left to the admission policy.
 
-**Supervisor exit codes.** The controller reads them from the supervisor container's last
-termination:
+**Supervisor exit codes.** The controller reads them from the supervisor container's current
+termination, else its last one:
 
 | Code | When | Controller |
 |---|---|---|
 | 0 | `409 superseded`, after `remove-scene` | done; the only clean completion |
-| 1 | setup error before the control channel opens | counted restart |
-| 75 | `scene-broken` | counted restart |
-| 78 | fatal mint refusal, or the engine's `scene-failed` | deletes the pod and starts the failure cooldown |
-| 143 | SIGTERM or SIGINT | counted restart |
+| 1 | setup error before the control channel opens, including a start count under `/run/scene-supervisor` that cannot be written | restarted by the kubelet (never fails the pod) |
+| 75 | `scene-broken` | restarted by the kubelet (never fails the pod) |
+| 78 | fatal mint refusal, or the engine's `scene-failed` | the controller deletes the pod, cools the scene down and replaces it after the cooldown while the room has players |
+| 143 | SIGTERM or SIGINT | restarted by the kubelet (never fails the pod) |
 
 After a terminal control event the supervisor drains the engine's output for at most 2 s, so the
-scene's last log lines are exported, before it exits.
-
-**Restart budget.** The controller sums the engine's and the supervisor's `restartCount` over the
-pod's lifetime. Above `MULTIPLAYER_HOSTING_RESTART_BUDGET` (6), or when either container is in
-`CrashLoopBackOff`, it marks the scene failed, deletes the pod and starts the failure cooldown.
-The kubelet's restart backoff spaces the restarts.
+scene's last log lines are exported, before it exits. A pod in phase `Failed` (evicted included)
+is handled like exit 78. The kubelet's CrashLoopBackOff spaces container restarts, up to
+5 minutes.
 
 **Rate limits.** Per pod UID, in each controller replica: a token bucket of 12 requests, refilled
 one every 5 s. Per kind, at most one storage delegation every 30 s and one credits delegation every
@@ -286,6 +289,10 @@ Field 3 stays unused.
   past its expiry.
 - `PULSE_SCENE_LISTENER_MAX_PARCELS` still applies.
 
+The engine announces its scene's exact parcels, so a one-scene listener's AoI is the grant's
+rectangles. A scene whose grant fits 1536 bytes stays well inside the engine's announcement
+budget and is never announced as a bounding box, which the grant would refuse.
+
 **Disconnect reason.** `SceneListenerGrantRejected = 20` in `comms::pulse::hardening::DisconnectReason`.
 It covers a missing, malformed, expired, wrongly signed or wrongly bound grant, and an
 out-of-scope handshake. The engine treats it as terminal for that grant: it never retries with the
@@ -297,6 +304,8 @@ unset, and Pulse logs a warning at startup when it is set.
 
 **Authoritative address.** `AUTHORITATIVE_SERVER_ADDRESS` itself is also admitted as a listener
 without a grant, with no scope: it is the key that signs grants.
+The shared engines of the legacy multiplayer server listen with it in production, so it stays
+until shared hosting retires.
 
 ## Telemetry export
 
@@ -306,9 +315,13 @@ export deadline; metric exports are sent once. The supervisor authenticates with
 projected service account token (audience `scene-telemetry`, at most 10 minutes). The collector
 verifies the token as an OIDC token (signature against the cluster's issuer keys, audience,
 expiry), finds the pod by the request's source address, and requires the token's pod UID to match
-that pod. It does not call TokenReview, so a deleted pod's token stays valid until it expires. The
+that pod. It does not call TokenReview, so a deleted pod's token stays valid until it expires: at
+most 10 minutes, since projected tokens last 600 s. The
 collector reads the annotations above for that pod and overwrites the scene key, realm, base
 parcel, entity hash and execution id on every record. Record shape and metric names follow the
 legacy telemetry schema (#2787), with one addition: every log and stats record carries
 `dcl.engine.start`, the engine run's `engineStart`, so records stay unique across engine restarts.
-The per-scene daily quota (lines and bytes, keyed by scene key) is not built yet.
+The per-scene daily quota (lines and bytes, keyed by scene key) is not built yet. The proposal,
+not yet decided, enforces it in the store: the view chain every log insert already passes through
+counts lines and bytes per scene key and UTC day with the legacy limits, drops records over the
+quota and appends the legacy notice within a minute.

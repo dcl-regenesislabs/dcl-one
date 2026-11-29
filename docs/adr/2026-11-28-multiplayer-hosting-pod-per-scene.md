@@ -36,9 +36,28 @@ scene pods in the cluster, and the deterministic pod name fences two replicas
 starting the same scene. It consumes room joins and leaves, reconciles occupancy
 against the gatekeeper's `GET /scene-participants` on start and periodically
 (the feed is at most once), and stops a pod 60 seconds (configurable) after its
-room empties. It carries over the legacy guards: start caps, restart budget with
-backoff, failure cooldown, denied world names, the realm-name check against the
-entity's own world name and the non-multiplayer verdict cache.
+room empties. It carries over the legacy guards: start caps, denied world names,
+the realm-name check against the entity's own world name and the non-multiplayer
+verdict cache. It adds the kubelet's restart backoff, a failure cooldown with
+retries while the room has players, and a scene pod cap.
+
+**Failures.** While a scene's room has players, the controller never gives up on
+that scene. Container restarts never fail a pod: the kubelet's CrashLoopBackOff
+spaces them, up to 5 minutes, for as long as the pod lives, and a crash-looping
+pod in an occupied room is kept and reported. A pod in phase `Failed` (evicted
+included), or whose supervisor's current or last termination is exit 78, is
+deleted. Its scene starts a failure cooldown, and its room is retried on every
+reconciliation pass after the cooldown, without a new join, until the roster
+reads it empty. A pod that read occupied and is gone without this replica
+deleting it gets the same cooldown and retry. A scene whose pod failed since its
+room last emptied takes a start only while the replica's start window holds
+fewer than half the start cap (at least one), so failing scenes never starve
+fresh joins. An empty room still gets the normal grace stop.
+
+**Guard limits.** Each replica allows 6 starts per 60 s, of which retries take at
+most half, and keeps its failure cooldown and start window in memory, so a
+controller restart clears them; the legacy service also keeps its cooldown in
+memory and has no global start cap. A soft cap of 200 scene pods bounds cost.
 
 **Credentials stay in the controller.** There is no separate minter service. The
 controller holds the authoritative key: it signs the gatekeeper's
@@ -48,8 +67,15 @@ pods obtain credentials from a controller mint endpoint that takes no scene
 parameter: the caller is authenticated by its pod identity (a projected service
 account token), and the controller mints only for the scene it assigned to that
 pod. An admission policy pins the scene image and security profile, so a pod
-built from another image cannot obtain an identity that mints. If the Pulse
-scene-listener grant (below) is chosen, the same endpoint issues it.
+built from another image cannot obtain an identity that mints. The same endpoint
+issues the Pulse scene-listener grant (below).
+
+**Images.** No pod is stopped or refused minting because the configured images
+changed. The controller records the engine and supervisor images on each pod at
+creation. The mint accepts a pod whose spec images are pinned by digest and equal
+to that record, whatever the current configuration says. New pods always get the
+current pair; an old pod keeps minting until it stops for its own reasons, and is
+replaced by the current pair when its room empties.
 
 **Scene pod.** Two containers. The engine container holds no credentials and no
 service account token. A supervisor sidecar holds the pod identity token, bridges
@@ -111,6 +137,9 @@ out-of-scope area of interest is refused at the handshake and clipped (and
 counted) on updates. A refused grant closes the session with a new disconnect
 reason. The grant travels in a new proto field.
 `PULSE_SCENE_LISTENER_WALLETS` stays only as an unscoped development path.
+`AUTHORITATIVE_SERVER_ADDRESS` itself stays admitted without a grant, unscoped,
+because the shared engines of the legacy multiplayer server use it in production;
+that path goes when shared hosting retires.
 
 The channel contracts are in
 [multiplayer-hosting-channels.md](../../services/catalyst/docs/comms/multiplayer-hosting-channels.md).
@@ -122,9 +151,12 @@ The channel contracts are in
 - Start latency includes pod scheduling, and image pull on a new node. The
   engine itself is live within half a second of its container starting; #2779
   measures the rest and decides whether a warm pool is needed.
-- Each controller replica keeps its own start caps, failure cooldown and
+- Each controller replica keeps its own start window, failure cooldown and
   non-multiplayer verdict cache in memory. With two replicas the effective start
-  cap is twice the per-replica cap, and a restart clears the cooldown and cache.
+  cap is twice the per-replica cap (12 per 60 s), the pod cap can overshoot by a
+  few starts, and a restart clears the cooldown and cache.
+- A broken scene with players keeps costing starts, one per cooldown, for as long
+  as its room has players; the retry share and the pod cap bound that cost.
 - The controller holds both the authoritative key and pod-create rights in the
   scenes namespace. The narrow mint endpoint, the namespace-scoped role and the
   admission policy contain that.

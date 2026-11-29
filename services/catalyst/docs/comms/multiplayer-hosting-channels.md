@@ -138,7 +138,9 @@ controller records the engine and supervisor images on each pod at creation, in
 accepts a pod whose spec images are pinned by digest and equal to that record, whatever the
 current configuration says. New pods always get the current pair; an old pod keeps minting until
 it stops for its own reasons, and is replaced by the current pair when its room empties. The
-digest the runtime actually pulled is left to the admission policy.
+digest the runtime actually pulled is left to the admission policy, which lets only the controller's
+service account create, update or patch scene pods (`pods/ephemeralcontainers` included) and
+refuses any update that changes a container's image or either image annotation.
 
 **Supervisor exit codes.** The controller reads them from the supervisor container's current
 termination, else its last one:

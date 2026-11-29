@@ -717,7 +717,7 @@ right to create pods in the scenes namespace only.
   only while the window holds fewer than half the start cap (at least one), so failing scenes
   never starve fresh joins. An empty room still gets the normal grace stop.
 - It reports failures with `multiplayer_hosting_occupied_failures_total` (counter),
-  `multiplayer_hosting_failing_occupied_scenes` (gauge) and `starts_total{outcome="pod_cap"}`.
+  `multiplayer_hosting_failing_occupied_scenes` (gauge) and `multiplayer_hosting_starts_total{outcome="pod_cap"}`.
   Alert on `max_over_time(multiplayer_hosting_failing_occupied_scenes[15m]) > 0` or on the
   counter's `increase`: the gauge drops to 0 while a replacement or a restarted container briefly
   runs. Warnings carry `scene` and `room`: "a scene pod failed while its room has players;
@@ -783,7 +783,7 @@ linked by `serve`), using `kube` and `k8s-openapi`; the supervisor is a Rust bin
 workspace. Channel contracts (pod metadata, mint endpoint, control-channel additions, Pulse grant,
 telemetry export): [multiplayer-hosting-channels.md](multiplayer-hosting-channels.md).
 
-**Telemetry.** A collector in the cluster alone holds the store's writer credentials, overwrites
+**Telemetry.** A collector in the cluster alone holds the store's writer credentials and overwrites
 scene labels from the sending pod's identity. The per-scene daily quota is not built; the open
 proposal enforces it in the store's view chain rather than in the collector. The store is
 a ClickHouse instance in the cluster with the legacy tables and 7-day retention. The creator

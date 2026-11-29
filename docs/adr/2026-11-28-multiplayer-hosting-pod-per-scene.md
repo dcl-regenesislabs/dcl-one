@@ -36,10 +36,10 @@ scene pods in the cluster, and the deterministic pod name fences two replicas
 starting the same scene. It consumes room joins and leaves, reconciles occupancy
 against the gatekeeper's `GET /scene-participants` on start and periodically
 (the feed is at most once), and stops a pod 60 seconds (configurable) after its
-room empties. It carries over the legacy guards: start caps, denied world names,
-the realm-name check against the entity's own world name and the non-multiplayer
-verdict cache. It adds the kubelet's restart backoff, a failure cooldown with
-retries while the room has players, and a scene pod cap.
+room empties. It carries over the legacy guards: start caps, the kubelet's
+restart backoff, a failure cooldown with retries while the room has players, a
+scene pod cap, denied world names, the realm-name check against the entity's own
+world name and the non-multiplayer verdict cache.
 
 **Failures.** While a scene's room has players, the controller never gives up on
 that scene. Container restarts never fail a pod: the kubelet's CrashLoopBackOff
@@ -75,7 +75,9 @@ changed. The controller records the engine and supervisor images on each pod at
 creation. The mint accepts a pod whose spec images are pinned by digest and equal
 to that record, whatever the current configuration says. New pods always get the
 current pair; an old pod keeps minting until it stops for its own reasons, and is
-replaced by the current pair when its room empties.
+replaced by the current pair when its room empties. This trusts the admission
+policy to let only the controller create or change scene pods, and to refuse any
+update to a container image or to the recorded image annotations.
 
 **Scene pod.** Two containers. The engine container holds no credentials and no
 service account token. A supervisor sidecar holds the pod identity token, bridges

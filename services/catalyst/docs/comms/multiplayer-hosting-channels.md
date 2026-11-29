@@ -14,7 +14,7 @@ new proto field or new command).
 ## Scene pod metadata
 
 The controller writes these when it creates a scene pod and never changes them afterwards, except
-`room-empty-since`. The supervisor reads them through a downward API volume (it has no cluster API
+`room-empty-since` and the one-time `failed-at`. The supervisor reads them through a downward API volume (it has no cluster API
 access). The collector and the controller read them from the cluster API by pod UID.
 
 Pod name: `scene-` followed by the first 40 hex characters of
@@ -45,6 +45,7 @@ Annotations (all strings):
 | `hosting.decentraland.org/room-empty-since` | RFC 3339 time the room emptied, absent while occupied | controller (stop deadline) |
 | `hosting.decentraland.org/engine-image` | the engine image, the full digest-pinned reference, written at creation, never patched | controller (mint image check) |
 | `hosting.decentraland.org/supervisor-image` | the supervisor image, the full digest-pinned reference, written at creation, never patched | controller (mint image check) |
+| `hosting.decentraland.org/failed-at` | RFC 3339 time, in milliseconds, the controller found the pod failed or stuck; added once, never changed, absent on a healthy pod | controller (failure cooldown, mint refusal) |
 
 The supervisor uses the annotations only to build `add-scene` and its local logs. Every
 credential decision is made by the controller from the pod object, never from what the
@@ -63,9 +64,10 @@ rotates it, and the supervisor re-reads the file before every request. The contr
 
 1. validates the token with a TokenReview for that audience (a result is cached for 30 s) and
    takes the pod name and pod UID from the result;
-2. loads that pod and checks the namespace, the `managed-by` label, the UID, that the pod is not
-   terminating, and that its engine and supervisor images are pinned by digest and equal the pair
-   recorded on it at creation;
+2. loads that pod and checks the namespace, the `managed-by` label, the UID, that the pod is
+   neither terminating nor stamped `failed-at`, that it holds exactly the `engine` container and
+   the `supervisor` native sidecar and no ephemeral container, and that their images are pinned
+   by digest and equal the pair recorded on it at creation;
 3. reads the scene the controller assigned to that pod from its annotations.
 
 The request names no scene. A token for another audience, a pod not created by the controller or
@@ -122,8 +124,9 @@ the credential.
 |---|---|---|
 | 400 | `bad-request` | fatal: exit 78 |
 | 401 | `unauthenticated` (token missing, invalid or for another audience) | re-read the token; retry once, then exit 78 |
-| 403 | `not-assigned`, `terminating` | exit 78 |
-| 403 | `image-not-pinned`: a container image is not pinned by digest, or differs from the pair recorded on the pod at creation, or the record is missing | exit 78 |
+| 403 | `not-assigned` | exit 78 |
+| 403 | `terminating`: the pod is being deleted, or is stamped `failed-at` and held for the failure cooldown | exit 78 |
+| 403 | `image-not-pinned`: the pod is not exactly the `engine` container plus the `supervisor` native sidecar, has an ephemeral container, or a container image is not pinned by digest, differs from the pair recorded on the pod at creation, or the record is missing | exit 78 |
 | 403 | `stale-engine`, body `{"error":"stale-engine","expectedEngineStart":N}` | adopt `N` when it is ahead of the local count (never a lower one), keep it for the run and retry at once; otherwise retry up to 5 times, 5 s apart, re-reading the restart count each time; then exit 78 |
 | 409 | `superseded` (the entity is no longer active) | send `remove-scene`, exit 0 |
 | 429 | `rate-limited`, with `Retry-After` seconds | wait `Retry-After` |
@@ -139,8 +142,10 @@ accepts a pod whose spec images are pinned by digest and equal to that record, w
 current configuration says. New pods always get the current pair; an old pod keeps minting until
 it stops for its own reasons, and is replaced by the current pair when its room empties. The
 digest the runtime actually pulled is left to the admission policy, which lets only the controller's
-service account create, update or patch scene pods (`pods/ephemeralcontainers` included) and
-refuses any update that changes a container's image or either image annotation.
+service account create, update or patch scene pods (`pods/ephemeralcontainers` included), refuses
+ephemeral containers, injects no sidecar, and refuses any update that changes a container's image
+or a `hosting.decentraland.org/` annotation other than `room-empty-since` and the one-time
+`failed-at`.
 
 **Supervisor exit codes.** The controller reads them from the supervisor container's current
 termination, else its last one:
@@ -150,13 +155,16 @@ termination, else its last one:
 | 0 | `409 superseded`, after `remove-scene` | done; the only clean completion |
 | 1 | setup error before the control channel opens, including a start count under `/run/scene-supervisor` that cannot be written | restarted by the kubelet (never fails the pod) |
 | 75 | `scene-broken` | restarted by the kubelet (never fails the pod) |
-| 78 | fatal mint refusal, or the engine's `scene-failed` | the controller deletes the pod, cools the scene down and replaces it after the cooldown while the room has players |
+| 78 | fatal mint refusal, or the engine's `scene-failed` | the controller stamps `failed-at` and keeps the pod for the failure cooldown, then deletes it and replaces it while the room has players |
 | 143 | SIGTERM or SIGINT | restarted by the kubelet (never fails the pod) |
 
 After a terminal control event the supervisor drains the engine's output for at most 2 s, so the
 scene's last log lines are exported, before it exits. A pod in phase `Failed` (evicted included)
-is handled like exit 78. The kubelet's CrashLoopBackOff spaces container restarts, up to
-5 minutes.
+is handled like exit 78, and so is a stuck pod: created more than
+`MULTIPLAYER_HOSTING_STUCK_AFTER_SECS` (300) ago and still `Pending`, or with a container waiting
+on an image pull or a container-create error. Once stamped, the stamp decides, whatever the
+supervisor exits with later. The kubelet's CrashLoopBackOff spaces container restarts, up to
+5 minutes, and never fails a pod.
 
 **Rate limits.** Per pod UID, in each controller replica: a token bucket of 12 requests, refilled
 one every 5 s. Per kind, at most one storage delegation every 30 s and one credits delegation every

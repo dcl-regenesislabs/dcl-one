@@ -25,7 +25,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use dcl_metrics::{
@@ -165,17 +165,31 @@ pub fn install() -> anyhow::Result<PrometheusHandle> {
     Registry::new(&[FAMILIES])?.install(PrometheusBuilder::new())
 }
 
-/// Ready once a reconciliation pass has completed.
-#[derive(Clone, Default)]
-pub struct Readiness(Arc<AtomicBool>);
+/// Ready while a reconciliation pass completed within `stale_after`: a replica that can no
+/// longer list its pods (API server unreachable, access lost) turns unready.
+#[derive(Clone)]
+pub struct Readiness {
+    last: Arc<parking_lot::Mutex<Option<tokio::time::Instant>>>,
+    stale_after: Duration,
+}
 
 impl Readiness {
+    pub fn new(stale_after: Duration) -> Self {
+        Self {
+            last: Arc::default(),
+            stale_after,
+        }
+    }
+
+    /// A pass completed now.
     pub fn set(&self) {
-        self.0.store(true, Ordering::Release);
+        *self.last.lock() = Some(tokio::time::Instant::now());
     }
 
     pub fn get(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.last
+            .lock()
+            .is_some_and(|at| at.elapsed() <= self.stale_after)
     }
 }
 
@@ -198,7 +212,10 @@ pub fn router(handle: PrometheusHandle, ready: Readiness) -> axum::Router {
                     if ready.get() {
                         (StatusCode::OK, "ready")
                     } else {
-                        (StatusCode::SERVICE_UNAVAILABLE, "not reconciled yet")
+                        (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "no recent reconciliation pass",
+                        )
                     }
                 }
             }),
@@ -224,11 +241,11 @@ mod tests {
     use super::*;
     use tower::ServiceExt;
 
-    #[tokio::test]
-    async fn series_render_and_readiness_follows_the_first_pass() {
+    #[tokio::test(start_paused = true)]
+    async fn series_render_and_readiness_follows_the_last_pass() {
         let recorder = prometheus_builder().build_recorder();
         let handle = recorder.handle();
-        let ready = Readiness::default();
+        let ready = Readiness::new(Duration::from_secs(60));
         dcl_metrics::with_local_recorder(&recorder, || {
             start("created");
             mint("storage-delegation", true);
@@ -268,8 +285,14 @@ mod tests {
         );
         ready.set();
         assert_eq!(
-            status(app.oneshot(get("/health/ready")).await.unwrap()),
+            status(app.clone().oneshot(get("/health/ready")).await.unwrap()),
             StatusCode::OK
+        );
+        tokio::time::advance(Duration::from_secs(61)).await;
+        assert_eq!(
+            status(app.oneshot(get("/health/ready")).await.unwrap()),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "a replica whose passes stopped completing turns unready"
         );
     }
 }

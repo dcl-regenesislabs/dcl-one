@@ -20,7 +20,7 @@ use catalyst_multiplayer_hosting::config::{Cli, key_from_env};
 use catalyst_multiplayer_hosting::content::ContentClient;
 use catalyst_multiplayer_hosting::controller::{Controller, Tuning};
 use catalyst_multiplayer_hosting::gatekeeper::Gatekeeper;
-use catalyst_multiplayer_hosting::guards::Guards;
+use catalyst_multiplayer_hosting::guards::{Guards, Realms};
 use catalyst_multiplayer_hosting::metrics::{self, Readiness};
 use catalyst_multiplayer_hosting::mint::Minter;
 use catalyst_multiplayer_hosting::pods::{PodTemplate, Pods};
@@ -49,7 +49,8 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(address = key.address(), "authoritative key loaded");
 
     let handle = metrics::install()?;
-    let ready = Readiness::default();
+    // Longer than the slowest pass: 200 pods behind 5 s content and roster deadlines.
+    let ready = Readiness::new(cli.reconcile_interval() * 3 + Duration::from_secs(300));
     tokio::spawn({
         let (handle, ready, bind) = (handle.clone(), ready.clone(), cli.metrics_bind);
         async move {
@@ -69,6 +70,7 @@ async fn main() -> anyhow::Result<()> {
 
     let minter = Arc::new(Minter::new(
         client.clone(),
+        Realms::new(&cli.allowed_realms, &cli.denied_world_names),
         &cli.namespace,
         &cli.scene_service_account,
         content.clone(),
@@ -81,8 +83,18 @@ async fn main() -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_HOSTING_MINT_BIND: {e}"))?;
     tracing::info!(bind = %cli.mint_bind, "mint endpoint listening");
-    tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, minter.router()).await {
+    let (stopping, mut stop_minting) = tokio::sync::watch::channel(false);
+    let mint_server = tokio::spawn(async move {
+        let service = minter
+            .router()
+            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let drained = async move {
+            let _ = stop_minting.wait_for(|stop| *stop).await;
+        };
+        if let Err(e) = axum::serve(listener, service)
+            .with_graceful_shutdown(drained)
+            .await
+        {
             tracing::error!(error = %e, "the mint listener stopped");
             std::process::exit(1);
         }
@@ -126,13 +138,18 @@ async fn main() -> anyhow::Result<()> {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
-    loop {
+    let outcome = loop {
         tokio::select! {
-            _ = &mut shutdown => return Ok(()),
+            _ = &mut shutdown => break Ok(()),
             // Without the room feed the controller would only reconcile; the deployment
             // restarts it instead.
-            _ = &mut consumer => anyhow::bail!("the room event subscription ended"),
-            _ = tick.tick() => match controller.reconcile().await {
+            _ = &mut consumer => break Err(anyhow::anyhow!("the room event subscription ended")),
+            _ = tick.tick() => {}
+        }
+        // A signal ends a pass midway: every cluster call is idempotent or preconditioned.
+        tokio::select! {
+            _ = &mut shutdown => break Ok(()),
+            result = controller.reconcile() => match result {
                 Ok(()) => {
                     metrics::reconcile(true);
                     ready.set();
@@ -143,8 +160,18 @@ async fn main() -> anyhow::Result<()> {
                 }
             },
         }
+    };
+    consumer.abort();
+    // Mints in flight finish; the pod retries anything refused after this.
+    let _ = stopping.send(true);
+    if tokio::time::timeout(MINT_DRAIN, mint_server).await.is_err() {
+        tracing::warn!("mints still in flight at shutdown");
     }
+    outcome
 }
+
+/// How long a shutdown waits for mints in flight: under the pod's termination grace period.
+const MINT_DRAIN: Duration = Duration::from_secs(10);
 
 async fn shutdown_signal() {
     use tokio::signal::unix::{SignalKind, signal};

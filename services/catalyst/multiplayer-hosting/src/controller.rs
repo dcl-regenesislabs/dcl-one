@@ -66,6 +66,7 @@ enum Decision {
     },
     /// Stamped and still cooling down.
     Cooling {
+        target: Target,
         occupied: bool,
     },
     /// The cooldown ended: delete it and start the room again if it has players.
@@ -262,17 +263,16 @@ impl Controller {
         };
         match (kind, pod) {
             (RoomEventKind::Joined, Some(pod)) if pod.metadata.deletion_timestamp.is_none() => {
+                // Unconditional: a clear only keeps the pod, and it changes the resource version
+                // a pending stop is conditioned on. If the stop won, the next pass starts the room.
                 if pods::empty_since(&pod).is_some()
                     && let Err(error) = self
                         .pods
-                        .set_empty_since(
-                            &target.pod_name(),
-                            pod.metadata.resource_version.as_deref(),
-                            None,
-                        )
+                        .set_empty_since(&target.pod_name(), None, None)
                         .await
                 {
                     tracing::warn!(%error, "clearing room-empty-since");
+                    self.remember(target);
                 }
             }
             (RoomEventKind::Joined, _) => {
@@ -392,13 +392,6 @@ impl Controller {
         if !self.guards.can_start(Instant::now(), retry) {
             return Start::Refused(Refusal::StartCap);
         }
-        if only_if_occupied {
-            match read_empty(&self.roster(target).await) {
-                Some(false) => {}
-                Some(true) => return Start::Skipped("empty"),
-                None => return Start::Error,
-            }
-        }
         let entity = match self
             .content
             .entity(&target.realm, &target.entity_hash)
@@ -438,13 +431,23 @@ impl Controller {
             );
             return Start::Skipped("realm_mismatch");
         }
+        // After the entity, whose verdicts are cached: a LiveKit read only for a hostable scene.
+        if only_if_occupied {
+            match read_empty(&self.roster(target).await) {
+                Some(false) => {}
+                Some(true) => return Start::Skipped("empty"),
+                None => return Start::Error,
+            }
+        }
         match self
             .content
             .activity(&target.realm, &target.entity_hash, entity.base_parcel)
             .await
         {
             Ok(Activity::Active) => {}
-            Ok(Activity::Superseded { .. }) => return Start::Skipped("not_active"),
+            Ok(Activity::Superseded { .. } | Activity::Vacant) => {
+                return Start::Skipped("not_active");
+            }
             Err(error) => {
                 tracing::warn!(%error, "checking the scene is active");
                 return Start::Error;
@@ -463,7 +466,7 @@ impl Controller {
                 tracing::warn!(
                     scene = target.entity_hash,
                     parcels = entity.parcels.len(),
-                    "not hosting a scene whose listener grant is over Pulse's limit"
+                    "not hosting a scene whose listener grant Pulse would refuse (over its size limit or off its map)"
                 );
             }
             return Start::Refused(Refusal::GrantTooLarge);
@@ -548,8 +551,9 @@ impl Controller {
             match decision {
                 Decision::Nothing => {}
                 Decision::Stop { reason } => {
-                    self.stop(name, uid, None, reason).await;
-                    live.remove(name);
+                    if self.stop(name, uid, None, reason).await {
+                        live.remove(name);
+                    }
                 }
                 Decision::Failed {
                     target,
@@ -575,19 +579,21 @@ impl Controller {
                             "a scene pod failed while its room has players; replacing it after the cooldown"
                         );
                     }
-                    if self.guards.cooldown().is_zero() {
-                        self.replace(name, uid, target).await;
+                    if self.guards.cooldown().is_zero() && self.replace(name, uid, target).await {
                         live.remove(name);
                     }
                 }
-                Decision::Cooling { occupied } => {
+                Decision::Cooling { target, occupied } => {
                     if occupied {
                         failing += 1;
+                        self.note_failure(&target, true);
                     }
                 }
                 Decision::Replace { target } => {
-                    self.replace(name, uid, target).await;
-                    live.remove(name);
+                    self.note_failure(&target, true);
+                    if self.replace(name, uid, target).await {
+                        live.remove(name);
+                    }
                 }
                 Decision::Occupied {
                     clear,
@@ -605,13 +611,12 @@ impl Controller {
                     stamped,
                     reason,
                 } => {
-                    if stop {
-                        self.stop(name, uid, rv, reason).await;
+                    if stop && self.stop(name, uid, rv, reason).await {
                         live.remove(name);
                         if let Some(a) = pods::assignment_of(pod) {
                             self.guards.settled(&a.entity_hash);
                         }
-                    } else if !stamped {
+                    } else if !stop && !stamped {
                         self.stamp(name, rv, now).await;
                     }
                 }
@@ -683,9 +688,23 @@ impl Controller {
     }
 
     /// Deletes a failed pod whose cooldown ended and queues its room, which the start reads.
-    async fn replace(&self, name: &str, uid: Option<&str>, target: Target) {
-        self.stop(name, uid, None, "failed").await;
-        self.remember(target);
+    /// `false` when the pod was not deleted (another replica replaced it first, or the call
+    /// failed and the next pass tries again).
+    async fn replace(&self, name: &str, uid: Option<&str>, target: Target) -> bool {
+        let deleted = self.stop(name, uid, None, "failed").await;
+        if deleted {
+            self.remember(target);
+        }
+        deleted
+    }
+
+    /// Counts a failure stamped on the pod that this replica did not see happen (the other
+    /// replica stamped it, or this one restarted), so the room's restart is a retry.
+    fn note_failure(&self, target: &Target, occupied: bool) {
+        if !self.guards.recovering(&target.entity_hash) {
+            self.guards
+                .failed(&target.entity_hash, Instant::now(), occupied);
+        }
     }
 
     async fn decide(&self, pod: &k8s_openapi::api::core::v1::Pod, now: DateTime<Utc>) -> Decision {
@@ -709,6 +728,12 @@ impl Controller {
             realm: assignment.location(),
             entity_hash: assignment.entity_hash.clone(),
         };
+        // A realm dropped from the allow list or added to the deny list stops its pods.
+        if let Err(refusal) = self.guards.realm(&target.realm) {
+            return Decision::Stop {
+                reason: refusal.label(),
+            };
+        }
         // Once stamped, the stamp decides: the kubelet restarts the supervisor and a later exit
         // hides the 78.
         if let Some(at) = pods::failed_at(pod) {
@@ -718,7 +743,7 @@ impl Controller {
                 return Decision::Replace { target };
             }
             let occupied = read_empty(&self.roster(&target).await) != Some(true);
-            return Decision::Cooling { occupied };
+            return Decision::Cooling { target, occupied };
         }
         let failed = match pods::health(pod) {
             Health::Terminating => return Decision::Nothing,
@@ -756,7 +781,7 @@ impl Controller {
             Ok(Activity::Superseded { current }) => {
                 // Drain: no new client joins a superseded scene's room. Start its replacement
                 // when players are already in the new one.
-                if let Some(next) = current.and_then(|h| Target::of(&assignment.location(), &h)) {
+                if let Some(next) = Target::of(&assignment.location(), &current) {
                     self.ensure(&next, true).await;
                 }
                 Decision::Empty {
@@ -765,7 +790,9 @@ impl Controller {
                     reason: "superseded",
                 }
             }
-            Ok(Activity::Active) => match self.roster(&target).await {
+            // Nothing active at the base is no proof of a supersession (an undeployed scene or
+            // a content outage): the roster alone decides.
+            Ok(Activity::Active | Activity::Vacant) => match self.roster(&target).await {
                 Ok(wallets) if !wallets.is_empty() => Decision::Occupied {
                     clear: since.is_some(),
                     crash_looping: pods::crash_looping(pod),
@@ -790,14 +817,18 @@ impl Controller {
         uid: Option<&str>,
         resource_version: Option<&str>,
         reason: &'static str,
-    ) {
+    ) -> bool {
         match self.pods.delete(name, uid, resource_version).await {
             Ok(()) => {
                 self.deleted.lock().insert(name.to_owned());
                 metrics::stop(reason);
                 tracing::info!(pod = name, reason, "scene pod stopped");
+                true
             }
-            Err(error) => tracing::warn!(%error, pod = name, "deleting the scene pod"),
+            Err(error) => {
+                tracing::warn!(%error, pod = name, "deleting the scene pod");
+                false
+            }
         }
     }
 

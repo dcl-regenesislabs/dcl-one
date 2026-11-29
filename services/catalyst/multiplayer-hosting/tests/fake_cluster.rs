@@ -441,6 +441,7 @@ async fn harness() -> Harness {
     let second = replica();
     let minter = Arc::new(Minter::new(
         client,
+        catalyst_multiplayer_hosting::guards::Realms::new(&cli.allowed_realms, ""),
         NS,
         "scene-pod",
         content,
@@ -696,10 +697,23 @@ async fn unpinned_terminating_and_superseded_pods_are_refused() {
             .unwrap()
             .remove("deletionTimestamp");
     });
-    h.world
-        .lock()
-        .active
-        .insert("1,2".into(), "bafkreinewer".into());
+    // Nothing active at the base is a content fault, never a supersession: the supervisor
+    // would end the scene on a 409.
+    h.world.lock().active.remove("1,2");
+    let (status, body) = h.mint(&token, want.clone()).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!("upstream-unavailable")
+        )
+    );
+    {
+        let mut w = h.world.lock();
+        w.entities
+            .insert("bafkreinewer".into(), ("1,2".into(), true));
+        w.active.insert("1,2".into(), "bafkreinewer".into());
+    }
     let (status, body) = h.mint(&token, want).await;
     assert_eq!(
         (status, &body["error"]),
@@ -1160,6 +1174,10 @@ async fn the_other_replica_and_a_restart_wait_out_the_cooldown_too() {
     restarted.guards = guards(6, Duration::from_millis(1), cooldown);
     restarted.reconcile().await.unwrap();
     assert_eq!(h.pod(SCENE_A).unwrap()["metadata"]["uid"], uid);
+    assert!(
+        restarted.guards.recovering(SCENE_A),
+        "a failure stamped before the restart makes the replacement a retry"
+    );
     tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
     restarted.reconcile().await.unwrap();
     assert_ne!(
@@ -1572,4 +1590,78 @@ async fn a_scene_whose_grant_would_not_fit_gets_no_pod() {
         Start::Refused(catalyst_multiplayer_hosting::guards::Refusal::GrantTooLarge)
     );
     assert!(h.controller.guards.known_grant_too_large("bafkreiboard"));
+}
+
+#[tokio::test]
+async fn nothing_active_at_the_base_never_drains_an_occupied_pod() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    // The content server lost its view of the pointer: a 404 or an empty answer.
+    h.world.lock().active.remove("1,2");
+    h.controller.reconcile().await.unwrap();
+    assert!(empty_since(&h, SCENE_A).is_null(), "players keep it");
+    // The roster alone decides: once empty, it is stamped and stopped as any empty room.
+    h.world.lock().rooms.insert("1,2".into(), vec![]);
+    h.controller.reconcile().await.unwrap();
+    assert!(empty_since(&h, SCENE_A).is_string());
+}
+
+#[tokio::test]
+async fn a_realm_no_longer_allowed_stops_its_pods_and_mints_nothing() {
+    let mut h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    let want = json!({"v": 1, "want": ["storage-delegation"], "engineStart": 0});
+    assert_eq!(h.mint(&token, want.clone()).await.0, StatusCode::OK);
+
+    Arc::get_mut(&mut h.minter).unwrap().realms =
+        catalyst_multiplayer_hosting::guards::Realms::new("boedo.dcl.eth", "");
+    let (status, body) = h.mint(&token, want).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::FORBIDDEN, &json!("not-assigned"))
+    );
+
+    h.controller.guards = Guards::new(
+        "boedo.dcl.eth",
+        "",
+        6,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+    );
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none(), "stopped with players in the room");
+}
+
+#[tokio::test]
+async fn one_address_s_junk_tokens_cannot_hold_the_token_reviews() {
+    let h = harness().await;
+    let call = |token: &'static str, peer: [u8; 4]| {
+        let minter = h.minter.clone();
+        async move {
+            let mut request = axum::http::Request::post(PATH)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    json!({"v": 1, "want": ["room-adapter"], "engineStart": 0}).to_string(),
+                ))
+                .unwrap();
+            request.extensions_mut().insert(axum::extract::ConnectInfo(
+                std::net::SocketAddr::from((peer, 40000)),
+            ));
+            minter.router().oneshot(request).await.unwrap().status()
+        }
+    };
+    for _ in 0..catalyst_multiplayer_hosting::mint::PEER_REVIEWS {
+        assert_eq!(call("junk", [10, 0, 0, 9]).await, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(
+        call("junk", [10, 0, 0, 9]).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        call("junk", [10, 0, 0, 10]).await,
+        StatusCode::UNAUTHORIZED,
+        "another address is still reviewed"
+    );
 }

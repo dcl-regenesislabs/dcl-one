@@ -54,11 +54,65 @@ impl Refusal {
     }
 }
 
-pub struct Guards {
+/// The realms hosted and denied; the controller checks them at every start and pass, the mint
+/// endpoint at every mint.
+#[derive(Debug, Clone)]
+pub struct Realms {
     allow_all: bool,
     allow_genesis: bool,
     allowed: HashSet<String>,
     denied: HashSet<String>,
+}
+
+impl Realms {
+    /// `allowed`: world names and `main`, or `*`; `denied`: world names.
+    pub fn new(allowed: &str, denied: &str) -> Self {
+        let list = |raw: &str| {
+            raw.split(',')
+                .map(normalize_world)
+                .filter(|s| !s.is_empty())
+                .collect::<HashSet<_>>()
+        };
+        // `main` names Genesis City exactly; a world entry is compared without `.dcl.eth`, so
+        // `main` must not reach the world `main.dcl.eth`.
+        let allow_genesis = allowed.split(',').any(|e| e.trim() == GENESIS_REALM);
+        let worlds = allowed
+            .split(',')
+            .map(str::trim)
+            .filter(|e| *e != GENESIS_REALM)
+            .collect::<Vec<_>>()
+            .join(",");
+        let allowed = list(&worlds);
+        Self {
+            allow_all: allowed.contains("*"),
+            allow_genesis,
+            allowed,
+            denied: list(denied),
+        }
+    }
+
+    /// `realm` is a world name or `main`.
+    pub fn check(&self, realm: &str) -> Result<(), Refusal> {
+        if realm == GENESIS_REALM {
+            return if self.allow_all || self.allow_genesis {
+                Ok(())
+            } else {
+                Err(Refusal::NotAllowed)
+            };
+        }
+        let realm = normalize_world(realm);
+        if self.denied.contains(&realm) {
+            return Err(Refusal::Denied);
+        }
+        if !self.allow_all && !self.allowed.contains(&realm) {
+            return Err(Refusal::NotAllowed);
+        }
+        Ok(())
+    }
+}
+
+pub struct Guards {
+    realms: Realms,
     cap: u32,
     window: Duration,
     cooldown: Duration,
@@ -122,27 +176,8 @@ impl Guards {
         window: Duration,
         cooldown: Duration,
     ) -> Self {
-        let list = |raw: &str| {
-            raw.split(',')
-                .map(normalize_world)
-                .filter(|s| !s.is_empty())
-                .collect::<HashSet<_>>()
-        };
-        // `main` names Genesis City exactly; a world entry is compared without `.dcl.eth`, so
-        // `main` must not reach the world `main.dcl.eth`.
-        let allow_genesis = allowed.split(',').any(|e| e.trim() == GENESIS_REALM);
-        let worlds = allowed
-            .split(',')
-            .map(str::trim)
-            .filter(|e| *e != GENESIS_REALM)
-            .collect::<Vec<_>>()
-            .join(",");
-        let allowed = list(&worlds);
         Self {
-            allow_all: allowed.contains("*"),
-            allow_genesis,
-            allowed,
-            denied: list(denied),
+            realms: Realms::new(allowed, denied),
             cap,
             window,
             cooldown,
@@ -178,21 +213,11 @@ impl Guards {
 
     /// The realm checks that need no entity: `realm` is a world name or `main`.
     pub fn realm(&self, realm: &str) -> Result<(), Refusal> {
-        if realm == GENESIS_REALM {
-            return if self.allow_all || self.allow_genesis {
-                Ok(())
-            } else {
-                Err(Refusal::NotAllowed)
-            };
-        }
-        let realm = normalize_world(realm);
-        if self.denied.contains(&realm) {
-            return Err(Refusal::Denied);
-        }
-        if !self.allow_all && !self.allowed.contains(&realm) {
-            return Err(Refusal::NotAllowed);
-        }
-        Ok(())
+        self.realms.check(realm)
+    }
+
+    pub fn realms(&self) -> &Realms {
+        &self.realms
     }
 
     pub fn known_not_multiplayer(&self, hash: &str) -> bool {
@@ -218,8 +243,10 @@ impl Guards {
 
     /// Refuses a scene over the parcel cap and caches the verdict; `Err(true)` the first time
     /// this hash is refused, so the caller logs it once.
+    /// Pulse charges the realm too ([`crate::grant::REALM_BUDGET_COST`]), so the scene's own
+    /// share is that much smaller.
     pub fn parcels(&self, hash: &str, count: usize) -> Result<(), bool> {
-        if count <= self.max_parcels {
+        if count.saturating_add(crate::grant::REALM_BUDGET_COST) <= self.max_parcels {
             return Ok(());
         }
         Err(self.too_large.insert(hash))
@@ -440,13 +467,17 @@ mod tests {
 
     #[test]
     fn a_scene_over_the_parcel_cap_is_refused_and_cached() {
-        let g = guards("*").with_max_parcels(4);
+        // Pulse charges the realm 4 parcels of the budget: 8 leaves a scene 4.
+        let g = guards("*").with_max_parcels(8);
         assert_eq!(g.parcels("small", 4), Ok(()));
         assert!(!g.known_too_large("small"));
         assert_eq!(g.parcels("big", 5), Err(true));
         assert_eq!(g.parcels("big", 5), Err(false), "logged once");
         assert!(g.known_too_large("big"));
-        assert_eq!(guards("*").parcels("x", DEFAULT_MAX_SCENE_PARCELS), Ok(()));
+        assert_eq!(guards("*").parcels("x", 4092), Ok(()));
+        for count in 4093..=DEFAULT_MAX_SCENE_PARCELS {
+            assert!(guards("*").parcels("x", count).is_err(), "{count}");
+        }
     }
 
     #[test]

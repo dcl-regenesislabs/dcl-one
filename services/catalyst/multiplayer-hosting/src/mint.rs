@@ -8,12 +8,21 @@
 //! is still the active one. A pod stamped `failed-at` is refused as `terminating`: it is kept
 //! only to hold the failure cooldown.
 //!
-//! Trust: the pod object is the anchor. The scene namespace's admission policy lets only the
-//! controller's service account create pods, refuses on UPDATE any change of an image or a
-//! `hosting.decentraland.org/` annotation other than `room-empty-since` and the one-time
-//! `failed-at`, refuses ephemeral containers, and injects no sidecar. So a pod whose spec holds
-//! exactly the `engine` container and the `supervisor` sidecar on the digest-pinned images
-//! recorded on it is one the controller created as it is; any other shape is refused.
+//! Trust: the pod object is the anchor, and the scene namespace's admission policy is a deploy
+//! prerequisite of this endpoint (a `ValidatingAdmissionPolicy` shipped with the cluster
+//! manifests, beside the RBAC and network policies that let only scene pods reach the mint port):
+//! it lets only the controller's service account create or change pods, admits only images from
+//! the allowed repositories pinned by digest and recorded in the image annotations, refuses on
+//! UPDATE any change of an image or a `hosting.decentraland.org/` annotation other than
+//! `room-empty-since` and the one-time `failed-at`, and refuses ephemeral containers. So a pod
+//! whose spec holds exactly the `engine` container and the `supervisor` sidecar on the
+//! digest-pinned images recorded on it is one the controller created as it is; any other shape
+//! is refused. Without that policy this check proves nothing.
+//!
+//! A realm dropped from the allow list or added to the deny list is refused as `not-assigned`
+//! (the controller stops its pods on its next pass). A scene with nothing active at its base
+//! parcel is `upstream-unavailable`, never `superseded`: a content server that lost its view must
+//! not end the scene.
 //!
 //! Errors not spelled out by the contract: a token that does not resolve to a pod of the scene
 //! service account in the scene namespace is 401 `unauthenticated`; a pod that is gone, has
@@ -41,6 +50,7 @@ use crate::assignment::{Assignment, LABEL_MANAGED_BY, MANAGED_BY};
 use crate::config::pinned_image;
 use crate::content::{Activity, ContentClient};
 use crate::gatekeeper::Gatekeeper;
+use crate::guards::Realms;
 use crate::metrics;
 use crate::pods::{self, ENGINE, MINT_AUDIENCE, Pods, SUPERVISOR};
 use crate::shared::authoritative_delegation::{
@@ -170,6 +180,7 @@ struct Minted {
 
 pub struct Minter {
     pub pods: Pods,
+    pub realms: Realms,
     pub reviews: Api<TokenReview>,
     pub namespace: String,
     pub service_account: String,
@@ -181,6 +192,8 @@ pub struct Minter {
     bucket: RateLimiter,
     minted: Mutex<HashMap<(String, Kind), Minted>>,
     review_slots: tokio::sync::Semaphore,
+    /// TokenReviews per caller address, charged before a slot is taken.
+    peer_reviews: RateLimiter,
     /// `sha256(token)` to the pod it resolved to, and until when.
     reviewed: Mutex<HashMap<[u8; 32], (String, String, std::time::Instant)>>,
 }
@@ -192,6 +205,12 @@ pub const REVIEW_WAIT: Duration = Duration::from_secs(5);
 /// 10 minutes and the pod is read on every request.
 pub const REVIEW_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const REVIEW_CACHE_MAX: usize = 4096;
+/// TokenReviews one caller address may cause: 6 a minute. A scene pod needs one per token
+/// rotation and cache expiry; a flood of junk tokens from one address cannot hold the slots.
+pub const PEER_REVIEWS: u32 = 6;
+pub const PEER_REVIEW_WINDOW: Duration = Duration::from_secs(60);
+/// A projected service account token is about 1 KiB; anything far longer is not one.
+pub const MAX_TOKEN_BYTES: usize = 4096;
 
 impl Minter {
     #[expect(
@@ -200,6 +219,7 @@ impl Minter {
     )]
     pub fn new(
         client: kube::Client,
+        realms: Realms,
         namespace: &str,
         service_account: &str,
         content: ContentClient,
@@ -210,6 +230,7 @@ impl Minter {
     ) -> Self {
         Self {
             pods: Pods::new(client.clone(), namespace),
+            realms,
             reviews: Api::all(client),
             namespace: namespace.to_owned(),
             service_account: service_account.to_owned(),
@@ -221,13 +242,19 @@ impl Minter {
             bucket: RateLimiter::new(BUCKET, REFILL * BUCKET),
             minted: Mutex::default(),
             review_slots: tokio::sync::Semaphore::new(REVIEW_CONCURRENCY),
+            peer_reviews: RateLimiter::new(PEER_REVIEWS, PEER_REVIEW_WINDOW),
             reviewed: Mutex::default(),
         }
     }
 
-    /// A token's pod, from the cache or a TokenReview: at most [`REVIEW_CONCURRENCY`] reviews
-    /// at once, and a resolved token reused for [`REVIEW_CACHE_TTL`].
-    async fn resolve(&self, token: &str) -> Result<(String, String), Refusal> {
+    /// A token's pod, from the cache or a TokenReview: at most [`PEER_REVIEWS`] reviews per
+    /// caller address a minute, [`REVIEW_CONCURRENCY`] at once, and a resolved token reused for
+    /// [`REVIEW_CACHE_TTL`].
+    async fn resolve(
+        &self,
+        token: &str,
+        peer: Option<std::net::IpAddr>,
+    ) -> Result<(String, String), Refusal> {
         use sha2::Digest;
         let key: [u8; 32] = sha2::Sha256::digest(token.as_bytes()).into();
         let now = std::time::Instant::now();
@@ -236,6 +263,15 @@ impl Minter {
         {
             metrics::token_review("cache");
             return Ok((name.clone(), uid.clone()));
+        }
+        if let Some(peer) = peer
+            && let Err(denial) = self.peer_reviews.reserve(&peer.to_string(), 1)
+        {
+            metrics::token_review("peer_limited");
+            return Err(Refusal::RateLimited(match denial {
+                RateLimitDenial::RetryAfter(d) => d.as_secs().max(1),
+                RateLimitDenial::CostExceedsCapacity => PEER_REVIEW_WINDOW.as_secs(),
+            }));
         }
         let _slot = tokio::time::timeout(REVIEW_WAIT, self.review_slots.acquire())
             .await
@@ -251,6 +287,8 @@ impl Minter {
         Ok((name, uid))
     }
 
+    /// Served with `into_make_service_with_connect_info::<SocketAddr>()`, so the review limit
+    /// knows the caller's address.
     pub fn router(self: Arc<Self>) -> axum::Router {
         axum::Router::new()
             .route(PATH, axum::routing::post(handle))
@@ -321,6 +359,9 @@ impl Minter {
             return Err(Refusal::NotAssigned);
         }
         let assignment = pods::assignment_of(pod).ok_or(Refusal::NotAssigned)?;
+        if self.realms.check(&assignment.location()).is_err() {
+            return Err(Refusal::NotAssigned);
+        }
         if pod.metadata.deletion_timestamp.is_some() || pods::failed_at(pod).is_some() {
             return Err(Refusal::Terminating);
         }
@@ -370,8 +411,13 @@ impl Minter {
         );
     }
 
-    async fn mint(&self, token: &str, request: MintRequest) -> Result<Value, Refusal> {
-        let (name, uid) = self.resolve(token).await?;
+    async fn mint(
+        &self,
+        token: &str,
+        peer: Option<std::net::IpAddr>,
+        request: MintRequest,
+    ) -> Result<Value, Refusal> {
+        let (name, uid) = self.resolve(token, peer).await?;
         if let Err(denial) = self.bucket.reserve(&uid, 1) {
             let secs = match denial {
                 RateLimitDenial::RetryAfter(d) => d.as_secs().max(1),
@@ -413,6 +459,13 @@ impl Minter {
         {
             Ok(Activity::Active) => {}
             Ok(Activity::Superseded { .. }) => return Err(Refusal::Superseded),
+            Ok(Activity::Vacant) => {
+                tracing::warn!(
+                    scene = assignment.entity_hash,
+                    "nothing is active at the scene's base parcel; not minting"
+                );
+                return Err(Refusal::Upstream);
+            }
             Err(error) => {
                 tracing::warn!(%error, "re-checking the entity before minting");
                 return Err(Refusal::Upstream);
@@ -562,7 +615,7 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .ok()?
         .strip_prefix("Bearer ")
         .map(str::trim)
-        .filter(|t| !t.is_empty())
+        .filter(|t| !t.is_empty() && t.len() <= MAX_TOKEN_BYTES)
 }
 
 async fn handle(State(minter): State<Arc<Minter>>, request: Request) -> Response {
@@ -577,7 +630,11 @@ async fn handle(State(minter): State<Arc<Minter>>, request: Request) -> Response
     let Some(token) = bearer(&parts.headers) else {
         return Refusal::Unauthenticated.into_response();
     };
-    match minter.mint(token, parsed).await {
+    let peer = parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0.ip());
+    match minter.mint(token, peer, parsed).await {
         Ok(body) => (StatusCode::OK, axum::Json(body)).into_response(),
         Err(refusal) => refusal.into_response(),
     }

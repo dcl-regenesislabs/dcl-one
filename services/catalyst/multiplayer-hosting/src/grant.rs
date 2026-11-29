@@ -13,6 +13,9 @@ pub const HEADER: &str = "Decentraland scene listener grant";
 pub const LIFETIME: chrono::Duration = chrono::Duration::minutes(55);
 /// Pulse's `MAX_GRANT_PAYLOAD_BYTES`.
 pub const MAX_PAYLOAD_BYTES: usize = 1536;
+/// What Pulse charges each realm of a listener's announcement against
+/// `PULSE_SCENE_LISTENER_MAX_PARCELS`, on top of its parcels (`SCENE_LISTENER_REALM_BUDGET_COST`).
+pub const REALM_BUDGET_COST: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Grant {
@@ -28,6 +31,15 @@ pub enum GrantError {
     Field,
     #[error("the grant is over Pulse's payload limit")]
     TooLarge,
+    #[error("a parcel is outside Pulse's map")]
+    OffGrid,
+}
+
+/// Whether Pulse's parcel encoder (its default map and padding) can hold `(x, y)`: Pulse refuses
+/// a grant or an announcement with a rect outside it.
+pub fn on_pulse_grid(x: i32, y: i32) -> bool {
+    use crate::comms::pulse::interest::{ParcelEncoder, ParcelEncoderOptions};
+    ParcelEncoder::new(ParcelEncoderOptions::default()).is_valid_coordinate(x, y)
 }
 
 /// An inclusive parcel rect: `(x1, y1, x2, y2)`.
@@ -95,6 +107,9 @@ pub fn payload(
     if set.is_empty() {
         return Err(GrantError::Field);
     }
+    if !set.iter().all(|&(x, y)| on_pulse_grid(x, y)) {
+        return Err(GrantError::OffGrid);
+    }
     let rects = decompose(&set)
         .iter()
         .map(|(x1, y1, x2, y2)| format!("{x1},{y1},{x2},{y2}"))
@@ -110,8 +125,8 @@ pub fn payload(
     Ok(payload)
 }
 
-/// Whether a grant for this scene fits Pulse's payload limit: the session and expiration are
-/// fixed-width, so any well-formed value stands in for them.
+/// Whether Pulse would take a grant for this scene: on its map and within its payload limit (the
+/// session and expiration are fixed-width, so any well-formed value stands in for them).
 pub fn fits(realm: &str, scene_id: &str, parcels: &[Parcel]) -> bool {
     payload(
         realm,
@@ -206,6 +221,22 @@ mod tests {
             payload("main", "s", address, &[p(1 << 40, 0)], at()),
             Err(GrantError::Field)
         );
+    }
+
+    /// Pulse's map is x -152..=165, y -152..=160 (its default bounds plus padding).
+    #[test]
+    fn a_parcel_off_pulse_s_map_is_refused() {
+        let address = "0x0000000000000000000000000000000000000001";
+        for (x, y) in [(-152, -152), (165, 160)] {
+            assert!(fits("main", "s", &[p(x, y)]), "({x},{y})");
+        }
+        for (x, y) in [(-153, 0), (166, 0), (0, -153), (0, 161)] {
+            assert!(!fits("main", "s", &[p(0, 0), p(x, y)]), "({x},{y})");
+            assert_eq!(
+                payload("main", "s", address, &[p(x, y)], at()),
+                Err(GrantError::OffGrid)
+            );
+        }
     }
 
     /// A checkerboard has no two parcels to merge: one rect each, so the payload outgrows

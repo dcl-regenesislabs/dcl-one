@@ -29,10 +29,13 @@ pub struct SceneEntity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Activity {
     Active,
-    /// Another entity, or none, is active at the scene's base parcel.
+    /// Another entity is active at the scene's base parcel.
     Superseded {
-        current: Option<String>,
+        current: String,
     },
+    /// Nothing is active there (a 404 or an empty answer): an undeployed scene or a content
+    /// server that lost its view, never read as a supersession.
+    Vacant,
 }
 
 #[derive(Clone)]
@@ -179,7 +182,8 @@ impl ContentClient {
         };
         Ok(match current {
             Some(id) if id == hash => Activity::Active,
-            current => Activity::Superseded { current },
+            Some(current) => Activity::Superseded { current },
+            None => Activity::Vacant,
         })
     }
 

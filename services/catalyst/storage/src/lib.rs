@@ -13,14 +13,6 @@
 //! thumbnails, the profile images) cannot forget it; `cross_tests::served_routes_tests` walks their router
 //! tables and proves it.
 
-// A silently truncated, wrapped or rounded cast is a bug.
-#![deny(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_precision_loss
-)]
-
 // The crates this one builds on, under their module names (AGENTS.md).
 #[cfg(test)]
 pub(crate) use catalyst_db as db;

@@ -1,0 +1,147 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dcl-space-24);
+}
+
+.centered {
+  align-items: center;
+}
+
+/* The rows of a centered root. */
+.centeredRow {
+  justify-content: center;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dcl-space-16);
+}
+
+/* A call to action's label and its platform mark, spaced as the Button spaces an icon. */
+.label {
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-12);
+}
+
+/* The icon file is light; source darkens it the same way on the white Epic button. */
+.epic {
+  width: var(--dcl-space-32);
+  height: var(--dcl-space-32);
+  filter: brightness(0);
+}
+
+.alternatives {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dcl-space-16);
+}
+
+.downloads {
+  display: flex;
+  align-items: center;
+  gap: var(--dcl-space-8);
+  margin: 0;
+  font-size: var(--dcl-font-size-body-md);
+  /* text-secondary-on-brand is 3.84:1 on the radial gradient's center; primary is 5.90:1. */
+  color: var(--dcl-text-primary);
+}
+
+.altList {
+  display: flex;
+  gap: var(--dcl-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.altIcon {
+  display: block;
+  width: var(--dcl-space-32);
+  height: var(--dcl-space-32);
+}
+
+/* An alternative's mark is its only content: as a block it sits in the middle of the icon-only Button. */
+.altMark {
+  display: block;
+}
+
+/* Source's blank 32px slot where the OS logo would be. */
+.osSlot {
+  display: block;
+  flex-shrink: 0;
+  width: var(--dcl-space-32);
+  height: var(--dcl-space-32);
+}
+
+.separator {
+  display: block;
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.3);
+}
+
+/* The store badge is the primary Button across its column. */
+.store {
+  width: 100%;
+}
+
+.badge {
+  display: block;
+  height: var(--dcl-space-32);
+}
+
+/* Opt-in landing layout: the reference's CTA row and widths on the shared Button. */
+.sourceActions {
+  gap: var(--dcl-space-24);
+}
+
+.sourceAction {
+  width: 304px;
+}
+
+.sourceEpicIcon {
+  width: 40px;
+  height: 40px;
+  filter: brightness(0);
+}
+
+.sourceAltIcon {
+  display: block;
+  width: var(--dcl-space-24);
+  height: var(--dcl-space-24);
+  filter: brightness(0) invert(1);
+}
+
+/* Source's Come Hang Out row: one line, the counter at its own width. */
+.sourceFit {
+  flex-wrap: nowrap;
+}
+
+.sourceFit .sourceDownloads {
+  min-width: 0;
+}
+
+.sourceDownloads {
+  min-width: 210px;
+  font-family: 'Inter', Helvetica, Arial, sans-serif;
+  letter-spacing: 0.00938em;
+  white-space: nowrap;
+  color: var(--dcl-neutrals-white);
+  gap: var(--dcl-space-12);
+  line-height: 24px;
+}
+
+.sourceStore {
+  width: calc(100% - var(--dcl-space-32));
+  max-width: 345px;
+}
+
+.sourceBadge {
+  display: block;
+  height: 40px;
+}

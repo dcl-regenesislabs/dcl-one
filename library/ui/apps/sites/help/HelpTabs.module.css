@@ -1,0 +1,6 @@
+/* A tab's icon and text, side by side inside the shared pill tab. */
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dcl-space-8);
+}

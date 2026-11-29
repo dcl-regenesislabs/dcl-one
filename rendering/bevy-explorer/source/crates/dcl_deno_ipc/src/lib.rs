@@ -1,6 +1,9 @@
+#![forbid(unsafe_code)]
+
 use anyhow::{anyhow, bail};
 use bevy::log::{debug, error, warn};
 use common::structs::SceneJsFile;
+use common::sync::RwLockExt;
 use common::{
     rpc::{rmp_encode, CancellationToken, IpcMessage, ResponseContext, ENGINE_IPC_CONTEXT},
     structs::GlobalCrdtStateUpdate,
@@ -236,7 +239,6 @@ pub struct NewSceneCommand {
     system_api_sender: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
 }
 
-#[allow(clippy::type_complexity)]
 pub static NEW_SCENE_SENDER: Lazy<
     RwLock<Option<tokio::sync::mpsc::UnboundedSender<NewSceneCommand>>>,
 > = Lazy::new(Default::default);
@@ -334,7 +336,7 @@ pub fn init_runtime() -> anyhow::Result<()> {
 
         let (new_scene_sx, new_scene_rx) = tokio::sync::mpsc::unbounded_channel();
 
-        *NEW_SCENE_SENDER.write().unwrap() = Some(new_scene_sx);
+        *NEW_SCENE_SENDER.write_ignore_poison() = Some(new_scene_sx);
 
         let _ = init_sx.send(Ok(()));
 
@@ -397,27 +399,6 @@ async fn run_host_connection(
     rejected.load(Ordering::Relaxed)
 }
 
-#[cfg(test)]
-mod endpoint_tests {
-    use super::ipc_socket_name;
-    use std::collections::HashSet;
-
-    #[test]
-    fn concurrent_runtimes_have_distinct_endpoints() {
-        let names = std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..16)
-                .map(|_| scope.spawn(|| (0..128).map(|_| ipc_socket_name()).collect::<Vec<_>>()))
-                .collect();
-            workers
-                .into_iter()
-                .flat_map(|worker| worker.join().unwrap())
-                .collect::<HashSet<_>>()
-        });
-        assert_eq!(names.len(), 16 * 128);
-    }
-}
-
-#[allow(clippy::type_complexity)]
 pub async fn renderer_ipc_out(
     mut stream: impl AsyncWrite + Unpin,
     mut new_scene: tokio::sync::mpsc::UnboundedReceiver<NewSceneCommand>,
@@ -654,7 +635,6 @@ pub async fn renderer_ipc_in(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn spawn_scene(
     initial_crdt_store: CrdtStore,
     scene_context: CrdtContext,
@@ -667,6 +647,8 @@ pub fn spawn_scene(
     inspect: bool,
     super_user: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
     scene_origin: bevy::prelude::Vec3,
+    // the web relay wakes on the engine's send; the native scene host needs no flag for it
+    _wake: dcl_types::SceneWake,
 ) -> (
     tokio::sync::mpsc::UnboundedSender<RendererResponse>,
     Option<tokio::sync::oneshot::Sender<()>>,
@@ -676,7 +658,7 @@ pub fn spawn_scene(
 
     let (main_sx, thread_rx) = tokio::sync::mpsc::unbounded_channel::<RendererResponse>();
 
-    let ipc_out = NEW_SCENE_SENDER.read().unwrap();
+    let ipc_out = NEW_SCENE_SENDER.read_ignore_poison();
     let Some(ipc_out) = ipc_out.as_ref() else {
         error!("scene {id:?} not started: ipc runtime is not initialized");
         return (main_sx, None);
@@ -727,3 +709,23 @@ pub async fn write_frame(
 
 #[cfg(test)]
 mod engine_ipc_tests;
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::ipc_socket_name;
+    use std::collections::HashSet;
+
+    #[test]
+    fn concurrent_runtimes_have_distinct_endpoints() {
+        let names = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..16)
+                .map(|_| scope.spawn(|| (0..128).map(|_| ipc_socket_name()).collect::<Vec<_>>()))
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap())
+                .collect::<HashSet<_>>()
+        });
+        assert_eq!(names.len(), 16 * 128);
+    }
+}

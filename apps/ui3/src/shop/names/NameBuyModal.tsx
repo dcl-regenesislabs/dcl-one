@@ -5,17 +5,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
-import Button from "../../atoms/Button";
+import { Button } from "@dcl/one-ui";
 import Modal from "../../components/Modal";
 import type { UnityCreditPack } from "@catalyst-api/credits/UnityCreditPack";
-import { isShopApiError } from "../api/client";
-import { type ShopClient } from "../api/shop";
+import { isShopApiError } from "@shop/api/client";
+import { type ShopClient } from "@shop/api/shop";
 import { chainLabel } from "@shop/model/chain";
 import { creditsCeil, creditsFloor, formatMana, usdCents, type ManaWei } from "@shop/model/money";
 import { offerQuote, type PurchaseOffer } from "@shop/model/purchase";
 import { outageText, optionStateText } from "@shop/payment/copy";
 import { presentPayment } from "@shop/payment/present";
-import { landChainId, landNetwork } from "../land/contracts";
+import { landChainId } from "../land/chain";
+import { landNetwork } from "@shop/land/contracts";
 import { erc20Abi, readContract, rpcReader, txHref, TxPendingError, type ChainReader } from "../land/evm";
 import { useLandWallet } from "../land/useLandWallet";
 import { useResource } from "../land/useResource";
@@ -36,8 +37,8 @@ import {
   type UseCreditsSubmitter,
 } from "./names";
 import { stashNameResume, clearNameResume } from "./resume";
-import "./names.css";
 import { shopClient } from "../api/host";
+import "./names.css";
 
 type Rail = "credits" | "mana" | "mixed";
 type Phase = "choose" | "confirm" | "completing" | "success" | "pending" | "error";
@@ -54,14 +55,13 @@ export type NameBuyModalProps = {
   iapMode?: boolean;
   portal?: boolean;
   timing?: { wait?: { pollMs?: number; timeoutMs?: number }; acrossPoll?: { intervalMs?: number; maxAttempts?: number; fetchImpl?: typeof fetch } };
-  use?: { href(name: string): string; label: string; onUse?(name: string): void };
 };
 
 function escapeName(name: string): string {
   return name.replace(/[^A-Za-z0-9]/g, "");
 }
 
-export default function NameBuyModal({ name, offer, onClose, client: givenClient, readerFor, submitUseCredits, iapMode = false, portal, timing, use }: NameBuyModalProps) {
+export default function NameBuyModal({ name, offer, onClose, client: givenClient, readerFor, submitUseCredits, iapMode = false, portal, timing }: NameBuyModalProps) {
   const client = givenClient ?? shopClient();
   const wallet = useLandWallet();
   const navigate = useNavigate();
@@ -284,10 +284,10 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
             </fieldset>
             <RailNotes inChoose rail={rail} creditsState={creditsState} creditsClosed={closedCredits} shortBy={shortBy} iapMode={iapMode} name={name} client={client} wallet={wallet} navigate={navigate} wrongNetwork={wrongNetwork} ethChain={ethChain} />
             <div className="shop-land-actions">
-              <Button onClick={() => setPhase("confirm")} disabled={!chosenReady}>
+              <Button size="md" onClick={() => setPhase("confirm")} disabled={!chosenReady}>
                 Continue
               </Button>
-              <Button variant="secondary" onClick={onClose}>
+              <Button size="md" variant="secondary" onClick={onClose}>
                 Cancel
               </Button>
             </div>
@@ -327,15 +327,15 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
                   <RailNotes rail={rail} creditsState={creditsState} creditsClosed={closedCredits} shortBy={0} iapMode={iapMode} name={name} client={client} wallet={wallet} navigate={navigate} wrongNetwork ethChain={ethChain} />
                 ) : null}
                 <div className="shop-land-actions">
-                  <Button type="submit" disabled={!matches || !chosenReady}>
+                  <Button size="md" type="submit" disabled={!matches || !chosenReady}>
                     Buy
                   </Button>
                   {view.options.length > 1 || mixed ? (
-                    <Button variant="secondary" onClick={() => setPhase("choose")}>
+                    <Button size="md" variant="secondary" onClick={() => setPhase("choose")}>
                       Back
                     </Button>
                   ) : (
-                    <Button variant="secondary" onClick={onClose}>
+                    <Button size="md" variant="secondary" onClick={onClose}>
                       Cancel
                     </Button>
                   )}
@@ -375,7 +375,7 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
               </a>
             ) : null}
             <div className="shop-land-actions">
-              <Button onClick={() => navigate("/shop/my-items")}>My items</Button>
+              <Button size="md" onClick={() => navigate("/shop/my-items")}>My items</Button>
             </div>
           </>
         ) : null}
@@ -394,12 +394,14 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
               </a>
             ) : null}
             <div className="shop-land-actions">
-              <Button variant="secondary" onClick={() => navigate("/shop/my-items")}>
+              <Button size="md" variant="secondary" onClick={() => navigate("/shop/my-items")}>
                 My items
               </Button>
-              <Button as="a" href={use ? use.href(name) : "/create/names"} onClick={() => use?.onUse?.(name)}>
-                {use ? use.label : "Use it for your World or avatar"}
-              </Button>
+              {iapMode ? null : (
+                <Button size="md" href="/download/creator-hub">
+                  Use it for your World
+                </Button>
+              )}
             </div>
           </>
         ) : null}
@@ -412,9 +414,9 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
             </div>
             <div className="shop-land-actions">
               {error.retryUnsafe ? (
-                <Button onClick={onClose}>Close</Button>
+                <Button size="md" onClick={onClose}>Close</Button>
               ) : (
-                <Button onClick={() => setPhase(view.options.length > 1 || mixed ? "choose" : "confirm")}>Try again</Button>
+                <Button size="md" onClick={() => setPhase(view.options.length > 1 || mixed ? "choose" : "confirm")}>Try again</Button>
               )}
             </div>
           </>

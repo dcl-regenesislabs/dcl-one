@@ -1,0 +1,862 @@
+{
+  "apps/sites/src/features/account/AccountLayout.module.css": {
+    "primitives": 0,
+    "tokens": 24
+  },
+  "apps/sites/src/features/account/AccountSidebar.module.css": {
+    "primitives": 0,
+    "tokens": 34
+  },
+  "apps/sites/src/features/account/CreditsSettings.module.css": {
+    "primitives": 0,
+    "tokens": 14
+  },
+  "apps/sites/src/features/account/NotificationGroupAccordion.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "apps/sites/src/features/account/NotificationsSettings.module.css": {
+    "primitives": 0,
+    "tokens": 24
+  },
+  "apps/sites/src/features/components/chrome/SitesLayout.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "apps/sites/src/features/components/chrome/SitesTopBar.module.css": {
+    "primitives": 0,
+    "tokens": 13
+  },
+  "apps/sites/src/features/components/chrome/routepending.css": {
+    "primitives": 0,
+    "tokens": 14
+  },
+  "apps/sites/src/features/create-landing/Carousel.module.css": {
+    "primitives": 0,
+    "tokens": 14
+  },
+  "apps/sites/src/features/create-landing/CreateLanding.module.css": {
+    "primitives": 0,
+    "tokens": 198
+  },
+  "apps/sites/src/features/creators/CreatorsShell.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "apps/sites/src/features/creators/components/ActionsMenu/ActionsMenu.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "apps/sites/src/features/creators/components/AssignCuratorModal/AssignCuratorModal.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/AutomatedReviewIcon/AutomatedReviewIcon.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/Button/Button.module.css": {
+    "primitives": 0,
+    "tokens": 22
+  },
+  "apps/sites/src/features/creators/components/Checkbox/Checkbox.module.css": {
+    "primitives": 0,
+    "tokens": 6
+  },
+  "apps/sites/src/features/creators/components/CollectionActivityModal/CollectionActivityModal.module.css": {
+    "primitives": 0,
+    "tokens": 13
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/AddItemsModal/AddItemsModal.module.css": {
+    "primitives": 0,
+    "tokens": 38
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/CollectionDetailPage.module.css": {
+    "primitives": 0,
+    "tokens": 27
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/CreatorSaleModal/CreatorSaleModal.module.css": {
+    "primitives": 0,
+    "tokens": 64
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/CreatorSaleModal/RangePicker.module.css": {
+    "primitives": 0,
+    "tokens": 31
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/CreatorSaleModal/SaleCountdown.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/DiscountFlow/DiscountFlow.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/ItemActionsMenu/MoveItemModal.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/ItemListRow/ItemListRow.module.css": {
+    "primitives": 0,
+    "tokens": 29
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/ItemSaleStatus/ItemSaleStatus.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/ItemSyncPill/ItemSyncPill.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/LinkedCollectionView/EditUrnModal/EditUrnModal.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/LinkedCollectionView/LinkedCollectionView.module.css": {
+    "primitives": 0,
+    "tokens": 16
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/LinkedCollectionView/PublishLinkedItemsModal/LinkedPublishRow.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/ManageRolesFlow/ManageRolesModal.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/PublishCollectionModal/BuyCreditsModal/BuyCreditsModal.module.css": {
+    "primitives": 0,
+    "tokens": 20
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/PublishCollectionModal/PaymentMethodCard.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/PublishCollectionModal/PublishCollectionModal.module.css": {
+    "primitives": 0,
+    "tokens": 18
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/PublishCollectionModal/PublishItemRow.module.css": {
+    "primitives": 0,
+    "tokens": 22
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/PublishCollectionModal/PublishSuccessModal.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/PublishCollectionModal/ValidationIssuesView.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/ReviewFlow/ReviewFlow.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/SaleTag/SaleTag.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/SellItemFlow/SellItemModal.module.css": {
+    "primitives": 0,
+    "tokens": 54
+  },
+  "apps/sites/src/features/creators/components/CollectionDetailPage/SendItemsFlow/SendItemsModal.module.css": {
+    "primitives": 0,
+    "tokens": 27
+  },
+  "apps/sites/src/features/creators/components/CollectionNameInput/CollectionNameInput.module.css": {
+    "primitives": 0,
+    "tokens": 8
+  },
+  "apps/sites/src/features/creators/components/CollectionNameModal/CollectionNameModal.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/CollectionRolePill/CollectionRolePill.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/CollectionStatusPill/CollectionStatusPill.module.css": {
+    "primitives": 0,
+    "tokens": 6
+  },
+  "apps/sites/src/features/creators/components/CollectionsPage/CollectionCard/CollectionCard.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "apps/sites/src/features/creators/components/CollectionsPage/CollectionListRow/CollectionListRow.module.css": {
+    "primitives": 0,
+    "tokens": 7
+  },
+  "apps/sites/src/features/creators/components/CollectionsPage/CollectionsPage.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "apps/sites/src/features/creators/components/CollectionsPage/CreateLinkedCollectionModal/CreateLinkedCollectionModal.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "apps/sites/src/features/creators/components/ConfirmModal/ConfirmModal.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/CurationPage/CurationPage.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/components/CurationPage/CurationRow/CurationRow.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "apps/sites/src/features/creators/components/CurationPage/ReviewTypePill/ReviewTypePill.module.css": {
+    "primitives": 0,
+    "tokens": 4
+  },
+  "apps/sites/src/features/creators/components/CurationStatePill/CurationStatePill.module.css": {
+    "primitives": 0,
+    "tokens": 4
+  },
+  "apps/sites/src/features/creators/components/ErrorBoundary/ErrorBoundary.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/components/FindingsList/FindingsList.module.css": {
+    "primitives": 0,
+    "tokens": 16
+  },
+  "apps/sites/src/features/creators/components/ItemDraftModal/ItemDraftModal.module.css": {
+    "primitives": 0,
+    "tokens": 33
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/AvatarCustomizer/AvatarCustomizer.module.css": {
+    "primitives": 0,
+    "tokens": 15
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/ChangeFileModal/ChangeFileModal.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/ItemEditorPage.module.css": {
+    "primitives": 0,
+    "tokens": 33
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/ItemsSidebar/ItemsSidebar.module.css": {
+    "primitives": 0,
+    "tokens": 13
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/PlaybackBar/PlaybackBar.module.css": {
+    "primitives": 0,
+    "tokens": 9
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/ReviewBar/ApprovalFlowModal.module.css": {
+    "primitives": 0,
+    "tokens": 13
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/ReviewBar/AutomatedVerdictModal.module.css": {
+    "primitives": 0,
+    "tokens": 19
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/ReviewBar/ForumVerdictModal.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/ReviewBar/RejectCurationModal.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/ReviewBar/ReviewBar.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/SceneBoundariesToggle/SceneBoundariesToggle.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/SpringBonesEditor/BoneTreePicker/BoneTreePicker.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/components/ItemEditorPage/SpringBonesEditor/SpringBonesEditor.module.css": {
+    "primitives": 0,
+    "tokens": 6
+  },
+  "apps/sites/src/features/creators/components/ItemThumbnail/ItemThumbnail.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/LivePreviewPage/LivePreviewPage.module.css": {
+    "primitives": 0,
+    "tokens": 8
+  },
+  "apps/sites/src/features/creators/components/MappingEditor/MappingEditor.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "apps/sites/src/features/creators/components/Modal/Modal.module.css": {
+    "primitives": 0,
+    "tokens": 8
+  },
+  "apps/sites/src/features/creators/components/MultiSelect/MultiSelect.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "apps/sites/src/features/creators/components/NoteField/NoteField.module.css": {
+    "primitives": 0,
+    "tokens": 6
+  },
+  "apps/sites/src/features/creators/components/Pagination/Pagination.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/components/PendingModal/PendingModal.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/components/ProfileBadge/ProfileBadge.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/ProgressModal/ProgressModal.module.css": {
+    "primitives": 0,
+    "tokens": 6
+  },
+  "apps/sites/src/features/creators/components/RarityPill/RarityPill.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/RequiredPermissions/RequiredPermissions.module.css": {
+    "primitives": 0,
+    "tokens": 7
+  },
+  "apps/sites/src/features/creators/components/Select/Select.module.css": {
+    "primitives": 0,
+    "tokens": 21
+  },
+  "apps/sites/src/features/creators/components/StepIndicator/StepIndicator.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "apps/sites/src/features/creators/components/SuccessModal/SuccessModal.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/Switch/Switch.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/ThumbnailModal/ThumbnailModal.module.css": {
+    "primitives": 0,
+    "tokens": 18
+  },
+  "apps/sites/src/features/creators/components/ThumbnailMosaic/ThumbnailMosaic.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/creators/components/Toasts/Toasts.module.css": {
+    "primitives": 0,
+    "tokens": 7
+  },
+  "apps/sites/src/features/creators/components/Tooltip/Tooltip.module.css": {
+    "primitives": 0,
+    "tokens": 4
+  },
+  "apps/sites/src/features/creators/components/ValidationBadge/ItemValidationCard.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "apps/sites/src/features/creators/components/ValidationBadge/ValidationBadge.module.css": {
+    "primitives": 0,
+    "tokens": 4
+  },
+  "apps/sites/src/features/creators/components/VideoModal/VideoDropzone.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "apps/sites/src/features/creators/components/VideoModal/VideoModal.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/creators/components/WearablePreview/PreviewControls.module.css": {
+    "primitives": 0,
+    "tokens": 15
+  },
+  "apps/sites/src/features/creators/components/ZoomControls/ZoomControls.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/creators/styles/index.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "apps/sites/src/features/creators/styles/shared.module.css": {
+    "primitives": 0,
+    "tokens": 19
+  },
+  "apps/sites/src/features/creators/styles/tokens.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "apps/sites/src/features/docs/docs.css": {
+    "primitives": 11,
+    "tokens": 0
+  },
+  "apps/sites/src/features/download/CreatorHubDownload.module.css": {
+    "primitives": 0,
+    "tokens": 9
+  },
+  "apps/sites/src/features/download/CreatorHubDownloadPage.module.css": {
+    "primitives": 0,
+    "tokens": 7
+  },
+  "apps/sites/src/features/download/CreatorHubElsewhere.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/sites/src/features/download/DownloadPage.module.css": {
+    "primitives": 0,
+    "tokens": 25
+  },
+  "apps/sites/src/features/download/OtherBuilds.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "apps/sites/src/features/not-found/NotFoundPage.module.css": {
+    "primitives": 0,
+    "tokens": 14
+  },
+  "apps/sites/src/features/social/report/ReportForm.module.css": {
+    "primitives": 0,
+    "tokens": 60
+  },
+  "apps/sites/src/features/social/report/ReportSuccess.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "apps/sites/src/features/social/submit-hangout/FeaturedAssetPicker.module.css": {
+    "primitives": 2,
+    "tokens": 0
+  },
+  "apps/sites/src/features/social/submit-hangout/FormField.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "apps/sites/src/features/social/submit-hangout/SubmitHangout.module.css": {
+    "primitives": 0,
+    "tokens": 43
+  },
+  "apps/sites/src/features/social/submit-hangout/SubmitSuccess.module.css": {
+    "primitives": 0,
+    "tokens": 17
+  },
+  "apps/sites/src/pages/events/PendingEventsPage.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "apps/ui3/src/explorer/pages/passport.css": {
+    "primitives": 25,
+    "tokens": 0
+  },
+  "apps/ui3/src/explorer/pages/realmmap.css": {
+    "primitives": 14,
+    "tokens": 0
+  },
+  "apps/ui3/src/explorer/pages/social.css": {
+    "primitives": 3,
+    "tokens": 0
+  },
+  "apps/ui3/src/web/frames/accountmenu.css": {
+    "primitives": 8,
+    "tokens": 11
+  },
+  "apps/ui3/src/web/frames/dcltopbar.css": {
+    "primitives": 25,
+    "tokens": 43
+  },
+  "apps/ui3/src/web/frames/profilenavigation.css": {
+    "primitives": 3,
+    "tokens": 0
+  },
+  "apps/ui3/src/web/frames/profiletablayout.css": {
+    "primitives": 12,
+    "tokens": 0
+  },
+  "apps/ui3/src/web/frames/siteschrome.css": {
+    "primitives": 4,
+    "tokens": 24
+  },
+  "apps/ui3/src/web/pages/siteshome.css": {
+    "primitives": 22,
+    "tokens": 0
+  },
+  "apps/ui3/src/web/pages/stwhatson.css": {
+    "primitives": 0,
+    "tokens": 185
+  },
+  "apps/ui3/src/web/pages/stwhatsoncreateedithangout.css": {
+    "primitives": 13,
+    "tokens": 0
+  },
+  "library/ui/apps/sites/CopyAddress.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "library/ui/apps/sites/cast/CastProgress.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "library/ui/apps/sites/cast/StCastNotFound.module.css": {
+    "primitives": 0,
+    "tokens": 24
+  },
+  "library/ui/apps/sites/cast/stcaststreamer.css": {
+    "primitives": 0,
+    "tokens": 9
+  },
+  "library/ui/apps/sites/cast/stcastwatcher.css": {
+    "primitives": 0,
+    "tokens": 8
+  },
+  "library/ui/apps/sites/invite/InviteLanding.module.css": {
+    "primitives": 0,
+    "tokens": 41
+  },
+  "library/ui/apps/sites/profile/EmptyMessage.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "library/ui/apps/sites/profile/PhotoTile.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "library/ui/apps/sites/profile/PhotoViewer.module.css": {
+    "primitives": 0,
+    "tokens": 67
+  },
+  "library/ui/apps/sites/profile/ProfileBadges.module.css": {
+    "primitives": 0,
+    "tokens": 17
+  },
+  "library/ui/apps/sites/profile/ProfileCommunities.module.css": {
+    "primitives": 0,
+    "tokens": 27
+  },
+  "library/ui/apps/sites/profile/ProfileFrame.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "library/ui/apps/sites/profile/ProfileHeader.module.css": {
+    "primitives": 0,
+    "tokens": 15
+  },
+  "library/ui/apps/sites/profile/ProfileMemberActionControls.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "library/ui/apps/sites/profile/ProfileMoreActions.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "library/ui/apps/sites/profile/ProfileOverview.module.css": {
+    "primitives": 0,
+    "tokens": 35
+  },
+  "library/ui/apps/sites/profile/ProfileOwnerActions.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "library/ui/apps/sites/profile/ProfilePlaces.module.css": {
+    "primitives": 0,
+    "tokens": 9
+  },
+  "library/ui/apps/sites/profile/ProfileReferrals.module.css": {
+    "primitives": 0,
+    "tokens": 74
+  },
+  "library/ui/apps/sites/profile/collectibles.module.css": {
+    "primitives": 0,
+    "tokens": 40
+  },
+  "library/ui/apps/sites/social/CommunityCreate.module.css": {
+    "primitives": 0,
+    "tokens": 24
+  },
+  "library/ui/apps/sites/social/CommunityDetail.module.css": {
+    "primitives": 0,
+    "tokens": 79
+  },
+  "library/ui/apps/sites/social/CommunityError.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "library/ui/apps/sites/social/CommunityLists.module.css": {
+    "primitives": 0,
+    "tokens": 41
+  },
+  "library/ui/components/AppChrome/ChromeBody.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "library/ui/components/AppChrome/SiteLayout.module.css": {
+    "primitives": 0,
+    "tokens": 6
+  },
+  "library/ui/components/BarButton/BarButton.module.css": {
+    "primitives": 0,
+    "tokens": 4
+  },
+  "library/ui/components/BlogBanner/BlogBanner.module.css": {
+    "primitives": 0,
+    "tokens": 36
+  },
+  "library/ui/components/BlogCard/BlogCard.module.css": {
+    "primitives": 0,
+    "tokens": 24
+  },
+  "library/ui/components/BlogCard/BlogCardLink.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "library/ui/components/BrowsePage/BrowsePage.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "library/ui/components/Button/Button.module.css": {
+    "primitives": 0,
+    "tokens": 111
+  },
+  "library/ui/components/CardActionButton/CardActionButton.module.css": {
+    "primitives": 0,
+    "tokens": 6
+  },
+  "library/ui/components/CardImage/CardImage.module.css": {
+    "primitives": 0,
+    "tokens": 2
+  },
+  "library/ui/components/CharCounter/CharCounter.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "library/ui/components/Checkbox/Checkbox.module.css": {
+    "primitives": 0,
+    "tokens": 34
+  },
+  "library/ui/components/CheckboxLabel/CheckboxLabel.module.css": {
+    "primitives": 0,
+    "tokens": 16
+  },
+  "library/ui/components/Chip/Chip.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "library/ui/components/CloseButton/CloseButton.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "library/ui/components/CodeInput/CodeInput.module.css": {
+    "primitives": 0,
+    "tokens": 5
+  },
+  "library/ui/components/ColorPicker/ColorPicker.module.css": {
+    "primitives": 0,
+    "tokens": 19
+  },
+  "library/ui/components/CommunityCard/CommunityCard.module.css": {
+    "primitives": 0,
+    "tokens": 27
+  },
+  "library/ui/components/ContextMenu/ContextMenu.module.css": {
+    "primitives": 1,
+    "tokens": 38
+  },
+  "library/ui/components/CopyFeedback/CopyFeedback.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "library/ui/components/CountBadge/CountBadge.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "library/ui/components/Dropdown/Dropdown.module.css": {
+    "primitives": 2,
+    "tokens": 68
+  },
+  "library/ui/components/EmptyState/EmptyState.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "library/ui/components/EquippedItemCard/EquippedItemCard.module.css": {
+    "primitives": 0,
+    "tokens": 13
+  },
+  "library/ui/components/EventCard/EventCard.module.css": {
+    "primitives": 0,
+    "tokens": 81
+  },
+  "library/ui/components/FieldLabel/FieldLabel.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "library/ui/components/FriendCTA/FriendCTA.module.css": {
+    "primitives": 0,
+    "tokens": 14
+  },
+  "library/ui/components/HintsButton/HintsButton.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "library/ui/components/InputExplorerNames/InputExplorerNames.module.css": {
+    "primitives": 0,
+    "tokens": 7
+  },
+  "library/ui/components/InputField/InputField.module.css": {
+    "primitives": 0,
+    "tokens": 44
+  },
+  "library/ui/components/ItemLabel/ItemLabel.module.css": {
+    "primitives": 0,
+    "tokens": 11
+  },
+  "library/ui/components/JumpInCTA/JumpInCTA.module.css": {
+    "primitives": 0,
+    "tokens": 29
+  },
+  "library/ui/components/MenuPanel/MenuPanel.module.css": {
+    "primitives": 0,
+    "tokens": 4
+  },
+  "library/ui/components/Modal/Modal.module.css": {
+    "primitives": 0,
+    "tokens": 27
+  },
+  "library/ui/components/ModalCard/ModalCard.module.css": {
+    "primitives": 1,
+    "tokens": 4
+  },
+  "library/ui/components/NavBar/NavBar.module.css": {
+    "primitives": 0,
+    "tokens": 142
+  },
+  "library/ui/components/NavBar/NavBar.profile.module.css": {
+    "primitives": 0,
+    "tokens": 48
+  },
+  "library/ui/components/NavCreditsBalance/NavCreditsBalance.module.css": {
+    "primitives": 0,
+    "tokens": 8
+  },
+  "library/ui/components/NavMenuItem/NavMenuItem.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "library/ui/components/NavMenuTab/NavMenuTab.module.css": {
+    "primitives": 0,
+    "tokens": 9
+  },
+  "library/ui/components/NavNotificationsButton/NavNotificationsButton.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "library/ui/components/NavProfileButton/NavProfileButton.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "library/ui/components/OptionMenu/OptionMenu.module.css": {
+    "primitives": 0,
+    "tokens": 8
+  },
+  "library/ui/components/PagedRail/PagedRail.module.css": {
+    "primitives": 0,
+    "tokens": 10
+  },
+  "library/ui/components/Pager/Pager.module.css": {
+    "primitives": 0,
+    "tokens": 9
+  },
+  "library/ui/components/Panel/Panel.module.css": {
+    "primitives": 0,
+    "tokens": 1
+  },
+  "library/ui/components/PlaceCard/PlaceCard.module.css": {
+    "primitives": 0,
+    "tokens": 55
+  },
+  "library/ui/components/ProfilePic/ConnectionStatus.module.css": {
+    "primitives": 0,
+    "tokens": 4
+  },
+  "library/ui/components/ProfilePic/ProfilePic.module.css": {
+    "primitives": 0,
+    "tokens": 14
+  },
+  "library/ui/components/ProgressBar/ProgressBar.module.css": {
+    "primitives": 0,
+    "tokens": 6
+  },
+  "library/ui/components/RailButton/RailButton.module.css": {
+    "primitives": 0,
+    "tokens": 12
+  },
+  "library/ui/components/ScrollThumb/ScrollThumb.module.css": {
+    "primitives": 0,
+    "tokens": 3
+  },
+  "library/ui/components/SearchBar/SearchBar.module.css": {
+    "primitives": 0,
+    "tokens": 26
+  },
+  "library/ui/components/ShopCard/ShopCard.module.css": {
+    "primitives": 0,
+    "tokens": 66
+  },
+  "library/ui/components/Skeleton/Skeleton.module.css": {
+    "primitives": 0,
+    "tokens": 8
+  },
+  "library/ui/components/Slider/Slider.module.css": {
+    "primitives": 0,
+    "tokens": 25
+  },
+  "library/ui/components/Spinner/Spinner.module.css": {
+    "primitives": 0,
+    "tokens": 14
+  },
+  "library/ui/components/SubmitField/SubmitField.module.css": {
+    "primitives": 0,
+    "tokens": 8
+  },
+  "library/ui/components/Switch/Switch.module.css": {
+    "primitives": 0,
+    "tokens": 27
+  },
+  "library/ui/components/Tabs/Tabs.module.css": {
+    "primitives": 0,
+    "tokens": 40
+  },
+  "library/ui/components/TabsBar/TabsBar.module.css": {
+    "primitives": 0,
+    "tokens": 52
+  },
+  "library/ui/components/Tag/Tag.module.css": {
+    "primitives": 0,
+    "tokens": 58
+  },
+  "library/ui/components/TitleBar/TitleBar.module.css": {
+    "primitives": 0,
+    "tokens": 13
+  },
+  "library/ui/components/Toast/Toast.module.css": {
+    "primitives": 0,
+    "tokens": 14
+  },
+  "library/ui/components/Tooltip/Tooltip.module.css": {
+    "primitives": 5,
+    "tokens": 0
+  },
+  "library/ui/components/WearableCard/WearableCard.module.css": {
+    "primitives": 0,
+    "tokens": 34
+  },
+  "library/ui/components/WearableCard/rarity.module.css": {
+    "primitives": 0,
+    "tokens": 9
+  }
+}

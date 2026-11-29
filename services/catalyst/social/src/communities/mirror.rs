@@ -5,7 +5,13 @@
 //! events (`crate::explore::events::mirror`): a durable cursor per source
 //! (`social.community_mirror_state`) so a killed pass resumes at its page
 //! with the same start, and a sweep gated on a complete pass behind a volume
-//! fuse.
+//! fuse. A failed page is skipped and the cursor moves past it, and the
+//! cursor does not record that skip, so a resumed pass never counts as
+//! complete: it neither advances `last_complete_pass_at` nor sweeps, and the
+//! next fresh pass restores the marker. On a database the mirror never
+//! completed a pass into, the communities copy answers that it has none
+//! until one completes (`copies.rs`), so an interrupted first pass keeps the
+//! copy unavailable for one more interval.
 //!
 //! A mirrored community (`communities.origin = 'upstream'`) is not local
 //! authority. The pass writes no owner or moderator row for it, so no wallet
@@ -102,7 +108,13 @@ pub struct PassOutcome {
     pub sweep_refused: bool,
     pub resumed_from: Option<i64>,
     pub cancelled: bool,
-    /// Every page fetched and stored; the sweep runs only then.
+    /// This run fetched every page it asked for and ended at the listing's
+    /// end, not at the offset ceiling; what it cannot know is whether an
+    /// interrupted run before it skipped a page.
+    pub fetched_all: bool,
+    /// Every page fetched and stored; the sweep runs only then. A resumed
+    /// pass is never complete: what it skipped before the interruption is not
+    /// persisted.
     pub complete: bool,
 }
 
@@ -305,11 +317,15 @@ async fn record_error(pool: &PgPool, source: &str, error: &str) {
 
 async fn finish_pass(pool: &PgPool, source: &str, out: &PassOutcome) -> sqlx::Result<()> {
     let error = (!out.complete).then(|| {
-        format!(
+        let mut reason = format!(
             "{} failed pages{}",
             out.failed_pages,
             if out.cancelled { ", cancelled" } else { "" }
-        )
+        );
+        if let Some(offset) = out.resumed_from {
+            reason.push_str(&format!("; resumed at offset {offset}"));
+        }
+        reason
     });
     sqlx::query(
         "UPDATE social.community_mirror_state SET \
@@ -323,8 +339,8 @@ async fn finish_pass(pool: &PgPool, source: &str, out: &PassOutcome) -> sqlx::Re
     .bind(source)
     .bind(Utc::now().naive_utc())
     .bind(out.complete)
-    .bind(out.upserted as i64)
-    .bind(out.deactivated as i64)
+    .bind(crate::casts::len_i64(out.upserted))
+    .bind(crate::casts::count_i64(out.deactivated))
     .bind(error)
     .execute(pool)
     .await?;
@@ -359,9 +375,12 @@ pub async fn run_pass(
     let base = cfg.source.base();
     let start = begin_pass(pool, base, Utc::now().naive_utc()).await?;
     let mut out = PassOutcome {
-        complete: true,
+        // The cursor does not record the pages skipped before the
+        // interruption, so a resumed pass never counts as complete.
+        complete: !start.resumed,
+        fetched_all: true,
         resumed_from: start.resumed.then_some(start.offset),
-        upserted: start.rows as usize,
+        upserted: crate::casts::page(start.rows),
         ..Default::default()
     };
     let mut offset = start.offset;
@@ -377,6 +396,7 @@ pub async fn run_pass(
                 offset,
                 "community mirror: offset ceiling reached; ending pass"
             );
+            out.fetched_all = false;
             out.complete = false;
             break;
         }
@@ -392,21 +412,22 @@ pub async fn run_pass(
         match fetched {
             Ok((rows, total)) => {
                 failures = 0;
-                let listed = rows.len() as i64;
+                let listed = crate::casts::len_i64(rows.len());
                 let parsed: Vec<UpstreamCommunity> = rows.iter().filter_map(extract).collect();
                 out.skipped_rows += rows.len() - parsed.len();
                 let landed = upsert_page(pool, base, &parsed, Utc::now().naive_utc()).await?;
                 let unique = parsed.iter().map(|r| r.id).collect::<HashSet<_>>().len();
-                out.local_conflicts += unique.saturating_sub(landed as usize);
-                out.upserted += landed as usize;
+                out.local_conflicts += unique.saturating_sub(crate::casts::to_usize(landed));
+                out.upserted += crate::casts::to_usize(landed);
                 offset += PAGE;
-                advance(pool, base, offset, out.upserted as i64).await?;
+                advance(pool, base, offset, crate::casts::len_i64(out.upserted)).await?;
                 if listed < PAGE || total.is_some_and(|t| offset >= t) {
                     break;
                 }
             }
             Err(e) => {
                 out.failed_pages += 1;
+                out.fetched_all = false;
                 out.complete = false;
                 failures += 1;
                 tracing::warn!(error = %e, url = %url, "community mirror: page fetch failed");
@@ -415,7 +436,7 @@ pub async fn run_pass(
                     break;
                 }
                 offset += PAGE;
-                advance(pool, base, offset, out.upserted as i64).await?;
+                advance(pool, base, offset, crate::casts::len_i64(out.upserted)).await?;
             }
         }
     }
@@ -648,7 +669,7 @@ pub fn spawn_job(state: SharedState, client: Outbound, cfg: MirrorConfig, jobs: 
                 out.upserted, out.deactivated, out.failed_pages, out.complete
             ));
             tracing::info!(?out, "communities mirrored from upstream");
-            if !out.complete && !out.cancelled {
+            if pass_failed(&out) {
                 anyhow::bail!(
                     "communities pass incomplete: {} failed pages",
                     out.failed_pages
@@ -659,5 +680,19 @@ pub fn spawn_job(state: SharedState, client: Outbound, cfg: MirrorConfig, jobs: 
     });
 }
 
+/// A pass the periodic job reports as an error: it skipped a page or stopped
+/// at the offset ceiling. A resumed pass that fetched every page it asked for
+/// is incomplete only for want of proof, and a cancelled one was stopped.
+fn pass_failed(out: &PassOutcome) -> bool {
+    !out.fetched_all && !out.cancelled
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests;

@@ -52,8 +52,27 @@ fn login_database_error(error: sqlx::Error) -> CommError {
 }
 
 const LOGIN_MAX_AGE_MS: i64 = 86_400_000;
-// Match the existing signed-fetch symmetric clock tolerance.
+// Login timestamps may run up to five minutes ahead.
 const LOGIN_FUTURE_SKEW_MS: i64 = 300_000;
+/// How long a tier the rewards backend had no supply for waits before it is
+/// asked again.
+const EMPTY_SUPPLY_RETRY: &str = "1 hour";
+/// The other unclaimed rows of tier `$1` without a stored response, excluding
+/// the row `$2` that was just asked.
+macro_rules! unclaimed_tier_rows {
+    () => {
+        "reward_tier=$1 AND reward_requested_at IS NULL AND reward_response IS NULL AND invited_user<>$2"
+    };
+}
+
+/// How a reward attempt ended without an error.
+#[derive(Debug, PartialEq)]
+enum RewardAttempt {
+    /// Completed, already handled, or left for reconciliation.
+    Settled,
+    /// The provider had no supply for the tier; it is asked again later.
+    EmptySupply,
+}
 
 /// node-pg sends a JavaScript numeric parameter as Number.toString(). In
 /// particular fractional MAX values reach bigint parsing and are refused; they
@@ -91,6 +110,8 @@ pub struct Settings {
     pub suspicious_window_ms: f64,
     pub slack: SlackSettings,
     pub profile_url: String,
+    /// `NOTIFICATIONS_CDN_URL`: base of the referral notice icon.
+    pub cdn_url: String,
     pub reward_server_url: Option<String>,
     pub reward_keys: std::collections::HashMap<i64, String>,
 }
@@ -103,6 +124,7 @@ impl Default for Settings {
             suspicious_window_ms: 300_000.0,
             slack: Default::default(),
             profile_url: "https://decentraland.org".into(),
+            cdn_url: crate::notifications::DEFAULT_CDN_URL.into(),
             reward_server_url: None,
             reward_keys: Default::default(),
         }
@@ -255,7 +277,7 @@ impl Referral {
         if let [newest, previous, ..] = recent.as_slice() {
             let newest = newest.and_utc().timestamp_millis();
             let previous = previous.and_utc().timestamp_millis();
-            if ((newest - previous) as f64) < self.settings.suspicious_window_ms {
+            if crate::casts::approx_f64(newest - previous) < self.settings.suspicious_window_ms {
                 self.slack
                     .send(self.slack.timing(referrer.as_str(), newest, previous))
                     .await;
@@ -323,7 +345,7 @@ impl Referral {
         let pending: Option<(String, i32)> = sqlx::query_as("SELECT referrer,reward_tier FROM social.referral_progress WHERE invited_user=lower($1) AND reward_tier IS NOT NULL")
             .bind(invited).fetch_optional(&self.pool).await.map_err(database_error)?;
         if let Some((referrer, tier)) = pending {
-            self.reward(&referrer, invited, tier.into()).await?;
+            self.reward(&referrer, invited, tier).await?;
         }
         Ok(())
     }
@@ -334,12 +356,6 @@ impl Referral {
         today: Option<chrono::NaiveDate>,
         event: Option<(uuid::Uuid, i64)>,
     ) -> Result<(), CommError> {
-        if crate::shared::writes::refusal(true).is_some() {
-            return Err(CommError::MessageOnly(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Social writes are held".into(),
-            ));
-        }
         if !crate::auth::is_eth_address(invited) {
             return Err(CommError::bad_request("Invalid invitedUser address"));
         }
@@ -423,7 +439,7 @@ impl Referral {
             sqlx::query("INSERT INTO social.referral_login_receipts(invited_user,login_id,expires_at,received_at) VALUES($1,$2,$3,$4)")
                 .bind(&invited).bind(login_id).bind(expires_at).bind(now).execute(&mut *tx).await.map_err(login_database_error)?;
         }
-        if (days.len() as f64) < self.settings.min_login_days {
+        if crate::casts::approx_len_f64(days.len()) < self.settings.min_login_days {
             let today = match today {
                 Some(day) => day,
                 None => sqlx::query_scalar("SELECT timezone('UTC',clock_timestamp())::date")
@@ -464,7 +480,7 @@ impl Referral {
         if tier {
             sqlx::query("UPDATE social.referral_progress SET reward_tier=$2 WHERE invited_user=$1")
                 .bind(&invited)
-                .bind(total as i32)
+                .bind(crate::casts::clamp_i32(total))
                 .execute(&mut *tx)
                 .await
                 .map_err(login_database_error)?;
@@ -480,17 +496,15 @@ impl Referral {
         Ok(())
     }
     /// Resume a bounded due set without requiring another login. Requests with
-    /// no confirmed response stay quarantined for provider reconciliation.
+    /// no confirmed response stay quarantined for provider reconciliation; a
+    /// confirmed empty supply is retried after `EMPTY_SUPPLY_RETRY`.
     pub async fn drain_pending_rewards(&self) -> Result<(), CommError> {
-        if crate::shared::writes::refusal(true).is_some() {
-            return Ok(());
-        }
         if let Err(error) = sqlx::query("DELETE FROM social.referral_login_receipts WHERE (invited_user,login_id) IN (SELECT invited_user,login_id FROM social.referral_login_receipts WHERE expires_at < timezone('UTC',clock_timestamp()) AND received_at <= timezone('UTC',clock_timestamp()) - interval '24 hours' ORDER BY expires_at,invited_user,login_id LIMIT 1000 FOR UPDATE SKIP LOCKED)")
             .execute(&self.pool).await {
             tracing::warn!(%error, "login receipt cleanup failed; continuing reward delivery");
         }
-        let rows: Vec<(String, String, i32)> = sqlx::query_as(
-            "SELECT referrer,invited_user,reward_tier FROM social.referral_progress \
+        let rows: Vec<(String, String, i32, bool)> = sqlx::query_as(
+            "SELECT referrer,invited_user,reward_tier,reward_requested_at IS NULL AND reward_response IS NULL FROM social.referral_progress \
              WHERE reward_tier IS NOT NULL \
                AND (reward_requested_at IS NULL OR reward_response IS NOT NULL) \
                AND (reward_retry_at IS NULL OR reward_retry_at <= timezone('UTC',now())) \
@@ -499,11 +513,12 @@ impl Referral {
         .fetch_all(&self.pool)
         .await
         .map_err(database_error)?;
-        for (referrer, invited, tier) in rows {
-            // The restore hold is live: a long batch must stop before its next
-            // grant if the stamps expire or are withdrawn during the pass.
-            if crate::shared::writes::refusal(true).is_some() {
-                break;
+        // Tiers whose supply was empty in this pass; their unclaimed rows wait
+        // without another POST.
+        let mut empty_tiers = std::collections::HashSet::new();
+        for (referrer, invited, tier, unclaimed) in rows {
+            if unclaimed && empty_tiers.contains(&tier) {
+                continue;
             }
             // The request path checks this too; a later ban also stops retries.
             if let Err(error) = self.assert_not_banned(&referrer, None).await {
@@ -512,8 +527,13 @@ impl Referral {
                     .bind(&invited).execute(&self.pool).await.map_err(database_error)?;
                 continue;
             }
-            if let Err(error) = self.reward(&referrer, &invited, tier.into()).await {
-                tracing::warn!(?error, "pending referral reward failed");
+            match self.reward(&referrer, &invited, tier).await {
+                Ok(RewardAttempt::Settled) => {}
+                Ok(RewardAttempt::EmptySupply) => {
+                    tracing::warn!(tier, "referral reward supply is empty; retrying later");
+                    empty_tiers.insert(tier);
+                }
+                Err(error) => tracing::warn!(?error, "pending referral reward failed"),
             }
         }
         Ok(())
@@ -522,7 +542,13 @@ impl Referral {
     /// Commit a claim before the non-idempotent provider POST and retain its
     /// response before attempting any downstream effect. A lost response is
     /// ambiguous and must never automatically reissue a reward.
-    async fn reward(&self, referrer: &str, invited: &str, total: i64) -> Result<(), CommError> {
+    async fn reward(
+        &self,
+        referrer: &str,
+        invited: &str,
+        tier: i32,
+    ) -> Result<RewardAttempt, CommError> {
+        let total = i64::from(tier);
         let mut connection = self.pool.acquire().await.map_err(database_error)?;
         // Closing this infrequent worker connection also releases a lock when
         // cancellation interrupts acquisition (SQLx try_acquire is not cancel safe).
@@ -534,22 +560,29 @@ impl Referral {
             .map_err(database_error)?
             .left()
         else {
-            return Ok(());
+            return Ok(RewardAttempt::Settled);
         };
-        let state: Option<(Option<chrono::NaiveDateTime>, Option<Value>, Option<Value>)> =
-            sqlx::query_as(
-                "UPDATE social.referral_progress \
+        // `previous` is the retry time before this attempt; NULL marks a new grant.
+        type State = (
+            Option<chrono::NaiveDateTime>,
+            Option<Value>,
+            Option<Value>,
+            Option<chrono::NaiveDateTime>,
+        );
+        let state: Option<State> = sqlx::query_as(
+            "UPDATE social.referral_progress p \
              SET reward_retry_at=timezone('UTC',now())+interval '1 minute' \
-             WHERE invited_user=$1 AND reward_tier=$2 \
-             RETURNING reward_requested_at,reward_response,reward_paid",
-            )
-            .bind(invited)
-            .bind(total as i32)
-            .fetch_optional(&mut *guard)
-            .await
-            .map_err(database_error)?;
-        let Some((requested, stored, paid)) = state else {
-            return Ok(());
+             FROM (SELECT reward_retry_at FROM social.referral_progress WHERE invited_user=$1) previous \
+             WHERE p.invited_user=$1 AND p.reward_tier=$2 \
+             RETURNING p.reward_requested_at,p.reward_response,p.reward_paid,previous.reward_retry_at",
+        )
+        .bind(invited)
+        .bind(tier)
+        .fetch_optional(&mut *guard)
+        .await
+        .map_err(database_error)?;
+        let Some((requested, stored, paid, previous)) = state else {
+            return Ok(RewardAttempt::Settled);
         };
         let reward = if let Some(reward) = stored {
             reward
@@ -558,7 +591,7 @@ impl Referral {
                 // The original failed attempt reports the error. A later login
                 // cannot resolve this receipt, so leave it for reconciliation
                 // without treating every login as another provider failure.
-                return Ok(());
+                return Ok(RewardAttempt::Settled);
             }
             // Configuration failures happen before claiming and remain retryable.
             let url = self.settings.reward_server_url.as_deref().ok_or_else(|| {
@@ -582,9 +615,9 @@ impl Referral {
                     )
                 })?;
             let claimed = sqlx::query("UPDATE social.referral_progress SET reward_requested_at=timezone('UTC',now()) WHERE invited_user=$1 AND reward_tier=$2 AND reward_requested_at IS NULL")
-                .bind(invited).bind(total as i32).execute(&mut *guard).await.map_err(database_error)?.rows_affected();
+                .bind(invited).bind(tier).execute(&mut *guard).await.map_err(database_error)?.rows_affected();
             if claimed == 0 {
-                return Ok(());
+                return Ok(RewardAttempt::Settled);
             }
             let response = self
                 .http
@@ -599,6 +632,61 @@ impl Referral {
                 .error_for_status()
                 .map_err(|_| CommError::Internal)?;
             let value: Value = response.json().await.map_err(|_| CommError::Internal)?;
+            // `{ok: true, data: []}` means the campaign has no stock left, as
+            // greeter-dapp reads it (src/api/Rewards.ts at 30631bd): release
+            // the claim and defer the tier's unclaimed rows, which share it.
+            if value["ok"] == true && value["data"].as_array().is_some_and(Vec::is_empty) {
+                // A new grant's reply moves only rows that are due or new, so
+                // it never pushes back a row already waiting. A waiting row's
+                // reply also gathers every row due within the delay, so the
+                // tier keeps one hourly request. Moved rows keep their order a
+                // microsecond apart, and the responder goes last so the next
+                // reply comes from another row. The predicates imply
+                // referral_progress_reward_due_idx. "New" means never deferred:
+                // a grant first held back by a ban check or a missing key has a
+                // retry time and gathers too, which only delays the tier's POSTs.
+                let gather = if previous.is_none() {
+                    "0"
+                } else {
+                    EMPTY_SUPPLY_RETRY
+                };
+                let mut tx = sqlx::Connection::begin(&mut *guard)
+                    .await
+                    .map_err(database_error)?;
+                sqlx::query(concat!(
+                    "WITH moved AS (SELECT invited_user, \
+                       row_number() OVER (ORDER BY reward_retry_at NULLS FIRST,invited_user) AS position \
+                       FROM social.referral_progress WHERE ",
+                    unclaimed_tier_rows!(),
+                    " AND (reward_retry_at IS NULL OR reward_retry_at<=timezone('UTC',now())+$4::interval)) \
+                     UPDATE social.referral_progress p \
+                     SET reward_retry_at=timezone('UTC',now())+$3::interval+moved.position*interval '1 microsecond' \
+                     FROM moved WHERE p.invited_user=moved.invited_user",
+                ))
+                .bind(tier)
+                .bind(invited)
+                .bind(EMPTY_SUPPLY_RETRY)
+                .bind(gather)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                sqlx::query(concat!(
+                    "UPDATE social.referral_progress SET reward_requested_at=NULL, \
+                       reward_retry_at=GREATEST(timezone('UTC',now())+$3::interval, \
+                         (SELECT max(reward_retry_at) FROM social.referral_progress WHERE ",
+                    unclaimed_tier_rows!(),
+                    ")) + interval '1 microsecond' \
+                     WHERE invited_user=$2 AND reward_tier=$1",
+                ))
+                .bind(tier)
+                .bind(invited)
+                .bind(EMPTY_SUPPLY_RETRY)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+                tx.commit().await.map_err(database_error)?;
+                return Ok(RewardAttempt::EmptySupply);
+            }
             let reward = value["data"]
                 .as_array()
                 .and_then(|values| values.first())
@@ -624,7 +712,7 @@ impl Referral {
             .await
             .map_err(database_error)?;
         sqlx::query("INSERT INTO social.referral_reward_images(referrer,reward_image_url,tier) SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM social.referral_reward_images WHERE referrer=$1 AND tier=$3)")
-            .bind(referrer).bind(image).bind(total as i32).execute(&mut *tx).await.map_err(database_error)?;
+            .bind(referrer).bind(image).bind(tier).execute(&mut *tx).await.map_err(database_error)?;
         if !paid.as_ref().is_some_and(|paid| paid["notified"] == true) {
             let notification = self.notification(referrer, invited, total, Some(&reward))?;
             crate::notifications::insert_notifications(&mut *tx, &[notification])
@@ -632,9 +720,9 @@ impl Referral {
                 .map_err(database_error)?;
         }
         sqlx::query("UPDATE social.referral_progress SET reward_tier=NULL,reward_paid=NULL,reward_retry_at=NULL WHERE invited_user=$1 AND reward_tier=$2")
-            .bind(invited).bind(total as i32).execute(&mut *tx).await.map_err(database_error)?;
+            .bind(invited).bind(tier).execute(&mut *tx).await.map_err(database_error)?;
         tx.commit().await.map_err(database_error)?;
-        Ok(())
+        Ok(RewardAttempt::Settled)
     }
     #[cfg(test)]
     async fn accepted(&self, referrer: &str) -> Result<i64, CommError> {
@@ -662,14 +750,17 @@ impl Referral {
                 "referral_new_tier_reached",
                 "Referral Reward Unlocked!",
                 "Check the 'Referral Rewards' tab in your web profile to see your prize!",
-                reward["image"].as_str().unwrap_or_default(),
+                reward["image"].as_str().unwrap_or_default().to_string(),
                 reward.get("rarity").cloned().unwrap_or(Value::Null),
             ),
             None => (
                 "referral_invited_users_accepted",
                 "Referral Completed!",
                 "Your friend jumped into Decentraland, so you're closer to unlocking your next reward!",
-                "https://assets-cdn.decentraland.org/referral/referral-invited-user-accepted-icon.png",
+                crate::notifications::cdn_asset(
+                    &self.settings.cdn_url,
+                    "referral/referral-invited-user-accepted-icon.png",
+                ),
                 Value::Null,
             ),
         };
@@ -764,7 +855,7 @@ pub async fn get_referral_progress(
     .into_iter()
     .map(|(tier, url)| ReferralRewardImage { tier, url })
     .collect();
-    if crate::comms::writes::side_refusal(switch).is_none() {
+    if crate::comms::writes::side_writes_on(switch) {
         sqlx::query(
             "INSERT INTO social.referral_progress_viewed (referrer, invites_accepted_viewed) \
              VALUES ($1, $2) \
@@ -839,10 +930,12 @@ pub async fn create_referral(
         &state.referral.settings.trusted_proxy_cidrs,
     )
     .ok_or_else(|| CommError::bad_request("Unable to determine client IP address"))?;
-    let raw_referrer = body["referrer"].as_str().unwrap();
-    if !crate::auth::is_eth_address(raw_referrer) {
+    let Some(raw_referrer) = body["referrer"]
+        .as_str()
+        .filter(|referrer| crate::auth::is_eth_address(referrer))
+    else {
         return Err(CommError::bad_request("Invalid referrer address"));
-    }
+    };
     let referrer = Address::parse(raw_referrer)
         .map_err(|_| CommError::bad_request("Invalid referrer address"))?;
     state.referral.create(&referrer, &invited, &ip).await?;
@@ -940,7 +1033,7 @@ fn is_email(email: &str) -> bool {
     !local.is_empty()
         && local.bytes().all(|c| word(c) || c == b'-' || c == b'.')
         && labels.len() >= 2
-        && labels.last().unwrap().len() >= 2
+        && labels.last().is_some_and(|tld| tld.len() >= 2)
         && labels
             .into_iter()
             .all(|part| !part.is_empty() && part.bytes().all(|c| word(c) || c == b'-'))
@@ -1050,6 +1143,13 @@ pub async fn add_referral_email(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1727,6 +1827,23 @@ mod tests {
         }
         let count:i64=sqlx::query_scalar("SELECT count(*) FROM social.notifications WHERE address=$1 AND type='referral_invited_users_accepted'").bind(referrer).fetch_one(&pool).await.unwrap();
         assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn the_accepted_notice_icon_follows_the_configured_cdn() {
+        let pool = sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/nowhere").unwrap();
+        let settings = Settings {
+            cdn_url: "https://cdn.example.org/".into(),
+            ..Settings::for_tests()
+        };
+        let referral = Referral::new(pool, Outbound::for_tests(), settings);
+        let referrer = "0x00000000000000000000000000000000000000a1";
+        let invited = "0x00000000000000000000000000000000000000b1";
+        let notice = referral.notification(referrer, invited, 1, None).unwrap();
+        assert_eq!(
+            notice.metadata["image"],
+            "https://cdn.example.org/referral/referral-invited-user-accepted-icon.png"
+        );
     }
 
     #[test]

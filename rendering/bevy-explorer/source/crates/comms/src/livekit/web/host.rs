@@ -3,7 +3,12 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use bevy::{log::debug, platform::collections::HashMap, prelude::error};
+use bevy::{
+    log::{debug, warn},
+    platform::collections::HashMap,
+    prelude::error,
+};
+use common::structs::MicrophoneInput;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_lite::StreamExt;
 use js_sys::{Object, Reflect};
@@ -15,7 +20,7 @@ use super::{
     LocalAudioTrack, LocalParticipant, LocalTrackPublication, ObjectId, Participant,
     ParticipantIdentity, ParticipantSid, RemoteAudioTrack, RemoteParticipant, RemoteTrack,
     RemoteTrackPublication, RemoteVideoTrack, Reply, RequestId, RoomEvent, RoomId, RoomOptions,
-    TrackKind, TrackPublishOptions, TrackSid, TrackSource, HOST,
+    TrackInput, TrackKind, TrackPublishOptions, TrackSid, TrackSource, HOST,
 };
 
 #[wasm_bindgen(module = "/livekit_web_bindings.js")]
@@ -23,8 +28,12 @@ extern "C" {
     #[wasm_bindgen(js_name = "setupMicrophonePermission")]
     fn setup_microphone_permission(on_change: &Closure<dyn FnMut(String)>);
     fn is_microphone_available() -> bool;
-    #[wasm_bindgen(js_name = "promptMicrophonePermission")]
-    fn prompt_microphone_permission();
+    #[wasm_bindgen(js_name = "promptMicrophonePermission", catch)]
+    fn prompt_microphone_permission() -> Result<(), JsValue>;
+    #[wasm_bindgen(js_name = "watchMicrophoneDevices")]
+    fn watch_microphone_devices(on_change: &Closure<dyn FnMut(JsValue)>);
+    #[wasm_bindgen(js_name = "watchMicrophoneTrackInputs")]
+    fn watch_microphone_track_inputs(on_input: &Closure<dyn FnMut(f64, String, String)>);
 
     #[wasm_bindgen(catch)]
     async fn room_connect(
@@ -38,6 +47,7 @@ extern "C" {
     async fn room_close(room: &JsValue) -> Result<(), JsValue>;
     fn room_drop(room: &JsValue);
     fn room_name(room: &JsValue) -> String;
+    fn room_metadata(room: &JsValue) -> String;
     fn room_local_participant(room: &JsValue) -> JsValue;
 
     #[wasm_bindgen(catch)]
@@ -59,6 +69,8 @@ extern "C" {
         local_participant: &JsValue,
         local_track: &JsValue,
     ) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn local_participant_can_publish(local_participant: &JsValue) -> Result<bool, JsValue>;
     fn local_participant_sid(local_participant: &JsValue) -> String;
     fn local_participant_identity(local_participant: &JsValue) -> String;
     fn local_participant_metadata(local_participant: &JsValue) -> Option<String>;
@@ -71,20 +83,43 @@ extern "C" {
     fn remote_track_publication_sid(remote_track_publication: &JsValue) -> String;
     fn remote_track_publication_kind(remote_track_publication: &JsValue) -> String;
     fn remote_track_publication_source(remote_track_publication: &JsValue) -> String;
+    #[wasm_bindgen(catch)]
     fn remote_track_publication_set_subscribed(
         remote_track_publication: &JsValue,
         subscribed: bool,
-    );
+    ) -> Result<(), JsValue>;
     fn remote_track_publication_track(remote_track_publication: &JsValue) -> JsValue;
 
     async fn local_audio_track_new(options: JsValue) -> JsValue;
+    #[wasm_bindgen(catch)]
+    fn local_audio_track_set_enabled(track: &JsValue, enabled: bool) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch)]
+    fn local_audio_track_stop(track: &JsValue) -> Result<(), JsValue>;
+    fn local_audio_track_report_input(track: &JsValue);
+    #[wasm_bindgen(catch)]
+    fn local_audio_track_set_device(track: &JsValue, device: Option<String>)
+        -> Result<(), JsValue>;
 
-    fn local_track_publication_sid(local_track_publication: &JsValue) -> String;
-    fn local_track_publication_kind(local_track_publication: &JsValue) -> String;
-    fn local_track_publication_source(local_track_publication: &JsValue) -> String;
+    #[wasm_bindgen(catch)]
+    fn local_track_publication_sid(local_track_publication: &JsValue) -> Result<String, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn local_track_publication_kind(local_track_publication: &JsValue) -> Result<String, JsValue>;
+    #[wasm_bindgen(catch)]
+    fn local_track_publication_source(local_track_publication: &JsValue)
+        -> Result<String, JsValue>;
 
-    fn remote_track_pan_and_volume(remote_track: &JsValue, pan: f32, volume: f32);
-    fn remote_audio_track_set_volume(remote_audio_track: &JsValue, volume: f32);
+    // A throw in a non-`catch` import would end the command loop, so every setter catches.
+    #[wasm_bindgen(catch)]
+    fn remote_track_pan_and_volume(
+        remote_track: &JsValue,
+        pan: f32,
+        volume: f32,
+    ) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch)]
+    fn remote_audio_track_set_volume(
+        remote_audio_track: &JsValue,
+        volume: f32,
+    ) -> Result<(), JsValue>;
 }
 
 /// The property the page stamps on livekit objects with their [`ObjectId`].
@@ -94,13 +129,13 @@ const ID_PROPERTY: &str = "__bevyLivekitId";
 #[derive(Default)]
 pub(super) struct Registry {
     next_id: ObjectId,
-    /// Remote participants, publications, remote tracks and local tracks.
-    objects: HashMap<ObjectId, JsValue>,
+    /// Remote handles belong to a room. Local tracks survive room removal until stop/unpublish.
+    objects: HashMap<ObjectId, (Option<RoomId>, JsValue)>,
 }
 
 impl Registry {
     /// The object's id, allocated (and stamped on it) on first sight.
-    fn id_of(&mut self, object: &JsValue) -> ObjectId {
+    fn id_of(&mut self, object: &JsValue, room: Option<RoomId>) -> ObjectId {
         let id = Reflect::get(object, &ID_PROPERTY.into())
             .ok()
             .and_then(|id| id.as_f64())
@@ -110,14 +145,16 @@ impl Registry {
                 let _ = Reflect::set(object, &ID_PROPERTY.into(), &JsValue::from(self.next_id));
                 self.next_id
             });
-        self.objects.entry(id).or_insert_with(|| object.clone());
+        self.objects
+            .entry(id)
+            .or_insert_with(|| (room, object.clone()));
         id
     }
 
     /// A clone (the registry's borrow must not be held while calling into livekit-client, whose
     /// events re-enter it).
     fn get(&self, id: ObjectId) -> Option<JsValue> {
-        let object = self.objects.get(&id).cloned();
+        let object = self.objects.get(&id).map(|(_, object)| object.clone());
         if object.is_none() {
             debug!("unknown livekit object {id}");
         }
@@ -125,12 +162,24 @@ impl Registry {
     }
 
     pub(super) fn release(&mut self, id: ObjectId) {
-        self.objects.remove(&id);
+        self.take(id);
     }
 
-    pub(super) fn remote_participant(&mut self, object: &JsValue) -> RemoteParticipant {
+    fn take(&mut self, id: ObjectId) -> Option<JsValue> {
+        self.objects.remove(&id).map(|(_, object)| object)
+    }
+
+    fn release_room(&mut self, room: RoomId) {
+        self.objects.retain(|_, (owner, _)| *owner != Some(room));
+    }
+
+    pub(super) fn remote_participant(
+        &mut self,
+        object: &JsValue,
+        room: RoomId,
+    ) -> RemoteParticipant {
         RemoteParticipant {
-            id: self.id_of(object),
+            id: self.id_of(object, Some(room)),
             sid: ParticipantSid(remote_participant_sid(object)),
             identity: ParticipantIdentity(remote_participant_identity(object)),
             metadata: remote_participant_metadata(object).unwrap_or_default(),
@@ -141,17 +190,21 @@ impl Registry {
         if remote_participant_is_local(object) {
             Participant::Local(local_participant(object, room))
         } else {
-            Participant::Remote(self.remote_participant(object))
+            Participant::Remote(self.remote_participant(object, room))
         }
     }
 
-    pub(super) fn remote_track_publication(&mut self, object: &JsValue) -> RemoteTrackPublication {
+    pub(super) fn remote_track_publication(
+        &mut self,
+        object: &JsValue,
+        room: RoomId,
+    ) -> RemoteTrackPublication {
         let track = remote_track_publication_track(object);
         let track = (!(track.is_null() || track.is_undefined()))
-            .then(|| self.remote_track(&track))
+            .then(|| self.remote_track(&track, room))
             .flatten();
         RemoteTrackPublication {
-            id: self.id_of(object),
+            id: self.id_of(object, Some(room)),
             sid: remote_track_publication_sid(object),
             kind: TrackKind::from_js_str(&remote_track_publication_kind(object)),
             source: TrackSource::from_js_str(&remote_track_publication_source(object)),
@@ -159,8 +212,8 @@ impl Registry {
         }
     }
 
-    pub(super) fn remote_track(&mut self, object: &JsValue) -> Option<RemoteTrack> {
-        let id = self.id_of(object);
+    pub(super) fn remote_track(&mut self, object: &JsValue, room: RoomId) -> Option<RemoteTrack> {
+        let id = self.id_of(object, Some(room));
         let sid = get_string(object, "sid").unwrap_or_default();
         match get_string(object, "kind").as_deref() {
             Some("audio") => Some(RemoteTrack::Audio(RemoteAudioTrack { id, sid })),
@@ -192,11 +245,25 @@ fn local_participant(object: &JsValue, room: RoomId) -> LocalParticipant {
     }
 }
 
-fn local_track_publication(object: &JsValue) -> LocalTrackPublication {
+fn local_track_publication(object: &JsValue) -> Result<LocalTrackPublication, String> {
+    if object.is_null() || object.is_undefined() {
+        return Err("no track publication".to_owned());
+    }
+    Ok(LocalTrackPublication {
+        sid: local_track_publication_sid(object).map_err(js_error)?,
+        kind: TrackKind::from_js_str(&local_track_publication_kind(object).map_err(js_error)?),
+        source: TrackSource::from_js_str(
+            &local_track_publication_source(object).map_err(js_error)?,
+        ),
+    })
+}
+
+/// The publication a local track had, from the track itself.
+fn local_track_as_publication(track: &JsValue) -> LocalTrackPublication {
     LocalTrackPublication {
-        sid: local_track_publication_sid(object),
-        kind: TrackKind::from_js_str(&local_track_publication_kind(object)),
-        source: TrackSource::from_js_str(&local_track_publication_source(object)),
+        sid: get_string(track, "sid").unwrap_or_default(),
+        kind: TrackKind::from_js_str(&get_string(track, "kind").unwrap_or_default()),
+        source: TrackSource::from_js_str(&get_string(track, "source").unwrap_or_default()),
     }
 }
 
@@ -213,6 +280,7 @@ struct HostRoom {
 struct Host {
     registry: Registry,
     rooms: HashMap<RoomId, HostRoom>,
+    pending: crate::recovery::PendingConnections,
 }
 
 type SharedHost = Rc<RefCell<Host>>;
@@ -231,6 +299,17 @@ pub fn livekit_host_main() {
     {
         panic!("livekit host already started");
     }
+
+    let input_events = events_tx.clone();
+    let on_input = Closure::new(move |track: f64, device: String, label: String| {
+        let _ = input_events.unbounded_send(LivekitEvent::MicrophoneTrackInput {
+            track: track as ObjectId,
+            input: TrackInput { device, label },
+        });
+    });
+    watch_microphone_track_inputs(&on_input);
+    // lives as long as the page
+    on_input.forget();
 
     wasm_bindgen_futures::spawn_local(async move {
         let host: SharedHost = Rc::default();
@@ -253,6 +332,7 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
             token,
             options,
         } => {
+            host.borrow_mut().pending.start(room);
             let host = host.clone();
             let events = events.clone();
             wasm_bindgen_futures::spawn_local(async move {
@@ -272,7 +352,12 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
             });
         }
         LivekitCommand::DropRoom(room) => {
-            let host_room = host.borrow_mut().rooms.remove(&room);
+            let host_room = {
+                let mut host = host.borrow_mut();
+                host.pending.cancel(room);
+                host.registry.release_room(room);
+                host.rooms.remove(&room)
+            };
             if let Some(host_room) = host_room {
                 room_drop(&host_room.room);
             }
@@ -322,19 +407,26 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
         } => {
             let publication = host.borrow().registry.get(publication);
             if let Some(publication) = publication {
-                remote_track_publication_set_subscribed(&publication, subscribed);
+                if let Err(err) = remote_track_publication_set_subscribed(&publication, subscribed)
+                {
+                    warn!("failed to set the subscription: {}", js_error(err));
+                }
             }
         }
         LivekitCommand::PanAndVolume { track, pan, volume } => {
             let track = host.borrow().registry.get(track);
             if let Some(track) = track {
-                remote_track_pan_and_volume(&track, pan, volume);
+                if let Err(err) = remote_track_pan_and_volume(&track, pan, volume) {
+                    warn!("failed to set pan and volume: {}", js_error(err));
+                }
             }
         }
         LivekitCommand::SetVolume { track, volume } => {
             let track = host.borrow().registry.get(track);
             if let Some(track) = track {
-                remote_audio_track_set_volume(&track, volume);
+                if let Err(err) = remote_audio_track_set_volume(&track, volume) {
+                    warn!("failed to set the volume: {}", js_error(err));
+                }
             }
         }
         LivekitCommand::AttachVideo { track, media_id } => {
@@ -345,7 +437,40 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
                 .and_then(|track| Reflect::get(&track, &"videoElement".into()).ok())
                 .and_then(|element| element.dyn_into::<HtmlVideoElement>().ok());
             match element {
-                Some(element) => media::host::adopt_video_element(media_id, element),
+                Some(element) => {
+                    // Each output owns its element: disposing a selected screen must not
+                    // pause the automatic showcase or another screen using this track.
+                    let copy = match element.clone_node() {
+                        Ok(node) => match node.dyn_into::<HtmlVideoElement>() {
+                            Ok(copy) => copy,
+                            Err(_) => {
+                                error!("remote video track {track}: cloned node is not a video element");
+                                return;
+                            }
+                        },
+                        Err(err) => {
+                            error!("remote video track {track}: clone failed: {err:?}");
+                            return;
+                        }
+                    };
+                    let stream = match Reflect::get(&element, &"srcObject".into()) {
+                        Ok(stream) => stream,
+                        Err(err) => {
+                            error!("remote video track {track}: reading srcObject failed: {err:?}");
+                            return;
+                        }
+                    };
+                    match Reflect::set(&copy, &"srcObject".into(), &stream) {
+                        Ok(true) => {
+                            copy.set_autoplay(true);
+                            copy.set_muted(true);
+                            media::host::adopt_video_element(media_id, copy);
+                        }
+                        result => error!(
+                            "remote video track {track}: setting srcObject failed: {result:?}"
+                        ),
+                    }
+                }
                 None => error!("remote video track {track} has no video element to attach"),
             }
         }
@@ -356,8 +481,13 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
                 let track = local_audio_track_new(audio_capture_options(&options)).await;
                 let result = if track.is_null() || track.is_undefined() {
                     Err("could not create the local audio track".to_owned())
+                } else if let Err(err) = local_audio_track_set_enabled(&track, false) {
+                    let _ = local_audio_track_stop(&track);
+                    Err(js_error(err))
                 } else {
-                    let id = host.borrow_mut().registry.id_of(&track);
+                    let id = host.borrow_mut().registry.id_of(&track, None);
+                    // stamped with its id now, so the report names it
+                    local_audio_track_report_input(&track);
                     Ok(LocalAudioTrack {
                         id,
                         // assigned when the track is published
@@ -366,6 +496,43 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
                 };
                 reply(&events, request, Reply::LocalAudioTrack(result));
             });
+        }
+        LivekitCommand::SetLocalAudioEnabled { track, enabled } => {
+            let track = host.borrow().registry.get(track);
+            if let Some(track) = track {
+                // A revoked publication is never reused. Stop its physical source now,
+                // including while publishTrack still awaits a signaling response.
+                if enabled {
+                    if let Err(err) = local_audio_track_set_enabled(&track, true) {
+                        warn!("failed to enable the microphone: {}", js_error(err));
+                    }
+                } else if let Err(err) = local_audio_track_stop(&track) {
+                    warn!("failed to stop the revoked microphone: {}", js_error(err));
+                }
+            }
+        }
+        LivekitCommand::SetLocalAudioDevice { track, device } => {
+            let track = host.borrow().registry.get(track);
+            if let Some(track) = track {
+                if let Err(err) = local_audio_track_set_device(&track, device) {
+                    warn!("failed to switch the microphone input: {}", js_error(err));
+                }
+            }
+        }
+        LivekitCommand::StopLocalAudio {
+            request,
+            track,
+            release,
+        } => {
+            let source = host.borrow().registry.get(track);
+            let result = source
+                .ok_or_else(|| "microphone source unavailable".to_owned())
+                .and_then(|track| local_audio_track_stop(&track).map_err(js_error));
+            if release {
+                host.borrow_mut().registry.release(track);
+            }
+            let _ = events.unbounded_send(LivekitEvent::MicrophoneTrackStopped { track });
+            reply(events, request, Reply::LocalAudioStopped(result));
         }
         LivekitCommand::PublishTrack {
             request,
@@ -377,14 +544,27 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
             let events = events.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let result = match (local_participant, track) {
+                    // A listen-only token: the SDK would throw once the room refused the
+                    // track, so it is never offered. The publication task stops its own track.
+                    (Ok(local_participant), Ok(_))
+                        if !local_participant_can_publish(&local_participant).unwrap_or(true) =>
+                    {
+                        Err("the room's permissions allow no publishing".to_owned())
+                    }
                     (Ok(local_participant), Ok(track)) => local_participant_publish_track(
                         &local_participant,
                         &track,
                         track_publish_options(&options),
                     )
                     .await
-                    .map(|publication| local_track_publication(&publication))
-                    .map_err(js_error),
+                    .map_err(js_error)
+                    .map(|publication| {
+                        // published even if the result is unreadable: an Err would skip the unpublish
+                        local_track_publication(&publication).unwrap_or_else(|err| {
+                            warn!("unreadable track publication: {err}");
+                            local_track_as_publication(&track)
+                        })
+                    }),
                     (Err(err), _) | (_, Err(err)) => Err(err),
                 };
                 reply(&events, request, Reply::Publish(result));
@@ -395,30 +575,57 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
             room,
             track,
         } => {
-            let (local_participant, js_track) = local_participant_and_track(host, room, track);
-            let host = host.clone();
+            // The local track lifetime ends even if DropRoom already removed its room.
+            let js_track = host.borrow_mut().registry.take(track);
+            let local_participant = host
+                .borrow()
+                .rooms
+                .get(&room)
+                .map(|r| room_local_participant(&r.room));
             let events = events.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let result = match (local_participant, js_track) {
-                    (Ok(local_participant), Ok(js_track)) => {
-                        let result =
-                            local_participant_unpublish_track(&local_participant, &js_track)
-                                .await
-                                .map(|publication| local_track_publication(&publication))
-                                .map_err(js_error);
-                        // stopLocalTrackOnUnpublish: the track is done
-                        host.borrow_mut().registry.release(track);
-                        result
+                    (Some(local_participant), Some(js_track)) => {
+                        local_participant_unpublish_track(&local_participant, &js_track)
+                            .await
+                            .map_err(js_error)
+                            .and_then(|publication| {
+                                // none when the SDK already unpublished it (on disconnect)
+                                if publication.is_null() || publication.is_undefined() {
+                                    Ok(local_track_as_publication(&js_track))
+                                } else {
+                                    local_track_publication(&publication)
+                                }
+                            })
                     }
-                    (Err(err), _) | (_, Err(err)) => Err(err),
+                    (None, _) => Err(format!("unknown room {room}")),
+                    (_, None) => Err(format!("unknown local track {track}")),
                 };
                 reply(&events, request, Reply::Publish(result));
             });
         }
         LivekitCommand::SetupMicrophonePermission => {
-            let events = events.clone();
+            let device_events = events.clone();
+            let on_devices = Closure::new(move |devices: JsValue| {
+                let devices = js_sys::Array::from(&devices)
+                    .iter()
+                    .filter_map(|device| {
+                        Some(MicrophoneInput {
+                            id: get_string(&device, "id")?,
+                            label: get_string(&device, "label")?,
+                        })
+                    })
+                    .collect();
+                let _ = device_events.unbounded_send(LivekitEvent::MicrophoneDevices(devices));
+            });
+            // installed first: it does not depend on the permission query
+            watch_microphone_devices(&on_devices);
+            // lives as long as the page
+            on_devices.forget();
+
+            let permission_events = events.clone();
             let on_change = Closure::new(move |permission: String| {
-                let _ = events.unbounded_send(LivekitEvent::Microphone {
+                let _ = permission_events.unbounded_send(LivekitEvent::Microphone {
                     available: is_microphone_available(),
                     permission,
                 });
@@ -427,7 +634,11 @@ fn serve(command: LivekitCommand, host: &SharedHost, events: &UnboundedSender<Li
             // lives as long as the page
             on_change.forget();
         }
-        LivekitCommand::PromptMicrophonePermission => prompt_microphone_permission(),
+        LivekitCommand::PromptMicrophonePermission => {
+            if let Err(err) = prompt_microphone_permission() {
+                warn!("failed to prompt for the microphone: {}", js_error(err));
+            }
+        }
     }
 }
 
@@ -438,30 +649,53 @@ async fn connect(
     url: &str,
     token: &str,
     options: &RoomOptions,
-) -> Result<ConnectedRoom, String> {
+) -> Result<ConnectedRoom, super::RoomError> {
     let handler = Closure::new({
         let host = host.clone();
         let events = events.clone();
         move |room_event: JsValue| {
-            let event = RoomEvent::from_js(&room_event, room, &mut host.borrow_mut().registry);
+            let mut host = host.borrow_mut();
+            if !host.rooms.contains_key(&room) && !host.pending.accepts_events(room) {
+                return;
+            }
+            let event = RoomEvent::from_js(&room_event, room, &mut host.registry);
             if let Some(event) = event {
                 let _ = events.unbounded_send(LivekitEvent::Room { room, event });
             }
         }
     });
 
-    let js_room = room_connect(
+    let result = room_connect(
         url,
         token,
         build_room_options(options),
         build_room_connect_options(options),
         &handler,
     )
-    .await
-    .map_err(js_error)?;
+    .await;
+    let wanted = host.borrow_mut().pending.finish(room);
+    let js_room = result.map_err(|error| {
+        host.borrow_mut().registry.release_room(room);
+        super::RoomError {
+            message: "LiveKit connection failed".to_owned(),
+            status: Reflect::get(&error, &"status".into())
+                .ok()
+                .and_then(|value| value.as_f64())
+                .filter(|value| (100.0..600.0).contains(value))
+                .map(|value| value as u16),
+        }
+    })?;
+    if !wanted {
+        room_drop(&js_room);
+        return Err(super::RoomError::from(
+            "room connection cancelled".to_owned(),
+        ));
+    }
 
     let connected = ConnectedRoom {
+        room,
         name: room_name(&js_room),
+        metadata: room_metadata(&js_room),
         local_participant: local_participant(&room_local_participant(&js_room), room),
     };
     host.borrow_mut().rooms.insert(
@@ -501,7 +735,6 @@ fn build_room_options(room_options: &RoomOptions) -> JsValue {
     set(&object, "dynacast", room_options.dynacast);
     set(&object, "stopLocalTrackOnUnpublish", true);
     set(&object, "disconnectOnPageLeave", true);
-    set(&object, "webAudioMix", true);
     object.into()
 }
 
@@ -521,6 +754,12 @@ fn track_publish_options(options: &TrackPublishOptions) -> JsValue {
 
 fn audio_capture_options(options: &AudioCaptureOptions) -> JsValue {
     let object = Object::new();
+    if let Some(id) = &options.device_id {
+        // `ideal`, unlike `exact`, falls back to another input when this one is gone
+        let device_id = Object::new();
+        set(&device_id, "ideal", id.as_str());
+        set(&object, "deviceId", device_id);
+    }
     if let Some(v) = options.auto_gain_control {
         set(&object, "autoGainControl", v);
     }

@@ -113,7 +113,6 @@ fn smooth_angle(current: f32, target: f32, alpha: f32) -> f32 {
     current + wrap_180(target - current) * alpha
 }
 
-#[allow(clippy::type_complexity)]
 fn cache_head_ik_rig(
     mut commands: Commands,
     needs_rig: Query<(Entity, &AttachPoints), (With<AvatarShape>, Without<HeadIkRig>)>,
@@ -188,7 +187,6 @@ fn reset_head_ik_chain(rigs: Query<&HeadIkRig>, mut transforms: Query<&mut Trans
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn apply_head_ik(
     time: Res<Time>,
     config: Res<HeadIkConfig>,
@@ -264,8 +262,8 @@ fn apply_head_ik(
                 let h_dist = (delta.x * delta.x + delta.z * delta.z).sqrt();
                 // DCL yaw of the bevy delta: DCL +Z = bevy -Z, so atan2(x, -z).
                 // Pitch is sign-flipped to match the head-sync wire convention
-                // (positive pitch_deg = looking down, captured as
-                // `-options.pitch.to_degrees()` on the sender).
+                // (positive pitch_deg = looking down, captured from the
+                // camera's rotation on the sender).
                 let yaw_dcl = delta.x.atan2(-delta.z).to_degrees();
                 let pitch_dcl = -delta.y.atan2(h_dist.max(1e-3)).to_degrees();
                 (yaw_dcl, pitch_dcl, true)

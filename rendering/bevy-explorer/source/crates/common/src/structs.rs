@@ -781,7 +781,7 @@ pub struct AppConfig {
     /// The values this run uses in place of the player's, from launch flags, console commands and
     /// the host. Never serialized: [`Self::save`] writes the player's values in their place.
     #[serde(skip, default)]
-    pub overrides: Vec<ConfigOverride>,
+    pub overrides: RunOverrides,
 }
 
 /// A config value a launch flag, a console command or a host sets for one run. Serialized as
@@ -868,23 +868,50 @@ impl ConfigValue {
         }
     }
 
-    /// The name `/run_overrides` lists and clears the field by.
-    pub fn field(&self) -> &'static str {
+    /// The field this value sets.
+    pub fn field(&self) -> ConfigField {
         match self {
-            Self::FpsTarget(_) => "fps",
-            Self::RenderScale(_) => "render_scale",
-            Self::ParcelGrass(_) => "grass",
-            Self::MaxAvatars { .. } => "max_avatars",
-            Self::Vsync(_) => "vsync",
-            Self::Fog(_) => "fog",
-            Self::SceneThreads(_) => "scene_threads",
-            Self::ImposterDistances(_) => "imposter_distances",
-            Self::ImposterMultisample { .. } => "imposter_multisample",
-            Self::ImposterBake(_) => "imposter_bake",
-            Self::SysinfoVisible(_) => "sysinfo_visible",
-            Self::SceneLogToConsole(_) => "scene_log_to_console",
-            Self::SpringBones(_) => "spring_bones",
+            Self::FpsTarget(_) => ConfigField::Fps,
+            Self::RenderScale(_) => ConfigField::RenderScale,
+            Self::ParcelGrass(_) => ConfigField::Grass,
+            Self::MaxAvatars { .. } => ConfigField::MaxAvatars,
+            Self::Vsync(_) => ConfigField::Vsync,
+            Self::Fog(_) => ConfigField::Fog,
+            Self::SceneThreads(_) => ConfigField::SceneThreads,
+            Self::ImposterDistances(_) => ConfigField::ImposterDistances,
+            Self::ImposterMultisample { .. } => ConfigField::ImposterMultisample,
+            Self::ImposterBake(_) => ConfigField::ImposterBake,
+            Self::SysinfoVisible(_) => ConfigField::SysinfoVisible,
+            Self::SceneLogToConsole(_) => ConfigField::SceneLogToConsole,
+            Self::SpringBones(_) => ConfigField::SpringBones,
         }
+    }
+}
+
+/// A field a run can override, named as `/session_graphics` and `/run_overrides` name it.
+#[derive(
+    Clone, Copy, PartialEq, Eq, Debug, strum_macros::EnumString, strum_macros::IntoStaticStr,
+)]
+#[strum(serialize_all = "snake_case")]
+pub enum ConfigField {
+    Fps,
+    RenderScale,
+    Grass,
+    MaxAvatars,
+    Vsync,
+    Fog,
+    SceneThreads,
+    ImposterDistances,
+    ImposterMultisample,
+    ImposterBake,
+    SysinfoVisible,
+    SceneLogToConsole,
+    SpringBones,
+}
+
+impl ConfigField {
+    pub fn name(self) -> &'static str {
+        self.into()
     }
 }
 
@@ -896,9 +923,13 @@ fn serialize_avatar_cap<S: serde::Serializer>(count: &usize, s: S) -> Result<S::
     }
 }
 
+/// This run's overrides, changed only through [`AppConfig`]'s methods.
+#[derive(Clone, Default)]
+pub struct RunOverrides(Vec<ConfigOverride>);
+
 /// A value for this run, and the player's value it stands in for.
 #[derive(Clone, PartialEq)]
-pub struct ConfigOverride {
+struct ConfigOverride {
     value: ConfigValue,
     player: ConfigValue,
 }
@@ -974,7 +1005,7 @@ impl Default for AppConfig {
             settings_generation: SETTINGS_GENERATION,
             inputs_generation: INPUTS_GENERATION,
             is_fresh_user_id: true,
-            overrides: Vec::new(),
+            overrides: Default::default(),
         }
     }
 }
@@ -987,41 +1018,44 @@ impl AppConfig {
         self.forget_ended_overrides();
         let earlier = self
             .overrides
+            .0
             .iter()
             .position(|o| o.value.field() == value.field())
-            .map(|ix| self.overrides.remove(ix));
+            .map(|ix| self.overrides.0.remove(ix));
         // a second value for a field stands in for the same player value, not for the first
         let player = match earlier {
             Some(earlier) => earlier.player,
             None => value.read(self),
         };
         value.write(self);
-        // the player's own value is no override: the setting is the player's again
-        if value != player {
-            self.overrides.push(ConfigOverride { value, player });
-        }
+        self.overrides.0.push(ConfigOverride { value, player });
     }
 
-    /// End the override of `field` (a [`ConfigValue::field`] name): it takes the player's value
-    /// again.
-    pub fn end_override(&mut self, field: &str) {
+    /// End the override of `field`: it takes the player's value again.
+    pub fn end_override(&mut self, field: ConfigField) {
         self.forget_ended_overrides();
-        if let Some(ix) = self.overrides.iter().position(|o| o.value.field() == field) {
-            self.overrides.remove(ix).player.write(self);
+        if let Some(ix) = self
+            .overrides
+            .0
+            .iter()
+            .position(|o| o.value.field() == field)
+        {
+            self.overrides.0.remove(ix).player.write(self);
         }
     }
 
-    /// This run overrides `field` (a [`ConfigValue::field`] name).
-    pub fn is_overridden(&self, field: &str) -> bool {
+    /// This run overrides `field`.
+    pub fn is_overridden(&self, field: ConfigField) -> bool {
         self.overrides
+            .0
             .iter()
             .any(|o| o.value.field() == field && o.holds(self))
     }
 
     /// Drop the overrides something else has since written over, so none can hold again later.
     fn forget_ended_overrides(&mut self) {
-        let overrides = std::mem::take(&mut self.overrides);
-        self.overrides = overrides.into_iter().filter(|o| o.holds(self)).collect();
+        let overrides = std::mem::take(&mut self.overrides.0);
+        self.overrides.0 = overrides.into_iter().filter(|o| o.holds(self)).collect();
     }
 
     /// Apply a change the player made (a setting, a preset): it goes to the player's values, and
@@ -1030,14 +1064,12 @@ impl AppConfig {
         self.forget_ended_overrides();
         let mut players = self.saved();
         let result = change(&mut players);
-        let mut overrides = std::mem::take(&mut self.overrides);
+        let mut overrides = std::mem::take(&mut self.overrides.0);
         for o in overrides.iter_mut() {
             o.player = o.value.read(&players);
             o.value.write(&mut players);
         }
-        // a change to the run's own value leaves nothing to override
-        overrides.retain(|o| o.value != o.player);
-        players.overrides = overrides;
+        players.overrides.0 = overrides;
         *self = players;
         result
     }
@@ -1045,6 +1077,7 @@ impl AppConfig {
     /// The overrides in force: this run's value and the player's it stands in for.
     pub fn run_overrides(&self) -> impl Iterator<Item = (&ConfigValue, &ConfigValue)> {
         self.overrides
+            .0
             .iter()
             .filter(|o| o.holds(self))
             .map(|o| (&o.value, &o.player))
@@ -1053,7 +1086,7 @@ impl AppConfig {
     /// This config as the config file holds it: the player's values, without this run's.
     pub fn saved(&self) -> Self {
         let mut saved = self.clone();
-        for o in self.overrides.iter().filter(|o| o.holds(self)) {
+        for o in self.overrides.0.iter().filter(|o| o.holds(self)) {
             o.player.write(&mut saved);
         }
         saved
@@ -3487,8 +3520,8 @@ mod tests {
         config.override_for_run(ConfigValue::FpsTarget(1000));
 
         assert_eq!(config.graphics.fps_target, 1000);
-        assert!(config.is_overridden("fps"));
-        assert!(!config.is_overridden("vsync"));
+        assert!(config.is_overridden(ConfigField::Fps));
+        assert!(!config.is_overridden(ConfigField::Vsync));
         let saved = config.saved();
         assert_eq!(saved.graphics.fps_target, 60);
     }
@@ -3501,7 +3534,7 @@ mod tests {
         // written directly, not as an override or the player's change
         config.graphics.fps_target = 30;
 
-        assert!(!config.is_overridden("fps"));
+        assert!(!config.is_overridden(ConfigField::Fps));
         assert_eq!(config.saved().graphics.fps_target, 30);
     }
 
@@ -3518,14 +3551,14 @@ mod tests {
 
         assert_eq!(config.graphics.fps_target, 1000);
         assert!(!config.graphics.vsync);
-        assert!(config.is_overridden("fps"));
+        assert!(config.is_overridden(ConfigField::Fps));
         assert_eq!(config.saved().graphics.fps_target, 30);
         let listed = config
             .run_overrides()
             .map(|(run, player)| (run.field(), serde_json::json!([run, player])))
             .collect::<Vec<_>>();
-        assert_eq!(listed, [("fps", serde_json::json!([1000, 30]))]);
-        config.end_override("fps");
+        assert_eq!(listed, [(ConfigField::Fps, serde_json::json!([1000, 30]))]);
+        config.end_override(ConfigField::Fps);
         assert_eq!(config.graphics.fps_target, 30);
     }
 
@@ -3555,21 +3588,25 @@ mod tests {
 
         assert_eq!(config.graphics.fps_target, 30);
         assert_eq!(config.saved().graphics.fps_target, 60);
-        config.end_override("fps");
+        config.end_override(ConfigField::Fps);
         assert_eq!(config.graphics.fps_target, 60);
-        assert!(!config.is_overridden("fps"));
+        assert!(!config.is_overridden(ConfigField::Fps));
     }
 
     #[test]
-    fn an_override_to_the_players_value_ends_the_override() {
+    fn a_run_value_equal_to_the_players_still_holds_for_the_run() {
         let mut config = AppConfig::default();
-        config.graphics.spring_bones = true;
-        config.override_for_run(ConfigValue::SpringBones(false));
-        config.override_for_run(ConfigValue::SpringBones(true));
+        config.graphics.fps_target = 30;
+        // the perf panel's 30 FPS limit, for a player already at 30
+        config.override_for_run(ConfigValue::FpsTarget(30));
+        assert!(config.is_overridden(ConfigField::Fps));
+        // a preset that lands on the run's value keeps it, and the player's next change is saved
+        config.change_players(|players| players.graphics.fps_target = 30);
+        config.change_players(|players| players.graphics.fps_target = 60);
 
-        assert!(config.graphics.spring_bones);
-        assert!(!config.is_overridden("spring_bones"));
-        assert_eq!(config.run_overrides().count(), 0);
+        assert_eq!(config.graphics.fps_target, 30);
+        assert!(config.is_overridden(ConfigField::Fps));
+        assert_eq!(config.saved().graphics.fps_target, 60);
     }
 
     #[test]
@@ -3581,7 +3618,7 @@ mod tests {
         config.graphics.spring_bones = true;
         config.change_players(|players| players.graphics.spring_bones = false);
 
-        assert!(!config.is_overridden("spring_bones"));
+        assert!(!config.is_overridden(ConfigField::SpringBones));
         assert!(!config.saved().graphics.spring_bones);
     }
 

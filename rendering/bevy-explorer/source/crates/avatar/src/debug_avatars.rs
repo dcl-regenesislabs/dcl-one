@@ -3,8 +3,8 @@ use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
 use collectibles::base_wearables;
 use common::structs::{
-    AppConfig, AttachPoints, AvatarDynamicState, ConfigValue, EmoteCommand, EmoteMask, PrimaryUser,
-    NO_AVATAR_CAP,
+    AppConfig, AttachPoints, AvatarDynamicState, ConfigField, ConfigValue, EmoteCommand, EmoteMask,
+    PrimaryUser, NO_AVATAR_CAP,
 };
 use comms::profile::{name_color::name_color, ProfileManager, UserProfile};
 use console::{AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand};
@@ -389,7 +389,11 @@ fn demo_command(
                     count,
                     unlimited: false,
                 }),
-                None => config.end_override("max_avatars"),
+                // read first: a mutable borrow alone would apply and save the settings again
+                None if config.is_overridden(ConfigField::MaxAvatars) => {
+                    config.end_override(ConfigField::MaxAvatars)
+                }
+                None => (),
             }
         }
         Some(DemoAction::Layout { layout }) => creator.layout = layout,
@@ -533,7 +537,7 @@ fn demo_command(
             }
         }
     }
-    cmd.reply_ok(json!({"count":count, "built":built, "shown":shown, "drawn":drawn, "cap":cap_json(config.avatar_cap()), "sessionCap":config.is_overridden("max_avatars").then(|| cap_json(config.avatar_cap())), "layout":creator.layout.name(), "seed":creator.seed, "maleOnly":creator.male_only, "wearables":creator.wearables.join(","), "catalog":creator.catalog.len(), "emote":creator.emote.as_deref().unwrap_or("none")}).to_string());
+    cmd.reply_ok(json!({"count":count, "built":built, "shown":shown, "drawn":drawn, "cap":cap_json(config.avatar_cap()), "sessionCap":config.is_overridden(ConfigField::MaxAvatars).then(|| cap_json(config.avatar_cap())), "layout":creator.layout.name(), "seed":creator.seed, "maleOnly":creator.male_only, "wearables":creator.wearables.join(","), "catalog":creator.catalog.len(), "emote":creator.emote.as_deref().unwrap_or("none")}).to_string());
 }
 
 /// Temporarily render a fetched profile's appearance on the local player.

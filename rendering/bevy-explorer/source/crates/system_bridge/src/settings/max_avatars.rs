@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use common::structs::AppConfig;
+use common::structs::{AppConfig, ConfigField};
 
 use super::{AppSetting, IntAppSetting};
 
@@ -51,7 +51,7 @@ impl AppSetting for MaxAvatarsSetting {
     /// The slider rests while Unlimited Avatars is on (its value is kept), and while this run sets
     /// the cap.
     fn is_disabled(config: &AppConfig) -> bool {
-        config.max_avatars_unlimited || config.is_overridden("max_avatars")
+        config.max_avatars_unlimited || config.is_overridden(ConfigField::MaxAvatars)
     }
 
     fn category() -> super::SettingCategory {

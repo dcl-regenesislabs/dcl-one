@@ -3,8 +3,8 @@ use bevy_console::ConsoleCommand;
 use common::{
     rpc::{RpcCall, RpcCallEvent, RpcResultSender},
     structs::{
-        AppConfig, ConfigValue, ParcelGrassSetting, PreviewMode, PrimaryUser, SceneLoadDistance,
-        MIN_HOST_RENDER_SCALE,
+        AppConfig, ConfigField, ConfigValue, ParcelGrassSetting, PreviewMode, PrimaryUser,
+        SceneLoadDistance, MIN_HOST_RENDER_SCALE,
     },
 };
 use console::PendingConsoleResponses;
@@ -204,20 +204,29 @@ pub fn session_graphics(
         return;
     };
     let value = command.value.as_deref();
-    let parsed = match command.setting.as_str() {
-        "fps" => value.map(|v| {
-            v.parse::<usize>()
-                .ok()
-                .filter(|fps| *fps > 0)
-                .map(ConfigValue::FpsTarget)
-        }),
-        "grass" => value.map(|v| parse_grass(v).map(ConfigValue::ParcelGrass)),
-        "render_scale" => value.map(|v| {
-            v.parse::<f32>()
-                .ok()
-                .filter(|scale| (MIN_HOST_RENDER_SCALE..=1.0).contains(scale))
-                .map(ConfigValue::RenderScale)
-        }),
+    let (field, parsed) = match command.setting.as_str() {
+        "fps" => (
+            ConfigField::Fps,
+            value.map(|v| {
+                v.parse::<usize>()
+                    .ok()
+                    .filter(|fps| *fps > 0)
+                    .map(ConfigValue::FpsTarget)
+            }),
+        ),
+        "grass" => (
+            ConfigField::Grass,
+            value.map(|v| parse_grass(v).map(ConfigValue::ParcelGrass)),
+        ),
+        "render_scale" => (
+            ConfigField::RenderScale,
+            value.map(|v| {
+                v.parse::<f32>()
+                    .ok()
+                    .filter(|scale| (MIN_HOST_RENDER_SCALE..=1.0).contains(scale))
+                    .map(ConfigValue::RenderScale)
+            }),
+        ),
         other => {
             input.reply_failed(format!(
                 "unknown setting {other}: use fps, grass or render_scale"
@@ -233,16 +242,19 @@ pub fn session_graphics(
             input.reply_ok(format!("{setting} set to {value} for this session"));
         }
         _ => {
-            // the setting names are the overrides' field names
-            config.end_override(setting);
+            // read first: a mutable borrow alone would apply and save the settings again
+            if config.is_overridden(field) {
+                config.end_override(field);
+            }
             input.reply_ok(format!("{setting} back to the player's setting"));
         }
     }
 }
 
 /// list the values this run uses in place of the player's (from launch flags, console commands
-/// and the host) as JSON, `[{"field", "run", "player"}]`; `clear <field>` (or `clear all`) gives
-/// the player's value back. The config file always keeps the player's.
+/// and the host) as JSON, `{"overrides": [{"field", "run", "player"}], "summary"}`;
+/// `clear <field>` (or `clear all`) gives the player's value back. The config file always keeps
+/// the player's.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/run_overrides")]
 pub struct RunOverridesCommand {
@@ -268,21 +280,44 @@ pub fn run_overrides(
             .run_overrides()
             .map(|(run, _)| run.field())
             .collect::<Vec<_>>();
-        match field.as_str() {
-            "all" => fields.into_iter().for_each(|f| config.end_override(f)),
-            field if fields.contains(&field) => config.end_override(field),
+        let cleared = match (field.as_str(), field.parse::<ConfigField>()) {
+            ("all", _) => fields,
+            (_, Ok(field)) if fields.contains(&field) => vec![field],
             _ => {
+                let names = fields.iter().map(|f| f.name()).collect::<Vec<_>>();
                 return input.reply_failed(format!(
-                    "{field} is not overridden: use all or one of {fields:?}"
-                ))
+                    "{field} is not overridden: use all or one of {names:?}"
+                ));
             }
+        };
+        // a mutable borrow alone would apply and save the settings again
+        for field in cleared {
+            config.end_override(field);
         }
     }
-    let list = config
+    let shown = |value: &ConfigValue| serde_json::to_string(value).unwrap_or_default();
+    let summary = config
         .run_overrides()
-        .map(|(run, player)| json!({ "field": run.field(), "run": run, "player": player }))
+        .map(|(run, player)| {
+            format!(
+                "{} {} (player {})",
+                run.field().name(),
+                shown(run),
+                shown(player)
+            )
+        })
         .collect::<Vec<_>>();
-    input.reply_ok(json!(list).to_string());
+    let overrides = config
+        .run_overrides()
+        .map(|(run, player)| json!({ "field": run.field().name(), "run": run, "player": player }))
+        .collect::<Vec<_>>();
+    input.reply_ok(
+        json!({
+            "overrides": overrides,
+            "summary": if summary.is_empty() { "none".to_owned() } else { summary.join(", ") },
+        })
+        .to_string(),
+    );
 }
 
 fn parse_grass(value: &str) -> Option<ParcelGrassSetting> {

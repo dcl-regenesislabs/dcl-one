@@ -58,7 +58,7 @@ use common::{
     util::UtilsPlugin,
 };
 use comms::CommsPlugin;
-use console::{ConsolePlugin, DoAddConsoleCommand};
+use console::{AddDebugSection, ConsolePlugin, DebugSection, DoAddConsoleCommand};
 use image_processing::ImageProcessingPlugin;
 use imposters::DclImposterPlugin;
 use input_manager::InputManagerPlugin;
@@ -815,6 +815,13 @@ impl DecentralandApp {
         app.add_console_command::<FpsCommand, _>(set_fps);
         app.add_console_command::<SessionGraphicsCommand, _>(session_graphics);
         app.add_console_command::<RunOverridesCommand, _>(run_overrides);
+        app.add_debug_section(DebugSection {
+            title: "Run overrides",
+            query: "/run_overrides",
+            fields: &[("In force: field run (player)", "summary")],
+            actions: &[("Clear all", "/run_overrides clear all")],
+            inputs: &[],
+        });
         app.add_plugins(debug_panel::MemoryDebugPanelPlugin);
 
         run_small_schedules_in_order(&mut app);
@@ -916,7 +923,8 @@ fn update_app_config_from_arguments(
     base_app_config: &mut AppConfig,
     arguments: &DecentralandArguments,
 ) {
-    // the settings flags hold for this run only: the config file keeps the player's values
+    // these settings flags hold for this run only: the config file keeps the player's values
+    // (`--distance` and `--unload`, below, are still merged into it)
     let flags = [
         arguments.vsync.map(ConfigValue::Vsync),
         arguments.fps_target.map(ConfigValue::FpsTarget),

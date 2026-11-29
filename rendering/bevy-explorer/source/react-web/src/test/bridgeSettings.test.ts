@@ -64,6 +64,12 @@ describe('graphics presets', () => {
     expect(currentPreset(disabled)).toBe(1)
   })
 
+  it('a setting disabled by another one leaves that one to decide the match', () => {
+    const msaa = withValue(withValue(nativeDefaults(), 'Jiggle Bones', 1), 'Anti-aliasing', 3)
+    const dofOff = msaa.map((s) => (s.name === 'Depth of Field' ? { ...s, value: 0, disabled: true } : s))
+    expect(currentPreset(dofOff)).toBe(3)
+  })
+
   it('Medium reads each setting off its published default', () => {
     const list = webDefaults().map((s) => (s.name === 'Shadow Distance' ? { ...s, default: 35 } : s))
     expect(target(list, 1, 'Shadow Distance')).toBe(35)

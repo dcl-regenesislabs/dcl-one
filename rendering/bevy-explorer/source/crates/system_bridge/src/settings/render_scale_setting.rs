@@ -1,4 +1,4 @@
-use common::structs::{AppConfig, GraphicsSettings};
+use common::structs::{AppConfig, ConfigField, GraphicsSettings};
 
 use super::{AppSetting, IntAppSetting, SettingCategory};
 
@@ -58,7 +58,7 @@ impl AppSetting for RenderScaleSetting {
 
     /// Rests while the host sets the render scale for this run.
     fn is_disabled(config: &AppConfig) -> bool {
-        config.is_overridden("render_scale")
+        config.is_overridden(ConfigField::RenderScale)
     }
 }
 

@@ -1,6 +1,6 @@
 use super::SettingCategory;
 use bevy::{ecs::system::lifetimeless::SResMut, prelude::*};
-use common::structs::{AppConfig, SceneLoadDistance};
+use common::structs::{AppConfig, ConfigField, SceneLoadDistance};
 
 use super::{AppSetting, EnumAppSetting};
 
@@ -59,7 +59,8 @@ impl AppSetting for ImposterSetting {
     /// Rests while an `--impost` or `--impost_multi` launch flag, `/impost` or
     /// `/impost_multisample` sets it for this run.
     fn is_disabled(config: &AppConfig) -> bool {
-        config.is_overridden("imposter_distances") || config.is_overridden("imposter_multisample")
+        config.is_overridden(ConfigField::ImposterDistances)
+            || config.is_overridden(ConfigField::ImposterMultisample)
     }
 
     fn load(config: &AppConfig) -> Self {

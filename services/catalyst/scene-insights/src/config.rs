@@ -96,7 +96,8 @@ pub struct Cli {
     )]
     pub trusted_proxy_cidrs: Vec<String>,
 
-    /// How long a scene, a World's permissions and an access decision are cached, in seconds.
+    /// The longest an access answer is cached, in seconds: the scene, World permission and
+    /// decision caches each keep half of it.
     #[arg(
         long,
         env = "SCENE_INSIGHTS_PERMISSION_CACHE_SECS",

@@ -900,3 +900,26 @@ async fn a_stale_last_event_id_resumes_at_most_an_hour_back() {
     let c_ins: i64 = polled.unwrap().params["param_c_ins"].parse().unwrap();
     assert!(c_ins >= before - 3_600_000 - 1000, "{c_ins}");
 }
+
+#[tokio::test]
+async fn a_request_behind_the_gateway_verifies_over_the_path_the_cli_signed() {
+    let h = harness().await;
+    // The gateway strips its prefix and forwards the client's path as `x-original-path`.
+    let mut request = signed(&h.member, "/v1/logs?limit=5", GENESIS, ALL);
+    request.headers_mut().insert(
+        "x-original-path",
+        "/multiplayer-scenes-insights-service/v1/logs?limit=5"
+            .parse()
+            .unwrap(),
+    );
+    let (status, _, body) = call(&h.app, request).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The header never opens another route.
+    let mut request = signed(&h.member, "/v1/executions", GENESIS, ALL);
+    *request.uri_mut() = "/v1/logs".parse().unwrap();
+    request
+        .headers_mut()
+        .insert("x-original-path", "/v1/executions".parse().unwrap());
+    let (status, _, _) = call(&h.app, request).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

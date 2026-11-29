@@ -321,6 +321,42 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}",
             ))
             .await
             .unwrap();
-        assert_eq!(hits.iter().map(|r| r.seq).collect::<Vec<_>>(), [1], "{text:?}");
+        assert_eq!(
+            hits.iter().map(|r| r.seq).collect::<Vec<_>>(),
+            [1],
+            "{text:?}"
+        );
     }
+
+    // A page over the result cap: 600 lines of 8192 four-byte characters (about 19 MiB) fail
+    // as too large at 1000 rows, and are read again as a shorter page.
+    let big = format!("world:test-{run}.dcl.eth:4,4");
+    exec(
+        &env,
+        format!(
+            "INSERT INTO scene_logs (Timestamp, TimestampTime, SeverityNumber, Body, SceneKey, EventId, Seq, Source) \
+SELECT fromUnixTimestamp64Nano(toInt64({t0}) + number), toDateTime(intDiv({t0}, 1000000000)), 9, \
+repeat('\u{1F600}', 8192), '{big}', generateUUIDv4(), number, 'scene' FROM numbers(600)"
+        ),
+    )
+    .await;
+    let page = |n: u32| {
+        queries::search_logs(
+            &big,
+            range,
+            &LogFilters::default(),
+            Order::Desc,
+            None,
+            n + 1,
+            8192,
+        )
+    };
+    assert_eq!(
+        store.rows::<LogRow>(&page(1000)).await.unwrap_err(),
+        catalyst_scene_insights::store::StoreError::TooLarge
+    );
+    let (limit, rows) = catalyst_scene_insights::api::log_page(&store, 1000, page)
+        .await
+        .unwrap();
+    assert_eq!((limit, rows.len()), (100, 101));
 }

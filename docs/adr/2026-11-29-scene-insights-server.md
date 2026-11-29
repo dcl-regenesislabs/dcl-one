@@ -27,7 +27,7 @@ no database or LiveKit credentials.
   (both with `Retry-After`), or 504 for a query that ran out of time or memory.
 - **Authentication.** Signed fetch goes through `dcl_auth::request`. It accepts the `insights`
   scoped login when the login grants the route's operation (`logs-read`, `executions-read` or
-  `metrics-read`) and lasts at most 12 hours. A full login is accepted too. Contract wallets are
+  `metrics-read`) and lasts at most 12 hours (5 minutes more for a client clock running ahead). A full login is accepted too. Contract wallets are
   checked over `SCENE_INSIGHTS_ETH_RPC_URL`, behind the node's per-source budget.
 - **Scene.** The scene comes only from the signed `x-identity-metadata`. A World is
   `{sceneId, realmName, parcel?}`, and a Genesis City scene is `{parcel, realmName: "main"}`. It
@@ -46,7 +46,8 @@ no database or LiveKit credentials.
     `worlds::core::permissions` and `worlds::policy`);
   - LAND `/lambdas/users/{address}/parcels/{x}/{y}/permissions` (the land-authz index).
 
-  Scenes, World permissions and decisions are each cached for 60 s. An unreachable node answers
+  Scenes, World permissions and decisions are each cached for half the 60 s window, so no
+  answer is older than 60 s. An unreachable node answers
   503 and is never cached as a refusal.
 - **Store.** Queries go to ClickHouse over HTTP. Every one is fixed SQL with query parameters,
   binds `SceneKey` to the authorized key, and is bounded by a time range inside the retention.

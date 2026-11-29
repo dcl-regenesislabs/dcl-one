@@ -40,7 +40,7 @@ rows. The reader's profile must let the client set `max_execution_time`, `max_re
 | `SCENE_INSIGHTS_LAMBDAS_URL` | `<catalyst>/lambdas` | Its lambdas root (LAND rights) |
 | `SCENE_INSIGHTS_ETH_RPC_URL` | unset | Ethereum JSON-RPC for contract-wallet signatures; unset, they are refused |
 | `SCENE_INSIGHTS_TRUSTED_PROXY_CIDRS` | none | Proxies whose single `X-Real-IP` names the client: the gateway's network only |
-| `SCENE_INSIGHTS_PERMISSION_CACHE_SECS` | `60` | Scene, World permission and decision cache |
+| `SCENE_INSIGHTS_PERMISSION_CACHE_SECS` | `60` | The longest any access answer is cached (the scene, World permission and decision caches keep half each) |
 | `SCENE_INSIGHTS_TAIL_RECHECK_SECS` | `300` | How often an open tail rechecks access |
 | `SCENE_INSIGHTS_MAX_TAILS` | `200` | Open tails per process (4 per address, 16 per client source) |
 | `SCENE_INSIGHTS_REQUESTS_PER_MINUTE` | `120` | Per client address and per wallet |

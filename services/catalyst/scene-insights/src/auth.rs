@@ -1,7 +1,7 @@
 //! Signed fetch for every route: `method:path:timestamp:metadata` (method and path lowercased)
 //! through `dcl_auth::request`, accepting the `insights` scoped login (ADR-162) when it grants
 //! the route's operation (`logs-read`, `executions-read`, `metrics-read`), at most 12 hours
-//! long. A full login is accepted too: it grants everything its signer may do. Contract wallets
+//! long (5 minutes more for a client clock running ahead). A full login is accepted too: it grants everything its signer may do. Contract wallets
 //! are checked over the configured Ethereum RPC, behind the node's per-source budget; without an
 //! RPC their links are refused. Metadata a scene signed is refused.
 

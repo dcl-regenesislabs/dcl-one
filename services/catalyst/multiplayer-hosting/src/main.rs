@@ -60,21 +60,16 @@ async fn main() -> anyhow::Result<()> {
     }
     let gatekeeper = Gatekeeper::new(&cli.gatekeeper_url, key.clone())?;
 
-    let minter = Arc::new(
-        Minter::new(
-            client.clone(),
-            &cli.namespace,
-            &cli.scene_service_account,
-            &cli.engine_image,
-            &cli.supervisor_image,
-            content.clone(),
-            gatekeeper.clone(),
-            key,
-            Duration::from_secs(cli.storage_delegation_ttl_minutes * 60),
-            Duration::from_secs(cli.credits_delegation_ttl_minutes * 60),
-        )
-        .with_previous_images(cli.previous_images.0.clone()),
-    );
+    let minter = Arc::new(Minter::new(
+        client.clone(),
+        &cli.namespace,
+        &cli.scene_service_account,
+        content.clone(),
+        gatekeeper.clone(),
+        key,
+        Duration::from_secs(cli.storage_delegation_ttl_minutes * 60),
+        Duration::from_secs(cli.credits_delegation_ttl_minutes * 60),
+    ));
     let listener = tokio::net::TcpListener::bind(cli.mint_bind)
         .await
         .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_HOSTING_MINT_BIND: {e}"))?;
@@ -99,15 +94,12 @@ async fn main() -> anyhow::Result<()> {
                 Duration::from_secs(cli.start_window_secs),
                 Duration::from_secs(cli.failure_cooldown_secs),
             )
-            .with_max_parcels(cli.max_scene_parcels as usize),
+            .with_max_parcels(cli.max_scene_parcels as usize)
+            .with_max_pods(cli.max_scene_pods as usize),
             cli.empty_grace(),
-            cli.restart_budget,
         )
         .with_tuning(Tuning {
             concurrency: cli.reconcile_concurrency as usize,
-            // Longer than the failure cooldown, so a failed scene with players restarts after it.
-            pending_for: Duration::from_secs(300)
-                .max(Duration::from_secs(2 * cli.failure_cooldown_secs + 60)),
             breaker_share: cli.empty_breaker_share,
             breaker_min_pods: cli.empty_breaker_min_pods as usize,
         }),

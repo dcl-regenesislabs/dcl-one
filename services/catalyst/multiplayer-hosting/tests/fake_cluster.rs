@@ -35,6 +35,8 @@ const ENGINE: &str = "registry.example.org/engine@sha256:11111111111111111111111
 const SUPERVISOR: &str = "registry.example.org/supervisor@sha256:2222222222222222222222222222222222222222222222222222222222222222";
 const OLD_ENGINE: &str = "registry.example.org/engine@sha256:3333333333333333333333333333333333333333333333333333333333333333";
 const OLD_SUPERVISOR: &str = "registry.example.org/supervisor@sha256:4444444444444444444444444444444444444444444444444444444444444444";
+const ENGINE_3: &str = "registry.example.org/engine@sha256:5555555555555555555555555555555555555555555555555555555555555555";
+const SUPERVISOR_3: &str = "registry.example.org/supervisor@sha256:6666666666666666666666666666666666666666666666666666666666666666";
 const NS: &str = "scenes";
 const SCENE_A: &str = "bafkreiscenea";
 const SCENE_B: &str = "bafkreisceneb";
@@ -383,23 +385,17 @@ async fn harness() -> Harness {
             Duration::from_secs(60),
         ),
         cli.empty_grace(),
-        6,
     );
-    let minter = Arc::new(
-        Minter::new(
-            client,
-            NS,
-            "scene-pod",
-            ENGINE,
-            SUPERVISOR,
-            content,
-            gatekeeper,
-            key,
-            Duration::from_secs(3600),
-            Duration::from_secs(900),
-        )
-        .with_previous_images(vec![(OLD_ENGINE.into(), OLD_SUPERVISOR.into())]),
-    );
+    let minter = Arc::new(Minter::new(
+        client,
+        NS,
+        "scene-pod",
+        content,
+        gatekeeper,
+        key,
+        Duration::from_secs(3600),
+        Duration::from_secs(900),
+    ));
     {
         let mut w = world.lock();
         for (id, base) in [(SCENE_A, "1,2"), (SCENE_B, "5,5")] {
@@ -514,6 +510,11 @@ async fn a_join_starts_one_pod_with_the_contract_metadata() {
         SCENE_A
     );
     assert_eq!(pod["spec"]["automountServiceAccountToken"], false);
+    assert_eq!(annotations["hosting.decentraland.org/engine-image"], ENGINE);
+    assert_eq!(
+        annotations["hosting.decentraland.org/supervisor-image"],
+        SUPERVISOR
+    );
 
     // The other replica (or a second join) creating it again is success, and makes no second pod.
     let again = Target::of("main", SCENE_A).unwrap();
@@ -698,10 +699,16 @@ async fn an_emptied_room_s_pod_stops_after_the_grace_period() {
     h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_A).is_none(), "stopped after the grace period");
 
-    // A pod past its restart budget is stopped and its scene cools down.
+    // Restarts never fail a pod; a failed one is stopped and its scene cools down.
     h.controller.handle_event(&join(SCENE_B)).await;
     h.edit_pod(SCENE_B, |pod| {
-        pod["status"]["containerStatuses"][0]["restartCount"] = json!(7);
+        pod["status"]["containerStatuses"][0]["restartCount"] = json!(500);
+        pod["status"]["initContainerStatuses"][0]["restartCount"] = json!(300);
+    });
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_B).is_some(), "restarts alone keep the pod");
+    h.edit_pod(SCENE_B, |pod| {
+        pod["status"]["phase"] = json!("Failed");
     });
     h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_B).is_none());
@@ -938,27 +945,228 @@ async fn a_failed_pod_waits_out_its_cooldown() {
     let h = harness().await;
     h.controller.handle_event(&join(SCENE_A)).await;
     h.edit_pod(SCENE_A, |pod| {
-        pod["status"]["containerStatuses"][0]["state"] =
-            json!({"waiting": {"reason": "CrashLoopBackOff"}});
+        pod["status"]["initContainerStatuses"][0]["lastState"] =
+            json!({"terminated": {"exitCode": 78}});
     });
     h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_A).is_none(), "cooling down: not restarted yet");
 }
 
 #[tokio::test]
-async fn a_pod_on_the_previous_images_keeps_minting_through_a_rotation() {
+async fn a_crash_looping_pod_with_players_is_left_to_the_kubelet() {
     let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let uid = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
+    h.edit_pod(SCENE_A, |pod| {
+        pod["status"]["containerStatuses"][0]["restartCount"] = json!(40);
+        pod["status"]["containerStatuses"][0]["state"] =
+            json!({"waiting": {"reason": "CrashLoopBackOff"}});
+    });
+    for _ in 0..3 {
+        h.controller.reconcile().await.unwrap();
+    }
+    assert_eq!(h.pod(SCENE_A).unwrap()["metadata"]["uid"], uid);
+
+    // Emptied, it still stops after the grace period.
+    h.world.lock().rooms.insert("1,2".into(), vec![]);
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["annotations"][ANNOTATION_ROOM_EMPTY_SINCE] = json!("2026-01-01T00:00:00Z");
+    });
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none());
+}
+
+fn add_scene(h: &Harness, id: &str, base: &str) {
+    let mut w = h.world.lock();
+    w.entities.insert(id.into(), (base.into(), true));
+    w.active.insert(base.into(), id.into());
+    w.rooms.insert(base.into(), wallet());
+}
+
+fn guards(cap: u32, window: Duration, cooldown: Duration) -> Guards {
+    Guards::new("main", "", cap, window, cooldown)
+}
+
+/// Fails the scene's pod the way `kind` names.
+fn fail(h: &Harness, scene: &str, kind: &str) {
+    match kind {
+        "deleted" => {
+            h.world.lock().pods.remove(&name_of(scene));
+        }
+        "fatal" => h.edit_pod(scene, |pod| {
+            pod["status"]["initContainerStatuses"][0]["lastState"] =
+                json!({"terminated": {"exitCode": 78}});
+        }),
+        "evicted" => h.edit_pod(scene, |pod| {
+            pod["status"]["phase"] = json!("Failed");
+            pod["status"]["reason"] = json!("Evicted");
+        }),
+        _ => h.edit_pod(scene, |pod| {
+            pod["status"]["phase"] = json!("Failed");
+        }),
+    }
+}
+
+#[tokio::test]
+async fn an_occupied_scene_is_replaced_after_every_cooldown_without_a_join() {
+    let cooldown = Duration::from_millis(300);
+    let mut h = harness().await;
+    h.controller.guards = guards(6, Duration::from_millis(1), cooldown);
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.controller.reconcile().await.unwrap();
+    let mut uid = h.pod(SCENE_A).unwrap()["metadata"]["uid"].clone();
+    // More failures than the old lifetime budget of 6, of every kind.
+    for kind in ["failed", "evicted", "fatal", "deleted"].repeat(2) {
+        fail(&h, SCENE_A, kind);
+        h.controller.reconcile().await.unwrap();
+        if kind != "deleted" {
+            assert!(h.pod(SCENE_A).is_none(), "{kind}: cooling down");
+            h.controller.reconcile().await.unwrap();
+            assert!(h.pod(SCENE_A).is_none(), "{kind}: still cooling down");
+            tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
+            h.controller.reconcile().await.unwrap();
+        }
+        let pod = h.pod(SCENE_A).unwrap_or_else(|| panic!("{kind}: replaced"));
+        assert_ne!(pod["metadata"]["uid"], uid, "{kind}");
+        uid = pod["metadata"]["uid"].clone();
+    }
+
+    // A failed pod whose room emptied is not replaced.
+    fail(&h, SCENE_A, "failed");
+    h.world.lock().rooms.insert("1,2".into(), vec![]);
+    h.controller.reconcile().await.unwrap();
+    tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none());
+
+    // Nor one that emptied during its cooldown.
+    h.world.lock().rooms.insert("1,2".into(), wallet());
+    h.controller.handle_event(&join(SCENE_A)).await;
+    fail(&h, SCENE_A, "fatal");
+    h.controller.reconcile().await.unwrap();
+    h.world.lock().rooms.insert("1,2".into(), vec![]);
+    tokio::time::sleep(cooldown + Duration::from_millis(50)).await;
+    h.controller.reconcile().await.unwrap();
+    h.world.lock().rooms.insert("1,2".into(), wallet());
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none(), "dropped once read empty");
+}
+
+#[tokio::test]
+async fn failing_scenes_never_take_the_starts_fresh_joins_need() {
+    let window = Duration::from_secs(2);
+    let mut h = harness().await;
+    h.controller.guards = guards(6, window, Duration::ZERO);
+    let broken = [
+        "bafkreibroken1",
+        "bafkreibroken2",
+        "bafkreibroken3",
+        "bafkreibroken4",
+    ];
+    let fresh = [
+        "bafkreifresh1",
+        "bafkreifresh2",
+        "bafkreifresh3",
+        "bafkreifresh4",
+    ];
+    for (i, id) in broken.iter().chain(&fresh).enumerate() {
+        add_scene(&h, id, &format!("{i},20"));
+    }
+    for id in broken {
+        h.controller.handle_event(&join(id)).await;
+    }
+    h.controller.reconcile().await.unwrap();
+    tokio::time::sleep(window + Duration::from_millis(100)).await;
+
+    // All four fail with players: retries take half the window and no more.
+    for id in broken {
+        fail(&h, id, "failed");
+    }
+    h.controller.reconcile().await.unwrap();
+    let replaced = broken.iter().filter(|id| h.pod(id).is_some()).count();
+    assert_eq!(replaced, 3);
+
+    // Fresh joins still get the other half.
+    for id in fresh {
+        h.controller.handle_event(&join(id)).await;
+    }
+    let started = fresh.iter().filter(|id| h.pod(id).is_some()).count();
+    assert_eq!(started, 3);
+
+    // The refused ones are retried once the window has room.
+    tokio::time::sleep(window + Duration::from_millis(100)).await;
+    h.controller.reconcile().await.unwrap();
+    assert!(broken.iter().chain(&fresh).all(|id| h.pod(id).is_some()));
+}
+
+#[tokio::test]
+async fn the_scene_pod_cap_defers_a_start_until_a_pod_stops() {
+    let mut h = harness().await;
+    h.controller.guards = guards(6, Duration::from_secs(60), Duration::ZERO).with_max_pods(1);
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.controller.reconcile().await.unwrap();
+    h.controller.handle_event(&join(SCENE_B)).await;
+    assert!(h.pod(SCENE_B).is_none(), "over the cap");
+    h.world.lock().rooms.insert("1,2".into(), vec![]);
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["annotations"][ANNOTATION_ROOM_EMPTY_SINCE] = json!("2026-01-01T00:00:00Z");
+    });
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none());
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_B).is_some(), "started once a pod stopped");
+}
+
+#[tokio::test]
+async fn a_pod_keeps_minting_on_its_own_images_through_any_rotation() {
+    let mut h = harness().await;
     h.controller.handle_event(&join(SCENE_A)).await;
     let token = h.token_for(SCENE_A);
     let want = json!({"v": 1, "want": ["room-adapter"], "engineStart": 0});
+
+    // Two rotations later the first pod still mints; a new pod gets the current pair.
+    for (engine, supervisor) in [(OLD_ENGINE, OLD_SUPERVISOR), (ENGINE_3, SUPERVISOR_3)] {
+        h.controller.template.engine_image = engine.into();
+        h.controller.template.supervisor_image = supervisor.into();
+        h.controller.reconcile().await.unwrap();
+        assert_eq!(h.mint(&token, want.clone()).await.0, StatusCode::OK);
+    }
+    assert_eq!(
+        h.pod(SCENE_A).unwrap()["spec"]["containers"][0]["image"],
+        ENGINE
+    );
+    h.controller.handle_event(&join(SCENE_B)).await;
+    let b = h.pod(SCENE_B).unwrap();
+    assert_eq!(b["spec"]["containers"][0]["image"], ENGINE_3);
+    assert_eq!(
+        b["metadata"]["annotations"]["hosting.decentraland.org/supervisor-image"],
+        SUPERVISOR_3
+    );
+
+    // An image changed after creation, or a pod without the record, is refused.
     h.edit_pod(SCENE_A, |pod| {
-        pod["spec"]["containers"][0]["image"] = json!(OLD_ENGINE);
         pod["spec"]["initContainers"][0]["image"] = json!(OLD_SUPERVISOR);
     });
-    assert_eq!(h.mint(&token, want.clone()).await.0, StatusCode::OK);
-    // A pair mixing the two releases is neither.
+    assert_eq!(
+        h.mint(&token, want.clone()).await.1["error"],
+        "image-not-pinned"
+    );
     h.edit_pod(SCENE_A, |pod| {
         pod["spec"]["initContainers"][0]["image"] = json!(SUPERVISOR);
+        pod["metadata"]["annotations"]
+            .as_object_mut()
+            .unwrap()
+            .remove("hosting.decentraland.org/engine-image");
+    });
+    assert_eq!(
+        h.mint(&token, want.clone()).await.1["error"],
+        "image-not-pinned"
+    );
+    // A record that is not pinned by digest is refused even when the spec matches it.
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["annotations"]["hosting.decentraland.org/engine-image"] =
+            json!("registry.example.org/engine:latest");
+        pod["spec"]["containers"][0]["image"] = json!("registry.example.org/engine:latest");
     });
     assert_eq!(h.mint(&token, want).await.1["error"], "image-not-pinned");
 }

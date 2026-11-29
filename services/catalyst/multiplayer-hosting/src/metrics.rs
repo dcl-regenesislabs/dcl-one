@@ -13,7 +13,12 @@
 //!   too many rooms read empty at once (a LiveKit failure reads as an empty roster);
 //! - `multiplayer_hosting_token_reviews_total{source}`: mint tokens resolved by `review` or
 //!   `cache`;
-//! - `multiplayer_hosting_scene_pods`: the managed pods seen by the last pass.
+//! - `multiplayer_hosting_scene_pods`: the managed pods seen by the last pass;
+//! - `multiplayer_hosting_occupied_failures_total`: pods that failed while their room had players
+//!   (or its roster could not be read); each is replaced after the scene's cooldown;
+//! - `multiplayer_hosting_failing_occupied_scenes`: scenes with players whose pod is in
+//!   `CrashLoopBackOff` or awaits replacement after a failure, as of the last pass. Alert when
+//!   it stays above zero.
 //!
 //! [`serve`] answers `/metrics`, `/health/live` and `/health/ready` (ready after a pass).
 
@@ -81,6 +86,19 @@ const PODS: GaugeFamily<0> = GaugeFamily::new(
     &[],
 );
 
+const OCCUPIED_FAILURES: CounterFamily<0> = CounterFamily::new(
+    "multiplayer_hosting_occupied_failures_total",
+    "Scene pods that failed while their room had players.",
+    Some(Unit::Count),
+    &[],
+);
+const FAILING: GaugeFamily<0> = GaugeFamily::new(
+    "multiplayer_hosting_failing_occupied_scenes",
+    "Scenes with players whose pod is crash looping or awaits replacement after a failure.",
+    None,
+    &[],
+);
+
 const FAMILIES: &[Descriptor] = &[
     EVENTS.descriptor,
     STARTS.descriptor,
@@ -91,6 +109,8 @@ const FAMILIES: &[Descriptor] = &[
     BREAKER.descriptor,
     TOKEN_REVIEWS.descriptor,
     PODS.descriptor,
+    OCCUPIED_FAILURES.descriptor,
+    FAILING.descriptor,
 ];
 
 pub fn event(outcome: &'static str) {
@@ -131,6 +151,16 @@ pub fn token_review(source: &'static str) {
 
 pub fn pods(count: usize) {
     PODS.handle([])
+        .set(f64::from(u32::try_from(count).unwrap_or(u32::MAX)));
+}
+
+pub fn occupied_failure() {
+    OCCUPIED_FAILURES.handle([]).increment(1);
+}
+
+pub fn failing(count: usize) {
+    FAILING
+        .handle([])
         .set(f64::from(u32::try_from(count).unwrap_or(u32::MAX)));
 }
 
@@ -214,6 +244,8 @@ mod tests {
             mint("storage-delegation", true);
             refusal("not-assigned");
             pods(3);
+            failing(2);
+            occupied_failure();
         });
         let get = |path: &str| {
             axum::http::Request::get(path)
@@ -237,6 +269,8 @@ mod tests {
             r#"multiplayer_hosting_mints_total{kind="storage-delegation",outcome="ok"} 1"#
         ));
         assert!(text.contains("multiplayer_hosting_scene_pods 3"));
+        assert!(text.contains("multiplayer_hosting_failing_occupied_scenes 2"));
+        assert!(text.contains("multiplayer_hosting_occupied_failures_total 1"));
         let status = |r: axum::response::Response| r.status();
         assert_eq!(
             status(app.clone().oneshot(get("/health/ready")).await.unwrap()),

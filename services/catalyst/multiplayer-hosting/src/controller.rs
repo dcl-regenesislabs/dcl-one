@@ -2,7 +2,9 @@
 //! an existing pod name is success and a delete is idempotent. Occupancy is never kept in
 //! memory: a join clears the pod's `room-empty-since`, a leave reads the roster and stamps it,
 //! and each reconciliation pass rebuilds everything from the pods, the content servers and
-//! `GET /scene-participants`, since the event feed is at most once.
+//! `GET /scene-participants`, since the event feed is at most once. While a room has players the
+//! controller never gives up on its scene: a failed pod is replaced after each cooldown, and a
+//! start refused for a retryable reason is tried again every pass until the roster reads empty.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -29,8 +31,6 @@ const PENDING_MAX: usize = 10_000;
 pub struct Tuning {
     /// Pods reconciled at once.
     pub concurrency: usize,
-    /// How long a room without a pod is retried; longer than the failure cooldown.
-    pub pending_for: std::time::Duration,
     /// The share of last pass's occupied pods that may read empty before the pass stamps none.
     pub breaker_share: f64,
     pub breaker_min_pods: usize,
@@ -40,7 +40,6 @@ impl Default for Tuning {
     fn default() -> Self {
         Self {
             concurrency: 8,
-            pending_for: std::time::Duration::from_secs(300),
             breaker_share: 0.5,
             breaker_min_pods: 3,
         }
@@ -58,12 +57,19 @@ enum Decision {
     /// A status-based stop: the pod's own state, not the roster.
     Stop {
         reason: &'static str,
-        cool_down: bool,
-        requeue: Option<Target>,
+    },
+    /// The pod failed: stop it, cool its scene down and retry the room, which the retry reads
+    /// again (a LiveKit failure reads as an empty room).
+    Failed {
+        target: Target,
+        /// The roster read players, or could not be read.
+        occupied: bool,
     },
     /// The roster reads players: clear the stamp if there is one.
     Occupied {
         clear: bool,
+        /// A container waits in `CrashLoopBackOff`: left to the kubelet, reported.
+        crash_looping: bool,
     },
     /// The roster (or the scene's supersession) reads the room empty.
     Empty {
@@ -164,6 +170,7 @@ impl Start {
             Start::Error
                 | Start::Terminating
                 | Start::Refused(Refusal::StartCap)
+                | Start::Refused(Refusal::PodCap)
                 | Start::Refused(Refusal::Cooldown)
         )
     }
@@ -176,10 +183,12 @@ pub struct Controller {
     pub gatekeeper: Gatekeeper,
     pub guards: Guards,
     pub grace: chrono::Duration,
-    pub restart_budget: i32,
     pub tuning: Tuning,
     starting: Mutex<HashSet<String>>,
-    pending: Mutex<HashMap<Target, Instant>>,
+    /// Rooms with players and no pod, retried every pass until started or read empty.
+    pending: Mutex<HashSet<Target>>,
+    /// Occupied pods in `CrashLoopBackOff` last pass, logged once when they enter it.
+    crash_looping: Mutex<HashSet<String>>,
     /// Last pass: every live pod's target by name, and the pods whose room read occupied.
     previous: Mutex<(HashMap<String, Target>, HashSet<String>)>,
     /// Pods this replica deleted since the last pass.
@@ -194,7 +203,6 @@ impl Controller {
         gatekeeper: Gatekeeper,
         guards: Guards,
         grace: std::time::Duration,
-        restart_budget: i32,
     ) -> Self {
         Self {
             pods,
@@ -203,10 +211,10 @@ impl Controller {
             gatekeeper,
             guards,
             grace: chrono::Duration::from_std(grace).unwrap_or(chrono::Duration::MAX),
-            restart_budget,
             tuning: Tuning::default(),
             starting: Mutex::default(),
             pending: Mutex::default(),
+            crash_looping: Mutex::default(),
             previous: Mutex::default(),
             deleted: Mutex::default(),
         }
@@ -282,7 +290,7 @@ impl Controller {
     pub fn remember(&self, target: Target) {
         let mut pending = self.pending.lock();
         if pending.len() < PENDING_MAX {
-            pending.entry(target).or_insert_with(Instant::now);
+            pending.insert(target);
         }
     }
 
@@ -317,6 +325,11 @@ impl Controller {
             }
             Start::Error => tracing::warn!(pod = name, "scene pod not started"),
             _ => {}
+        }
+        // Nothing left to recover: the room emptied or the scene is not hosted.
+        if !outcome.retry() && !matches!(outcome, Start::Created | Start::Exists | Start::InFlight)
+        {
+            self.guards.settled(&target.entity_hash);
         }
         if matches!(outcome, Start::Created | Start::Exists) {
             // Watched from now, so a pod gone before the next pass is still noticed.
@@ -431,8 +444,20 @@ impl Controller {
             }
             return Start::Refused(Refusal::GrantTooLarge);
         }
-        if let Err(refusal) = self.guards.take_start(Instant::now()) {
+        let running = self.previous.lock().0.len();
+        if let Err(refusal) = self.guards.pods(running) {
             return Start::Refused(refusal);
+        }
+        let retry = self.guards.recovering(&target.entity_hash);
+        if let Err(refusal) = self.guards.take_start(Instant::now(), retry) {
+            return Start::Refused(refusal);
+        }
+        if retry {
+            tracing::info!(
+                scene = target.entity_hash,
+                room = target.room,
+                "replacing a failed scene pod while its room has players"
+            );
         }
         let assignment = Assignment {
             room: target.room.clone(),
@@ -521,6 +546,7 @@ impl Controller {
         }
 
         let mut occupied = HashSet::new();
+        let mut looping = HashSet::new();
         for (pod, decision) in decisions {
             let Some(name) = pod.metadata.name.as_deref() else {
                 continue;
@@ -529,22 +555,36 @@ impl Controller {
             let rv = pod.metadata.resource_version.as_deref();
             match decision {
                 Decision::Nothing => {}
-                Decision::Stop {
-                    reason,
-                    cool_down,
-                    requeue,
-                } => {
-                    if let Some(target) = requeue {
-                        if cool_down {
-                            self.guards.cool_down(&target.entity_hash, Instant::now());
-                        }
-                        self.remember(target);
-                    }
+                Decision::Stop { reason } => {
                     self.stop(name, uid, None, reason).await;
                     live.remove(name);
                 }
-                Decision::Occupied { clear } => {
+                Decision::Failed { target, occupied } => {
+                    let failures =
+                        self.guards
+                            .cool_down(&target.entity_hash, Instant::now(), occupied);
+                    if occupied {
+                        metrics::occupied_failure();
+                        tracing::warn!(
+                            pod = name,
+                            scene = target.entity_hash,
+                            room = target.room,
+                            failures,
+                            "a scene pod failed while its room has players; replacing it after the cooldown"
+                        );
+                    }
+                    self.remember(target);
+                    self.stop(name, uid, None, "failed").await;
+                    live.remove(name);
+                }
+                Decision::Occupied {
+                    clear,
+                    crash_looping,
+                } => {
                     occupied.insert(name.to_owned());
+                    if crash_looping {
+                        looping.insert(name.to_owned());
+                    }
                     if clear && let Err(error) = self.pods.set_empty_since(name, rv, None).await {
                         tracing::warn!(%error, pod = name, "clearing room-empty-since");
                     }
@@ -566,6 +606,9 @@ impl Controller {
                     if stop {
                         self.stop(name, uid, rv, reason).await;
                         live.remove(name);
+                        if let Some(a) = pods::assignment_of(pod) {
+                            self.guards.settled(&a.entity_hash);
+                        }
                     } else if !stamped {
                         self.stamp(name, rv, now).await;
                     }
@@ -593,16 +636,33 @@ impl Controller {
         }
 
         let due: Vec<Target> = {
-            let pending_for = self.tuning.pending_for;
             let mut pending = self.pending.lock();
-            pending.retain(|t, since| {
-                since.elapsed() < pending_for && !live.contains_key(&t.pod_name())
-            });
-            pending.keys().cloned().collect()
+            pending.retain(|t| !live.contains_key(&t.pod_name()));
+            pending.iter().cloned().collect()
         };
         for target in due {
             self.ensure(&target, true).await;
         }
+
+        let awaiting = self
+            .pending
+            .lock()
+            .iter()
+            .filter(|t| self.guards.failed_occupied(&t.entity_hash))
+            .count();
+        metrics::failing(looping.len() + awaiting);
+        let mut previous_looping = self.crash_looping.lock();
+        for name in looping.difference(&previous_looping) {
+            if let Some(target) = live.get(name) {
+                tracing::warn!(
+                    pod = name,
+                    scene = target.entity_hash,
+                    room = target.room,
+                    "a scene pod is crash looping while its room has players"
+                );
+            }
+        }
+        *previous_looping = looping;
         Ok(())
     }
 
@@ -617,8 +677,6 @@ impl Controller {
             tracing::warn!(pod = name, "a managed pod without a readable assignment");
             return Decision::Stop {
                 reason: "malformed",
-                cool_down: false,
-                requeue: None,
             };
         };
         let target = Target {
@@ -626,20 +684,23 @@ impl Controller {
             realm: assignment.location(),
             entity_hash: assignment.entity_hash.clone(),
         };
-        match pods::health(pod, self.restart_budget) {
+        match pods::health(pod) {
             Health::Terminating => return Decision::Nothing,
             Health::Completed => {
                 return Decision::Stop {
                     reason: "completed",
-                    cool_down: false,
-                    requeue: None,
                 };
             }
             Health::Failed => {
-                return Decision::Stop {
-                    reason: "failed",
-                    cool_down: true,
-                    requeue: Some(target),
+                let roster = self
+                    .gatekeeper
+                    .participants(&assignment.location(), assignment.base_parcel)
+                    .await;
+                let empty = matches!(roster, Ok(None))
+                    || matches!(roster, Ok(Some(ref wallets)) if wallets.is_empty());
+                return Decision::Failed {
+                    target,
+                    occupied: !empty,
                 };
             }
             Health::Running => {}
@@ -679,6 +740,7 @@ impl Controller {
             {
                 Ok(Some(wallets)) if !wallets.is_empty() => Decision::Occupied {
                     clear: since.is_some(),
+                    crash_looping: pods::crash_looping(pod),
                 },
                 Ok(_) => Decision::Empty {
                     stop: expired,

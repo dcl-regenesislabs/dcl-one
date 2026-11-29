@@ -8,7 +8,8 @@
 //! - [`assignment`]: the scene a pod hosts, its deterministic name, labels and annotations;
 //! - [`content`]: the entity and whether it is still active, from the content servers;
 //! - [`gatekeeper`]: the signed `POST /get-server-scene-adapter` and `GET /scene-participants`;
-//! - [`guards`]: start caps, failure cooldown, allowed and denied realms, the verdict cache;
+//! - [`guards`]: start caps (a share for retries), the scene pod cap, failure cooldown, allowed
+//!   and denied realms, the verdict cache;
 //! - [`pods`]: the pod spec and the cluster calls;
 //! - [`controller`]: room events and reconciliation;
 //! - [`mint`]: `POST /internal/multiplayer-hosting/mint/v1`;

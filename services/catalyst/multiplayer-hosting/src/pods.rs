@@ -19,7 +19,9 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
 
-use crate::assignment::{ANNOTATION_ROOM_EMPTY_SINCE, Assignment};
+use crate::assignment::{
+    ANNOTATION_ENGINE_IMAGE, ANNOTATION_ROOM_EMPTY_SINCE, ANNOTATION_SUPERVISOR_IMAGE, Assignment,
+};
 use crate::config::Cli;
 
 pub const ENGINE: &str = "engine";
@@ -33,8 +35,8 @@ pub const STARTS_DIR: &str = "/run/scene-supervisor";
 pub const PODINFO_DIR: &str = "/etc/scene-pod";
 pub const TOKENS_DIR: &str = "/var/run/secrets/tokens";
 pub const SUPERVISOR_PORT: i32 = 9090;
-/// The supervisor's exit codes: 75 `scene-broken` (a counted restart), 78 a fatal mint refusal
-/// or `scene-failed` (the scene cools down).
+/// The supervisor's exit codes: 75 `scene-broken` (restarted by the kubelet), 78 a fatal mint
+/// refusal or `scene-failed` (the pod is replaced after the scene's cooldown).
 pub const EXIT_BROKEN: i32 = 75;
 pub const EXIT_FATAL: i32 = 78;
 /// The UID and GID both containers run as; the FIFOs are 0660, so they share the group.
@@ -318,12 +320,18 @@ impl PodTemplate {
                 ..Default::default()
             },
         ];
+        let mut annotations = assignment.annotations();
+        annotations.insert(ANNOTATION_ENGINE_IMAGE.into(), self.engine_image.clone());
+        annotations.insert(
+            ANNOTATION_SUPERVISOR_IMAGE.into(),
+            self.supervisor_image.clone(),
+        );
         Pod {
             metadata: ObjectMeta {
                 name: Some(assignment.pod_name()),
                 namespace: Some(self.namespace.clone()),
                 labels: Some(assignment.labels()),
-                annotations: Some(assignment.annotations()),
+                annotations: Some(annotations),
                 ..Default::default()
             },
             spec: Some(PodSpec {
@@ -376,19 +384,20 @@ fn runtime_default() -> SeccompProfile {
     }
 }
 
-/// What reconciliation does with a pod, from its status alone.
+/// What reconciliation does with a pod, from its status alone. Container restarts never fail a
+/// pod: the kubelet backs them off (up to 5 minutes) for as long as the pod lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Health {
     Running,
     Terminating,
     /// The supervisor last exited 0: the scene was superseded.
     Completed,
-    /// The pod failed, the supervisor refused fatally (78), or its containers restarted past
-    /// the budget: the scene cools down.
+    /// The pod failed (or was evicted), or the supervisor refused fatally (78): the scene cools
+    /// down.
     Failed,
 }
 
-pub fn health(pod: &Pod, restart_budget: i32) -> Health {
+pub fn health(pod: &Pod) -> Health {
     if pod.metadata.deletion_timestamp.is_some() {
         return Health::Terminating;
     }
@@ -398,14 +407,6 @@ pub fn health(pod: &Pod, restart_budget: i32) -> Health {
         Some("Failed") => return Health::Failed,
         _ => {}
     }
-    // Over the pod's lifetime: a user decision on a window is pending.
-    let restarts: i32 = statuses(pod)
-        .filter(|c| c.name == ENGINE || c.name == SUPERVISOR)
-        .map(|c| c.restart_count)
-        .sum();
-    if restarts > restart_budget || statuses(pod).any(crash_looping) {
-        return Health::Failed;
-    }
     match container_status(pod, SUPERVISOR).and_then(last_exit) {
         Some(EXIT_FATAL) => Health::Failed,
         Some(0) => Health::Completed,
@@ -413,12 +414,15 @@ pub fn health(pod: &Pod, restart_budget: i32) -> Health {
     }
 }
 
-fn crash_looping(c: &ContainerStatus) -> bool {
-    c.state
-        .as_ref()
-        .and_then(|s| s.waiting.as_ref())
-        .and_then(|w| w.reason.as_deref())
-        == Some("CrashLoopBackOff")
+/// Either container waits in `CrashLoopBackOff`.
+pub fn crash_looping(pod: &Pod) -> bool {
+    statuses(pod).any(|c| {
+        c.state
+            .as_ref()
+            .and_then(|s| s.waiting.as_ref())
+            .and_then(|w| w.reason.as_deref())
+            == Some("CrashLoopBackOff")
+    })
 }
 
 /// The exit code of the container's current termination, else its last one.
@@ -452,6 +456,15 @@ pub fn container_image<'a>(pod: &'a Pod, name: &str) -> Option<&'a str> {
         .find(|c| c.name == name)?
         .image
         .as_deref()
+}
+
+/// The engine and supervisor images recorded on the pod at creation.
+pub fn recorded_images(pod: &Pod) -> Option<(&str, &str)> {
+    let annotations = pod.metadata.annotations.as_ref()?;
+    Some((
+        annotations.get(ANNOTATION_ENGINE_IMAGE)?.as_str(),
+        annotations.get(ANNOTATION_SUPERVISOR_IMAGE)?.as_str(),
+    ))
 }
 
 pub fn empty_since(pod: &Pod) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -645,6 +658,28 @@ mod tests {
     }
 
     #[test]
+    fn the_pod_records_the_images_it_was_created_with() {
+        let pod = template().pod(&assignment());
+        assert_eq!(
+            recorded_images(&pod),
+            Some((
+                crate::config::tests::ENGINE,
+                crate::config::tests::SUPERVISOR
+            ))
+        );
+        assert_eq!(
+            (
+                container_image(&pod, ENGINE),
+                container_image(&pod, SUPERVISOR)
+            ),
+            (
+                Some(crate::config::tests::ENGINE),
+                Some(crate::config::tests::SUPERVISOR)
+            )
+        );
+    }
+
+    #[test]
     fn the_supervisor_is_a_native_sidecar_with_the_tokens() {
         let pod = template().pod(&assignment());
         let spec = pod.spec.as_ref().unwrap();
@@ -796,70 +831,41 @@ mod tests {
     }
 
     #[test]
-    fn health_counts_both_containers_restarts_against_the_budget() {
-        let pod = |engine, supervisor| with_status(engine, supervisor, "Running");
-        assert_eq!(
-            health(
-                &pod(
-                    container(ENGINE, 3, Some(0)),
-                    container(SUPERVISOR, 3, Some(75))
-                ),
-                6
-            ),
-            Health::Running,
-            "scene-broken restarts are counted, within the budget"
+    fn restarts_never_fail_a_pod() {
+        let pod = with_status(
+            container(ENGINE, 500, Some(1)),
+            container(SUPERVISOR, 300, Some(75)),
+            "Running",
         );
-        assert_eq!(
-            health(
-                &pod(
-                    container(ENGINE, 4, Some(1)),
-                    container(SUPERVISOR, 3, Some(75))
-                ),
-                6
-            ),
-            Health::Failed
-        );
-        assert_eq!(
-            health(
-                &pod(
-                    container(ENGINE, 7, Some(1)),
-                    container(SUPERVISOR, 0, None)
-                ),
-                6
-            ),
-            Health::Failed
-        );
+        assert_eq!(health(&pod), Health::Running);
     }
 
     #[test]
     fn health_reads_the_supervisor_s_exit_codes() {
         let pod = |supervisor| with_status(container(ENGINE, 1, None), supervisor, "Running");
         assert_eq!(
-            health(&pod(container(SUPERVISOR, 1, Some(78))), 6),
+            health(&pod(container(SUPERVISOR, 1, Some(78)))),
             Health::Failed,
             "a fatal refusal is not retried"
         );
         assert_eq!(
-            health(&pod(container(SUPERVISOR, 1, Some(0))), 6),
+            health(&pod(container(SUPERVISOR, 1, Some(0)))),
             Health::Completed,
             "superseded"
         );
         for code in [1, 75, 143] {
             assert_eq!(
-                health(&pod(container(SUPERVISOR, 1, Some(code))), 6),
+                health(&pod(container(SUPERVISOR, 1, Some(code)))),
                 Health::Running,
-                "exit {code} is a counted restart"
+                "exit {code} is the kubelet's restart"
             );
         }
         assert_eq!(
-            health(
-                &with_status(
-                    container(ENGINE, 0, None),
-                    container(SUPERVISOR, 0, None),
-                    "Failed"
-                ),
-                6
-            ),
+            health(&with_status(
+                container(ENGINE, 0, None),
+                container(SUPERVISOR, 0, None),
+                "Failed"
+            )),
             Health::Failed
         );
     }
@@ -875,11 +881,11 @@ mod tests {
             ..Default::default()
         });
         let pod = with_status(container(ENGINE, 1, None), supervisor, "Running");
-        assert_eq!(health(&pod, 6), Health::Failed);
+        assert_eq!(health(&pod), Health::Failed);
     }
 
     #[test]
-    fn a_crash_looping_container_is_failing() {
+    fn a_crash_looping_container_is_left_to_the_kubelet() {
         let mut engine = container(ENGINE, 1, Some(1));
         engine.state = Some(ContainerState {
             waiting: Some(k8s_openapi::api::core::v1::ContainerStateWaiting {
@@ -889,6 +895,7 @@ mod tests {
             ..Default::default()
         });
         let pod = with_status(engine, container(SUPERVISOR, 0, None), "Running");
-        assert_eq!(health(&pod, 6), Health::Failed);
+        assert_eq!(health(&pod), Health::Running);
+        assert!(crash_looping(&pod));
     }
 }

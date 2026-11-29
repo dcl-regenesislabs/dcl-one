@@ -1,8 +1,9 @@
 //! The legacy service's start guards, in this replica's memory (a restart clears them, and two
 //! replicas allow twice the start cap): the realms hosted and denied, a cap on pod starts per
-//! window, a cooldown after a scene's pod failed, a cap on a scene's parcels (Pulse's listener
-//! budget), and the caches of entities known not to be multiplayer or too large (an entity
-//! hash's metadata never changes).
+//! window (a scene recovering from a failure takes only part of it, so fresh joins keep the
+//! rest), a cooldown after a scene's pod failed, a cap on scene pods, a cap on a scene's parcels
+//! (Pulse's listener budget), and the caches of entities known not to be multiplayer or too large
+//! (an entity hash's metadata never changes).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -34,6 +35,8 @@ pub enum Refusal {
     GrantTooLarge,
     Cooldown,
     StartCap,
+    /// The scene pods running reached `MULTIPLAYER_HOSTING_MAX_SCENE_PODS`.
+    PodCap,
 }
 
 impl Refusal {
@@ -46,6 +49,7 @@ impl Refusal {
             Refusal::GrantTooLarge => "grant_too_large",
             Refusal::Cooldown => "cooldown",
             Refusal::StartCap => "start_cap",
+            Refusal::PodCap => "pod_cap",
         }
     }
 }
@@ -59,12 +63,26 @@ pub struct Guards {
     window: Duration,
     cooldown: Duration,
     starts: Mutex<VecDeque<Instant>>,
-    cooling: Mutex<HashMap<String, Instant>>,
+    failed: Mutex<HashMap<String, Failed>>,
+    max_pods: usize,
     not_multiplayer: Verdicts,
     max_parcels: usize,
     too_large: Verdicts,
     grant_too_large: Verdicts,
 }
+
+/// A scene whose pod failed since its room last emptied.
+struct Failed {
+    until: Instant,
+    count: u32,
+    /// Its room had players (or an unreadable roster) at the last failure.
+    occupied: bool,
+}
+
+/// Failure records older than this past their cooldown are dropped.
+const FAILED_RETENTION: Duration = Duration::from_secs(crate::config::DAY_SECS);
+/// The default cap on scene pods, the legacy `MAX_CONCURRENT_SCENE_WORKERS`.
+pub const DEFAULT_MAX_SCENE_PODS: usize = 200;
 
 /// Entity hashes with a fixed verdict, bounded by evicting the oldest.
 #[derive(Default)]
@@ -126,7 +144,8 @@ impl Guards {
             window,
             cooldown,
             starts: Mutex::default(),
-            cooling: Mutex::default(),
+            failed: Mutex::default(),
+            max_pods: DEFAULT_MAX_SCENE_PODS,
             not_multiplayer: Verdicts::default(),
             max_parcels: DEFAULT_MAX_SCENE_PARCELS,
             too_large: Verdicts::default(),
@@ -138,6 +157,20 @@ impl Guards {
     pub fn with_max_parcels(mut self, max_parcels: usize) -> Self {
         self.max_parcels = max_parcels;
         self
+    }
+
+    /// The most scene pods running at once.
+    pub fn with_max_pods(mut self, max_pods: usize) -> Self {
+        self.max_pods = max_pods;
+        self
+    }
+
+    /// Refuses a start when `running` scene pods already reach the cap.
+    pub fn pods(&self, running: usize) -> Result<(), Refusal> {
+        if running >= self.max_pods {
+            return Err(Refusal::PodCap);
+        }
+        Ok(())
     }
 
     /// The realm checks that need no entity: `realm` is a world name or `main`.
@@ -190,25 +223,43 @@ impl Guards {
     }
 
     pub fn cooling_down(&self, hash: &str, now: Instant) -> bool {
-        let mut cooling = self.cooling.lock();
-        match cooling.get(hash) {
-            Some(until) if *until > now => true,
-            Some(_) => {
-                cooling.remove(hash);
-                false
-            }
-            None => false,
-        }
+        self.failed.lock().get(hash).is_some_and(|f| f.until > now)
     }
 
-    pub fn cool_down(&self, hash: &str, now: Instant) {
-        let mut cooling = self.cooling.lock();
-        cooling.retain(|_, until| *until > now);
-        cooling.insert(hash.to_owned(), now + self.cooldown);
+    /// Records a failure of `hash`'s pod and starts its cooldown; the failures since its room
+    /// last emptied.
+    pub fn cool_down(&self, hash: &str, now: Instant, occupied: bool) -> u32 {
+        let mut failed = self.failed.lock();
+        failed.retain(|_, f| f.until + FAILED_RETENTION > now);
+        let entry = failed.entry(hash.to_owned()).or_insert(Failed {
+            until: now,
+            count: 0,
+            occupied,
+        });
+        entry.until = now + self.cooldown;
+        entry.count = entry.count.saturating_add(1);
+        entry.occupied = occupied;
+        entry.count
     }
 
-    /// Takes one start from the window, or refuses.
-    pub fn take_start(&self, now: Instant) -> Result<(), Refusal> {
+    /// Whether `hash`'s last failure was while its room had players.
+    pub fn failed_occupied(&self, hash: &str) -> bool {
+        self.failed.lock().get(hash).is_some_and(|f| f.occupied)
+    }
+
+    /// Whether `hash`'s pod failed since its room last emptied: its starts are retries.
+    pub fn recovering(&self, hash: &str) -> bool {
+        self.failed.lock().contains_key(hash)
+    }
+
+    /// Forgets `hash`'s failures: its room emptied or it is no longer hosted.
+    pub fn settled(&self, hash: &str) {
+        self.failed.lock().remove(hash);
+    }
+
+    /// Takes one start from the window, or refuses. A retry takes one only while the window
+    /// holds fewer than half the cap (at least one), so failing scenes never starve fresh joins.
+    pub fn take_start(&self, now: Instant, retry: bool) -> Result<(), Refusal> {
         let mut starts = self.starts.lock();
         while starts
             .front()
@@ -216,7 +267,9 @@ impl Guards {
         {
             starts.pop_front();
         }
-        if starts.len() >= usize::try_from(self.cap).unwrap_or(usize::MAX) {
+        let cap = usize::try_from(self.cap).unwrap_or(usize::MAX);
+        let limit = if retry { (cap / 2).max(1) } else { cap };
+        if starts.len() >= limit {
             return Err(Refusal::StartCap);
         }
         starts.push_back(now);
@@ -270,26 +323,56 @@ mod tests {
         let g = guards("*");
         let t0 = Instant::now();
         for _ in 0..6 {
-            g.take_start(t0).unwrap();
+            g.take_start(t0, false).unwrap();
         }
-        assert_eq!(g.take_start(t0), Err(Refusal::StartCap));
+        assert_eq!(g.take_start(t0, false), Err(Refusal::StartCap));
         g.return_start();
-        assert_eq!(g.take_start(t0), Ok(()));
+        assert_eq!(g.take_start(t0, false), Ok(()));
         assert_eq!(
-            g.take_start(t0 + Duration::from_secs(59)),
+            g.take_start(t0 + Duration::from_secs(59), false),
             Err(Refusal::StartCap)
         );
-        assert_eq!(g.take_start(t0 + Duration::from_secs(60)), Ok(()));
+        assert_eq!(g.take_start(t0 + Duration::from_secs(60), false), Ok(()));
+    }
+
+    #[test]
+    fn retries_take_at_most_half_the_window() {
+        let g = guards("*");
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            g.take_start(t0, true).unwrap();
+        }
+        assert_eq!(g.take_start(t0, true), Err(Refusal::StartCap));
+        for _ in 0..3 {
+            g.take_start(t0, false).unwrap();
+        }
+        assert_eq!(g.take_start(t0, false), Err(Refusal::StartCap));
+        let one = Guards::new("*", "", 1, Duration::from_secs(60), Duration::ZERO);
+        assert_eq!(one.take_start(t0, true), Ok(()), "a cap of 1 still retries");
+    }
+
+    #[test]
+    fn the_pod_cap_refuses_at_the_limit() {
+        let g = guards("*").with_max_pods(2);
+        assert_eq!(g.pods(1), Ok(()));
+        assert_eq!(g.pods(2), Err(Refusal::PodCap));
+        assert_eq!(guards("*").pods(DEFAULT_MAX_SCENE_PODS - 1), Ok(()));
     }
 
     #[test]
     fn cooldown_expires() {
         let g = guards("*");
         let t0 = Instant::now();
-        g.cool_down("a", t0);
+        assert_eq!(g.cool_down("a", t0, true), 1);
         assert!(g.cooling_down("a", t0 + Duration::from_secs(59)));
         assert!(!g.cooling_down("a", t0 + Duration::from_secs(60)));
         assert!(!g.cooling_down("b", t0));
+        // Still recovering after the cooldown, until its room empties.
+        assert!(g.recovering("a"));
+        assert_eq!(g.cool_down("a", t0 + Duration::from_secs(61), true), 2);
+        g.settled("a");
+        assert!(!g.recovering("a"));
+        assert_eq!(g.cool_down("a", t0, true), 1);
     }
 
     #[test]

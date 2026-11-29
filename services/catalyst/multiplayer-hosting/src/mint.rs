@@ -1,9 +1,11 @@
 //! `POST /internal/multiplayer-hosting/mint/v1` (channels contract "Mint endpoint"). The caller
 //! names no scene: its projected service account token is resolved by a TokenReview to a pod,
 //! and the controller mints only for the scene written on that pod, after checking the pod is
-//! one it created, not terminating, specified with the pinned images (the runtime's `imageID`
-//! of a multi-architecture image names the platform manifest, so the spec is compared) and on the engine incarnation
-//! the caller names, and that the entity is still the active one.
+//! one it created, not terminating, still specified with the digest-pinned images recorded on it
+//! at creation (whatever the controller's images are now, so a pod outlives any number of
+//! rotations; the runtime's `imageID` of a multi-architecture image names the platform manifest,
+//! so the spec is compared) and on the engine incarnation the caller names, and that the entity
+//! is still the active one.
 //!
 //! Errors not spelled out by the contract: a token that does not resolve to a pod of the scene
 //! service account in the scene namespace is 401 `unauthenticated`; a pod that is gone, has
@@ -28,6 +30,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::assignment::{Assignment, LABEL_MANAGED_BY, MANAGED_BY};
+use crate::config::pinned_image;
 use crate::content::{Activity, ContentClient};
 use crate::gatekeeper::Gatekeeper;
 use crate::metrics;
@@ -88,6 +91,7 @@ pub enum Refusal {
     BadRequest,
     Unauthenticated,
     NotAssigned,
+    /// A container image is not pinned by digest or differs from the one recorded at creation.
     ImageNotPinned,
     Terminating,
     /// Carries the engine container's restart count, the `engineStart` the pod should send.
@@ -161,15 +165,11 @@ pub struct Minter {
     pub reviews: Api<TokenReview>,
     pub namespace: String,
     pub service_account: String,
-    pub engine_image: String,
-    pub supervisor_image: String,
     pub content: ContentClient,
     pub gatekeeper: Gatekeeper,
     pub key: Arc<dcl_auth::Wallet>,
     pub storage_ttl: Duration,
     pub credits_ttl: Duration,
-    /// Image pairs still accepted while a rotation drains.
-    pub previous_images: Vec<(String, String)>,
     bucket: RateLimiter,
     minted: Mutex<HashMap<(String, Kind), Minted>>,
     review_slots: tokio::sync::Semaphore,
@@ -194,8 +194,6 @@ impl Minter {
         client: kube::Client,
         namespace: &str,
         service_account: &str,
-        engine_image: &str,
-        supervisor_image: &str,
         content: ContentClient,
         gatekeeper: Gatekeeper,
         key: Arc<dcl_auth::Wallet>,
@@ -207,24 +205,16 @@ impl Minter {
             reviews: Api::all(client),
             namespace: namespace.to_owned(),
             service_account: service_account.to_owned(),
-            engine_image: engine_image.to_owned(),
-            supervisor_image: supervisor_image.to_owned(),
             content,
             gatekeeper,
             key,
             storage_ttl,
             credits_ttl,
-            previous_images: Vec::new(),
             bucket: RateLimiter::new(BUCKET, REFILL * BUCKET),
             minted: Mutex::default(),
             review_slots: tokio::sync::Semaphore::new(REVIEW_CONCURRENCY),
             reviewed: Mutex::default(),
         }
-    }
-
-    pub fn with_previous_images(mut self, pairs: Vec<(String, String)>) -> Self {
-        self.previous_images = pairs;
-        self
     }
 
     /// A token's pod, from the cache or a TokenReview: at most [`REVIEW_CONCURRENCY`] reviews
@@ -326,14 +316,7 @@ impl Minter {
         if pod.metadata.deletion_timestamp.is_some() {
             return Err(Refusal::Terminating);
         }
-        let running = (
-            pods::container_image(pod, ENGINE),
-            pods::container_image(pod, SUPERVISOR),
-        );
-        let pinned = std::iter::once((&self.engine_image, &self.supervisor_image))
-            .chain(self.previous_images.iter().map(|(e, s)| (e, s)))
-            .any(|(e, s)| running == (Some(e.as_str()), Some(s.as_str())));
-        if !pinned {
+        if !images_as_recorded(pod) {
             return Err(Refusal::ImageNotPinned);
         }
         let restarts = pods::container_status(pod, ENGINE).map_or(0, |c| c.restart_count);
@@ -511,6 +494,18 @@ impl Minter {
 }
 
 /// The request body, or `bad-request`.
+/// The pod's engine and supervisor images are pinned by digest and still the ones recorded on it
+/// at creation.
+pub fn images_as_recorded(pod: &Pod) -> bool {
+    let Some((engine, supervisor)) = pods::recorded_images(pod) else {
+        return false;
+    };
+    pinned_image(engine).is_ok()
+        && pinned_image(supervisor).is_ok()
+        && pods::container_image(pod, ENGINE) == Some(engine)
+        && pods::container_image(pod, SUPERVISOR) == Some(supervisor)
+}
+
 pub fn parse_request(body: &[u8]) -> Result<MintRequest, Refusal> {
     if body.len() > MAX_REQUEST_BYTES {
         return Err(Refusal::BadRequest);

@@ -45,7 +45,9 @@ pub struct Cli {
     )]
     pub scene_service_account: String,
 
-    /// The headless engine image, pinned by digest (`…@sha256:<64 hex>`).
+    /// The headless engine image, pinned by digest (`…@sha256:<64 hex>`). New pods get the
+    /// current pair; a running pod keeps the pair recorded on it until it stops, and keeps
+    /// minting.
     #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_IMAGE", value_parser = pinned_image)]
     pub engine_image: String,
 
@@ -133,19 +135,25 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_RECONCILE_INTERVAL_SECS", default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub reconcile_interval_secs: u64,
 
-    /// Pod starts per window in this replica.
+    /// Pod starts per window in this replica (the legacy 6 per 60 s). A scene whose pod failed
+    /// since its room last emptied takes a start only while the window holds fewer than half
+    /// the cap (at least one), so fresh joins keep the rest.
     #[arg(long, env = "MULTIPLAYER_HOSTING_START_CAP", default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..))]
     pub start_cap: u32,
 
     #[arg(long, env = "MULTIPLAYER_HOSTING_START_WINDOW_SECS", default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=DAY_SECS))]
     pub start_window_secs: u64,
 
-    /// Container restarts a pod may take before it is stopped and its scene cools down; the
-    /// kubelet backs off between them.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_RESTART_BUDGET", default_value_t = 6)]
-    pub restart_budget: i32,
+    /// Scene pods running at once, a cost guard (the legacy `MAX_CONCURRENT_SCENE_WORKERS`):
+    /// counted from the last pass's pod list and this replica's starts since, so two replicas
+    /// can overshoot it by a few starts.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_MAX_SCENE_PODS", default_value_t = 200, value_parser = clap::value_parser!(u32).range(1..))]
+    pub max_scene_pods: u32,
 
-    /// How long a scene whose pod failed is not started again.
+    /// How long a scene whose pod failed (phase `Failed`, evicted, supervisor exit 78) is not
+    /// started again, in this replica's memory. While its room has players it is started again
+    /// after each cooldown, without a new join. Container restarts never fail a pod: the kubelet
+    /// backs them off, up to 5 minutes.
     #[arg(
         long,
         env = "MULTIPLAYER_HOSTING_FAILURE_COOLDOWN_SECS",
@@ -197,12 +205,6 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_EMPTY_BREAKER_MIN_PODS", default_value_t = 3, value_parser = clap::value_parser!(u32).range(1..))]
     pub empty_breaker_min_pods: u32,
 
-    /// Image pairs still accepted by the mint endpoint while a rotation drains,
-    /// `engine,supervisor` (each pinned by digest) joined by `;`. Pods on them keep minting and
-    /// are replaced by the current images when their room empties.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_PREVIOUS_IMAGES", default_value = "", value_parser = image_pairs)]
-    pub previous_images: ImagePairs,
-
     /// The engine's `DCL_SCENE_LOG_MAX_LINES` (per scene, per tick); an invalid value is not set.
     #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINES", default_value = crate::pods::DEFAULT_LOG_MAX_LINES)]
     pub engine_log_max_lines: String,
@@ -241,23 +243,6 @@ fn share(raw: &str) -> Result<f64, String> {
         Ok(v) if v.is_finite() && v > 0.0 && v <= 1.0 => Ok(v),
         _ => Err(format!("`{raw}` is not a share in (0, 1]")),
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ImagePairs(pub Vec<(String, String)>);
-
-fn image_pairs(raw: &str) -> Result<ImagePairs, String> {
-    let mut out = Vec::new();
-    for pair in raw.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-        let (engine, supervisor) = pair
-            .split_once(',')
-            .ok_or_else(|| format!("`{pair}` is not engine,supervisor"))?;
-        out.push((
-            pinned_image(engine.trim())?,
-            pinned_image(supervisor.trim())?,
-        ));
-    }
-    Ok(ImagePairs(out))
 }
 
 /// An image reference pinned by digest.
@@ -400,6 +385,7 @@ pub(crate) mod tests {
         assert_eq!(cli.memory_limit, "512Mi");
         assert_eq!(cli.empty_grace(), Duration::from_secs(60));
         assert_eq!((cli.start_cap, cli.start_window_secs), (6, 60));
+        assert_eq!(cli.max_scene_pods, 200);
         assert_eq!(cli.failure_cooldown_secs, 60);
         assert_eq!(cli.storage_delegation_ttl_minutes, 60);
         assert_eq!(cli.credits_delegation_ttl_minutes, 15);
@@ -451,11 +437,6 @@ pub(crate) mod tests {
         assert!(parse(&["--reconcile-interval-secs", "0"]).is_err());
         assert!(parse(&["--empty-breaker-share", "0"]).is_err());
         assert!(parse(&["--empty-breaker-share", "1.5"]).is_err());
-        let rotated = parse(&["--previous-images", &format!("{ENGINE},{SUPERVISOR}")]).unwrap();
-        assert_eq!(
-            rotated.previous_images.0,
-            [(ENGINE.to_owned(), SUPERVISOR.to_owned())]
-        );
-        assert!(parse(&["--previous-images", "registry.example.org/engine:old,x"]).is_err());
+        assert!(parse(&["--max-scene-pods", "0"]).is_err());
     }
 }

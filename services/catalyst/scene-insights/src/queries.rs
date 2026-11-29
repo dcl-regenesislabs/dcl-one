@@ -21,6 +21,8 @@ pub const METRIC_NAME_PATTERN: &str = r"^dcl\.scene\.[a-z0-9_]+\.[a-z0-9_]+$";
 pub struct Query {
     pub sql: String,
     pub params: Vec<(&'static str, String)>,
+    /// Run often (tail polls, the readiness probe): the store logs only its failures.
+    pub quiet: bool,
 }
 
 impl Query {
@@ -28,6 +30,7 @@ impl Query {
         Self {
             sql: String::new(),
             params: vec![("scene_key", scene_key.to_owned())],
+            quiet: false,
         }
     }
 
@@ -259,6 +262,7 @@ ORDER BY InsertedAt ASC, Timestamp ASC, Seq ASC, EventId ASC LIMIT {{batch:UInt3
     q.bind("c_id", after.event_id);
     q.bind("lag_ms", commit_lag_ms);
     q.bind("batch", batch);
+    q.quiet = true;
     q
 }
 
@@ -423,6 +427,7 @@ pub fn ping() -> Query {
     Query {
         sql: "SELECT 1 AS ok".into(),
         params: Vec::new(),
+        quiet: true,
     }
 }
 

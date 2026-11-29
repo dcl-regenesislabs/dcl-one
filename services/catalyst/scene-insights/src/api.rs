@@ -1,4 +1,4 @@
-//! The routes. Each signed route verifies the request for its operation, limits the caller,
+//! The routes, and the health routes on their own listener. Each signed route verifies the request for its operation, limits the caller,
 //! resolves the scene from the signed metadata and checks access, and only then queries the
 //! store with the scene key it authorized. Query parameters only filter and position inside
 //! that scene.
@@ -24,7 +24,7 @@ use crate::error::ApiError;
 use crate::queries::{self, LogFilters, LogRow, MetricKind, Order, Series};
 use crate::range::{self, Range, iso_ms};
 use crate::scene::Scene;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 use crate::tail::{TailSettings, Tails};
 
 /// Rows of one `/v1/logs` page at most.
@@ -122,6 +122,13 @@ pub fn router(state: Shared) -> Router {
         .route("/v1/executions", get(executions))
         .route("/v1/metrics", get(metric_names))
         .route("/v1/metrics/{metric}/series", get(metric_series))
+        .with_state(state)
+}
+
+/// `/health/live` and `/health/ready`, served on their own listener
+/// (`SCENE_INSIGHTS_HEALTH_BIND`), so the API port can stay open to the gateway alone.
+pub fn health_router(state: Shared) -> Router {
+    Router::new()
         .route(
             "/health/live",
             get(|| async { Json(json!({ "status": "ok" })) }),
@@ -260,16 +267,18 @@ async fn logs(
         .map(|raw| SearchCursor::decode(raw).ok_or_else(|| ApiError::bad_request("Invalid cursor")))
         .transpose()?;
     let key = scene.key();
-    let query = queries::search_logs(
-        &key,
-        range,
-        &filters,
-        order,
-        cursor,
-        limit + 1,
-        MAX_MESSAGE_CHARS,
-    );
-    let mut rows: Vec<LogRow> = state.store.rows(&query).await?;
+    let (limit, mut rows) = log_page(&state.store, limit, |n| {
+        queries::search_logs(
+            &key,
+            range,
+            &filters,
+            order,
+            cursor,
+            n + 1,
+            MAX_MESSAGE_CHARS,
+        )
+    })
+    .await?;
     let more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
     let next = more
@@ -282,6 +291,26 @@ async fn logs(
         "retentionStart": iso_ms(range::retention_start_ms(now)),
     }))
     .into_response())
+}
+
+/// The rows of `query(limit)`. A result over the store's size cap is asked again with a tenth
+/// of the rows, down to one: a shorter log page with a cursor is still a page, and a shorter
+/// replay replays fewer lines. Answers the limit the rows were read with.
+pub async fn log_page<F>(
+    store: &Store,
+    mut limit: u32,
+    query: F,
+) -> Result<(u32, Vec<LogRow>), ApiError>
+where
+    F: Fn(u32) -> queries::Query,
+{
+    loop {
+        match store.rows(&query(limit)).await {
+            Ok(rows) => return Ok((limit, rows)),
+            Err(StoreError::TooLarge) if limit > 1 => limit = (limit / 10).max(1),
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 async fn executions(
@@ -498,9 +527,7 @@ async fn ready(State(state): State<Shared>) -> Response {
     let ok = match cached {
         Some((at, ok)) if at.elapsed() < READY_TTL => ok,
         _ => {
-            let ok = tokio::time::timeout(Duration::from_secs(3), state.store.ping())
-                .await
-                .unwrap_or(false);
+            let ok = state.store.ping().await;
             *state.ready.lock() = Some((Instant::now(), ok));
             ok
         }

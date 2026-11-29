@@ -151,30 +151,29 @@ impl Scene {
         }
     }
 
-    /// The entity's base, parcels and `logsPermissions`. The base is `scene.base`, else the
-    /// first parcel; an entity without a parseable base reads as nothing.
-    pub fn from_entity(world: Option<&str>, entity: &Value) -> Option<Self> {
+    /// The entity's base and `logsPermissions` over `footprint`, the parcels the server holds
+    /// it at (Genesis City: its `pointers`; a World: its scene entry's `parcels`), never the
+    /// metadata's own list. The base is `scene.base`, else the first metadata parcel, as the
+    /// hosting controller reads it; a base outside the footprint, or no footprint, reads as
+    /// nothing, so a scene can never name another scene's key.
+    pub fn from_entity(world: Option<&str>, entity: &Value, footprint: &[Parcel]) -> Option<Self> {
         let metadata = entity.get("metadata")?;
         let scene = metadata.get("scene");
-        let parcels: Vec<Parcel> = scene
-            .and_then(|s| s.get("parcels"))
-            .and_then(Value::as_array)
-            .map(|list| {
-                list.iter()
-                    .filter_map(|p| p.as_str().and_then(Parcel::parse))
-                    .collect()
-            })
-            .unwrap_or_default();
         let base = scene
             .and_then(|s| s.get("base"))
             .and_then(Value::as_str)
             .and_then(Parcel::parse)
-            .or_else(|| parcels.first().copied())?;
-        let parcels = if parcels.is_empty() {
-            vec![base]
-        } else {
-            parcels
-        };
+            .or_else(|| {
+                scene
+                    .and_then(|s| s.get("parcels"))
+                    .and_then(Value::as_array)
+                    .and_then(|list| list.first())
+                    .and_then(Value::as_str)
+                    .and_then(Parcel::parse)
+            })?;
+        if !footprint.contains(&base) {
+            return None;
+        }
         let logs_permissions = metadata
             .get("logsPermissions")
             .and_then(Value::as_array)
@@ -193,10 +192,22 @@ impl Scene {
                 .unwrap_or_default()
                 .to_owned(),
             base,
-            parcels,
+            parcels: footprint.to_vec(),
             logs_permissions,
         })
     }
+}
+
+/// The parcels of a server-side list (`pointers`, a scene entry's `parcels`); anything else in
+/// it is skipped.
+pub fn parcels_of(list: Option<&Value>) -> Vec<Parcel> {
+    list.and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|p| p.as_str().and_then(Parcel::parse))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `0x` and 40 hex digits, lowercased.
@@ -271,8 +282,10 @@ mod tests {
                 "logsPermissions": ["0xAbCdEf0123456789abcdef0123456789ABCDEF01", "nope", 7]
             }
         });
-        let scene = Scene::from_entity(Some("boedo.dcl.eth"), &entity).unwrap();
+        let footprint = parcels_of(Some(&json!(["0,1", "0,0"])));
+        let scene = Scene::from_entity(Some("boedo.dcl.eth"), &entity, &footprint).unwrap();
         assert_eq!(scene.key(), "world:boedo.dcl.eth:0,1");
+        assert_eq!(scene.parcels, footprint);
         assert_eq!(
             scene.logs_permissions,
             vec!["0xabcdef0123456789abcdef0123456789abcdef01".to_string()]
@@ -280,9 +293,27 @@ mod tests {
         let genesis = Scene::from_entity(
             None,
             &json!({"metadata": {"scene": {"parcels": ["-12,80"]}}}),
+            &[Parcel { x: -12, y: 80 }],
         )
         .unwrap();
         assert_eq!(genesis.key(), "genesis:-12,80");
-        assert_eq!(Scene::from_entity(None, &json!({"metadata": {}})), None);
+        assert_eq!(
+            Scene::from_entity(None, &json!({"metadata": {}}), &footprint),
+            None
+        );
+    }
+
+    #[test]
+    fn a_base_outside_the_served_footprint_names_no_scene() {
+        // Metadata naming another parcel as its base, or listing parcels the server does not
+        // hold it at, never reaches that parcel's key.
+        let entity = json!({
+            "metadata": { "scene": { "base": "5,5", "parcels": ["5,5", "0,0"] } }
+        });
+        assert_eq!(
+            Scene::from_entity(None, &entity, &[Parcel { x: 0, y: 0 }]),
+            None
+        );
+        assert_eq!(Scene::from_entity(None, &entity, &[]), None);
     }
 }

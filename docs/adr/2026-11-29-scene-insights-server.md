@@ -19,7 +19,10 @@ horizontally scaled deployment. `serve` never links it. It holds the store's rea
 no database or LiveKit credentials.
 
 - **Routes.** All are `GET`: `/v1/logs`, `/v1/logs/tail` (server-sent events), `/v1/executions`,
-  `/v1/metrics` and `/v1/metrics/{metric}/series`. Probes are `/health/live` and `/health/ready`.
+  `/v1/metrics` and `/v1/metrics/{metric}/series`. Probes are `/health/live` and `/health/ready`,
+  on a listener of their own, so the API port is open to the gateway alone. The gateway routes
+  `/multiplayer-scenes-insights-service/` (and that host) to it with the prefix stripped, so the
+  API checks each signature over the `/v1/...` path the CLI signs.
   Every error is `{"error": reason}` with the status the CLI maps: 400, 401, 403, 404, 429 or 503
   (both with `Retry-After`), or 504 for a query that ran out of time or memory.
 - **Authentication.** Signed fetch goes through `dcl_auth::request`. It accepts the `insights`
@@ -47,12 +50,13 @@ no database or LiveKit credentials.
   503 and is never cached as a refusal.
 - **Store.** Queries go to ClickHouse over HTTP. Every one is fixed SQL with query parameters,
   binds `SceneKey` to the authorized key, and is bounded by a time range inside the retention.
-  Pages are capped at 1000 rows and series at 1500 buckets. Each process caps how many queries it
-  runs at once.
+  Pages are capped at 1000 rows and series at 1500 buckets, and each result at 16 MiB; a log page
+  over it is read again with fewer rows. Each process caps how many queries it runs at once.
 - **Tail.** The tail polls the store in insertion order: `(InsertedAt, Timestamp, Seq, EventId)`.
   The schema adds `InsertedAt` for this, so a batch that arrives late is still delivered. Rows
   newer than a 2 s commit lag wait for the next poll. Event ids are positions derived from stored
-  columns, so any replica resumes any stream. Cursors carry a position only, never a scene.
+  columns, so any replica resumes any stream, at most an hour back. Cursors carry a position only,
+  never a scene. Open tails are capped per process, per address and per client source.
 
 ## Gaps in the contract and the choices made
 

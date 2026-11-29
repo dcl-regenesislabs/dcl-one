@@ -1,5 +1,6 @@
 //! `catalyst-scene-insights`: the scene insights API (crate docs in `lib.rs`), listening on
-//! `SCENE_INSIGHTS_BIND` until SIGINT or SIGTERM.
+//! `SCENE_INSIGHTS_BIND`, and its health routes on `SCENE_INSIGHTS_HEALTH_BIND`, until SIGINT or
+//! SIGTERM.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,11 +64,27 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(cli.bind)
         .await
         .map_err(|e| anyhow::anyhow!("binding SCENE_INSIGHTS_BIND: {e}"))?;
-    tracing::info!(bind = %cli.bind, "scene insights listening");
-    axum::serve(listener, api::app(state, cli.trusted_proxies()?))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let health = tokio::net::TcpListener::bind(cli.health_bind)
+        .await
+        .map_err(|e| anyhow::anyhow!("binding SCENE_INSIGHTS_HEALTH_BIND: {e}"))?;
+    tracing::info!(bind = %cli.bind, health = %cli.health_bind, "scene insights listening");
+    // One signal stops both listeners.
+    let (stop, _) = tokio::sync::watch::channel(false);
+    let api = axum::serve(listener, api::app(state.clone(), cli.trusted_proxies()?))
+        .with_graceful_shutdown(wait(stop.clone()));
+    let probes =
+        axum::serve(health, api::health_router(state)).with_graceful_shutdown(wait(stop.clone()));
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = stop.send(true);
+    });
+    tokio::try_join!(async { api.await }, async { probes.await })?;
     Ok(())
+}
+
+async fn wait(stop: tokio::sync::watch::Sender<bool>) {
+    let mut rx = stop.subscribe();
+    let _ = rx.wait_for(|stopped| *stopped).await;
 }
 
 async fn shutdown_signal() {

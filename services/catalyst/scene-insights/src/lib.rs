@@ -3,7 +3,8 @@
 //! never linked by `serve`, holding only the store's reader password.
 //!
 //! - [`api`]: the signed routes (`/v1/logs`, `/v1/logs/tail`, `/v1/executions`, `/v1/metrics`,
-//!   `/v1/metrics/{metric}/series`) and `/health/*`, answering errors as `{"error": reason}`.
+//!   `/v1/metrics/{metric}/series`), answering errors as `{"error": reason}`, and `/health/*`
+//!   on a listener of their own.
 //! - [`auth`]: signed fetch with the `insights` scoped login; the scene comes from the signed
 //!   `x-identity-metadata` only ([`scene::SceneTarget`]).
 //! - [`access`]: who may read a scene (its `logsPermissions`, the World owner or a deployment

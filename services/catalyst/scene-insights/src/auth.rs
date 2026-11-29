@@ -20,8 +20,9 @@ use crate::error::ApiError;
 use crate::scene::SceneTarget;
 
 pub const SERVICE: &str = "insights";
-/// The longest scoped login accepted: the CLI's session.
-pub const MAX_SESSION: Duration = Duration::from_secs(12 * 60 * 60);
+/// The longest scoped login accepted: the CLI's 12-hour session, measured from now, plus room for
+/// a client clock running ahead (the CLI signs exactly 12 hours from its own clock).
+pub const MAX_SESSION: Duration = Duration::from_secs(12 * 60 * 60 + 5 * 60);
 
 static NOT_A_SCENE: LazyLock<MetadataPredicate> =
     LazyLock::new(|| reject_if_signer(&[SCENE_SIGNER]).expect("the scene signer is canonical"));

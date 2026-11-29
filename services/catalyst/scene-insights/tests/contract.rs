@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use catalyst_scene_insights::access::Access;
-use catalyst_scene_insights::api::{AppState, router};
+use catalyst_scene_insights::api::{AppState, health_router, router};
 use catalyst_scene_insights::auth::Verifiers;
 use catalyst_scene_insights::cursor::TailPosition;
 use catalyst_scene_insights::store::{Store, StoreConfig};
@@ -60,6 +60,7 @@ struct FakeNode {
 
 struct Harness {
     app: Router,
+    health: Router,
     store: Arc<Mutex<FakeStore>>,
     node: Arc<Mutex<FakeNode>>,
     member: Wallet,
@@ -189,6 +190,7 @@ fn genesis_entity(member: &Wallet) -> Value {
     json!({
         "id": "bafygenesis",
         "type": "scene",
+        "pointers": ["-12,80", "-12,81"],
         "metadata": {
             "scene": { "base": "-12,80", "parcels": ["-12,80", "-12,81"] },
             "logsPermissions": [member.address()]
@@ -245,7 +247,8 @@ async fn harness_with(settings: TailSettings, cache: Duration) -> Harness {
         1000,
     ));
     Harness {
-        app: router(state),
+        app: router(state.clone()),
+        health: health_router(state),
         store,
         node,
         member,
@@ -363,7 +366,8 @@ async fn logs_are_read_under_the_scene_key_of_the_deployed_base_parcel() {
     assert_eq!(q.params["param_scene_key"], "genesis:-12,80");
     assert_eq!(q.params["param_limit"], "2");
     assert_eq!(q.params["param_min_level"], "2");
-    assert_eq!(q.params["param_pattern"], "%bo\\%om%");
+    // Sent in the store's escaped form: `\%` arrives as the LIKE escape it is.
+    assert_eq!(q.params["param_pattern"], "%bo\\\\%om%");
     assert_eq!(q.params["param_sources"], "['scene','stderr']");
     assert_eq!(q.params["database"], "scene_telemetry");
     assert!(!q.params.values().any(|v| v.contains("example-password")));
@@ -664,18 +668,21 @@ async fn the_tail_replays_follows_resumes_and_ends_on_revocation() {
         ..TailSettings::default()
     };
     let h = harness_with(settings, Duration::from_millis(1)).await;
+    // Positions inside the resume window: a minute ago, and a second later.
+    let start_ms = chrono::Utc::now().timestamp_millis() - 60_000;
+    let live_ms = start_ms + 1000;
     rule(
         &h,
         "AS start_ms",
         200,
-        r#"{"start_ms":1790000000000}"#,
+        &json!({ "start_ms": start_ms }).to_string(),
         false,
     );
     rule(
         &h,
         "AS inserted_ms",
         200,
-        &log_row(EVENT, 1_790_000_001_000_000_000, "live"),
+        &log_row(EVENT, live_ms * 1_000_000, "live"),
         true,
     );
     rule(
@@ -714,15 +721,12 @@ async fn the_tail_replays_follows_resumes_and_ends_on_revocation() {
     assert_eq!(replayed["message"], "replayed");
     assert_eq!(
         TailPosition::decode(&logs[0]["id"]),
-        Some(TailPosition::after_inserted(1_790_000_000_000))
+        Some(TailPosition::after_inserted(start_ms))
     );
     let live: Value = serde_json::from_str(&logs[1]["data"]).unwrap();
     assert_eq!(live["message"], "live");
     let resume = logs[1]["id"].clone();
-    assert_eq!(
-        TailPosition::decode(&resume).unwrap().inserted_ms,
-        1_790_000_001_000
-    );
+    assert_eq!(TailPosition::decode(&resume).unwrap().inserted_ms, live_ms);
 
     // Another replica resumes from the id; the scene still comes from the signature.
     let mut request = signed(&h.member, "/v1/logs/tail", GENESIS, ALL);
@@ -733,7 +737,7 @@ async fn the_tail_replays_follows_resumes_and_ends_on_revocation() {
     assert_eq!(response.status(), StatusCode::OK);
     // Access is revoked: the next recheck ends the stream with an error event.
     h.node.lock().genesis = Some(json!({
-        "id": "bafygenesis", "type": "scene",
+        "id": "bafygenesis", "type": "scene", "pointers": ["-12,80", "-12,81"],
         "metadata": { "scene": { "base": "-12,80", "parcels": ["-12,80", "-12,81"] }, "logsPermissions": [] }
     }));
     let events = frames(response, |e| {
@@ -767,7 +771,8 @@ async fn the_tail_replays_follows_resumes_and_ends_on_revocation() {
     assert!(
         polls
             .iter()
-            .any(|q| q.params["param_c_ins"] == "1790000001000" && q.params["param_c_id"] == EVENT)
+            .any(|q| q.params["param_c_ins"] == live_ms.to_string()
+                && q.params["param_c_id"] == EVENT)
     );
 
     let mut request = signed(&h.member, "/v1/logs/tail", GENESIS, ALL);
@@ -780,4 +785,118 @@ async fn the_tail_replays_follows_resumes_and_ends_on_revocation() {
         StatusCode::FORBIDDEN,
         "revoked before the id is read"
     );
+}
+
+#[tokio::test]
+async fn a_scene_naming_a_base_outside_its_pointers_reads_nothing() {
+    let h = harness().await;
+    // Deployed at -12,81 alone, its metadata names -12,80 (another scene's key) as its base.
+    h.node.lock().genesis = Some(json!({
+        "id": "bafyelsewhere",
+        "type": "scene",
+        "pointers": ["-12,81"],
+        "metadata": {
+            "scene": { "base": "-12,80", "parcels": ["-12,80", "-12,81"] },
+            "logsPermissions": [h.member.address()]
+        }
+    }));
+    let (status, _, body) = call(&h.app, signed(&h.member, "/v1/logs", GENESIS, ALL)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(h.store.lock().queries.is_empty());
+}
+
+#[tokio::test]
+async fn a_page_over_the_result_cap_is_read_again_with_fewer_rows() {
+    let h = harness().await;
+    rule(
+        &h,
+        "FROM scene_logs",
+        500,
+        "Code: 396. DB::Exception: Limit for result exceeded",
+        true,
+    );
+    rule(
+        &h,
+        "FROM scene_logs",
+        200,
+        &[
+            log_row(EVENT, 1_790_000_000_000_000_000, "big"),
+            log_row(EVENT, 1_789_999_999_000_000_000, "bigger"),
+        ]
+        .join("\n"),
+        false,
+    );
+    let (status, _, body) =
+        call(&h.app, signed(&h.member, "/v1/logs?limit=10", GENESIS, ALL)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["logs"].as_array().unwrap().len(), 1);
+    assert!(body["nextCursor"].is_string());
+    let limits: Vec<String> = h
+        .store
+        .lock()
+        .queries
+        .iter()
+        .map(|q| q.params["param_limit"].clone())
+        .collect();
+    assert_eq!(limits, ["11", "2"]);
+    assert!(
+        h.store.lock().queries[0].params["max_result_bytes"]
+            .parse::<u64>()
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn health_is_served_apart_from_the_api() {
+    let h = harness().await;
+    let get = |path: &str| Request::get(path).body(Body::empty()).unwrap();
+    let (status, _, _) = call(&h.app, get("/health/live")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = call(&h.health, get("/health/live")).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = call(&h.health, get("/v1/logs")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // The fake store answers the probe with no row: not ready, and no query slot was needed.
+    let (status, _, _) = call(&h.health, get("/health/ready")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let ping = h.store.lock().queries.last().cloned().unwrap();
+    assert_eq!(
+        ping.params.get("log_queries_min_type").map(String::as_str),
+        Some("EXCEPTION_BEFORE_START")
+    );
+}
+
+#[tokio::test]
+async fn a_stale_last_event_id_resumes_at_most_an_hour_back() {
+    let settings = TailSettings {
+        poll: Duration::from_millis(20),
+        ..TailSettings::default()
+    };
+    let h = harness_with(settings, Duration::from_secs(60)).await;
+    let stale = TailPosition::after_inserted(1_000);
+    let mut request = signed(&h.member, "/v1/logs/tail", GENESIS, ALL);
+    request
+        .headers_mut()
+        .insert("last-event-id", stale.encode().parse().unwrap());
+    let before = chrono::Utc::now().timestamp_millis();
+    let response = h.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut polled = None;
+    for _ in 0..100 {
+        polled = h
+            .store
+            .lock()
+            .queries
+            .iter()
+            .find(|q| q.sql.contains("AS inserted_ms"))
+            .cloned();
+        if polled.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(response);
+    let c_ins: i64 = polled.unwrap().params["param_c_ins"].parse().unwrap();
+    assert!(c_ins >= before - 3_600_000 - 1000, "{c_ins}");
 }

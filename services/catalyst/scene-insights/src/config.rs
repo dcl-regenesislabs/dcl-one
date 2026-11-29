@@ -18,9 +18,18 @@ pub const PASSWORD_ENV: &str = "SCENE_INSIGHTS_CLICKHOUSE_PASSWORD";
     after_help = "The store password: SCENE_INSIGHTS_CLICKHOUSE_PASSWORD or SCENE_INSIGHTS_CLICKHOUSE_PASSWORD_FILE."
 )]
 pub struct Cli {
-    /// Where the API and `/health/live`, `/health/ready` listen.
+    /// Where the API listens.
     #[arg(long, env = "SCENE_INSIGHTS_BIND", default_value = "0.0.0.0:5000")]
     pub bind: SocketAddr,
+
+    /// Where `/health/live` and `/health/ready` listen, apart from the API, so the API port can
+    /// be open to the gateway alone.
+    #[arg(
+        long,
+        env = "SCENE_INSIGHTS_HEALTH_BIND",
+        default_value = "0.0.0.0:5001"
+    )]
+    pub health_bind: SocketAddr,
 
     /// The store's HTTP interface, e.g. `http://clickhouse.example:8123`.
     #[arg(long, env = "SCENE_INSIGHTS_CLICKHOUSE_URL")]
@@ -188,6 +197,7 @@ mod tests {
         assert_eq!(urls.worlds, "https://worlds.example");
         assert_eq!(urls.lambdas, "https://node.example/lambdas");
         assert_eq!(cli.bind.port(), 5000);
+        assert_eq!(cli.health_bind.port(), 5001);
         assert!(cli.trusted_proxies().unwrap().is_empty());
     }
 }

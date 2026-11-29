@@ -92,7 +92,8 @@ in {
   # store's reader password (docs/adr/2026-11-29-scene-insights-server.md).
   image-scene-insights = image "foundation-scene-insights" scene-insights {
     Entrypoint = [ "${lib.getExe scene-insights}" ];
-    ExposedPorts."5000/tcp" = { };
+    # 5000 the API, 5001 its health probes.
+    ExposedPorts = { "5000/tcp" = { }; "5001/tcp" = { }; };
   };
   image-apis = apis image;
   image-sites = web image;

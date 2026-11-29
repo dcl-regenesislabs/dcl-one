@@ -2,15 +2,15 @@
 //! and no redirects. This process holds no database credentials, so it asks the routes that
 //! run the node's own code: the content server's active entities, the worlds server's scenes and
 //! permissions (`worlds::core::permissions`, its owner from `worlds::policy`), and the LAND
-//! permission flags of the land-authz index. A 404 is an answer (nothing there); any other
-//! failure is [`Unavailable`], never a refusal.
+//! permission flags of the land-authz index. A 404 or 400 is an answer (nothing there); any
+//! other failure is [`Unavailable`], never a refusal.
 
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::scene::{Parcel, Scene, normalize_address};
+use crate::scene::{Parcel, Scene, normalize_address, parcels_of};
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BODY: usize = 8 * 1024 * 1024;
@@ -122,7 +122,12 @@ impl Upstream {
             .await
             .map_err(|e| Unavailable(e.without_url().to_string()))?;
         let status = response.status();
-        if status == reqwest::StatusCode::NOT_FOUND {
+        // A 400 refuses the name or address asked about (a World name the worlds server does
+        // not accept): nothing there, which every caller reads as no scene or no grant.
+        if matches!(
+            status,
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST
+        ) {
             return Ok(None);
         }
         if !status.is_success() {
@@ -150,7 +155,9 @@ impl Upstream {
             list.as_array()?
                 .iter()
                 .find(|e| e.get("type").and_then(Value::as_str) == Some("scene"))
-                .and_then(|entity| Scene::from_entity(None, entity))
+                .and_then(|entity| {
+                    Scene::from_entity(None, entity, &parcels_of(entity.get("pointers")))
+                })
         }))
     }
 
@@ -192,7 +199,8 @@ impl Upstream {
         }
         let found = scenes.iter().find_map(|entry| {
             let entity = entry.get("entity")?;
-            let mut scene = Scene::from_entity(Some(world), entity)?;
+            let footprint = parcels_of(entry.get("parcels"));
+            let mut scene = Scene::from_entity(Some(world), entity, &footprint)?;
             if scene.entity_id.is_empty() {
                 scene.entity_id = entry
                     .get("entityId")

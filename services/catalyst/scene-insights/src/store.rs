@@ -1,9 +1,12 @@
 //! The telemetry store over the ClickHouse HTTP interface, as the reader user. A query is the
 //! SQL in the body and its parameters as `param_<name>`; the password travels in a header, never
 //! in the URL. `wait_end_of_query` makes a failure arrive as an error status instead of a cut
-//! `200`. At most `max_concurrent` queries run from this process at once (the reader's
-//! concurrency is shared by every replica); a query that cannot start within a second is
-//! answered as busy.
+//! `200`, so each result is buffered whole on both sides: it is capped at
+//! [`MAX_RESULT_BYTES`] by the store (`max_result_bytes`) and by this reader. At most
+//! `max_concurrent` queries run from this process at once (the reader's concurrency is shared by
+//! every replica); a query that cannot start within a second is answered as busy. Parameter
+//! values are sent in the store's escaped text form, so a tab, newline or backslash a caller
+//! typed arrives as written.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,8 +18,14 @@ use tokio::sync::Semaphore;
 use crate::error::ApiError;
 use crate::queries::Query;
 
-/// The largest response read: a page of 1001 entries of 8192 characters fits.
-pub const MAX_RESPONSE_BYTES: usize = 48 * 1024 * 1024;
+/// The largest result the store builds for one query (`max_result_bytes`, its in-memory size):
+/// a page of 1001 entries of 8192 ASCII characters is about 8 MiB. A larger one fails as
+/// [`StoreError::TooLarge`], and a log page is then read again with fewer rows.
+pub const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
+/// The largest response read: the result above as JSON, with room for its escaping.
+pub const MAX_RESPONSE_BYTES: usize = 2 * MAX_RESULT_BYTES;
+/// The readiness probe's own deadline; it never waits for a query slot.
+pub const PING_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a query waits for a free slot before it is refused as busy.
 const SLOT_WAIT: Duration = Duration::from_secs(1);
 
@@ -25,9 +34,12 @@ pub enum StoreError {
     /// The store or this process is at its concurrency limit.
     #[error("the store is busy")]
     Busy,
-    /// The query ran past its time limit, or the result past its size limit.
+    /// The query ran past its time or memory limit.
     #[error("the query took too long")]
     Timeout,
+    /// The result is larger than [`MAX_RESULT_BYTES`].
+    #[error("the result is too large")]
+    TooLarge,
     #[error("the store is unavailable: {0}")]
     Unavailable(String),
 }
@@ -39,6 +51,9 @@ impl From<StoreError> for ApiError {
             StoreError::Timeout => {
                 ApiError::timeout("The query took too long; narrow the time range or the filters")
             }
+            StoreError::TooLarge => ApiError::timeout(
+                "The result is too large; narrow the time range or the filters, or ask for fewer rows",
+            ),
             StoreError::Unavailable(reason) => {
                 tracing::warn!(%reason, "store query failed");
                 ApiError::unavailable("The telemetry store is unavailable", 5)
@@ -50,9 +65,11 @@ impl From<StoreError> for ApiError {
 /// What the store's exception code means for the caller.
 pub fn classify(code: Option<u32>) -> StoreError {
     match code {
-        // TIMEOUT_EXCEEDED, TOO_SLOW, TOO_MANY_ROWS, TOO_MANY_BYTES, MEMORY_LIMIT_EXCEEDED,
-        // TOO_MANY_ROWS_OR_BYTES: the query asked too much.
-        Some(159 | 160 | 158 | 307 | 241 | 396) => StoreError::Timeout,
+        // TOO_MANY_ROWS_OR_BYTES: the result is over `max_result_bytes`.
+        Some(396) => StoreError::TooLarge,
+        // TIMEOUT_EXCEEDED, TOO_SLOW, TOO_MANY_ROWS, TOO_MANY_BYTES, MEMORY_LIMIT_EXCEEDED: the
+        // query asked too much.
+        Some(159 | 160 | 158 | 307 | 241) => StoreError::Timeout,
         // TOO_MANY_SIMULTANEOUS_QUERIES
         Some(202) => StoreError::Busy,
         Some(code) => StoreError::Unavailable(format!("exception {code}")),
@@ -113,6 +130,14 @@ impl Store {
             .await
             .map_err(|_| StoreError::Busy)?
             .map_err(|_| StoreError::Unavailable("closed".into()))?;
+        self.run(query, self.query_timeout).await
+    }
+
+    async fn run<T: DeserializeOwned>(
+        &self,
+        query: &Query,
+        timeout: Duration,
+    ) -> Result<Vec<T>, StoreError> {
         let mut params: Vec<(String, String)> = vec![
             ("database".into(), self.database.clone()),
             ("default_format".into(), "JSONEachRow".into()),
@@ -120,14 +145,22 @@ impl Store {
             ("output_format_json_quote_64bit_integers".into(), "0".into()),
             (
                 "max_execution_time".into(),
-                self.query_timeout.as_secs().max(1).to_string(),
+                timeout.as_secs().max(1).to_string(),
             ),
+            ("max_result_bytes".into(), MAX_RESULT_BYTES.to_string()),
         ];
+        if query.quiet {
+            // Only a failure is written to the store's query log.
+            params.push((
+                "log_queries_min_type".into(),
+                "EXCEPTION_BEFORE_START".into(),
+            ));
+        }
         params.extend(
             query
                 .params
                 .iter()
-                .map(|(name, value)| (format!("param_{name}"), value.clone())),
+                .map(|(name, value)| (format!("param_{name}"), escape_param(value))),
         );
         let mut url = reqwest::Url::parse(&format!("{}/", self.url))
             .map_err(|e| StoreError::Unavailable(format!("store URL: {e}")))?;
@@ -135,6 +168,7 @@ impl Store {
         let response = self
             .http
             .post(url)
+            .timeout(timeout + Duration::from_secs(2))
             .header("X-ClickHouse-User", &self.user)
             .header("X-ClickHouse-Key", &*self.password)
             .body(query.sql.clone())
@@ -155,7 +189,13 @@ impl Store {
             .map(str::to_owned);
         let body = dcl_http::read_body_capped(response, MAX_RESPONSE_BYTES)
             .await
-            .map_err(|e| StoreError::Unavailable(format!("reading the response: {e}")))?;
+            .map_err(|e| {
+                if e.to_string().contains("byte cap") {
+                    StoreError::TooLarge
+                } else {
+                    StoreError::Unavailable(format!("reading the response: {e}"))
+                }
+            })?;
         let text = String::from_utf8_lossy(&body);
         if status != StatusCode::OK || code_header.is_some() {
             let error = classify(exception_code(code_header.as_deref(), &text));
@@ -173,17 +213,39 @@ impl Store {
             .collect()
     }
 
-    /// The store answers this process.
+    /// The store answers this process's reader. It takes no query slot, so a busy process still
+    /// answers its probe, and logs nothing on success.
     pub async fn ping(&self) -> bool {
         #[derive(serde::Deserialize)]
         struct Ok {
             #[expect(dead_code, reason = "only its presence is read")]
             ok: u8,
         }
-        self.rows::<Ok>(&crate::queries::ping())
-            .await
-            .is_ok_and(|rows| rows.len() == 1)
+        tokio::time::timeout(
+            PING_TIMEOUT,
+            self.run::<Ok>(&crate::queries::ping(), Duration::from_secs(1)),
+        )
+        .await
+        .is_ok_and(|rows| rows.is_ok_and(|rows| rows.len() == 1))
     }
+}
+
+/// A parameter value in the store's escaped text form (how it reads `param_<name>`): a
+/// backslash, tab, newline, carriage return or NUL would otherwise be read as an escape or end
+/// the value. An `Array(String)` literal is escaped once more the same way and reads back whole.
+pub fn escape_param(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -199,6 +261,8 @@ mod tests {
         assert_eq!(exception_code(Some("202"), ""), Some(202));
         assert_eq!(classify(Some(159)), StoreError::Timeout);
         assert_eq!(classify(Some(241)), StoreError::Timeout);
+        assert_eq!(classify(Some(396)), StoreError::TooLarge);
+        assert_eq!(ApiError::from(StoreError::TooLarge).status.as_u16(), 504);
         assert_eq!(classify(Some(202)), StoreError::Busy);
         assert!(matches!(classify(Some(516)), StoreError::Unavailable(_)));
         assert!(matches!(classify(None), StoreError::Unavailable(_)));
@@ -208,5 +272,12 @@ mod tests {
         assert_eq!(api.status.as_u16(), 504);
         let api: ApiError = StoreError::Unavailable("x".into()).into();
         assert_eq!((api.status.as_u16(), api.retry_after), (503, Some(5)));
+    }
+
+    #[test]
+    fn parameters_are_sent_escaped() {
+        assert_eq!(escape_param("plain 50%_off"), "plain 50%_off");
+        assert_eq!(escape_param("a\\b\tc\nd"), "a\\\\b\\tc\\nd");
+        assert_eq!(escape_param("['a','b\\'c']"), "['a','b\\\\'c']");
     }
 }

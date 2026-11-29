@@ -1,8 +1,10 @@
 //! Every query against a real ClickHouse that has the scene telemetry schema loaded
 //! (`scene_logs`, `otel_metrics_gauge`, `otel_metrics_sum`). It skips unless
 //! `SCENE_INSIGHTS_TEST_CLICKHOUSE_URL` is set; `SCENE_INSIGHTS_TEST_CLICKHOUSE_USER`,
-//! `_PASSWORD` and `_DATABASE` (default `scene_telemetry`) name a user that may also insert. Each
-//! run writes under fresh scene keys, so it can share a store with other runs.
+//! `_PASSWORD` and `_DATABASE` (default `scene_telemetry`) name a user that may also insert.
+//! `_READER_USER` and `_READER_PASSWORD`, when set, run the queries as the deployment's reader
+//! (its `readonly = 2` profile and setting constraints) instead. Each run writes under fresh
+//! scene keys, so it can share a store with other runs.
 
 #![allow(clippy::unwrap_used, reason = "test support")]
 
@@ -18,6 +20,7 @@ struct Env {
     user: String,
     password: String,
     database: String,
+    reader: Option<(String, String)>,
 }
 
 fn env() -> Option<Env> {
@@ -27,6 +30,7 @@ fn env() -> Option<Env> {
         user: var("USER").unwrap_or_else(|| "default".into()),
         password: var("PASSWORD").unwrap_or_default(),
         database: var("DATABASE").unwrap_or_else(|| "scene_telemetry".into()),
+        reader: var("READER_USER").map(|user| (user, var("READER_PASSWORD").unwrap_or_default())),
     })
 }
 
@@ -116,10 +120,14 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     )
     .await;
 
+    let (user, password) = env
+        .reader
+        .clone()
+        .unwrap_or_else(|| (env.user.clone(), env.password.clone()));
     let store = Store::new(StoreConfig {
         url: env.url.clone(),
-        user: env.user.clone(),
-        password: env.password.clone(),
+        user,
+        password,
         database: env.database.clone(),
         max_concurrent: 4,
         query_timeout: Duration::from_secs(10),
@@ -283,4 +291,36 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
         .await
         .unwrap();
     assert_eq!(sum.iter().filter_map(|b| b.a).sum::<f64>(), 20.0);
+
+    // Typed text arrives as written: a backslash, a tab, a quote and LIKE's own wildcards.
+    let esc = format!("world:test-{run}.dcl.eth:3,3");
+    exec(
+        &env,
+        format!(
+            "INSERT INTO scene_logs (Timestamp, TimestampTime, SeverityNumber, SeverityText, Body, SceneKey, \
+EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}",
+            log_values(&esc, t0, 1, 9, "C:\\\\temp it\\'s 100%_done\\tTAB", "exec-1", 5),
+            log_values(&esc, t0 + 1, 2, 9, "C:temp its 1000 done TAB", "exec-1", 6),
+        ),
+    )
+    .await;
+    for text in ["c:\\temp it's 100%_done\ttab", "\\", "%_", "\t"] {
+        let filters = LogFilters {
+            text: Some(text.into()),
+            ..LogFilters::default()
+        };
+        let hits: Vec<LogRow> = store
+            .rows(&queries::search_logs(
+                &esc,
+                range,
+                &filters,
+                Order::Asc,
+                None,
+                10,
+                8192,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(hits.iter().map(|r| r.seq).collect::<Vec<_>>(), [1], "{text:?}");
+    }
 }

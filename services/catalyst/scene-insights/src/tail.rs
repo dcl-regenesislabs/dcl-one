@@ -6,7 +6,7 @@
 //!   read only once they are older than the commit lag, so an insert still committing is read
 //!   on a later poll instead of being passed over.
 //! - Each `log` event's `id` is its position ([`TailPosition`]); `Last-Event-ID` resumes after
-//!   it on any replica. `lines` replays the newest lines first, each carrying the stream's start
+//!   it on any replica, at most an hour back. `lines` replays the newest lines first, each carrying the stream's start
 //!   position, so a reconnect after the replay resumes where the live part began.
 //! - Access is rechecked every `recheck` (through the permission cache); a refusal ends the
 //!   stream with an `error` event, as does a recheck that keeps failing past its grace. The
@@ -39,8 +39,14 @@ use crate::scene::Scene;
 pub const MAX_REPLAY: u32 = 1000;
 /// Tails one address may hold open on this process.
 pub const MAX_TAILS_PER_ADDRESS: usize = 4;
+/// Tails one client source (its address, or a trusted proxy's `X-Real-IP`) may hold open on
+/// this process, whatever wallets it signs with.
+pub const MAX_TAILS_PER_SOURCE: usize = 16;
 /// Consecutive failed polls after which the stream closes for the client to resume elsewhere.
 const MAX_POLL_FAILURES: u32 = 5;
+/// How far back a `Last-Event-ID` resumes: an older one resumes here, so a stale or forged id
+/// cannot turn a tail into a scan of the whole retention.
+const MAX_RESUME_AGE_MS: i64 = 60 * 60 * 1000;
 /// The wait before a failed recheck is tried again.
 const RECHECK_RETRY: Duration = Duration::from_secs(30);
 
@@ -63,7 +69,8 @@ impl Default for TailSettings {
         Self {
             poll: Duration::from_secs(1),
             commit_lag_ms: 2000,
-            batch: 500,
+            // 200 entries of 8192 characters stay under the store's result cap.
+            batch: 200,
             recheck: Duration::from_secs(300),
             recheck_grace: Duration::from_secs(300),
             max_duration: Duration::from_secs(30 * 60),
@@ -73,26 +80,28 @@ impl Default for TailSettings {
     }
 }
 
-/// The open tails of this process: a global cap and a per-address one.
+/// The open tails of this process: a global cap, a per-address one and a per-source one.
 pub struct Tails {
     slots: Arc<Semaphore>,
-    per_address: Arc<Mutex<HashMap<String, usize>>>,
+    open: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 #[derive(Debug)]
 pub struct TailGuard {
     _slot: OwnedSemaphorePermit,
-    address: String,
-    per_address: Arc<Mutex<HashMap<String, usize>>>,
+    keys: Vec<String>,
+    open: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl Drop for TailGuard {
     fn drop(&mut self) {
-        let mut counts = self.per_address.lock();
-        if let Some(n) = counts.get_mut(&self.address) {
-            *n -= 1;
-            if *n == 0 {
-                counts.remove(&self.address);
+        let mut counts = self.open.lock();
+        for key in &self.keys {
+            if let Some(n) = counts.get_mut(key) {
+                *n -= 1;
+                if *n == 0 {
+                    counts.remove(key);
+                }
             }
         }
     }
@@ -102,29 +111,41 @@ impl Tails {
     pub fn new(max: usize) -> Self {
         Self {
             slots: Arc::new(Semaphore::new(max.max(1))),
-            per_address: Arc::default(),
+            open: Arc::default(),
         }
     }
 
-    pub fn open(&self, address: &str) -> Result<TailGuard, ApiError> {
+    /// A slot for `address`'s tail from `source` (`None` when the peer names no client).
+    pub fn open(&self, address: &str, source: Option<&str>) -> Result<TailGuard, ApiError> {
         let slot = self
             .slots
             .clone()
             .try_acquire_owned()
             .map_err(|_| ApiError::unavailable("Too many open tails; try again shortly", 5))?;
-        let mut counts = self.per_address.lock();
-        let n = counts.entry(address.to_owned()).or_insert(0);
-        if *n >= MAX_TAILS_PER_ADDRESS {
+        let mut keys = vec![format!("address:{address}")];
+        let mut caps = vec![MAX_TAILS_PER_ADDRESS];
+        if let Some(source) = source {
+            keys.push(format!("source:{source}"));
+            caps.push(MAX_TAILS_PER_SOURCE);
+        }
+        let mut counts = self.open.lock();
+        if keys
+            .iter()
+            .zip(&caps)
+            .any(|(key, cap)| counts.get(key).is_some_and(|n| n >= cap))
+        {
             return Err(ApiError::too_many(
                 "Too many open tails for this address",
                 30,
             ));
         }
-        *n += 1;
+        for key in &keys {
+            *counts.entry(key.clone()).or_insert(0) += 1;
+        }
         Ok(TailGuard {
             _slot: slot,
-            address: address.to_owned(),
-            per_address: self.per_address.clone(),
+            keys,
+            open: self.open.clone(),
         })
     }
 }
@@ -170,13 +191,24 @@ pub async fn tail(
         ),
         Some(Err(_)) => return Err(ApiError::bad_request("Invalid Last-Event-ID")),
     };
-    let guard = state.tails.open(&caller.address)?;
+    let guard = state.tails.open(
+        &caller.address,
+        catalyst_shared::eip1654_budget::current_source().as_deref(),
+    )?;
     let settings = state.tail;
     let key = scene.key();
     let retention_s = retention_start_ms(now_ms()).div_euclid(1000);
 
     let (start, replay) = match resume {
-        Some(position) => (position, Vec::new()),
+        Some(position) => {
+            let oldest = now_ms() - MAX_RESUME_AGE_MS;
+            let position = if position.inserted_ms < oldest {
+                TailPosition::after_inserted(oldest)
+            } else {
+                position
+            };
+            (position, Vec::new())
+        }
         None => {
             let rows: Vec<StartRow> = state
                 .store
@@ -187,16 +219,17 @@ pub async fn tail(
                 .map(|r| r.start_ms)
                 .ok_or_else(|| ApiError::unavailable("The telemetry store gave no clock", 5))?;
             let replay: Vec<LogRow> = if lines > 0 {
-                state
-                    .store
-                    .rows(&queries::tail_replay(
+                crate::api::log_page(&state.store, lines, |n| {
+                    queries::tail_replay(
                         &key,
                         start_ms,
                         retention_s,
-                        lines,
+                        n,
                         crate::api::MAX_MESSAGE_CHARS,
-                    ))
-                    .await?
+                    )
+                })
+                .await?
+                .1
             } else {
                 Vec::new()
             };
@@ -355,14 +388,33 @@ mod tests {
     fn tail_slots_are_capped_globally_and_per_address() {
         let tails = Tails::new(5);
         let held: Vec<_> = (0..MAX_TAILS_PER_ADDRESS)
-            .map(|_| tails.open("0xa").unwrap())
+            .map(|_| tails.open("0xa", None).unwrap())
             .collect();
-        assert_eq!(tails.open("0xa").unwrap_err().status.as_u16(), 429);
-        let other = tails.open("0xb").unwrap();
-        assert_eq!(tails.open("0xc").unwrap_err().status.as_u16(), 503);
+        assert_eq!(tails.open("0xa", None).unwrap_err().status.as_u16(), 429);
+        let other = tails.open("0xb", None).unwrap();
+        assert_eq!(tails.open("0xc", None).unwrap_err().status.as_u16(), 503);
         drop(held);
         drop(other);
-        assert!(tails.open("0xa").is_ok());
+        assert!(tails.open("0xa", None).is_ok());
+    }
+
+    #[test]
+    fn one_source_cannot_hold_every_slot_with_fresh_wallets() {
+        let tails = Tails::new(100);
+        let held: Vec<_> = (0..MAX_TAILS_PER_SOURCE)
+            .map(|i| tails.open(&format!("0x{i}"), Some("203.0.113.7")).unwrap())
+            .collect();
+        assert_eq!(
+            tails
+                .open("0xfresh", Some("203.0.113.7"))
+                .unwrap_err()
+                .status
+                .as_u16(),
+            429
+        );
+        assert!(tails.open("0xfresh", Some("198.51.100.1")).is_ok());
+        drop(held);
+        assert!(tails.open("0xfresh", Some("203.0.113.7")).is_ok());
     }
 
     #[test]

@@ -4,8 +4,9 @@
 //! operator, update operator, update manager or approved-for-all of the scene's base parcel.
 //!
 //! Scenes are cached by target and World permissions by World, so many wallets asking about one
-//! scene make one upstream read; each decision is cached by (target, address). All for
-//! `cache_ttl` (60 s by default). An upstream failure is never cached and answers 503.
+//! scene make one upstream read; each decision is cached by (target, address). A decision is
+//! built from those entries, so each cache keeps half of `cache_ttl` (60 s by default) and no
+//! answer is older than `cache_ttl`. An upstream failure is never cached and answers 503.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -56,7 +57,7 @@ pub struct Access {
 
 impl Access {
     pub fn new(upstream: Upstream, cache_ttl: Duration) -> Self {
-        let ttl = cache_ttl.max(Duration::from_millis(1));
+        let ttl = (cache_ttl / 2).max(Duration::from_millis(1));
         Self {
             upstream,
             scenes: cache(ttl),

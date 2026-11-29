@@ -61,6 +61,12 @@ pub async fn run(setup: Setup, shutdown: impl Future<Output = ()>) -> i32 {
         tracing::error!(error = %e, "creating the control FIFOs");
         return exit::SETUP;
     }
+    // a count that cannot be written would send a stale `engineStart` on every restart
+    let starts = Starts::new(setup.paths.starts.clone());
+    if let Err(e) = starts.check() {
+        tracing::error!(error = %e, path = %setup.paths.starts.display(), "recording engine starts");
+        return exit::SETUP;
+    }
     // the engine container starts only after this (the startup probe on /health/started), so
     // its first run never finds the FIFOs missing
     setup.readiness.set_started();
@@ -71,7 +77,7 @@ pub async fn run(setup: Setup, shutdown: impl Future<Output = ()>) -> i32 {
     Supervisor {
         meta: setup.meta,
         mint: setup.mint,
-        starts: Starts::new(setup.paths.starts.clone()),
+        starts,
         telemetry,
         readiness: setup.readiness,
         throttles: setup.throttles,

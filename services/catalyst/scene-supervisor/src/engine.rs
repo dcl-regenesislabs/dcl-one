@@ -116,13 +116,22 @@ impl Starts {
     /// The new incarnation's index (0 for the first), recorded before it is used.
     pub fn claim(&self) -> std::io::Result<u64> {
         let index = self.read();
-        let temp = self.0.with_extension("tmp");
         let next = index
             .checked_add(1)
             .ok_or_else(|| std::io::Error::other("engine start count overflow"))?;
-        std::fs::write(&temp, format!("{next}\n"))?;
-        std::fs::rename(&temp, &self.0)?;
+        self.write(next)?;
         Ok(index)
+    }
+
+    /// Rewrites the count unchanged: fails when its directory is not writable.
+    pub fn check(&self) -> std::io::Result<()> {
+        self.write(self.read())
+    }
+
+    fn write(&self, count: u64) -> std::io::Result<()> {
+        let temp = self.0.with_extension("tmp");
+        std::fs::write(&temp, format!("{count}\n"))?;
+        std::fs::rename(&temp, &self.0)
     }
 
     /// The latest claimed index, read again from the volume.
@@ -139,9 +148,7 @@ impl Starts {
         if next <= self.read() {
             return Ok(false);
         }
-        let temp = self.0.with_extension("tmp");
-        std::fs::write(&temp, format!("{next}\n"))?;
-        std::fs::rename(&temp, &self.0)?;
+        self.write(next)?;
         Ok(true)
     }
 }

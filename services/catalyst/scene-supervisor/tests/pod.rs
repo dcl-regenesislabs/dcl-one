@@ -231,6 +231,7 @@ struct Options {
     respond: Responder,
     limits: Limits,
     dir: Option<PathBuf>,
+    starts: Option<PathBuf>,
 }
 
 impl Default for Options {
@@ -239,6 +240,7 @@ impl Default for Options {
             respond: Arc::new(grant_all),
             limits: Limits::default(),
             dir: None,
+            starts: None,
         }
     }
 }
@@ -284,7 +286,10 @@ async fn start(options: Options) -> Pod {
     };
     let setup = Setup {
         meta: SceneMeta::parse(&annotations()).unwrap(),
-        paths: Paths::in_dir(&dir),
+        paths: Paths {
+            starts: options.starts.unwrap_or_else(|| dir.join("engine-starts")),
+            ..Paths::in_dir(&dir)
+        },
         mint: MintClient::new(
             format!("http://{mint_addr}/internal/multiplayer-hosting/mint/v1")
                 .parse()
@@ -970,6 +975,80 @@ async fn a_missed_engine_run_is_recovered_from_the_expected_count() {
     assert!(calls[3..].iter().all(|(_, b)| b["engineStart"] == 2));
     assert_eq!(std::fs::read_to_string(&counter).unwrap().trim(), "3");
     tokio::task::block_in_place(|| engine.stdin_closed());
+}
+
+/// While the room has players the kubelet restarts a crashing engine without limit: each run
+/// mints with its own count, including after runs that died before opening the FIFOs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_engine_restarted_without_limit_keeps_its_count() {
+    let expected = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let respond: Responder = {
+        let expected = expected.clone();
+        Arc::new(move |request, n| {
+            let want = expected.load(std::sync::atomic::Ordering::SeqCst);
+            if request["engineStart"] == want {
+                grant_all(request, n)
+            } else {
+                (
+                    StatusCode::FORBIDDEN,
+                    axum::Json(json!({"error": "stale-engine", "expectedEngineStart": want})),
+                )
+                    .into_response()
+            }
+        })
+    };
+    let pod = start(Options {
+        respond,
+        ..Default::default()
+    })
+    .await;
+    let mut restarts = 0u64;
+    for run in 0..40u64 {
+        // every seventh restart died before opening the FIFOs
+        if run > 0 && run % 7 == 0 {
+            restarts += 1;
+        }
+        expected.store(restarts, std::sync::atomic::Ordering::SeqCst);
+        let mut engine = pod.engine().await;
+        let add = add_scene(&pod, &mut engine, None).await;
+        assert_eq!(add["creditsAssignment"], format!("{EXECUTION}:{restarts}"));
+        engine.ctl(json!({"type": "scene-live", "scene": HASH}));
+        eventually("readiness", || pod.readiness.get()).await;
+        drop(engine);
+        eventually("not ready after the engine exits", || !pod.readiness.get()).await;
+        restarts += 1;
+    }
+    let starts: Vec<u64> = pod
+        .calls()
+        .iter()
+        .map(|(_, b)| b["engineStart"].as_u64().unwrap())
+        .collect();
+    assert!(starts.windows(2).all(|w| w[0] <= w[1]), "{starts:?}");
+    assert_eq!(starts.last(), Some(&(restarts - 1)));
+    assert_eq!(
+        std::fs::read_to_string(pod.dir.join("engine-starts"))
+            .unwrap()
+            .trim(),
+        restarts.to_string()
+    );
+    assert_eq!(pod.stop().await.0, exit::TERMINATED);
+}
+
+/// An engine start count that cannot be written fails setup before the engine may start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unwritable_start_count_fails_setup() {
+    let dir = std::env::temp_dir().join(format!("ssv-{}", &uuid::Uuid::new_v4().to_string()[..8]));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("not-a-dir"), "").unwrap();
+    let pod = start(Options {
+        starts: Some(dir.join("not-a-dir").join("engine-starts")),
+        dir: Some(dir),
+        ..Default::default()
+    })
+    .await;
+    let readiness = pod.readiness.clone();
+    assert_eq!(pod.exit_code().await, exit::SETUP);
+    assert!(!readiness.started());
 }
 
 /// The lines an engine prints after a terminal event (a stack trace) are still exported.

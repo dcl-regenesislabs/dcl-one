@@ -51,7 +51,7 @@ import { openPassport } from '../profile/Passport'
 import { signOutOfWorld } from '../gate/signOutOfWorld'
 import { useSession } from '../session/SessionContext'
 import { SIGNING_IN_PICK, type Destination } from '../session/useEngineSession'
-import { profilePictureStyle, type ConnectedFriend } from './LobbyCards'
+import { LobbyPicture, type ConnectedFriend } from './LobbyCards'
 import { CustomizeModal, DropMarker, EditorGrids, WidgetHandle, WidgetPreview, useLayoutEditor } from './LobbyEditor'
 import { openExploreSection, type ExploreSection } from './ExploreSectionModal'
 import { LobbyProfileMenu } from './LobbyProfileMenu'
@@ -639,7 +639,7 @@ export function LobbyHome({
           <img src={session.notifications.open ? notificationsOn : notificationsOff} alt="" width={32} height={32} />
         </BarButton>
         <BarButton className={styles.profile} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
-          <span className={styles.profilePicture} style={profilePictureStyle(nameColor, profile?.picture)} />
+          <LobbyPicture name={profile?.name || 'Guest'} color={nameColor} picture={profile?.picture} size={32} className={styles.profilePicture} />
           <span className={styles.profileName}>{profile?.name || 'Guest'}</span>
         </BarButton>
         {onClose && (

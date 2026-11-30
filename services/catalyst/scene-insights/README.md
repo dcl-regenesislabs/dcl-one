@@ -1,21 +1,29 @@
 # catalyst-scene-insights
 
-The creator read API over the multiplayer scene telemetry store: what
-`sdk-commands scene-insights` (`logs`, `tail`, `executions`, `metrics`) calls. Design and contract
+The creator read API over the multiplayer scene telemetry store, for
+`sdk-commands scene-insights` (`logs`, `tail`, `executions`, `metrics`; the CLI changes this
+shape needs are listed in the decision record). Design and contract
 choices: [scene insights server](../../../docs/adr/2026-11-29-scene-insights-server.md).
 
-| Route | Operation | Answers |
-| --- | --- | --- |
-| `GET /v1/logs` | `logs-read` | `{sceneKey, logs, nextCursor, retentionStart}`; `from`, `to`, `level`, `source`, `q`, `execution`, `limit` (1-1000), `order` (`asc`, `desc`), `cursor` |
-| `GET /v1/logs/tail` | `logs-read` | `text/event-stream`: `log` events (`id` resumes with `Last-Event-ID`), `error` events (`{error}`, the end), `retry:`, `: ping`; `lines` (0-1000) replays first |
-| `GET /v1/executions` | `executions-read` | `{sceneKey, executions, retentionStart}`; `from`, `to` |
-| `GET /v1/metrics` | `metrics-read` | `{sceneKey, from, to, metrics}`; `from`, `to` |
-| `GET /v1/metrics/{metric}/series` | `metrics-read` | `{sceneKey, metric, type, unit, rateUnit?, stepSeconds, from, to, points}`; `from`, `to`, `step` (10-86400), `execution` |
-| `GET /health/live`, `GET /health/ready` | none | On `SCENE_INSIGHTS_HEALTH_BIND` only: 200; ready answers 503 while the store does not answer the reader |
+Every signed route sits under `/v1/realms/{realm}/scenes/{parcel}`: `realm` is `main` for
+Genesis City or a World name (a bare name reads as `<name>.dcl.eth`), and `parcel` is any parcel
+of the scene, written raw as `x,y` (never percent-encoded: the signature covers the path).
 
-Every `/v1` request is a signed fetch whose `x-identity-metadata` names the scene: a World is
-`{"sceneId": "<name>.dcl.eth", "realmName": "<name>.dcl.eth", "parcel"?: "x,y"}`, and a Genesis
-City scene is `{"parcel": "x,y", "realmName": "main"}`. Errors are `{"error": "<reason>"}`.
+| Route (under the scene) | Operation | Answers |
+| --- | --- | --- |
+| `GET .../logs` (`Accept: application/json`) | `logs-read` | `{sceneKey, logs, nextCursor, retentionStart}`; `from`, `to`, `level`, `source`, `q` (3-256 characters), `execution`, `limit` (1-1000), `order` (`asc`, `desc`), `cursor` |
+| `GET .../logs` (`Accept: text/event-stream`) | `logs-read` | The live tail: `log` events (`id` resumes with `Last-Event-ID`), `error` events (`{error}`, the end), `retry:`, `: ping`; `limit` (0-1000) replays first; `level`, `source`, `q`, `execution` filter; `from`, `to`, `order`, `cursor` answer 400 |
+| `GET .../executions` | `executions-read` | `{sceneKey, executions, truncated, retentionStart}`; `from`, `to` |
+| `GET .../metrics` | `metrics-read` | `{sceneKey, from, to, metrics, truncated}`; `from`, `to` |
+| `GET .../metrics/{metric}/series` | `metrics-read` | `{sceneKey, metric, type, unit, rateUnit?, stepSeconds, from, to, points}`; `from`, `to`, `step` (10-86400), `execution` |
+| `GET /health/live`, `GET /health/ready` | none | On `SCENE_INSIGHTS_HEALTH_BIND` only: 200; ready answers 503 while the store does not answer the reader or the node's content `/status` does not answer |
+
+Every `/v1` request is a signed fetch with the `insights` scoped login; a full login answers 401.
+The identity metadata may be `{}`. The World and base-parcel owners read the whole retention; an
+operator, collaborator or `logsPermissions` member reads only the deployed entity's rows.
+Errors, unknown routes and methods included, are `{"error": "<reason>"}`: 400, 401, 403, 404,
+405, 422 (a result too large), 429 (the caller's own limits, with `Retry-After`), 503 (with
+`Retry-After`) and 504 (a query out of time). Every answer is `Cache-Control: private, no-store`.
 
 ## Configuration
 
@@ -28,11 +36,8 @@ City scene is `{"parcel": "x,y", "realmName": "main"}`. Errors are `{"error": "<
 | `SCENE_INSIGHTS_CLICKHOUSE_PASSWORD` or `_FILE` | required | Its password |
 | `SCENE_INSIGHTS_CLICKHOUSE_DATABASE` | `scene_telemetry` | The telemetry database |
 | `SCENE_INSIGHTS_CLICKHOUSE_MAX_CONCURRENT_QUERIES` | `5` | Queries per process at once; times the replica count, keep it under the reader's concurrency limit |
+| `SCENE_INSIGHTS_CLICKHOUSE_TAIL_QUERIES` | `1` | Of those, the ones kept for live-tail polls (at least 1, fewer than the total) |
 | `SCENE_INSIGHTS_QUERY_TIMEOUT_SECS` | `10` | One query's limit (sent as `max_execution_time`, so keep it within the reader's constraint) |
-
-Each query also sends `max_result_bytes` (16 MiB): a log page over it is read again with fewer
-rows. The reader's profile must let the client set `max_execution_time`, `max_result_bytes` and
-`log_queries_min_type` (`readonly = 2`); tail polls and the readiness probe log only failures.
 | `SCENE_INSIGHTS_METRICS_SERVICE_NAME` | unset | The `service.name` of scene metrics, when known: the metric tables sort by it first |
 | `SCENE_INSIGHTS_CATALYST_URL` | required | The node whose public routes the access check reads |
 | `SCENE_INSIGHTS_CONTENT_URL` | `<catalyst>/content` | Its content server |
@@ -43,12 +48,17 @@ rows. The reader's profile must let the client set `max_execution_time`, `max_re
 | `SCENE_INSIGHTS_PERMISSION_CACHE_SECS` | `60` | The longest any access answer is cached (the scene, World permission and decision caches keep half each) |
 | `SCENE_INSIGHTS_TAIL_RECHECK_SECS` | `300` | How often an open tail rechecks access |
 | `SCENE_INSIGHTS_MAX_TAILS` | `200` | Open tails per process (4 per address, 16 per client source) |
-| `SCENE_INSIGHTS_REQUESTS_PER_MINUTE` | `120` | Per client address and per wallet |
+| `SCENE_INSIGHTS_REQUESTS_PER_MINUTE` | `120` | Per client address and per wallet; a wallet also runs at most 2 requests at once |
+
+Each query also sends `max_result_bytes` (16 MiB): a log page over it is read again with fewer
+rows. The reader's profile must let the client set `max_execution_time`, `max_result_bytes` and
+`log_queries_min_type` (`readonly = 2`); tail polls and the readiness probe log only failures.
 
 ## Tests
 
 `cargo test -p catalyst-scene-insights` runs the unit tests and `tests/contract.rs`. The contract
 test serves the routes against a fake node and a fake store, with requests signed as the CLI
-signs them. `tests/clickhouse.rs` runs every query against a real ClickHouse that has the
-telemetry schema loaded. It skips unless `SCENE_INSIGHTS_TEST_CLICKHOUSE_URL` is set, with
+signs them, including the linker dApp's chain, a signature over the gateway's prefixed path,
+and the raw `x,y` parcel. `tests/clickhouse.rs` runs every query against a real ClickHouse that
+has the telemetry schema loaded. It skips unless `SCENE_INSIGHTS_TEST_CLICKHOUSE_URL` is set, with
 `_USER`, `_PASSWORD` and `_DATABASE` for a user that may also insert.

@@ -39,6 +39,30 @@ describe('ShopCard', () => {
     })
   })
 
+  it('exposes the catalogue title, slots and host attributes without duplicating artwork or creators', () => {
+    setup({
+      variant: 'catalogue',
+      'data-testid': 'asset',
+      'data-mode': 'view',
+      creator: { name: 'Unused' },
+      subtitle: 'Edition 2',
+      artwork: <img src="/optimized.webp" alt="" />,
+      mediaBadges: 'Three listings',
+      favorite: <button type="button">Save item</button>,
+      compactAction: <button type="button">Add one</button>,
+      footer: 'Only two remain'
+    })
+    expect(screen.getByRole('article')).toHaveAttribute('data-mode', 'view')
+    expect(screen.getByTestId('asset-name')).toHaveTextContent('Golden Armor')
+    expect(screen.getByTestId('asset-media').querySelectorAll('img')).toHaveLength(1)
+    expect(screen.getByTestId('asset-media')).toHaveTextContent('Three listings')
+    expect(screen.queryByText('Unused')).not.toBeInTheDocument()
+    expect(screen.getByText('Edition 2')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save item' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add one' })).toBeInTheDocument()
+    expect(screen.getByText('Only two remain')).toBeInTheDocument()
+  })
+
   describe('when rendered with a creator', () => {
     beforeEach(() => {
       setup({

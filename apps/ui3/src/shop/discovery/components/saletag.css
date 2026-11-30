@@ -23,7 +23,7 @@
   font-weight: 700;
   color: #ec303a;
 }
-.shop-card__media > .shop-saletag {
+[data-rarity] .shop-saletag {
   position: absolute;
   bottom: 10px;
   left: 10px;

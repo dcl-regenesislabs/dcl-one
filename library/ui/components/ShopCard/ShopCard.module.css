@@ -430,6 +430,47 @@
     transition: opacity 200ms ease-in-out;
   }
 
+  .compactAction {
+    display: none;
+  }
+
+  @media (max-width: 720px) {
+    .catalogue[data-compact] .info {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: var(--dcl-space-8);
+      align-content: start;
+    }
+
+    .catalogue[data-compact] .info > * {
+      grid-column: 1 / -1;
+    }
+
+    .catalogue[data-compact] .meta {
+      grid-column: 1;
+      opacity: 1;
+    }
+
+    .catalogue[data-compact] .price {
+      margin: 0;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .catalogue[data-compact] .tags,
+    .catalogue[data-compact] .actions {
+      display: none;
+    }
+
+    .catalogue[data-compact] .compactAction {
+      position: relative;
+      z-index: 2;
+      display: inline-flex;
+      grid-column: 2;
+      align-self: end;
+    }
+  }
+
   @media (hover: none) {
     /* In the flow under the info, and above the full-card .hit link, so a tap reaches the action. */
     .catalogue .actions {

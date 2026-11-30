@@ -4,9 +4,9 @@
 // resale, so the price shown is the MANA the order signed (or "USD-pegged, paid in MANA"), never credits.
 
 import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { CardLink } from "../../discovery/components/CardLink";
 
-import { ShopThumbnailImage } from "@dcl/one-ui";
+import { ShopCard } from "@dcl/one-ui";
 import { shopPath } from "../../routes";
 import type { MyAsset } from "../lib/api";
 import { ManaAmount, manaNetworkOf } from "./kit";
@@ -26,29 +26,20 @@ export function listingLabel(asset: Pick<MyAsset, "listing" | "chainId">): React
 export default function AssetTile({ asset, actions }: { asset: MyAsset; actions?: ReactNode }) {
   const href = shopPath("tokenDetail", { contractAddress: asset.contractAddress, tokenId: asset.tokenId });
   return (
-    <article className="mk-tile" data-testid="shop-asset-tile" aria-label={asset.name}>
-      <Link to={href} className="mk-tile__media" data-rarity={asset.rarity ?? undefined}>
-        {asset.image ? <ShopThumbnailImage src={asset.image} fallbackSrc={asset.image} alt="" loading="lazy" decoding="async" /> : <span className="mk-tile__glyph" aria-hidden="true">{asset.name.slice(0, 1)}</span>}
-      </Link>
-      <div className="mk-tile__body">
-        <Link to={href} className="mk-tile__name u-truncate">
-          {asset.name}
-          {asset.issuedId ? <span className="mk-tile__issued"> #{asset.issuedId}</span> : null}
-        </Link>
-        <div className="mk-tile__meta">
-          {asset.rarity ? <span className="mk-badge" data-rarity={asset.rarity}>{asset.rarity}</span> : <span className="mk-badge">{asset.category}</span>}
-          {asset.isOnSale ? (
-            <span className="mk-tile__price" data-testid="shop-asset-price">
-              {listingLabel(asset)}
-            </span>
-          ) : asset.openRentalId ? (
-            <span className="mk-tile__muted">Listed for rent</span>
-          ) : (
-            <span className="mk-tile__muted">Not for sale</span>
-          )}
-        </div>
-        {actions ? <div className="mk-tile__actions">{actions}</div> : null}
-      </div>
-    </article>
+    <ShopCard
+      variant="catalogue"
+      data-testid="shop-asset-tile"
+      name={asset.issuedId ? `${asset.name} #${asset.issuedId}` : asset.name}
+      aria-label={asset.name}
+      href={href}
+      linkComponent={CardLink}
+      image={asset.image ?? undefined}
+      placeholder={asset.name.slice(0, 1)}
+      rarity={asset.rarity ?? asset.category}
+      price={asset.isOnSale ? (
+        <span data-testid="shop-asset-price">{listingLabel(asset)}</span>
+      ) : asset.openRentalId ? "Listed for rent" : "Not for sale"}
+      footer={actions ? <div className="mk-tile__actions">{actions}</div> : undefined}
+    />
   );
 }

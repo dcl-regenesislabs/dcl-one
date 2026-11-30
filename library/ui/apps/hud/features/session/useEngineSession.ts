@@ -3024,12 +3024,17 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   useEffect(() => {
     // Same-document engine (no iframe): the crash watchdog in engine/boot.js calls this directly
     // instead of rendering any overlay — React owns the error UI.
-    const w = window as Window & { __onEngineCrash?: (message: string, source: string) => void }
+    const w = window as Window & {
+      __onEngineCrash?: (message: string, source: string) => void
+      __onScenePolicyMissing?: (message: string) => void
+    }
     w.__onEngineCrash = (message) => {
       setFatalError((prev) => prev ?? { message: message || 'The engine stopped responding.', source: 'runtime' })
     }
+    w.__onScenePolicyMissing = (message) => showToast(message, { tone: 'error' })
     return () => {
       delete w.__onEngineCrash
+      delete w.__onScenePolicyMissing
     }
   }, [])
 

@@ -1656,16 +1656,13 @@ fn the_play_lines_follow_the_embedded_player_and_the_lan_address() {
     }
 }
 
-/// The query is checked as parsed pairs: `web_join_url` adds a `portables`
-/// pair whenever the shell has `DCL_SCENE_CLI_WORLD_BASE` set, and that pair is
-/// not what this test is about.
+/// The query is checked as parsed pairs.
 #[test]
 fn the_talk_url_opens_the_assistant_ahead_of_any_fragment() {
     let parts = |url: &str| {
         let parsed = url::Url::parse(url).unwrap();
         let pairs: Vec<(String, String)> = parsed
             .query_pairs()
-            .filter(|(k, _)| k != "portables")
             .map(|(k, v)| (k.into_owned(), v.into_owned()))
             .collect();
         (

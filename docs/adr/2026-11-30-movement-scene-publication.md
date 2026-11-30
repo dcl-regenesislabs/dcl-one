@@ -74,6 +74,6 @@ walks only if one of the given scenes drives the movement.
   no engine input (`tooling/play-artifact.py`).
 - The web package and the desktop bundle are about 20 MB larger, mostly the scene's animations.
 - The world `movecontroller.dcl.eth` remains for clients that name it or ship no export: desktop
-  releases built before this change, the Creator Hub scene editor's own engine page, and the `dcl`
-  CLI's join links when it mirrors worlds locally. It is deployed by hand, separately from
-  releases.
+  releases built before this change and the Creator Hub scene editor's own engine page, which takes
+  the engine from npm. It is deployed by hand, separately from releases. The `dcl` CLI's web join
+  link names no portables, so the player page runs the scene it ships.

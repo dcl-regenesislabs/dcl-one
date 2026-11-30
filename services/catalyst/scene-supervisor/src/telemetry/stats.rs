@@ -137,6 +137,42 @@ pub const CATALOG: &[(&str, MetricKind, &str, &str)] = &[
         "Tracked socket slots; released on close request or terminal error",
     ),
     (
+        "ws.refused",
+        MetricKind::Sum,
+        "count",
+        "Sockets refused by policy: URL or scheme, address, socket cap or the user",
+    ),
+    (
+        "ws.failed",
+        MetricKind::Sum,
+        "count",
+        "Sockets that passed policy and failed to connect: resolution, TCP, TLS, handshake, timeout",
+    ),
+    (
+        "ws.msgs_in",
+        MetricKind::Sum,
+        "count",
+        "WebSocket messages received",
+    ),
+    (
+        "ws.bytes_in",
+        MetricKind::Sum,
+        "bytes",
+        "WebSocket payload bytes received",
+    ),
+    (
+        "ws.msgs_out",
+        MetricKind::Sum,
+        "count",
+        "WebSocket messages sent",
+    ),
+    (
+        "ws.bytes_out",
+        MetricKind::Sum,
+        "bytes",
+        "WebSocket payload bytes sent",
+    ),
+    (
         "comms.msgs_out",
         MetricKind::Sum,
         "count",
@@ -510,7 +546,8 @@ mod tests {
     fn catalog_names_resolve() {
         assert_eq!(lookup("cpu.percent").map(|m| m.0), Some(MetricKind::Gauge));
         assert_eq!(lookup("fetch.started").map(|m| m.0), Some(MetricKind::Sum));
-        assert!(lookup("ws.refused").is_none());
-        assert_eq!(CATALOG.len(), 41);
+        assert_eq!(lookup("ws.refused").map(|m| m.0), Some(MetricKind::Sum));
+        assert!(lookup("ws.closed").is_none());
+        assert_eq!(CATALOG.len(), 47);
     }
 }

@@ -672,6 +672,33 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         self.assertLess(max(installs), steps.index(save))
 
 
+class WindowsMetricsWorkflowTest(unittest.TestCase):
+    FLOW = WORKFLOW.with_name('metrics-windows.yml')
+
+    def test_runs_when_the_crate_or_the_workspace_build_inputs_change(self):
+        inputs = ['.cargo/config.toml', 'library/dcl-metrics/**', 'services/catalyst/Cargo.lock', 'services/catalyst/Cargo.toml',
+                  'services/catalyst/clippy.toml', 'services/catalyst/rust-toolchain.toml',
+                  '.github/workflows/metrics-windows.yml']
+        local = runpy.run_path(str(WORKFLOW.parents[2] / 'tooling/ci-local.py'))
+        for event in ('push', 'pull_request'):
+            self.assertEqual(local['workflow_paths']('metrics-windows.yml', event), inputs, event)
+
+    def test_lints_the_crate_on_windows_with_the_workspace_toolchain_read_only(self):
+        text = self.FLOW.read_text()
+        channel = re.search(r'(?m)^channel = "([^"]+)"',
+                            (WORKFLOW.parents[2] / 'services/catalyst/rust-toolchain.toml').read_text())[1]
+        self.assertIn(f'          toolchain: {channel}\n', text)
+        self.assertIn(f'cargo +{channel} clippy --manifest-path services/catalyst/Cargo.toml --locked '
+                      '-p dcl-metrics --lib -- -D warnings', text)
+        self.assertIn('    runs-on: windows-', text)
+        self.assertIn('          components: clippy\n', text)
+        self.assertIn('      AWS_LC_SYS_PREBUILT_NASM: 1\n', text)
+        self.assertIn('\npermissions:\n  contents: read\nconcurrency:', text)
+        self.assertNotRegex(text, r':\s*write\b|secrets\.')
+        for action in re.findall(r'uses: (\S+)', text):
+            self.assertRegex(action, r'@[0-9a-f]{40}$')
+
+
 class RustDependencyWorkflowTest(unittest.TestCase):
     DEPS = WORKFLOW.with_name('rust-deps.yml')
     DENY = WORKFLOW.parents[2] / 'services/catalyst/deny.toml'

@@ -372,7 +372,8 @@ fn references_no_file(gltf: &Gltf) -> bool {
     })
 }
 
-/// True when each uri is absent or has the form `data:<mime>,<data>`.
+/// True when each uri is absent (the data is in the file) or a data uri the glTF loader decodes
+/// itself: `data:<mime>,<data>`. A `data:` uri without a comma is resolved as a file.
 fn uris_in_file<'a>(uris: impl IntoIterator<Item = Option<&'a str>>) -> bool {
     uris.into_iter().all(|uri| {
         uri.is_none_or(|uri| {
@@ -627,7 +628,7 @@ fn update_gltf(
             RenderAssetTransferPriority::Priority(0)
         };
         // the shared asset for this file's url, when one is loaded; never for a colliders part.
-        // Reading the url blocks on the context.
+        // The url costs a blocking context read, so it is taken only while a model is shared
         let shared = (part != Some(&GltfPart::Colliders) && !shared_gltfs.0.is_empty())
             .then(|| ipfas.content_file_source_url(&gltf.0.src, content_hash))
             .flatten()
@@ -671,7 +672,9 @@ fn update_gltf(
     }
 
     for (ent, scene_ent, h_gltf, def, part, source) in unprocessed_gltfs.iter() {
-        // `h_gltf` is the model of `source`, the definition last acted on
+        // a definition that differs from the source acted on has its new model queued above, so
+        // this handle is the old one. The source is written by deferred commands, so it still
+        // holds the previous value this frame. An equal value put again keeps its handle
         if def.is_changed() && source.is_none_or(|source| source.0 != def.0) {
             continue;
         }
@@ -720,7 +723,8 @@ fn update_gltf(
             }
         }
 
-        // validate texture types; a material is borrowed mutably only to disable its texture
+        // validate texture types. A mutable borrow marks the material changed, so it is taken
+        // only to disable a texture
         for h_mat in gltf.materials.iter() {
             let invalid = base_mats
                 .get(h_mat)
@@ -1766,7 +1770,7 @@ pub(crate) fn update_ready_gltfs(
     }
 
     // now that nothing borrows `gltfs`, release the parsed documents + GLB blobs whose
-    // names we just cached
+    // names we just cached. `get_mut` marks the asset Modified.
     for id in drop_sources {
         if let Some(gltf) = gltfs.get_mut(id) {
             gltf.source = None;

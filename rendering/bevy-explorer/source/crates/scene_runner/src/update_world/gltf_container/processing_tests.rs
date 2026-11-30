@@ -712,35 +712,6 @@ fn a_file_with_its_data_inside_references_no_file() {
     assert!(!uris_in_file([Some("data:tex.png")]));
 }
 
-#[test]
-fn two_scenes_with_the_same_mesh_draw_one_copy() {
-    let mut app = app();
-    let roots = [scene_root(&mut app), scene_root(&mut app)];
-    let primitives = ["primitive_a", "primitive_b"];
-    for (root, primitive) in roots.into_iter().zip(primitives) {
-        spawn_container(&mut app, root, &["top", primitive]);
-        app.update();
-        let mesh = app.world().resource::<AssetServer>().add(triangle());
-        let node = node(&mut app, primitive);
-        app.world_mut().entity_mut(node).insert(Mesh3d(mesh));
-    }
-    for root in roots {
-        give_context(&mut app, root);
-    }
-    app.update();
-
-    let [a, b] = primitives.map(|primitive| {
-        let node = node(&mut app, primitive);
-        app.world().get::<Mesh3d>(node).expect("a mesh").id()
-    });
-    assert_eq!(a, b);
-    assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 1);
-    for root in roots {
-        let lookup = app.world().get::<SceneResourceLookup>(root).unwrap();
-        assert_eq!(lookup.mesh_ids_by_hash.len(), 1);
-    }
-}
-
 /// A container in `root` whose node `primitive` draws a new triangle, ready to be processed.
 fn spawn_triangle(app: &mut App, root: Entity, primitive: &str) -> Handle<Mesh> {
     spawn_container(app, root, &[&format!("top_{primitive}"), primitive]);
@@ -757,6 +728,28 @@ fn spawn_triangle(app: &mut App, root: Entity, primitive: &str) -> Handle<Mesh> 
 fn drawn_mesh(app: &mut App, primitive: &str) -> AssetId<Mesh> {
     let node = node(app, primitive);
     app.world().get::<Mesh3d>(node).expect("a mesh").id()
+}
+
+#[test]
+fn two_scenes_with_the_same_mesh_draw_one_copy() {
+    let mut app = app();
+    let roots = [scene_root(&mut app), scene_root(&mut app)];
+    let primitives = ["primitive_a", "primitive_b"];
+    for (root, primitive) in roots.into_iter().zip(primitives) {
+        spawn_triangle(&mut app, root, primitive);
+    }
+    for root in roots {
+        give_context(&mut app, root);
+    }
+    app.update();
+
+    let [a, b] = primitives.map(|primitive| drawn_mesh(&mut app, primitive));
+    assert_eq!(a, b);
+    assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 1);
+    for root in roots {
+        let lookup = app.world().get::<SceneResourceLookup>(root).unwrap();
+        assert_eq!(lookup.mesh_ids_by_hash.len(), 1);
+    }
 }
 
 #[test]
@@ -894,7 +887,10 @@ fn a_container_whose_definition_is_put_again_every_frame_is_spawned() {
             .insert(GltfDefinition(definition));
         app.update();
     }
-    assert!(app.world().get::<GltfLoaded>(container).is_some());
+    assert!(matches!(
+        app.world().get::<GltfLoaded>(container),
+        Some(GltfLoaded(Some(_)))
+    ));
 }
 
 const URL: &str = "https://content.example/contents/bafkreimodel";

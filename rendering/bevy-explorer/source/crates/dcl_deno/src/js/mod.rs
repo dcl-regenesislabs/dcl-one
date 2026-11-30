@@ -399,6 +399,7 @@ pub(crate) fn scene_thread(
     scene_origin: bevy::prelude::Vec3,
 ) {
     let scene_id = scene_context.scene_id;
+    let native_rpc_admission = thread_sx.native_rpc_liveness().is_some();
     let kill_flag = KillFlag::default();
     // V8 posts delayed tasks onto the tokio runtime that is current when the isolate is
     // created, so it is entered first.
@@ -439,6 +440,9 @@ pub(crate) fn scene_thread(
 
     let span = info_span!("js startup").entered();
     state.borrow_mut().put(span);
+    if native_rpc_admission {
+        state.borrow_mut().put(dcl_types::NativeRpcAdmission);
+    }
 
     // store kill handle
     state

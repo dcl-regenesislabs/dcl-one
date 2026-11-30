@@ -5,6 +5,7 @@ use bevy::log::warn;
 
 use crate::rpc::*;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 // All stream channels are bounded: once `cap` items are in flight, further sends are dropped.
@@ -50,6 +51,8 @@ pub enum RpcStreamSender<T> {
     Local {
         channel: Arc<Mutex<LocalChannel<T>>>,
         cancel: CancellationToken,
+        overloaded: Arc<AtomicBool>,
+        admission: Arc<Mutex<Option<RpcAdmissionSender>>>,
     },
     Remote {
         id: u64,
@@ -68,9 +71,14 @@ impl<T> std::fmt::Debug for RpcStreamSender<T> {
 pub struct RpcStreamReceiver<T> {
     channel: tokio::sync::mpsc::Receiver<T>,
     cancel: CancellationToken,
+    overloaded: Arc<AtomicBool>,
 }
 
 impl<T> RpcStreamReceiver<T> {
+    pub fn overloaded(&self) -> bool {
+        self.overloaded.load(Ordering::Acquire)
+    }
+
     pub fn try_recv(&mut self) -> Result<T, tokio::sync::mpsc::error::TryRecvError> {
         self.channel.try_recv()
     }
@@ -89,6 +97,20 @@ impl<T> Drop for RpcStreamReceiver<T> {
 }
 
 impl<T: Serialize> RpcStreamSender<T> {
+    /// Local notification for asynchronous subscription setup on the native IPC host.
+    pub fn track_admission(
+        &self,
+    ) -> Option<tokio::sync::oneshot::Receiver<Result<(), RpcOverloaded>>> {
+        let Self::Local { admission, .. } = self else {
+            return None;
+        };
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let mut admission = admission.lock_ignore_poison();
+        assert!(admission.is_none(), "stream admission already tracked");
+        *admission = Some(sender);
+        Some(receiver)
+    }
+
     pub fn channel() -> (Self, RpcStreamReceiver<T>) {
         Self::channel_with_capacity(DEFAULT_CHANNEL_CAP)
     }
@@ -96,15 +118,19 @@ impl<T: Serialize> RpcStreamSender<T> {
     pub fn channel_with_capacity(cap: usize) -> (Self, RpcStreamReceiver<T>) {
         let (sx, rx) = tokio::sync::mpsc::channel(cap.max(1));
         let cancel = CancellationToken::new();
+        let overloaded = Arc::new(AtomicBool::new(false));
 
         (
             Self::Local {
                 channel: Arc::new(Mutex::new(LocalChannel::Channel(sx))),
                 cancel: cancel.clone(),
+                overloaded: overloaded.clone(),
+                admission: Arc::default(),
             },
             RpcStreamReceiver {
                 channel: rx,
                 cancel,
+                overloaded,
             },
         )
     }
@@ -158,11 +184,28 @@ impl<T: Serialize> RpcStreamSender<T> {
 
 struct IpcStreamCallback<T: Serialize + DeserializeOwned + Send + 'static> {
     sender: tokio::sync::mpsc::Sender<T>,
+    admission: Option<RpcAdmissionSender>,
+    overloaded: Arc<AtomicBool>,
     // fires the close watcher once the endpoint leaves the registry, so it doesn't park forever
     _cancel_on_drop: DropGuard,
 }
 
 impl<T: Serialize + DeserializeOwned + Send + 'static> IpcEndpoint for IpcStreamCallback<T> {
+    fn caller_cancelled(&self) -> bool {
+        self.sender.is_closed() || self.admission.as_ref().is_some_and(|ack| ack.is_closed())
+    }
+
+    fn take_admission(&mut self) -> Option<RpcAdmissionSender> {
+        self.admission.take()
+    }
+
+    fn reject_overload(&mut self) {
+        self.overloaded.store(true, Ordering::Release);
+        if let Some(ack) = self.admission.take() {
+            let _ = ack.send(Err(RpcOverloaded));
+        }
+    }
+
     fn send(&mut self, raw_bytes: Vec<u8>) {
         if let Ok(val) = rmp_serde::from_slice::<T>(&raw_bytes) {
             // full: drop the message, that's the bound
@@ -180,13 +223,21 @@ impl<T: 'static + Serialize + DeserializeOwned + Send> Serialize for RpcStreamSe
     where
         S: serde::Serializer,
     {
-        let RpcStreamSender::Local { channel, cancel } = self else {
+        let RpcStreamSender::Local {
+            channel,
+            cancel,
+            admission,
+            overloaded,
+        } = self
+        else {
             panic!();
         };
 
         let id = channel.lock_ignore_poison().serialize_with(|sender| {
             let endpoint = IpcStreamCallback {
                 sender,
+                admission: admission.lock_ignore_poison().take(),
+                overloaded: overloaded.clone(),
                 _cancel_on_drop: cancel.clone().drop_guard(),
             };
             let (id, close_sender) = ipc_register(endpoint);

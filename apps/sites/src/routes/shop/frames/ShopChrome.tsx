@@ -10,15 +10,14 @@
 import { useMemo, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 
-import { ShopChrome, ShopNavigation, type ShopNavTab, type ShopNavSet, type ShopSection, type TabsBarLinkProps } from "@dcl/one-ui";
+import { ShopChrome, ShopNavigation, ShopCart, ShopCartFilled, ShopCredits, GeneralHistory, GeneralFavorites, GeneralFavoritesFilled, type ShopNavTab, type ShopNavSet, type ShopSection, type TabsBarLinkProps } from "@dcl/one-ui";
 import { shopCartDrawer } from "@shop/cart/drawer";
 import { useCart } from "@ui/shop/cart/store";
 import CartDrawer from "@ui/shop/checkout/components/CartDrawer";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { LAND_NETWORKS } from "@shop/land/contracts";
-import SearchDropdown from "@ui/shop/discovery/components/SearchDropdown";
-import Icon from "@ui/shop/discovery/components/Icon";
+import SearchDropdown from "../search/SearchDropdown";
 import { isIapMode } from "@dcl/one-ui/apps/shop/flags";
 import { useCampaign } from "@ui/shop/discovery/hooks";
 import { t } from "@shop/discovery/intl";
@@ -94,6 +93,8 @@ function ShopSubnav({ tabs, active, iap, signedIn, set }: { tabs: ShopNavTab[]; 
   const hidesSearch = /^\/shop\/my-items(\/|$)/.test(pathname);
   const favActive = /^\/shop\/my-favorites(\/|$)/.test(pathname);
   const market = set === "marketplace";
+  const FavoriteIcon = favActive ? GeneralFavoritesFilled : GeneralFavorites;
+  const CartIcon = count > 0 ? ShopCartFilled : ShopCart;
   const creditsCta = !iap && !market && !isLandPath(pathname);
   return (
     <ShopNavigation
@@ -108,16 +109,16 @@ function ShopSubnav({ tabs, active, iap, signedIn, set }: { tabs: ShopNavTab[]; 
       {signedIn ? <ShopHeldCredits /> : null}
       {!creditsCta ? null : (
         <Link className="shop-subnav__credits shop-buy-ring" to={`${SHOP_BASE}/credits`}>
-          <Icon name="credits" size={20} />
+          <ShopCredits aria-hidden size={20} />
           {t("nav.getCredits")}
         </Link>
       )}
       <Link className="shop-subnav__icon" data-kind="fav" data-active={favActive || undefined} to={`${SHOP_BASE}/my-favorites`} aria-label={t("nav.myFavorites")}>
-        <Icon name={favActive ? "heart-solid" : "heart"} size={28} />
+        <FavoriteIcon aria-hidden size={28} />
       </Link>
       {signedIn && !market ? (
         <Link className="shop-subnav__icon" data-kind="activity" to={`${SHOP_BASE}/activity`} aria-label={t("nav.activity")} data-testid="subnav-activity">
-          <Icon name="history" size={28} />
+          <GeneralHistory aria-hidden size={28} />
         </Link>
       ) : null}
       {market ? null : (
@@ -132,7 +133,7 @@ function ShopSubnav({ tabs, active, iap, signedIn, set }: { tabs: ShopNavTab[]; 
           aria-haspopup="dialog"
           data-testid="subnav-cart"
         >
-          <Icon name={count > 0 ? "cart-solid" : "cart"} size={28} />
+          <CartIcon aria-hidden size={28} />
           {count > 0 ? (
             <span className="shop-subnav__badge" data-testid="subnav-cart-badge">
               {count}

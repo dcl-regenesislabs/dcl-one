@@ -10,25 +10,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
-import { ShopSearch, type ShopSearchRow } from "@dcl/one-ui";
+import { ShopSearch, ShopCategoryGlyph, GeneralSearch, ShopCollectionMosaic, useShopQuery, type ShopSearchRow } from "@dcl/one-ui";
 import { SHOP_BASE } from "@shop/route-aliases";
-import { EMPTY_SUGGESTIONS, fetchSuggestions, type Suggestions } from "@shop/discovery/api";
+import { EMPTY_SUGGESTIONS, fetchSuggestions, type Opts, type Suggestions } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
 import { highlightMatches } from "@shop/discovery/lib/highlight";
 import { popularSearchesFor } from "@shop/discovery/lib/popularSearches";
-import { clearRecentSearches, getRecentSearches, recordSearch, removeRecentSearch } from "../lib/recent-searches";
+import { clearRecentSearches, getRecentSearches, recordSearch, removeRecentSearch } from "./recent-searches";
 import { detailRouteFor } from "@shop/discovery/lib/routes";
 import { clearedSearchUrl } from "@shop/discovery/lib/searchClear";
 import { facetId, facetsFor, facetUrl, type Facet } from "@shop/discovery/lib/searchFacets";
 import { searchHistoryMode } from "@shop/discovery/lib/searchHistory";
-import { NO_ACTIVE_ROW, searchKeyAction, suggestionRowId } from "../lib/suggestionNavigation";
+import { NO_ACTIVE_ROW, searchKeyAction, suggestionRowId } from "./suggestionNavigation";
 import { shortAddress } from "@shop/model/address";
 import { rarityColor, rarityLabel } from "@shop/discovery/lib/rarity";
-import { CollectionThumb } from "./CollectionCard";
+import { collectionPreviewQuery } from "@shop/discovery/lib/collectionPreview";
 import { subCategoryLabel } from "@shop/discovery/lib/categories";
-import Icon from "./Icon";
+import type { ShopClient } from "@shop/api/shop";
+import { shopFlags } from "@dcl/one-ui/apps/shop/flags";
 import "./search.css";
-import { shopReads } from "../reads";
+import { sitesShopClient } from "@/data/lib/auth/shop-client";
 
 const DEBOUNCE_MS = 200;
 
@@ -62,11 +63,23 @@ function IconThumb({ children }: { children: ReactNode }) {
 
 function FacetThumb({ facet }: { facet: Facet }) {
   return (
-    <IconThumb>{facet.kind === "rarity" ? <span className="shop-search__dot" style={{ background: rarityColor(facet.key) }} /> : <Icon name={facet.icon ?? "search"} size={18} />}</IconThumb>
+    <IconThumb>{facet.kind === "rarity" ? <span className="shop-search__dot" style={{ background: rarityColor(facet.key) }} /> : facet.icon ? <ShopCategoryGlyph name={facet.icon} size={18} /> : <GeneralSearch aria-hidden size={18} />}</IconThumb>
   );
 }
 
-export default function SearchDropdown({ debounceMs = DEBOUNCE_MS }: { debounceMs?: number }) {
+function CollectionThumb({ contractAddress, readOptions, className, fallback }: {
+  contractAddress: string;
+  readOptions: (signal: AbortSignal) => Opts;
+  className: string;
+  fallback: ReactNode;
+}) {
+  const { key, read, staleMs } = collectionPreviewQuery(contractAddress, readOptions);
+  const { data } = useShopQuery(key, read, { staleMs });
+  return data?.items.length ? <ShopCollectionMosaic items={data.items} className={className} /> : fallback;
+}
+
+export default function SearchDropdown({ debounceMs = DEBOUNCE_MS, client = sitesShopClient() }: { debounceMs?: number; client?: ShopClient }) {
+  const readOptions = useCallback((signal: AbortSignal): Opts => ({ client, creatorSales: () => shopFlags().creatorSales, signal }), [client]);
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
@@ -91,7 +104,7 @@ export default function SearchDropdown({ debounceMs = DEBOUNCE_MS }: { debounceM
     const controller = new AbortController();
     setState((s) => ({ ...s, loading: true, error: false }));
     const timer = setTimeout(() => {
-      fetchSuggestions(query, {}, shopReads(controller.signal)).then(
+      fetchSuggestions(query, {}, readOptions(controller.signal)).then(
         (data) => !controller.signal.aborted && setState({ query, data, loading: false, error: false }),
         (e) => !controller.signal.aborted && (e as { name?: string })?.name !== "AbortError" && setState({ query, data: EMPTY_SUGGESTIONS, loading: false, error: true }),
       );
@@ -100,7 +113,7 @@ export default function SearchDropdown({ debounceMs = DEBOUNCE_MS }: { debounceM
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, retry, debounceMs]);
+  }, [query, retry, debounceMs, readOptions]);
 
   const go = useCallback(
     (target: string) => {
@@ -170,11 +183,12 @@ export default function SearchDropdown({ debounceMs = DEBOUNCE_MS }: { debounceM
         sub: byCreator(col.creator, col.creatorName),
         thumb: (
           <CollectionThumb
+            readOptions={readOptions}
             contractAddress={col.contractAddress}
             className="shop-search__coll"
             fallback={
               <IconThumb>
-                <Icon name="search" size={18} />
+                <GeneralSearch aria-hidden size={18} />
               </IconThumb>
             }
           />
@@ -200,7 +214,7 @@ export default function SearchDropdown({ debounceMs = DEBOUNCE_MS }: { debounceM
     if (data.total > 0)
       out.push({ id: suggestionRowId("see-all", query), kind: "see-all", section: "see-all", label: t("search.seeAll", { count: data.total.toLocaleString() }), activate: () => submit(query) });
     return out;
-  }, [query, recent, facets, data, go, submit]);
+  }, [query, recent, facets, data, go, submit, readOptions]);
 
   useEffect(() => setActive(NO_ACTIVE_ROW), [query]);
 

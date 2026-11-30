@@ -1162,6 +1162,10 @@
           "kind": "regular"
         },
         {
+          "name": "collectionPreview.ts",
+          "kind": "regular"
+        },
+        {
           "name": "creatorView.ts",
           "kind": "regular"
         },
@@ -16192,7 +16196,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "d1e381c53b9f50ed34f6f2a87b13a288c29b1250476404d3e81fa26362b40a45"
+      "sha256": "de6508982198c62c8695622448b4c096efbb8b6beef00f6bd7ca18bf8a417567"
     },
     {
       "path": "library/ui/apps/shop/useShopQuery.ts",
@@ -56299,6 +56303,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopCategoryFilter.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCategoryGlyph.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCategoryGlyph.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCategoryGlyph.tsx",
       "kind": "test:runtime"
     },
     {

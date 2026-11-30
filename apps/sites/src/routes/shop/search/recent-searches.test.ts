@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // from: shop@94584a5c:app/src/lib/recent-searches.spec.ts
 import { beforeEach, describe, expect, it } from "vitest"
 import { clearRecentSearches, getRecentSearches, recordSearch, removeRecentSearch } from "./recent-searches"

@@ -1,20 +1,30 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
 // The search box: recent and popular searches while empty, the suggestion sections and a facet while
 // typing, keyboard navigation over one flat list, Enter running the search on the grid, and the clear
 // button clearing the query and resetting pagination.
 
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { catalogClient, ShopHarness, SUGGESTIONS, type CatalogAnswers } from "../fixtures";
-import { clearRecentSearches, recordSearch } from "../lib/recent-searches";
+import { catalogClient, ShopHarness, SUGGESTIONS, type CatalogAnswers } from "@ui/shop/discovery/fixtures";
+import { clearRecentSearches, recordSearch } from "./recent-searches";
 import SearchDropdown from "./SearchDropdown";
+
+vi.hoisted(() => {
+  Object.assign(window, {
+    __vite_plugin_react_preamble_installed__: true,
+    $RefreshSig$: () => (type: unknown) => type,
+    $RefreshReg$: () => {},
+  });
+});
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
   clearRecentSearches();
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 function Where() {
   const { pathname, search } = useLocation();
@@ -26,7 +36,7 @@ function box(entry = "/shop/overview", scenario: "ok" | "error" = "ok", answers:
   render(
     <ShopHarness path="/shop/*" entry={entry} client={client}>
       <>
-        <SearchDropdown debounceMs={0} />
+        <SearchDropdown debounceMs={0} client={client} />
         <Where />
       </>
     </ShopHarness>,

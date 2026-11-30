@@ -619,9 +619,12 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   requests fresh admission; other room types retain their existing denial behavior. Preview,
   local and headless scene lifecycles are exempt from local-player unloading. Teleport arrival
   onto a refused parcel completes without waiting for the deliberately absent scene root.
-  Unloading is a deliberate divergence from Unity Explorer, which keeps the scene and only
-  marks the ban on its minimap: it prevents
-  refused scene scripts from running while the player is nearby. A later platform refusal is
+  A ban here takes from both clients: Unity Explorer's minimap mark and closed scene room, and
+  an unloaded scene, which Unity Explorer keeps on screen. Unloading is the deliberate
+  divergence: an owner who bans a player keeps the place from them, and refused scene scripts
+  do not run while the player is nearby. The ban is learnt only from the refusal of the scene
+  the player stands on, so a banned player still sees the scene from a neighbouring parcel until
+  they first step onto it in each wallet and realm session. A later platform refusal is
   reported independently of the retained scene/world ban, so device bans reach platform status
   even while the user stays on a scene that already refused them.
 - **The minimap marks a scene or world ban.** While `SceneAdmission` reads the current scene's

@@ -5,12 +5,11 @@
 //       decentraland-ui@RarityBadge (small) and AssetImage's rarity wash; @dcl/schemas rarity colours.
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace, decentraland-ui, schemas), Apache-2.0.
 
-import { ShopManaMark } from "@dcl/one-ui";
+import { ShopManaMark, useMediaQuery } from "@dcl/one-ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
-import { useMediaQuery } from "../../../../data/hooks/useMediaQuery";
 import { fetchProfile, profileFaceUrl } from "../../../../data/catalyst/profile";
 import Blockie from "../../../checkout/settings/Blockie";
 import { useManaRate } from "../../../credits/hooks";

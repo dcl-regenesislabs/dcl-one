@@ -8,8 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { useMarketplace } from "../market/access";
-import { Button } from "@dcl/one-ui";
-import { useMediaQuery } from "../../data/hooks/useMediaQuery";
+import { Button, useMediaQuery } from "@dcl/one-ui";
 import Icon from "../discovery/components/Icon";
 import { SHOP_BASE } from "../routes";
 import type { ShopClient } from "@shop/api/shop";

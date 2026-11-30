@@ -9,7 +9,7 @@ import { Button } from "@dcl/one-ui";
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import { shortAddress } from "@shop/model/address";
 import type { ShopClient } from "@shop/api/shop";
-import { nodeMapImage } from "../../data/thumbnail";
+import { nodeMapImage } from "@web-core/thumbnail";
 import { landData, landParcels } from "./api";
 import { isEstateListingAffectedByUpgrade } from "./estate";
 import { dateText, epochMs, Mana } from "./format";

@@ -58,7 +58,7 @@ import {
   useItemCurations,
   useLinkedCollectionItems
 } from '../../../hooks/useLinkedCollection'
-import { useMediaQuery } from '../../../hooks/useMediaQuery'
+import { useMediaQuery } from '@dcl/one-ui'
 import { useBeforeUnloadGuard } from '../../../hooks/useBeforeUnloadGuard'
 import { useSaveItem } from '../../../hooks/useSaveItem'
 import { createItemSaveQueue } from '@/data/lib/creators/itemSaveQueue'

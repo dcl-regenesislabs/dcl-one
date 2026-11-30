@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 
-import { copyText } from "../../../../data/clipboard";
+import { copyText } from "@web-core/clipboard";
 import { fetchProfile, profileFaceUrl } from "../../../../data/catalyst/profile";
 import { shopPath } from "../../../routes";
 import { fetchStore } from "../../../seller/lib/store";

@@ -5,8 +5,8 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { Coin } from "../../../atoms/icons";
-import { ShopThumbnailImage } from "@dcl/one-ui";
-import { publicThumbnail, publicThumbnailSet, useThumbnailPublicBase } from "../../../data/thumbnail";
+import { ShopThumbnailImage, useThumbnailPublicBase } from "@dcl/one-ui";
+import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import Icon from "../../discovery/components/Icon";
 import { CreditsAmount } from "../../discovery/components/PriceTag";
 import { useCreatorName } from "../../discovery/hooks";

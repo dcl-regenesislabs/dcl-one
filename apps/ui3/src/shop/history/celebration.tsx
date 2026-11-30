@@ -2,7 +2,7 @@
 // The purchase celebration both success surfaces share: the Success page and the Buy now dialog.
 import { useEffect, useRef } from "react";
 
-import { useMediaQuery } from "../../data/hooks/useMediaQuery";
+import { useMediaQuery } from "@dcl/one-ui";
 
 export const JumpInIcon = () => (
   <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">

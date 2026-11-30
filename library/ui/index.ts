@@ -227,3 +227,5 @@ export type {
 } from './components/ProfilePic/ConnectionStatus'
 
 export * from './apps/sites'
+
+export { useMediaQuery } from './foundations/useMediaQuery'

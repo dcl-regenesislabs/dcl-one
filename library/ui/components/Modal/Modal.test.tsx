@@ -36,27 +36,18 @@ function pressBackdrop(dialog: HTMLElement) {
   fireEvent.click(dialog, outside)
 }
 
-it('leaves focus, Escape and scrolling to the enclosing dialog for an embedded checkout step', () => {
-  const onClose = vi.fn()
-  const opener = document.createElement('button')
-  document.body.append(opener)
-  opener.focus()
-  try {
-    const { unmount } = render(<Modal title="Approval" embedded onClose={onClose} />)
-    const step = screen.getByRole('dialog', { name: 'Approval' })
-    expect(step).toHaveAttribute('open')
-    expect(showModal).not.toHaveBeenCalled()
-    expect(document.documentElement.style.overflow).not.toBe('hidden')
-    fireEvent.keyDown(step, { key: 'Escape' })
-    expect(onClose).not.toHaveBeenCalled()
-    expect(opener).toHaveFocus()
-    unmount()
-  } finally {
-    opener.remove()
-  }
-})
-
 describe('Modal', () => {
+  it('keeps an explicit-cancel step open for Escape and the native cancel event', () => {
+    const onClose = vi.fn()
+    render(<Modal title="Approval" onClose={onClose} closeOnEscape={false} />)
+    const dialog = screen.getByRole('dialog', { name: 'Approval' })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true }))
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   describe('when it is mounted', () => {
     it('opens as a modal dialog named by its title and described by its text', () => {
       render(

@@ -85,7 +85,6 @@ export type CombinedBuyProps = {
   mixed: MixedPayment;
   onClose(): void;
   onDone?(txHash: string | null): void;
-  portal?: boolean;
 };
 
 type CombinedPhase =
@@ -887,18 +886,18 @@ export function useCombinedBuy({ line, offer, mixed, onDone }: { line: CartAddIn
   };
 }
 
-export default function CombinedBuy({ line, offer, mixed, onClose, onDone, portal }: CombinedBuyProps) {
+export default function CombinedBuy({ line, offer, mixed, onClose, onDone }: CombinedBuyProps) {
   const { phase, busy, agreed, blocked, start, grant, approved, declined, remembered, checkable, checking, notice, unsent, checkAgain } = useCombinedBuy({ line, offer, mixed, onDone });
   const title = `Buy ${line.display.name}`;
   const credits = `${mixed.credits} ${mixed.credits === 1 ? "Credit" : "Credits"}`;
   const mana = `${formatMana(mixed.manaWei, { group: true })} MANA`;
 
   if (phase.kind === "approve") {
-    return <AuthorizeStep auth={phase.auth} requiredWei={(agreed ?? mixed).manaWei} portal={portal} grant={grant} onAuthorized={approved} onCancel={declined} />;
+    return <AuthorizeStep auth={phase.auth} requiredWei={(agreed ?? mixed).manaWei} grant={grant} onAuthorized={approved} onCancel={declined} />;
   }
 
   return (
-    <Modal embedded={portal === false} title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="combined-buy">
+    <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="combined-buy">
       <div className="shop-orderbuy">
         {phase.kind === "success" ? (
           <>

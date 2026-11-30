@@ -29,7 +29,6 @@ base64 = { workspace = true }
 multihash-codetable = { workspace = true }
 alloy-core = { workspace = true }
 anyhow = { workspace = true }
-fastrand = { workspace = true }
 mimalloc = { workspace = true }
 scene_host_sandbox = { workspace = true }
 

@@ -14,7 +14,8 @@
 //! the chain's position, appended with its cursor advance
 //! (`chain_walk::run_pass`), and folded into `shop.nft` (owner = the
 //! latest transfer's `to`, the mint the first), `nft_order` (the latest
-//! legacy order event per token) and `land_data` (the latest parcel Update or latest
+//! legacy order event per token), `legacy_order` (every legacy order,
+//! `legacy_orders`) and `land_data` (the latest parcel Update or latest
 //! valid estate document). The LAND fold reads the window.
 //! The other folds read each touched key's whole history. `since = None` rebuilds.
 //!
@@ -66,14 +67,15 @@ use deployments::Deployments;
 
 use crate::market::chain_walk::{topic_address, topic_u256};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 
 use alloy_sol_types::{SolType, sol_data};
 use anyhow::Context;
 use futures::TryStreamExt;
+use parking_lot::Mutex;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool, Row};
 
+use super::casts::{self, RowCount};
 use super::chain_walk::{self, ChainIndex, ChainNet, INDEXER_NFT, LogGroup};
 use crate::chain_index::rpc::RpcLog;
 use crate::land_authz::events::{TOPIC_CREATE_ESTATE, parse_estate_data};
@@ -160,11 +162,13 @@ pub struct DecodeError {
     pub why: String,
 }
 
-/// A legacy order's `expiresAt`: the 2018 Ethereum contract took seconds
+pub(super) const LEGACY_EXPIRY_UNIT_THRESHOLD: i64 = 100_000_000_000;
+
+/// A legacy order's `expiresAt`: the Ethereum Marketplace took seconds
 /// from some clients and milliseconds from others; below 10^11 is seconds.
 pub fn expires_ms(raw: u128) -> i64 {
-    let v = raw.min(i64::MAX as u128) as i64;
-    if v < 100_000_000_000 {
+    let v = i64::try_from(raw).unwrap_or(i64::MAX);
+    if v < LEGACY_EXPIRY_UNIT_THRESHOLD {
         v.saturating_mul(1000)
     } else {
         v
@@ -174,7 +178,8 @@ pub fn expires_ms(raw: u128) -> i64 {
 /// One log as a row; `Ok(None)` for a topic this index does not model.
 pub fn decode_log(log: &RpcLog, block_time: i64) -> Result<Option<NftEvent>, DecodeError> {
     let (block, index) = chain_walk::log_position(log);
-    let index = index as i32;
+    // A missing index (`log_position`'s `i64::MAX`) reads -1.
+    let index = i32::try_from(index).unwrap_or(-1);
     let err = |what: &'static str, why: String| DecodeError {
         block,
         index,
@@ -426,15 +431,18 @@ pub async fn insert_events(
         .bind(chunk.iter().map(|r| r.tx_hash.clone()).collect::<Vec<_>>())
         .execute(&mut *conn)
         .await?;
-        written += r.rows_affected() as usize;
+        written += r.rows_usize();
     }
     Ok(written)
 }
 
 use crate::shared::collections::ITEM_SHIFT as TWO_POW_216;
 
+/// The time the legacy book lane may spend before the NFT walk.
+const LEGACY_BOOK_REBUILD_PER_PASS: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// The keys a fold past `$2` touches, counted before the fold decides its
-/// join strategy (`NESTED_LOOP_TOUCHED_MAX`); the same two arms as the
+/// join strategy (`NESTED_LOOP_TOUCHED_MAX`). The same two arms as the
 /// fold's `touched`.
 const COUNT_TOUCHED_SQL: &str = "
 SELECT count(*) FROM (
@@ -561,14 +569,21 @@ ON CONFLICT (network, contract_address, token_id) DO UPDATE SET
     created_at = EXCLUDED.created_at, updated_at = EXCLUDED.updated_at,
     updated_block = EXCLUDED.updated_block, updated_log = EXCLUDED.updated_log";
 
-/// The contracts of a network (`$1`) whose backfill is not finished.
-const BACKFILLS_OWED_SQL: &str = "SELECT count(*) FROM shop.nft_contract WHERE network = $1 AND backfill_from_block IS NOT NULL \
-     AND COALESCE(backfilled_to_block, backfill_from_block - 1) < walked_from_block - 1";
+/// Predicate on one `shop.nft_contract` row with a backfill still outstanding.
+pub(super) const BACKFILL_PENDING_SQL: &str = "backfill_from_block IS NOT NULL AND COALESCE(backfilled_to_block, backfill_from_block - 1) < walked_from_block - 1";
+
+fn backfills_owed_sql() -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM shop.nft_contract WHERE network = $1 AND {BACKFILL_PENDING_SQL}"
+    ))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FoldCounts {
     pub nfts: u64,
     pub orders: u64,
+    /// The rows of `shop.legacy_order` written (`legacy_orders`).
+    pub legacy_orders: u64,
     pub land_data: u64,
     /// The contracts whose backfill the lane still owes, counted in the
     /// fold's transaction.
@@ -598,6 +613,7 @@ pub async fn fold(
         .execute(&mut *tx)
         .await?;
     super::chain_walk::analyze_if_stale(&mut tx, "shop", "nft_event", since < 0).await?;
+    owner.check(&mut tx).await?;
     let contracts: Vec<String> = sqlx::query_scalar("SELECT contract_address FROM shop.nft_contract WHERE network = $1 AND refold_owed FOR UPDATE")
         .bind(net.db_name())
         .fetch_all(&mut *tx)
@@ -634,6 +650,7 @@ pub async fn fold(
         .execute(&mut *tx)
         .await?
         .rows_affected();
+    let legacy_orders = super::legacy_orders::fold(&mut tx, net, since).await?;
     let land_data = if net == ChainNet::Ethereum {
         fold_land_data(&mut tx, since).await?
     } else {
@@ -646,24 +663,22 @@ pub async fn fold(
             .execute(&mut *tx)
             .await?;
     }
-    let backfills_owed: i64 = sqlx::query_scalar(BACKFILLS_OWED_SQL)
+    let backfills_owed: i64 = sqlx::query_scalar(backfills_owed_sql())
         .bind(net.db_name())
         .fetch_one(&mut *tx)
         .await?;
     if backfills_owed > 0 {
-        // At the end, beside the fence that locks the same row, so the
-        // cursor's row lock lasts only until the commit.
         sqlx::query("UPDATE shop.chain_cursor SET folded_block = NULL, folded_at = NULL WHERE indexer = $1 AND network = $2")
             .bind(INDEXER_NFT)
             .bind(net.db_name())
             .execute(&mut *tx)
             .await?;
     }
-    owner.check(&mut tx).await?;
     tx.commit().await?;
     Ok(FoldCounts {
         nfts,
         orders,
+        legacy_orders,
         land_data,
         backfills_owed,
     })
@@ -759,7 +774,7 @@ async fn fold_registry_data(
     Ok(written)
 }
 
-/// A mirrored collection the walk may take in.
+/// A catalogue collection the walk may take in.
 #[derive(Clone, Debug)]
 struct Collection {
     address: String,
@@ -776,6 +791,18 @@ pub struct WalkedContract {
 }
 
 impl WalkedContract {
+    fn overlaps(&self, from: u64, to: u64) -> bool {
+        let (from, to) = (
+            i64::try_from(from).unwrap_or(i64::MAX),
+            i64::try_from(to).unwrap_or(i64::MAX),
+        );
+        self.walked_from_block <= to
+            || self
+                .backfill_from_block
+                .zip(self.backfilled_to_block)
+                .is_some_and(|(first, last)| first <= to && last >= from)
+    }
+
     /// The range the backfill lane still owes, if any.
     pub fn owed(&self) -> Option<(i64, i64)> {
         let from = self.backfill_from_block?;
@@ -790,12 +817,14 @@ impl WalkedContract {
 pub struct NftIndex {
     pub net: ChainNet,
     deployments: Deployments,
+    check_catalogue: bool,
     pending: Mutex<Vec<(String, i64, Option<i64>)>>,
     collections: Mutex<Option<Vec<Collection>>>,
-    walked: Mutex<Option<HashMap<String, i64>>>,
+    walked: Mutex<Option<HashMap<String, WalkedContract>>>,
     /// The cursor's start: nothing before it is the walk's (a bounded
     /// window's history, or none at all for a full one).
     walk_start: Mutex<Option<u64>>,
+    legacy_book_lane: super::legacy_orders::RebuildLane,
 }
 
 impl NftIndex {
@@ -814,27 +843,37 @@ impl NftIndex {
         Self {
             net,
             deployments,
+            check_catalogue: false,
             pending: Mutex::new(Vec::new()),
             collections: Mutex::new(None),
             walked: Mutex::new(None),
             walk_start: Mutex::new(None),
+            legacy_book_lane: super::legacy_orders::RebuildLane::default(),
         }
     }
 
-    /// The mirrored collections of this network with their creation time,
-    /// read once per pass (the address set's source).
-    async fn load(&self, pool: &PgPool) -> anyhow::Result<(Vec<Collection>, HashMap<String, i64>)> {
-        if let (Some(c), Some(w)) = (
-            self.collections.lock().unwrap().clone(),
-            self.walked.lock().unwrap().clone(),
-        ) {
+    /// A scheduled pass checks the catalogue again when it loads its set.
+    pub(super) fn with_catalogue_gate(mut self) -> Self {
+        self.check_catalogue = true;
+        self
+    }
+
+    /// The catalogue rows and previously walked contracts of this network
+    /// on one checked snapshot, read once per pass.
+    async fn load(
+        &self,
+        pool: &PgPool,
+    ) -> anyhow::Result<(Vec<Collection>, HashMap<String, WalkedContract>)> {
+        if let (Some(c), Some(w)) = (self.collections.lock().clone(), self.walked.lock().clone()) {
             return Ok((c, w));
         }
+        let mut tx =
+            catalogue_snapshot(pool, self.net, self.chain_id(), self.check_catalogue).await?;
         let rows = sqlx::query("SELECT contract_address, created_at FROM shop.collections WHERE network = $1 AND chain_id = $2 AND ($3 OR testnet_verified) ORDER BY created_at, contract_address")
             .bind(self.net.db_name())
-            .bind(self.deployments.chain_id as i32)
+            .bind(casts::to_i32(self.deployments.chain_id)?)
             .bind(self.deployments.chain_id == self.net.chain_id())
-            .fetch_all(pool)
+            .fetch_all(&mut *tx)
             .await?;
         let collections: Vec<Collection> = rows
             .iter()
@@ -843,45 +882,87 @@ impl NftIndex {
                 created_at: r.get("created_at"),
             })
             .collect();
-        let walked: HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>(
-            "SELECT contract_address, walked_from_block FROM shop.nft_contract WHERE network = $1",
+        let walked = sqlx::query_as::<_, WalkedContract>(
+            "SELECT contract_address, walked_from_block, backfill_from_block, backfilled_to_block
+             FROM shop.nft_contract WHERE network = $1",
         )
         .bind(self.net.db_name())
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?
         .into_iter()
-        .collect();
-        let start = chain_walk::cursor(pool, INDEXER_NFT, self.net)
+        .map(|row| (row.contract_address.clone(), row))
+        .collect::<HashMap<_, _>>();
+        let start = chain_walk::cursor(&mut *tx, INDEXER_NFT, self.net)
             .await?
-            .map_or(self.deployments.start, |c| c.start_block.max(0) as u64);
-        *self.walk_start.lock().unwrap() = Some(start);
-        *self.collections.lock().unwrap() = Some(collections.clone());
-        *self.walked.lock().unwrap() = Some(walked.clone());
+            .map_or(self.deployments.start, |c| {
+                casts::to_u64(c.start_block).unwrap_or(0)
+            });
+        tx.commit().await?;
+        *self.walk_start.lock() = Some(start);
+        *self.collections.lock() = Some(collections.clone());
+        *self.walked.lock() = Some(walked.clone());
         Ok((collections, walked))
     }
 
-    /// Forget the per-pass caches (a new pass rereads the mirror).
+    /// Forget the per-pass caches (a new pass rereads the catalogue).
     pub fn reset(&self) {
-        *self.collections.lock().unwrap() = None;
-        *self.walked.lock().unwrap() = None;
-        *self.walk_start.lock().unwrap() = None;
-        self.pending.lock().unwrap().clear();
+        *self.collections.lock() = None;
+        *self.walked.lock() = None;
+        *self.walk_start.lock() = None;
+        self.pending.lock().clear();
     }
 }
 
-/// Whether the collections mirror has completed a pass for `net`: the
-/// address set is only as complete as it. Legacy mainnet writers used the
-/// mainnet row tags even for custom URLs, before they recorded a chain here.
-pub async fn mirror_complete(pool: &PgPool, net: ChainNet, chain_id: i64) -> bool {
-    sqlx::query_scalar::<_, bool>("SELECT last_complete_pass_at IS NOT NULL FROM shop.mirror_state WHERE mirror = 'collections' AND network = $1 AND (chain_id = $2 OR ($3 AND chain_id IS NULL AND pass_block_hash IS NULL))")
-        .bind(net.db_name())
-        .bind(chain_id)
-        .bind(chain_id == net.chain_id())
-        .fetch_optional(pool)
+/// Why an NFT or sales walk cannot read this network's catalogue. A
+/// projection that stands survives a catch-up close that clears the
+/// cursor's fold marker. A rewind clears its projection height.
+pub(super) async fn catalogue_wait<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    net: ChainNet,
+    chain_id: i64,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT CASE
+           WHEN p.owned_at IS NOT NULL THEN CASE
+             WHEN p.projected_through <= c.last_block AND c.chain_id = $2 AND c.full_history
+               AND c.quarantined_at IS NULL AND c.diverged_at IS NULL
+             THEN NULL ELSE 'waiting for the collections projection to stand' END
+           WHEN m.last_complete_pass_at IS NOT NULL
+             AND (m.chain_id = $2 OR ($3 AND m.chain_id IS NULL AND m.pass_block_hash IS NULL))
+           THEN NULL ELSE 'waiting for the collections mirror''s first complete pass' END
+         FROM (SELECT $1::text AS network) AS n
+         LEFT JOIN shop.collection_projection p USING (network)
+         LEFT JOIN shop.chain_cursor c ON c.network = n.network AND c.indexer = 'collections'
+         LEFT JOIN shop.mirror_state m ON m.network = n.network AND m.mirror = 'collections'",
+    )
+    .bind(net.db_name())
+    .bind(chain_id)
+    .bind(chain_id == net.chain_id())
+    .fetch_one(executor)
+    .await
+}
+
+/// A scheduled walk reads its gate and address rows in the same snapshot.
+/// A hand-back between the preliminary job gate and this read must wait for
+/// the mirror even when the old gate admitted the pass.
+pub(super) async fn catalogue_snapshot(
+    pool: &PgPool,
+    net: ChainNet,
+    chain_id: i64,
+    check_catalogue: bool,
+) -> anyhow::Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut tx = crate::chain_index::catalogue::read_snapshot(pool).await?;
+    if check_catalogue && let Some(why) = catalogue_wait(&mut *tx, net, chain_id).await? {
+        anyhow::bail!("{} walk catalogue: {why}", net.db_name());
+    }
+    Ok(tx)
+}
+
+#[cfg(test)]
+pub(super) async fn mirror_complete(pool: &PgPool, net: ChainNet, chain_id: i64) -> bool {
+    catalogue_wait(pool, net, chain_id)
         .await
-        .ok()
-        .flatten()
-        .unwrap_or(false)
+        .is_ok_and(|why| why.is_none())
 }
 
 #[async_trait::async_trait]
@@ -898,13 +979,13 @@ impl ChainIndex for NftIndex {
         self.reset();
     }
 
-    /// A walk that owes a backfill runs its lanes, alone.
+    /// A walk that owes a backfill, or whose legacy order book has a rebuild
+    /// open, runs its lanes, alone: a shared pass skips them.
     async fn walks_alone(&self, pool: &PgPool) -> anyhow::Result<bool> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM shop.nft_contract \
-             WHERE network = $1 AND backfill_from_block IS NOT NULL \
-               AND COALESCE(backfilled_to_block, backfill_from_block - 1) < walked_from_block - 1)",
-        )
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM shop.nft_contract WHERE network = $1 AND {BACKFILL_PENDING_SQL}) \
+                 OR EXISTS (SELECT 1 FROM shop.legacy_order_rebuild WHERE network = $1)"
+        )))
         .bind(self.net.db_name())
         .fetch_one(pool)
         .await?)
@@ -930,11 +1011,7 @@ impl ChainIndex for NftIndex {
         anchor: (u64, i64),
     ) -> anyhow::Result<Vec<LogGroup>> {
         let (collections, walked) = self.load(pool).await?;
-        let walk_start = self
-            .walk_start
-            .lock()
-            .unwrap()
-            .unwrap_or(self.deployments.start);
+        let walk_start = self.walk_start.lock().unwrap_or(self.deployments.start);
         let bound = chain_walk::time_at_most(self.net, anchor, to);
         let before_from = chain_walk::time_at_most(self.net, anchor, from.saturating_sub(1));
         let mut addresses: Vec<String> = self
@@ -944,6 +1021,16 @@ impl ChainIndex for NftIndex {
             .filter(|(_, deployed)| *deployed <= to)
             .map(|(a, _)| a.to_string())
             .collect();
+        // The catalogue may shrink during a rebuild or hand-back. Once
+        // the walk records a contract, keep reading it until the NFT walk
+        // itself rewinds past its admission. Historical source comparisons
+        // also need the backfill prefix that the walk read before admission.
+        addresses.extend(
+            walked
+                .values()
+                .filter(|row| row.overlaps(from, to))
+                .map(|row| row.contract_address.clone()),
+        );
         let mut pending = Vec::new();
         for c in &collections {
             if walked.contains_key(&c.address) {
@@ -953,17 +1040,21 @@ impl ChainIndex for NftIndex {
                 // Taken in only now: when it may predate this window, the
                 // blocks since the walk's start before it are owed by the
                 // backfill lane (the first window of a walk owes nothing).
-                let backfill = (c.created_at <= before_from && from > walk_start).then(|| {
-                    chain_walk::block_at_or_before(self.net, anchor, c.created_at)
-                        .max(walk_start)
-                        .min(from - 1) as i64
-                });
-                pending.push((c.address.clone(), from as i64, backfill));
+                let backfill = (c.created_at <= before_from && from > walk_start)
+                    .then(|| {
+                        casts::to_i64(
+                            chain_walk::block_at_or_before(self.net, anchor, c.created_at)
+                                .max(walk_start)
+                                .min(from - 1),
+                        )
+                    })
+                    .transpose()?;
+                pending.push((c.address.clone(), casts::to_i64(from)?, backfill));
             }
         }
         addresses.sort();
         addresses.dedup();
-        *self.pending.lock().unwrap() = pending;
+        *self.pending.lock() = pending;
         let mut groups = vec![LogGroup {
             addresses,
             topics: collection_topics(self.net),
@@ -1002,7 +1093,7 @@ impl ChainIndex for NftIndex {
             }
         }
         let written = insert_events(conn, self.net, &rows).await?;
-        let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+        let pending = std::mem::take(&mut *self.pending.lock());
         if !pending.is_empty() {
             let (addrs, froms, backfills): (Vec<String>, Vec<i64>, Vec<Option<i64>>) = pending
                 .iter()
@@ -1024,9 +1115,15 @@ impl ChainIndex for NftIndex {
             .bind(&backfills)
             .execute(&mut *conn)
             .await?;
-            if let Some(w) = self.walked.lock().unwrap().as_mut() {
-                for (a, f, _) in pending {
-                    w.entry(a).or_insert(f);
+            if let Some(w) = self.walked.lock().as_mut() {
+                for (address, walked_from_block, backfill_from_block) in pending {
+                    let key = address.clone();
+                    w.entry(key).or_insert(WalkedContract {
+                        contract_address: address,
+                        walked_from_block,
+                        backfill_from_block,
+                        backfilled_to_block: None,
+                    });
                 }
             }
         }
@@ -1040,7 +1137,12 @@ impl ChainIndex for NftIndex {
         end: &crate::chain_index::rpc::BlockHeader,
     ) -> anyhow::Result<()> {
         if self.chain_id() == ChainNet::Ethereum.chain_id() {
-            estate_repair::record(conn, previous, (end.number as i64, Some(&end.hash))).await?;
+            estate_repair::record(
+                conn,
+                previous,
+                (casts::to_i64(end.number)?, Some(&end.hash)),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -1074,6 +1176,7 @@ impl ChainIndex for NftIndex {
         .bind(&tokens)
         .execute(&mut *conn)
         .await?;
+        super::legacy_orders::rewind(&mut *conn, self.net, to, &contracts, &tokens).await?;
         // LAND data is keyed by (token_address, token_id) and folded only for
         // keys with a remaining document: a key whose documents were all reorged
         // out would otherwise keep a row past the cursor. The rebuild below
@@ -1098,18 +1201,13 @@ impl ChainIndex for NftIndex {
             .execute(&mut *conn)
             .await?;
         // The bids fold inferred sellers from these transfers: it infers
-        // again the seller of every bid created past the rewind.
-        if self.net == ChainNet::Matic
-            || self.deployments.chain_id == ChainNet::Ethereum.testnet_chain_id()
-        {
-            sqlx::query(
-                "INSERT INTO shop.bid_seller_recheck (network, from_block) VALUES ($1, $2)",
-            )
+        // again the seller of every bid created past the rewind. Every
+        // network's sales walk folds bids.
+        sqlx::query("INSERT INTO shop.bid_seller_recheck (network, from_block) VALUES ($1, $2)")
             .bind(self.net.db_name())
             .bind(to)
             .execute(&mut *conn)
             .await?;
-        }
         // The cleared marker makes the next fold a rebuild, which also
         // restores the deleted keys' rows from their remaining history.
         Ok(())
@@ -1127,6 +1225,7 @@ impl ChainIndex for NftIndex {
             network = self.net.db_name(),
             nfts = counts.nfts,
             orders = counts.orders,
+            legacy_orders = counts.legacy_orders,
             land_data = counts.land_data,
             "nft index: folded"
         );
@@ -1159,12 +1258,24 @@ impl ChainIndex for NftIndex {
         cursor: Option<(u64, &str)>,
     ) -> anyhow::Result<chain_walk::Spent> {
         self.reset();
-        let owed: Vec<WalkedContract> = sqlx::query_as(
-            "SELECT contract_address, walked_from_block, backfill_from_block, backfilled_to_block FROM shop.nft_contract \
-             WHERE network = $1 AND backfill_from_block IS NOT NULL \
-               AND COALESCE(backfilled_to_block, backfill_from_block - 1) < walked_from_block - 1 \
-             ORDER BY walked_from_block, contract_address",
+        // The private legacy order build spends a bounded share of this
+        // pass. A restart resumes at the last committed step.
+        let deadline = std::time::Instant::now() + LEGACY_BOOK_REBUILD_PER_PASS;
+        if let Err(error) = super::legacy_orders::run_rebuild(
+            pool,
+            self.net,
+            owner,
+            deadline,
+            &self.legacy_book_lane,
         )
+        .await
+        {
+            tracing::warn!(network = self.net.db_name(), %error, "legacy order book: rebuild batch deferred");
+        }
+        let owed: Vec<WalkedContract> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT contract_address, walked_from_block, backfill_from_block, backfilled_to_block FROM shop.nft_contract \
+             WHERE network = $1 AND {BACKFILL_PENDING_SQL} ORDER BY walked_from_block, contract_address"
+        )))
         .bind(self.net.db_name())
         .fetch_all(pool)
         .await?;
@@ -1197,7 +1308,7 @@ impl ChainIndex for NftIndex {
                     (None, _) => None,
                 };
                 let w = source
-                    .window(next as u64, to as u64, &group, chunk)
+                    .window(casts::to_u64(next)?, casts::to_u64(to)?, &group, chunk)
                     .await
                     .with_context(|| {
                         format!("backfill of {} [{next}, {to}]", contract.contract_address)
@@ -1239,25 +1350,25 @@ impl ChainIndex for NftIndex {
                     }
                 }
                 let mut tx = pool.begin().await?;
-                insert_events(&mut tx, self.net, &rows).await?;
                 // Late rows near the head below the producers' cursors are read again.
                 let blocks = rows.iter().map(|r| r.block_number);
                 if let (Some(first), Some(last)) = (blocks.clone().min(), blocks.max()) {
                     super::notice_cursor::replay(&mut tx, INDEXER_NFT, self.net, first - 1, last)
                         .await?;
                 }
+                owner.check(&mut tx).await?;
+                insert_events(&mut tx, self.net, &rows).await?;
                 sqlx::query(
                     "UPDATE shop.nft_contract SET backfilled_to_block = $3, refold_owed = ($3 >= walked_from_block - 1) \
                      WHERE network = $1 AND contract_address = $2",
                 )
                 .bind(self.net.db_name())
                 .bind(&contract.contract_address)
-                .bind(w.reached as i64)
+                .bind(casts::to_i64(w.reached)?)
                 .execute(&mut *tx)
                 .await?;
-                owner.check(&mut tx).await?;
                 tx.commit().await?;
-                next = w.reached as i64 + 1;
+                next = casts::to_i64(w.reached)? + 1;
             }
             tracing::info!(network = self.net.db_name(), contract = %contract.contract_address, "nft index: backfill complete; its tokens are refolded at the next fold");
         }
@@ -1273,14 +1384,11 @@ pub async fn status(pool: &PgPool, settings: &chain_walk::IndexSettings) -> serd
             .await
             .ok()
             .flatten();
-        let owed: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM shop.nft_contract WHERE network = $1 AND backfill_from_block IS NOT NULL \
-               AND COALESCE(backfilled_to_block, backfill_from_block - 1) < walked_from_block - 1",
-        )
-        .bind(net.db_name())
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
+        let owed: i64 = sqlx::query_scalar(backfills_owed_sql())
+            .bind(net.db_name())
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
         out.insert(net.db_name().to_string(), json!(c.map(|c| json!({
             "lastBlock": c.last_block, "foldedBlock": c.folded_block, "fullHistory": c.full_history,
             "ready": chain_walk::fresh_fold_on(&c, settings.chain_id(net), chrono::Utc::now()).is_some(), "reorgRewinds": c.reorg_rewinds, "divergedAt": c.diverged_at, "backfillsOwed": owed,

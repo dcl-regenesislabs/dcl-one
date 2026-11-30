@@ -171,6 +171,24 @@ pub struct LocalMarket {
     pub max_staleness_secs: i64,
 }
 
+/// A refused catalogue read as the credits error: the source it names (the
+/// items mirror, a subgraph or the collections index), its `configure` and
+/// the envelope's Retry-After kept ([`ApiError::SourceUnavailable`]).
+fn catalogue_refused(refusal: crate::market::catalogue::Refusal) -> ApiError {
+    source_refused(refusal.refused, "the item catalogue could not be read")
+}
+
+/// A source that refused keeps its name, configuration and Retry-After;
+/// one that could not be read is an internal error.
+fn source_refused(refused: Option<(crate::market::Source, String)>, unreadable: &str) -> ApiError {
+    match refused {
+        Some((source, message)) => {
+            ApiError::source_unavailable(source.name(), source.configure().unwrap_or(""), message)
+        }
+        None => ApiError::Internal(unreadable.into()),
+    }
+}
+
 fn envelope_message(resp: axum::response::Response) -> String {
     let status = resp.status();
     format!("marketplace source unavailable ({status})")
@@ -187,12 +205,27 @@ impl Market for LocalMarket {
         }
         let Some(market) = self.market.as_ref() else {
             return Err(ApiError::service_unavailable(
-                "the item catalogue is not configured on this node (MARKETPLACE_MIRRORS_ENABLED)",
+                "the item catalogue is not configured on this node: credits pricing was built without the marketplace",
             ));
         };
-        crate::market::mirrors::require_priced(market)
+        // What the credits charge is a price: the catalogue's priced read,
+        // whose snapshot the items are read in, joined to the open trades
+        // (whether an item is store-mintable), checked in that snapshot at
+        // its clock. A refusal keeps the source it names (the mirror, the
+        // collections index, the trades mirror or the trade-events index)
+        // and its Retry-After.
+        let mut read = crate::market::catalogue::begin_checked(
+            market,
+            crate::market::catalogue::Purpose::Priced,
+            &[crate::market::mirrors::Mirror::Items],
+            None,
+            crate::market::catalogue::Access::ReadOnly,
+        )
+        .await
+        .map_err(catalogue_refused)?;
+        read.trades_checked(market)
             .await
-            .map_err(|r| ApiError::service_unavailable(envelope_message(r)))?;
+            .map_err(|refused| source_refused(refused, "the trades state could not be read"))?;
         let mut ids: Vec<String> = Vec::new();
         for (collection, item_id) in pairs {
             let id = format!("{}-{}", collection.to_ascii_lowercase(), item_id);
@@ -202,10 +235,15 @@ impl Market for LocalMarket {
         }
         let filters = crate::market::items::ItemFilters {
             ids: ids.clone(),
-            first: Some((ids.len() * 2).clamp(1, 100) as i64),
+            first: Some(
+                i64::try_from(ids.len())
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(2)
+                    .clamp(1, 100),
+            ),
             ..Default::default()
         };
-        let (items, _) = crate::market::items::list_items(market, &filters)
+        let (items, _) = crate::market::items::list_items(market, &mut read, &filters)
             .await
             .map_err(|e| ApiError::Internal(format!("items mirror read failed: {e}")))?;
         let mut by_key: HashMap<(String, String), Vec<ItemInfo>> = HashMap::new();
@@ -248,13 +286,16 @@ impl Market for LocalMarket {
     ) -> Result<Vec<ListingRow>, ApiError> {
         let Some(market) = self.market.as_ref() else {
             return Err(ApiError::service_unavailable(
-                "the order book is not configured on this node (collections subgraphs)",
+                "the order book is not configured on this node: credits pricing was built without the marketplace",
             ));
         };
-        let orders =
-            crate::market::orders::open_orders_by_items(market, pairs, per_contract.max(1) as i64)
-                .await
-                .map_err(|r| ApiError::service_unavailable(envelope_message(r)))?;
+        let orders = crate::market::orders::open_orders_by_items(
+            market,
+            pairs,
+            i64::try_from(per_contract.max(1)).unwrap_or(i64::MAX),
+        )
+        .await
+        .map_err(|r| ApiError::service_unavailable(envelope_message(r)))?;
         Ok(orders
             .into_iter()
             .map(|o| ListingRow {
@@ -893,11 +934,20 @@ fn token_matches_item(token_id: &str, item_id: &str) -> bool {
     (tok >> ISSUED_ID_BITS) == item
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "float-to-int `as` drops the fraction and saturates, keeping timestamp order"
+)]
 fn json_as_i64(v: &serde_json::Value) -> Option<i64> {
     v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))
 }
 
 #[cfg(all(test, feature = "ts"))]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test support"
+)]
 mod ts_peg_export {
     use super::CREDIT_USD;
 
@@ -928,6 +978,126 @@ mod ts_peg_export {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A credits price the catalogue cannot give answers the source that
+    /// refused (an owned network's collections index here), its `configure`
+    /// and Retry-After, as the catalogue's own envelope does.
+    #[tokio::test]
+    async fn a_refused_catalogue_read_keeps_its_source() {
+        use axum::response::IntoResponse;
+        let refusal = crate::market::catalogue::Refusal {
+            refused: Some((
+                crate::market::Source::CollectionsIndex,
+                "the collections index on matic has no published fold".into(),
+            )),
+            may_fall_back_to_graph: false,
+        };
+        let response = catalogue_refused(refusal).into_response();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "60");
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 1 << 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["source"], "collections-index");
+        assert_eq!(body["configure"], "MARKETPLACE_COLLECTIONS_INDEX_ENABLED");
+    }
+
+    /// Credits price an item through the catalogue's priced read, which
+    /// joins the open trades: with a trades upstream configured and no
+    /// complete pass of it, `LocalMarket::items` refuses with the trades
+    /// mirror as its typed source, checked in the read's snapshot; once the
+    /// pass completes, the item is priced.
+    #[tokio::test]
+    async fn credits_wait_for_the_trades_the_catalogue_joins() {
+        use axum::response::IntoResponse;
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        const COFFEE: &str = "0xc0ffee0000000000000000000000000000000000";
+        const OWNER: &str = "0x00000000000000000000000000000000000000aa";
+        sqlx::query(
+            "INSERT INTO shop.collections (network, contract_address, chain_id, name, creator, owner, urn, is_completed, is_approved, \
+                 is_editable, created_at, updated_at, reviewed_at, mirrored_at) \
+             VALUES ('matic', $1, 137, 'Coffee', $2, $2, $3, true, true, false, 1, 1, 1, timezone('UTC', now()))",
+        )
+        .bind(COFFEE)
+        .bind(OWNER)
+        .bind(format!("urn:decentraland:matic:collections-v2:{COFFEE}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO shop.items (network, contract_address, item_id, chain_id, item_type, urn, creator, rarity, total_supply, \
+                 max_supply, available, price, name, category, created_at, updated_at, reviewed_at, mirrored_at, search_is_store_minter) \
+             VALUES ('matic', $1, 1, 137, 'wearable_v2', $2, $3, 'epic', 1, 10, 9, 5, 'Hat', 'hat', 1, 1, 1, timezone('UTC', now()), true)",
+        )
+        .bind(COFFEE)
+        .bind(format!("urn:decentraland:matic:collections-v2:{COFFEE}:1"))
+        .bind(OWNER)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO shop.mirror_state (mirror, network, source_url, last_complete_pass_at) \
+             SELECT m, 'matic', 'test', timezone('UTC', now()) FROM unnest(ARRAY['collections', 'items']) m",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        crate::market::trade_events::tests::publish_cursors(&pool).await;
+        sqlx::query(
+            "INSERT INTO shop.trades_mirror (id, upstream_url) VALUES (1, 'https://trades.example')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let market = Arc::new(crate::market::MarketplaceState::new(
+            pool.clone(),
+            crate::http::Outbound::for_tests(),
+            crate::market::Settings {
+                matic_collections_subgraph_url: Some("http://127.0.0.1:9".into()),
+                trades_sync_upstream_url: Some("https://trades.example".into()),
+                ..crate::market::Settings::for_tests()
+            },
+        ));
+        let local = LocalMarket {
+            pool: pool.clone(),
+            market: Some(market),
+            price: None,
+            max_staleness_secs: 300,
+        };
+        let pair = [(COFFEE.to_string(), "1".to_string())];
+        let response = local.items(&pair).await.unwrap_err().into_response();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "60");
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 1 << 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(body["source"], "trades-mirror", "{body}");
+
+        sqlx::query(
+            "UPDATE shop.trades_mirror SET completed_at = timezone('UTC', now()) WHERE id = 1",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let priced = local.items(&pair).await.unwrap();
+        let item = priced[0].as_ref().unwrap();
+        assert_eq!((item.item_id.as_str(), item.store_mintable), ("1", true));
+        pool.close().await;
+    }
 
     #[test]
     fn a_snapshot_ages_from_its_earlier_timestamp() {

@@ -135,7 +135,9 @@
         "@decentraland/apis"
       ],
       "paths": [
-        "/library/protocol/"
+        "/library/protocol/",
+        "/.github/workflows/protocol.yml",
+        "/.github/workflows/protocol-release.yml"
       ]
     },
     {
@@ -145,7 +147,8 @@
       "paths": [
         "/library/js-sdk-toolchain/",
         "/library/hashing/",
-        "/.github/workflows/sdk.yml"
+        "/.github/workflows/sdk.yml",
+        "/.github/workflows/sdk-release.yml"
       ]
     },
     {

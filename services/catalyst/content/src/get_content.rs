@@ -379,7 +379,7 @@ async fn serve(
     let mut response = Response::builder()
         .status(StatusCode::OK)
         .body(opened.into_body(head))
-        .unwrap();
+        .expect("a constant status always builds a response");
     apply_headers(&mut response, &base_headers);
     Ok(response)
 }
@@ -392,6 +392,11 @@ pub(crate) fn set_content_type(headers: &mut [(&'static str, String)], mime: &st
     }
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -33,6 +33,7 @@ pub mod ethereum_controller;
 pub mod events;
 pub mod fetch;
 pub mod player;
+pub mod scene_credits;
 pub mod system_api;
 pub mod testing;
 
@@ -233,7 +234,7 @@ pub fn init_state(
     state.put(Vec::<SceneLogMessage>::default());
     state.put(SceneResourceCounters::default());
     state.put(SceneElapsedTime(0.0));
-    state.put(TimeOfDay { time: 0. });
+    state.put(TimeOfDay::default());
     state.put(CameraFov::default());
     state.put(dcl_component::SceneOrigin(scene_origin));
     state.put(kill_flag);

@@ -54,6 +54,10 @@ pub(super) fn connector_routes(
     )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "takes the upgrade route's extractors as-is"
+)]
 async fn connector_upgrade(
     method: axum::http::Method,
     uri: axum::http::Uri,
@@ -234,7 +238,7 @@ fn is_repeat(last: Option<&(Vec<u8>, i64)>, assignment: &[u8], now: i64, dedup_m
         Some((seen, at)) => {
             dedup_ms > 0.0
                 && seen.as_slice() == assignment
-                && (now as f64) - (*at as f64) < dedup_ms
+                && crate::casts::i64_f64(now) - crate::casts::i64_f64(*at) < dedup_ms
         }
         None => false,
     }
@@ -513,7 +517,7 @@ async fn handle_socket(
                 let current = registration.as_mut().expect("registered fenced socket");
                 if !matches!(tokio::time::timeout(
                     AUTHORITY_OPERATION_TIMEOUT,
-                    current.fence.as_mut().unwrap().poll(&state, &mut socket, &current.link, &current.address, &current.session),
+                    current.fence.as_mut().expect("guarded by the fenced-socket precondition").poll(&state, &mut socket, &current.link, &current.address, &current.session),
                 ).await, Ok(true)) {
                     state.registry.detach_selected_realm(&current.link);
                     state.gatekeeper.announce_session(&current.address, &current.session);
@@ -544,6 +548,9 @@ async fn handle_socket(
         tracing::info!(addr = %current.address, session = %current.session, "archipelago ws closed");
     }
 }
+
+#[cfg(feature = "test-support")]
+pub use io::assignment_test_support;
 
 #[cfg(test)]
 mod tests {
@@ -660,6 +667,3 @@ mod tests {
         ));
     }
 }
-
-#[cfg(feature = "test-support")]
-pub use io::assignment_test_support;

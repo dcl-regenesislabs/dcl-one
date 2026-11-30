@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use bevy::log::debug;
 use common::{
-    rpc::{RpcCall, RpcStreamReceiver, RpcStreamSender},
+    rpc::{RpcCall, RpcStreamSender},
     util::AsH160,
 };
 use serde::{Deserialize, Serialize};
@@ -41,7 +41,7 @@ pub struct MessageBusMessage {
     data: Vec<u8>,
 }
 
-struct BinaryBusReceiver(RpcStreamReceiver<(String, Vec<u8>)>);
+struct BinaryBusReceiver(crate::subscription::Subscription<(String, Vec<u8>)>);
 
 pub async fn op_comms_send_string(
     state: Rc<RefCell<impl State>>,
@@ -106,22 +106,39 @@ pub async fn op_comms_recv_binary(
     state: Rc<RefCell<impl State>>,
 ) -> Result<Vec<Vec<u8>>, anyhow::Error> {
     debug!("op_comms_recv_binary");
-    let mut state = state.borrow_mut();
-
-    let mut results = Vec::default();
-
-    if !state.has::<BinaryBusReceiver>() {
-        let (sx, rx) =
-            RpcStreamSender::<(String, Vec<u8>)>::channel_with_capacity(MAX_NETWORK_MESSAGE_QUEUE);
-        state
-            .borrow_mut::<RpcCalls>()
-            .push(RpcCall::SubscribeBinaryBus { sender: sx })?;
-        state.put(BinaryBusReceiver(rx));
+    let admission = {
+        let mut state = state.borrow_mut();
+        if !state.has::<BinaryBusReceiver>() {
+            let (sender, receiver) =
+                RpcStreamSender::channel_with_capacity(MAX_NETWORK_MESSAGE_QUEUE);
+            let subscription =
+                crate::subscription::register(&mut *state, sender, receiver, |sender| {
+                    RpcCall::SubscribeBinaryBus { sender }
+                })?;
+            state.put(BinaryBusReceiver(subscription));
+        }
+        state.borrow::<BinaryBusReceiver>().0.admission.clone()
+    };
+    if let Some(admission) = admission {
+        let result = admission.wait().await;
+        let mut state = state.borrow_mut();
+        if let Some(subscription) = state.try_borrow_mut::<BinaryBusReceiver>() {
+            if subscription.0.is_pending(&admission) {
+                if result.is_ok() {
+                    subscription.0.admission = None;
+                } else {
+                    state.try_take::<BinaryBusReceiver>();
+                }
+            }
+        }
+        result?;
     }
 
+    let mut state = state.borrow_mut();
+    let mut results = Vec::default();
     let mut bytes_in = 0u64;
     let rx = state.borrow_mut::<BinaryBusReceiver>();
-    while let Ok((sender, data)) = rx.0.try_recv() {
+    while let Ok((sender, data)) = rx.0.receiver.try_recv() {
         bytes_in += data.len() as u64;
         let sender = sender.into_bytes();
         let mut response = vec![sender.len() as u8];

@@ -29,6 +29,7 @@ use crate::http::Outbound;
 use crate::shared::notifications::SendFailure;
 use crate::subscriptions::AvailabilityMailer;
 use crate::subscriptions::delivery::Outcome;
+use crate::test_db::Logs;
 
 const ADMIN_TOKEN: &str = "receipts-admin";
 
@@ -993,35 +994,6 @@ async fn a_reversal_during_the_lookups_stops_the_send() {
             Some("the purchase is refunded before its receipt went out".into())
         ))
     );
-}
-
-/// Log lines written while a test runs, captured on its thread.
-#[derive(Clone, Default)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Logs {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
-    type Writer = Logs;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-impl Logs {
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
-    }
 }
 
 /// A Stripe that refuses every session read with an error naming an address.

@@ -10284,17 +10284,39 @@ async fn a_parcel_list_keeps_rentals_when_optional_orders_time_out() {
         );
         assert!(rows.iter().any(|r| r["rental"]["id"] == rental), "{body}");
     };
+    // The route logs the optional orders leg's failure with its status.
+    let logs = crate::test_db::Logs::default();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .finish(),
+    );
+    let skipped = |text: &str| {
+        text.lines()
+            .filter(|l| l.contains("the open v3 listings could not be read"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     let (status, before) = get(app.clone(), uri).await;
     check(status, &before);
+    assert_eq!(skipped(&logs.text()), Vec::<String>::new());
+    // The orders statement waits on this lock until the statement timeout
+    // cancels it; the response comes back while the lock is still held.
     let mut lock = pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE shop.trades IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *lock)
         .await
         .unwrap();
-    let started = std::time::Instant::now();
     let (status, after) = get(app, uri).await;
     lock.rollback().await.unwrap();
-    assert!(started.elapsed() >= super::nft_reads::READ_STATEMENT_TIMEOUT);
+    let skipped = skipped(&logs.text());
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert!(
+        skipped[0].contains("status=503 Service Unavailable"),
+        "{skipped:?}"
+    );
     check(status, &after);
     db.drop().await;
 }

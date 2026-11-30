@@ -10,7 +10,7 @@ on:
               {"platform": "macos-arm64", "npm_platform": "darwin-arm64", "runner": "macos-15", "target": "aarch64-apple-darwin"},
               {"platform": "macos-amd64", "npm_platform": "darwin-x64", "runner": "macos-15", "target": "x86_64-apple-darwin"},
               {"platform": "linux-amd64", "npm_platform": "linux-x64", "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu"},
-              {"platform": "linux-arm64", "npm_platform": "linux-arm64", "runner": "ubuntu-26.04-arm", "target": "aarch64-unknown-linux-gnu"},
+              {"platform": "linux-arm64", "npm_platform": "linux-arm64", "runner": "ubuntu-22.04-arm", "target": "aarch64-unknown-linux-gnu"},
               {"platform": "windows-amd64", "npm_platform": "win32-x64", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc"}
           ]}
 permissions:
@@ -27,7 +27,7 @@ jobs:
     runs-on: ${{ matrix.runner == 'windows-2025' && (vars.RUNNER_WINDOWS_16CORE || 'windows-2025-16core')
       || matrix.runner == 'macos-15' && (vars.RUNNER_MACOS_XLARGE || 'macos-15-xlarge')
       || matrix.runner == 'ubuntu-22.04' && (vars.RUNNER_LINUX_X86_UBUNTU_22_04 || 'ubuntu-22.04')
-      || matrix.runner == 'ubuntu-26.04-arm' && (vars.RUNNER_LINUX_ARM || 'ubuntu-26.04-arm')
+      || matrix.runner == 'ubuntu-22.04-arm' && (vars.RUNNER_LINUX_ARM_UBUNTU_22_04 || 'ubuntu-22.04-arm')
       || matrix.runner }}
     # Linux ARM64 is not required until it has passed on main once (tooling/bevy-ci.py,
     # HEADLESS_OPTIONAL_JOBS): its failure does not fail the run.

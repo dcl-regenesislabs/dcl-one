@@ -115,7 +115,7 @@ IMAGES_PACKAGING = (
 IMAGES_JOBS = {'APIs + Sites / build (amd64, ubuntu-26.04)',
                'APIs + Sites / build (arm64, ubuntu-26.04-arm)'}
 # Main's packaging matrix builds the Linux ARM64 engine; the headless image takes it from there.
-HEADLESS_ARM64_JOB = 'Headless packages / build (linux-arm64, linux-arm64, ubuntu-26.04-arm, aarch64-unknown-linux-gnu)'
+HEADLESS_ARM64_JOB = 'Headless packages / build (linux-arm64, linux-arm64, ubuntu-22.04-arm, aarch64-unknown-linux-gnu)'
 HEADLESS_JOBS = {
     'Headless packages / build (macos-arm64, darwin-arm64, macos-15, aarch64-apple-darwin)',
     'Headless packages / build (macos-amd64, darwin-x64, macos-15, x86_64-apple-darwin)',

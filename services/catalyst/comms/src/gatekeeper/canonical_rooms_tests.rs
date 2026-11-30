@@ -940,6 +940,51 @@ async fn canonical_adapter_rejects_malformed_signed_keys_and_cross_world_deploym
     }
 }
 
+/// The host's minted room is the room the strict roster reads, for Genesis City on a node whose
+/// REALM_NAME is not `main` and for a world scene; a drift would read a full room as missing.
+#[tokio::test]
+async fn the_minted_host_room_is_the_strict_roster_room() {
+    use super::super::admission::scene_rooms::{canonical_scene_room, scene_room};
+    let mut settings = with_authoritative(AUTHORITATIVE_KEY);
+    settings.realm_name = "dcl-one-node".into();
+    let mut state = comms_state(lazy_pool(), settings);
+    state.scenes = Arc::new(Catalogue);
+    let state = Arc::new(state);
+    for (signed_realm, route_realm, scene) in [
+        ("dcl-one-node", "main", "bafkreigenesis"),
+        ("mixed.dcl.eth", "mixed.dcl.eth", "SceneA"),
+    ] {
+        let metadata = serde_json::json!({ "realmName": signed_realm, "sceneId": scene });
+        let Json(host) = handlers::get_server_scene_adapter(
+            State(state.clone()),
+            at("/get-server-scene-adapter"),
+            signed(
+                AUTHORITATIVE_KEY,
+                "post",
+                "/get-server-scene-adapter",
+                &metadata.to_string(),
+            )
+            .await,
+        )
+        .await
+        .unwrap();
+        let minted = jwt_claims(&host.adapter)["video"]["room"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            scene_room(route_realm, scene, &state.settings.realm_name).as_deref(),
+            Some(minted.as_str()),
+            "{signed_realm}/{scene}"
+        );
+        assert_eq!(
+            canonical_scene_room(&minted, &state.settings.realm_name),
+            Some((route_realm.to_owned(), scene.to_owned())),
+            "{minted}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn canonical_participant_lookup_targets_the_deployment_and_distinct_lobby() {
     let observed = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));

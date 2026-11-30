@@ -325,10 +325,6 @@ fn extras_collider_mask(extras: &str) -> Option<u32> {
 pub struct GltfHandle(Handle<Gltf>);
 
 impl GltfHandle {
-    pub(crate) fn id(&self) -> AssetId<Gltf> {
-        self.0.id()
-    }
-
     #[cfg(test)]
     pub(crate) fn for_test(h_gltf: Handle<Gltf>) -> Self {
         Self(h_gltf)

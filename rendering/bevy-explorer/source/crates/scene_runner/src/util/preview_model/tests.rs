@@ -21,7 +21,10 @@ use dcl_types::SceneId;
 use scene_material::SceneMaterial;
 
 use super::*;
-use crate::{initialize_scene::LiveScenes, util::handle_preview_command, Toasts};
+use crate::{
+    initialize_scene::LiveScenes, update_world::gltf_container::{GltfHandle, GltfDefinition},
+    util::handle_preview_command, Toasts,
+};
 
 /// The containers whose definition changed, as `update_gltf` would see them.
 #[derive(Resource, Default)]
@@ -53,20 +56,12 @@ fn app_with_files(files: Dir) -> App {
         .init_asset::<Gltf>()
         .init_asset::<GltfMesh>()
         .add_event::<PreviewCommand>()
-        .add_event::<ReloadModel>()
-        .add_event::<RemoveModel>()
         .init_resource::<LiveScenes>()
         .init_resource::<Toasts>()
         .init_resource::<Changed>()
         .add_systems(
             Update,
-            (
-                finish_model_reloads,
-                handle_preview_command,
-                remove_model,
-                reload_model,
-            )
-                .chain(),
+            (finish_model_reloads, handle_preview_command).chain(),
         )
         .add_systems(PostUpdate, record_changes);
     app

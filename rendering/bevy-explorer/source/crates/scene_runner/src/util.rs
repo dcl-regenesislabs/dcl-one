@@ -36,8 +36,6 @@ mod preview_model;
 mod rapid_reload;
 pub mod settle;
 
-use preview_model::{ReloadModel, RemoveModel};
-
 impl Plugin for SceneUtilPlugin {
     fn build(&self, app: &mut App) {
         let (send, recv) = tokio::sync::mpsc::unbounded_channel();
@@ -49,8 +47,6 @@ impl Plugin for SceneUtilPlugin {
         app.add_plugins(rapid_reload::RapidReloadPlugin);
         app.add_preview_console_command::<ClearStoreCommand, _>(clear_store_command);
 
-        app.add_event::<ReloadModel>();
-        app.add_event::<RemoveModel>();
         app.add_systems(
             Update,
             (
@@ -58,8 +54,6 @@ impl Plugin for SceneUtilPlugin {
                 (
                     preview_model::finish_model_reloads,
                     handle_preview_command,
-                    preview_model::remove_model,
-                    preview_model::reload_model,
                     settle::settle_scenes,
                 )
                     .in_set(SceneSets::PostLoop)
@@ -393,8 +387,7 @@ fn handle_preview_command(
     mut live_scenes: ResMut<LiveScenes>,
     scenes: Query<&RendererSceneContext>,
     mut toaster: Toaster,
-    mut reload_model: EventWriter<ReloadModel>,
-    mut remove_model: EventWriter<RemoveModel>,
+    asset_server: Res<AssetServer>,
 ) {
     for command in events.read() {
         let scene_id = match command {
@@ -418,16 +411,17 @@ fn handle_preview_command(
             // the dev server's `hash` is not used: it names the file by its path, as the scene's
             // content map already does, so the file is fetched again by the same name
             PreviewCommand::ReloadModel { src, .. } | PreviewCommand::RemoveModel { src, .. } => {
-                let Some(scene) = scene else {
+                if scene.is_none() {
                     debug!("model command for {src} in {scene_id}, which is not live");
                     continue;
                 };
-                let src = src.clone();
-                if matches!(command, PreviewCommand::ReloadModel { .. }) {
-                    reload_model.write(ReloadModel { scene, src });
-                } else {
-                    remove_model.write(RemoveModel { scene, src });
-                }
+
+                let ipfs_path = IpfsPath::new(IpfsType::new_content_file(
+                    scene_id.to_owned(),
+                    src.to_owned(),
+                ));
+                let path = PathBuf::from(&ipfs_path);
+                asset_server.reload(path);
             }
         }
     }

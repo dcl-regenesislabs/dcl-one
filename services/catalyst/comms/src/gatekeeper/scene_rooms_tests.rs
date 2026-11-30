@@ -99,8 +99,10 @@ async fn read(
     local: &str,
 ) -> (StatusCode, serde_json::Value) {
     let path = format!("{prefix}{local}");
+    // The signature covers the path, not the query.
+    let signed_path = path.split('?').next().unwrap_or(&path);
     let headers = match key {
-        Some(key) => signed(key, "get", &path, "{}").await,
+        Some(key) => signed(key, "get", signed_path, "{}").await,
         None => HeaderMap::new(),
     };
     send(settings, prefix, &path, headers).await
@@ -108,6 +110,7 @@ async fn read(
 
 const PREFIXES: [&str; 2] = ["", "/comms-gatekeeper"];
 const ROSTER: &str = "/v1/scene-rooms/main/bafkreigenesis";
+const LIST: &str = "/v1/scene-rooms?occupied=true";
 
 fn participant(identity: &str, sid: &str) -> serde_json::Value {
     serde_json::json!({ "identity": identity, "sid": sid })
@@ -132,18 +135,13 @@ async fn the_list_names_every_occupied_genesis_and_world_scene_room_and_nothing_
             { "name": "world-boedo.dcl.eth", "sid": "RM_7", "num_participants": 3 },
             { "name": "island-I1", "sid": "RM_8", "num_participants": 4 },
             { "name": "private-messages", "sid": "RM_9", "num_participants": 9 },
+            { "name": "scene:main:bafkreinocount", "sid": "RM_10" },
         ]})
         .to_string(),
     ));
     let (settings, task) = twirp(fixture).await;
     for prefix in PREFIXES {
-        let (status, body) = read(
-            settings.clone(),
-            Some(AUTHORITATIVE_KEY),
-            prefix,
-            "/v1/scene-rooms",
-        )
-        .await;
+        let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), prefix, LIST).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let mut expected = vec![
             serde_json::json!({ "room": "scene:main:bafkreigenesis", "realm": "main", "sceneId": "bafkreigenesis", "numParticipants": 2 }),
@@ -152,7 +150,7 @@ async fn the_list_names_every_occupied_genesis_and_world_scene_room_and_nothing_
         expected.sort_by(|a, b| a["room"].as_str().cmp(&b["room"].as_str()));
         assert_eq!(body, serde_json::json!({ "rooms": expected }));
     }
-    let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", "/v1/scene-rooms").await;
+    let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", LIST).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     task.abort();
 }
@@ -160,7 +158,7 @@ async fn the_list_names_every_occupied_genesis_and_world_scene_room_and_nothing_
 #[tokio::test]
 async fn an_empty_room_list_is_an_empty_answer() {
     let (settings, task) = twirp(Arc::new(Twirp::default())).await;
-    let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", "/v1/scene-rooms").await;
+    let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", LIST).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, serde_json::json!({ "rooms": [] }));
     task.abort();
@@ -177,10 +175,6 @@ async fn a_failed_incomplete_or_malformed_room_list_is_a_503() {
             200,
             r#"{"rooms":[{"name":"scene:main:x","sid":"RM_1","num_participants":-1}]}"#.to_owned(),
         ),
-        (
-            200,
-            r#"{"rooms":[{"name":"scene:main:x","sid":"RM_1"}]}"#.to_owned(),
-        ),
         (200, "not json".to_owned()),
         (
             200,
@@ -190,7 +184,7 @@ async fn a_failed_incomplete_or_malformed_room_list_is_a_503() {
         let fixture = Arc::new(Twirp::default());
         *fixture.rooms.lock() = Some(answer.clone());
         let (settings, task) = twirp(fixture).await;
-        let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", "/v1/scene-rooms").await;
+        let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", LIST).await;
         assert_eq!(
             status,
             StatusCode::SERVICE_UNAVAILABLE,
@@ -223,13 +217,7 @@ async fn genesis_rooms_are_named_with_the_node_realm() {
     ));
     let (mut settings, task) = twirp(fixture.clone()).await;
     settings.realm_name = "other".into();
-    let (status, body) = read(
-        settings.clone(),
-        Some(AUTHORITATIVE_KEY),
-        "",
-        "/v1/scene-rooms",
-    )
-    .await;
+    let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", LIST).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         body,
@@ -387,12 +375,7 @@ async fn a_livekit_that_never_answers_is_a_503_at_the_deadline() {
     let (settings, task) = twirp(fixture).await;
     let started = std::time::Instant::now();
     let (list, roster) = tokio::join!(
-        read(
-            settings.clone(),
-            Some(AUTHORITATIVE_KEY),
-            "",
-            "/v1/scene-rooms"
-        ),
+        read(settings.clone(), Some(AUTHORITATIVE_KEY), "", LIST),
         read(settings, Some(AUTHORITATIVE_KEY), "", ROSTER),
     );
     assert!(started.elapsed() >= std::time::Duration::from_secs(4));
@@ -406,13 +389,14 @@ async fn a_livekit_that_never_answers_is_a_503_at_the_deadline() {
 #[tokio::test]
 async fn answers_are_never_stored() {
     let (settings, task) = twirp(Arc::new(Twirp::default())).await;
-    for local in ["/v1/scene-rooms", ROSTER] {
+    for local in [LIST, ROSTER] {
         let mut request = Request::builder()
             .method("GET")
             .uri(local)
             .body(Body::empty())
             .unwrap();
-        *request.headers_mut() = signed(AUTHORITATIVE_KEY, "get", local, "{}").await;
+        let path = local.split('?').next().unwrap_or(local);
+        *request.headers_mut() = signed(AUTHORITATIVE_KEY, "get", path, "{}").await;
         let response = crate::gatekeeper::router(lazy_state(settings.clone()))
             .oneshot(request)
             .await
@@ -436,7 +420,7 @@ async fn an_unreachable_or_unconfigured_livekit_is_a_503() {
     let mut unconfigured = closed.clone();
     unconfigured.livekit.configured = false;
     for settings in [closed, unconfigured] {
-        for local in ["/v1/scene-rooms", ROSTER] {
+        for local in [LIST, ROSTER] {
             let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", local).await;
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{local}: {body}");
             assert_eq!(body["error"], "livekit-unavailable");
@@ -444,19 +428,84 @@ async fn an_unreachable_or_unconfigured_livekit_is_a_503() {
     }
 }
 
+/// Unsigned is 401, another wallet 403, no authoritative address configured 503.
 #[tokio::test]
 async fn only_the_authoritative_key_reads_scene_rooms() {
     let unset = Settings::for_tests();
-    for local in ["/v1/scene-rooms", ROSTER] {
-        for (settings, key) in [
-            (with_authoritative(AUTHORITATIVE_KEY), None),
-            (with_authoritative(AUTHORITATIVE_KEY), Some(OUTSIDER_KEY)),
-            (unset.clone(), Some(AUTHORITATIVE_KEY)),
+    for local in [LIST, ROSTER] {
+        for (settings, key, expected) in [
+            (
+                with_authoritative(AUTHORITATIVE_KEY),
+                None,
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                with_authoritative(AUTHORITATIVE_KEY),
+                Some(OUTSIDER_KEY),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                unset.clone(),
+                Some(AUTHORITATIVE_KEY),
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (unset.clone(), None, StatusCode::SERVICE_UNAVAILABLE),
         ] {
             let (status, body) = read(settings, key, "/comms-gatekeeper", local).await;
-            assert_eq!(status, StatusCode::UNAUTHORIZED, "{local} {key:?}: {body}");
+            assert_eq!(status, expected, "{local} {key:?}: {body}");
+            if expected == StatusCode::SERVICE_UNAVAILABLE {
+                assert_eq!(body["error"], "authority-not-configured");
+            }
         }
     }
+}
+
+#[tokio::test]
+async fn the_list_requires_the_explicit_occupied_filter() {
+    let (settings, task) = twirp(Arc::new(Twirp::default())).await;
+    for local in [
+        "/v1/scene-rooms",
+        "/v1/scene-rooms?occupied=false",
+        "/v1/scene-rooms?occupied=TRUE",
+        "/v1/scene-rooms?occupied=true&realm=main",
+        "/v1/scene-rooms?occupied",
+    ] {
+        let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", local).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{local}: {body}");
+        assert_eq!(body["error"], "occupied-required", "{local}");
+    }
+    let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", LIST).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    task.abort();
+}
+
+/// A REALM_NAME that cannot name a Genesis room is the node's fault, never an empty room.
+#[tokio::test]
+async fn a_node_that_hosts_no_genesis_room_answers_503_for_genesis_only() {
+    let (mut settings, task) = twirp(Arc::new(Twirp::default())).await;
+    settings.realm_name = " main".into();
+    let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", ROSTER).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"], "genesis-not-hosted");
+    let (status, body) = read(
+        settings.clone(),
+        Some(AUTHORITATIVE_KEY),
+        "",
+        "/v1/scene-rooms/boedo.dcl.eth/bafkreiworld",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = read(
+        settings.clone(),
+        Some(AUTHORITATIVE_KEY),
+        "",
+        "/v1/scene-rooms/main/a:b",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = read(settings, Some(AUTHORITATIVE_KEY), "", LIST).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    task.abort();
 }
 
 #[tokio::test]

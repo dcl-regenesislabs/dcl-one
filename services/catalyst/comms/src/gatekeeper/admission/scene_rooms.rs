@@ -1,5 +1,5 @@
 //! The hosting controller's strict scene room reads, signed by the authoritative key:
-//! `GET /v1/scene-rooms` (the occupied scene rooms) and `GET /v1/scene-rooms/{realm}/{scene_id}`
+//! `GET /v1/scene-rooms?occupied=true` (the occupied scene rooms) and `GET /v1/scene-rooms/{realm}/{scene_id}`
 //! (one room's wallets). A LiveKit failure is a 503, never an empty room. Answers are
 //! `no-store`: a cached roster would read a room as it no longer is.
 //!
@@ -10,13 +10,13 @@
 use std::collections::BTreeSet;
 
 use axum::Json;
-use axum::extract::{OriginalUri, Path, State};
+use axum::extract::{OriginalUri, Path, RawQuery, State};
 use axum::http::HeaderMap;
 use axum::http::header::CACHE_CONTROL;
 use serde::Serialize;
 
 use crate::gatekeeper::SharedState;
-use crate::gatekeeper::errors::{ApiError, unauthorized};
+use crate::gatekeeper::errors::{ApiError, forbidden, unauthorized};
 use crate::gatekeeper::livekit::address_from_identity;
 use crate::rooms::{
     ParsedRoom, decode_world_scene_room, gatekeeper_scene_room, parse_room,
@@ -110,12 +110,20 @@ pub fn canonical_scene_room(room: &str, node_realm: &str) -> Option<(String, Str
     (scene_room(&realm, &scene, node_realm).as_deref() == Some(room)).then_some((realm, scene))
 }
 
+/// 503 while no authoritative address is set, 401 for a bad signature, 403 for another signer.
 async fn authorize(
     state: &SharedState,
     uri: &axum::http::Uri,
     local: &str,
     headers: &HeaderMap,
 ) -> Result<(), ApiError> {
+    let Some(expected) = state.settings.authoritative_server_address.as_ref() else {
+        return Err(ApiError::labeled(
+            503,
+            "authority-not-configured",
+            "AUTHORITATIVE_SERVER_ADDRESS is not set",
+        ));
+    };
     let sf = crate::gatekeeper::auth::verify_server_signed_fetch(
         headers,
         "get",
@@ -124,10 +132,20 @@ async fn authorize(
     )
     .await
     .map_err(|_| unauthorized("Access denied, invalid signed-fetch request"))?;
-    match state.settings.authoritative_server_address.as_ref() {
-        Some(expected) if sf.signer == *expected => Ok(()),
-        _ => Err(unauthorized("Access denied, invalid server public key")),
+    if sf.signer == *expected {
+        Ok(())
+    } else {
+        Err(forbidden("Access denied, invalid server public key"))
     }
+}
+
+/// Whether the query is exactly the explicit `occupied=true` filter.
+fn occupied_filter(query: Option<&str>) -> bool {
+    let mut pairs = url::form_urlencoded::parse(query.unwrap_or_default().as_bytes());
+    matches!(
+        (pairs.next(), pairs.next()),
+        (Some((key, value)), None) if key == "occupied" && value == "true"
+    )
 }
 
 type NoStore<T> = ([(axum::http::HeaderName, &'static str); 1], Json<T>);
@@ -145,15 +163,23 @@ fn require_livekit(state: &SharedState) -> Result<(), ApiError> {
     }
 }
 
-/// GET /v1/scene-rooms: every canonical Genesis City or world scene room LiveKit counts at least
+/// GET /v1/scene-rooms?occupied=true: every canonical Genesis City or world scene room LiveKit counts at least
 /// one participant in, from one complete room list; a Genesis room's `realm` is `main`. Other
 /// realms' rooms are left out.
 pub async fn list(
     State(state): State<SharedState>,
     OriginalUri(uri): OriginalUri,
+    RawQuery(query): RawQuery,
     headers: HeaderMap,
 ) -> Result<NoStore<OccupiedRooms>, ApiError> {
     authorize(&state, &uri, LIST_PATH, &headers).await?;
+    if !occupied_filter(query.as_deref()) {
+        return Err(ApiError::labeled(
+            400,
+            "occupied-required",
+            "Only the occupied scene rooms are listed: ask for occupied=true",
+        ));
+    }
     require_livekit(&state)?;
     let counts = state
         .room_service()
@@ -187,8 +213,21 @@ pub async fn get(
 ) -> Result<NoStore<SceneRoom>, ApiError> {
     let local = format!("/v1/scene-rooms/{realm}/{scene_id}");
     authorize(&state, &uri, &local, &headers).await?;
-    let room = scene_room(&realm, &scene_id, &state.settings.realm_name)
-        .ok_or_else(|| ApiError::bad_request("Not a scene room"))?;
+    let node_realm = &state.settings.realm_name;
+    let room = match scene_room(&realm, &scene_id, node_realm) {
+        Some(room) => room,
+        // Canonical input on a node whose REALM_NAME names no Genesis room: the node's fault.
+        None if genesis_room_realm(node_realm).is_none()
+            && scene_room(&realm, &scene_id, GENESIS_CITY_REALM).is_some() =>
+        {
+            return Err(ApiError::labeled(
+                503,
+                "genesis-not-hosted",
+                "This node's REALM_NAME cannot name a Genesis City room",
+            ));
+        }
+        None => return Err(ApiError::bad_request("Not a scene room")),
+    };
     require_livekit(&state)?;
     let identities = state
         .room_service()

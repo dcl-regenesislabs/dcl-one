@@ -118,7 +118,7 @@ pub struct RawSettings {
     /// `PRIVATE_MESSAGES_ROOM_ID` (default `private-messages`).
     pub private_messages_room_id: String,
     /// `AUTHORITATIVE_SERVER_ADDRESS`: the one wallet that may mint the host
-    /// token and read `/v1/scene-rooms`; unset refuses every caller of both.
+    /// token and read `/v1/scene-rooms`; unset refuses the mint and makes the reads 503.
     pub authoritative_server_address: Option<String>,
     /// `MODERATOR_TOKEN`: the bearer of the user-moderation routes.
     pub moderator_token: Option<String>,
@@ -321,7 +321,16 @@ impl Settings {
         let gatekeeper_auth_token = raw.gatekeeper_auth_token.filter(|s| !s.is_empty());
         if authoritative_server_address.is_none() {
             tracing::warn!(
-                "AUTHORITATIVE_SERVER_ADDRESS unset; POST /get-server-scene-adapter and GET /v1/scene-rooms reject every caller"
+                "AUTHORITATIVE_SERVER_ADDRESS unset; POST /get-server-scene-adapter refuses every caller and GET /v1/scene-rooms answers 503"
+            );
+        }
+        let realm_name = raw
+            .realm_name
+            .unwrap_or_else(|| crate::world_identity::GENESIS_CITY_REALM.to_string());
+        if admission::scene_rooms::genesis_room_realm(&realm_name).is_none() {
+            tracing::warn!(
+                realm_name,
+                "REALM_NAME cannot name a Genesis City room; GET /v1/scene-rooms/main/... answers 503 genesis-not-hosted"
             );
         }
         if moderator_token.is_none() && moderator_addresses.is_empty() {
@@ -375,9 +384,7 @@ impl Settings {
             },
             commit_hash: raw.commit_hash,
             allow_local_preview: raw.allow_local_preview,
-            realm_name: raw
-                .realm_name
-                .unwrap_or_else(|| crate::world_identity::GENESIS_CITY_REALM.to_string()),
+            realm_name,
         })
     }
 

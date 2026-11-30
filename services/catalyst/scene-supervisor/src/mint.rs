@@ -2,9 +2,9 @@
 //!
 //! Every request re-reads the projected token (audience `multiplayer-hosting-mint`) and has a
 //! 10 s deadline. Error handling follows the contract's table; what it leaves open:
-//! a timeout, a connection error and any other 5xx are retried like `503`, any other 4xx and
-//! a `200` that breaks the response contract are fatal. Credentials are never logged.
-//! `stale-engine` is retried up to 5 times, 5 s apart, re-reading the count each time,
+//! a timeout, a connection error and any other 5xx are retried like `503` (whose `Retry-After`
+//! is honoured like `429`'s), any other 4xx and a `200` that breaks the response contract are fatal. Credentials are never logged.
+//! `409 stale-engine` is retried up to 5 times, 5 s apart, re-reading the count each time,
 //! because the pod status can lag the kubelet after an engine restart. When the refusal names
 //! `expectedEngineStart` above the local count (an engine run that never opened the FIFOs),
 //! that count is adopted, persisted and retried at once; a lower one is never adopted.
@@ -215,7 +215,7 @@ impl MintClient {
                 Attempt::StaleEngine(_) => {
                     metrics::mint_response(purpose, "fatal");
                     return Err(MintError::Fatal(format!(
-                        "403 stale-engine after {stale_retries} retries"
+                        "409 stale-engine after {stale_retries} retries"
                     )));
                 }
             }
@@ -310,7 +310,7 @@ impl MintClient {
                 tracing::warn!("mint answered 401; re-reading the token");
                 Attempt::Unauthenticated
             }
-            (403, "stale-engine") => {
+            (409, "stale-engine") => {
                 let expected = error
                     .as_ref()
                     .and_then(|v| v.get("expectedEngineStart")?.as_u64());
@@ -320,10 +320,10 @@ impl MintClient {
             (409, "superseded") => Attempt::Fail(MintError::Superseded),
             // `terminating` includes a pod held for the failure cooldown: exiting 78 again is
             // what the contract asks, and the kubelet's back-off spaces the retries
-            (403, "not-assigned" | "image-not-pinned" | "terminating") => {
+            (403, "not-assigned" | "image-not-pinned") | (409, "terminating") => {
                 Attempt::Fail(MintError::Fatal(format!("{status} {code}")))
             }
-            (429, _) => {
+            (429 | 503, _) if status == 429 || retry_after.is_some() => {
                 let wait = match retry_after {
                     Some(seconds) => Duration::from_secs(seconds)
                         .max(self.policy.backoff_min)
@@ -334,7 +334,11 @@ impl MintClient {
                         wait
                     }
                 };
-                tracing::warn!(wait_ms = wait.as_millis(), "mint rate limited");
+                tracing::warn!(
+                    status,
+                    wait_ms = wait.as_millis(),
+                    "mint asked to retry later"
+                );
                 Attempt::Retry(wait)
             }
             (500..=599, _) => self.transient(backoff_attempt, format!("{status} {code}")),

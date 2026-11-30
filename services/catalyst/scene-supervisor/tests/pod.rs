@@ -262,7 +262,7 @@ async fn start(options: Options) -> Pod {
     let mint_addr = serve(
         axum::Router::new()
             .route(
-                "/internal/multiplayer-hosting/mint/v1",
+                "/internal/multiplayer-hosting/v1/credentials",
                 axum::routing::post(mint_handler),
             )
             .with_state(mint.clone()),
@@ -291,7 +291,7 @@ async fn start(options: Options) -> Pod {
             ..Paths::in_dir(&dir)
         },
         mint: MintClient::new(
-            format!("http://{mint_addr}/internal/multiplayer-hosting/mint/v1")
+            format!("http://{mint_addr}/internal/multiplayer-hosting/v1/credentials")
                 .parse()
                 .unwrap(),
             dir.join("mint-token"),
@@ -694,7 +694,7 @@ async fn fatal_refusals_exit_78() {
         ),
         // stamped `failed-at`: each kubelet restart in the cooldown is refused once
         (
-            Arc::new(|_: &Value, _| error(StatusCode::FORBIDDEN, "terminating")),
+            Arc::new(|_: &Value, _| error(StatusCode::CONFLICT, "terminating")),
             1,
         ),
         (
@@ -702,7 +702,7 @@ async fn fatal_refusals_exit_78() {
             1,
         ),
         (
-            Arc::new(|_: &Value, _| error(StatusCode::FORBIDDEN, "stale-engine")),
+            Arc::new(|_: &Value, _| error(StatusCode::CONFLICT, "stale-engine")),
             6,
         ),
         (
@@ -750,7 +750,7 @@ async fn transient_answers_are_retried() {
             axum::Json(json!({"error": "rate-limited"})),
         )
             .into_response(),
-        3 => error(StatusCode::FORBIDDEN, "stale-engine"),
+        3 => error(StatusCode::CONFLICT, "stale-engine"),
         _ => grant_all(request, n),
     });
     let pod = start(Options {
@@ -887,7 +887,7 @@ async fn stale_engine_is_retried_with_the_count_read_again() {
         if request["engineStart"] == 2 {
             grant_all(request, n)
         } else {
-            error(StatusCode::FORBIDDEN, "stale-engine")
+            error(StatusCode::CONFLICT, "stale-engine")
         }
     });
     let pod = start(Options {
@@ -927,7 +927,7 @@ async fn a_missed_engine_run_is_recovered_from_the_expected_count() {
                 grant_all(request, n)
             } else {
                 (
-                    StatusCode::FORBIDDEN,
+                    StatusCode::CONFLICT,
                     axum::Json(json!({"error": "stale-engine", "expectedEngineStart": want})),
                 )
                     .into_response()
@@ -1002,7 +1002,7 @@ async fn an_engine_restarted_without_limit_keeps_its_count() {
                 grant_all(request, n)
             } else {
                 (
-                    StatusCode::FORBIDDEN,
+                    StatusCode::CONFLICT,
                     axum::Json(json!({"error": "stale-engine", "expectedEngineStart": want})),
                 )
                     .into_response()

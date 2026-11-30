@@ -10,7 +10,7 @@
 //! | 143 | SIGTERM or SIGINT | the kubelet restarts the supervisor |
 //!
 //! A kubelet restart never fails the pod. After a 78 the kubelet still restarts the supervisor:
-//! once the pod is stamped, its next mint is refused `403 terminating` and it exits 78 again,
+//! once the pod is stamped, its next mint is refused `409 terminating` and it exits 78 again,
 //! under the kubelet's back-off, until the controller deletes the pod. A restart that mints
 //! before the stamp lands runs the scene until that refusal.
 
@@ -22,7 +22,7 @@ pub const SETUP: i32 = 1;
 /// `scene-broken`: the scene failed at runtime; a restart may recover it.
 pub const SCENE_BROKEN: i32 = 75;
 /// A fatal refusal: the mint endpoint refused this pod (`400`, a second `401`, `403`
-/// `not-assigned`, `image-not-pinned` or `terminating`, a `stale-engine` that outlasts its
+/// `not-assigned` or `image-not-pinned`, `409 terminating`, a `409 stale-engine` that outlasts its
 /// retries, a response that breaks the contract or names another scene) or the engine answered
 /// `scene-failed`.
 pub const FATAL: i32 = 78;

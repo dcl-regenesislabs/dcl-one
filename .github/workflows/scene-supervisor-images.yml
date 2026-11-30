@@ -110,7 +110,7 @@ jobs:
           run=(docker run --read-only --cap-drop ALL --security-opt no-new-privileges
             --mount type=volume,src=scene-control,dst=/run/scene-control
             -v "$dir/annotations:/etc/scene-pod/annotations:ro"
-            -e MINT_URL=http://mint.invalid/internal/multiplayer-hosting/mint/v1)
+            -e MINT_URL=http://mint.invalid/internal/multiplayer-hosting/v1/credentials)
           # without the supervisor's own volume the start count cannot be kept: setup fails
           code=0; timeout 30 "${run[@]}" --rm scene-supervisor:ci || code=$?
           test "$code" = 1

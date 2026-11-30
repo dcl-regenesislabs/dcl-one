@@ -32,7 +32,7 @@ pub struct Cli {
     )]
     pub starts_path: PathBuf,
 
-    /// The controller's mint endpoint, `.../internal/multiplayer-hosting/mint/v1`.
+    /// The controller's mint endpoint, `.../internal/multiplayer-hosting/v1/credentials`.
     #[arg(long, env = "MINT_URL")]
     pub mint_url: url::Url,
 
@@ -142,7 +142,7 @@ mod tests {
         let cli = Cli::try_parse_from([
             "s",
             "--mint-url",
-            "http://controller:8080/internal/multiplayer-hosting/mint/v1",
+            "http://controller:8080/internal/multiplayer-hosting/v1/credentials",
         ])
         .unwrap();
         assert_eq!(cli.limits(), Limits::default());

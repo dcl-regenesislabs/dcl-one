@@ -3,6 +3,7 @@ use crate::chain_index::{
     logs::{LogSource, RpcSource},
     rpc::Rpc,
 };
+use crate::shared::casts::ApproxF64;
 use crate::shop::market::{MarketplaceState, chain_jobs, chain_walk::ChainNet, mirrors, trades};
 use crate::{
     http,
@@ -351,12 +352,8 @@ fn age(now: NaiveDateTime, at: Option<NaiveDateTime>) -> f64 {
 }
 
 /// An integer as a gauge sample.
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "blocks, seconds and counts are far below 2^53"
-)]
 fn gauge(n: impl Into<i128>) -> f64 {
-    n.into() as f64
+    n.into().approx_f64()
 }
 
 impl CursorTarget {

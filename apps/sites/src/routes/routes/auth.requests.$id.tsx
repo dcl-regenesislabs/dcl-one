@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import { data, useLoaderData } from "react-router";
@@ -91,10 +90,29 @@ import {
   type ReadyRequest,
 } from "../lib/auth-request-recovery";
 import { MALICIOUS_REQUEST_TITLE, requestWarnings } from "../lib/auth-request-warnings";
+import {
+  ackRow,
+  brandFooter,
+  button,
+  card,
+  chip,
+  codeBox,
+  codeDigits,
+  codeLabel,
+  denyButton,
+  detailBox,
+  subtle,
+  warningBox,
+  warningList,
+  warningTitle,
+} from "../lib/auth-request-styles";
 import { isDecentralandCollection, relayChainFor, trustedRpc } from "../lib/auth-relay-contracts";
 import { relayReviewedCall } from "../lib/auth-request-relay";
 import { routeTransaction, type TransactionRoute } from "../lib/auth-request-route";
 import { relayedFacts, type RelayedFact } from "../lib/auth-relay-facts";
+import { notifyTip } from "../lib/auth-tip-forward";
+import { fetchCreatorPlace, fetchTokenMetadata, transferReview, type TransferReview } from "../lib/auth-transfer";
+import { TransferConfirmCard, TransferOutcome } from "../lib/auth-transfer-views";
 import {
   escapeUnreadableTypedDataText,
   sanitizeTypedDataForDisplay,
@@ -288,104 +306,6 @@ type Phase =
   | "client_login_error"
   | "lookup_unavailable";
 
-const card: CSSProperties = {
-  maxWidth: 460,
-  margin: "6vh auto 0",
-  padding: "28px 24px 32px",
-  borderRadius: 12,
-  background: "#1b1822",
-  color: "#fcfcfc",
-  fontFamily: "Inter, system-ui, sans-serif",
-  textAlign: "center",
-};
-const subtle: CSSProperties = { color: "#a09ba8", fontSize: 15, lineHeight: 1.5 };
-const codeBox: CSSProperties = {
-  margin: "20px auto",
-  padding: "16px 20px",
-  borderRadius: 12,
-  background: "#2c2837",
-  display: "inline-block",
-};
-const codeDigits: CSSProperties = {
-  fontFamily: "ui-monospace, monospace",
-  fontSize: 52,
-  fontWeight: 700,
-  letterSpacing: 6,
-  lineHeight: 1,
-  color: "#fff",
-};
-const codeLabel: CSSProperties = { ...subtle, fontSize: 13, marginTop: 8, textTransform: "uppercase", letterSpacing: 1 };
-const detailBox: CSSProperties = {
-  margin: "16px 0",
-  padding: "12px 14px",
-  borderRadius: 8,
-  background: "#242030",
-  fontFamily: "ui-monospace, monospace",
-  fontSize: 13,
-  lineHeight: 1.6,
-  textAlign: "left",
-  whiteSpace: "pre-wrap",
-  wordBreak: "break-word",
-  maxHeight: 220,
-  overflow: "auto",
-};
-const button: CSSProperties = {
-  display: "block",
-  width: "100%",
-  padding: "14px 22px",
-  borderRadius: 10,
-  border: "none",
-  background: "var(--brand-cta)",
-  color: "#fff",
-  fontSize: 16,
-  fontWeight: 600,
-  cursor: "pointer",
-  marginTop: 12,
-};
-const denyButton: CSSProperties = {
-  ...button,
-  background: "transparent",
-  color: "#a09ba8",
-  fontWeight: 500,
-  marginTop: 8,
-};
-const chip: CSSProperties = {
-  display: "inline-block",
-  padding: "4px 10px",
-  borderRadius: 8,
-  background: "#2c2837",
-  fontFamily: "monospace",
-  fontSize: 13,
-  margin: "6px 0",
-};
-const ackRow: CSSProperties = {
-  ...subtle,
-  display: "flex",
-  gap: 8,
-  textAlign: "left",
-  alignItems: "flex-start",
-  margin: "14px 2px 4px",
-  fontSize: 14,
-};
-const warningBox: CSSProperties = {
-  ...subtle,
-  margin: "12px 0 4px",
-  padding: "12px 14px",
-  borderRadius: 8,
-  background: "#2c2837",
-  textAlign: "left",
-  fontSize: 13,
-};
-const warningTitle: CSSProperties = { margin: "0 0 6px", fontWeight: 600, color: "#fcfcfc" };
-const warningList: CSSProperties = { margin: 0, paddingLeft: 18, lineHeight: 1.6 };
-const brandFooter: CSSProperties = {
-  ...subtle,
-  fontSize: 12,
-  marginTop: 22,
-  paddingTop: 14,
-  borderTop: "1px solid #2c2837",
-};
-
 export default function AuthRequestRoute() {
   const loaded = useLoaderData<typeof loader>() as LoadedRequest;
   return <AuthRequestPage key={loaded.id} loaded={loaded} />;
@@ -443,6 +363,9 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   const [request, setRequest] = useState<ReadyRequest | null>(null);
   // Where the reviewed transaction goes, decided once with the request (auth-request-route.ts): approval dispatches on it.
   const [route, setRoute] = useState<TransactionRoute | null>(null);
+  // The tip or gift screen that stands in for the payload of exactly such a relayed call (auth-transfer.ts), built
+  // before the review is shown; null keeps the generic card.
+  const [transfer, setTransfer] = useState<TransferReview | null>(null);
   // Bumped to look the request up again after Decentraland's RPC couldn't check its contract.
   const [attempt, setAttempt] = useState(0);
   const [rejection, setRejection] = useState<RequestRejection | null>(null);
@@ -515,13 +438,23 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       if (cancelled) return;
 
       switch (outcome.kind) {
-        case "ready":
+        case "ready": {
+          const review =
+            outcome.route?.kind === "relayed"
+              ? await transferReview(outcome.route, outcome.request.sender ?? null, {
+                  place: (creator) => fetchCreatorPlace(creator),
+                  metadata: (collection, tokenId, chainId) => fetchTokenMetadata(collection, tokenId, chainId, rpc),
+                })
+              : null;
+          if (cancelled) return;
+          setTransfer(review);
           setRoute(outcome.route);
           setRequest(outcome.request);
           setMustValidate(outcome.needsValidation);
           setUnverifiable(outcome.unverifiable);
           setPhase("ready");
           return;
+        }
         case "rejected":
           setRejection(outcome.rejection);
           setPhase("unsupported");
@@ -568,7 +501,8 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
         isSigning: phase === "signing",
         mustValidate,
         acknowledged,
-        unverifiable,
+        // A tip or gift screen shows the whole call: there is no unread payload to take responsibility for.
+        unverifiable: transfer ? null : unverifiable,
         effectsAcknowledged,
       })
     ) {
@@ -671,6 +605,12 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
             : await provider.request(wallet.request);
         executed = true;
         setPhase("done");
+        // The creator is told about a tip by the node, which only takes the tipper's own signature: the site's session,
+        // when it is that account. Delivery can't change the tip, so it runs on its own.
+        const session = getIdentity();
+        if (transfer?.kind === "tip" && typeof result === "string" && session && isSameAccount(session.signer, sender)) {
+          void notifyTip(session, result);
+        }
         const res = await authApi.postOutcome(loaded.id, { sender, result });
         if (!res.ok) {
           const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -704,6 +644,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   }, [
     request,
     route,
+    transfer,
     phase,
     mustValidate,
     acknowledged,
@@ -989,6 +930,10 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     );
   }
 
+  if (transfer && (phase === "denied" || phase === "done")) {
+    return <TransferOutcome review={transfer} outcome={phase === "done" ? "sent" : "cancelled"} />;
+  }
+
   if (phase === "denied") {
     return (
       <Terminal title="You declined the request">Nothing was signed or sent. You can close this tab.</Terminal>
@@ -1012,6 +957,30 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   }
 
   if (!request) return null;
+
+  if (transfer) {
+    return (
+      <TransferConfirmCard
+        review={transfer}
+        code={request.code}
+        remaining={remaining !== null ? formatCountdown(remaining) : null}
+        mustValidate={mustValidate}
+        acknowledged={acknowledged}
+        onAcknowledged={setAcknowledged}
+        error={error}
+        isSigning={phase === "signing"}
+        blocked={approveBlocked({
+          isSigning: phase === "signing",
+          mustValidate,
+          acknowledged,
+          unverifiable: null,
+          effectsAcknowledged,
+        })}
+        onApprove={onApprove}
+        onDeny={onDeny}
+      />
+    );
+  }
 
   return (
     <ApprovalCard

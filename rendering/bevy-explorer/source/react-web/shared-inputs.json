@@ -14334,7 +14334,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "1e8bd372bc0dc29c4717f759f17218a5c42099edefe217e5dacc883c76c67858"
+      "sha256": "12f30de68b29f77f2a37faff1a5c0effbeb9aa21eb86d74fb69f68e6cf3c72fa"
     },
     {
       "path": "library/ui/apps/hud/features/settings/KeyBindingsTab.module.css",
@@ -14378,7 +14378,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/sidebar/Sidebar.tsx",
-      "sha256": "35c3bad35d962b65db2abcd285a181adaffb593dcab267bebad05b9154b1bac5"
+      "sha256": "397d614dee8d3a44eb717090677f7dc9c940548e6610f246571300e27dd32844"
     },
     {
       "path": "library/ui/apps/hud/features/sidebar/inviteLink.ts",
@@ -14434,7 +14434,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/skybox/SkyboxMenu.tsx",
-      "sha256": "805eddab20276d3a98a290f677e4ec52e4a14892bca3ac312d00ec9e159d113e"
+      "sha256": "93368fbc3e520fea1609da3378ecc245023032453b86f2cbbfed2e5f55fc9d71"
     },
     {
       "path": "library/ui/apps/hud/features/startup/GuestOrSignUp.module.css",
@@ -14694,7 +14694,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/harness.tsx",
-      "sha256": "34566cd3efc3d4908b95844183ea34d768bf2a944cdde4268ec2aa8755821844"
+      "sha256": "28a01598754da96fc3270171e5b24af93b2cd553dba90b89b37f3c6afe152038"
     },
     {
       "path": "library/ui/apps/hud/test/hintsButton.test.tsx",
@@ -15146,7 +15146,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/skybox.test.tsx",
-      "sha256": "f94952f4edcae9b03179db9d739b48ee33194f586c515d37b373b22d1e84a4d9"
+      "sha256": "d6955eb2101a33e7aca1741fd0ca0c96dced6b734e6ac852fa10cbb3d38ec96d"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/systemActionShortcuts.test.tsx",
@@ -52057,6 +52057,21 @@
     {
       "from": "library/ui/apps/hud/test/hosted/signIn.clicks.test.tsx",
       "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/skybox.test.tsx",
+      "to": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/skybox.test.tsx",
+      "to": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/skybox.test.tsx",
+      "to": "library/ui/apps/hud/features/session/useEngineSession.ts",
       "kind": "test:runtime"
     },
     {

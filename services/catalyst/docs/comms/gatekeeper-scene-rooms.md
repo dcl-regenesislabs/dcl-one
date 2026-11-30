@@ -1,6 +1,6 @@
 # Gatekeeper scene room reads
 
-Two gatekeeper routes for the `multiplayer-hosting` controller: a strict roster of one scene
+Two gatekeeper routes for the `multiplayer` controller: a strict roster of one scene
 room, and the list of occupied scene rooms. The controller holds no LiveKit secret, so it cannot
 read LiveKit itself; the gatekeeper reads it and says so when it cannot. Ownership:
 [comms-crate.md](comms-crate.md). Proposed in this package; the owner accepts it at review.
@@ -25,20 +25,21 @@ realm players read from the node's `/about` and sign: `scene:<REALM_NAME>:<scene
 realm is the only shared realm read or listed. `scene:main:<sceneId>` on a node whose
 `REALM_NAME` is `other` is just another realm a player named, and is never read or listed; nor
 is `{realm}` = `other` a second name for Genesis City (400). A `REALM_NAME` that cannot name a
-Genesis room (world-shaped, with a `:`, or with surrounding whitespace) hosts no Genesis room.
+Genesis room (world-shaped, with a `:`, or with surrounding whitespace) hosts no Genesis room:
+its `main` rosters answer 503 `genesis-not-hosted` and the gatekeeper warns at startup.
 
 ## Authentication
 
 Both routes take a signed fetch (`x-identity-*` headers, crypto-middleware 6.x payload
 `get:<path>:<timestamp>:<metadata>`) by the wallet configured as `AUTHORITATIVE_SERVER_ADDRESS`,
-the same key and check as `POST /get-server-scene-adapter`. The signed path is the request path
-with its mount prefix (`/comms-gatekeeper/...`); the metadata is `{}`. The realm and scene are in
+the same key as `POST /get-server-scene-adapter`. The signed path is the request path with its
+mount prefix (`/comms-gatekeeper/...`), without the query; the metadata is `{}`. The realm and scene are in
 the path, so the signature covers them, but the payload lowercases the path: a signature also
 verifies for the same path in other case. The roster route therefore reads only canonical input
 (below), which closes the realm's case variants; a scene id that differs only in case is a
 different canonical id, so a captured signature can read that one roster within the signature
-window. Any other signer, an invalid or expired chain, or an unset
-`AUTHORITATIVE_SERVER_ADDRESS` is a 401.
+window. An invalid, missing or expired chain is a 401, a valid chain by any other wallet a 403,
+and an unset `AUTHORITATIVE_SERVER_ADDRESS` a 503 for every caller.
 
 The routes live in the gatekeeper router, under the controller's existing gatekeeper base
 (`<serve>/comms-gatekeeper`), and need no new secret. They share the adapter route's mount, so
@@ -50,7 +51,8 @@ read them.
 The wallets in the room of scene `sceneId` (the entity hash) in `realm`.
 
 - Input must already be canonical, otherwise 400, as `POST /get-server-scene-adapter` refuses
-  ids that parsing would change:
+  ids that parsing would change. Canonical `main` input on a node whose `REALM_NAME` cannot name
+  a Genesis room is a 503 `genesis-not-hosted`: the node's fault, never an empty room.
   - `realm` is `main` (Genesis City) or a world name in lowercase. Other shared realms are refused.
   - `sceneId` is unchanged by parsing (no surrounding whitespace), has no `:` and is not
     world-shaped (`*.eth`).
@@ -78,8 +80,9 @@ The wallets in the room of scene `sceneId` (the entity hash) in `realm`.
   error, any other 404 included. A 2xx without the `participants` array, or with a duplicate
   identity, is a malformed answer.
 
-## `GET /v1/scene-rooms`
+## `GET /v1/scene-rooms?occupied=true`
 
+The filter is required: without exactly `occupied=true` the answer is 400 `occupied-required`.
 Every canonical Genesis City (`scene:<REALM_NAME>:...`) or world scene room that LiveKit counts at least
 one participant in, from one LiveKit `ListRooms` call. A player chooses the realm a Genesis scene
 token names, so rooms of other shared realms are left out, as are rooms whose names the roster
@@ -99,8 +102,8 @@ route would refuse, lobbies, islands, voice and other rooms.
   room: `main` for a Genesis City room whatever `REALM_NAME` is.
 - `numParticipants` is LiveKit's `num_participants`: every identity, the authoritative server
   included, as LiveKit last updated it. A listed room is a candidate: before starting a pod, the
-  controller reads its strict roster. LiveKit writes the count even at zero, so a room without it
-  is a malformed answer (503).
+  controller reads its strict roster. A room without the count reads as `0` (proto3's default) and
+  is left out; the list only finds rooms to start, so this can delay a start, never cause a stop.
 - The list is complete or the answer is a 503; it is never partial. A 2xx without the `rooms`
   array is a malformed answer.
 
@@ -110,9 +113,15 @@ The gatekeeper error envelope, `{"error": "<label or message>", "message"?: "...
 
 | Status | Body | When | Controller action |
 |---|---|---|---|
-| 400 | `{"error": "Not a scene room"}` | the realm or scene does not name a canonical scene room | do not retry |
-| 401 | `{"error": "Access denied, ..."}` | unsigned, wrong signer, or no authoritative address configured | configuration fault |
+| 400 | `{"error": "Not a scene room"}` | the realm or scene is malformed (not canonical) | do not retry |
+| 400 | `{"error": "occupied-required", "message": "..."}` | the list without `occupied=true` | fix the request |
+| 401 | `{"error": "Access denied, invalid signed-fetch request"}` | unsigned, or an invalid or expired chain | configuration fault |
+| 403 | `{"error": "Access denied, invalid server public key"}` | a valid chain by a wallet other than `AUTHORITATIVE_SERVER_ADDRESS` | configuration fault |
+| 503 | `{"error": "authority-not-configured", "message": "..."}` | `AUTHORITATIVE_SERVER_ADDRESS` unset | keep the last known state |
+| 503 | `{"error": "genesis-not-hosted", "message": "..."}` | a canonical `main` roster on a node whose `REALM_NAME` cannot name a Genesis room (logged at startup) | keep the last known state |
 | 503 | `{"error": "livekit-unavailable", "message": "LiveKit could not be read"}` | LiveKit unconfigured, unreachable, timed out, a non-2xx answer (except the roster's missing-room 404, which is empty), or a malformed answer | keep the last known state: do not stamp a room empty, retry next pass |
+
+Every 503 carries `Retry-After: 1`.
 
 Each route makes one LiveKit call under the gatekeeper's 5 s admin deadline. The controller's
 5 s client timeout covers the whole request, so it usually fires first; either way the
@@ -125,7 +134,9 @@ longer is.
 
 - Outcome: the controller never stops a pod because LiveKit could not be read, and finds an
   occupied scene room it has no pod for within one reconciliation pass.
-- LiveKit shape, checked against `livekit-server` 1.13.11 in dev mode: `ListRooms` writes
+- LiveKit shape, checked against `livekit-server` 1.13.11 in dev mode (LiveKit Cloud is still to
+  be probed before production: `ListRooms` with an empty room, `ListParticipants` for a missing
+  and for an empty room): `ListRooms` writes
   `num_participants` (snake case, a number) for every room, `0` included; `ListParticipants` for
   a room that does not exist answers `200 {"participants": []}`; with no rooms, `ListRooms`
   answers `200 {"rooms": []}`. Upstream's psrpc path for `ListParticipants` answers a missing

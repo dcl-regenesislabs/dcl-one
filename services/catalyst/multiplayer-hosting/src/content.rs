@@ -264,12 +264,12 @@ impl ContentClient {
 
     async fn get(&self, url: &str) -> Result<Option<Value>, Unavailable> {
         let response = self.http.get(url).send().await;
-        read(response).await
+        counted(read(response).await)
     }
 
     async fn post(&self, url: &str, body: &Value) -> Result<Option<Value>, Unavailable> {
         let response = self.http.post(url).json(body).send().await;
-        read(response).await
+        counted(read(response).await)
     }
 }
 
@@ -290,6 +290,13 @@ fn urlencoding_path(segment: &str) -> String {
 /// A realm name a claim line can carry as is: 1 to 255 bytes, no control characters.
 pub fn is_realm_name(name: &str) -> bool {
     (1..=255).contains(&name.len()) && !name.chars().any(char::is_control)
+}
+
+fn counted<T>(result: Result<T, Unavailable>) -> Result<T, Unavailable> {
+    if result.is_err() {
+        crate::metrics::read_failure("content");
+    }
+    result
 }
 
 async fn read(

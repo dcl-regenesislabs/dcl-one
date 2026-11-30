@@ -74,6 +74,12 @@ impl Default for GenesisRoomRealm {
     }
 }
 
+/// The pod's metadata is in the schema this version writes; another version's pods are left
+/// alone, never read as malformed.
+pub fn is_known_schema(labels: &BTreeMap<String, String>) -> bool {
+    labels.get(LABEL_SCHEMA).map(String::as_str) == Some(SCHEMA)
+}
+
 /// The selector of every pod this controller manages.
 pub fn selector() -> String {
     format!("{LABEL_NAME}={APP_NAME},{LABEL_MANAGED_BY}={MANAGED_BY}")
@@ -183,7 +189,7 @@ impl Assignment {
         pod_name(&self.room, &self.entity_hash)
     }
 
-    /// The legacy telemetry scope: `world:<world>:<base>` or `genesis:<base>`.
+    /// The scene key telemetry and insights scope by: `world:<world>:<base>` or `genesis:<base>`.
     pub fn scene_key(&self) -> String {
         if let Some(world) = self.world() {
             format!("world:{world}:{}", self.base_parcel)
@@ -233,6 +239,7 @@ impl Assignment {
         let entity_hash = get(ANNOTATION_ENTITY_HASH)?;
         if labels.get(LABEL_ENTITY_HASH).map(String::as_str) != Some(entity_hash)
             || labels.get(LABEL_MANAGED_BY).map(String::as_str) != Some(MANAGED_BY)
+            || !is_known_schema(labels)
             || !is_entity_hash(entity_hash)
         {
             return None;

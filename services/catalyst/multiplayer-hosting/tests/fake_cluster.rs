@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -75,6 +75,8 @@ struct World {
     /// entity id -> the parcels the server holds it at (Genesis `pointers`, a world entry's
     /// `parcels`), when not the default
     footprints: HashMap<String, Vec<String>>,
+    /// The strict roster route alone answers with this status.
+    roster_status: Option<u16>,
     /// The gatekeeper refuses the room adapter with this status.
     adapter_refusal: Option<u16>,
 }
@@ -301,6 +303,9 @@ async fn scene_roster(
     if w.roster_missing {
         return status(404, "NotFound");
     }
+    if let Some(code) = w.roster_status {
+        return status(code, "roster");
+    }
     let Some(target) = Target::of(&realm, &scene, &w.node_realm) else {
         return status(400, "Not a scene room");
     };
@@ -311,7 +316,13 @@ async fn scene_roster(
         .into_response()
 }
 
-async fn occupied_rooms(State(w): State<Shared>) -> Response {
+async fn occupied_rooms(
+    State(w): State<Shared>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if query.get("occupied").map(String::as_str) != Some("true") {
+        return status(400, "occupied-required");
+    }
     let w = w.lock();
     if w.roster_down {
         return status(503, "livekit-unavailable");
@@ -326,14 +337,17 @@ async fn occupied_rooms(State(w): State<Shared>) -> Response {
         .map(|(id, (world, _))| (world.to_lowercase(), id.clone()));
     let rooms: Vec<Value> = genesis
         .chain(worlds)
-        .filter(|(realm, id)| {
-            room_key(&w, realm, id)
-                .and_then(|k| w.rooms.get(&k))
-                .is_some_and(|r| !r.is_empty())
-        })
         .filter_map(|(realm, id)| {
+            let wallets = room_key(&w, &realm, &id)
+                .and_then(|k| w.rooms.get(&k))
+                .map_or(0, Vec::len);
+            if wallets == 0 {
+                return None;
+            }
             let target = Target::of(&realm, &id, &w.node_realm)?;
-            Some(json!({"room": target.room, "realm": realm, "sceneId": id, "numParticipants": 2}))
+            // LiveKit counts the hosting pod's server participant too.
+            let count = wallets + usize::from(w.pods.contains_key(&target.pod_name()));
+            Some(json!({"room": target.room, "realm": realm, "sceneId": id, "numParticipants": count}))
         })
         .collect();
     Json(json!({"rooms": rooms})).into_response()
@@ -1964,3 +1978,47 @@ async fn a_refused_room_adapter_is_fatal_and_an_outage_is_retried() {
     );
 }
 
+/// A room LiveKit counts players in besides the host needs no strict roster; a roster the
+/// gatekeeper refuses (not a scene room) reads empty.
+#[tokio::test]
+async fn a_busy_room_skips_the_roster_and_a_refused_roster_reads_empty() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["annotations"][ANNOTATION_ROOM_EMPTY_SINCE] = json!("2026-01-01T00:00:00Z");
+    });
+    h.world.lock().roster_status = Some(503);
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_some());
+    assert!(
+        empty_since(&h, SCENE_A).is_null(),
+        "the busy room cleared the stamp"
+    );
+
+    h.world.lock().rooms.insert("1,2".into(), vec![]);
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["annotations"][ANNOTATION_ROOM_EMPTY_SINCE] = json!("2026-01-01T00:00:00Z");
+    });
+    h.world.lock().roster_status = Some(400);
+    h.controller.reconcile().await.unwrap();
+    assert!(
+        h.pod(SCENE_A).is_none(),
+        "a refused roster is an empty room"
+    );
+}
+
+/// A pod of another metadata schema is left to its own controller, never deleted as malformed.
+#[tokio::test]
+async fn a_pod_of_another_schema_is_left_alone() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    h.edit_pod(SCENE_A, |pod| {
+        pod["metadata"]["labels"]["hosting.decentraland.org/schema"] = json!("2");
+        pod["metadata"]["annotations"]
+            .as_object_mut()
+            .unwrap()
+            .remove("hosting.decentraland.org/urn");
+    });
+    h.controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_some());
+}

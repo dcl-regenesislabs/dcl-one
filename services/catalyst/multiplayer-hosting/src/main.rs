@@ -49,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(address = key.address(), "authoritative key loaded");
 
     let handle = metrics::install()?;
-    // Longer than the slowest pass: 200 pods behind 5 s content and roster deadlines.
+    // Longer than the slowest pass: 200 pods behind 5 s content and 8 s roster deadlines.
     let ready = Readiness::new(cli.reconcile_interval() * 3 + Duration::from_secs(300));
     tokio::spawn({
         let (handle, ready, bind) = (handle.clone(), ready.clone(), cli.metrics_bind);

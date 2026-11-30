@@ -10,7 +10,8 @@ use serde_json::Value;
 
 use crate::assignment::GENESIS_REALM;
 
-pub const TIMEOUT: Duration = Duration::from_secs(5);
+/// Over the gatekeeper's own 5 s LiveKit deadline, so its answer (an error included) arrives.
+pub const TIMEOUT: Duration = Duration::from_secs(8);
 pub const ADAPTER_PATH: &str = "/get-server-scene-adapter";
 /// The strict roster (`/{realm}/{sceneId}`) and the occupied list (#2801's contract,
 /// `docs/comms/gatekeeper-scene-rooms.md`).
@@ -133,6 +134,19 @@ impl Gatekeeper {
         scene_id: &str,
         room: &str,
     ) -> Result<Vec<String>, GatekeeperError> {
+        let roster = self.read_roster(realm, scene_id, room).await;
+        if matches!(roster, Err(GatekeeperError::Unavailable(_))) {
+            crate::metrics::read_failure("roster");
+        }
+        roster
+    }
+
+    async fn read_roster(
+        &self,
+        realm: &str,
+        scene_id: &str,
+        room: &str,
+    ) -> Result<Vec<String>, GatekeeperError> {
         let mut url = self.url(SCENE_ROOMS_PATH);
         url.path_segments_mut()
             .map_err(|_| GatekeeperError::Unavailable("the gatekeeper url has no path".into()))?
@@ -161,7 +175,18 @@ impl Gatekeeper {
     /// Every canonical scene room LiveKit counts a participant in, complete or an error. A
     /// listed room is a candidate only: its count includes the authoritative server.
     pub async fn occupied_rooms(&self) -> Result<Vec<SceneRoom>, GatekeeperError> {
-        let body = self.signed_get(self.url(SCENE_ROOMS_PATH)).await?;
+        let rooms = self.read_occupied_rooms().await;
+        if rooms.is_err() {
+            crate::metrics::read_failure("occupied");
+        }
+        rooms
+    }
+
+    async fn read_occupied_rooms(&self) -> Result<Vec<SceneRoom>, GatekeeperError> {
+        let mut url = self.url(SCENE_ROOMS_PATH);
+        // The signature covers the path only.
+        url.set_query(Some("occupied=true"));
+        let body = self.signed_get(url).await?;
         let rooms = body
             .get("rooms")
             .and_then(Value::as_array)
@@ -174,6 +199,7 @@ impl Gatekeeper {
                     room: field("room")?,
                     realm: field("realm")?,
                     scene_id: field("sceneId")?,
+                    num_participants: r.get("numParticipants")?.as_u64()?,
                 })
             })
             .collect::<Option<Vec<_>>>()
@@ -187,6 +213,8 @@ pub struct SceneRoom {
     pub room: String,
     pub realm: String,
     pub scene_id: String,
+    /// LiveKit's count, the authoritative server included.
+    pub num_participants: u64,
 }
 
 /// The metadata the gatekeeper reads the room from: `realmName` and `sceneId`, as the legacy

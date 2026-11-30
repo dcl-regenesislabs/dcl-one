@@ -1,7 +1,7 @@
 //! The controller's series, recorded through `dcl-metrics`:
 //!
-//! - `multiplayer_hosting_room_events_total{outcome}`: `handled`, `ignored`, `malformed`,
-//!   `dropped` (every handler busy), `pending_full` (a room not queued; the occupied list
+//! - `multiplayer_hosting_room_events_total{outcome}`: `handled`, `ignored`, `refused` (a scene
+//!   not hosted, without a cluster read), `malformed`, `dropped` (every handler busy), `pending_full` (a room not queued; the occupied list
 //!   retries it);
 //! - `multiplayer_hosting_starts_total{outcome}`: `created`, `exists`, `terminating`, `error`,
 //!   and each guard's refusal;

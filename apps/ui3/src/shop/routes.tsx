@@ -2,120 +2,68 @@
 import { lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
 import { Navigate, useLocation, useParams, useRoutes, type RouteObject } from "react-router";
 
+import { SHOP_ROUTES, type ShopPageId } from "@shop/route-pages";
 import { Spinner } from "@dcl/one-ui";
-import { SHOP_ALIASES, SHOP_BASE, resolveShopAliasTarget, type ShopAlias } from "@shop/route-aliases";
+import { SHOP_ALIASES, resolveShopAliasTarget, type ShopAlias } from "@shop/route-aliases";
 
 export { SHOP_ALIASES, SHOP_BASE, aliasTarget, renamedTarget, resolveShopAlias } from "@shop/route-aliases";
 export type { ShopAlias } from "@shop/route-aliases";
 
-export type ShopPageId =
-  | "overview"
-  | "items"
-  | "event"
-  | "itemDetail"
-  | "tokenDetail"
-  | "collection"
-  | "creator"
-  | "outfitStudioManage"
-  | "outfitStudioNew"
-  | "outfitStudioEdit"
-  | "outfitDetail"
-  | "storeSettings"
-  | "myItems"
-  | "myStore"
-  | "myFavorites"
-  | "favoriteList"
-  | "activity"
-  | "cart"
-  | "credits"
-  | "success"
-  | "lands"
-  | "names"
-  | "account"
-  | "settings"
-  | "rankings"
-  | "tokenSell"
-  | "tokenCancel"
-  | "tokenTransfer"
-  | "tokenBid"
-  | "tokenBids"
-  | "tokenManage"
-  | "tokenRent"
-  | "tokenBuyStatus"
-  | "itemBid"
-  | "itemBuyStatus"
-  | "notFound";
+export { shopPath } from "@shop/route-pages";
+export type { ShopPageId } from "@shop/route-pages";
 
-export type ShopPage = {
-  id: ShopPageId;
-  path: string;
-  module: string;
-  exportName: string;
-  title: string;
-};
+export type ShopPage = { id: ShopPageId; path: string; title: string; module: string; exportName: string };
 
-const page = (id: ShopPageId, path: string, module: string, title: string, exportName?: string): ShopPage => ({
-  id,
-  path,
-  module,
-  title,
-  exportName: exportName ?? module.replace(/^.*\//, "").replace(/\.tsx$/, ""),
-});
+function view(module: string, exportName = module.replace(/^.*\//, "").replace(/\.tsx$/, "")) {
+  return { module, exportName };
+}
 
-export const SHOP_PAGES: readonly ShopPage[] = [
-  page("overview", "overview", "./pages/Overview.tsx", "Overview"),
-  page("items", "items", "./pages/Items.tsx", "Browse Collectibles"),
-  page("event", "event", "./pages/Event.tsx", "Browse Collectibles"),
-  page("itemDetail", "item/:contractAddress/:itemId", "./pages/ItemDetail.tsx", "Item", "ItemDetailRoute"),
-  page("tokenDetail", "token/:contractAddress/:tokenId", "./pages/ItemDetail.tsx", "Item", "ItemDetailRoute"),
-  page("collection", "collection/:contractAddress", "./pages/Collection.tsx", "Collection"),
-  page("creator", "items/creator/:address", "./pages/Creator.tsx", "Creator"),
-  page("outfitStudioManage", "outfits/manage", "./pages/OutfitStudio.tsx", "Outfit Studio"),
-  page("outfitStudioNew", "outfits/new", "./pages/OutfitStudio.tsx", "Outfit Studio"),
-  page("outfitStudioEdit", "outfits/:id/edit", "./pages/OutfitStudio.tsx", "Outfit Studio"),
-  page("outfitDetail", "items/outfits/:id", "./pages/OutfitDetail.tsx", "Outfit"),
-  page("storeSettings", "store-settings", "./pages/StoreSettings.tsx", "Store Settings"),
-  page("myItems", "my-items", "./pages/MyItems.tsx", "My Items"),
-  page("myStore", "my-store", "./pages/MyStore.tsx", "My Store"),
-  page("myFavorites", "my-favorites", "./pages/MyFavorites.tsx", "My Favorites"),
-  page("favoriteList", "my-favorites/:listId", "./pages/FavoriteList.tsx", "Favorites list"),
-  page("activity", "activity", "./pages/Activity.tsx", "Activity"),
-  page("cart", "cart", "./pages/Cart.tsx", "Cart"),
-  page("credits", "credits", "./pages/Credits.tsx", "Buy Credits"),
-  page("success", "success", "./pages/Success.tsx", "Purchase Complete"),
-  page("lands", "lands", "./pages/Lands.tsx", "Land"),
-  page("names", "names", "./pages/Names.tsx", "Browse Collectibles"),
-  page("account", "accounts/:address", "./pages/Account.tsx", "Account"),
-  page("settings", "settings", "./pages/Settings.tsx", "Settings"),
-  page("rankings", "rankings", "./pages/Rankings.tsx", "Rankings"),
-  page("tokenSell", "token/:contractAddress/:tokenId/sell", "./pages/TokenSell.tsx", "Sell"),
-  page("tokenCancel", "token/:contractAddress/:tokenId/cancel", "./components/RemoveListingModal.tsx", "Cancel listing"),
-  page("tokenTransfer", "token/:contractAddress/:tokenId/transfer", "./pages/TokenTransfer.tsx", "Transfer"),
-  page("tokenBid", "token/:contractAddress/:tokenId/bid", "./pages/TokenBid.tsx", "Place a bid"),
-  page("tokenBids", "token/:contractAddress/:tokenId/bids", "./workflows/AcceptBid.tsx", "Bids"),
-  page("tokenManage", "token/:contractAddress/:tokenId/manage", "./pages/TokenManage.tsx", "Manage"),
-  page("tokenRent", "token/:contractAddress/:tokenId/rent", "./pages/TokenRent.tsx", "Rent"),
-  page("tokenBuyStatus", "token/:contractAddress/:tokenId/buy/status", "./pages/BuyStatus.tsx", "Purchase status"),
-  page("itemBid", "item/:contractAddress/:itemId/bid", "./pages/TokenBid.tsx", "Place a bid"),
-  page("itemBuyStatus", "item/:contractAddress/:itemId/buy/status", "./pages/BuyStatus.tsx", "Purchase status"),
-  page("notFound", "*", "./pages/NotFound.tsx", "Page Not Found"),
-];
+const PAGE_VIEWS = {
+  overview: view("./pages/Overview.tsx"),
+  items: view("./pages/Items.tsx"),
+  event: view("./pages/Event.tsx"),
+  itemDetail: view("./pages/ItemDetail.tsx", "ItemDetailRoute"),
+  tokenDetail: view("./pages/ItemDetail.tsx", "ItemDetailRoute"),
+  collection: view("./pages/Collection.tsx"),
+  creator: view("./pages/Creator.tsx"),
+  outfitStudioManage: view("./pages/OutfitStudio.tsx"),
+  outfitStudioNew: view("./pages/OutfitStudio.tsx"),
+  outfitStudioEdit: view("./pages/OutfitStudio.tsx"),
+  outfitDetail: view("./pages/OutfitDetail.tsx"),
+  storeSettings: view("./pages/StoreSettings.tsx"),
+  myItems: view("./pages/MyItems.tsx"),
+  myStore: view("./pages/MyStore.tsx"),
+  myFavorites: view("./pages/MyFavorites.tsx"),
+  favoriteList: view("./pages/FavoriteList.tsx"),
+  activity: view("./pages/Activity.tsx"),
+  cart: view("./pages/Cart.tsx"),
+  credits: view("./pages/Credits.tsx"),
+  success: view("./pages/Success.tsx"),
+  lands: view("./pages/Lands.tsx"),
+  names: view("./pages/Names.tsx"),
+  account: view("./pages/Account.tsx"),
+  settings: view("./pages/Settings.tsx"),
+  rankings: view("./pages/Rankings.tsx"),
+  tokenSell: view("./pages/TokenSell.tsx"),
+  tokenCancel: view("./components/RemoveListingModal.tsx"),
+  tokenTransfer: view("./pages/TokenTransfer.tsx"),
+  tokenBid: view("./pages/TokenBid.tsx"),
+  tokenBids: view("./workflows/AcceptBid.tsx"),
+  tokenManage: view("./pages/TokenManage.tsx"),
+  tokenRent: view("./pages/TokenRent.tsx"),
+  tokenBuyStatus: view("./pages/BuyStatus.tsx"),
+  itemBid: view("./pages/TokenBid.tsx"),
+  itemBuyStatus: view("./pages/BuyStatus.tsx"),
+  notFound: view("./pages/NotFound.tsx"),
+} satisfies Record<ShopPageId, ReturnType<typeof view>>;
+
+export const SHOP_PAGES: readonly ShopPage[] = SHOP_ROUTES.map((route) => ({ ...route, ...PAGE_VIEWS[route.id] }));
 
 export type ShopRouteOptions = {
   contracts?: { land: string; estate: string };
   iapMode?: () => boolean;
   fallback?: ReactNode;
 };
-
-export function shopPath(id: Exclude<ShopPageId, "notFound">, params: Record<string, string | number> = {}): string {
-  const found = SHOP_PAGES.find((p) => p.id === id)!;
-  const path = found.path.replace(/:([A-Za-z]+)/g, (_, name: string) => {
-    const value = params[name];
-    if (value === undefined) throw new TypeError(`missing :${name} for ${id}`);
-    return encodeURIComponent(String(value));
-  });
-  return `${SHOP_BASE}/${path}`;
-}
 
 type PageModule = { default?: ComponentType; [name: string]: unknown };
 

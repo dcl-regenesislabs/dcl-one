@@ -8,6 +8,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { createShopClient, hostApiOptions } from "@ui/shop/api";
+import { SHOP_ROUTES } from "@shop/route-pages";
 import { SHOP_PAGES } from "@ui/shop/routes";
 
 import { defaultShopSeo, type ShopPageData } from "@/data/lib/shop/pages";
@@ -75,12 +76,12 @@ describe("the /shop routes are ui3's route table", () => {
       if (onDisk) expect(source, `${page.id} renders @ui/shop/${module}`).toContain(`from "@ui/shop/${module}"`);
       else expect(source, `${page.id} renders the table's placeholder until ${page.module} exists`).toContain(`p.id === "${page.id}"`);
     }
-    const expected = new Set([...SHOP_PAGES.map((p) => (p.id === "notFound" ? "/shop/*" : `/shop/${p.path}`)), "/shop"]);
+    const expected = new Set([...SHOP_ROUTES.map((p) => (p.id === "notFound" ? "/shop/*" : `/shop/${p.path}`)), "/shop"]);
     expect([...byPattern.keys()].filter((p) => !expected.has(p))).toEqual([]);
   });
 
   it("every page renders on the server, signed out, with only its loader's head", () => {
-    for (const page of SHOP_PAGES) {
+    for (const page of SHOP_ROUTES) {
       const pattern = page.id === "notFound" ? "/shop/*" : `/shop/${page.path}`;
       const { mod } = byPattern.get(pattern)!;
       const data: ShopPageData = { page: page.id, seo: defaultShopSeo(page.id), queries: [] };

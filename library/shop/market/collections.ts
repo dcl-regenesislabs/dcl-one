@@ -105,13 +105,3 @@ export async function fetchCreatorSaleState(creator: string, c: ShopClient): Pro
   }
   return map;
 }
-
-/** Upstream `sanitizeCollectionName`: `dcl://neon_nights` reads "Neon Nights". */
-export function sanitizeCollectionName(name: string): string {
-  if (!name.startsWith("dcl://")) return name;
-  return name
-    .slice("dcl://".length)
-    .split("_")
-    .map((word) => (word ? word.charAt(0).toUpperCase() + word.slice(1) : ""))
-    .join(" ");
-}

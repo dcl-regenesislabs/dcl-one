@@ -17,7 +17,7 @@ import { CHAIN } from "@shop/model/chain";
 import { usdCents } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import { BOOK, storeMint } from "@shop/payment/fixtures";
-import type { OfferFetcher } from "../../cart/revalidate";
+import type { OfferFetcher } from "@shop/cart/revalidate";
 import BuyModal, { resetBuyNowCarts, splitReason } from "./BuyModal";
 import { readSplitHold, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine } from "../../checkout/purchase/splitHold";
 

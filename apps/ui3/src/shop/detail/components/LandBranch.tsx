@@ -24,10 +24,20 @@ import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { isEstateListingAffectedByUpgrade } from "../../land/estate";
 import { dateText, epochMs, manaText } from "../../land/format";
 import { distanceText, estateProximity, parcelProximity, proximityIndex, type Proximity } from "@shop/land/proximity";
-import { canBeClaimed, fetchRentalListings, hasRentalEnded, isOwnedBy, isRentalExecuted, isRentalOpen, maxPriceOfPeriods, rentalEndDate, type RentalListing } from "../../land/rentals";
+import {
+  canBeClaimed,
+  hasRentalEnded,
+  isOwnedBy,
+  isRentalExecuted,
+  isRentalOpen,
+  maxPriceOfPeriods,
+  rentalEndDate,
+  type RentalListing,
+} from "@shop/land/rentalTerms";
+import { fetchRentalListings } from "../../land/rentals";
 import { fetchBidsByAsset } from "@shop/market/lib/api";
 import type { Bid, Sale } from "@shop/market/lib/api";
-import { type Tiles } from "@shop/land/tiles";
+import type { Tiles } from "@shop/land/tiles";
 import { fetchTiles } from "../../land/tiles";
 import { sameAddress, shortAddress } from "@shop/model/address";
 import { parseManaWei, type ManaWei } from "@shop/model/money";

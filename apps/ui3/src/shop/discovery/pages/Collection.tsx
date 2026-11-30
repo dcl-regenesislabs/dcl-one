@@ -20,7 +20,7 @@ import { t } from "@shop/discovery/intl";
 import { SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { RARITIES, rarityLabel } from "@shop/discovery/lib/rarity";
-import { routeSegment } from "../lib/routes";
+import { routeSegment } from "@shop/discovery/lib/routes";
 import { EMOTE_FILTER_DEFAULTS, emoteFilterBindings } from "../lib/itemsGrid";
 
 import { fetchStore } from "../../seller/lib/store";

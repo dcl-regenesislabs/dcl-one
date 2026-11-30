@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import '@/data/lib/creators/test/setup'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { useMediaQuery } from '@dcl/one-ui'
+import { useMediaQuery } from './useMediaQuery'
 
 type Listener = (event: MediaQueryListEvent) => void
 

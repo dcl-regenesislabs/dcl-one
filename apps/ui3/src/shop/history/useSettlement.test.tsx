@@ -8,8 +8,8 @@ import { useSettlement } from "./useSettlement";
 // The ownership read, held by the test: each call keeps the signal it was given and answers only when that signal
 // aborts, with "not owned", as the real read does when its request is cancelled.
 const ownership = vi.hoisted(() => ({ signals: [] as (AbortSignal | undefined)[] }));
-vi.mock("../checkout/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../checkout/lib/api")>()),
+vi.mock("@shop/market/activityReads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@shop/market/activityReads")>()),
   fetchOwnsItem: (_owner: string, _contract: string, _itemId: string, _client: unknown, signal?: AbortSignal) => {
     ownership.signals.push(signal);
     return new Promise<boolean>((resolve) => signal?.addEventListener("abort", () => resolve(false), { once: true }));

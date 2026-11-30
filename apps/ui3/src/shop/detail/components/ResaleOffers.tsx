@@ -10,8 +10,7 @@ import { parseManaWei } from "@shop/model/money";
 import type { UnifiedListing } from "@shop/discovery/api";
 import { ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
-import { tokenRoute } from "../../discovery/lib/routes";
-
+import { tokenRoute } from "@shop/discovery/lib/routes";
 
 import { useListingsFreshness } from "../../discovery/hooks";
 import { fetchResaleTokenInfos, type ClassicOrder } from "@shop/detail/api";

@@ -4,8 +4,8 @@ import { browserPage } from "../../../test/browser/harness";
 
 const page = browserPage("/src/test/browser/assetCard.tsx", {
   aliases: true,
-  dedupe: ["viem"],
-  prebundle: ["react/jsx-runtime", "react-router", "viem"],
+  dedupe: ["viem", "zod"],
+  prebundle: ["react/jsx-runtime", "react-router", "viem", "zod"],
 });
 beforeAll(page.open, 120_000);
 afterAll(page.close);

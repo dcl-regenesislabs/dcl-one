@@ -28,8 +28,7 @@ import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { categoryIcon, genderIcon } from "../lib/itemIcons";
 import { isWearable, playingEmote } from "@shop/discovery/lib/outfit";
 import { rarityColor, rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
-import { detailRouteFor } from "../lib/routes";
-
+import { detailRouteFor } from "@shop/discovery/lib/routes";
 import { classifyOutfitItem, fetchOutfit, isListingUnavailable, outfitItemKey, outfitRadialGradient, thumbnailUrl, type Outfit, type OutfitItemState } from "./outfits";
 import "./outfitdetail.css";
 import { listingTypeFor } from "@shop/market/access-rule";

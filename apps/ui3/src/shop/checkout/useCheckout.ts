@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { partitionCart, type CartGroup, type CartPartition, type LineRefusal } from "@shop/cart/partition";
-import { useCartRevalidation, type LineChange, type OfferFetcher } from "../cart/revalidate";
+import { type LineChange, type OfferFetcher } from "@shop/cart/revalidate";
+import { useCartRevalidation } from "../cart/revalidate";
 import { checkoutSummary, type CheckoutSummary } from "@shop/cart/machine";
 import { useCart } from "../cart/store";
 import type { CartLine, PurchaseOffer, PurchaseState } from "@shop/model/purchase";

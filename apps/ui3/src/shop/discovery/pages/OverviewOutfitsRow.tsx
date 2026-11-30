@@ -14,7 +14,7 @@ import { formatCredits, formatCreditsFull } from "../components/PriceTag";
 import Icon from "../components/Icon";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { railGeometry, railPageFromGeometry, scrollRailToPage } from "../lib/pagedRail";
+import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
 import { useShopQuery } from "@dcl/one-ui";
 import carouselArrow from "../icons/carousel-arrow.svg?url";
 import { shopClient } from "../../api/host";

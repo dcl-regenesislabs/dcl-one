@@ -16,7 +16,8 @@ import { ShopSignInPanel } from "./SellerSignIn";
 import uploadIcon from "./assets/upload.svg?url";
 import "./sellerpages.css";
 import "./storesettings.css";
-import { draftFromStore, emptyStore, isValidLink, LINK_PREFIX, LINK_TYPES, saveStore, templateHash, type LinkType, type StoreDraft } from "../lib/store";
+import { draftFromStore, emptyStore, isValidLink, LINK_PREFIX, LINK_TYPES, type LinkType, type StoreDraft } from "@shop/market/creatorStore";
+import { saveStore, templateHash } from "../lib/store";
 
 const MAX_COVER_BYTES = 1_000_000;
 const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"];

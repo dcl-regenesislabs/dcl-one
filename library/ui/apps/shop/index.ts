@@ -31,5 +31,10 @@ export { ShopNotFoundView } from './ShopNotFoundView'
 export { ShopPurchaseReceipt } from './ShopPurchaseReceipt'
 export { ShopConfetti, ShopJumpInIcon } from './ShopCelebration'
 export { useInfiniteShopQuery, useShopQuery } from './useShopQuery'
-export { ShopCollectionHero, ShopCreatorBadge } from './ShopCollection'
+export {
+  ShopCollectionCard,
+  ShopCollectionHero,
+  ShopCollectionMosaic,
+  ShopCreatorBadge
+} from './ShopCollection'
 export { ShopFavoriteLists, ShopFavoritesView, ShopSavedItems } from './ShopFavorites'

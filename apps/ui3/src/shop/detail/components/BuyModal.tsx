@@ -41,7 +41,7 @@ import { EnsureQueryClient, ShopServicesProvider, useShopServices } from "../../
 import { useCheckout, type Blocker, type BlockerKind, type PurchasedLine } from "../../checkout/useCheckout";
 import { isIapMode } from "../../credits/iap";
 import { bindBuyNowTopUp, dropBuyNowTopUp, stashBuyNowTopUp, type BuyNowReturn } from "../../credits/returns";
-import { myItemsRouteFor } from "../../discovery/lib/routes";
+import { myItemsRouteFor } from "@shop/discovery/lib/routes";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { ShopConfetti, ShopJumpInIcon } from "@dcl/one-ui";
 import { creditsCeil, manaWei, ZERO_MANA } from "@shop/model/money";

@@ -7,16 +7,15 @@
 
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { fetchTransport } from "@web-core/auth/shopRequest";
-import { catalystBase } from "@web-core/catalyst/client";
 import { fetchCollection } from "@shop/discovery/api";
 import { fetchItemMeta, fetchPrimaryListingForItem, fetchTokenById, itemListingKey } from "@shop/detail/api";
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
-import { routeSegment } from "@ui/shop/discovery/lib/routes";
+import { routeSegment } from "@shop/discovery/lib/routes";
 import { dealsRequestedIn, itemsFilterDefaults, itemsGrid, itemsPageIndex, itemsPageRequest, itemsQuery } from "@shop/discovery/lib/itemsGrid";
 import { readUrlFilters } from "@shop/discovery/lib/urlFilters";
 import { REMOTE_FLAG, remoteFlagOn } from "@shop/discovery/lib/rolloutFlags";
-import { RAIL_KEYS, readDeals, readListings, readTrending } from "@ui/shop/discovery/pages/overviewRails";
+import { RAIL_KEYS, readDeals, readListings, readTrending } from "@shop/discovery/overviewRails";
 import type { ShopPageId } from "@shop/route-pages";
 
 import { catalystUrl, processEnv, publicPageUrl, type BaseEnv } from "../catalyst/bases";
@@ -39,7 +38,7 @@ function shopTarget(env: BaseEnv) {
 export function serverShopClient(env: BaseEnv = processEnv(), fetchImpl?: typeof fetch): ShopClient {
   const { base, mode, key } = shopTarget(env);
   if (fetchImpl || !shared || shared.key !== key) {
-    const client = createShopClient({ base: catalystBase(base), mode, signer: null, transport: fetchTransport(fetchImpl) });
+    const client = createShopClient({ base, mode, signer: null, transport: fetchTransport(fetchImpl) });
     if (fetchImpl) return client;
     shared = { key, client };
   }

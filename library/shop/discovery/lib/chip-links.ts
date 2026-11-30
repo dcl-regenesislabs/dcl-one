@@ -2,9 +2,9 @@
 // Browse links for the detail page's attribute chips: only attributes the grid can filter by get one,
 // spelled the way the grid writes its own URL. Gender has no filter, so it has no link.
 
-import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { SUBCAT_MAP } from "@shop/discovery/lib/categories";
-import { SHOP_BASE } from "@shop/route-aliases";
+import type { CatalogItem } from "./catalogItem";
+import { SUBCAT_MAP } from "./categories";
+import { SHOP_BASE } from "../../route-aliases";
 
 const SLOT_TO_SUBCATEGORY = new Map<string, string>(
   Object.entries(SUBCAT_MAP).flatMap(([key, slots]) => (slots.length === 1 ? [[slots[0]!, key] as [string, string]] : [])),

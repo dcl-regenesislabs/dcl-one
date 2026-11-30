@@ -6,7 +6,7 @@
 declare var console: { warn(...data: unknown[]): void };
 declare var TextEncoder: { new (): { encode(input?: string): Uint8Array } };
 // WHATWG URL: the client serializes a query with URLSearchParams (its encoding is the wire format) and signs the path
-// URL parses; the NAME browse reads its query back from a search string. Never fetch: the host's transport makes every
+// URL parses; browse and search read, update and clear URL filters. Never fetch: the host's transport makes every
 // request.
 declare var URL: { new (url: string, base?: string): { readonly pathname: string } };
 declare var URLSearchParams: {
@@ -17,6 +17,7 @@ declare var URLSearchParams: {
     get(name: string): string | null;
     getAll(name: string): string[];
     has(name: string): boolean;
+    delete(name: string): void;
     toString(): string;
     [Symbol.iterator](): IterableIterator<[name: string, value: string]>;
   };

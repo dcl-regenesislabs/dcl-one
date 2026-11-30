@@ -97,6 +97,10 @@ baseline needs the frozen clock. Its contract is tier-1, in `library/ui/apps/hud
 navigation, the reminder, the detail, share and jump), `eventsStore.test.ts` and
 `eventFormat.test.ts`; the bridge's requests are in `src/test/bridgeEvents.test.ts`.
 
+Not yet baselined: the Credits balance (`features/credits`: the lobby's Credits button, which changes the `lobby`
+baseline in `?mock=1`, and the amount in the navigation bar's Shop panel). Its contract is tier-1:
+`library/ui/apps/hud/test/credits.test.tsx` and `shopPanel.test.tsx`.
+
 Not yet baselined: the integrated-GPU guide (`features/gate/IntegratedGpuGuide.tsx`, opened over the
 lobby or world when the pre-boot probe sees an Intel adapter on Windows; `?mock=1&gpuGuide=1` forces
 it). Its contract is tier-1: `library/ui/apps/hud/test/integratedGpuGuide.test.tsx`, `library/explorer-core/lib/integratedGpu.test.ts`.
@@ -613,6 +617,30 @@ Expectations:
   `hosted/gallery.page.test.tsx` (paging, failures, the menu and its actions),
   `profile.passport.test.tsx` (passport photos) and `reelGrid.test.tsx` (rows, virtualization, menu
   placement); here, `src/test/bridgeGallery.test.ts` (the bridge's requests and replies).
+
+## Credits
+
+The account's Credits, where the host can read the balance as the signed-in account (`@hud-host`'s `credits`: the
+Sites `/play` web shell; null here outside `?mock=1`, whose fake host answers a fixed 1250). Expectations:
+
+- **Where the balance shows:** the navigation bar's Shop panel, beside BUY CREDITS, and the lobby's top bar, as
+  a button before Notifications (`features/credits/useCredits.ts`). Whole Credits with no thousands separator.
+  Nothing shows for a guest, for nobody, on a failed read, or until the first answer.
+- **When it is read:** as its surface shows (the panel opening, the lobby mounting), and again when the host says
+  it may have changed: on `/play`, a purchase in the in-world Shop succeeding (once for each, and not for a NAME's
+  rehearsal), and the page becoming visible again (Credits bought on the site's page in another tab). One read at
+  a time: changes while one is on its way come to one more read after it. An amount already shown stays while it
+  is read again and when that read answers none (the host's answer for a read that failed too), and goes with the
+  account it was read for; a change of phase alone reads nothing.
+- **What the read costs the shell:** the lobby reads at every start, so before the Shop's code is loaded the shell
+  answers `shop.balance` without it (`apps/ui3/src/play/shell/shop/balance.ts`: no purchase code, dialog or wallet),
+  and nobody and a guest get their answer with nothing loaded at all (`shell/mount.ts`). Once the Shop is loaded it
+  answers, with the same read.
+- **BUY CREDITS and the lobby's Credits** open the site's credits page in a new tab (`openCreditsPage`). Neither
+  reports a click: no event name for it has been checked against mobile's.
+- Tests: `library/ui/apps/hud/test/credits.test.tsx`, `shopPanel.test.tsx`; the `/play` host's side in
+  `apps/ui3/src/play/test/creditsHost.test.ts`, `shellBalance.test.ts` and `shellMount.test.ts`. Both surfaces show
+  in `?mock=1`, whose guest is shown the fixed balance all the same.
 
 ## Map
 

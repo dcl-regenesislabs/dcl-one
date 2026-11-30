@@ -30,7 +30,7 @@ import PriceTag, { formatCredits, formatCreditsFull } from "./PriceTag";
 import SaleTag from "./SaleTag";
 import { useShopQuery } from "../query";
 import { publicThumbnail, publicThumbnailSet, useThumbnailPublicBase } from "../../../data/thumbnail";
-import { sameOriginContentUrl } from "../../../data/catalyst/profile";
+import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import coin from "./assets/credits-coin.svg?url";
 import "./assetcard.css";
 

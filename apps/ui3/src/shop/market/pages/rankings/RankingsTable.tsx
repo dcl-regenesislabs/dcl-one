@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { useMediaQuery } from "../../../../data/hooks/useMediaQuery";
-import { fetchProfile, profileFaceUrl } from "../../../../data/catalyst/profile";
+import { fetchProfile, profileFaceUrl } from "@web-core/catalyst/profile";
 import Blockie from "../../../checkout/settings/Blockie";
 import { useManaRate } from "../../../credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";

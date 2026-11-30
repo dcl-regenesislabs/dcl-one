@@ -16,7 +16,7 @@
 
 import { encodeFunctionData } from 'viem'
 import type { Eip1193Provider } from '../../../data/auth/wallet'
-import { fetchProfile, mapProfile, profileFaceUrl } from '../../../data/catalyst/profile'
+import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import { settlementChainId } from '../../../shop/checkout/chain/config'
 import { readRemoteFlags } from '../../../shop/discovery/lib/remoteFlags'
 import { fetchToken } from '../../../shop/market/lib/api'

@@ -17,7 +17,7 @@ import styles from "./Chat.module.css";
 import { truncateIfAddress } from "../../data/format";
 import { sendFriendRequest } from "../../data/hooks/friendActions";
 import { useProfile } from "../../data/hooks/useProfile";
-import { profileFaceUrl } from "../../data/catalyst/profile";
+import { profileFaceUrl } from "@web-core/catalyst/profile";
 
 export type ChatIo = {
   chat: BridgeChatLine[];

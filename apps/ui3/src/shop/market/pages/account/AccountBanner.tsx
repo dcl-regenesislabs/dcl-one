@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { copyText } from "../../../../data/clipboard";
-import { fetchProfile, profileFaceUrl } from "../../../../data/catalyst/profile";
+import { fetchProfile, profileFaceUrl } from "@web-core/catalyst/profile";
 import { shopPath } from "../../../routes";
 import { fetchStore } from "../../../seller/lib/store";
 import discordIcon from "./icons/icon-discord.svg?url";

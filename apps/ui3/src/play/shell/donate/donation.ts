@@ -14,7 +14,7 @@
 
 import type { Eip1193Provider } from '../../../data/auth/wallet'
 import { catalystBase, forwardFailure, getJSON } from '../../../data/catalyst/client'
-import { fetchProfile, mapProfile, profileFaceUrl } from '../../../data/catalyst/profile'
+import { fetchProfile, mapProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import { encodeManaTransfer, fetchTipTarget, manaToWei, TIP_DELIVERY_WINDOW_MS, TIP_FORWARD_PATH, type TipTarget } from '../../../explorer/components/manaTip'
 import { settlementChainId } from '../../../shop/checkout/chain/config'
 import { readRemoteFlags } from '../../../shop/discovery/lib/remoteFlags'

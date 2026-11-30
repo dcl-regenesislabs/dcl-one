@@ -225,7 +225,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   it has stayed 10 seconds on a rung lower than it has told the player about, the HUD shows a
   message; a descent stops on several rungs on its way down, so this names where it ended. On the web a
   frame whose main schedules take longer than one refresh cannot get shorter by lowering
-  graphics, which the CPU check covers only when the CPU side is most of the frame. Where the
+  graphics, which the CPU check covers only when the CPU side is most of the frame. That check has
+  a known blind band: the CPU side counts as most of the frame from 85% of it, and on the web the
+  scene loop expands to fill about one target frame when scenes are busy, so frames between roughly
+  1.10 and 1.18 times the target can read as CPU-bound and are not acted on. Where the
   display's refresh is unknown (the web), a steady frame pinned at a common refresh period and
   over the target is taken as the display's rate and becomes the effective target, so a target
   above the display's is not chased; a frame clearly shorter than that period clears it. The

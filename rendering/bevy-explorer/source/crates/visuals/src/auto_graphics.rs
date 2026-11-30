@@ -20,7 +20,7 @@ use common::{
         UNCAPPED_FPS,
     },
 };
-use console::DoAddConsoleCommand;
+use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 use scene_runner::SceneLoopTiming;
 
 use crate::auto_graphics_stream::{
@@ -326,7 +326,23 @@ impl Plugin for AutoGraphicsPlugin {
             .add_plugins(AutoGraphicsStreamPlugin)
             .add_systems(Update, auto_adjust_graphics)
             .add_console_command::<AutoGraphicsStateCommand, _>(auto_graphics_state)
-            .add_console_command::<AutoGraphicsNoticeCommand, _>(auto_graphics_notice);
+            .add_console_command::<AutoGraphicsNoticeCommand, _>(auto_graphics_notice)
+            .add_debug_section(DebugSection {
+                title: "Auto Graphics",
+                query: "/auto_graphics_state",
+                fields: &[
+                    ("Enabled", "enabled"),
+                    ("Phase", "phase"),
+                    ("Rung", "rung"),
+                    ("Rungs", "rungs"),
+                    ("Shadows", "shadows"),
+                    ("Render scale", "renderScale"),
+                    ("Bloom", "bloom"),
+                    ("Messages raised", "notices"),
+                ],
+                actions: &[("Raise sample message", "/auto_graphics_notice")],
+                inputs: &[],
+            });
     }
 }
 

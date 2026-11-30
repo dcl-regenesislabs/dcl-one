@@ -65,7 +65,7 @@ import { pdpText } from "./copy";
 import PaymentPanel from "./components/PaymentPanel";
 import ResaleOffers from "./components/ResaleOffers";
 import { ItemOwners, LatestSales } from "./components/TradeHistory";
-import { itemIdFromTokenId } from "./lib/token-id";
+import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
 import { DialogBoundary, preloadable } from "./lib/preloadable";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchVrmExportBlocked } from "./lib/wearable-rules";

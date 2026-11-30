@@ -9,7 +9,7 @@ import { createShopClient, hostApiOptions, type ShopClient } from "@ui/shop/api"
 import { fetchCollection } from "@shop/discovery/api";
 import { fetchItemMeta, fetchPrimaryListingForItem, fetchTokenById, itemListingKey } from "@shop/detail/api";
 import { LAND_NETWORKS } from "@shop/land/contracts";
-import { itemIdFromTokenId } from "@ui/shop/detail/lib/token-id";
+import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
 import { routeSegment } from "@ui/shop/discovery/lib/routes";
 import { dealsRequestedIn, itemsFilterDefaults, itemsGrid, itemsPageIndex, itemsPageRequest, itemsQuery } from "@shop/discovery/lib/itemsGrid";
 import { readUrlFilters } from "@shop/discovery/lib/urlFilters";

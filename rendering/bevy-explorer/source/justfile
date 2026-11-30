@@ -37,15 +37,16 @@ wasm: ts-bindings
 ts-bindings:
     ./scripts/gen-ts-bindings.sh
 
-# bundle the react HUD page + bridge scene into assets/ (the files native runs from).
+# bundle the react HUD page + bridge scene + movement scene into assets/ (the files native runs from).
 # ts-bindings first so the TS the page + bridge scene import is regenerated from the Rust structs.
 bundle-native: ts-bindings
     cd react-web && {{pnpm}} install --frozen-lockfile --ignore-scripts
     cd react-web/bridge-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} --filter @dcl/hashing build
     cd react-web && {{pnpm}} run bundle:native
+    cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} run export-native
     mkdir -p target && touch target/.bundle-native-stamp
 
-# bundle only if react-web, its checked shared dependency graph,
+# bundle only if react-web, its checked shared dependency graph, the movement scene
 # or the Rust structs behind its generated types changed since the last successful bundle
 _bundle-native-if-stale:
     #!/usr/bin/env sh
@@ -60,7 +61,8 @@ _bundle-native-if-stale:
     if [ "$status" -eq 0 ] \
        && [ -f "$stamp" ] && [ -f assets/react-hud/app.html ] \
        && [ -f assets/bridge-scene/BevyExplorerUI/about ] \
-       && [ -z "$(find react-web crates/system_api_types -name node_modules -prune -o -type f -newer "$stamp" -print | head -n 1)" ]; then
+       && [ -f assets/movement-scene/MovementScene/about ] \
+       && [ -z "$(find react-web crates/system_api_types movement-scene/src movement-scene/assets movement-scene/scene.json -name node_modules -prune -o -type f -newer "$stamp" -print | head -n 1)" ]; then
         echo "HUD sources unchanged; skipping bundle (just bundle-native to force)"
     else
         just bundle-native

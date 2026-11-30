@@ -64,7 +64,9 @@ pub struct WebParam {
     pub doc: String,
 }
 
-/// The portable scene set that runs when `--portables` / `?portables=` is absent.
+/// The portable scene set that runs when `--portables` / `?portables=` is absent and neither the
+/// host page (web) nor the binary's directory (native) supplies the movement scene the build ships:
+/// the movement scene's world.
 pub const DEFAULT_PORTABLES: &str = "movecontroller.dcl.eth";
 
 /// The web-only half of a parameter's declaration, keyed by the [`LaunchOptions`] field.

@@ -1,0 +1,75 @@
+# ADR: The movement scene ships with the engine, like the bridge scene
+
+- Status: Accepted
+- Date: 2026-11-30
+
+## Context
+
+A portable scene, `rendering/bevy-explorer/source/movement-scene`, computes the local player's
+movement, and the engine runs it at startup unless `--portables` / `?portables=` names other
+scenes ([in-tree decision](2026-11-16-explorer-movement-scene-in-tree.md)). The engine loaded it
+from the world `movecontroller.dcl.eth`, which it resolves on the worlds content server of its base
+domain: decentraland.zone and decentraland.org each had their own copy, deployed by hand. Every
+client ran whatever its environment's world held, whatever its own engine version, and a pull
+request that changed the scene could be tried only by serving the scene locally and passing
+`?portables=`.
+
+The engine and the scene change together: a scene that uses an engine feature breaks an engine
+that lacks it, and the scene carries no code for older engines. The HUD's bridge scene has the
+same relation to the engine and already ships inside every build: a static export
+(`sdk-commands export-static`) in the web package and in the desktop bundle's `assets/`.
+
+## Decision
+
+**The scene ships in every build, as the bridge scene does.** The build exports it with
+`rendering/bevy-explorer/source/scripts/movement-scene-export.mjs` (the scene's `export-web` and
+`export-native` scripts): a production build, then a static realm `MovementScene` whose scene
+content url is relative (`../`), so it resolves beside the realm wherever the realm is served or
+read from. The export refuses Git LFS pointers in the scene's assets.
+
+- **Web.** `apps/bevy-explorer/build-web.py` exports it into the web app's
+  `movement-scene/static/`. The tested web app carries it to Sites (`tooling/play-artifact.py`
+  requires `movement-scene/static/MovementScene/about`, Sites serves it at `/play/movement-scene/`,
+  and `tooling/image-smoke.py` checks the served realm and entity against the build), and the CDN
+  package job copies it into the npm and CDN package beside the bridge scene.
+- **Desktop.** Bevy Explorer / Desktop exports it into `assets/movement-scene`, which every
+  package copies beside the executable.
+
+**Each host names the bundled scene as the default portable.** The engine's own default stays the
+world (`DEFAULT_PORTABLES`), for hosts that ship no export.
+
+- The web pages pass `portables` when the entry url has none: /play
+  (`apps/ui3/src/play/lib/engineLaunch.ts`) the realm under its own directory, beside the bridge
+  scene Sites serves; the standalone web app (`react-web/src/lib/engineLaunch.ts`) the realm under
+  its versioned base, beside its bridge scene. Its dev server has no export, so there the engine
+  keeps the world unless `?bundled` is given. The page's url sync (`deploy/web/engine/boot.js`)
+  omits this default from the address bar, as it omits its default ui scene.
+- The native binary uses `assets/movement-scene/MovementScene` when `--portables` is absent and
+  one of its HUD roots (the working directory, the checkout, the executable's directory) holds it,
+  as it finds the bridge scene (`src/main.rs`). Otherwise it loads the world.
+
+An explicit `--portables` / `?portables=` still replaces the default, so a scene under development
+is tried with its preview server as before.
+
+## Alternatives
+
+- **Deploy the world from CI with each environment's engine.** Zone would follow `main` and org
+  would need a manual deploy after each org rollout. It needs a deployment wallet and its secret
+  in the repository, leaves a window in which an environment runs a new engine with the old scene,
+  and still serves one scene to every client version of an environment, including installed
+  desktop clients.
+- **Publish pull request previews of the scene and add `?portables=` to the preview link.** It
+  covers previews only; with the scene in the build, every preview runs its own scene with no link
+  change.
+
+## Consequences
+
+- Every web build, preview and desktop release runs the movement scene of its own commit. A change
+  to the scene reaches users with the engine rollout that carries it, with no separate step.
+- A scene change rebuilds the web app and the desktop bundle, but not the WASM engine: the scene is
+  no engine input (`tooling/play-artifact.py`).
+- The web package and the desktop bundle are about 20 MB larger, mostly the scene's animations.
+- The world `movecontroller.dcl.eth` remains for clients that name it or ship no export: desktop
+  releases built before this change, the Creator Hub scene editor's own engine page, and the `dcl`
+  CLI's join links when it mirrors worlds locally. It is deployed by hand, separately from
+  releases.

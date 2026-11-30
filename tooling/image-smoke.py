@@ -164,6 +164,16 @@ def main():
         assert base == sites_url + '/play/bridge-scene/static/', 'Bridge content must resolve under this Sites origin'
         delivered = get(base + entity)
         assert delivered and delivered['sha256'] == play['files']['bridge-scene/static/' + entity], 'Bridge entity is not the compiled bundle'
+        # The engine's default portable on /play (MOVEMENT_SCENE, apps/ui3/src/play/lib/engineLaunch.ts):
+        # the realm as built, whose relative content url resolves beside it under /play/.
+        movement = 'movement-scene/static/'
+        realm = get(sites_url + '/play/' + movement + 'MovementScene/about', body=True)
+        assert realm and realm['sha256'] == play['files'][movement + 'MovementScene/about'], 'Sites must serve the bundled movement scene'
+        urn = realm['body']['configurations']['scenesUrn'][0]
+        entity, base = urn.removeprefix('urn:decentraland:entity:').split('?=&baseUrl=', 1)
+        assert base == '../', 'Movement scene content must resolve beside its realm'
+        delivered = get(sites_url + '/play/' + movement + entity)
+        assert delivered and delivered['sha256'] == play['files'][movement + entity], 'Movement scene entity is not the compiled bundle'
         docker('restart', db)
         wait_until(lambda: docker('exec', db, 'pg_isready', '-U', 'foundation', '-d', 'catalyst',
                                  '-h', '127.0.0.1', check=False).returncode == 0, 'restarted PostgreSQL')

@@ -1,7 +1,8 @@
 // How /play launches the web engine (the shared EngineHost reads it through `@hud-host`): every
 // launch param the engine's web param table lists, read from the entry url, the services this HUD
 // resolved for itself (lib/baseDomain.ts), the ui scene (our bundled bridge scene unless a link
-// overrode it, or the Creator Hub editor's), and the pinned engine artifact Sites serves.
+// overrode it, or the Creator Hub editor's), the portables (our bundled movement scene unless a link
+// named its own), and the pinned engine artifact Sites serves.
 import type { EngineLaunch } from '@explorer-core/hostContract'
 import { AUTOPILOT_PARAMS, launchOptionsFromUrl } from '@explorer-core/lib/webParams'
 import { trackAudioContexts } from './audioUnlock'
@@ -21,13 +22,19 @@ export function seedBridgeSession(): void {
   if (editor != null) (window as { __bridgeSession?: string }).__bridgeSession = editor
 }
 
+/** The movement scene of the engine artifact Sites serves (/play/movement-scene, beside the bridge
+ *  scene), so the engine runs the scene of its own build. */
+export const MOVEMENT_SCENE = new URL('movement-scene/static/MovementScene', PAGE_DIR).href
+
 export function engineLaunch(params: URLSearchParams): EngineLaunch {
   const editor = editorSession(bootMode().systemScene, location.hash)
+  // The autopilot's params are never handed over, on any host: /play has no benchmark run, and the
+  // keys stay out of the options altogether (not `false`), so an engine that predates them still launches.
+  const launch = launchOptionsFromUrl(params, AUTOPILOT_PARAMS)
   return {
-    // The autopilot's params are never handed over, on any host: /play has no benchmark run, and the
-    // keys stay out of the options altogether (not `false`), so an engine that predates them still launches.
     options: {
-      ...launchOptionsFromUrl(params, AUTOPILOT_PARAMS),
+      ...launch,
+      portables: launch.portables ?? MOVEMENT_SCENE,
       ...engineServiceOptions(),
       // the engine takes a bare value for a world name, so the editor scene goes as its full url
       systemScene: (() => {

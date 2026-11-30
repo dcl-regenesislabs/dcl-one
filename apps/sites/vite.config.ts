@@ -199,7 +199,7 @@ export function playWebDir(root = fileURLToPath(new URL("../..", import.meta.url
   return join(root, ".cache/play/current");
 }
 function servePlayWeb(): Plugin {
-  const served = new Set(["engine", "bridge-scene", "service_worker.js", "preview_realm.js", "sites-play.json"]);
+  const served = new Set(["engine", "bridge-scene", "movement-scene", "service_worker.js", "preview_realm.js", "sites-play.json"]);
   return {
     name: "serve-play-web",
     apply: "serve",

@@ -638,6 +638,11 @@ class PlayImportTests(unittest.TestCase):
         spec.loader.exec_module(smoke)
         entity = 'baf' + 'a' * 56
         self.write(f'build/bridge-scene/static/{entity}', '{"content": []}')
+        # The movement scene as scripts/movement-scene-export.mjs exports it: content beside the realm.
+        movement = 'baf' + 'b' * 56
+        self.write(f'build/movement-scene/static/{movement}', '{"content": []}')
+        self.write('build/movement-scene/static/MovementScene/about', json.dumps({'configurations': {
+            'scenesUrn': [f'urn:decentraland:entity:{movement}?=&baseUrl=../']}}))
         # A packaged avatar preview (rendering/avatar-preview/tools/package.py).
         script, module = 'preview.0123456789abcdef.js', 'pkg.fedcba9876543210/dcl_avatar_preview_bg.wasm'
         self.write('build/avatar-preview/index.html', f"<script>import('../assets/avatar-preview/{script}')</script>")
@@ -739,8 +744,28 @@ class PlayImportTests(unittest.TestCase):
         self.assertIn('/nix/store/fixture-cast-bot/bin/cast-bot', requested)
         self.assertIn('http://sites:5212/play/bridge/about', requested)
         self.assertIn(f'http://sites:5212/play/bridge-scene/static/{entity}', requested)
+        self.assertIn('http://sites:5212/play/movement-scene/static/MovementScene/about', requested)
+        self.assertIn(f'http://sites:5212/play/movement-scene/static/{movement}', requested)
+        # A realm other than the one built, or content elsewhere, fails the smoke.
+        about = 'http://sites:5212/play/movement-scene/static/MovementScene/about'
+        built = responses[about]
+        for broken, message in ((json.dumps({'configurations': {'scenesUrn': [
+                                    f'urn:decentraland:entity:{movement}?=&baseUrl=../']}, 'other': 1}).encode(),
+                                 'bundled movement scene'),):
+            with self.subTest(broken=broken), self.assertRaisesRegex(AssertionError, message):
+                responses[about] = broken
+                run()
+        responses[about] = built
         self.assertIn(f'Sites serves verified Bevy producer {SHA}', output.getvalue())
         self.assertIn('Image smoke passed:', output.getvalue())
+
+    def test_movement_scene_edits_rebuild_the_artifact_but_not_the_engine(self):
+        # The engine loads the scene's export (scripts/movement-scene-export.mjs); it compiles none of it.
+        engine = contract.engine_inputs(self.root)
+        self.write(contract.SOURCE + 'movement-scene/src/index.ts', 'export const step = 2;\n')
+        with self.assertRaisesRegex(ValueError, 'inputs differ'):
+            play.install(self.build)
+        self.assertEqual(engine, contract.engine_inputs(self.root))
 
     def test_tooling_only_async_edits_do_not_invalidate_shipped_web_inputs(self):
         artifact = contract.inputs(self.root)

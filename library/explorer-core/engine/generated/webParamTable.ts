@@ -210,7 +210,7 @@ export const WEB_PARAMS: WebParam[] = [
     "name": "portables",
     "kind": "string",
     "delivery": "launch",
-    "doc": "`;`-separated portable/startup scene sources; absent = `movecontroller.dcl.eth` (DEFAULT_PORTABLES)"
+    "doc": "`;`-separated portable/startup scene sources; absent = the movement scene shipped with the build (named by the host page on web, `assets/movement-scene` natively), else `movecontroller.dcl.eth` (DEFAULT_PORTABLES)"
   },
   {
     "name": "contentServer",

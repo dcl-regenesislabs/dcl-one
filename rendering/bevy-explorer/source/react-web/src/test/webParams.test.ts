@@ -1,7 +1,7 @@
 // DOMAIN: the engine's web param table as the HUD consumes it (lib/webParams.ts) — the boot config
 // is filled from it — and this front-end's launch gate over those params (lib/launchGate.ts).
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SERVICES, WEB_PARAMS } from '@explorer-core/engine/generated'
 import { launchOptionsFromUrl, webParam } from '@explorer-core/lib/webParams'
 import { untrustedLaunchParams } from '../lib/launchGate'
@@ -213,5 +213,30 @@ describe('untrustedLaunchParams', () => {
     } finally {
       window.history.replaceState(null, '', '/')
     }
+  })
+})
+
+describe('the default portables', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('is the movement scene the package ships, beside its bridge scene, unless the link names its own', async () => {
+    vi.stubEnv('PROD', true)
+    vi.resetModules()
+    const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
+    const { SYSTEM_SCENE } = await import('../lib/systemScene')
+    expect(MOVEMENT_SCENE).toBe(SYSTEM_SCENE.replace(/bridge-scene\/static\/BevyExplorerUI$/, 'movement-scene/static/MovementScene'))
+    expect(engineLaunch(new URLSearchParams('')).options.portables).toBe(MOVEMENT_SCENE)
+    expect(engineLaunch(new URLSearchParams('?portables=a;b')).options.portables).toBe('a;b')
+    // an empty value runs no portable at all
+    expect(engineLaunch(new URLSearchParams('?portables=')).options.portables).toBe('')
+  })
+
+  it("is left to the engine on the dev server, which has no export: the scene's world", async () => {
+    vi.resetModules()
+    const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
+    expect(MOVEMENT_SCENE).toBeUndefined()
+    expect(engineLaunch(new URLSearchParams('')).options.portables).toBeUndefined()
   })
 })

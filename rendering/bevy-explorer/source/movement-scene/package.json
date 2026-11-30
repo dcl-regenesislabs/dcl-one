@@ -13,6 +13,8 @@
   "scripts": {
     "build": "sdk-commands build --skip-install",
     "deploy": "sdk-commands deploy",
+    "export-native": "node ../scripts/movement-scene-export.mjs --native",
+    "export-web": "node ../scripts/movement-scene-export.mjs --web",
     "start": "sdk-commands start"
   },
   "packageManager": "pnpm@12.21.0"

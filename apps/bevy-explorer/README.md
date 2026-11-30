@@ -245,8 +245,8 @@ Before archiving `decentraland/bevy-explorer`, verify one `next` of each package
 
 ## Container runtime
 
-Web: port 8080, UID/GID 101; serves the app at `/` (a gateway must keep engine, bridge-scene and
-service-worker paths same-origin). Headless: UID/GID 1000, writable `/data` and `/tmp`; supply realm,
+Web: port 8080, UID/GID 101; serves the app at `/` (a gateway must keep engine, bridge-scene,
+movement-scene and service-worker paths same-origin). Headless: UID/GID 1000, writable `/data` and `/tmp`; supply realm,
 scene, admission and deployment settings explicitly (no Catalyst or LiveKit included).
 
 ## Headless scene metrics

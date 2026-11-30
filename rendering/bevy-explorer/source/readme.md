@@ -119,6 +119,7 @@ Doing it by hand instead of via `just`:
 cd react-web && corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts
 (cd bridge-scene && corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts && corepack pnpm@12.21.0 --filter @dcl/hashing build)
 corepack pnpm@12.21.0 run bundle:native && cd ..
+(cd movement-scene && corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts && corepack pnpm@12.21.0 run export-native)
 cargo build --release --package dcl_deno_ipc     # scene runtime sidecar
 cargo build --release                            # decentra-bevy + decentra-bevy-cef
 cargo run --release

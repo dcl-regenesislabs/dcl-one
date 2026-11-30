@@ -1,7 +1,8 @@
 // How react-web launches the web engine (the shared EngineHost reads it through `@hud-host`): every
 // launch param the engine's web param table lists, read from the entry url, the services this HUD
 // resolved for itself (lib/baseDomain.ts), the ui scene (our bundled bridge scene unless a link
-// overrode it), and the benchmark's switches where they count.
+// overrode it), the portables (our bundled movement scene unless a link named its own), and the
+// benchmark's switches where they count.
 import type { EngineLaunch } from '@explorer-core/hostContract'
 import { AUTOPILOT_PARAMS, launchOptionsFromUrl, type LaunchOptions } from '@explorer-core/lib/webParams'
 import { BASE_DOMAIN, GATEWAY, SERVICE_OVERRIDES } from './baseDomain'
@@ -28,6 +29,15 @@ export function entryEngineOptions(
   }
 }
 
+/** The movement scene this package ships (`deploy/web/movement-scene`, exported by the web build),
+ *  from the same base as the bridge scene, so the engine runs the scene of its own build. The dev
+ *  server has no export unless `?bundled`: there the engine keeps its own default, the scene's
+ *  world. */
+export const MOVEMENT_SCENE: string | undefined =
+  import.meta.env.PROD || new URLSearchParams(location.search).has('bundled')
+    ? new URL('movement-scene/static/MovementScene', new URL(import.meta.env.BASE_URL, PAGE_DIR)).href
+    : undefined
+
 /** This host's engine runs without a bridge session of its own. */
 export function seedBridgeSession(): void {}
 
@@ -36,6 +46,7 @@ export function engineLaunch(params: URLSearchParams): EngineLaunch {
   return {
     options: {
       ...launch,
+      portables: launch.portables ?? MOVEMENT_SCENE,
       ...SERVICE_OVERRIDES,
       ...(GATEWAY != null ? { gateway: GATEWAY.prefix } : {}),
       baseDomain: BASE_DOMAIN,

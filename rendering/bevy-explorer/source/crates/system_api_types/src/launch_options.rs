@@ -61,8 +61,9 @@ pub struct LaunchOptions {
     #[arg(long, value_name = "true|false", help_heading = SETTINGS)]
     pub log_fps: Option<bool>,
 
-    /// `;`-separated portable/startup scene sources; absent = `movecontroller.dcl.eth`
-    /// (DEFAULT_PORTABLES)
+    /// `;`-separated portable/startup scene sources; absent = the movement scene shipped with the
+    /// build (named by the host page on web, `assets/movement-scene` natively), else
+    /// `movecontroller.dcl.eth` (DEFAULT_PORTABLES)
     #[arg(long, value_name = "a;b", help_heading = SYSTEM_SCENES)]
     pub portables: Option<String>,
 

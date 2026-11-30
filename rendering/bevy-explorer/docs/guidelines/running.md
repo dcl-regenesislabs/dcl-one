@@ -114,6 +114,8 @@ corepack pnpm@12.21.0 --dir react-web install --frozen-lockfile --ignore-scripts
 corepack pnpm@12.21.0 --dir react-web/bridge-scene install --frozen-lockfile --ignore-scripts
 corepack pnpm@12.21.0 --dir react-web/bridge-scene --filter @dcl/hashing build
 corepack pnpm@12.21.0 --dir react-web run bundle:native
+corepack pnpm@12.21.0 --dir movement-scene install --frozen-lockfile --ignore-scripts
+corepack pnpm@12.21.0 --dir movement-scene run export-native
 cargo build --release --locked --package dcl_deno_ipc
 cargo build --release --locked
 ```
@@ -744,6 +746,9 @@ of the contract.
 - **The bridge scene's build output is not what the engine loads.** After any bridge-scene
   source change run `pnpm run export-native` (native) or `pnpm run bundle` (web) from
   `react-web/bridge-scene/`, or the client runs the stale scene from the exported folder.
+  The movement scene is the same: a native run loads `assets/movement-scene` when it exists
+  (`pnpm run export-native` in `movement-scene/`), else the world `movecontroller.dcl.eth`; to
+  run a scene under development without exporting, pass `--portables` with its preview server.
 - **Local SDK builds install through overrides, never `file:` paths** in a scene's
   `package.json`. The `@dcl/sdk` tarball carries internal `file:` references that break once
   moved.

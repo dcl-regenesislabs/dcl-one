@@ -39,3 +39,37 @@ on the ground in its reply (`src/vertical.ts`, `src/horizontal.ts`):
 
 It reads the ground with four casts a tick: the avatar's capsule and a ray down from the feet,
 the capsule along the facing (1.3m) and a ray down onto the tread past the face that cast finds.
+
+## Publication
+
+The scene ships with the engine, like the HUD's bridge scene
+([decision](../../../../docs/adr/2026-11-30-movement-scene-publication.md)): each build exports it
+as a static realm, `MovementScene`, and runs it as the default portable, so every build runs the
+scene of its own commit.
+
+- **Web.** `apps/bevy-explorer/build-web.py` runs `export-web` into the web app's
+  `movement-scene/static/`. Sites serves it at `/play/movement-scene/`, the CDN package carries it
+  beside the bridge scene, and the web pages name it when the url has no `?portables=`. A pull
+  request's web preview therefore runs that pull request's scene.
+- **Desktop.** Bevy Explorer / Desktop runs `export-native` into `assets/movement-scene`, which
+  the engine reads beside the executable when `--portables` is absent.
+
+Both scripts (`../scripts/movement-scene-export.mjs`) build the scene with `--production`, export
+it with its content url relative to the realm, and stop if an asset is still a Git LFS pointer:
+
+```sh
+git lfs pull --include "rendering/bevy-explorer/source/movement-scene/**"
+corepack pnpm@12.21.0 run export-native   # assets/movement-scene, for a native run of this checkout
+```
+
+A native run of a checkout without that export, and a host that ships none, load the world
+`movecontroller.dcl.eth` (`DEFAULT_PORTABLES` in `crates/system_api_types/src/web_params.rs`).
+That world is deployed by hand, separately from releases, once for each environment
+(`decentraland.zone` here, `decentraland.org` for the other):
+
+```sh
+corepack pnpm@12.21.0 exec sdk-commands deploy --target-content https://worlds-content-server.decentraland.zone
+```
+
+To try a change without exporting, serve the scene (`corepack pnpm@12.21.0 run start`) and pass
+its address with `--portables` or `?portables=`.

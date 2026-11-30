@@ -389,11 +389,14 @@ window.addEventListener('wheel', forwardWheelToEngine)
 const WORLDS_PREFIX = `${window.__serviceUrl('worldsServer')}/world/`
 // captured from the ENTRY url (later syncs rewrite location.search)
 const explicitSystemScene = new URLSearchParams(window.location.search).has('systemScene')
+const explicitPortables = new URLSearchParams(window.location.search).has('portables')
 // The values that mean "default" and are dropped from the url — the defaults only this page
 // knows (the engine already omits its own, e.g. the default portables). systemScene: null from the
 // engine = NO ui scene (systemScene=none); an explicit ?systemScene= boot override stays across
-// reloads, only the host's default scene is omitted. baseDomain: the host always passes the
-// resolved domain, so it is a url param only when it differs from what this origin derives.
+// reloads, only the host's default scene is omitted. portables: likewise, the host's default (the
+// movement scene its package ships) is omitted and an explicit ?portables= stays. baseDomain: the
+// host always passes the resolved domain, so it is a url param only when it differs from what this
+// origin derives.
 const urlValue = (name, value) => {
   switch (name) {
     case 'realm':
@@ -404,6 +407,8 @@ const urlValue = (name, value) => {
     case 'systemScene':
       value = value ?? 'none'
       return explicitSystemScene || value !== (config.systemScene ?? 'none') ? value : null
+    case 'portables':
+      return explicitPortables || value !== config.portables ? value : null
     default:
       return value
   }

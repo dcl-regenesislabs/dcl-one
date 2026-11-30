@@ -15,7 +15,6 @@ import type { Hex } from "viem";
 
 import { invalidateAfterPurchase } from "../../checkout/lib/after-purchase";
 import { Button, Modal } from "@dcl/one-ui";
-import { createPortal } from "react-dom";
 import { chainLabel, type ChainId } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { purchaseFailure, type PurchaseFailure, type WaitOptions } from "../../market/lib/tx";
@@ -126,8 +125,8 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
     }
   }
 
-  const dialog = (
-    <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="legacy-order-buy">
+  return (
+    <Modal embedded={portal === false} title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="legacy-order-buy">
       <div className="shop-orderbuy">
         {phase.kind === "success" ? (
           <>
@@ -192,6 +191,4 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
       </div>
     </Modal>
   );
-  if (portal === false) return dialog;
-  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }

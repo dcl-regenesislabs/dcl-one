@@ -709,45 +709,13 @@ fn a_file_with_its_data_inside_references_no_file() {
     assert!(uris_in_file([]));
     assert!(!uris_in_file([None, Some("textures/wood.png")]));
     assert!(!uris_in_file([Some("model.bin")]));
-    // without a comma the loader resolves it as a file
     assert!(!uris_in_file([Some("data:tex.png")]));
-}
-
-#[test]
-fn two_scenes_with_the_same_mesh_draw_one_copy() {
-    let mut app = app();
-    let roots = [scene_root(&mut app), scene_root(&mut app)];
-    let primitives = ["primitive_a", "primitive_b"];
-    for (root, primitive) in roots.into_iter().zip(primitives) {
-        spawn_container(&mut app, root, &["top", primitive]);
-        app.update();
-        // tracked by the asset server, as a loaded glTF's meshes are
-        let mesh = app.world().resource::<AssetServer>().add(triangle());
-        let node = node(&mut app, primitive);
-        app.world_mut().entity_mut(node).insert(Mesh3d(mesh));
-    }
-    for root in roots {
-        give_context(&mut app, root);
-    }
-    app.update();
-
-    let [a, b] = primitives.map(|primitive| {
-        let node = node(&mut app, primitive);
-        app.world().get::<Mesh3d>(node).expect("a mesh").id()
-    });
-    assert_eq!(a, b);
-    assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 1);
-    for root in roots {
-        let lookup = app.world().get::<SceneResourceLookup>(root).unwrap();
-        assert_eq!(lookup.mesh_ids_by_hash.len(), 1);
-    }
 }
 
 /// A container in `root` whose node `primitive` draws a new triangle, ready to be processed.
 fn spawn_triangle(app: &mut App, root: Entity, primitive: &str) -> Handle<Mesh> {
     spawn_container(app, root, &[&format!("top_{primitive}"), primitive]);
     app.update();
-    // tracked by the asset server, as a loaded glTF's meshes are
     let mesh = app.world().resource::<AssetServer>().add(triangle());
     let node = node(app, primitive);
     app.world_mut()
@@ -763,13 +731,35 @@ fn drawn_mesh(app: &mut App, primitive: &str) -> AssetId<Mesh> {
 }
 
 #[test]
+fn two_scenes_with_the_same_mesh_draw_one_copy() {
+    let mut app = app();
+    let roots = [scene_root(&mut app), scene_root(&mut app)];
+    let primitives = ["primitive_a", "primitive_b"];
+    for (root, primitive) in roots.into_iter().zip(primitives) {
+        spawn_triangle(&mut app, root, primitive);
+    }
+    for root in roots {
+        give_context(&mut app, root);
+    }
+    app.update();
+
+    let [a, b] = primitives.map(|primitive| drawn_mesh(&mut app, primitive));
+    assert_eq!(a, b);
+    assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 1);
+    for root in roots {
+        let lookup = app.world().get::<SceneResourceLookup>(root).unwrap();
+        assert_eq!(lookup.mesh_ids_by_hash.len(), 1);
+    }
+}
+
+#[test]
 fn without_a_salt_a_scene_takes_only_its_own_cached_mesh() {
     let mut app = app();
     // `getrandom` failing cannot be caused from a test
     app.world_mut().resource_mut::<SharedMeshes>().hash_salt = None;
     let [a, b] = [scene_root(&mut app), scene_root(&mut app)];
 
-    // scene A converts the triangle once and reuses that mesh for its second container
+    // scene A: two containers with the triangle
     spawn_triangle(&mut app, a, "a_first");
     spawn_triangle(&mut app, a, "a_second");
     give_context(&mut app, a);
@@ -777,15 +767,14 @@ fn without_a_salt_a_scene_takes_only_its_own_cached_mesh() {
     let a_mesh = drawn_mesh(&mut app, "a_first");
     assert_eq!(drawn_mesh(&mut app, "a_second"), a_mesh);
 
-    // scene B uses no mesh with that hash, so it converts its own, which replaces A's in the cache
+    // scene B: one container with the same triangle
     spawn_triangle(&mut app, b, "b_first");
     give_context(&mut app, b);
     app.update();
     let b_mesh = drawn_mesh(&mut app, "b_first");
     assert_ne!(b_mesh, a_mesh);
 
-    // a later container of A does not draw B's mesh. A's context is held back until the
-    // container's mesh is in place, so the container is processed with it
+    // a later container of A
     let context = app
         .world_mut()
         .entity_mut(a)
@@ -800,6 +789,108 @@ fn without_a_salt_a_scene_takes_only_its_own_cached_mesh() {
         .values()
         .any(|id| *id == a_later.id()));
     assert_eq!(drawn_mesh(&mut app, "a_later"), a_later.id());
+}
+
+/// [`app`] that also runs `update_gltf`, with an ipfs client that has nothing to read.
+fn update_app() -> App {
+    use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+
+    let mut app = app();
+    let ipfs = ipfs::IpfsResource {
+        inner: std::sync::Arc::new(ipfs::IpfsIo::new(
+            false,
+            Box::new(MemoryAssetReader {
+                root: Dir::default(),
+            }),
+            None,
+            Default::default(),
+            1,
+            tokio::sync::mpsc::unbounded_channel().0,
+        )),
+    };
+    app.init_asset::<ipfs::EntityDefinition>()
+        .init_asset::<Image>()
+        .init_resource::<SharedGltfs>()
+        .init_resource::<crate::ScenePointers>()
+        .init_resource::<crate::LiveScenes>()
+        .init_resource::<crate::PortableScenes>()
+        .insert_resource(ipfs)
+        .add_systems(Update, update_gltf);
+    app
+}
+
+/// A container in `root` whose model, a node named `name`, the asset server reports loaded, and
+/// whose definition is the source already acted on.
+fn spawn_loaded_container(app: &mut App, root: Entity, name: &str) -> Entity {
+    let mut model = World::new();
+    model.spawn((
+        Transform::default(),
+        Visibility::Inherited,
+        Name::new(name.to_owned()),
+    ));
+    let world = app.world_mut();
+    let h_scene = world.resource_mut::<Assets<Scene>>().add(Scene::new(model));
+    let h_gltf = world.resource::<AssetServer>().add(Gltf {
+        scenes: vec![h_scene.clone()],
+        named_scenes: HashMap::default(),
+        meshes: Vec::new(),
+        named_meshes: HashMap::default(),
+        materials: Vec::new(),
+        named_materials: HashMap::default(),
+        nodes: Vec::new(),
+        named_nodes: HashMap::default(),
+        skins: Vec::new(),
+        named_skins: HashMap::default(),
+        default_scene: Some(h_scene),
+        animations: Vec::new(),
+        named_animations: HashMap::default(),
+        source: None,
+    });
+    let definition = PbGltfContainer {
+        src: "model.glb".to_owned(),
+        ..Default::default()
+    };
+    world
+        .spawn((
+            SceneEntity {
+                root,
+                scene_id: SceneId(root),
+                id: SceneEntityId {
+                    id: 512,
+                    generation: 0,
+                },
+            },
+            GltfDefinition(definition.clone()),
+            GltfSource(definition),
+            GltfHandle(h_gltf),
+        ))
+        .id()
+}
+
+#[test]
+fn a_container_whose_definition_is_put_again_every_frame_is_spawned() {
+    let mut app = update_app();
+    let root = scene_root(&mut app);
+    give_context(&mut app, root);
+    let container = spawn_loaded_container(&mut app, root, "model_node");
+
+    // the same definition put again each frame
+    for _ in 0..3 {
+        let definition = app
+            .world()
+            .get::<GltfDefinition>(container)
+            .unwrap()
+            .0
+            .clone();
+        app.world_mut()
+            .entity_mut(container)
+            .insert(GltfDefinition(definition));
+        app.update();
+    }
+    assert!(matches!(
+        app.world().get::<GltfLoaded>(container),
+        Some(GltfLoaded(Some(_)))
+    ));
 }
 
 const URL: &str = "https://content.example/contents/bafkreimodel";
@@ -845,7 +936,12 @@ fn adopt(app: &mut App, h_gltf: &Handle<Gltf>, references_no_file: bool) -> Opti
     let asset_server = app.world().resource::<AssetServer>().clone();
     app.world_mut()
         .resource_mut::<SharedGltfs>()
-        .adopt(&asset_server, URL.to_owned(), h_gltf, references_no_file)
+        .adopt(
+            &asset_server,
+            GltfUrl(URL.to_owned()),
+            h_gltf,
+            references_no_file,
+        )
         .map(|h_shared| h_shared.id())
 }
 
@@ -863,9 +959,9 @@ fn scenes_that_load_a_model_at_the_same_time_end_on_the_first_copy() {
     let second = load_model(&mut app);
 
     assert_eq!(adopt(&mut app, &first, true), None);
-    // the second copy finished loading too: its container takes the first
+    // the second copy, loaded
     assert_eq!(adopt(&mut app, &second, true), Some(first.id()));
-    // the first copy, back for its next container, keeps itself
+    // the first copy, for another container
     assert_eq!(adopt(&mut app, &first, true), None);
     assert_eq!(app.world().resource::<SharedGltfs>().models(), 1);
 }
@@ -877,7 +973,7 @@ fn a_copy_that_loads_after_the_shared_one_goes_is_shared_instead() {
     assert_eq!(adopt(&mut app, &first, true), None);
     let second = load_model(&mut app);
 
-    // the scene that held the first copy lets it go while the second is still loading
+    // the first copy dropped while the second loads
     drop(first);
     assert_eq!(adopt(&mut app, &second, true), None);
 

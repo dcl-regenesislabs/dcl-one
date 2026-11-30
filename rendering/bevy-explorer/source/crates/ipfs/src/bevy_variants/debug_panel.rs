@@ -29,6 +29,10 @@ impl Plugin for BevyVariantsDebugPanelPlugin {
                     ),
                     ("Scene manifests", "manifests"),
                     ("Variants served (downloaded / from cache)", "served"),
+                    (
+                        "Texture and model reads from a variant, by content type",
+                        "loadsByKind",
+                    ),
                     ("Variants served by format", "servedByFormat"),
                     ("Fallbacks to the original", "fallbacks"),
                     (
@@ -100,6 +104,20 @@ pub(super) fn snapshot(
         .collect();
     manifests.sort();
 
+    let loads_by_kind = session
+        .load_counts()
+        .iter()
+        .map(|(kind, counts)| {
+            format!(
+                "{}: {} of {}",
+                kind.name(),
+                counts.variant_load_count,
+                counts.load_count
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
     let session = session.lock();
     let state = match (&route.base, &session.disabled, config.reported_bc()) {
         (Base::Off, _, _) => "off".to_owned(),
@@ -134,6 +152,7 @@ pub(super) fn snapshot(
         "manifestCounts": counts,
         "manifests": (!manifests.is_empty()).then(|| manifests.join("\n")),
         "served": [session.downloaded, session.cached],
+        "loadsByKind": loads_by_kind,
         "servedByFormat": (!session.served_by_format.is_empty()).then(|| {
             session
                 .served_by_format

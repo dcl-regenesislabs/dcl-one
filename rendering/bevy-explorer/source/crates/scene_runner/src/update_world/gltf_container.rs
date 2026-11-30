@@ -318,10 +318,15 @@ fn extras_collider_mask(extras: &str) -> Option<u32> {
 #[derive(Component)]
 pub struct GltfHandle(Handle<Gltf>);
 
-/// The glTF assets scenes share, by the url their file's bytes are read from
-/// (`IpfsIo::immutable_source_url`). It holds only assets whose file references no other file.
+/// The url a glTF file's bytes are read from, when every read of it gives the same bytes
+/// (`IpfsIo::immutable_source_url`): two models with the same `GltfUrl` hold the same file.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct GltfUrl(String);
+
+/// The glTF assets scenes share, by their [`GltfUrl`]. It holds only assets whose file
+/// references no other file.
 #[derive(Resource, Default)]
-pub(crate) struct SharedGltfs(HashMap<String, AssetId<Gltf>>);
+pub(crate) struct SharedGltfs(HashMap<GltfUrl, AssetId<Gltf>>);
 
 impl SharedGltfs {
     /// The number of models scenes can share.
@@ -335,7 +340,7 @@ impl SharedGltfs {
     fn adopt(
         &mut self,
         asset_server: &AssetServer,
-        url: String,
+        url: GltfUrl,
         h_gltf: &Handle<Gltf>,
         references_no_file: bool,
     ) -> Option<Handle<Gltf>> {
@@ -521,6 +526,7 @@ fn update_gltf(
             &GltfHandle,
             Ref<GltfDefinition>,
             Option<&GltfPart>,
+            Option<&GltfSource>,
         ),
         (With<GltfDefinition>, Without<GltfLoaded>),
     >,
@@ -621,11 +627,12 @@ fn update_gltf(
         } else {
             RenderAssetTransferPriority::Priority(0)
         };
-        // the shared asset for this file's url, when one is loaded; never for a colliders part
-        let shared = (part != Some(&GltfPart::Colliders))
+        // the shared asset for this file's url, when one is loaded; never for a colliders part.
+        // The url costs a blocking context read, so it is taken only while a model is shared
+        let shared = (part != Some(&GltfPart::Colliders) && !shared_gltfs.0.is_empty())
             .then(|| ipfas.content_file_source_url(&gltf.0.src, content_hash))
             .flatten()
-            .and_then(|url| shared_gltfs.0.get(&url).copied())
+            .and_then(|url| shared_gltfs.0.get(&GltfUrl(url)).copied())
             .and_then(|id| ipfas.asset_server().get_id_handle(id));
         let h_gltf = if part == Some(&GltfPart::Colliders) {
             Ok(
@@ -664,9 +671,11 @@ fn update_gltf(
             .remove::<GltfLoaded>();
     }
 
-    for (ent, scene_ent, h_gltf, def, part) in unprocessed_gltfs.iter() {
-        // a changed definition has its new model queued above; this handle is the old one
-        if def.is_changed() {
+    for (ent, scene_ent, h_gltf, def, part, source) in unprocessed_gltfs.iter() {
+        // a definition that differs from the source acted on has its new model queued above, so
+        // this handle is the old one. The source is written by deferred commands, so it still
+        // holds the previous value this frame. An equal value put again keeps its handle
+        if def.is_changed() && source.is_none_or(|source| source.0 != def.0) {
             continue;
         }
         match ipfas.load_state(h_gltf.0.id()) {
@@ -696,13 +705,12 @@ fn update_gltf(
         };
         let gltf_scene_handle = gltf.default_scene.as_ref();
 
-        // a loaded copy of a shared file is swapped for the shared asset; the first copy of a
-        // file that references no other becomes the shared one
         let id = h_gltf.0.id();
         let url = (part != Some(&GltfPart::Colliders))
             .then(|| ipfas.asset_server().get_path(id))
             .flatten()
-            .and_then(|path| ipfas.ipfs().immutable_source_url(path.path()));
+            .and_then(|path| ipfas.ipfs().immutable_source_url(path.path()))
+            .map(GltfUrl);
         if let Some(url) = url {
             if let Some(h_shared) = shared_gltfs.adopt(
                 ipfas.asset_server(),

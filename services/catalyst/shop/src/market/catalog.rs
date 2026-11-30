@@ -1114,6 +1114,11 @@ fn build_polygon_listing_rank(
         _ => ("", " AND NOT ranked.has_store_offer"),
     };
     // nft_index::FOLD_NFT_SQL derives Polygon item_id from these token bits.
+    // Each live order's item is computed once, behind an `OFFSET 0` fence,
+    // and joined to the candidates by hash. Without the fence the planner
+    // may reach orders per candidate through the contract index: on a page
+    // with few candidates (emotes), every candidate rescans its contract's
+    // whole open book.
     b.push(&format!(
         "SELECT 'matic'::text AS network, g.contract_address, g.item_id,
                 1::bigint AS listings_count, chosen.price AS min_price,
@@ -1121,12 +1126,18 @@ fn build_polygon_listing_rank(
          FROM (
              SELECT o.contract_address, ranked.item_id,
                     array_agg(ROW(o.token_id, o.seller::text, o.price, o.created_at){priority}) AS orders
-             FROM shop.legacy_order o
-             JOIN shop.collections c ON c.network = o.network AND c.contract_address = o.contract_address
-             JOIN listing_rank_items ranked ON ranked.network = o.network
+             FROM (
+                 SELECT o.contract_address, o.token_id, o.seller, o.price, o.created_at,
+                        div(o.token_id, {ITEM_ID_SHIFT}::numeric) AS item_id
+                 FROM shop.legacy_order o
+                 JOIN shop.collections c ON c.network = o.network AND c.contract_address = o.contract_address
+                 WHERE {live}
+                 OFFSET 0
+             ) o
+             JOIN listing_rank_items ranked ON ranked.network = 'matic'
                  AND ranked.contract_address = o.contract_address
-                 AND ranked.item_id = div(o.token_id, {ITEM_ID_SHIFT}::numeric)
-             WHERE {live}{membership}
+                 AND ranked.item_id = o.item_id
+             WHERE true{membership}
              GROUP BY o.contract_address, ranked.item_id
          ) g
          JOIN LATERAL (

@@ -1,4 +1,4 @@
-//! `POST /internal/multiplayer/v1/credentials` (channels contract "Mint endpoint"). The caller
+//! `POST /internal/multiplayer/v1/credentials` (channels contract "Credentials endpoint"). The caller
 //! names no scene: its projected service account token is resolved by a TokenReview to a pod,
 //! and the controller mints only for the scene written on that pod, after checking the pod is
 //! one it created, not terminating, still specified with the digest-pinned images recorded on it

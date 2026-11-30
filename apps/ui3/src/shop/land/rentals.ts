@@ -15,6 +15,7 @@ import {
   type PeriodOption,
   type RentalStatus,
 } from "@shop/land/rentalTerms";
+import { unwrapRentalResponse } from "@shop/land/rentalListings";
 import { parseAbi, parseUnits, type Hex } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
@@ -55,53 +56,9 @@ export function generateECDSASignatureWithValidV(signature: string): string {
 
 // ---- the signatures server, through the one Shop client ----
 
-type Envelope<T> = { ok?: boolean; data?: T; message?: string; error?: string };
-
-function unwrap<T>(body: unknown): T {
-  const env = body as Envelope<T> | null;
-  if (env && typeof env === "object" && "ok" in env) {
-    if (env.ok && env.data !== undefined) return env.data;
-    throw new Error(env.message ?? env.error ?? "The rentals service refused the request.");
-  }
-  return body as T;
-}
-
-export type RentalListingsQuery = {
-  nftIds?: string[];
-  lessor?: string;
-  tenant?: string;
-  tokenId?: string;
-  contractAddresses?: string[];
-  status?: RentalStatus[];
-  category?: "parcel" | "estate";
-  rentalDays?: number[];
-  sortBy?: string;
-  sortDirection?: "asc" | "desc";
-  page?: number;
-  limit?: number;
-};
-
-export async function fetchRentalListings(
-  query: RentalListingsQuery,
-  opts: { client?: ShopClient; signal?: AbortSignal } = {},
-): Promise<{ results: RentalListing[]; total: number }> {
-  const client = opts.client ?? shopClient();
-  const body = await client.rentals.listings<unknown>(query as never, { signal: opts.signal });
-  const data = unwrap<{ results?: RentalListing[]; total?: number }>(body);
-  return { results: data.results ?? [], total: data.total ?? 0 };
-}
-
 export async function refreshRentalListing(id: string, opts: { client?: ShopClient } = {}): Promise<RentalListing> {
   const client = opts.client ?? shopClient();
-  return unwrap<RentalListing>(await client.rentals.update<unknown>(id, undefined));
-}
-
-export async function fetchRentalListingPrices(
-  filters: Omit<RentalListingsQuery, "rentalDays"> & { rentalDays?: number[] },
-  opts: { client?: ShopClient; signal?: AbortSignal } = {},
-): Promise<Record<string, number>> {
-  const client = opts.client ?? shopClient();
-  return unwrap<Record<string, number>>(await client.rentals.prices<unknown>(filters as never, { signal: opts.signal }));
+  return unwrapRentalResponse<RentalListing>(await client.rentals.update<unknown>(id, undefined));
 }
 
 export type RentalListingCreation = {
@@ -233,7 +190,7 @@ export async function upsertRental(input: UpsertRentalInput): Promise<RentalList
     target: ZERO_ADDRESS,
   };
   const client = input.client ?? shopClient();
-  return unwrap<RentalListing>(await client.rentals.create<unknown>(creation));
+  return unwrapRentalResponse<RentalListing>(await client.rentals.create<unknown>(creation));
 }
 
 export type RentalTxStage = ApprovalStage | "awaiting-confirmation" | "confirming" | "indexing";

@@ -121,7 +121,7 @@ impl Plugin for SceneDebugPanelPlugin {
                     ),
                     #[cfg(not(target_arch = "wasm32"))]
                     (
-                        "Current native ArrayBuffer bytes (budgeted)",
+                        "Current native budgeted ArrayBuffer allocation (bytes)",
                         "arrayBuffers",
                     ),
                     #[cfg(not(target_arch = "wasm32"))]

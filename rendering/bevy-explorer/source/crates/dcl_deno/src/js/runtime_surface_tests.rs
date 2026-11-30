@@ -560,8 +560,7 @@ fn a_scene_past_its_array_buffer_budget_is_terminated() {
     });
 }
 
-/// A large request past twice the budget returns a `RangeError`. The allocator requests
-/// scene termination when it refuses the allocation.
+/// Refusing a large request past twice the budget requests scene termination immediately.
 #[test]
 fn an_array_buffer_past_the_ceiling_is_refused() {
     run_in_child("an_array_buffer_past_the_ceiling_is_refused", || {
@@ -570,11 +569,17 @@ fn an_array_buffer_past_the_ceiling_is_refused() {
             &mut runtime,
             "let refused; try { new ArrayBuffer(65 << 20); } catch (e) { refused = e.name; } refused"
                 .to_owned(),
-        )
-        .unwrap();
-        assert_eq!(outcome, "RangeError");
+        );
+        // V8 can deliver the pending termination before the catch block returns.
+        assert!(
+            matches!(outcome.as_deref(), Ok("RangeError"))
+                || outcome.as_ref().is_err_and(|e| e.contains("terminated")),
+            "{outcome:?}"
+        );
         assert!(kill_flag.killed());
         assert!(budget.used() < MIB, "{}", budget.used());
+        drop(runtime);
+        assert_eq!(budget.used(), 0);
         "refused".to_owned()
     });
 }
@@ -585,7 +590,9 @@ fn host_buffers_near_the_ceiling_end_at_most_the_scene() {
     run_in_child("host_buffers_near_the_ceiling_end_at_most_the_scene", || {
         let handle = RT.with(|rt| rt.handle().clone());
         let _guard = handle.enter();
-        for (copy, ends_scene) in [
+        // Some copies bypass the allocator today. For those, completion and clean
+        // termination are both valid outcomes as accounting expands.
+        for (copy, must_terminate) in [
             ("await new Request('https://a/', { method: 'POST', body: 'x'.repeat(40 << 20) }).arrayBuffer()", false),
             ("new TextEncoder().encode('x'.repeat(40 << 20))", false),
             ("await (await new Request('https://a/', { method: 'POST', body: 'x'.repeat(40 << 20) }).blob()).arrayBuffer()", true),
@@ -610,8 +617,7 @@ fn host_buffers_near_the_ceiling_end_at_most_the_scene() {
                 .map_err(|e| e.to_string())?;
                 eval(&mut runtime, "String(globalThis.__outcome)".to_owned())
             });
-            // Copies adopted from Rust may also terminate the scene once the budget counts them.
-            if ends_scene || kill_flag.killed() {
+            if must_terminate || kill_flag.killed() {
                 assert!(
                     finished.as_ref().is_err_and(|e| e.contains("terminated")) && kill_flag.killed(),
                     "{copy}: {finished:?}"

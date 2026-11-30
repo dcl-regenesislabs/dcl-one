@@ -69,6 +69,7 @@
         "optimize": "Optimize",
         "play": "Play",
         "publish": "Publish",
+        "refresh": "Reload scene from disk",
         "preview_options": {
           "title": "Play Options",
           "client": {

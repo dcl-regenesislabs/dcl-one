@@ -69,6 +69,7 @@
         "optimize": "Optimizar",
         "play": "Jugar",
         "publish": "Publicar",
+        "refresh": "Recargar escena desde disco",
         "preview_options": {
           "title": "Opciones de Juego",
           "client": {

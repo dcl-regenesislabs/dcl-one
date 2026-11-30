@@ -235,7 +235,7 @@ export function EditorPage() {
   // screen can offer Back + Open code + the error message (#1380).
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
-  // A renderer switch reloads the inspector iframe in place.
+  // A "Reload scene from disk" or a renderer switch reloads the inspector iframe in place.
   // The iframe paints black until its content boots (a long wait under Bevy, #1652), so we
   // cover it with the loader until the inspector reports its scene RPC server ready again.
   const [isReloadingInspector, setIsReloadingInspector] = useState(false);
@@ -350,6 +350,19 @@ export function EditorPage() {
     [project, updateScene, featureFlags, markSceneEdited],
   );
 
+  // Babylon only: under Bevy the viewport toolbar's Reload, beside Run, takes this place.
+  const handleRefresh = useCallback(() => {
+    const rpc = iframeRef.current;
+    if (!rpc) return;
+    const { iframe } = rpc;
+    const { src } = iframe;
+    setIsReloadingInspector(true);
+    setReloadTimedOut(false);
+    rpc.dispose();
+    iframeRef.current = undefined;
+    iframe.src = src;
+  }, []);
+
   const handleRetryRealm = useCallback(() => {
     const path = project?.path;
     if (!path) return;
@@ -373,7 +386,7 @@ export function EditorPage() {
   }, []);
 
   // Switching the renderer setting rebuilds the iframe URL, reloading it in place — cover the
-  // black frame with the loader until the inspector is ready again (Bevy→desktop, #1652).
+  // black frame with the loader the same way a manual reload does (Bevy→desktop, #1652).
   const prevRendererRef = useRef(settings.renderer);
   useEffect(() => {
     if (prevRendererRef.current === settings.renderer) return;
@@ -875,6 +888,22 @@ export function EditorPage() {
               </div>
               <div className="title">{project.title}</div>
               <SaveStatus status={saveStatus} />
+              {!useBevy && (
+                <Tooltip
+                  label={t('editor.header.actions.refresh')}
+                  side="bottom"
+                  portal
+                  className="refresh-tip"
+                >
+                  <div
+                    className="refresh"
+                    onClick={handleRefresh}
+                    aria-label="refresh-inspector"
+                  >
+                    <RefreshIcon />
+                  </div>
+                </Tooltip>
+              )}
             </>
             <div className="actions">
               {/* The Record button lives in the assistant panel. With the panel closed, a

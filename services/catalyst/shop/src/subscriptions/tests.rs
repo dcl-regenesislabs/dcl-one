@@ -5,6 +5,14 @@
 //! and a recording mailer), plus the crash and idempotency cases the local
 //! outbox adds.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -17,7 +25,7 @@ use sqlx::PgPool;
 use super::delivery::*;
 use super::*;
 use crate::outfits::testkit::{scratch_wallet, send, signed_headers, signed_headers_with};
-use crate::social::notifications::email::SendFailure;
+use crate::shared::notifications::SendFailure;
 
 const BASE: &str = "https://decentraland.org/shop/";
 
@@ -36,6 +44,16 @@ struct Recorder {
 impl AvailabilityMailer for Recorder {
     fn is_configured(&self) -> bool {
         self.configured
+    }
+    async fn send_html(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &serde_json::Value,
+    ) -> Result<Option<String>, SendFailure> {
+        unreachable!("the recorder overrides send_item_available")
     }
     async fn send_item_available(
         &self,
@@ -141,7 +159,10 @@ fn the_email_is_web2_copy_with_every_value_escaped() {
         "https://x.test/item/0xa/1?a=1&b=2",
         Some("https://x.test/unsubscribe?contractAddress=0xa&itemId=1"),
     );
-    assert_eq!(e.subject, "<b>Hat</b> & \"cap\" is available again");
+    assert_eq!(
+        e.subject, "An item you asked about is available again",
+        "the creator's item name never reaches the subject"
+    );
     assert!(
         e.text
             .contains("View it here: https://x.test/item/0xa/1?a=1&b=2")
@@ -257,6 +278,94 @@ async fn subscribe(
 
 async fn outbox_rows(pool: &PgPool, contract: &str) -> Vec<(String, i32)> {
     sqlx::query_as("SELECT status, attempts FROM shop.item_notify_outbox WHERE contract_address = $1 ORDER BY id").bind(contract).fetch_all(pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn one_email_holds_a_bounded_number_of_pending_requests() {
+    let Some(r) = rig(true).await else { return };
+    let c = contract();
+    let mailbox = format!("cap-{}", uuid::Uuid::new_v4().simple());
+    let email = format!("{mailbox}@example.com");
+    let first = scratch_wallet();
+    assert_eq!(
+        post_notify(&r, &first, &c, "0".into(), &email).await,
+        StatusCode::CREATED
+    );
+    // Concurrent requests from fresh wallets, each with its own +tag alias.
+    let wallets: Vec<_> = (0..super::MAX_PENDING_PER_EMAIL + 4)
+        .map(|_| scratch_wallet())
+        .collect();
+    let statuses = futures::future::join_all(wallets.iter().enumerate().map(|(i, w)| {
+        let (r, c, email) = (&r, &c, format!("{mailbox}+{i}@Example.com"));
+        async move { post_notify(r, w, c, (i + 1).to_string(), &email).await }
+    }))
+    .await;
+    let created = statuses
+        .iter()
+        .filter(|s| **s == StatusCode::CREATED)
+        .count() as i64;
+    assert_eq!(
+        created,
+        super::MAX_PENDING_PER_EMAIL - 1,
+        "aliases and races share one mailbox cap: {statuses:?}"
+    );
+    assert!(
+        statuses
+            .iter()
+            .all(|s| *s == StatusCode::CREATED || *s == StatusCode::TOO_MANY_REQUESTS)
+    );
+    assert_eq!(
+        post_notify(&r, &first, &c, "0".into(), &email).await,
+        StatusCode::CREATED,
+        "re-subscribing an existing row is not a new request"
+    );
+    sqlx::query("DELETE FROM shop.item_notify_requests WHERE email ILIKE $1")
+        .bind(format!("{mailbox}%"))
+        .execute(&r.pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn one_wallet_holds_a_bounded_number_of_pending_requests() {
+    let Some(r) = rig(true).await else { return };
+    let c = contract();
+    let wallet = scratch_wallet();
+    for i in 0..super::MAX_PENDING_PER_WALLET {
+        let email = format!("w{i}-{}@example.com", uuid::Uuid::new_v4().simple());
+        assert_eq!(
+            post_notify(&r, &wallet, &c, i.to_string(), &email).await,
+            StatusCode::CREATED
+        );
+    }
+    assert_eq!(
+        post_notify(&r, &wallet, &c, "x".into(), "another@example.com").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    sqlx::query("DELETE FROM shop.item_notify_requests WHERE address = $1")
+        .bind(wallet.address.to_ascii_lowercase())
+        .execute(&r.pool)
+        .await
+        .unwrap();
+}
+
+async fn post_notify(
+    r: &Rig,
+    wallet: &crate::outfits::testkit::Wallet,
+    c: &str,
+    item: String,
+    email: &str,
+) -> StatusCode {
+    let h = signed_headers(wallet, "post", "/shop-api/v1/notify-requests").await;
+    send(
+        &r.app,
+        "POST",
+        "/shop-api/v1/notify-requests",
+        h,
+        Some(json!({ "contractAddress": c, "itemId": item, "chainId": 137, "email": email })),
+    )
+    .await
+    .0
 }
 
 #[tokio::test]
@@ -702,4 +811,43 @@ async fn the_watcher_baselines_first_and_notifies_the_next_on_sale_transition() 
         .execute(&r.pool)
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn watcher_reaches_item_501_after_unknown_prefix_and_resumes_its_sweep() {
+    let Some(db) = crate::test_db::OwnDatabase::create("watcher_sweep").await else {
+        return;
+    };
+    let c = "0x0000000000000000000000000000000000000001";
+    sqlx::query("INSERT INTO shop.item_notify_requests (address, email, contract_address, item_id, chain_id) SELECT $1, 'test@example.com', $1, lpad(n::text, 4, '0'), 137 FROM generate_series(1, 501) n")
+        .bind(c).execute(&db.pool).await.unwrap();
+    seed_item(&db.pool, c, "0501", 0, true).await;
+    let first = watch_pass(&db.pool).await.unwrap();
+    assert_eq!((first.items, first.observed), (500, 0));
+    // Each invocation reloads its durable cursor; a new process has no
+    // in-memory traversal state to restore. Unknown items stay pending.
+    // A new lexical key inside the current range is outside its identity
+    // cohort, so it cannot consume the final item's observation slot.
+    sqlx::query("INSERT INTO shop.item_notify_requests (address, email, contract_address, item_id, chain_id) VALUES ($1, 'test@example.com', $1, '0500a', 137)")
+        .bind(c).execute(&db.pool).await.unwrap();
+    let tail = watch_pass(&db.pool).await.unwrap();
+    assert_eq!((tail.items, tail.observed, tail.enqueued), (1, 1, 0));
+    seed_item(&db.pool, c, "0501", 2, true).await;
+    assert_eq!(watch_pass(&db.pool).await.unwrap().observed, 0);
+    let changed = watch_pass(&db.pool).await.unwrap();
+    assert_eq!((changed.transitions, changed.enqueued), (1, 1));
+    assert_eq!(
+        outbox_rows(&db.pool, c).await,
+        vec![("pending".to_string(), 0)]
+    );
+    watch_pass(&db.pool).await.unwrap();
+    assert_eq!(watch_pass(&db.pool).await.unwrap().enqueued, 0);
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM shop.item_notify_requests WHERE status = 'pending'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 502);
+    db.drop().await;
 }

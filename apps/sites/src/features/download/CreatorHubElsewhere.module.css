@@ -1,0 +1,30 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-24);
+}
+
+.note {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--dcl-neutrals-silver);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-16);
+  max-width: 360px;
+}
+
+/* The page's card stacks below 1024px, with its content centred. */
+@media (max-width: 1023.95px) {
+  .root {
+    align-items: center;
+    width: 100%;
+  }
+  .actions {
+    width: 100%;
+  }
+}

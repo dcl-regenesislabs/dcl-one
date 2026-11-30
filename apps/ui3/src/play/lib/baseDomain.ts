@@ -17,11 +17,12 @@
 // loader (deploy/web/engine/boot.js), which composes the default realm / worlds prefix for its
 // url sync exactly as the HUD does.
 
-import { SERVICES, type ServiceDef } from '../engine/generated'
+import { SERVICES, type ServiceDef } from '@explorer-core/engine/generated'
+import { DECENTRALAND_DOMAINS, gatewayServiceUrl, gatewaySignedPath as signedPathThrough, parseGateway } from '@explorer-core/lib/gateway'
 
 // Decentraland's own deployments — the hosting origins we derive from, and the only domains a
 // LINK may point the session at without the UntrustedLaunchGate (lib/launchGate.ts).
-const TRUSTED_BASE_DOMAINS = ['decentraland.org', 'decentraland.zone']
+const TRUSTED_BASE_DOMAINS = DECENTRALAND_DOMAINS
 
 /** The apex deployment domain a hosting origin implies, or null for unrecognised hosts. */
 export function hostBaseDomain(hostname: string): string | null {
@@ -60,7 +61,6 @@ const GATEWAY_PREFIXES: Readonly<Record<string, string>> = {
   'comms-gatekeeper': '/comms-gatekeeper',
   'comms-gatekeeper-local': '/comms-gatekeeper',
   'auth-api': '/auth-api',
-  'asset-bundle-registry': '/asset-bundle-registry',
   storage: '/world-storage',
   rpc: '/rpc',
   'rpc-social-service-ea': '/social-rpc',
@@ -76,8 +76,25 @@ const GATEWAY_PREFIXES: Readonly<Record<string, string>> = {
   'camera-reel-service': '/camera-reel-service',
   badges: '/badges',
   notifications: '/notifications',
-  'assets-cdn': '/assets-cdn'
+  'assets-cdn': '/assets-cdn',
+  'dcl-lists': '/dcl-lists',
+  'archipelago-ea-stats': '/archipelago-ea-stats',
+  'builder-api': '/builder-api'
 }
+// Services reached on Decentraland's public host instead of the gateway. Behind the gateway they
+// compose from decentraland.org, never from the page's own host, as the engine does
+// (`Gateway::segment` → its default base domain).
+// - abgen's CDN (Bevy variants): the gateway's `/ab-cdn` route serves the asset-bundle CDN and
+//   refuses `bevy/` paths (decentraland/dcl-one#631).
+// - The feature-flags service: Unleash picks a player's A/B group and rollout from the id each
+//   request carries, so every player's engine asks it directly. The node's `/feature-flags` copy
+//   is one document for everyone. The service has to allow this page's origin (CORS); where it
+//   does not, every flag reads off.
+// The set applies to the hosted gateway's composition only, not to an explicit ?gateway=.
+const NOT_THROUGH_GATEWAY: ReadonlySet<string> = new Set(['abgen-cdn', 'feature-flags'])
+// The imposter store (distant-scene tiles) is a launch option, not a service table row; the
+// node serves it under this prefix (services/catalyst/src/serve_routes.rs, explore::imposters).
+const IMPOSTER_PREFIX = '/bvimposters'
 
 /** The domain a url without ?baseDomain= means here: derived from the hosting origin, else this host. */
 export const DEFAULT_BASE_DOMAIN =
@@ -85,14 +102,40 @@ export const DEFAULT_BASE_DOMAIN =
 
 /**
  * A page of the web site around the Explorer (shop, terms, help): the same origin on dcl-one,
- * the apex of the base domain upstream.
+ * the apex of the base domain upstream. It follows the Explorer's selected website (?baseDomain=);
+ * a domain that isn't Decentraland's own (isTrustedBaseDomain) stops the boot on the
+ * UntrustedLaunchGate first. Funding the in-world checkout takes checkoutSiteUrl instead.
  */
 export function siteUrl(path: string): string {
   return BASE_DOMAIN === ONE_GATEWAY_HOST ? `${window.location.origin}${path}` : `https://${BASE_DOMAIN}${path}`
 }
 
+/**
+ * A page that funds the in-world Shop's checkout (BUY CREDITS): the site whose node holds the balance the checkout
+ * reads. The checkout reads it from this page's own node (catalystBase: the build's VITE_CATALYST_URL, the
+ * __CATALYST_BASE__ Sites injects, or the origin), never from ?baseDomain=. On a page Sites serves, that is this
+ * site, whose own Shop tops up the same node, whatever deployment the Explorer selected; elsewhere, the Explorer's
+ * site, as before.
+ */
+export function checkoutSiteUrl(path: string): string {
+  return ON_SITES ? `${window.location.origin}${path}` : siteUrl(path)
+}
+
 export const BASE_DOMAIN =
   normaliseBaseDomain(new URLSearchParams(window.location.search).get('baseDomain')) ?? DEFAULT_BASE_DOMAIN
+
+/** BASE_DOMAIN when normaliseBaseDomain accepts it, else decentraland.org. */
+export const ENGINE_BASE_DOMAIN = normaliseBaseDomain(BASE_DOMAIN) ?? 'decentraland.org'
+
+// Pulse is UDP, which an HTTP front cannot carry: behind the gateway the deployment names its host.
+const PULSE_SERVER = BASE_DOMAIN === ONE_GATEWAY_HOST ? configuredPulseServer() : null
+
+function configuredPulseServer(): string | null {
+  const raw = window.__DCL_PUBLIC__?.pulseServer || null
+  const host = normaliseServiceUrl(service('pulseServer'), raw)
+  if (raw != null && host == null) console.warn('[play] PUBLIC_PULSE_SERVER is not host[:port], ignored:', raw)
+  return host
+}
 
 declare global {
   interface Window {
@@ -138,37 +181,62 @@ export function normaliseServiceUrl(s: ServiceDef, raw: string | null): string |
   }
 }
 
+/** The entry url's ?gateway=, parsed as the engine's --gateway (parseGateway); null when absent or refused. */
+export const GATEWAY = parseGateway(new URLSearchParams(window.location.search).get('gateway'))
+
+/** The entry url's override; a `pulseServer` equal to this page's host is a stale engine write-back once Pulse is named. */
+export function entryServiceUrl(s: ServiceDef): string | null {
+  const url = normaliseServiceUrl(s, new URLSearchParams(window.location.search).get(s.name))
+  return s.name === 'pulseServer' && PULSE_SERVER != null && url === ONE_GATEWAY_HOST ? null : url
+}
+
 /** The explicit overrides in the ENTRY url, by service name — also the engine's, via the boot config. */
 export const SERVICE_OVERRIDES: Readonly<Record<string, string>> = {}
-{
-  const q = new URLSearchParams(window.location.search)
-  for (const s of SERVICES) {
-    const url = normaliseServiceUrl(s, q.get(s.name))
-    if (url != null) (SERVICE_OVERRIDES as Record<string, string>)[s.name] = url
-  }
+for (const s of SERVICES) {
+  const url = entryServiceUrl(s)
+  if (url != null) (SERVICE_OVERRIDES as Record<string, string>)[s.name] = url
 }
 
 /**
  * A service's base url (an authority service: its host) by its table name: the entry url's
- * override, else composed from the base domain, e.g. serviceUrl('places') →
+ * override, else its ?gateway= route, else composed from the base domain, e.g. serviceUrl('places') →
  * "https://places.decentraland.org".
  */
 export function serviceUrl(name: string): string {
+  return SERVICE_OVERRIDES[name] ?? derivedServiceUrl(name)
+}
+
+/**
+ * The url this deployment composes for a service on its own, ignoring the entry url's override:
+ * what the Explorer uses when the link says nothing. The engine writes its effective options back
+ * into the address bar (deploy/web/engine/boot.js set_url_params), so a reloaded or copied link
+ * carries every service explicitly; one that merely repeats this value changes nothing.
+ */
+export function derivedServiceUrl(name: string): string {
   const s = service(name)
-  const override = SERVICE_OVERRIDES[name]
-  if (override != null) return override
-  if (BASE_DOMAIN === ONE_GATEWAY_HOST) {
+  const routed = GATEWAY == null ? null : gatewayServiceUrl(GATEWAY, s)
+  if (routed != null) return routed
+  if (BASE_DOMAIN === ONE_GATEWAY_HOST && !NOT_THROUGH_GATEWAY.has(s.sub)) {
     const prefix = GATEWAY_PREFIXES[s.sub]
     if (prefix == null) throw new Error(`serviceUrl: '${name}' (${s.sub}) has no gateway prefix`)
+    if (s.name === 'pulseServer' && PULSE_SERVER != null) return PULSE_SERVER
     if (s.value === 'authority') return ONE_GATEWAY_HOST
     const secure = window.location.protocol === 'https:'
     const scheme = s.value === 'websocket' ? (secure ? 'wss' : 'ws') : secure ? 'https' : 'http'
     return `${scheme}://${ONE_GATEWAY_HOST}${prefix}${s.path}`
   }
-  const host = s.sub === '' ? BASE_DOMAIN : `${s.sub}.${BASE_DOMAIN}`
+  // on the gateway host no ?baseDomain= was given, so an ungated service takes the upstream default
+  const domain =
+    BASE_DOMAIN === ONE_GATEWAY_HOST && NOT_THROUGH_GATEWAY.has(s.sub) ? TRUSTED_BASE_DOMAINS[0] : BASE_DOMAIN
+  const host = s.sub === '' ? domain : `${s.sub}.${domain}`
   return s.value === 'authority' ? host : `${s.scheme}://${host}${s.path}`
 }
 window.__serviceUrl = serviceUrl
+
+/** The path a signed request to `url` signs through the entry url's gateway, or null (hostContract). */
+export function gatewaySignedPath(url: string): string | null {
+  return GATEWAY == null ? null : signedPathThrough(GATEWAY, url, SERVICES.map((s) => serviceUrl(s.name)))
+}
 
 /**
  * The service options the ENGINE boots with (EngineHost's boot config). Upstream the engine composes
@@ -180,9 +248,15 @@ window.__serviceUrl = serviceUrl
 export function engineServiceOptions(): Record<string, string> {
   const options: Record<string, string> = {}
   if (BASE_DOMAIN === ONE_GATEWAY_HOST) {
-    for (const s of SERVICES) options[s.name] = serviceUrl(s.name)
+    // a service the gateway maps is left to the `gateway` option
+    for (const s of SERVICES) if (GATEWAY == null || gatewayServiceUrl(GATEWAY, s) == null) options[s.name] = serviceUrl(s.name)
+    // the node's own imposter store, not the engine's built-in one; an entry ?imposterSource= wins
+    if (!new URLSearchParams(window.location.search).get('imposterSource')) {
+      options.imposterSource = `${window.location.origin}${IMPOSTER_PREFIX}`
+    }
   }
   Object.assign(options, SERVICE_OVERRIDES)
+  if (GATEWAY != null) options.gateway = GATEWAY.prefix
   const bare = normaliseBaseDomain(BASE_DOMAIN)
   if (bare != null) options.baseDomain = bare
   return options

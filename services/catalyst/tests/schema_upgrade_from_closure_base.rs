@@ -11,7 +11,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use catalyst::schema_migrate::{self, MigrateError};
 
 /// The steps a prepared version-2 database has not recorded.
-const PREPARED_PENDING_STEPS: [&str; 14] = [
+const PREPARED_PENDING_STEPS: [&str; 38] = [
     "0018_event_hook_compatibility",
     "0019_event_hook_admin_priority",
     "0023_social_referral_pending_reward",
@@ -26,8 +26,41 @@ const PREPARED_PENDING_STEPS: [&str; 14] = [
     "0033_explore_recurrence_one_pass",
     "0034_shop_bid_invalidated",
     "0035_explore_mirror_adopted_at",
+    "0036_credits_authorization_request_digest",
+    "0037_social_badges_catalog_parity",
+    "0038_social_badge_processor",
+    "0039_worlds_set_here",
+    "0040_shop_nft_event_tx_hash",
+    "0041_social_federation_entry_privacy",
+    "0042_economy_relay_free_calls",
+    "0043_credits_captcha_generated_at",
+    "0044_camera_reel_image_content_type",
+    "0045_camera_reel_original_filename",
+    "0046_player_report_evidence_source_key",
+    "0047_shop_sale_notification_producers",
+    "0048_broker_purchases_write_ahead",
+    "0049_land_authz_cursor_block_hash",
+    "0050_explore_poster_avif",
+    "0051_explore_auth_identity_request_id",
+    "0052_shop_committee_index",
+    "0053_shop_bid_received_producer",
+    "0054_shop_chain_cursor_ownership",
+    "0055_shop_chain_cursor_divergence",
+    "0056_signatures_rental_cancel_reason",
+    "0057_worlds_thumbnail_alias_expiry",
+    "0058_streaming_notification_recipients",
+    "0059_shop_sepolia_rentals_index",
 ];
 type LedgerRow = (String, String, bool, chrono::NaiveDateTime);
+/// id, category, is_tier, criteria_steps, published, created_at
+type BadgeDefinitionRow = (
+    String,
+    Option<String>,
+    bool,
+    Option<i32>,
+    bool,
+    chrono::NaiveDateTime,
+);
 
 async fn step_ledger(pool: &PgPool) -> Vec<LedgerRow> {
     sqlx::query_as(
@@ -38,8 +71,33 @@ async fn step_ledger(pool: &PgPool) -> Vec<LedgerRow> {
     .unwrap()
 }
 
+fn expected_pending_steps() -> Vec<&'static str> {
+    PREPARED_PENDING_STEPS
+        .into_iter()
+        .chain([
+            "0060_shop_third_party_registry_index",
+            "0061_content_processed_snapshot_types",
+            "0062_shop_estate_repair_reset",
+            "0063_shop_collections_index",
+            "0064_shop_sale_accounting",
+            "0065_shop_collections_projection",
+            "0066_map_grid_change_marks",
+            "0067_rental_asset_membership_block",
+            "0068_shop_bid_fingerprint",
+            "0069_shop_trade_digest",
+            "0070_shop_mirror_chain",
+            "0071_shop_testnet_sale_and_trade_venues",
+            "0072_shop_verified_item_rows",
+            "0073_land_authz_transfer_parties",
+            "0078_shop_nft_last_sale",
+            "0079_credits_seasonal_visit_goals",
+            "0094_shop_historical_holdings",
+        ])
+        .collect()
+}
+
 fn assert_only_pending_steps_added(before: &[LedgerRow], after: &[LedgerRow]) {
-    assert_eq!(after.len(), before.len() + PREPARED_PENDING_STEPS.len());
+    assert_eq!(after.len(), before.len() + expected_pending_steps().len());
     for row in before {
         assert!(
             after.contains(row),
@@ -49,7 +107,7 @@ fn assert_only_pending_steps_added(before: &[LedgerRow], after: &[LedgerRow]) {
     let added: Vec<_> = after.iter().filter(|row| !before.contains(row)).collect();
     assert_eq!(
         added.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
-        PREPARED_PENDING_STEPS
+        expected_pending_steps()
     );
     let steps = schema_migrate::parse_steps(catalyst::db::MIGRATIONS_SQL);
     for row in added {
@@ -137,7 +195,11 @@ async fn with_schema(schema: &str) -> Option<Old> {
         .connect_with(base.clone().database("postgres"))
         .await
         .unwrap();
-    let name = format!("catalyst_test_{}", uuid::Uuid::new_v4().simple());
+    let name = format!(
+        "catalyst_test_lib_{}_closure_{}",
+        std::process::id(),
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    );
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
         .execute(&admin)
         .await
@@ -179,6 +241,263 @@ async fn has_column(pool: &PgPool, table: &str, column: &str) -> bool {
         .fetch_one(pool)
         .await
         .unwrap()
+}
+
+/// The placeholder catalog a stamped database carries from the earlier seed,
+/// with a wallet holding two of its badges and emotionista holders the old
+/// console grant completed (one tier row each, old targets as steps).
+const PLACEHOLDER_BADGES: &str = "
+INSERT INTO social.badge_definitions (id, name, description, category, is_tier) VALUES
+  ('open_for_business', 'Open for Business', 'Set up a store and publish a collection.', 'Builder', false),
+  ('decentraland_citizen', 'Decentraland Citizen', 'Log in to Decentraland for the first time.', 'Explorer', false),
+  ('walkabout', 'Walkabout', 'Walk a cumulative distance across Decentraland.', 'Explorer', true),
+  ('emotionista', 'Emotionista', 'Play emotes in-world.', 'Socializer', true);
+INSERT INTO social.badge_tiers (badge_id, tier_id, tier_name, description, criteria_steps, ordinal) VALUES
+  ('walkabout', 'walkabout-starter', 'Starter', 'Walk 1,000 meters.', 1000, 0),
+  ('emotionista', 'emotionista-bronze', 'Bronze', 'Play 10 emotes.', 10, 0),
+  ('emotionista', 'emotionista-silver', 'Silver', 'Play 100 emotes.', 100, 1),
+  ('emotionista', 'emotionista-gold', 'Gold', 'Play 1000 emotes.', 1000, 2);
+INSERT INTO social.user_badge_progress (address, badge_id, steps_done, completed_at, last_completed_tier_id) VALUES
+  ('0x' || repeat('c', 40), 'walkabout', 1000, NULL, 'walkabout-starter'),
+  ('0x' || repeat('c', 40), 'open_for_business', 1, '2026-01-01', NULL),
+  ('0x' || repeat('d', 40), 'emotionista', 10, '2026-01-01', 'emotionista-bronze'),
+  ('0x' || repeat('e', 40), 'emotionista', 100, '2026-01-01', 'emotionista-silver'),
+  ('0x' || repeat('f', 40), 'emotionista', 1000, '2026-01-01', 'emotionista-gold');
+INSERT INTO social.user_achieved_tiers (address, badge_id, tier_id) VALUES
+  ('0x' || repeat('c', 40), 'walkabout', 'walkabout-starter'),
+  ('0x' || repeat('d', 40), 'emotionista', 'emotionista-bronze'),
+  ('0x' || repeat('e', 40), 'emotionista', 'emotionista-silver'),
+  ('0x' || repeat('f', 40), 'emotionista', 'emotionista-gold');
+";
+
+/// `0037_social_badges_catalog_parity`: no row is inserted or deleted; the
+/// ids upstream shares take its content, the two it names differently stay
+/// unpublished, and the wallets keep every row: a completed single badge
+/// reads its new target, a tiered one stops at its held tier's new target
+/// and stays completed only at its last tier.
+async fn assert_placeholder_badges_upgraded(pool: &PgPool) {
+    let defs: Vec<BadgeDefinitionRow> = sqlx::query_as(
+        "SELECT id, category, is_tier, criteria_steps, published_at IS NOT NULL, created_at \
+             FROM social.badge_definitions ORDER BY created_at, id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let published: Vec<_> = defs
+        .iter()
+        .map(|d| (d.0.as_str(), d.1.as_deref(), d.2, d.3, d.4))
+        .collect();
+    assert_eq!(
+        published,
+        [
+            ("open_for_business", Some("Creator"), false, Some(2), true),
+            ("emotionista", Some("Collector"), true, None, true),
+            (
+                "decentraland_citizen",
+                Some("Explorer"),
+                false,
+                Some(1),
+                false
+            ),
+            ("walkabout", Some("Explorer"), true, None, false),
+        ],
+        "upstream's creation order first, then the unpublished placeholders"
+    );
+    let tiers: Vec<(String, i32, i32)> = sqlx::query_as(
+        "SELECT tier_id, criteria_steps, ordinal FROM social.badge_tiers \
+         WHERE badge_id = 'emotionista' ORDER BY ordinal",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        tiers,
+        [
+            ("emotionista-bronze".into(), 10, 1),
+            ("emotionista-silver".into(), 25, 2),
+            ("emotionista-gold".into(), 50, 3)
+        ]
+    );
+    let held: Vec<(String, String, i32, bool, serde_json::Value)> = sqlx::query_as(
+        "SELECT substr(address, 3, 1), badge_id, steps_done, completed_at IS NOT NULL, progress \
+         FROM social.user_badge_progress ORDER BY address, badge_id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let empty = serde_json::json!({});
+    assert_eq!(
+        held,
+        [
+            (
+                "c".into(),
+                "open_for_business".into(),
+                2,
+                true,
+                empty.clone()
+            ),
+            ("c".into(), "walkabout".into(), 1000, false, empty.clone()),
+            ("d".into(), "emotionista".into(), 10, false, empty.clone()),
+            ("e".into(), "emotionista".into(), 25, false, empty.clone()),
+            ("f".into(), "emotionista".into(), 50, true, empty)
+        ]
+    );
+    let presence: bool =
+        sqlx::query_scalar("SELECT to_regclass('social.presence_badges') IS NOT NULL")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(
+        presence,
+        "the object pass creates the presence configuration"
+    );
+    // The presence flow's runtime tables are new, so they need no step either.
+    for relation in [
+        "social.presence_events",
+        "social.presence_events_seq_idx",
+        "social.presence_visits",
+        "social.presence_visits_wallet_realm_idx",
+        "social.presence_visits_opened_at_idx",
+        "social.presence_visits_last_checked_at_opened_at_idx",
+        "social.presence_applied_events",
+        "social.presence_applied_events_applied_at_idx",
+        "social.presence_pending_leaves",
+        "social.presence_pending_leaves_recorded_at_idx",
+        "social.presence_absence_facts",
+        "social.presence_absence_facts_recorded_at_idx",
+    ] {
+        assert!(has_relation(pool, relation).await, "{relation}");
+    }
+    let open_visit = sqlx::query(
+        "INSERT INTO social.presence_visits (badge_id, wallet, room, opened_at, joins, sessions, \
+           realm_name, is_world) VALUES ('no_such_badge', '0x', 'r', 1, '{1}', '{s}', 'main', false)",
+    )
+    .execute(pool)
+    .await;
+    assert!(open_visit.is_err(), "a visit counts for a configured badge");
+    let refused = sqlx::query(
+        "INSERT INTO social.badge_tiers (badge_id, tier_id, tier_name, criteria_steps, ordinal) \
+         VALUES ('emotionista', 'emotionista-zero', 'Zero', 0, 9)",
+    )
+    .execute(pool)
+    .await;
+    assert!(refused.is_err(), "a tier target is positive");
+}
+
+/// `social.client_events` as a database that kept explorer events before
+/// `0038_social_badge_processor` holds it: no `seq`, two rows.
+const CLIENT_EVENTS_BEFORE_SEQ: &str = "
+CREATE TABLE social.client_events (
+    key text NOT NULL,
+    source text NOT NULL,
+    sub_type text NOT NULL,
+    address text NOT NULL,
+    session_id text,
+    anonymous_id text,
+    realm text,
+    ip text,
+    reported_at timestamp(3) without time zone NOT NULL,
+    received_at timestamp(3) without time zone NOT NULL,
+    created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+    CONSTRAINT client_events_pkey PRIMARY KEY (key)
+);
+INSERT INTO social.client_events (key, source, sub_type, address, reported_at, received_at) VALUES
+  ('m1', 'client', 'used-emote', '0x' || repeat('c', 40), '2026-11-01', '2026-11-01'),
+  ('m2', 'client', 'used-emote', '0x' || repeat('c', 40), '2026-11-02', '2026-11-02');
+";
+
+/// `social.client_events`' storage file: a table rewrite gives it a new one.
+async fn client_events_filenode(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT pg_relation_filenode('social.client_events')::bigint")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// `0038_social_badge_processor`: the table is not rewritten, the kept events
+/// keep a NULL `seq` (they precede every cursor), a new one takes the
+/// sequence's first number, and the object pass adds the sequence, the
+/// cursor tables and both partial indexes.
+async fn assert_client_events_sequenced(pool: &PgPool, filenode_before: i64) {
+    assert_eq!(
+        client_events_filenode(pool).await,
+        filenode_before,
+        "adding seq rewrites no row"
+    );
+    let seqs: Vec<(String, Option<i64>)> =
+        sqlx::query_as("SELECT key, seq FROM social.client_events ORDER BY key")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(seqs, [("m1".to_string(), None), ("m2".to_string(), None)]);
+    let next: i64 = sqlx::query_scalar(
+        "INSERT INTO social.client_events (key, source, sub_type, address, reported_at, received_at) \
+         VALUES ('m3', 'client', 'used-emote', '0x' || repeat('c', 40), now(), now()) RETURNING seq",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(next, 1);
+    let (cursors, gaps, seq_idx, moves_idx, owned): (bool, bool, bool, bool, bool) =
+        sqlx::query_as(
+            "SELECT to_regclass('social.badge_cursors') IS NOT NULL, \
+                to_regclass('social.badge_cursor_gaps') IS NOT NULL, \
+                to_regclass('social.client_events_seq_idx') IS NOT NULL, \
+                to_regclass('social.client_events_session_moves_idx') IS NOT NULL, \
+                pg_get_serial_sequence('social.client_events', 'seq') = 'social.client_events_seq'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert!(cursors && gaps && seq_idx && moves_idx && owned);
+}
+
+#[tokio::test]
+async fn sale_accounting_upgrade_preserves_unverified_historical_rows() {
+    let Some(old) = prepared_v2(None).await else {
+        return;
+    };
+    // This captured schema predates the sale event table. Install its legacy
+    // accounting inputs before applying the real incremental step.
+    sqlx::raw_sql("CREATE TABLE shop.sale_event(kind text NOT NULL, price numeric);
+        INSERT INTO shop.sale_event VALUES ('bid_accepted', 150), ('mint', 250);
+        INSERT INTO shop.chain_cursor(indexer,network,start_block,last_block,folded_block,full_history)
+        VALUES('nft','matic',1,99,99,true)")
+        .execute(&old.pool).await.unwrap();
+    let migration = include_str!(concat!(
+        env!("DCL_ONE_ROOT"),
+        "/schemas/migrations/0064_shop_sale_accounting.sql"
+    ));
+    sqlx::raw_sql(migration).execute(&old.pool).await.unwrap();
+    let values: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT price::text, bid_fee::text FROM shop.sale_event ORDER BY price")
+            .fetch_all(&old.pool)
+            .await
+            .unwrap();
+    assert_eq!(values, [("150".into(), None), ("250".into(), None)]);
+    let cursor: (i64, Option<i32>, Option<i64>) = sqlx::query_as(
+        "SELECT folded_block,sale_input_version,sale_verified_through FROM shop.chain_cursor WHERE network='matic' AND indexer='nft'")
+        .fetch_one(&old.pool).await.unwrap();
+    assert_eq!(cursor, (99, None, None));
+    assert!(
+        sqlx::query("UPDATE shop.sale_event SET bid_fee=1 WHERE kind='mint'")
+            .execute(&old.pool)
+            .await
+            .is_err()
+    );
+    let validated = || {
+        sqlx::query_scalar::<_, bool>(
+        "SELECT convalidated FROM pg_constraint WHERE conrelid='shop.sale_event'::regclass AND conname='sale_event_bid_fee_check'")
+        .fetch_one(&old.pool)
+    };
+    assert!(!validated().await.unwrap());
+    sqlx::query("ALTER TABLE shop.sale_event VALIDATE CONSTRAINT sale_event_bid_fee_check")
+        .execute(&old.pool)
+        .await
+        .unwrap();
+    assert!(validated().await.unwrap());
+    old.drop().await;
 }
 
 #[tokio::test]
@@ -340,15 +659,157 @@ async fn a_database_stamped_with_the_closure_base_upgrades_to_head_with_its_rows
         private_indexes, 2,
         "both address access paths exist before migrate"
     );
+    sqlx::raw_sql(PLACEHOLDER_BADGES)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(CLIENT_EVENTS_BEFORE_SEQ)
+        .execute(pool)
+        .await
+        .unwrap();
+    let client_events_before = client_events_filenode(pool).await;
+    // Mirrored worlds before 0039_worlds_set_here: one whose owner restricted it and titled it
+    // here, one left as the mirror wrote it.
+    sqlx::raw_sql(
+        "INSERT INTO worlds.worlds (name, access_type, title, mirror_source) \
+           VALUES ('owner-set.dcl.eth', 'allow-list', 'Mine', 'https://up.example'); \
+         INSERT INTO worlds.worlds (name, mirror_source) \
+           VALUES ('as-mirrored.dcl.eth', 'https://up.example')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(!has_column(pool, "credits.captcha_challenges", "generated_at").await);
+    let captcha_id:i64=sqlx::query_scalar("INSERT INTO credits.captcha_challenges(address,answer_x,expires_at) VALUES('0x2222222222222222222222222222222222222222',52.25,timezone('UTC',now())+interval '1 hour') RETURNING id").fetch_one(pool).await.unwrap();
+    let captcha_before: serde_json::Value =
+        sqlx::query_scalar("SELECT to_jsonb(c) FROM credits.captcha_challenges c WHERE id=$1")
+            .bind(captcha_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query("INSERT INTO credits.wallets(address,available,earned_available) VALUES('0x2222222222222222222222222222222222222222',12.5,0)").execute(pool).await.unwrap();
+    let wallet_before:serde_json::Value=sqlx::query_scalar("SELECT to_jsonb(w) FROM credits.wallets w WHERE address='0x2222222222222222222222222222222222222222'").fetch_one(pool).await.unwrap();
+    assert!(!has_column(pool, "camera_reel.images", "original_filename").await);
+    assert!(!has_column(pool, "camera_reel.images", "image_content_type").await);
+    let photo_id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO camera_reel.images (id, user_address, image_hash, thumbnail_hash, metadata) \
+         VALUES ($1, '0x1111111111111111111111111111111111111111', \
+                 'legacy-photo', 'legacy-thumbnail', \
+                 '{\"userAddress\":\"0x1111111111111111111111111111111111111111\",\"placeId\":\"legacy-place\"}')",
+    )
+    .bind(photo_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    let photo_before: serde_json::Value =
+        sqlx::query_scalar("SELECT to_jsonb(image) FROM camera_reel.images image WHERE id=$1")
+            .bind(photo_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO explore.poster (kind,file,blob_cid,content_type,byte_size,origin,fetched_at)
+         VALUES ('poster','legacy.bin','fixture','application/octet-stream',12,'upstream',now())",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(!has_column(pool, "content.processed_snapshots", "entity_types").await);
+    let legacy_snapshot = catalyst::auth::hash_bytes_v1(b"legacy processed snapshot");
+    sqlx::query("INSERT INTO content.processed_snapshots (hash, process_time) VALUES ($1, now())")
+        .bind(&legacy_snapshot)
+        .execute(pool)
+        .await
+        .unwrap();
+
     let done =
         schema_migrate::migrate(pool, catalyst::db::SCHEMA_SQL, catalyst::db::MIGRATIONS_SQL)
             .await
             .unwrap();
     assert_eq!(
-        done.steps, PREPARED_PENDING_STEPS,
+        done.steps,
+        expected_pending_steps(),
         "only steps the prepared capture lacks run; historical steps never replay"
     );
     assert_only_pending_steps_added(&historical_ledger, &step_ledger(pool).await);
+    let estate_trigger: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM pg_trigger WHERE tgrelid='shop.chain_cursor'::regclass
+         AND tgname='reset_estate_creation_repair' AND tgenabled='O')",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert!(
+        estate_trigger,
+        "upgrading installs the estate rebuild trigger"
+    );
+    let snapshots = catalyst::content::sync::LiveProcessedSnapshotStore::new(pool.clone());
+    let hashes = [legacy_snapshot];
+    let recorded_coverage: Vec<String> =
+        sqlx::query_scalar("SELECT entity_types FROM content.processed_snapshots WHERE hash = $1")
+            .bind(&hashes[0])
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(recorded_coverage.is_empty());
+    let scenes = std::collections::HashSet::from(["scene".to_string()]);
+    for filter in [None, Some(&scenes)] {
+        assert!(
+            snapshots
+                .filter_processed_in_chunks(hashes.clone(), filter)
+                .await
+                .unwrap()
+                .is_empty(),
+            "a migrated receipt must leave the snapshot eligible for replay"
+        );
+    }
+    snapshots
+        .mark_processed_many(&hashes, Some(&scenes))
+        .await
+        .unwrap();
+    assert!(
+        snapshots
+            .filter_processed_in_chunks(hashes.clone(), Some(&scenes))
+            .await
+            .unwrap()
+            .contains(&hashes[0]),
+        "a replay proves coverage for the current filter"
+    );
+    let captcha_after:(serde_json::Value,chrono::NaiveDateTime)=sqlx::query_as("SELECT to_jsonb(c)-'generated_at',generated_at FROM credits.captcha_challenges c WHERE id=$1").bind(captcha_id).fetch_one(pool).await.unwrap();
+    assert_eq!(
+        captcha_after.0, captcha_before,
+        "migration keeps the live answer, expiry and consumption state"
+    );
+    let wallet_after:serde_json::Value=sqlx::query_scalar("SELECT to_jsonb(w) FROM credits.wallets w WHERE address='0x2222222222222222222222222222222222222222'").fetch_one(pool).await.unwrap();
+    assert_eq!(
+        wallet_before, wallet_after,
+        "new goal relations never alter paid balances"
+    );
+    let goal_relations:i64=sqlx::query_scalar("SELECT count(*) FROM information_schema.tables WHERE table_schema='credits' AND table_name IN ('seasons','season_goals','program_opt_outs','goal_progress','photo_goal_receipts','goal_grants','captcha_attempts')").fetch_one(pool).await.unwrap();
+    assert_eq!(goal_relations, 7);
+    let seeded_seasons: i64 = sqlx::query_scalar("SELECT count(*) FROM credits.seasons")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        seeded_seasons, 0,
+        "upgrade never activates monetary programs"
+    );
+
+    let photo_after: (serde_json::Value, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT to_jsonb(image)-'original_filename'-'image_content_type', original_filename, image_content_type \
+         FROM camera_reel.images image WHERE id=$1",
+    )
+    .bind(photo_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        photo_after,
+        (photo_before.clone(), None, None),
+        "the additive photo migrations preserve every existing value without inventing a filename or MIME"
+    );
     assert!(
         !done.created.iter().any(|object| matches!(object,
         schema_migrate::Object::Index(name) if name == "social.private_voice_chats_caller_idx"
@@ -383,6 +844,9 @@ async fn a_database_stamped_with_the_closure_base_upgrades_to_head_with_its_rows
         "the prepared owner access paths survive the v3 release"
     );
 
+    assert_placeholder_badges_upgraded(pool).await;
+    assert_client_events_sequenced(pool, client_events_before).await;
+
     let (permissions, granted): (serde_json::Value, bool) = sqlx::query_as(
         "SELECT permissions, permissions_granted FROM explore.event_profile_settings WHERE \"user\"='0xlegacy'"
     ).fetch_one(pool).await.unwrap();
@@ -412,6 +876,22 @@ async fn a_database_stamped_with_the_closure_base_upgrades_to_head_with_its_rows
             .await
             .unwrap();
     assert_eq!(worlds, 1);
+    type Marked = (String, bool, Option<String>, bool, Option<String>);
+    let marked: Vec<Marked> = sqlx::query_as(
+        "SELECT name, access_set_here, access_set_by, settings_set_here, settings_set_by \
+         FROM worlds.worlds WHERE name IN ('owner-set.dcl.eth', 'as-mirrored.dcl.eth') ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        marked,
+        vec![
+            ("as-mirrored.dcl.eth".into(), false, None, false, None),
+            ("owner-set.dcl.eth".into(), true, None, true, None),
+        ],
+        "0039 marks what the owner set here, with no known setter"
+    );
     let constraints: Vec<String> =
         sqlx::query_scalar("SELECT conname FROM pg_constraint WHERE conrelid = to_regclass('credits.purchases') AND conname IN ('purchases_quantity_check', 'purchases_source_check') ORDER BY 1")
             .fetch_all(pool)
@@ -451,11 +931,46 @@ async fn a_database_stamped_with_the_closure_base_upgrades_to_head_with_its_rows
             .is_empty(),
         "a second run applies nothing"
     );
+    let photo_after_replay: (serde_json::Value, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT to_jsonb(image)-'original_filename'-'image_content_type', original_filename, image_content_type \
+         FROM camera_reel.images image WHERE id=$1",
+    )
+    .bind(photo_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(photo_after_replay, (photo_before, None, None));
+    let captcha_replayed:(serde_json::Value,chrono::NaiveDateTime)=sqlx::query_as("SELECT to_jsonb(c)-'generated_at',generated_at FROM credits.captcha_challenges c WHERE id=$1").bind(captcha_id).fetch_one(pool).await.unwrap();
+    assert_eq!(
+        captcha_replayed, captcha_after,
+        "replaying migrate never refreshes the challenge solve clock"
+    );
+
     let status =
         schema_migrate::status(pool, catalyst::db::SCHEMA_SQL, catalyst::db::MIGRATIONS_SQL)
             .await
             .unwrap();
     assert_eq!(status.exit_code(), 0, "{:?}", status.lines());
+
+    sqlx::query(
+        "INSERT INTO explore.poster (kind,file,blob_cid,content_type,byte_size,origin,fetched_at)
+         VALUES ('poster','new.avif','fixture','image/avif',16,'upstream',now())",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let posters: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT file,content_type,byte_size FROM explore.poster ORDER BY file")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        posters,
+        [
+            ("legacy.bin".into(), "application/octet-stream".into(), 12),
+            ("new.avif".into(), "image/avif".into(), 16),
+        ]
+    );
 
     // a change no step covers (a column dropped by hand) is refused, with nothing applied
     sqlx::query("ALTER TABLE worlds.worlds DROP COLUMN title")
@@ -861,7 +1376,7 @@ async fn private_voice_release_retains_rows_and_indexes_before_stamp_then_migrat
         .await
         .unwrap();
     assert_eq!(
-        ledger as usize,
+        usize::try_from(ledger).unwrap(),
         schema_migrate::parse_steps(catalyst::db::MIGRATIONS_SQL).len()
     );
     old.drop().await;
@@ -960,7 +1475,8 @@ async fn composed_voice_release_rolls_back_connection_loss_at_each_boundary_then
                 .await
                 .unwrap();
         assert_eq!(
-            applied.steps, PREPARED_PENDING_STEPS,
+            applied.steps,
+            expected_pending_steps(),
             "only new main event-hook steps apply; historical 0020 never re-adds retired columns"
         );
         catalyst::db::bootstrap(pool).await.unwrap();
@@ -1178,6 +1694,38 @@ async fn world_admission_object_upgrade_and_explicit_ban_release_preserve_existi
     catalyst::worlds::rooms::ensure_world_scene_ban_release(pool)
         .await
         .expect("a fresh upgraded catalogue does not need a release conversion");
+    let notifications: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_trigger t JOIN pg_proc f ON f.oid = t.tgfoid \
+         WHERE f.oid = 'worlds.notify_world_authority'::regproc AND NOT t.tgisinternal",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        notifications, 5,
+        "the object pass adds the stream key triggers"
+    );
+    // The scene admin release runs after the migrate, which creates what it reads.
+    sqlx::raw_sql(include_str!(concat!(
+        env!("DCL_ONE_ROOT"),
+        "/schemas/releases/scene-admin-place-keys.sql"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    catalyst::worlds::rooms::ensure_scene_admin_place_release(pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!(concat!(
+        env!("DCL_ONE_ROOT"),
+        "/schemas/releases/genesis-scene-ban-keys.sql"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+    catalyst::worlds::rooms::ensure_genesis_scene_ban_release(pool)
+        .await
+        .unwrap();
     // The previous main has the same schema version and throttle relation,
     // but not this additive queue. Only this test-owned database is changed.
     sqlx::query("DROP TABLE social.world_access_rechecks")
@@ -1396,5 +1944,108 @@ async fn the_retired_hook_tables_release_adopts_the_pending_rows_then_drops_the_
             .unwrap()
             .is_empty()
     );
+    old.drop().await;
+}
+
+const LOGS_PERMISSIONS_RETIRED: &str = include_str!(concat!(
+    env!("DCL_ONE_ROOT"),
+    "/schemas/releases/worlds-logs-permissions-retired.sql"
+));
+
+/// Runs a release that drops indexes concurrently as psql does: each
+/// blank-line-separated statement on its own, outside a transaction,
+/// stopping at the first error.
+async fn release_statements(pool: &PgPool, sql: &str) -> Result<(), sqlx::Error> {
+    let mut connection = pool.acquire().await?;
+    for statement in sql.split("\n\n").filter(|s| !s.trim().is_empty()) {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(statement.to_owned()))
+            .execute(&mut *connection)
+            .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_logs_permissions_release_waits_for_the_decoded_function_then_drops_the_old_one() {
+    let Some(old) = prepared_v2(None).await else {
+        return;
+    };
+    let pool = &old.pool;
+    release_result(pool, &release_v3()).await.unwrap();
+    let stop_on_error = "\\set ON_ERROR_STOP on\n";
+    assert_eq!(LOGS_PERMISSIONS_RETIRED.matches(stop_on_error).count(), 1);
+    let release = LOGS_PERMISSIONS_RETIRED.replace(stop_on_error, "");
+    let has_function = |signature: &'static str| async move {
+        sqlx::query_scalar::<_, bool>("SELECT to_regprocedure($1) IS NOT NULL")
+            .bind(signature)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    let old_objects = [
+        "worlds.world_scenes_logs_permissions_idx",
+        "content.deployments_scene_logs_permissions_idx",
+    ];
+    for index in old_objects {
+        assert!(
+            has_relation(pool, index).await,
+            "the fixture carries {index}"
+        );
+    }
+    // Before the object pass creates the decoded function it refuses and changes nothing.
+    assert!(release_statements(pool, &release).await.is_err());
+    assert!(has_function("worlds.logs_permissions(text)").await);
+    schema_migrate::migrate(pool, catalyst::db::SCHEMA_SQL, catalyst::db::MIGRATIONS_SQL)
+        .await
+        .unwrap();
+    for index in old_objects {
+        assert!(
+            has_relation(pool, index).await,
+            "the object pass keeps {index}"
+        );
+    }
+    // A database the previous binary migrated also holds the decoded index
+    // on the unwrapped metadata path, which no query reads.
+    let unwrapped = "content.deployments_scene_logs_permissions_decoded_idx";
+    sqlx::query(
+        "CREATE INDEX deployments_scene_logs_permissions_decoded_idx ON content.deployments
+             USING gin (worlds.logs_permissions_decoded((entity_metadata -> 'logsPermissions')::text))
+             WHERE entity_type = 'scene' AND deleter_deployment IS NULL",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    // An invalid decoded index, as a failed concurrent build leaves, is refused.
+    let set_valid = |valid: bool| async move {
+        sqlx::query(
+            "UPDATE pg_index SET indisvalid = $1
+             WHERE indexrelid = 'content.deployments_scene_v_logs_permissions_decoded_idx'::regclass",
+        )
+        .bind(valid)
+        .execute(pool)
+        .await
+        .unwrap();
+    };
+    set_valid(false).await;
+    assert!(release_statements(pool, &release).await.is_err());
+    assert!(has_function("worlds.logs_permissions(text)").await);
+    set_valid(true).await;
+    release_statements(pool, &release).await.unwrap();
+    assert!(!has_function("worlds.logs_permissions(text)").await);
+    for index in old_objects.into_iter().chain([unwrapped]) {
+        assert!(!has_relation(pool, index).await, "{index} is dropped");
+    }
+    assert!(has_function("worlds.logs_permissions_decoded(text)").await);
+    assert!(has_relation(pool, "worlds.world_scenes_logs_permissions_decoded_idx").await);
+    assert!(
+        has_relation(
+            pool,
+            "content.deployments_scene_v_logs_permissions_decoded_idx"
+        )
+        .await
+    );
+    release_statements(pool, &release)
+        .await
+        .expect("a second run notes the function is gone");
     old.drop().await;
 }

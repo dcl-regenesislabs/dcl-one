@@ -10,22 +10,22 @@
 // components/Table/{TableContainer,TableContent}/*.tsx; icons vendored from webapp/src/images into landbranch-assets/.
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
+import { ShopManaMark } from "@dcl/one-ui";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { QueryClientContext } from "@tanstack/react-query";
 
-import ManaMark from "../../../atoms/ManaMark";
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import { landTokenId } from "../../../data/catalyst/landListing";
 import { EstateUpgradeWarning } from "../../land/LandSections";
 import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } from "../../land/api";
-import { landCategoryOf, landNetwork } from "../../land/contracts";
+import { landChainId } from "../../land/chain";
+import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { isEstateListingAffectedByUpgrade } from "../../land/estate";
 import { dateText, epochMs, manaText } from "../../land/format";
 import { distanceText, estateProximity, parcelProximity, proximityIndex, type Proximity } from "../../land/proximity";
 import { canBeClaimed, fetchRentalListings, hasRentalEnded, isOwnedBy, isRentalExecuted, isRentalOpen, maxPriceOfPeriods, rentalEndDate, type RentalListing } from "../../land/rentals";
 import { fetchBidsByAsset } from "../../market/lib/api";
-import { shopClient } from "../../api/shop";
 import type { Bid, Sale } from "../../market/lib/api";
 import { fetchTiles, type Tiles } from "../../land/tiles";
 import { sameAddress, shortAddress } from "@shop/model/address";
@@ -39,6 +39,7 @@ import { useShopWallet } from "../../wallet/context";
 import LegacyOrderBuy from "./LegacyOrderBuy";
 import LandAtlas from "./LandAtlas";
 import LandTradeBuy from "./LandTradeBuy";
+import { useReadOnClose } from "../lib/useReadOnClose";
 import backIcon from "./landbranch-assets/onBack.png";
 import pinIcon from "./landbranch-assets/pin-land.svg";
 import jumpIcon from "./landbranch-assets/jump_in.svg";
@@ -46,6 +47,7 @@ import offerIcon from "./landbranch-assets/make_offer.svg";
 import plazaIcon from "./landbranch-assets/plaza.svg";
 import roadIcon from "./landbranch-assets/road.svg";
 import districtIcon from "./landbranch-assets/district.svg";
+import { shopClient } from "../../api/host";
 import "./landbranch.css";
 
 export function isLandToken(contractAddress: string | null | undefined, tokenId: string | null | undefined): boolean {
@@ -351,6 +353,13 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
   const maxPrice = rental ? maxPriceOfPeriods(rental) : null;
   const [view, setView] = useState<"sale" | "rent">(!!order || !rentalOpen ? "sale" : "rent");
   const [buying, setBuying] = useState(false);
+  // A sale that went out (confirmed, or still confirming) has this LAND and its order read again once its dialog
+  // closes, or this box unmounts, not while it shows (refetch drops the token and would take the dialog with it).
+  const { arm: readAgainOnClose, fire: readIfBought } = useReadOnClose(onChanged);
+  const closeBuy = () => {
+    setBuying(false);
+    readIfBought();
+  };
   const [period, setPeriod] = useState<number | null>(null);
   const partOfEstate = land.kind === "parcel" && !!land.estate;
   const executed = isRentalExecuted(rental);
@@ -380,7 +389,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
             <div className="shop-landtoken__price">
               <div className="shop-landtoken__price-title">Price</div>
               <div className="shop-landtoken__price-value">
-                <ManaMark size={18} network="ethereum" />
+                <ShopManaMark size={18} network="ethereum" />
                 <span className="shop-landtoken__price-mana">{manaText(maxPrice)}</span>
                 <span className="shop-landtoken__per-day">/day</span>
                 <FiatPrice wei={maxPrice} suffix="/day" />
@@ -406,7 +415,7 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
               <div className="shop-landtoken__price">
                 <div className="shop-landtoken__price-title">Price</div>
                 <div className="shop-landtoken__price-value" data-testid="land-price">
-                  <ManaMark size={18} network={order.network === "MATIC" ? "polygon" : "ethereum"} />
+                  <ShopManaMark size={18} network={order.network === "MATIC" ? "polygon" : "ethereum"} />
                   <span className="shop-landtoken__price-mana">{manaText(order.price)}</span>
                   <FiatPrice wei={order.price} />
                 </div>
@@ -434,14 +443,14 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
             {!isOwner ? (
               <>
                 {isTenant && !ended ? (
-                  <a className="shop-landtoken__primary shop-landtoken__primary--builder" href="/create/land">
-                    Manage in Builder
+                  <a className="shop-landtoken__primary shop-landtoken__primary--builder" href="/download/creator-hub">
+                    Manage in Creator Hub
                   </a>
                 ) : null}
                 <div className="shop-landtoken__sale-buttons">
                   {buyable ? (
                     <button type="button" className="shop-landtoken__primary" onClick={() => (account ? setBuying(true) : onSignIn?.())} data-testid="land-buy">
-                      <ManaMark size={16} network="ethereum" />
+                      <ShopManaMark size={16} network="ethereum" />
                       <span>Buy with MANA</span>
                     </button>
                   ) : null}
@@ -473,7 +482,15 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
         </div>
       ) : null}
       {buying && order && priceWei && order.tradeId ? (
-        <LandTradeBuy name={nft.name} tradeId={order.tradeId} quoted={priceWei as ManaWei} onClose={() => setBuying(false)} onDone={() => onChanged()} />
+        <LandTradeBuy
+          name={nft.name}
+          tradeId={order.tradeId}
+          quoted={priceWei as ManaWei}
+          land={{ contractAddress: nft.contractAddress.toLowerCase(), tokenId: nft.tokenId }}
+          onClose={closeBuy}
+          onDone={readAgainOnClose}
+          onPending={readAgainOnClose}
+        />
       ) : null}
       {buying && order && priceWei && !order.tradeId ? (
         <LegacyOrderBuy
@@ -482,8 +499,9 @@ function SaleRentBox({ result, land, account, onSignIn, onChanged }: SaleRentBox
           tokenId={nft.tokenId}
           order={{ id: order.id, marketplaceAddress: order.marketplaceAddress, price: order.price, chainId: order.chainId }}
           quoted={priceWei as ManaWei}
-          onClose={() => setBuying(false)}
-          onDone={() => onChanged()}
+          onClose={closeBuy}
+          onDone={readAgainOnClose}
+          onPending={readAgainOnClose}
         />
       ) : null}
     </div>
@@ -503,7 +521,7 @@ function estateContract(chainId: number): string {
   try {
     return landNetwork(chainId).estate;
   } catch {
-    return landNetwork().estate;
+    return landNetwork(landChainId()).estate;
   }
 }
 
@@ -545,7 +563,7 @@ function DetailsBox({ result, land, rental, order }: { result: NftResult; land: 
 function ParcelCoordinates({ parcels: unsorted, total }: { parcels: { x: number; y: number }[]; total: number }) {
   const [open, setOpen] = useState(false);
   const parcels = useMemo(() => [...unsorted].sort((a, b) => a.y - b.y || a.x - b.x), [unsorted]);
-  const landContract = useMemo(() => landNetwork().land, []);
+  const landContract = useMemo(() => landNetwork(landChainId()).land, []);
   return (
     <div className="shop-landtoken__parcels" data-testid="land-parcels">
       <h2 className="shop-landtoken__subheader">Parcels</h2>
@@ -615,7 +633,7 @@ function LinkedProfile({ address }: { address: string }) {
 function InlineMana({ wei, network }: { wei: string; network?: string }) {
   return (
     <span className="shop-landtoken__inline-mana">
-      <ManaMark size={14} network={network === "MATIC" || network === "polygon" ? "polygon" : "ethereum"} />
+      <ShopManaMark size={14} network={network === "MATIC" || network === "polygon" ? "polygon" : "ethereum"} />
       {manaText(wei)}
     </span>
   );

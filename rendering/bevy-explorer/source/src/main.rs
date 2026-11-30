@@ -15,7 +15,6 @@ use bevy::{
     prelude::*,
 };
 use clap::Parser;
-use common::structs::AppConfig;
 use dcl_deno_ipc::init_runtime;
 use mimalloc::MiMalloc;
 use perf_output::{
@@ -24,10 +23,15 @@ use perf_output::{
 };
 use system_ui::crash_report;
 use webgpu_build::{
-    DecentralandApp, DecentralandAppConfig, DecentralandArguments, CONFIG_READ_ATTEMPTS,
-    CONFIG_READ_RETRY_PAUSE,
+    serialized_app_config, DecentralandApp, DecentralandAppConfig, DecentralandArguments,
 };
 
+// mimalloc; with the profiler, wrapped to count every allocation and its bytes
+#[cfg(feature = "performance-profiler")]
+#[global_allocator]
+static GLOBAL: webgpu_build::perf::allocation_counter::CountingAllocator<MiMalloc> =
+    webgpu_build::perf::allocation_counter::CountingAllocator(MiMalloc);
+#[cfg(not(feature = "performance-profiler"))]
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 static SESSION_LOG: OnceLock<String> = OnceLock::new();
@@ -64,12 +68,14 @@ fn main() {
                     .unwrap(),
             );
             Box::leak(guard.into());
-            Some(Box::new(
-                bevy::log::tracing_subscriber::fmt::layer()
-                    .with_writer(non_blocking)
-                    .with_ansi(false)
-                    .and_then(PerfLogLayer::new(&BENCHMARK_LOG)),
-            ))
+            let layer = bevy::log::tracing_subscriber::fmt::layer()
+                .with_writer(non_blocking)
+                .with_ansi(false)
+                .and_then(PerfLogLayer::new(&BENCHMARK_LOG));
+            #[cfg(feature = "performance-profiler")]
+            let layer =
+                layer.and_then(webgpu_build::perf::profiled_scopes::profiled_scopes_layer());
+            Some(Box::new(layer))
         },
         ..default()
     });
@@ -121,7 +127,7 @@ fn decentraland_app_config() -> Result<DecentralandAppConfig, UserError> {
         arguments.client.autopilot,
     )?;
     check_csv_folder(arguments.csv.as_deref(), arguments.client.autopilot)?;
-    let app_config = decentraland_serialized_app_config();
+    let app_config = serialized_app_config();
     let crash_file = decentraland_crash_file();
 
     // the analytics session, in the crash marker so the next run reports a crash under it
@@ -136,39 +142,6 @@ fn decentraland_app_config() -> Result<DecentralandAppConfig, UserError> {
     Ok(DecentralandAppConfig::new(
         app_config, arguments, crash_file,
     ))
-}
-
-fn decentraland_serialized_app_config() -> AppConfig {
-    let config_file = platform::project_directories()
-        .unwrap()
-        .config_dir()
-        .join("config.json");
-    let mut base_config = read_config_file(&config_file)
-        .map(|f| {
-            info!("config file loaded from {config_file:?}");
-            AppConfig::from_json(&f)
-        })
-        .unwrap_or_else(|| {
-            warn!("config file not read from {config_file:?}, generating default");
-            Default::default()
-        });
-    base_config.reset_outdated_settings();
-
-    base_config
-}
-
-fn read_config_file(config_file: &std::path::Path) -> Option<Vec<u8>> {
-    for _ in 0..CONFIG_READ_ATTEMPTS {
-        match std::fs::read(config_file) {
-            Ok(f) => return Some(f),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
-                warn!("failed to read config.json: {e}");
-                std::thread::sleep(CONFIG_READ_RETRY_PAUSE);
-            }
-        }
-    }
-    None
 }
 
 /// `--log-file`: the whole session in the benchmark harness's line format.
@@ -274,21 +247,13 @@ fn decentraland_app_arguments() -> Result<DecentralandArguments, UserError> {
     };
 
     if let Some(link) = &args.client.deep_link {
-        let place = platform::deeplink::parse_place_link(link).map_err(|e| {
-            error!("{link}: {e}");
-            UserError(USAGE_ERROR)
-        })?;
-        // explicit flags win over the link
-        args.launch.realm = args.launch.realm.take().or(place.realm);
-        args.launch.position = args.launch.position.take().or(place.position);
-        args.launch.base_domain = args.launch.base_domain.take().or(place.base_domain);
-    }
-
-    if let Some(gateway) = &args.gateway {
-        common::base_domain::set_gateway(gateway).map_err(|e| {
-            error!("{e}");
-            UserError(USAGE_ERROR)
-        })?;
+        platform::deeplink::parse_place_link(link)
+            .map_err(|e| e.to_string())
+            .and_then(|place| apply_place_link(&mut args.launch, place))
+            .map_err(|e| {
+                error!("{link}: {e}");
+                UserError(USAGE_ERROR)
+            })?;
     }
 
     webgpu_build::launch::latch(&args.launch).map_err(|e| {
@@ -313,8 +278,33 @@ fn decentraland_app_arguments() -> Result<DecentralandArguments, UserError> {
     Ok(args)
 }
 
+/// A place link's launch options, under the explicit flags, which win. The link's gateway applies
+/// only without `--gateway`, and must then be one [`common::gateway::Gateway::parse_link`] accepts
+/// for the session's base domain.
+fn apply_place_link(
+    launch: &mut system_api_types::launch_options::LaunchOptions,
+    place: platform::deeplink::PlaceLink,
+) -> Result<(), String> {
+    launch.realm = launch.realm.take().or(place.realm);
+    launch.position = launch.position.take().or(place.position);
+    launch.base_domain = launch.base_domain.take().or(place.base_domain);
+    if launch.gateway.is_none() {
+        if let Some(gateway) = place.gateway {
+            let base_domain = common::base_domain::normalize(
+                launch
+                    .base_domain
+                    .as_deref()
+                    .unwrap_or(common::base_domain::DEFAULT),
+            );
+            common::gateway::Gateway::parse_link(&gateway, &base_domain)?;
+            launch.gateway = Some(gateway);
+        }
+    }
+    Ok(())
+}
+
 /// react HUD builds default to the bundled bridge-scene static export (a file realm, loaded with
-/// no server; `npm run bundle:native` in react-web generates it). Checked against the cwd
+/// no server; `pnpm run bundle:native` in react-web generates it). Checked against the cwd
 /// (packaged runs) and the compile-time checkout dir (dev `cargo run` from any directory). If
 /// absent there is NO ui scene — the react HUD's built-in fallback relay covers login/chat/loading.
 fn default_ui_scene() -> Option<String> {
@@ -329,9 +319,7 @@ fn default_ui_scene() -> Option<String> {
         None
     }
     #[cfg(not(feature = "react-hud-cef"))]
-    Some(String::from(
-        "https://dcl-regenesislabs.github.io/bevy-ui-scene/BevyUiScene",
-    ))
+    None
 }
 
 #[inline(always)]
@@ -489,13 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn gateway_requires_a_native_flag() {
-        let link = DecentralandArguments::try_parse_from([
-            "explorer",
-            "decentraland://?position=1,2&gateway=https://other.test",
-        ])
-        .unwrap();
-        assert!(link.gateway.is_none());
+    fn gateway_is_a_launch_option() {
         let args = DecentralandArguments::try_parse_from([
             "explorer",
             "--gateway",
@@ -505,12 +487,61 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(
-            args.gateway.as_deref(),
+            args.launch.gateway.as_deref(),
             Some("https://gateway.example.test")
         );
         assert_eq!(
             args.launch.services.places.as_deref(),
             Some("https://custom.test/base")
+        );
+    }
+
+    #[test]
+    fn a_link_selects_only_a_decentraland_gateway_and_the_flag_wins() {
+        use system_api_types::launch_options::LaunchOptions;
+        let link = |raw: &str| platform::deeplink::parse_place_link(raw).unwrap();
+
+        let mut launch = LaunchOptions::default();
+        apply_place_link(
+            &mut launch,
+            link("decentraland://open?position=1,2&gateway=https://gateway.decentraland.org"),
+        )
+        .unwrap();
+        assert_eq!(
+            launch.gateway.as_deref(),
+            Some("https://gateway.decentraland.org")
+        );
+        assert_eq!(launch.position.as_deref(), Some("1,2"));
+
+        for raw in [
+            "decentraland://open?gateway=https://gateway.example.test",
+            // an org session never moves onto zone's gateway by link
+            "decentraland://open?gateway=https://gateway.decentraland.zone",
+        ] {
+            let refused = apply_place_link(&mut LaunchOptions::default(), link(raw)).unwrap_err();
+            assert!(refused.contains("--gateway"), "{raw}: {refused}");
+        }
+        let mut zone = LaunchOptions::default();
+        apply_place_link(
+            &mut zone,
+            link("decentraland://open?dclenv=zone&gateway=https://gateway.decentraland.zone"),
+        )
+        .unwrap();
+        assert_eq!(
+            zone.gateway.as_deref(),
+            Some("https://gateway.decentraland.zone")
+        );
+
+        // the flag wins, so the link's gateway is never applied nor refused
+        let mut flagged = LaunchOptions {
+            gateway: Some("https://gateway.example.test".to_owned()),
+            ..Default::default()
+        };
+        let foreign = link("decentraland://open?gateway=https://other.example.test");
+        apply_place_link(&mut flagged, foreign).unwrap();
+        assert_eq!(
+            flagged.gateway.as_deref(),
+            Some("https://gateway.example.test")
         );
     }
 

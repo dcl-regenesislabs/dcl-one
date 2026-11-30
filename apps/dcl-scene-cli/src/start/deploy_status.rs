@@ -62,16 +62,13 @@ pub(super) fn parcel_span(parcels: &[(i64, i64)]) -> String {
     match parcels {
         [] => "No parcels declared".to_string(),
         [(x, y)] => format!("Parcel {x},{y}"),
-        _ => {
-            let xs = parcels.iter().map(|(x, _)| *x);
-            let ys = parcels.iter().map(|(_, y)| *y);
-            format!(
-                "Parcels {},{}\u{2013}{},{}",
-                xs.clone().min().unwrap(),
-                ys.clone().min().unwrap(),
-                xs.max().unwrap(),
-                ys.max().unwrap()
-            )
+        [(x, y), rest @ ..] => {
+            let (min_x, min_y, max_x, max_y) =
+                rest.iter()
+                    .fold((*x, *y, *x, *y), |(min_x, min_y, max_x, max_y), (x, y)| {
+                        (min_x.min(*x), min_y.min(*y), max_x.max(*x), max_y.max(*y))
+                    });
+            format!("Parcels {min_x},{min_y}\u{2013}{max_x},{max_y}")
         }
     }
 }
@@ -404,14 +401,19 @@ pub(super) async fn cached_hashes(
 }
 
 /// The forecast's split over the preview's names and sizes: a file whose
-/// hash the server holds transfers nothing; a file with no hash (unreadable,
-/// or hashing failed) counts as an upload.
+/// hash the server holds transfers nothing; byte-identical files count once,
+/// as they travel once; a file with no hash (unreadable, or hashing failed)
+/// counts as an upload.
 pub(super) fn split_reuse(
     files: &[(String, Option<u64>)],
     hashes: &HashMap<String, String>,
     on_server: &HashSet<String>,
 ) -> Reuse {
-    Reuse::tally(files.iter().map(|(rel, len)| {
+    let mut tallied = HashSet::new();
+    let files = files
+        .iter()
+        .filter(|(rel, _)| hashes.get(rel).is_none_or(|h| tallied.insert(h.as_str())));
+    Reuse::tally(files.map(|(rel, len)| {
         let held = hashes.get(rel).is_some_and(|h| on_server.contains(h));
         (held, len.unwrap_or(0))
     }))

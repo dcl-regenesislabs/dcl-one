@@ -8,8 +8,8 @@
 //!
 //! | fact | source | reader |
 //! | --- | --- | --- |
-//! | a contract's role | the static registry of the LAND, estate and NAME registrars per chain, then `shop.collections` (the collections mirror, only after a complete pass) | [`item_facts`], [`contract_role`] |
-//! | a collection item | `shop.items` (the items mirror, only after a complete pass) | [`item_facts`] |
+//! | a contract's role | the static registry of the LAND, estate and NAME registrars per chain, then `shop.collections` (the collections mirror, only after a complete pass; on a network the collections index owns, only while it answers the read's purpose) | [`item_facts`], [`contract_role`] |
+//! | a collection item | `shop.items` (the items mirror, only after a complete pass; on an owned network, as for the role) | [`item_facts`] |
 //! | a signed trade | `shop.trades` (+ its typed asset rows) or the decoded calldata | [`signed_trade_from_trade_in`], [`signed_trade_from_sol`], [`decode_use_credits`] |
 //! | a NAME's registration | `DCLRegistrar.ownerOf(tokenId)` on the NAMEs chain | [`name_token_from_owner_call`] |
 //! | the CreditsManager's typed routes | the pinned deployment (docs/shop/CONTRACTS.md, "Addresses") | [`manager_routes`] |
@@ -21,18 +21,22 @@
 //! call whose `data` the contract never decodes, and neither do we
 //! ([`CustomEffect::Opaque`]).
 
+use std::sync::LazyLock;
+
 use alloy_primitives::{Address, U256, address};
 use alloy_sol_types::{SolCall, SolValue};
+use chrono::Utc;
 use sqlx::PgPool;
 use sqlx::Row;
 
 use super::types::{
     AssetId, ChainId, ContractRef, ContractRole, CustomEffect, EvmAddress, ExternalCall, ItemKind,
     ItemRecord, Lookup, ManaWei, SignedTrade, StoreItem, TokenRecord, TradeAsset, TradeAssetType,
-    TradeCoupon,
+    TradeCoupon, chain_id_column,
 };
 use crate::checkout::trade::{SolTrade, TradeIn};
 use crate::evm::abi::{ItemToBuy, buyCall, executeOrderCall, offchain};
+use crate::market::catalogue::{self, NetworkState, Purpose};
 
 /// `useCredits(UseCreditsArgs)` (tests/fixtures/shop/offchain-marketplace-contract@87350c63e/derived/selectors.json).
 pub const USE_CREDITS_SELECTOR: [u8; 4] = [0x18, 0x63, 0x57, 0x2d];
@@ -72,13 +76,24 @@ pub fn passthrough_executors(chain_id: ChainId) -> &'static [Address] {
 /// credits are issued for it.
 pub const DCL_ONE_AMOY_MANAGER: Address = address!("0xb65fd692d15c30c3adcacdd5ccf80e1facecfc7c");
 
+/// dcl-one's own CreditsManagerPolygon on Polygon mainnet (`CreditsManager_DCL_ONE`
+/// under `matic` in `evm/addresses.json`), deployed in block 97077690 from the
+/// creation bytecode of [`DCL_ONE_AMOY_MANAGER`]. It runs the shared manager's code,
+/// so a relayed `useCredits` to it is decoded on the routes [`manager_routes`] names
+/// for Polygon and judged like one to the shared manager; which of those routes its
+/// own `marketplaces` allow is the contract's state, not this table's. It is not a
+/// shared upstream manager: v2 may issue credits for it once a deployment names it
+/// in CREDITS_MANAGER_CONTRACT and its issuance gate opens.
+pub const DCL_ONE_POLYGON_MANAGER: Address = address!("0xe21289022b9324f9b9145a91ee59297ceb040c06");
+
 /// The CreditsManagers a meta-transaction may target on a chain: the live and
-/// the deprecated upstream one, and on Amoy dcl-one's own; the relay's
-/// audited-domain table names the same set.
+/// the deprecated upstream one, and dcl-one's own; the relay's audited-domain
+/// table names the same set.
 pub fn credits_managers(chain_id: ChainId) -> &'static [Address] {
-    const POLYGON: [Address; 2] = [
+    const POLYGON: [Address; 3] = [
         address!("0x8b3a40ca1b6f5cafc99d112a4d02e897d1fd8cc5"),
         address!("0xe9f961e6ded4e1476bbee4faab886d63a2493eb9"),
+        DCL_ONE_POLYGON_MANAGER,
     ];
     const AMOY: [Address; 3] = [
         address!("0x8052a560e6e6ac86eeb7e711a4497f639b322fb3"),
@@ -97,14 +112,16 @@ pub fn is_credits_manager(chain_id: ChainId, target: Address) -> bool {
 }
 
 /// The typed routes a manager on `chain_id` executes through: its immutable
-/// `legacyMarketplace` and `collectionStore` and its allowed `marketplaces`
-/// (docs/shop/CONTRACTS.md, "Deployed state").
+/// `legacyMarketplace` and `collectionStore`, its allowed `marketplaces`
+/// (docs/shop/CONTRACTS.md, "Deployed state"), and the chain's MANA token,
+/// the one it credits and pulls a buyer's MANA in (`mana`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ManagerRoutes {
     pub chain_id: ChainId,
     pub legacy_marketplace: Address,
     pub collection_store: Address,
     pub marketplaces: &'static [Address],
+    pub mana: Address,
 }
 
 pub fn manager_routes(chain_id: ChainId) -> Option<ManagerRoutes> {
@@ -124,12 +141,14 @@ pub fn manager_routes(chain_id: ChainId) -> Option<ManagerRoutes> {
             legacy_marketplace: address!("0x480a0f4e360e8964e68858dd231c2922f1df45ef"),
             collection_store: address!("0x214ffc0f0103735728dc66b61a22e4f163e275ae"),
             marketplaces: &POLYGON_MARKETPLACES,
+            mana: address!("0xa1c57f48f0deb89f569dfbe6e2b7f46d33606fd4"),
         }),
         ChainId::AMOY => Some(ManagerRoutes {
             chain_id,
             legacy_marketplace: address!("0x0c8ad1f6aadf89d2eb19f01a100a6143108fe2b0"),
             collection_store: address!("0xe36abc9ec616c83caaa386541380829106149d68"),
             marketplaces: &AMOY_MARKETPLACES,
+            mana: address!("0x7ad72b9f944ea9793cf4055d88f81138cc2c63a0"),
         }),
         _ => None,
     }
@@ -197,18 +216,115 @@ fn item_kind(item_type: &str) -> ItemKind {
     }
 }
 
-/// One statement: both mirrors' pass markers, the collection row and the
-/// item row, by their primary keys (schemas/30_shop.sql; no new index).
-const ITEM_FACTS_SQL: &str = "SELECT \
-     (SELECT last_complete_pass_at IS NOT NULL FROM shop.mirror_state WHERE mirror = 'collections' AND network = $1) AS collections_ready, \
-     (SELECT last_complete_pass_at IS NOT NULL FROM shop.mirror_state WHERE mirror = 'items' AND network = $1) AS items_ready, \
-     EXISTS (SELECT 1 FROM shop.collections WHERE network = $1 AND contract_address = $2) AS is_collection, \
-     i.item_type, i.creator \
-     FROM (SELECT 1) AS one \
-     LEFT JOIN shop.items i ON i.network = $1 AND i.contract_address = $2 AND i.item_id = $3::numeric";
+/// One statement, so one snapshot decides and reads: the network's state as
+/// the catalogue gate reads it (ownership, the index's cursor and
+/// projection, both mirrors' passes), the collection row and the item row,
+/// by their primary keys (schemas/30_shop.sql; no new index).
+static ITEM_FACTS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT {columns}, \
+         EXISTS (SELECT 1 FROM shop.collections WHERE network = n.network AND contract_address = $2) AS is_collection, \
+         i.item_type, i.creator, i.available::text AS available, \
+         CASE WHEN i.search_is_store_minter AND i.search_is_collection_approved THEN i.price::text END AS store_price \
+         FROM (SELECT $1::text AS network) AS n {joins} \
+         LEFT JOIN shop.items i ON i.network = n.network AND i.contract_address = $2 AND i.item_id = $3::numeric",
+        columns = catalogue::STATE_COLUMNS,
+        joins = *catalogue::STATE_JOINS,
+    )
+});
+
+/// What the catalogue of `network` says about `(collection, item_id)`, with
+/// the item's remaining supply and its CollectionStore price when the record
+/// is found. On a network the mirrors serve, each answer is `Unknown` until
+/// its mirror's first complete pass. On one the collections index owns,
+/// both are `Unknown` while the index refuses `purpose` on `chain_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MirrorFacts {
+    pub contract: Lookup<ContractRole>,
+    pub item: Lookup<ItemRecord>,
+    pub available: Option<i64>,
+    /// The item's price while the CollectionStore sells it (a store minter
+    /// of an approved collection).
+    pub store_price: Option<String>,
+    /// Why the collections index, which owns the network, refused the
+    /// read's purpose (both lookups are then `Unknown`); `None` when it
+    /// answered, or the mirrors serve the network.
+    pub refused: Option<String>,
+}
+
+/// The catalogue's answer alone, without the static registry. Both payment
+/// paths read contract roles and item records through this one statement,
+/// so the credits guards and the MANA resolver cannot judge the same item
+/// on different facts; `purpose` only decides whether an owned network may
+/// answer (the guards authorize a spend, the resolver prices a quote).
+pub async fn mirror_facts(
+    pool: &PgPool,
+    chain_id: ChainId,
+    network: &str,
+    collection: EvmAddress,
+    item_id: U256,
+    purpose: Purpose,
+) -> Result<MirrorFacts, sqlx::Error> {
+    let row = sqlx::query(sqlx::AssertSqlSafe(ITEM_FACTS_SQL.as_str()))
+        .bind(network)
+        .bind(collection.to_string())
+        .bind(item_id.to_string())
+        .fetch_one(pool)
+        .await?;
+    let state = NetworkState::from_row(&row)?;
+    let (collections_ready, items_ready, refused) =
+        match state.owned_verdict(chain_id_column::<i64>(chain_id.0)?, purpose, Utc::now()) {
+            Some(Ok(_)) => (true, true, None),
+            Some(Err(why)) => (false, false, Some(why)),
+            None => (
+                state.collections_pass.is_some(),
+                state.items_pass.is_some(),
+                None,
+            ),
+        };
+    let is_collection: bool = row.get("is_collection");
+    let item_type: Option<String> = row.get("item_type");
+    let creator: Option<String> = row.get("creator");
+    let available: Option<String> = row.get("available");
+    let store_price: Option<String> = row.get("store_price");
+    let contract = match (collections_ready, is_collection) {
+        (true, true) => Lookup::Found(ContractRole::Collection),
+        (true, false) => Lookup::Absent,
+        (false, _) => Lookup::Unknown,
+    };
+    let (item, available, store_price) = match (items_ready, item_type) {
+        (true, Some(item_type)) => {
+            match creator.as_deref().and_then(|c| EvmAddress::parse(c).ok()) {
+                Some(creator) => (
+                    Lookup::Found(ItemRecord {
+                        chain_id,
+                        collection,
+                        item_id,
+                        kind: item_kind(&item_type),
+                        creator,
+                    }),
+                    available.and_then(|a| a.parse::<i64>().ok()),
+                    store_price,
+                ),
+                None => (Lookup::Unknown, None, None),
+            }
+        }
+        (true, None) => (Lookup::Absent, None, None),
+        (false, _) => (Lookup::Unknown, None, None),
+    };
+    Ok(MirrorFacts {
+        contract,
+        item,
+        available,
+        store_price,
+        refused,
+    })
+}
 
 /// The contract's role and the item record of `(collection, item_id)` on
-/// `chain_id`, from the static registry and the two mirrors.
+/// `chain_id`, from the static registry and the catalogue. The credits
+/// guards read it to authorize a spend, so an owned network answers only
+/// [`Purpose::Authorize`]'s publication.
 pub async fn item_facts(
     pool: &PgPool,
     chain_id: ChainId,
@@ -227,44 +343,19 @@ pub async fn item_facts(
             item: Lookup::Absent,
         });
     };
-    let row = sqlx::query(ITEM_FACTS_SQL)
-        .bind(network)
-        .bind(collection.to_string())
-        .bind(item_id.to_string())
-        .fetch_one(pool)
-        .await?;
-    let collections_ready: Option<bool> = row.get("collections_ready");
-    let items_ready: Option<bool> = row.get("items_ready");
-    let is_collection: bool = row.get("is_collection");
-    let item_type: Option<String> = row.get("item_type");
-    let creator: Option<String> = row.get("creator");
-    let contract = match collections_ready {
-        Some(true) => {
-            if is_collection {
-                Lookup::Found(ContractRole::Collection)
-            } else {
-                Lookup::Absent
-            }
-        }
-        _ => Lookup::Unknown,
-    };
-    let item = match (items_ready, item_type) {
-        (Some(true), Some(item_type)) => {
-            match creator.as_deref().and_then(|c| EvmAddress::parse(c).ok()) {
-                Some(creator) => Lookup::Found(ItemRecord {
-                    chain_id,
-                    collection,
-                    item_id,
-                    kind: item_kind(&item_type),
-                    creator,
-                }),
-                None => Lookup::Unknown,
-            }
-        }
-        (Some(true), None) => Lookup::Absent,
-        _ => Lookup::Unknown,
-    };
-    Ok(ItemFacts { contract, item })
+    let facts = mirror_facts(
+        pool,
+        chain_id,
+        network,
+        collection,
+        item_id,
+        Purpose::Authorize,
+    )
+    .await?;
+    Ok(ItemFacts {
+        contract: facts.contract,
+        item: facts.item,
+    })
 }
 
 /// The registry's answer alone (an existing token, a legacy order).
@@ -425,7 +516,7 @@ fn signed_trade_from_offchain(trade: &offchain::Trade, venue: ContractRef) -> Si
     }
 }
 
-const DISCOUNT_TYPE_RATE: u64 = 1;
+const DISCOUNT_TYPE_RATE: u64 = crate::coupons::signature::DISCOUNT_TYPE_RATE as u64;
 
 /// A CollectionDiscountCoupon's `data` (`abi.encode(discountType, discount,
 /// root)`): the rate discount in parts per million.
@@ -659,6 +750,65 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_managers_mana_is_the_venue_books_mana() {
+        let production = crate::mana::venues::Book::production(|_| None);
+        let testnet = crate::mana::venues::Book::testnet(|_| None);
+        for (chain_id, book) in [(ChainId::POLYGON, &production), (ChainId::AMOY, &testnet)] {
+            assert_eq!(
+                manager_routes(chain_id).map(|r| r.mana),
+                book.chain(chain_id).map(|c| c.mana),
+                "{chain_id}"
+            );
+        }
+        let reads: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(format!(
+                "{}/../tests/fixtures/shop/chain-reads.json",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            manager_routes(ChainId::POLYGON).map(|r| format!("{:#x}", r.mana)),
+            reads["polygon"]["creditsManager"]["mana"]
+                .as_str()
+                .map(str::to_string),
+            "the MANA the pinned CreditsManager reads on chain"
+        );
+    }
+
+    #[test]
+    fn the_static_and_mana_registries_are_the_land_authz_registries() {
+        use crate::land_authz::{
+            ESTATE_REGISTRY_MAINNET, ESTATE_REGISTRY_SEPOLIA, LAND_REGISTRY_MAINNET,
+            LAND_REGISTRY_SEPOLIA,
+        };
+        let addr = |s: &str| s.parse::<Address>().unwrap();
+        for (chain_id, land, estate) in [
+            (
+                ChainId::ETHEREUM,
+                LAND_REGISTRY_MAINNET,
+                ESTATE_REGISTRY_MAINNET,
+            ),
+            (
+                ChainId::SEPOLIA,
+                LAND_REGISTRY_SEPOLIA,
+                ESTATE_REGISTRY_SEPOLIA,
+            ),
+        ] {
+            assert_eq!(static_role(chain_id, addr(land)), Some(ContractRole::Land));
+            assert_eq!(
+                static_role(chain_id, addr(estate)),
+                Some(ContractRole::Estate)
+            );
+        }
+        let book = crate::mana::venues::Book::production(|_| None);
+        let ethereum = book.chain(ChainId::ETHEREUM).unwrap();
+        assert_eq!(ethereum.land, Some(addr(LAND_REGISTRY_MAINNET)));
+        assert_eq!(ethereum.estate, Some(addr(ESTATE_REGISTRY_MAINNET)));
     }
 
     #[test]
@@ -998,5 +1148,61 @@ mod tests {
             ChainId::AMOY,
             SHARED_UPSTREAM_MANAGERS[3]
         ));
+    }
+
+    #[test]
+    fn dcl_ones_polygon_manager_is_a_credits_manager_on_polygon_only_and_never_a_shared_one() {
+        assert!(is_credits_manager(
+            ChainId::POLYGON,
+            DCL_ONE_POLYGON_MANAGER
+        ));
+        assert!(!is_credits_manager(ChainId::AMOY, DCL_ONE_POLYGON_MANAGER));
+        assert!(!is_credits_manager(
+            ChainId::ETHEREUM,
+            DCL_ONE_POLYGON_MANAGER
+        ));
+        assert!(
+            !SHARED_UPSTREAM_MANAGERS.contains(&DCL_ONE_POLYGON_MANAGER),
+            "credits are issued for it: it must never read as a shared upstream manager"
+        );
+        assert!(
+            !crate::credits::settlement::SHARED_MANAGERS
+                .contains(&format!("{DCL_ONE_POLYGON_MANAGER:#x}").as_str())
+        );
+        // The shared Polygon pair stays a manager beside it, and still a shared one.
+        for shared in &SHARED_UPSTREAM_MANAGERS[..2] {
+            assert!(is_credits_manager(ChainId::POLYGON, *shared));
+            assert!(
+                crate::credits::settlement::SHARED_MANAGERS
+                    .contains(&format!("{shared:#x}").as_str())
+            );
+        }
+    }
+
+    /// The routes the guard decodes a Polygon manager's `useCredits` on: the legacy
+    /// marketplace and the CollectionStore dcl-one's Polygon manager was constructed
+    /// with, and the three off-chain marketplaces the shared manager allows. This pins
+    /// the decoding table only; it does not read the deployed contract, whose own
+    /// `marketplaces(address)` decides which of them it executes.
+    #[test]
+    fn dcl_ones_polygon_manager_routes_are_the_polygon_routes() {
+        let routes = manager_routes(ChainId::POLYGON).expect("Polygon routes");
+        assert_eq!(
+            routes.legacy_marketplace,
+            address!("0x480a0f4e360e8964e68858dd231c2922f1df45ef")
+        );
+        assert_eq!(
+            routes.collection_store,
+            address!("0x214ffc0f0103735728dc66b61a22e4f163e275ae")
+        );
+        assert_eq!(
+            routes.marketplaces,
+            &[
+                address!("0x540fb08edb56aae562864b390542c97f562825ba"),
+                address!("0xa40b1d129b8906888720686f3a01921ddf37716f"),
+                address!("0xe38ef22abe871513555cba89adfe45ab4f548ada"),
+            ]
+        );
+        assert!(manager_routes(ChainId::ETHEREUM).is_none());
     }
 }

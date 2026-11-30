@@ -39,8 +39,12 @@ use crate::imposters::key::{TileKey, parse_zip_request};
 use crate::imposters::quarantine::Quarantine;
 use crate::imposters::zips;
 
-/// How often the baker looks for markers other processes left.
-const POLL: Duration = Duration::from_secs(5);
+/// How often the baker looks for markers other processes left ([`BakeConfig::poll`]).
+pub const POLL: Duration = Duration::from_secs(5);
+/// A tile baked successfully is not baked again for this long, whatever crc
+/// a later miss asked for; short, so a redeployed scene's imposter follows soon.
+const BAKE_COOLDOWN: Duration = Duration::from_secs(600);
+const MAX_RECENT_BAKES: usize = 10_000;
 
 #[derive(Clone, Debug)]
 pub struct BakeConfig {
@@ -58,6 +62,8 @@ pub struct BakeConfig {
     pub sdk6_adaption_layer: String,
     pub timeout: Duration,
     pub queue_depth: usize,
+    /// [`POLL`]; no environment variable sets it.
+    pub poll: Duration,
 }
 
 pub struct BakeQueue {
@@ -68,6 +74,7 @@ pub struct BakeQueue {
     wanted: PathBuf,
     inflight: PathBuf,
     notify: Notify,
+    recent: parking_lot::Mutex<std::collections::HashMap<TileKey, std::time::Instant>>,
 }
 
 fn marker_name(tile: &TileKey) -> String {
@@ -127,7 +134,23 @@ impl BakeQueue {
             wanted,
             inflight,
             notify: Notify::new(),
+            recent: parking_lot::Mutex::new(std::collections::HashMap::new()),
         })
+    }
+
+    fn recently_baked(&self, tile: &TileKey) -> bool {
+        self.recent
+            .lock()
+            .get(tile)
+            .is_some_and(|at| at.elapsed() < BAKE_COOLDOWN)
+    }
+
+    fn record_baked(&self, tile: TileKey) {
+        let mut recent = self.recent.lock();
+        if recent.len() >= MAX_RECENT_BAKES {
+            recent.retain(|_, at| at.elapsed() < BAKE_COOLDOWN);
+        }
+        recent.insert(tile, std::time::Instant::now());
     }
 
     /// The worker, a fleet-wide job: it bakes in the process holding the
@@ -144,6 +167,9 @@ impl BakeQueue {
     }
 
     pub fn enqueue(&self, tile: TileKey) -> bool {
+        if self.recently_baked(&tile) {
+            return false;
+        }
         let name = marker_name(&tile);
         if self.inflight.join(&name).exists() {
             return false;
@@ -178,7 +204,7 @@ impl BakeQueue {
             let Some((tile, wanted)) = markers(&self.wanted).into_iter().next() else {
                 tokio::select! {
                     _ = self.notify.notified() => {}
-                    _ = tokio::time::sleep(POLL) => {}
+                    _ = tokio::time::sleep(self.cfg.poll) => {}
                     _ = cancel.cancelled() => return,
                 }
                 continue;
@@ -191,6 +217,8 @@ impl BakeQueue {
             }
             if self.quarantine.is_quarantined(&tile) {
                 tracing::info!(tile = %tile.label(), "bake suppressed, tile quarantined");
+            } else if self.recently_baked(&tile) {
+                tracing::info!(tile = %tile.label(), "bake suppressed, tile baked recently");
             } else if let Err(reason) = realm_ready(&self.http, &self.cfg.server).await {
                 tracing::info!(tile = %tile.label(), %reason, "bake deferred, realm not ready");
             } else {
@@ -205,6 +233,7 @@ impl BakeQueue {
                     Ok(count) => {
                         tracing::info!(tile = %tile.label(), count, "bake harvested");
                         self.quarantine.record_success(&tile);
+                        self.record_baked(tile);
                     }
                     Err(e) => {
                         tracing::warn!(tile = %tile.label(), error = %format!("{e:#}"), "bake failed");
@@ -271,6 +300,23 @@ pub fn bake_args(tile: TileKey, cfg: &BakeConfig, staging: &Path) -> Vec<String>
     args
 }
 
+/// Kills the process group a bake child leads (`process_group(0)`).
+#[cfg(unix)]
+#[allow(unsafe_code, reason = "libc killpg on the bake process group")]
+fn kill_group(pid: u32) {
+    let Ok(pgid) = i32::try_from(pid) else {
+        tracing::warn!(
+            pid,
+            "bake process id is out of range; not killing its group"
+        );
+        return;
+    };
+    // SAFETY: killpg takes plain integers and touches no memory.
+    unsafe {
+        libc::killpg(pgid, libc::SIGKILL);
+    }
+}
+
 pub async fn run_bake(cfg: &BakeConfig, store: Arc<FileCache>, tile: TileKey) -> Result<usize> {
     let staging = store
         .tmp_dir()
@@ -318,11 +364,7 @@ pub async fn run_bake(cfg: &BakeConfig, store: Arc<FileCache>, tile: TileKey) ->
         Err(_) => {
             #[cfg(unix)]
             if let Some(pid) = pid {
-                // SAFETY: killpg on the process group the child leads
-                // (`process_group(0)`); no memory is touched.
-                unsafe {
-                    libc::killpg(pid as i32, libc::SIGKILL);
-                }
+                kill_group(pid);
             }
             // No process groups here: kill the child itself.
             #[cfg(not(unix))]
@@ -427,7 +469,13 @@ mod tests {
             sdk6_adaption_layer: String::new(),
             timeout: Duration::from_secs(30),
             queue_depth: 1,
+            poll: POLL,
         }
+    }
+
+    #[test]
+    fn production_bake_poll_is_five_seconds() {
+        assert_eq!(POLL, Duration::from_secs(5));
     }
 
     #[cfg(unix)]
@@ -631,6 +679,21 @@ mod tests {
         let (pending, inflight) = queue.snapshot();
         assert_eq!(pending, vec![a]);
         assert_eq!(inflight, None);
+    }
+
+    #[tokio::test]
+    async fn a_recently_baked_tile_is_not_queued_again() {
+        let dir = tempdir("bake-cooldown");
+        let store = store(&dir);
+        let quarantine = Arc::new(Quarantine::load(dir.0.join("quarantine.json"), 3, 86400));
+        let mut cfg = test_cfg("/bin/true");
+        cfg.queue_depth = 4;
+        let queue = BakeQueue::new(cfg, store, quarantine);
+        let baked = TileKey::new(0, 0, 0).unwrap();
+        let other = TileKey::new(0, 1, 0).unwrap();
+        queue.record_baked(baked);
+        assert!(!queue.enqueue(baked));
+        assert!(queue.enqueue(other));
     }
 
     #[tokio::test]

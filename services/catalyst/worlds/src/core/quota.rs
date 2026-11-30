@@ -21,7 +21,7 @@ use sqlx::Row;
 
 use crate::comms::world_identity::WorldName;
 use crate::policy::WorldLimits;
-use crate::shared::identity::Address;
+use crate::shared::identity::{Address, AuthorityNotEstablished};
 
 use super::CoreState;
 
@@ -167,7 +167,10 @@ pub async fn wallet_usage<'e>(
 pub enum CapError {
     /// Nobody holds the world's NAME (the old `WorldOwnerNotFoundError`).
     OwnerNotFound,
-    /// The allowance or the owner could not be read right now.
+    /// The NAME authority could not establish the world's owner or the
+    /// NAMEs that owner holds: refused as the permission check refuses it.
+    Authority(AuthorityNotEstablished),
+    /// The allowance could not be read right now.
     Unavailable(String),
 }
 
@@ -230,11 +233,28 @@ pub async fn recheck_charge(
 impl CoreState {
     /// The DCL world keys `wallet` holds now; `None` without a names reader.
     pub async fn held_worlds(&self, wallet: &Address) -> Result<Option<Vec<String>>, String> {
-        let labels = self
-            .policy
-            .held_name_labels(wallet)
+        self.held_worlds_using(None, wallet).await
+    }
+
+    /// [`Self::held_worlds`], read on `conn` when given (a session the caller
+    /// holds, never a second pool connection).
+    pub async fn held_worlds_using(
+        &self,
+        conn: Option<&mut sqlx::PgConnection>,
+        wallet: &Address,
+    ) -> Result<Option<Vec<String>>, String> {
+        self.held_world_keys_using(conn, wallet)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())
+    }
+
+    /// [`Self::held_worlds_using`] with the authority's own refusal.
+    async fn held_world_keys_using(
+        &self,
+        conn: Option<&mut sqlx::PgConnection>,
+        wallet: &Address,
+    ) -> Result<Option<Vec<String>>, AuthorityNotEstablished> {
+        let labels = self.policy.held_name_labels_using(conn, wallet).await?;
         Ok(labels.map(|labels| labels.iter().map(|l| format!("{l}.dcl.eth")).collect()))
     }
 
@@ -260,6 +280,30 @@ impl CoreState {
         owner: Option<&Address>,
         parcels: Option<&[String]>,
     ) -> Result<SceneCap, CapError> {
+        self.scene_cap_using(None, world, limits, owner, parcels)
+            .await
+    }
+
+    pub async fn scene_cap_on(
+        &self,
+        conn: &mut sqlx::PgConnection,
+        world: &WorldName,
+        limits: &WorldLimits,
+        owner: Option<&Address>,
+        parcels: Option<&[String]>,
+    ) -> Result<SceneCap, CapError> {
+        self.scene_cap_using(Some(conn), world, limits, owner, parcels)
+            .await
+    }
+
+    async fn scene_cap_using(
+        &self,
+        mut conn: Option<&mut sqlx::PgConnection>,
+        world: &WorldName,
+        limits: &WorldLimits,
+        owner: Option<&Address>,
+        parcels: Option<&[String]>,
+    ) -> Result<SceneCap, CapError> {
         if limits.size_overridden || !counts_against_allowance(world) {
             return Ok(SceneCap {
                 max: limits.max_size_bytes,
@@ -268,12 +312,12 @@ impl CoreState {
         }
         let owner = match owner {
             Some(owner) => owner.clone(),
-            None => self
-                .policy
-                .current_owner(world)
-                .await
-                .map_err(|e| CapError::Unavailable(e.to_string()))?
-                .ok_or(CapError::OwnerNotFound)?,
+            None => match conn.as_deref_mut() {
+                Some(conn) => self.policy.current_owner_on(conn, world).await,
+                None => self.policy.current_owner(world).await,
+            }
+            .map_err(CapError::Authority)?
+            .ok_or(CapError::OwnerNotFound)?,
         };
         // No allowance source: nothing to re-check, so no wallet lock.
         if !self.allowance.is_limited() {
@@ -288,16 +332,24 @@ impl CoreState {
             .await
             .map_err(CapError::Unavailable)?;
         let mut held = self
-            .held_worlds(&owner)
+            .held_world_keys_using(conn.as_deref_mut(), &owner)
             .await
-            .map_err(CapError::Unavailable)?;
+            .map_err(CapError::Authority)?;
         // `owner` was resolved as this world's holder.
         if let Some(held) = held.as_mut()
             && !held.iter().any(|h| h == world.key())
         {
             held.push(world.key().to_string());
         }
-        let usage = wallet_usage(&self.pool, &owner, held.as_deref()).await?;
+        let mut acquired;
+        let conn: &mut sqlx::PgConnection = match conn {
+            Some(conn) => conn,
+            None => {
+                acquired = self.pool.acquire().await?;
+                &mut acquired
+            }
+        };
+        let usage = wallet_usage(&mut *conn, &owner, held.as_deref()).await?;
         let charged_world = usage.dcl_names.iter().find(|w| w.name == world.key());
         // Only scenes the owner's usage counts are credited.
         let credited: i64 = match (parcels, charged_world) {
@@ -309,7 +361,7 @@ impl CoreState {
                 )
                 .bind(world.key())
                 .bind(parcels)
-                .fetch_one(&self.pool)
+                .fetch_one(&mut *conn)
                 .await?
             }
             (None, Some(w)) => w.size,

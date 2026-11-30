@@ -7,11 +7,10 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 
-import Button from "../../../atoms/Button";
-import EmptyState from "../../../components/EmptyState";
+import { Button, EmptyState, ShopSkeletonCards } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "../../routes";
-import { fetchCatalogItems, fetchCollection } from "../api";
+import { fetchCatalogItems, fetchCollection } from "@shop/discovery/api";
 import AssetCard from "../components/AssetCard";
 import BrowseLayout from "../components/BrowseLayout";
 import FilterBar, { RARITIES, SORTS, type FilterChip } from "../components/FilterBar";
@@ -19,11 +18,10 @@ import Filters, { STATUSES, type FilterStatus } from "../components/Filters";
 import { CollectionHero } from "../components/Hero";
 import IndexNotice from "../components/IndexNotice";
 import LoadMore from "../components/LoadMore";
-import SkeletonCards from "../components/SkeletonCards";
-import { indexUnavailable, type IndexFreshness } from "../freshness";
+import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useProfile, useScrollTopOnChange, useSeo, useUrlFilters } from "../hooks";
 import { t } from "@shop/discovery/intl";
-import { SUBCAT_MAP } from "../lib/categories";
+import { SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { rarityLabel } from "@shop/discovery/lib/rarity";
 import { routeSegment } from "../lib/routes";
@@ -34,6 +32,7 @@ import CreatorCard from "./collection/CreatorCard";
 import defaultCover from "./collection/default-cover.jpeg";
 import "../components/browselayout.css";
 import "./collection/collection.css";
+import { shopReads } from "../reads";
 
 const PAGE_SIZE = 48;
 
@@ -68,9 +67,9 @@ export default function Collection() {
     ...emoteFilters.emote,
   };
   const grid = useInfiniteShopQuery<CatalogItem, { freshness: IndexFreshness | null }>(contractAddress ? ["collection-page", filters] : null, (skip, signal) =>
-    fetchCatalogItems({ ...filters, first: PAGE_SIZE, skip }, { signal }),
+    fetchCatalogItems({ ...filters, first: PAGE_SIZE, skip }, shopReads(signal)),
   );
-  const meta = useShopQuery(contractAddress ? ["collection-meta", contractAddress] : null, (signal) => fetchCollection(contractAddress!, { signal }), { staleMs: 5 * 60_000 });
+  const meta = useShopQuery(contractAddress ? ["collection-meta", contractAddress] : null, (signal) => fetchCollection(contractAddress!, shopReads(signal)), { staleMs: 5 * 60_000 });
   const title = meta.data?.name || t("collection.fallbackTitle");
   useSeo({ title: meta.data?.name });
   const creator = meta.data?.creator || grid.items[0]?.creator;
@@ -142,18 +141,18 @@ export default function Collection() {
           </div>
         ) : null}
         {!grid.isLoading && !grid.error && grid.items.length === 0 ? (
-          <EmptyState data-testid="collection-empty" title={t("assets.empty.title")} subtitle={t("collection.empty")} actions={[{ label: t("filterBar.clearAll"), onClick: clearFilters }]} />
+          <EmptyState appearance="shop" titleAs="h2" data-testid="collection-empty" title={t("assets.empty.title")} subtitle={t("collection.empty")} actions={<Button size="md" onClick={clearFilters}>{t("filterBar.clearAll")}</Button>} />
         ) : unavailable ? null : (
           <>
             <div className="shop-grid" data-testid="grid">
               {grid.isLoading || grid.isPlaceholder ? (
-                <SkeletonCards count={15} />
+                <ShopSkeletonCards count={15} />
               ) : (
                 <>
                   {grid.items.map((item, i) => (
                     <AssetCard key={item.id} item={item} source="collection" position={i} creatorName={creatorName || null} />
                   ))}
-                  {grid.isFetchingNextPage ? <SkeletonCards count={6} /> : null}
+                  {grid.isFetchingNextPage ? <ShopSkeletonCards count={6} /> : null}
                 </>
               )}
             </div>

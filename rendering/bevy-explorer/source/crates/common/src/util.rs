@@ -546,7 +546,6 @@ impl TaskCompat for IoTaskPool {
     }
 }
 
-#[allow(clippy::type_complexity)]
 #[derive(SystemParam)]
 pub struct SceneSpawnerPlus<'w, 's> {
     scene_spawner: ResMut<'w, SceneSpawner>,
@@ -598,7 +597,10 @@ impl SceneSpawnerPlus<'_, '_> {
         }
 
         for scene_ent in self.scene_spawner.iter_instance_entities(instance) {
-            let (maybe_h_mat, maybe_h_mesh) = self.query.get(scene_ent).unwrap();
+            // an entity of the instance may be gone: glTF processing despawns directional lights
+            let Ok((maybe_h_mat, maybe_h_mesh)) = self.query.get(scene_ent) else {
+                continue;
+            };
             if maybe_h_mat.is_some_and(|h| !check_handle(&self.asset_server, h.as_asset_id())) {
                 return false;
             }
@@ -676,6 +678,29 @@ pub fn is_loopback_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| url.is_loopback())
 }
 
+/// Replace every `access_token` query value with `REDACTED`, keeping the rest of the text: a
+/// LiveKit room url carries its credential there, and neither scenes nor logs may see it. A value
+/// ends at `&` or at anything that closes it in `Debug` output (a quote, bracket or whitespace), so
+/// this works on a formatted value as well as on a bare url.
+pub fn redact_access_token(text: &str) -> String {
+    const KEY: &str = "access_token=";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(KEY) {
+        let (head, tail) = rest.split_at(at + KEY.len());
+        out.push_str(head);
+        out.push_str("REDACTED");
+        let end = tail
+            .find(|c: char| {
+                matches!(c, '&' | '"' | '\'' | ')' | ']' | '}' | ',') || c.is_whitespace()
+            })
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `scheme://host:port` of a URL, for permission prompts; `None` without a host or port.
 pub fn prompt_origin(url: &str) -> Option<String> {
     let url = url::Url::parse(url).ok()?;
@@ -728,7 +753,7 @@ pub fn is_forbidden_ip(ip: &std::net::IpAddr) -> bool {
                 || seg[..3] == [0x2001, 2, 0]
                 // documentation 2001:db8::/32 and 3fff::/20
                 || seg[..2] == [0x2001, 0xdb8]
-                || (seg[0] & 0xfff0) == 0x3ff0
+                || (seg[0] == 0x3fff && seg[1] < 0x1000)
                 // deprecated site-local fec0::/10
                 || (seg[0] & 0xffc0) == 0xfec0
         }
@@ -800,10 +825,26 @@ pub fn is_private_lan(ip: &std::net::IpAddr) -> bool {
     }
 }
 
+/// The error [`validate_public_addrs`] returns, so callers can tell a policy refusal from a
+/// network failure.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct NonPublicAddress;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::fmt::Display for NonPublicAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("request to a non-public address is not allowed")
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::error::Error for NonPublicAddress {}
+
 /// Reject the set unless EVERY address is public (or, under `allow_private`, on the local
-/// network). Whole-set rejection is deliberate — see [`resolve_public_addrs`]. This is the
-/// pure validation step, shared by the fetch resolver (which resolves first) and the
-/// WebSocket `check_resolved` hook (which is handed addresses already resolved by deno).
+/// network) with [`NonPublicAddress`]. Whole-set rejection is deliberate — see
+/// [`resolve_public_addrs`]. This is the pure validation step, shared by the fetch resolver
+/// and the scene WebSocket, which re-validates its resolver's answer before dialling it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn validate_public_addrs(
     addrs: &[std::net::SocketAddr],
@@ -814,7 +855,7 @@ pub fn validate_public_addrs(
             continue;
         }
         if is_forbidden_ip(&addr.ip()) {
-            anyhow::bail!("request to a non-public address is not allowed");
+            return Err(NonPublicAddress.into());
         }
     }
     Ok(())
@@ -828,8 +869,8 @@ pub fn validate_public_addrs(
 ///
 /// This is the shared primitive behind [`assert_public_url`] (pre-flight, by URL) and the
 /// connect-time resolver used by every scene http client, so both reach the same verdict
-/// from the same code. `allow_private` (preview only) permits [`is_private_lan`] addresses
-/// but never link-local, so metadata stays blocked in every mode.
+/// from the same code. `allow_private` (preview, or a non-server super-user scene) permits
+/// [`is_private_lan`] addresses but never link-local, so metadata stays blocked in every mode.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn resolve_public_addrs(
     host: &str,
@@ -926,7 +967,26 @@ impl Curve {
 mod tests {
     use super::*;
 
-    /// The egress policy hinges on this split: `allow_private` (preview) opens loopback and
+    #[test]
+    fn redacts_only_the_access_token() {
+        assert_eq!(
+            redact_access_token("livekit:wss://x/room?access_token=secret&x=1"),
+            "livekit:wss://x/room?access_token=REDACTED&x=1"
+        );
+        assert_eq!(
+            redact_access_token("livekit:wss://x?access_token=secret"),
+            "livekit:wss://x?access_token=REDACTED"
+        );
+        assert_eq!(redact_access_token("livekit:wss://x"), "livekit:wss://x");
+        assert_eq!(
+            redact_access_token(
+                r#"SpawnRoom("livekit:wss://x?access_token=a.b-c") and Some("y?access_token=d")"#
+            ),
+            r#"SpawnRoom("livekit:wss://x?access_token=REDACTED") and Some("y?access_token=REDACTED")"#
+        );
+    }
+
+    /// The egress policy hinges on this split: `allow_private` opens loopback and
     /// the local network, but link-local — including cloud metadata `169.254.169.254` — is
     /// NOT `is_private_lan`, so it stays `is_forbidden_ip` and is refused in every mode.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1019,6 +1079,8 @@ mod tests {
             "2001:1::1",
             "2001:2:1::1",
             "2001:db9::1",
+            "3ffe::1",
+            "3fff:1000::1",
             "4000::1",
             "2a00:1450::1",
         ] {
@@ -1027,10 +1089,10 @@ mod tests {
         }
     }
 
-    /// End-to-end on the shared primitive both the fetch resolver and the WebSocket
-    /// `resolve_checked` hook depend on: literal private/loopback is refused normally and
-    /// allowed only under `allow_private` (preview), while cloud metadata stays refused even
-    /// under preview. Uses literal IPs so no network lookup happens.
+    /// End-to-end on the shared primitive both the fetch resolver and the scene WebSocket
+    /// depend on: literal private/loopback is refused normally and allowed only under
+    /// `allow_private`, while cloud metadata stays refused even then. Uses literal IPs so no
+    /// network lookup happens.
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
     async fn resolve_public_addrs_enforces_egress_policy() {

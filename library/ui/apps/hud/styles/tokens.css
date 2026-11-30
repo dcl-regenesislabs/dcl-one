@@ -1,0 +1,628 @@
+/* Design tokens of the React HUD. A token whose value and role a foundation token has takes it from there
+   (`var(--dcl-…)`); one that only shares a value with a foundation token of another role or opacity keeps a
+   literal, and says so, unless design assigned it that palette colour, which its comment then states. So
+   every document that loads this file loads the foundations' colours and spacing too:
+   react-web's entry, the Sites root (the `/play` shell and its app document) and the UI gallery's HUD canvas.
+   New components use the canonical tokens below; the legacy --color-* aliases keep login, chat and loading
+   components working. */
+:root {
+  /* ---- palette ---- */
+  --brand: var(--dcl-brand-ruby); /* primary / ruby */
+  --brand-hover: #ff4d70;
+  --brand-active: rgba(229, 39, 75, 0.5);
+  --panel: var(--dcl-neutrals-shadow); /* dark panel surface */
+  --accent: var(--dcl-primary-alt-primary-alt); /* category / selected orange */
+  --accent-hover: #ff8a5a;
+  --accent-ink: #1a1206; /* dark text/icon on an --accent (orange) fill */
+  --text: var(--dcl-neutrals-snow);
+  --gold: var(--dcl-brand-yellow);
+  --purple: #982de2;
+
+  /* The radial backdrop of the gallery page and the mobile gate, brightest in the upper right.
+     The menu pages draw MenuBackdrop and the sign-in screens their own. */
+  --menu-bg: radial-gradient(circle at 66% 38%, #b528d8 0%, #8016b8 44%, #54098a 100%);
+
+  /* DCL named palette (Explorer 2.0 design system) */
+  --pearl: var(--dcl-neutrals-pearl); /* DCL/Pearl — menu dots */
+  --green: #30cd00; /* DCL/Green — connection/stream status */
+  --lavender: var(--dcl-brand-lavender); /* DCL/Lavender — secondary badge */
+  --red: #ff0000; /* DCL/Red — blocked */
+  --white-10: var(--dcl-transparencies-white-10); /* DCL/White10% — dividers */
+  --white-50: rgba(255, 255, 255, 0.5); /* the sign-in screens' footer icons and version line */
+  --white-3: rgba(255, 255, 255, 0.03); /* the sign-in screens' Back */
+  --white-30: rgba(255, 255, 255, 0.3); /* the name screen's focused field ring and its hint */
+  --black-60: var(--dcl-transparencies-black-60); /* the sign-in screens' method buttons */
+  --black-70: rgba(0, 0, 0, 0.7);
+  --signin-error-ring: #e00000; /* the name screen's field ring on a refused name */
+  --signin-error-text: #ffcdcd; /* the name screen's error text */
+  --signin-incorrect: #ff5757; /* "Incorrect code"'s icon */
+  --signin-select: var(--dcl-brand-orange); /* a picked starting look's ring, the sign-in checkmarks */
+  --signin-option-hover: #cdcbd1; /* the body type menu's option, hovered */
+  --signin-name-placeholder: var(--dcl-neutrals-cloudy-sky); /* the new account's name field placeholder */
+  /* the faint fill of the sign-in screens' BACK square and body type button: white 3% (10% on hover)
+     blended in linear light, which over the purple reads as this grey film */
+  --signin-film: rgba(150, 160, 180, 0.3);
+  --signin-film-hover: rgba(170, 170, 180, 0.5);
+  --shop-card-hover: var(--dcl-transparencies-white-20); /* DCL/White20% — the Shop cart's hovered card */
+  --pale-black: var(--dcl-neutrals-pale-black); /* DCL/Pale Black — the Shop toast's rim */
+  --silver: var(--dcl-neutrals-silver); /* DCL/Silver — the NAME field's placeholder and suffix, an empty nametag */
+  --divider-strong: var(--dcl-transparencies-white-20); /* list section hairlines (friends) */
+  --panel-translucent: rgba(0, 0, 0, 0.72); /* see-through side panel over the world */
+  --panel-head: rgba(0, 0, 0, 0.55); /* header band layered on --panel-translucent */
+  --list-row-hover: rgba(255, 255, 255, 0.15); /* list row hover over --panel-translucent */
+  --row-action: rgba(255, 255, 255, 0.14); /* compact secondary action on a hovered row */
+  --row-action-hover: rgba(255, 255, 255, 0.24);
+  --row-menu-hover: var(--dcl-transparencies-white-20);
+  --brand-strong: #f02148; /* compact primary hover */
+  --menu-rim: #302d36; /* user menu popover rim */
+  --danger-strong: #ff0000; /* destructive hover outline (remove friend / cancel request) */
+  --blocked-fill: #6b0000; /* the passport's BLOCKED button */
+  --black-40: var(--dcl-transparencies-black-40);
+  --black-80: rgba(0, 0, 0, 0.8); /* Transparencies/Black 80: an outfit card's hover row */
+  --black-30: rgba(0, 0, 0, 0.3);
+  --black-50: rgba(0, 0, 0, 0.5);
+  --black-90: rgba(0, 0, 0, 0.9); /* the Shop's dialog scrim */
+  --black-60: var(--dcl-transparencies-black-60); /* the camera-reel options button */
+  --black-70: rgba(0, 0, 0, 0.7); /* ...pressed */
+  --black-10: var(--dcl-transparencies-black-10); /* the Shop toast's shadow */
+  --black-55: rgba(0, 0, 0, 0.55); /* the minimap's compass badges */
+  --cart-badge-ring: #2b0044; /* the Shop cart badge's ring */
+  --shop-modal: var(--dcl-brand-purple-dark); /* the New Shop's dialogs (Buy Item, Purchase successful…) */
+  /* A Shop dialog's body text, its balance's label and a checkbox's border. */
+  --shop-gray: var(--dcl-neutrals-gray);
+  /* The design system's explorer-modal glows and the item card's SMART badge. */
+  --shop-modal-glow-top: rgba(255, 75, 237, 0.3);
+  --shop-modal-glow-bottom: rgba(255, 75, 237, 0.42);
+  --shop-smart: linear-gradient(180deg, #fb2bff 0%, #af2ade 100%);
+  --shop-option: var(--dcl-transparencies-white-10); /* a payment option (Transparencies/White 10) */
+  --shop-option-on: var(--dcl-transparencies-white-20); /* a payment option picked or hovered (Transparencies/White 20) */
+  --shop-option-ring: linear-gradient(180.67deg, #ff7439 2.82%, #ff2d55 97.47%); /* a picked option's 2px rim (Gradients/Button Primary) */
+  --shop-face-rim: var(--dcl-transparencies-white-60); /* Transparencies/White 60: a profile picture's ring */
+  --shop-chip-bg: var(--dcl-transparencies-black-20); /* Transparencies/Black 20: a category chip (what an item hides) */
+  --brand-purple: var(--dcl-brand-purple); /* Brand/Purple: a card's thumbnail base, the skeleton's band */
+  --brand-purple-dark: var(--dcl-brand-purple-dark); /* Brand/Purple Dark: the skeleton's base */
+  --name-card-base: #604cb0; /* the Shop's NAME card art, under its glows */
+  --name-card-shine: #d3d3d3; /* the Shop's NAME card art's shine border */
+
+  /* status */
+  --online: #57df41;
+  --offline: var(--dcl-neutrals-silver);
+  --error: #ff2424;
+  --error-text: #ffd0d8; /* soft error text on dark (readable, vs the solid --error) */
+  --success: #44b600;
+
+  /* ---- surface washes / hairlines / text-on-dark ---- */
+  --fill-1: rgba(255, 255, 255, 0.04);
+  --fill-2: rgba(255, 255, 255, 0.06);
+  --fill-3: rgba(255, 255, 255, 0.08);
+  --fill-4: var(--dcl-transparencies-white-10);
+  --fill-5: rgba(255, 255, 255, 0.12);
+  --line: rgba(255, 255, 255, 0.08);
+  --ink-95: rgba(255, 255, 255, 0.95);
+  --ink-85: rgba(255, 255, 255, 0.85);
+  --ink-7: rgba(255, 255, 255, 0.7);
+  --ink-65: rgba(255, 255, 255, 0.65);
+  --ink-6: var(--dcl-transparencies-white-60);
+  --ink-45: rgba(255, 255, 255, 0.45);
+  --text-dim: rgba(255, 255, 255, 0.55); /* muted secondary label text (ProfileCard tag/copy/submenu) */
+  --scrim: rgba(0, 0, 0, 0.5);
+  /* Login secondary CTA: translucent purple over the sign-in backdrop. */
+  --login-cta2: rgba(108, 42, 168, 0.62);
+  --login-cta2-hover: rgba(124, 52, 188, 0.78);
+
+  /* ---- modal (the shared violet design-system dialog: permissions, communities, etc.) ---- */
+  --modal-bg: linear-gradient(160deg, #3a1660 0%, #25103f 55%, #1a0c2e 100%);
+  /* a soft round glow, as an alpha mask (an ellipse in a non-square box) */
+  --glow-mask: radial-gradient(
+    closest-side,
+    rgba(0, 0, 0, 0.886) 0%,
+    rgba(0, 0, 0, 0.86) 10%,
+    rgba(0, 0, 0, 0.76) 20%,
+    rgba(0, 0, 0, 0.64) 30%,
+    rgba(0, 0, 0, 0.5) 40%,
+    rgba(0, 0, 0, 0.34) 50%,
+    rgba(0, 0, 0, 0.2) 60%,
+    rgba(0, 0, 0, 0.11) 70%,
+    rgba(0, 0, 0, 0.05) 80%,
+    rgba(0, 0, 0, 0.01) 90%,
+    transparent 100%
+  );
+  /* Connection Lost modal colors, shared by both HUD builds. */
+  --connection-modal-bg: var(--dcl-brand-purple-dark);
+  --connection-modal-scrim: rgba(0, 0, 0, 0.8);
+  --connection-modal-glow: #ff4bed;
+  --connection-modal-glow-top: 0.101960786;
+  --connection-modal-glow-bottom: 0.14901961;
+  --connection-modal-floor-opacity: 0.29803923;
+  --connection-modal-radius: 48px;
+  /* The NAME upsell panel at the foot of the name editor. */
+  --promo-bg: linear-gradient(105deg, #7b2ea8 0%, #a92e93 100%);
+
+  /* ---- radii ---- */
+  --r-control: 10px;
+  --r-card: 14px;
+  --r-panel: 18px;
+  --r-pill: 999px;
+
+  /* ---- elevation ---- */
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 30px 80px rgba(0, 0, 0, 0.5);
+  --shadow-popup: 0 4px 10px rgba(0, 0, 0, 0.25);
+  --shadow-text: 0 1px 2px rgba(0, 0, 0, 0.7), 0 0 8px rgba(0, 0, 0, 0.45); /* coloured text on gradients */
+
+  /* ---- stacking order ---- */
+  --z-hud: 100; /* in-world chrome: sidebar, chat, minimap */
+  --z-editor: 200; /* the scene editor's container: over the in-world chrome, under modals */
+  --z-panel: 50;
+  --z-overlay: 60;
+  --z-modal: 1000;
+  --z-loading: 9998;
+  --z-login: 9999;
+  /* The imperative popup layer (PopupHost) opens above every phase surface,
+     including login, loading and the destination picker. A crash stays above it. */
+  --z-popup: 10000;
+  --z-fatal: 10010; /* engine crash / boot-panic popup — above login + loading + popups */
+
+  /* ---- typography (Inter scale) ---- */
+  --font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', monospace;
+  /* The colour emoji face by name: through the text stack, Chromium and WebKit on Linux take a
+     monochrome glyph from the system's sans (DejaVu has the smileys) before they reach it. */
+  --font-emoji: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  --fs-2xs: 0.6rem; /* micro labels — rarity tags and the like */
+  --fs-xs: 0.72rem;
+  --fs-sm: 0.82rem;
+  --fs-md: 0.92rem;
+  --fs-lg: 1.05rem;
+  /* a share of the canvas's height, not the window's: what shows them is scaled by --ui-scale */
+  --fs-title: clamp(1.25rem, calc(2.6vh / var(--ui-scale)), 1.9rem);
+  --fs-display: clamp(2rem, calc(4.5vh / var(--ui-scale)), 3.25rem);
+
+  /* ---- HUD scale ---- */
+  /* Floating HUD panels scale their CSS pixels with the viewport.
+     A value of 1 uses native pixels. */
+  --ui-scale: 0.85;
+
+  /* ---- motion ---- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Spring overshoot for backpack hover and selection. */
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast: 140ms;
+  --dur-mid: 300ms;
+  --dur-fade: 600ms;
+  --dur-capture: 500ms; /* photo mode: the flash and the fly-to-gallery of a taken photo */
+  --dur-capture-pause: 100ms; /* photo mode: between the flash and the fly */
+  --dur-photo-hud: 200ms; /* photo mode: its HUD fades in and out */
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+
+  /* ---- photo detail (the camera reel's viewer) ---- */
+  --dur-photo-panel: 500ms; /* the info panel slides in and out */
+  --photo-close: rgba(0, 0, 0, 0.031); /* the close and info buttons at rest */
+  --photo-close-hover: rgba(255, 255, 255, 0.051);
+  --photo-avatar-ring: var(--dcl-transparencies-white-20); /* a person's picture */
+  --photo-tag: rgba(255, 255, 255, 0.298); /* an unclaimed name's #tag */
+  --photo-empty: rgba(255, 255, 255, 0.698); /* "No collectibles equipped…" */
+  --photo-buy-radius: 11px;
+  --photo-buy-pressed: #ee274d;
+  --photo-skeleton: rgba(255, 255, 255, 0.02); /* the info panel's loading shapes */
+  --photo-skeleton-band: #6a6a6a; /* ...and the band that sweeps them */
+  --photo-download-path: #40a0ff; /* the download toast's folder */
+
+  /* ---- menu pages (1920×1080 reference canvas) ----
+     Alphas here are sRGB equivalents of overlays designed for linear-space blending, which reads
+     lighter: 50% black ≈ 29%, 40% ≈ 22%, 10% white ≈ 26%. */
+  --scrim-head: rgba(0, 0, 0, 0.29);
+  --surface-light: var(--text); /* light buttons, fields, popups */
+  --surface-light-press: #c8c8c8;
+  --ink-on-light: var(--panel);
+  --ink-muted: var(--dcl-neutrals-cloudy-sky); /* placeholders, idle nav labels */
+  --ink-subtle: var(--offline); /* section labels on light surfaces */
+  --ink-50: rgba(255, 255, 255, 0.68);
+  --row-hover: var(--pearl);
+  --row-press: var(--dcl-neutrals-gray);
+  --black: var(--dcl-neutrals-black);
+  --white: var(--dcl-neutrals-white);
+  --fill-faint: rgba(255, 255, 255, 0.06); /* hover wash on dark buttons */
+  --scrim-40: rgba(0, 0, 0, 0.22);
+  --scrim-photo: rgba(0, 0, 0, 0.58); /* photo mode: 85% black outside the photo frame */
+  --splash: var(--dcl-neutrals-white); /* photo mode: the shutter flash */
+  --scrim-20: rgba(0, 0, 0, 0.1); /* 10 % black under this name; not an alias of the foundation's black-10 */
+  --divider-pink: rgba(247, 85, 255, 0.25);
+  --tab-hover: rgba(255, 255, 255, 0.26);
+  --menu-bar: var(--panel);
+  --menu-tab-hover: #232226;
+  --menu-tab-selected: #393641;
+  --menu-key: #524e5b;
+  --menu-icon: #898989;
+  --menu-rainbow: linear-gradient(90deg, #bd38c6 0%, #ff5246 50%, #fda163 100%);
+  --slot-empty: #582987;
+  --slot-edge: #a14bf3;
+  --slot-edge-20: rgba(161, 75, 243, 0.2);
+  --unequip-hover: var(--dcl-neutrals-pale-black);
+  --outfit-banner: #67279b;
+  --outfit-edge: rgba(130, 69, 190, 0.6);
+  --glow-pink: rgba(255, 75, 237, 0.2);
+  --glow-pink-faint: rgba(255, 75, 237, 0.14);
+  --hide-overlay: #4e0e78;
+  --shown: #36d41d; /* a hidden item shown anyway */
+  --cta-flare: linear-gradient(90deg, #ff3156 0%, #ff5757 50%, #ff7d58 100%);
+  --scrim-60: rgba(0, 0, 0, 0.4); /* 40 % black under this name; not an alias of the foundation's black-40 */
+  --scrim-card: var(--dcl-transparencies-black-60); /* the lobby dimmed around a card it presents */
+  --scrim-control: rgba(0, 0, 0, 0.35); /* a control's plate over a page's header band */
+  --scrim-close: rgba(0, 0, 0, 0.82); /* a modal's close plate on its header band */
+  --lava-1: #500090; /* backpack background: left */
+  --lava-2: #8619a8; /* right */
+  --lava-3: #591681; /* bottom */
+  --lava-4: #470071; /* deep */
+
+  /* loading screen */
+  /* sidebar rail — sRGB equivalents of the reference's linear-space blends */
+  --rail-bg: rgba(0, 0, 0, 0.7); /* a navigation button's circle */
+  --rail-divider: var(--dcl-transparencies-white-20);
+  --rail-tag: #727272; /* the #tag after the player's name in the Me panel */
+  --rail-rule: #7e7e7e; /* the hairline between the Me panel's groups; the shared MenuDivider copies this value */
+  --rail-panel-left: 66px; /* where a panel beside the navigation column starts */
+  --shadow-rail-panel: 0 6px 4px rgba(0, 0, 0, 0.25); /* the Nearby Voice and Volume popovers */
+  --shadow-rail-panel-wide: 0 6px 8px rgba(0, 0, 0, 0.25); /* the Notifications panel */
+  --notification-card: #222124; /* a notification that was read */
+  /* the navigation bar's SHOP panel */
+  --shop-panel-balance-line: rgba(255, 255, 255, 0.24); /* the balance bar's border: white 24% */
+  --shop-panel-cta: linear-gradient(180.67deg, #ff7439 2.82%, #ff2d55 97.47%); /* a banner's button */
+  --shadow-shop-panel-coin: 1.077px 1.077px 1.347px rgba(0, 0, 0, 0.25);
+  /* compact switches / thick sliders / nearby voice (sRGB equivalents of linear blends) */
+  --control-track: rgba(255, 255, 255, 0.42); /* a settings switch or slider while off or unfilled */
+  --switch-off-rail: var(--dcl-neutrals-pale-black); /* a switch in a rail popover, off */
+  --voice-divider: rgba(255, 255, 255, 0.14);
+  --voice-fill: rgba(255, 255, 255, 0.19);
+  --voice-fill-hover: #696473;
+  --voice-green: var(--dcl-system-green);
+  --voice-live: #30cd00;
+  --voice-stream: #36d41d; /* the chat's "Live Voice Stream" banner */
+  --voice-speaking-fill: rgba(26, 198, 45, 0.2);
+  --voice-speaking: #133320; /* the Speak button while the microphone is open */
+  --voice-speaking-hover: #1a482d;
+  --slider-track-solid: #353535; /* the Volume popover's slider, unfilled */
+  --loading-vignette: radial-gradient(ellipse 100% 100% at 50% 50%, #bf00ff 16.7%, #4c0080 66.7%);
+  --loading-glow: rgba(168, 0, 190, 0.5);
+  --loading-track: #242424;
+  --loading-lava: linear-gradient(90deg, #edb602 0%, #edb602 45%, #f68002 75%, #fe6f00 100%);
+  --loading-key: #ffbe47; /* key names in tip actions, the current tip dot */
+  --loading-pill-edge: #ba67f1;
+
+  --r-minimap: 5px; /* the minimap's square */
+  --r-xs: var(--dcl-radius-xs);
+  --r-shop-cart-close: 7.5px; /* the Shop cart's close button */
+  --r-shop-cart-action: 5.429px; /* the Shop cart card's favourite and remove */
+  --r-shop-cart-price: 6.221px; /* the Shop cart card's price */
+  --r-shop-panel-buy: 6.491px; /* the SHOP panel's BUY CREDITS */
+  --r-shop-panel-cta: 8.454px; /* a SHOP panel banner's button */
+  --r-shop-panel-banner: 14.384px; /* a SHOP panel banner */
+  --r-sm: var(--dcl-radius-sm);
+  --r-button: 9.6px;
+  --r-md: var(--dcl-radius-md); /* light buttons and popups */
+  --r-slot: 15px;
+  --r-lg: var(--dcl-radius-lg);
+  --r-xl: var(--dcl-radius-xl);
+
+  --type-9: 9px;
+  --type-10: 10px;
+  --type-11: 11px;
+  --type-12: 12px;
+  --type-13: 13px;
+  --type-10: 10px;
+  --type-14: 14px;
+  --type-15: 15px;
+  --type-16: 16px;
+  --type-18: 18px;
+  --type-shop-cart-price: 18.664px; /* the Shop cart card's price */
+  --type-20: 20px;
+  --type-shop-panel-title: 20.865px; /* a SHOP panel banner's title */
+  --type-22: 22px;
+  --type-24: 24px;
+  --type-26: 26px;
+  --type-30: 30px;
+  --type-32: 32px;
+  --type-36: 36px;
+  --type-46: 46px; /* the sign-in screens' title */
+  --type-48: 48px; /* the sign-in method and code screens' title */
+  --type-60: 60px;
+  --type-shop-nametag: 32.44px; /* the Shop's NAMEs nametag over the avatar: the 18px nametag at 1.802× */
+  --type-name-card-label: 24.36px; /* the NAME card art's "Name" */
+  --type-name-card-domain: 16.24px; /* the NAME card art's "DCL.ETH" */
+  --h2-tracking: -0.5px; /* the design's typography/h2 (Inter Semi Bold 60) */
+
+  /* The lobby, at its 1920×1080 canvas. Translucent whites and blacks are the design's percentages:
+     the browser blends in sRGB as the design does. */
+  --lobby-margin: 50px;
+  --lobby-widget-inset: 10px;
+  --lobby-grid-margin: 40px;
+  --lobby-grid-top: 97px;
+  --lobby-bottom-margin: 26px;
+  --lobby-cell: 114px;
+  --lobby-gutter: 2px;
+  --lobby-card-fill: rgba(20, 20, 26, 0.9);
+  --lobby-card-bone: var(--dcl-neutrals-shadow); /* design's palette choice; the two translucent card fills keep their own hue */
+  --lobby-landing-static: rgba(16, 16, 20, 0.45);
+  --lobby-white-1: rgba(255, 255, 255, 0.01);
+  --lobby-white-2: rgba(255, 255, 255, 0.02);
+  --lobby-white-5: rgba(255, 255, 255, 0.05);
+  --lobby-white-6: rgba(255, 255, 255, 0.06);
+  --lobby-white-10: var(--dcl-transparencies-white-10);
+  --lobby-white-20: var(--dcl-transparencies-white-20);
+  --lobby-white-25: rgba(255, 255, 255, 0.25);
+  --lobby-white-40: var(--dcl-transparencies-white-40);
+  --lobby-white-60: var(--dcl-transparencies-white-60);
+  --lobby-white-70: rgba(255, 255, 255, 0.7);
+  --lobby-white-80: rgba(255, 255, 255, 0.8);
+  --lobby-black-40: var(--dcl-transparencies-black-40);
+  --lobby-black-60: var(--dcl-transparencies-black-60);
+  --lobby-black-80: rgba(0, 0, 0, 0.8);
+  --lobby-black-95: rgba(0, 0, 0, 0.95);
+  --lobby-snow: var(--dcl-neutrals-snow);
+  --lobby-silver: var(--dcl-neutrals-silver);
+  --lobby-shadow: var(--dcl-neutrals-shadow);
+  --lobby-subtitle: var(--dcl-neutrals-gray);
+  --lobby-grip: var(--dcl-neutrals-cloudy-sky);
+  --lobby-accent: var(--dcl-primary-primary);
+  --lobby-accent-hover: var(--dcl-primary-primary-light-1);
+  --lobby-accent-pressed: rgb(200, 35, 67);
+  --lobby-accent-tint: rgb(255, 230, 235);
+  --lobby-view-all-arrow: var(--dcl-system-red-dark-2);
+  --lobby-outline-to: var(--dcl-brand-lavender);
+  --lobby-live-red: rgb(255, 0, 0);
+  --lobby-online-green: rgb(48, 205, 0);
+  --lobby-status-online: var(--dcl-system-green);
+  --lobby-status-away: var(--dcl-brand-melon); /* design assigned the brand melon to the away status */
+  --lobby-friend-hover: var(--dcl-neutrals-charcoal);
+  --lobby-menu-border: rgb(34, 33, 36);
+  --lobby-menu-separator: rgb(42, 41, 44);
+  --lobby-menu-pressed: var(--dcl-neutrals-onix-dark-1);
+  --lobby-remove-hover: rgb(43, 42, 46);
+  --lobby-drop-valid: var(--dcl-system-green);
+  --lobby-drop-valid-edge: rgba(52, 206, 119, 0.5);
+  --lobby-drop-valid-fill: rgba(52, 206, 119, 0.1);
+  --lobby-drop-invalid-edge: rgba(255, 45, 85, 0.5);
+  --lobby-drop-invalid-fill: rgba(255, 45, 85, 0.1);
+  --lobby-modal-drop-fill: rgba(14, 40, 27, 0.9);
+  --lobby-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  --lobby-gradient-tint: var(--dcl-transparencies-black-60);
+  --lobby-image-rest: rgb(230, 230, 230);
+  --lobby-dur-press: 100ms;
+  --lobby-dur-arrow: 150ms;
+  --lobby-dur-outline: 200ms;
+  --lobby-dur-snap: 250ms;
+  --lobby-dur-thumb: 300ms;
+  --lobby-dur-edit: 150ms;
+
+  /* The welcome and guest start pages' panel over the stage. */
+  --lobby-card: rgba(20, 20, 26, 0.84);
+  --lobby-ink: var(--dcl-neutrals-snow);
+  --lobby-ink-dim: rgb(191, 191, 199);
+  --ease-outcubic: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --dur-avatar-fade: 500ms; /* the passport's avatar fading in once loaded */
+  --type-96: 96px;
+  --fw-light: 300;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  --dur-hover: 83ms;
+  --dur-tap: 100ms;
+  --dur-pop: 200ms;
+  --dur-panel: 333ms;
+  --dur-slide: 400ms;
+  --dur-shimmer: 1000ms;
+  --ease-inout: cubic-bezier(0.333, 0, 0.667, 1); /* flat-tangent keyframe curve */
+  --ease-outquad: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ease-inoutquad: cubic-bezier(0.455, 0.03, 0.515, 0.955);
+
+  /* ---- chat ----
+     On-screen (sRGB) values measured from captures: a translucent overlay blended in linear light
+     reads lighter than the same CSS alpha. */
+  --chat-focus: rgba(0, 0, 0, 0.44); /* messages column while hovered/focused */
+  --chat-head: rgba(0, 0, 0, 0.72);
+  --chat-members: rgba(0, 0, 0, 0.7);
+  --chat-members-head: rgba(0, 0, 0, 0.94);
+  --chat-bubble: rgba(0, 0, 0, 0.7);
+  --chat-mention: #3a0f50;
+  --chat-mention-rim: linear-gradient(180deg, #fe2d57 0%, #c740cd 100%);
+  --chat-day: var(--dcl-transparencies-black-60);
+  --chat-input: rgba(0, 0, 0, 0.37);
+  --chat-input-focus: rgba(0, 0, 0, 0.71);
+  --chat-new: rgba(255, 45, 85, 0.73);
+  --chat-system: #0cde00;
+  --chat-link: #00b2ff;
+  --chat-hover: rgba(255, 255, 255, 0.24); /* white α0.051 over black, in linear light */
+  --chat-pressed: rgba(255, 255, 255, 0.18);
+  --chat-divider: var(--dcl-transparencies-white-20);
+  --chat-avatar-ring: rgba(255, 255, 255, 0.48);
+  --counter-half: var(--dcl-system-orange-light-1);
+  --emoji-tab: var(--dcl-neutrals-silver);
+  --emoji-hover: var(--dcl-neutrals-pale-black);
+  --emoji-search: #d6d6d6;
+  --chat-dur-chrome: var(--dur-slide);
+  --chat-dur-arrive: 500ms;
+  --chat-dur-idle: 3s;
+
+  /* ---- map ----
+     Translucent values are the sRGB equivalents of overlays blended in linear light. */
+  --map-bg: #201c26; /* behind the atlas, under the background tile */
+  --map-panel: #e4e4e4; /* the places and events panel */
+  --map-rule: var(--dcl-neutrals-gray); /* separators on light surfaces */
+  --map-ink: var(--dcl-neutrals-shadow);
+  --map-ink-soft: #323232; /* tab labels, the caret */
+  --map-toolbar: rgba(0, 0, 0, 0.52); /* black 80% */
+  --map-band: rgba(0, 0, 0, 0.21); /* black 40%: the band behind the search bar */
+  --map-banner: rgba(0, 0, 0, 0.65); /* black 90%: the destination banner */
+  --map-credits: rgba(0, 0, 0, 0.52);
+  /* Transparencies/Overlay 80, kept as the raw design alpha on purpose (not converted like the
+     values above): the parcels map's age label matches the web Shop's LAND map label, which a
+     browser draws with this value. */
+  --map-age: var(--dcl-transparencies-overlay-80);
+  --map-button-hover: #e7e7e7;
+  --map-button-press: #c8c8c8;
+  --map-chip-hover: #e0e0e0;
+  --map-user: #ff1262; /* another player's dot */
+  --map-sand: #a24d44; /* the shore around the city, over the satellite imagery's border */
+  --map-player-ring: rgba(255, 255, 255, 0.16);
+  --map-live: #ff0000;
+  --map-online: #28ac00;
+  --map-nav-tint: #ffd1da; /* start navigation */
+  --map-nav-hover: #ffd7d7;
+  --map-nav-press: #fab6b6;
+  --map-jump-press: #dd2749;
+  --map-field-btn: rgba(0, 0, 0, 0.1); /* black 10% */
+  --map-field-btn-hover: rgba(0, 0, 0, 0.15); /* black 15% */
+  --map-field-btn-press: rgba(0, 0, 0, 0.21); /* black 21% */
+  --map-sort-idle: rgba(0, 0, 0, 0.05); /* black 10% */
+  --map-card: rgba(255, 255, 255, 0.5);
+  --map-action: rgba(255, 255, 255, 0.7);
+  --map-action-press: rgba(0, 0, 0, 0.03);
+  --map-skeleton: rgba(38, 35, 57, 0.15);
+  --map-selection: rgba(168, 206, 255, 0.75);
+  --map-shadow: 0 6px 16px rgba(0, 0, 0, 0.3);
+  --map-title-stroke: var(--black);
+  --map-exit-hover: rgba(255, 0, 0, 0.1);
+  --map-dur-marker: 500ms; /* a marker's hover and appear */
+  --map-dur-panel: 500ms;
+  --map-dur-notice: 300ms;
+  --ease-outback: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* ---- modal ---- */
+  --z-dialog: 1200;
+  --z-toast: 2000;
+
+  /* ---- legacy aliases (first slices: login / chat / loading) ---- */
+  --color-ruby: var(--brand);
+  --color-ruby-clicked: var(--brand-active);
+  --color-almost-black: var(--panel);
+  --color-almost-white: var(--text);
+  --color-gray: #808080;
+  --color-text: var(--text);
+  --color-bg: var(--panel);
+  --font-title-xl: var(--fs-display);
+  --font-title-l: var(--fs-title);
+  --font-button: var(--fs-md);
+
+  /* ---- events ---- the Events page: its calendar, cards and detail.
+     Alphas are the sRGB equivalents of overlays designed for linear-space blending, each worked
+     out over the surface it sits on. */
+  --events-dot: rgba(255, 255, 255, 0.32); /* a carousel dot that is not the current one */
+  --tint-shade: rgba(0, 0, 0, 0.54);
+  --tint-veil: rgba(255, 255, 255, 0.15); /* the detail's buttons, over its picture's shade */
+  --tint-veil-hover: rgba(255, 255, 255, 0.25);
+  --events-detail-handle: rgba(0, 0, 0, 0.13);
+  --tint-dark-hover: rgba(255, 255, 255, 0.128); /* a dark button under the pointer */
+  --tint-dark-press: rgba(255, 255, 255, 0.067);
+  --tint-glass: rgba(255, 255, 255, 0.095); /* the header's Today */
+  --tint-faint: rgba(255, 255, 255, 0.128); /* a card's round-cornered icon buttons, the time pill */
+  --tint-faint-hover: rgba(255, 255, 255, 0.176);
+  --events-day-bar-top: var(--dcl-brand-melon); /* the day bar, top to bottom; design assigned the brand melon */
+  --events-day-bar-bottom: #ff6257;
+  --events-day-today-top: rgba(255, 234, 128, 0.99); /* the "Today" pill, top to bottom */
+  --events-day-today-bottom: rgba(255, 228, 128, 0.7);
+  --events-day-today-ink: #9a524b; /* "Today" on its yellow pill */
+  --events-day-today-hover: #ffeddf;
+  --events-day-today-press: #ffdec9;
+  --tint-clear-hover: rgba(255, 241, 164, 0.275); /* a day pill, the range arrows */
+  --tint-clear-press: rgba(255, 241, 164, 0.147);
+  --events-column: rgba(179, 47, 255, 0.072);
+  --events-column-outline: rgba(207, 124, 255, 0.19);
+  --events-more: rgba(153, 34, 226, 0.95); /* a column's scroll arrows */
+  --events-more-hover: #a751fa;
+  --events-skeleton-card: rgba(0, 0, 0, 0.14);
+  --skeleton-band: #8f42db;
+  --events-card-reminded: #9824e2;
+  --events-card-reminded-glow: rgba(242, 73, 255, 0.37);
+  --events-card-live: #680d4a;
+  --events-card-live-glow: rgba(224, 0, 97, 0.7);
+  --events-card-host: rgba(255, 255, 255, 0.69);
+  --events-community: #48226b; /* a community thumbnail's base */
+  --events-watermark-reminded: rgba(200, 124, 255, 0.17);
+  --events-watermark-live: rgba(224, 0, 97, 0.16);
+  --events-empty-slot-outline: rgba(255, 146, 253, 0.12);
+  --events-banner: #281e39;
+  --events-banner-shade: rgba(14, 3, 21, 0.99);
+  --events-banner-pill-outline: rgba(255, 255, 255, 0.46);
+  --events-banner-host: rgba(252, 252, 252, 0.76);
+  --events-detail-shade: rgba(0, 0, 0, 0.89); /* under the detail's picture */
+  --events-detail-glow: rgba(255, 75, 237, 0.64);
+  --events-detail-time: rgba(255, 255, 255, 0.85);
+  --events-detail-label: rgba(255, 255, 255, 0.68);
+  --events-detail-line: rgba(255, 255, 255, 0.155);
+  --events-detail-icon: #d28dff;
+  --events-schedule-hover: var(--dcl-brand-orange);
+  --place-access-restricted: #c2b8ca; /* the place detail's INVITE ONLY and PASSWORD REQUIRED */
+  --place-access-open: #33cc33; /* the place detail's YOU ARE INVITED */
+  --place-chip: var(--dcl-transparencies-white-10); /* a category on the place detail */
+  --explore-modal-scrim: rgba(0, 0, 0, 0.85); /* behind the lobby's Map, Places and Events modal */
+  --passport-scrim: rgba(0, 0, 0, 0.92); /* the passport's backdrop */
+}
+
+/* ---- item rarity ----
+   Set `data-rarity` on a tile and read --rm (main) / --rl (light sheen) anywhere inside it,
+   pseudo-elements included. Unknown or missing values fall through to base.
+   Both pairs take the design system's rarity colours (DCL-ONE UI Style Guide, Rarities/<rarity> and its
+   Light), so a Backpack card and a Shop card of one rarity draw the same colour. They differ only at
+   base: --rm is Neutrals/Silver for the Backpack's tiles, --rarity is Neutrals/Gray for the Shop's cards. */
+/* Form controls take the HUD's face. A browser gives them its own control font (Arial 13.33px),
+   which is a different face on every OS; their size stays the browser's unless a component sets it. */
+:where(button, input, select, textarea) {
+  font-family: inherit;
+}
+
+[data-rarity] {
+  --rm: var(--dcl-neutrals-silver);
+  --rl: var(--dcl-neutrals-gray);
+  --rarity: var(--dcl-neutrals-gray);
+  --rarity-light: var(--dcl-neutrals-gray);
+}
+[data-rarity='common'] {
+  --rm: var(--dcl-rarities-common);
+  --rl: var(--dcl-rarities-common-light);
+  --rarity: var(--dcl-rarities-common);
+  --rarity-light: var(--dcl-rarities-common-light);
+}
+[data-rarity='uncommon'] {
+  --rm: var(--dcl-rarities-uncommon);
+  --rl: var(--dcl-rarities-uncommon-light);
+  --rarity: var(--dcl-rarities-uncommon);
+  --rarity-light: var(--dcl-rarities-uncommon-light);
+}
+[data-rarity='rare'] {
+  --rm: var(--dcl-rarities-rare);
+  --rl: var(--dcl-rarities-rare-light);
+  --rarity: var(--dcl-rarities-rare);
+  --rarity-light: var(--dcl-rarities-rare-light);
+}
+[data-rarity='epic'] {
+  --rm: var(--dcl-rarities-epic);
+  --rl: var(--dcl-rarities-epic-light);
+  --rarity: var(--dcl-rarities-epic);
+  --rarity-light: var(--dcl-rarities-epic-light);
+}
+[data-rarity='legendary'] {
+  --rm: var(--dcl-rarities-legendary);
+  --rl: var(--dcl-rarities-legendary-light);
+  --rarity: var(--dcl-rarities-legendary);
+  --rarity-light: var(--dcl-rarities-legendary-light);
+}
+[data-rarity='mythic'] {
+  --rm: var(--dcl-rarities-mythic);
+  --rl: var(--dcl-rarities-mythic-light);
+  --rarity: var(--dcl-rarities-mythic);
+  --rarity-light: var(--dcl-rarities-mythic-light);
+}
+[data-rarity='unique'] {
+  --rm: var(--dcl-rarities-unique);
+  --rl: var(--dcl-rarities-unique-light);
+  --rarity: var(--dcl-rarities-unique);
+  --rarity-light: var(--dcl-rarities-unique-light);
+}
+[data-rarity='exotic'] {
+  --rm: var(--dcl-rarities-exotic);
+  --rl: var(--dcl-rarities-exotic-light);
+  --rarity: var(--dcl-rarities-exotic);
+  --rarity-light: var(--dcl-rarities-exotic-light);
+}

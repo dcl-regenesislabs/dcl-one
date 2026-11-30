@@ -20,7 +20,7 @@ type HmacSha256 = Hmac<Sha256>;
 
 pub use dcl_livekit_token::{
     AccessToken, LivekitError, TRACK_SOURCE_MICROPHONE, VideoGrants, ingress_admin_token,
-    join_grants, room_admin_token, sign_hs256, with_not_before,
+    join_grants, room_admin_token, sign_hs256, unix_now, with_not_before,
 };
 
 pub const DEV_API_KEY: &str = "devkey";
@@ -153,7 +153,8 @@ pub fn address_from_identity(identity: &str) -> Option<String> {
 }
 
 fn json_u64(v: &serde_json::Value) -> Option<u64> {
-    v.as_u64().or_else(|| v.as_f64().map(|f| f as u64))
+    v.as_u64()
+        .or_else(|| v.as_f64().map(crate::casts::f64_to_u64))
 }
 
 fn decode_body_digest(claim: &str) -> Option<Vec<u8>> {
@@ -167,17 +168,18 @@ fn decode_body_digest(claim: &str) -> Option<Vec<u8>> {
         .filter(|b| b.len() == 32)
 }
 
-/// The LiveKit webhook bearer: HS256 by the API secret, `iss` = the API key,
-/// unexpired (60 s leeway), and its `sha256` claim = the body's digest.
-/// Returns the authenticated last accepted UNIX second, including that leeway.
-pub fn verify_webhook_token(
+/// LiveKit's leeway on `exp` and `nbf`.
+const TOKEN_LEEWAY: u64 = 60;
+
+/// The claims of a LiveKit JWT that LiveKit itself would accept from this
+/// key: HS256 by `api_secret`, `iss` = `api_key`, unexpired at `now` (unix
+/// seconds) and not before its `nbf`, both with LiveKit's 60 s leeway.
+pub fn verify_access_token(
     api_key: &str,
     api_secret: &str,
-    body: &[u8],
-    auth_header: &str,
-) -> Option<u64> {
-    let trimmed = auth_header.trim();
-    let token = trimmed.strip_prefix("Bearer ").unwrap_or(trimmed).trim();
+    token: &str,
+    now: u64,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
     let mut segments = token.split('.');
     let (Some(header_b64), Some(payload_b64), Some(sig_b64), None) = (
         segments.next(),
@@ -187,54 +189,56 @@ pub fn verify_webhook_token(
     ) else {
         return None;
     };
-    let Ok(header_bytes) = URL_SAFE_NO_PAD.decode(header_b64) else {
-        return None;
-    };
-    let Ok(header) = serde_json::from_slice::<serde_json::Value>(&header_bytes) else {
-        return None;
-    };
+    let header_bytes = URL_SAFE_NO_PAD.decode(header_b64).ok()?;
+    let header = serde_json::from_slice::<serde_json::Value>(&header_bytes).ok()?;
     if header.get("alg").and_then(|a| a.as_str()) != Some("HS256") {
         return None;
     }
-    let Ok(provided_sig) = URL_SAFE_NO_PAD.decode(sig_b64) else {
-        return None;
-    };
-    let Ok(mut mac) = HmacSha256::new_from_slice(api_secret.as_bytes()) else {
-        return None;
-    };
+    let provided_sig = URL_SAFE_NO_PAD.decode(sig_b64).ok()?;
+    let mut mac = HmacSha256::new_from_slice(api_secret.as_bytes()).ok()?;
     mac.update(header_b64.as_bytes());
     mac.update(b".");
     mac.update(payload_b64.as_bytes());
-    if mac.verify_slice(&provided_sig).is_err() {
-        return None;
-    }
-    let Ok(payload_bytes) = URL_SAFE_NO_PAD.decode(payload_b64) else {
-        return None;
-    };
-    let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&payload_bytes) else {
+    mac.verify_slice(&provided_sig).ok()?;
+    let payload_bytes = URL_SAFE_NO_PAD.decode(payload_b64).ok()?;
+    let serde_json::Value::Object(payload) =
+        serde_json::from_slice::<serde_json::Value>(&payload_bytes).ok()?
+    else {
         return None;
     };
-    let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-        return None;
-    };
-    let now = now.as_secs();
-    const LEEWAY: u64 = 60;
     let exp = payload.get("exp").and_then(json_u64)?;
-    if now > exp.saturating_add(LEEWAY) {
+    if now > exp.saturating_add(TOKEN_LEEWAY) {
         return None;
     }
     if let Some(nbf) = payload.get("nbf").and_then(json_u64)
-        && nbf > now.saturating_add(LEEWAY)
+        && nbf > now.saturating_add(TOKEN_LEEWAY)
     {
         return None;
     }
     if payload.get("iss").and_then(|v| v.as_str()) != Some(api_key) {
         return None;
     }
+    Some(payload)
+}
+
+/// The LiveKit webhook bearer: a token [`verify_access_token`] accepts now
+/// whose `sha256` claim is the body's digest. Returns the authenticated last
+/// accepted UNIX second, including the leeway.
+pub fn verify_webhook_token(
+    api_key: &str,
+    api_secret: &str,
+    body: &[u8],
+    auth_header: &str,
+) -> Option<u64> {
+    let trimmed = auth_header.trim();
+    let token = trimmed.strip_prefix("Bearer ").unwrap_or(trimmed).trim();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let payload = verify_access_token(api_key, api_secret, token, now)?;
+    let exp = payload.get("exp").and_then(json_u64)?;
     let claim = payload.get("sha256").and_then(|v| v.as_str())?;
     let expected = decode_body_digest(claim)?;
     crate::auth::admin_bearer::timing_safe_eq(&expected, &Sha256::digest(body))
-        .then_some(exp.saturating_add(LEEWAY))
+        .then_some(exp.saturating_add(TOKEN_LEEWAY))
 }
 
 /// How many rooms a ban kick or a teardown touches at once.
@@ -252,7 +256,7 @@ pub struct ParticipantInfo {
     /// `permission.canUpdateMetadata` (either proto-JSON spelling); `None`
     /// when the two spellings disagree or the value is not a bool.
     pub can_update_metadata: Option<bool>,
-    /// `joinedAt`, unix seconds; `None` when absent or malformed.
+    /// `joined_at` (or `joinedAt`), unix seconds; `None` when absent or malformed.
     pub joined_at: Option<i64>,
 }
 
@@ -330,6 +334,43 @@ async fn bounded_admin_body(
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+/// Runs one admin call under [`ADMIN_REQUEST_TIMEOUT`]; an elapsed deadline is
+/// a request failure.
+async fn within_admin_deadline<T>(
+    call: impl Future<Output = Result<T, RoomServiceError>>,
+) -> Result<T, RoomServiceError> {
+    tokio::time::timeout(ADMIN_REQUEST_TIMEOUT, call)
+        .await
+        .map_err(|_| RoomServiceError::Request)?
+}
+
+/// Sends one Twirp POST with the bearer token, a JSON body and the per-request
+/// deadline. The caller classifies the status, because RoomService and Ingress
+/// map failures differently.
+async fn twirp_post(
+    http: &reqwest::Client,
+    url: String,
+    token: &str,
+    body: &serde_json::Value,
+) -> Result<reqwest::Response, RoomServiceError> {
+    http.post(url)
+        .bearer_auth(token)
+        .timeout(ADMIN_REQUEST_TIMEOUT)
+        .json(body)
+        .send()
+        .await
+        .map_err(|_| RoomServiceError::Request)
+}
+
+/// Reads a bounded response body as JSON.
+async fn twirp_json(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<serde_json::Value, RoomServiceError> {
+    serde_json::from_slice(&bounded_admin_body(response, limit).await?)
+        .map_err(|_| RoomServiceError::InvalidResponse)
 }
 
 // Protobuf JSON may omit repeated fields for empty lists. A present null or
@@ -439,8 +480,8 @@ pub struct OccupancyRoom {
 pub struct OccupancyParticipant {
     pub identity: String,
     pub sid: String,
-    /// When the participant joined, in milliseconds (`joinedAtMs`, else
-    /// `joinedAt` seconds); 0 when LiveKit sent neither.
+    /// When the participant joined, in milliseconds (`joined_at_ms`, else
+    /// `joined_at` seconds; or their camelCase spellings); 0 when LiveKit sent neither.
     pub joined_at_ms: i64,
 }
 
@@ -499,9 +540,12 @@ fn recovery_participants(
             if !identities.insert(identity.clone()) || !sids.insert(sid.clone()) {
                 return Err(RoomServiceError::InvalidResponse);
             }
-            let joined_at_ms = json_i64(value.get("joinedAtMs"))
+            let joined_at_ms = json_i64(proto_field(value, "joined_at_ms", "joinedAtMs"))
                 .filter(|ms| *ms > 0)
-                .or_else(|| json_i64(value.get("joinedAt")).map(|s| s.saturating_mul(1000)))
+                .or_else(|| {
+                    json_i64(proto_field(value, "joined_at", "joinedAt"))
+                        .map(|s| s.saturating_mul(1000))
+                })
                 .unwrap_or(0);
             Ok(OccupancyParticipant {
                 identity,
@@ -709,22 +753,12 @@ impl<'a> RoomServiceClient<'a> {
         limit: usize,
     ) -> Result<serde_json::Value, RoomServiceError> {
         let strict_removal = method == "RemoveParticipant" && body.get("revokeTokenTs").is_some();
-        tokio::time::timeout(ADMIN_REQUEST_TIMEOUT, async {
+        within_admin_deadline(async {
             let token = room_admin_token(&self.api_key, &self.api_secret, room)?;
-            let resp = self
-                .http
-                .post(self.endpoint(method))
-                .bearer_auth(&token)
-                .timeout(ADMIN_REQUEST_TIMEOUT)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|_| RoomServiceError::Request)?;
+            let resp = twirp_post(self.http, self.endpoint(method), &token, &body).await?;
             let status = resp.status();
             if strict_removal && !status.is_success() {
-                let bytes = bounded_admin_body(resp, limit).await?;
-                let error: serde_json::Value = serde_json::from_slice(&bytes)
-                    .map_err(|_| RoomServiceError::InvalidResponse)?;
+                let error = twirp_json(resp, limit).await?;
                 return Err(
                     match (
                         status.as_u16(),
@@ -753,11 +787,9 @@ impl<'a> RoomServiceClient<'a> {
                 }
                 return Err(RoomServiceError::Status(status.as_u16()));
             }
-            serde_json::from_slice(&bounded_admin_body(resp, limit).await?)
-                .map_err(|_| RoomServiceError::InvalidResponse)
+            twirp_json(resp, limit).await
         })
         .await
-        .map_err(|_| RoomServiceError::Request)?
     }
 
     /// Complete, SID-preserving reads for occupancy only. Caller includes permit
@@ -814,6 +846,13 @@ impl<'a> RoomServiceClient<'a> {
         }
     }
 
+    /// `data` to every participant of `room`, reliably, with no sender.
+    pub async fn send_data(&self, room: &str, data: &[u8]) -> Result<(), RoomServiceError> {
+        let data = base64::engine::general_purpose::STANDARD.encode(data);
+        let body = serde_json::json!({ "room": room, "data": data, "kind": "RELIABLE" });
+        self.call("SendData", room, body).await.map(drop)
+    }
+
     /// Removes a participant and requests a token cutoff (enforced by LiveKit
     /// Cloud only). An absent participant is reported, not folded into
     /// success: the island takeover counts "had already left" apart from
@@ -834,6 +873,17 @@ impl<'a> RoomServiceClient<'a> {
             Err(RoomServiceError::NotFound) => Ok(Removal::Absent),
             Err(e) => Err(e),
         }
+    }
+
+    /// The room, created with LiveKit's defaults when it does not exist yet
+    /// (upstream's `getRoom`), so room metadata can be written before anyone
+    /// joins it.
+    pub async fn ensure_room(&self, room: &str) -> Result<(), RoomServiceError> {
+        if self.get_room_info(room).await?.is_none() {
+            self.call("CreateRoom", room, serde_json::json!({ "name": room }))
+                .await?;
+        }
+        Ok(())
     }
 
     /// Create an empty room only after a definite missing-room removal rejection. Creation
@@ -1008,10 +1058,15 @@ impl<'a> RoomServiceClient<'a> {
 
     pub async fn list_rooms(&self) -> Result<Vec<String>, RoomServiceError> {
         let body = self.call("ListRooms", "", serde_json::json!({})).await?;
-        Ok(room_inventory(&body)?
+        room_inventory(&body)?
             .iter()
-            .map(|room| room["name"].as_str().expect("validated name").to_owned())
-            .collect())
+            .map(|room| {
+                room["name"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or(RoomServiceError::InvalidResponse)
+            })
+            .collect()
     }
 
     pub async fn get_room_info(
@@ -1131,6 +1186,39 @@ impl<'a> RoomServiceClient<'a> {
         Ok(())
     }
 
+    /// Rewrites the string array `field` of the room's metadata in one read and
+    /// one write under the metadata lock: `rewrite` gets the current strings
+    /// (non-strings are dropped) and returns the new array. Nothing is written
+    /// when it is unchanged or the room is missing.
+    pub async fn rewrite_room_metadata_array(
+        &self,
+        room: &str,
+        field: &str,
+        rewrite: impl FnOnce(Vec<String>) -> Vec<String>,
+    ) -> Result<(), RoomServiceError> {
+        let _guard = room_metadata_write_lock().lock().await;
+        let Some(info) = self.get_room_info(room).await? else {
+            return Ok(());
+        };
+        let mut metadata = parse_room_metadata(info.get("metadata").and_then(|m| m.as_str()));
+        let current: Vec<String> = match metadata.get(field) {
+            Some(serde_json::Value::Array(a)) => a
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let updated = rewrite(current.clone());
+        if updated == current {
+            return Ok(());
+        }
+        metadata.insert(
+            field.to_string(),
+            serde_json::Value::Array(updated.into_iter().map(serde_json::Value::String).collect()),
+        );
+        self.write_room_metadata(room, metadata).await
+    }
+
     pub async fn remove_from_room_metadata_array(
         &self,
         room: &str,
@@ -1199,17 +1287,9 @@ impl<'a> IngressClient<'a> {
         method: &str,
         body: serde_json::Value,
     ) -> Result<serde_json::Value, RoomServiceError> {
-        tokio::time::timeout(ADMIN_REQUEST_TIMEOUT, async {
+        within_admin_deadline(async {
             let token = ingress_admin_token(&self.api_key, &self.api_secret)?;
-            let resp = self
-                .http
-                .post(self.endpoint(method))
-                .bearer_auth(&token)
-                .timeout(ADMIN_REQUEST_TIMEOUT)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|_| RoomServiceError::Request)?;
+            let resp = twirp_post(self.http, self.endpoint(method), &token, &body).await?;
             let status = resp.status();
             if !status.is_success() {
                 let bytes = admin_body(resp).await?;
@@ -1219,11 +1299,9 @@ impl<'a> IngressClient<'a> {
                 }
                 return Err(RoomServiceError::Status(status.as_u16()));
             }
-            serde_json::from_slice(&admin_body(resp).await?)
-                .map_err(|_| RoomServiceError::InvalidResponse)
+            twirp_json(resp, ADMIN_RESPONSE_BYTES).await
         })
         .await
-        .map_err(|_| RoomServiceError::Request)?
     }
 
     pub async fn list_ingress(&self, room: &str) -> Result<Vec<IngressInfo>, RoomServiceError> {
@@ -1318,7 +1396,10 @@ fn ingress_streaming_state(
     }
     let status = items
         .iter()
-        .find(|item| item.get("ingressId").and_then(|v| v.as_str()) == Some(ingress_id))
+        .find(|item| {
+            proto_field(item, "ingress_id", "ingressId").and_then(|v| v.as_str())
+                == Some(ingress_id)
+        })
         .and_then(|item| item.get("state"))
         .and_then(|state| state.get("status"));
     Ok(match status {
@@ -1336,16 +1417,25 @@ fn ingress_streaming_state(
     })
 }
 
+/// A field of a Twirp response. LiveKit's Twirp server answers with the proto
+/// field names (`stream_key`), the protojson default is lowerCamelCase
+/// (`streamKey`); either is read.
+fn proto_field<'a>(
+    v: &'a serde_json::Value,
+    snake: &str,
+    camel: &str,
+) -> Option<&'a serde_json::Value> {
+    v.get(snake).or_else(|| v.get(camel))
+}
+
 fn parse_ingress(v: &serde_json::Value) -> IngressInfo {
     IngressInfo {
-        ingress_id: v
-            .get("ingressId")
+        ingress_id: proto_field(v, "ingress_id", "ingressId")
             .and_then(|s| s.as_str())
             .unwrap_or_default()
             .to_string(),
         url: v.get("url").and_then(|s| s.as_str()).map(String::from),
-        stream_key: v
-            .get("streamKey")
+        stream_key: proto_field(v, "stream_key", "streamKey")
             .and_then(|s| s.as_str())
             .map(String::from),
     }
@@ -1378,7 +1468,7 @@ fn parse_participant(p: &serde_json::Value) -> ParticipantInfo {
                     (None, None) => Some(false),
                 },
             ),
-        joined_at: p.get("joinedAt").and_then(|t| match t {
+        joined_at: proto_field(p, "joined_at", "joinedAt").and_then(|t| match t {
             serde_json::Value::String(s) => s.parse().ok(),
             other => other.as_i64(),
         }),
@@ -1596,6 +1686,37 @@ mod tests {
         assert!(verify_webhook_token("devkey", "other", body, &good).is_none());
         assert!(verify_webhook_token("otherkey", "devsecret", body, &good).is_none());
         assert!(verify_webhook_token("devkey", "devsecret", body, "not.a.jwt.at.all").is_none());
+    }
+
+    #[test]
+    fn access_tokens_verify_as_livekit_does() {
+        let now = 1_800_000_000;
+        let sign = |header: serde_json::Value, payload: serde_json::Value| {
+            sign_hs256(
+                "secret",
+                &serde_json::to_vec(&header).unwrap(),
+                &serde_json::to_vec(&payload).unwrap(),
+            )
+            .unwrap()
+        };
+        let claims = |exp: u64, nbf: u64| serde_json::json!({"iss": "key", "sub": "a", "exp": exp, "nbf": nbf});
+        let hs256 = dcl_livekit_token::jwt_header();
+        let good = sign(hs256.clone(), claims(now + 300, now));
+        assert_eq!(
+            verify_access_token("key", "secret", &good, now).unwrap()["sub"],
+            "a"
+        );
+        assert!(verify_access_token("key", "other", &good, now).is_none());
+        assert!(verify_access_token("other", "secret", &good, now).is_none());
+        // 60 s of leeway either side, as LiveKit.
+        assert!(verify_access_token("key", "secret", &good, now + 360).is_some());
+        assert!(verify_access_token("key", "secret", &good, now + 361).is_none());
+        let early = sign(hs256.clone(), claims(now + 600, now + 61));
+        assert!(verify_access_token("key", "secret", &early, now).is_none());
+        let none = sign(serde_json::json!({"alg": "none"}), claims(now + 300, now));
+        assert!(verify_access_token("key", "secret", &none, now).is_none());
+        let no_exp = sign(hs256, serde_json::json!({"iss": "key"}));
+        assert!(verify_access_token("key", "secret", &no_exp, now).is_none());
     }
 
     #[tokio::test]
@@ -2255,6 +2376,40 @@ mod tests {
 #[cfg(test)]
 mod streaming_state_tests {
     use super::*;
+
+    #[test]
+    fn twirp_answers_in_proto_field_names_are_read() {
+        // CreateIngress as livekit-server 1.13.11 answered it to the API's request.
+        let created = serde_json::json!({"ingress_id":"IN_JdFrFZ4zqHUW", "name":"t",
+            "stream_key":"Hya8EjynB7EW", "url":"rtmp://127.0.0.1:17891/x", "input_type":"RTMP_INPUT",
+            "bypass_transcoding":false, "enable_transcoding":true, "room_name":"room1",
+            "participant_identity":"obs", "reusable":true,
+            "state":{"status":"ENDPOINT_INACTIVE", "error":"", "tracks":[]}});
+        let info = parse_ingress(&created);
+        assert_eq!(info.ingress_id, "IN_JdFrFZ4zqHUW");
+        assert_eq!(info.url.as_deref(), Some("rtmp://127.0.0.1:17891/x"));
+        assert_eq!(info.stream_key.as_deref(), Some("Hya8EjynB7EW"));
+        let listed = serde_json::json!({"items":[
+            {"ingress_id":"IN_JdFrFZ4zqHUW","state":{"status":"ENDPOINT_PUBLISHING"}}]});
+        assert_eq!(
+            ingress_streaming_state(&listed, "IN_JdFrFZ4zqHUW").unwrap(),
+            Some(true)
+        );
+        let participant = parse_participant(&serde_json::json!({"sid":"PA_1","identity":"obs",
+            "joined_at":"1700000000","joined_at_ms":"1700000000123",
+            "permission":{"can_update_metadata":true}}));
+        assert_eq!(participant.joined_at, Some(1_700_000_000));
+        assert_eq!(participant.can_update_metadata, Some(true));
+        let occupancy = recovery_participants(&serde_json::json!({"participants":[
+            {"identity":"obs","sid":"PA_1","joined_at":"1700000000","joined_at_ms":"1700000000123"},
+            {"identity":"cam","sid":"PA_2","joined_at":1700000001}]}))
+        .unwrap();
+        assert_eq!(
+            occupancy.iter().map(|p| p.joined_at_ms).collect::<Vec<_>>(),
+            [1_700_000_000_123, 1_700_000_001_000]
+        );
+    }
+
     #[test]
     fn ingress_states_are_conservative_and_exact() {
         for (status, expected) in [

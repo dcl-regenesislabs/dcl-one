@@ -26,6 +26,7 @@ use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 
 use crate::MirrorSource;
+use crate::casts;
 use crate::http::read_body_capped;
 use crate::mirror_state::{self, PassEnd};
 
@@ -178,8 +179,13 @@ pub struct PassOutcome {
     pub cancelled: bool,
     /// True only when every page fetched and every row upserted cleanly; the
     /// delete sweep is gated on it so a flaky cycle can never wipe rows it
-    /// merely failed to see.
+    /// merely failed to see. A resumed events or worlds pass is never
+    /// complete: what it skipped before the interruption is not persisted.
     pub complete: bool,
+    /// This run fetched every page it asked for and ended at the listing's
+    /// end, not at the offset ceiling; what it cannot know is whether an
+    /// interrupted run before it skipped a page.
+    pub fetched_all: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,27 +222,32 @@ pub struct MirrorRow {
     pub raw: Value,
 }
 
-/// The sleeps before each retry of one page fetch. One 25 s read timeout in
-/// a 250-page places pass used to fail the whole pass into the job's backoff.
-const PAGE_RETRY_DELAYS: [Duration; 3] = [
+/// The sleeps before each retry of one page fetch, which both passes take as
+/// `retry`. One 25 s read timeout in a 250-page places pass used to fail the
+/// whole pass into the job's backoff.
+pub const PAGE_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(2),
     Duration::from_secs(4),
     Duration::from_secs(8),
 ];
 
-/// One page, retried over [`PAGE_RETRY_DELAYS`] while the failure is one the
-/// upstream or the path to it mends on its own ([`retryable_page_error`]);
+/// One page, retried after each of `retry`'s delays while the failure is one
+/// the upstream or the path to it mends on its own ([`retryable_page_error`]);
 /// any other error, and the last retry's, is the caller's. Both passes call
 /// this inside a `select!` on the cancel token, which covers the sleeps.
-async fn fetch_page(client: &crate::http::Outbound, url: &str) -> Result<Value> {
-    let mut delays = PAGE_RETRY_DELAYS.iter();
+async fn fetch_page(
+    client: &crate::http::Outbound,
+    url: &str,
+    retry: &[Duration],
+) -> Result<Value> {
+    let mut delays = retry.iter();
     loop {
         match fetch_page_once(client, url).await {
             Ok(body) => return Ok(body),
             Err(e) => match delays.next() {
                 Some(delay) if retryable_page_error(&e) => {
                     tracing::info!(
-                        attempt = PAGE_RETRY_DELAYS.len() - delays.len(),
+                        attempt = retry.len() - delays.len(),
                         wait_s = delay.as_secs(),
                         url = %url,
                         error = %format!("{e:#}"),
@@ -298,7 +309,9 @@ fn first_str<'a>(place: &'a Value, keys: &[&str]) -> Option<&'a str> {
 }
 
 fn int(place: &Value, key: &str) -> i32 {
-    place.get(key).and_then(Value::as_i64).unwrap_or(0) as i32
+    let v = place.get(key).and_then(Value::as_i64).unwrap_or(0);
+    // An upstream counter beyond `integer` saturates rather than wraps.
+    i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
 }
 
 /// A place row: only an id is required, every other column tolerates absence.
@@ -365,6 +378,7 @@ pub async fn run_places_pass(
     pool: &PgPool,
     source: &MirrorSource,
     interval: Duration,
+    retry: &[Duration],
     cancel: &CancellationToken,
 ) -> Result<PassOutcome> {
     let base = source.base();
@@ -372,8 +386,9 @@ pub async fn run_places_pass(
     let start = mirror_state::begin_pass(pool, PLACES_MIRROR, base).await?;
     let mut out = PassOutcome {
         complete: true,
+        fetched_all: true,
         resumed_from: start.resumed.then_some(start.offset),
-        upserted: start.rows as usize,
+        upserted: casts::page(start.rows),
         ..Default::default()
     };
     let mut offset = start.offset;
@@ -391,7 +406,7 @@ pub async fn run_places_pass(
                 out.complete = false;
                 return Ok(out);
             }
-            fetched = fetch_page(client, &url) => match fetched {
+            fetched = fetch_page(client, &url, retry) => match fetched {
                 Ok(body) => body,
                 Err(e) => {
                     let _ = mirror_state::record_error(pool, PLACES_MIRROR, &format!("{e:#}")).await;
@@ -424,9 +439,10 @@ pub async fn run_places_pass(
             return Err(e);
         }
         out.upserted += rows.len();
-        offset += data.len() as i64;
-        mirror_state::advance(pool, PLACES_MIRROR, offset, out.upserted as i64).await?;
-        if offset >= total || (data.len() as i64) < PAGE {
+        let fetched = casts::len_i64(data.len());
+        offset += fetched;
+        mirror_state::advance(pool, PLACES_MIRROR, offset, casts::len_i64(out.upserted)).await?;
+        if offset >= total || fetched < PAGE {
             break;
         }
         if offset >= MAX_OFFSET {
@@ -436,6 +452,7 @@ pub async fn run_places_pass(
                 "places mirror: offset ceiling reached; ending pass incomplete"
             );
             out.complete = false;
+            out.fetched_all = false;
             ceiling_error = Some(format!(
                 "offset ceiling {MAX_OFFSET} reached with upstream total {total}"
             ));
@@ -462,7 +479,7 @@ pub async fn run_places_pass(
         &PassEnd {
             complete: out.complete,
             rows: stamped,
-            swept: out.swept as i64,
+            swept: casts::count_i64(out.swept),
             error: ceiling_error,
         },
     )
@@ -558,15 +575,19 @@ pub async fn run_worlds_pass(
     pool: &PgPool,
     source: &MirrorSource,
     interval: Duration,
+    retry: &[Duration],
     cancel: &CancellationToken,
 ) -> Result<PassOutcome> {
     let base = source.base();
     reclaim_local(pool).await?;
     let start = mirror_state::begin_pass(pool, WORLDS_MIRROR, base).await?;
     let mut out = PassOutcome {
-        complete: true,
+        // The cursor does not record the pages or rows skipped before the
+        // interruption, so a resumed pass never counts as complete.
+        complete: !start.resumed,
+        fetched_all: true,
         resumed_from: start.resumed.then_some(start.offset),
-        upserted: start.rows as usize,
+        upserted: casts::page(start.rows),
         ..Default::default()
     };
     let mut offset = start.offset;
@@ -580,6 +601,7 @@ pub async fn run_worlds_pass(
         if offset >= MAX_OFFSET {
             tracing::warn!(offset, "worlds mirror: offset ceiling reached; ending pass");
             out.complete = false;
+            out.fetched_all = false;
             break;
         }
         let url = format!("{base}/api/worlds?limit={PAGE}&offset={offset}");
@@ -589,7 +611,7 @@ pub async fn run_worlds_pass(
                 out.complete = false;
                 return Ok(out);
             }
-            fetched = fetch_page(client, &url) => fetched.and_then(|b| parse_page(&b)),
+            fetched = fetch_page(client, &url, retry) => fetched.and_then(|b| parse_page(&b)),
         };
         match fetched {
             Ok(worlds) => {
@@ -597,10 +619,11 @@ pub async fn run_worlds_pass(
                 if worlds.is_empty() {
                     break;
                 }
-                let count = worlds.len() as i64;
+                let count = casts::len_i64(worlds.len());
                 upsert_page_fail_open(pool, &worlds, extract_world, &mut out).await;
                 offset += PAGE;
-                mirror_state::advance(pool, WORLDS_MIRROR, offset, out.upserted as i64).await?;
+                mirror_state::advance(pool, WORLDS_MIRROR, offset, casts::len_i64(out.upserted))
+                    .await?;
                 if count < PAGE {
                     break;
                 }
@@ -608,6 +631,7 @@ pub async fn run_worlds_pass(
             Err(e) => {
                 out.failed_pages += 1;
                 out.complete = false;
+                out.fetched_all = false;
                 consecutive_failures += 1;
                 tracing::warn!(error = %e, url = %url, "worlds mirror: page fetch failed; skipped");
                 let _ = mirror_state::record_error(pool, WORLDS_MIRROR, &format!("{e:#}")).await;
@@ -619,7 +643,8 @@ pub async fn run_worlds_pass(
                     break;
                 }
                 offset += PAGE;
-                mirror_state::advance(pool, WORLDS_MIRROR, offset, out.upserted as i64).await?;
+                mirror_state::advance(pool, WORLDS_MIRROR, offset, casts::len_i64(out.upserted))
+                    .await?;
             }
         }
     }
@@ -631,13 +656,17 @@ pub async fn run_worlds_pass(
         WORLDS_MIRROR,
         &PassEnd {
             complete: out.complete,
-            rows: out.upserted as i64,
-            swept: out.swept as i64,
+            rows: casts::len_i64(out.upserted),
+            swept: casts::count_i64(out.swept),
             error: (!out.complete).then(|| {
-                format!(
+                let mut reason = format!(
                     "{} failed pages, {} failed rows",
                     out.failed_pages, out.failed_rows
-                )
+                );
+                if let Some(offset) = out.resumed_from {
+                    reason.push_str(&format!("; resumed at offset {offset}"));
+                }
+                reason
             }),
         },
     )
@@ -699,7 +728,7 @@ pub async fn upsert_rows(pool: &PgPool, rows: &[MirrorRow]) -> Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    sqlx::query(UPSERT)
+    let query = sqlx::query(UPSERT)
         .bind(rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())
         .bind(
             rows.iter()
@@ -733,9 +762,15 @@ pub async fn upsert_rows(pool: &PgPool, rows: &[MirrorRow]) -> Result<()> {
         .bind(rows.iter().map(|r| r.deployed_at).collect::<Vec<_>>())
         .bind(rows.iter().map(|r| r.disabled).collect::<Vec<_>>())
         .bind(rows.iter().map(|r| r.highlighted).collect::<Vec<_>>())
-        .bind(rows.iter().map(|r| r.raw.clone()).collect::<Vec<_>>())
-        .execute(pool)
-        .await?;
+        .bind(rows.iter().map(|r| r.raw.clone()).collect::<Vec<_>>());
+    if rows.iter().any(|r| !r.raw["world_name"].is_null()) {
+        let mut tx = pool.begin().await?;
+        super::derive::lock_world_projection(&mut tx).await?;
+        query.execute(&mut *tx).await?;
+        tx.commit().await?;
+    } else {
+        query.execute(pool).await?;
+    }
     Ok(())
 }
 
@@ -803,7 +838,7 @@ pub async fn sweep_removed(pool: &PgPool, leg: Leg, cutoff: DateTime<Utc>) -> Re
     .bind(cutoff.naive_utc())
     .fetch_one(pool)
     .await?;
-    Ok(SweepOutcome::Swept(swept as u64))
+    Ok(SweepOutcome::Swept(casts::count_u64(swept)))
 }
 
 async fn sweep_after_pass(
@@ -898,6 +933,35 @@ mod tests {
         assert!(!retryable_page_error(&anyhow!(
             "upstream returned ok!=true"
         )));
+    }
+
+    #[test]
+    fn production_page_retries_wait_two_four_and_eight_seconds() {
+        assert_eq!(PAGE_RETRY_DELAYS.map(|d| d.as_secs()), [2, 4, 8]);
+    }
+
+    #[tokio::test]
+    async fn a_failing_page_is_asked_once_per_retry_delay_plus_once() {
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        let app = axum::Router::new().route(
+            "/down",
+            axum::routing::get(move || {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { axum::http::StatusCode::SERVICE_UNAVAILABLE }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/down", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let retry = [Duration::ZERO; PAGE_RETRY_DELAYS.len()];
+        fetch_page(&crate::http::Outbound::for_tests(), &url, &retry)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::SeqCst),
+            retry.len() + 1
+        );
     }
 
     fn fixture() -> Value {

@@ -5,8 +5,8 @@
 //! file and waits for the consumer to delete it. We read that same file, so a sign-in link
 //! reaches us whether the OS handed it to the launcher or to ourselves (registered on
 //! windows/linux only when nothing else claims the scheme). Either way the explorer receives
-//! the raw link as its first argument; a place link (`realm`, `position`, `dclenv`) becomes
-//! launch options.
+//! the raw link as its first argument; a place link (`realm`, `position`, `dclenv`, `gateway`)
+//! becomes launch options.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -42,19 +42,21 @@ struct BridgeFile {
 /// Who handles `decentraland://` links on this machine.
 enum Handler {
     None,
-    /// Our own registration, as written (never on macos)
-    #[allow(dead_code)]
+    /// Our own registration, as written
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Ours(String),
     /// Someone else's (normally the launcher): never touched
     Other,
 }
 
-/// A place link's launch options: `decentraland://open?realm=…&position=x,y&dclenv=org|zone`.
+/// A place link's launch options:
+/// `decentraland://open?realm=…&position=x,y&dclenv=org|zone&gateway=<url>`.
 #[derive(Default, Debug, PartialEq)]
 pub struct PlaceLink {
     pub realm: Option<String>,
     pub position: Option<String>,
     pub base_domain: Option<String>,
+    pub gateway: Option<String>,
 }
 
 /// Make sure a `decentraland://` link opened from the browser can reach us: either something
@@ -65,8 +67,11 @@ pub struct PlaceLink {
 pub fn ensure_scheme_handler() -> Result<(), anyhow::Error> {
     match os::handler() {
         Handler::Other => Ok(()),
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         Handler::Ours(current) if current == os::registration()? => Ok(()),
-        Handler::Ours(_) | Handler::None => os::register_handler(),
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        Handler::Ours(_) => os::register_handler(),
+        Handler::None => os::register_handler(),
     }
 }
 
@@ -129,6 +134,9 @@ pub fn parse_place_link(link: &str) -> Result<PlaceLink, anyhow::Error> {
         match key.as_str() {
             "realm" => place.realm = Some(value),
             "position" => place.position = Some(value),
+            // an empty value means absent, as on the web
+            "gateway" if !value.trim().is_empty() => place.gateway = Some(value),
+            "gateway" => (),
             "dclenv" => {
                 place.base_domain = Some(match value.as_str() {
                     "org" => "decentraland.org".to_owned(),
@@ -219,17 +227,29 @@ mod test {
             PlaceLink {
                 realm: Some("http://127.0.0.1:8000".into()),
                 position: Some("0,0".into()),
-                base_domain: None
+                base_domain: None,
+                gateway: None
             }
         );
         assert_eq!(
-            parse_place_link("decentraland:///?position=139,-40&dclenv=zone").unwrap(),
+            parse_place_link(
+                "decentraland:///?position=139,-40&dclenv=zone&gateway=https%3A%2F%2Fgateway.decentraland.zone"
+            )
+            .unwrap(),
             PlaceLink {
                 realm: None,
                 position: Some("139,-40".into()),
-                base_domain: Some("decentraland.zone".into())
+                base_domain: Some("decentraland.zone".into()),
+                gateway: Some("https://gateway.decentraland.zone".into())
             }
         );
+        // an empty gateway is absent, as on the web
+        for link in [
+            "decentraland://open?position=1,2&gateway=",
+            "decentraland://open?position=1,2&gateway=%20",
+        ] {
+            assert_eq!(parse_place_link(link).unwrap().gateway, None, "{link}");
+        }
         assert!(parse_place_link("decentraland://open?dclenv=prod").is_err());
         assert!(parse_place_link("https://decentraland.org/?position=1,2").is_err());
     }

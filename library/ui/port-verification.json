@@ -1,0 +1,36 @@
+{
+  "schema": 2,
+  "portInputHash": "c83ef74828817d8c9c67b4b3436788fe9be05ae65f8331178056dad4b89888e0",
+  "fdsRevision": "9c6dfbe61b2c218ff0b820841aac722df4ebd8aa",
+  "snapshotRevision": "9c6dfbe61b2c218ff0b820841aac722df4ebd8aa",
+  "checks": {
+    "fetch-source": {
+      "result": "pass",
+      "detail": "Verified 544 cache files against the pinned revision and digest table"
+    },
+    "deviations": {
+      "result": "pass",
+      "detail": "473 tooling pins, 39 foundation origins and 2 component outputs pass the common guard"
+    },
+    "diff": {
+      "result": "pass",
+      "detail": "Fresh diff reports 0 added, 0 changed, 0 removed and no ledger issues"
+    },
+    "check-mappings": {
+      "result": "pass",
+      "detail": "Fresh check passes with 46 public mappings and no errors"
+    },
+    "review-manifest": {
+      "result": "pass",
+      "detail": "Fresh catalog regeneration is byte-identical, 46 components"
+    },
+    "navbar-bounds": {
+      "result": "pass",
+      "detail": "Fresh public NavBar build passes 90 bounds checks"
+    },
+    "install": {
+      "result": "pass",
+      "detail": "Private and canonical installs reproduce 39 foundation and 2 component files with no-op repeats"
+    }
+  }
+}

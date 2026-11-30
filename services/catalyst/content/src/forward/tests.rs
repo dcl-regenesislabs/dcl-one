@@ -2,12 +2,13 @@
 //! tests run on the process's scratch database (`db::scratch`, skipped
 //! without `CATALYST_TEST_DATABASE_URL`) with uuid-prefixed pointers; each
 //! test's upstream has its own port, so its forwarder claims only the rows
-//! queued for it.
+//! queued for it. A test that lists or sweeps the whole outbox has a
+//! database of its own ([`Lab::isolated`]), and one that lists on the shared
+//! database pages from just past its own row.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use alloy::signers::{Signer, local::PrivateKeySigner};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use bytes::Bytes;
@@ -23,8 +24,7 @@ use crate::auth::verify::verify_auth_chain_async;
 use crate::auth::{AuthChain, hash_bytes_v1};
 use crate::create_entity::extract_auth_chain_from_fields;
 use crate::write_deployer::{DeployFailure, WriteDeployer};
-
-const HARDHAT_KEY: &str = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+use catalyst_shared::test_keys::{ENTITY_KEY, signed_chain};
 
 async fn temp_storage() -> (Arc<Storage>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!(
@@ -279,16 +279,7 @@ impl Signed {
             .unwrap(),
         );
         let entity_id = hash_bytes_v1(&entity);
-        let key: PrivateKeySigner = HARDHAT_KEY.parse().unwrap();
-        let signature = key
-            .sign_message(entity_id.as_bytes())
-            .await
-            .unwrap()
-            .to_string();
-        let chain = json!([
-            { "type": "SIGNER", "payload": format!("{:#x}", key.address()) },
-            { "type": "ECDSA_SIGNED_ENTITY", "payload": entity_id, "signature": signature }
-        ]);
+        let chain = serde_json::to_value(signed_chain(ENTITY_KEY, &entity_id).await).unwrap();
         Self {
             entity_id,
             entity,
@@ -310,7 +301,7 @@ impl Signed {
     ) -> Result<i64, DeployFailure> {
         let mut uploads = vec![self.entity.clone()];
         uploads.extend(self.files.iter().cloned());
-        WriteDeployer::with_optional_eip1654(pool.clone(), storage.clone(), None)
+        WriteDeployer::with_partial_validation_for_tests(pool.clone(), storage.clone(), None)
             .with_forwarder(forward.cloned())
             .deploy_entity(uploads, &self.entity_id, self.chain.clone(), "LOCAL")
             .await
@@ -319,6 +310,8 @@ impl Signed {
 
 struct Lab {
     pool: PgPool,
+    /// The lab's own database ([`Lab::isolated`]); `None` on the shared one.
+    owned: Option<crate::db::scratch::OwnedDatabase>,
     storage: Arc<Storage>,
     dir: std::path::PathBuf,
     upstream: FakeUpstream,
@@ -334,6 +327,24 @@ impl Lab {
 
     async fn with_lane(max_attempts: i32, lane: Lane) -> Option<Self> {
         let pool = crate::db::scratch::pool(4).await?;
+        Some(Self::on(pool, None, max_attempts, lane).await)
+    }
+
+    /// A lab on a database of its own, for a test that lists or sweeps the
+    /// whole outbox: on the shared database, the rows other tests queue
+    /// meanwhile land in its pages, and its sweep takes their old rows.
+    async fn isolated(max_attempts: i32) -> Option<Self> {
+        use crate::db::scratch::{OwnedDatabase, Schema};
+        let db = OwnedDatabase::new("forward", Schema::Full, 4).await?;
+        Some(Self::on(db.pool.clone(), Some(db), max_attempts, CONTENT_LANE).await)
+    }
+
+    async fn on(
+        pool: PgPool,
+        owned: Option<crate::db::scratch::OwnedDatabase>,
+        max_attempts: i32,
+        lane: Lane,
+    ) -> Self {
         let (storage, dir) = temp_storage().await;
         let upstream = FakeUpstream::start("/content").await;
         let forwarder = forwarder(
@@ -343,15 +354,16 @@ impl Lab {
             &upstream.base,
             max_attempts,
         );
-        Some(Self {
+        Self {
             pool,
+            owned,
             storage,
             dir,
             upstream,
             forwarder,
             prefix: uuid::Uuid::new_v4().simple().to_string(),
             entities: parking_lot::Mutex::new(Vec::new()),
-        })
+        }
     }
 
     fn pointer(&self, name: &str) -> String {
@@ -424,14 +436,23 @@ impl Lab {
         state.attach_writes(
             writes,
             Arc::new(
-                WriteDeployer::with_optional_eip1654(self.pool.clone(), self.storage.clone(), None)
-                    .with_forwarder(forwarding.then(|| self.forwarder.clone())),
+                WriteDeployer::with_partial_validation_for_tests(
+                    self.pool.clone(),
+                    self.storage.clone(),
+                    None,
+                )
+                .with_forwarder(forwarding.then(|| self.forwarder.clone())),
             ),
         );
         super::super::build_router(Arc::new(state))
     }
 
     async fn cleanup(self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+        if let Some(db) = self.owned {
+            db.drop().await;
+            return;
+        }
         let ids = self.entities.lock().clone();
         for sql in [
             "DELETE FROM content.forward_outbox WHERE entity_id = ANY($1)",
@@ -458,9 +479,27 @@ impl Lab {
             .execute(&self.pool)
             .await
             .unwrap();
-        let _ = std::fs::remove_dir_all(&self.dir);
         self.pool.close().await;
     }
+}
+
+/// The row id of `entity_id`'s record.
+async fn row_id(pool: &PgPool, entity_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT id FROM content.forward_outbox WHERE entity_id = $1")
+        .bind(entity_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The entity ids of a page of the list, in its order.
+fn listed(page: &Value) -> Vec<&str> {
+    page["forwards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["entityId"].as_str().unwrap())
+        .collect()
 }
 
 /// One request to `app`: the status and the JSON body (`Null` when none).
@@ -602,21 +641,18 @@ async fn a_local_deploy_is_forwarded_unchanged_and_accepted() {
         call(&app, "GET", bad, Some("forward-admin")).await.0,
         StatusCode::BAD_REQUEST
     );
+    // Paged from just past its row, the newest accepted record is this one,
+    // whatever other tests queue on the shared database meanwhile.
+    let before = row_id(&lab.pool, &signed.entity_id).await + 1;
     let (status, page) = call(
         &app,
         "GET",
-        "/content/forwarding?status=accepted&limit=1000",
+        &format!("/content/forwarding?status=accepted&before={before}&limit=1"),
         Some("forward-admin"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(
-        page["forwards"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["entityId"] == json!(signed.entity_id))
-    );
+    assert_eq!(listed(&page), [signed.entity_id.as_str()], "{page}");
     // An accepted record is not requeued.
     let (status, refusal) = call(
         &app,
@@ -632,14 +668,9 @@ async fn a_local_deploy_is_forwarded_unchanged_and_accepted() {
 }
 
 /// A requeue is a content write: it answers the content 503 while the
-/// switch is off and while the restore stamps hold it, before it looks the
-/// record up.
+/// switch is off, before it looks the record up.
 #[tokio::test]
-async fn a_requeue_waits_for_the_content_switch_and_the_restore_stamps() {
-    use crate::shared::writes::restore::{
-        lab::{HOUR, StampLab},
-        scoped,
-    };
+async fn a_requeue_waits_for_the_content_switch() {
     let Some(lab) = Lab::new(5).await else { return };
     let retry = "/content/forwarding/bafynothing/retry";
     let (status, body) = call(
@@ -651,23 +682,13 @@ async fn a_requeue_waits_for_the_content_switch_and_the_restore_stamps() {
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["error"], super::super::writes::DISABLED_MESSAGE);
-    let app = lab.admin_app(true);
-    let stamps = StampLab::fresh();
-    scoped(stamps.stamps.clone(), async {
-        assert_eq!(
-            call(&app, "POST", retry, Some("forward-admin")).await.0,
-            StatusCode::NOT_FOUND,
-            "fresh stamps let the requeue look the record up"
-        );
-        stamps.advance(30 * HOUR);
-        let (status, body) = call(&app, "POST", retry, Some("forward-admin")).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(
-            body["error"],
-            "content writes are held on this node: the last complete backup (backup.json) is 31 h old, past WRITES_BACKUP_MAX_AGE_HOURS=26"
-        );
-    })
-    .await;
+    assert_eq!(
+        call(&lab.admin_app(true), "POST", retry, Some("forward-admin"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND,
+        "the switch on lets the requeue look the record up"
+    );
     lab.cleanup().await;
 }
 
@@ -1002,7 +1023,7 @@ async fn a_locally_refused_deploy_is_never_queued() {
         .deploy(&lab.pool, &lab.storage, Some(&lab.forwarder))
         .await
         .unwrap_err();
-    assert!(matches!(err, DeployFailure::Rejected(_)), "{err:?}");
+    assert!(matches!(err, DeployFailure::Rejected(_, _)), "{err:?}");
     assert!(lab.row(&refused.entity_id).await.is_none());
 
     // An entity older than the pointer's current one.
@@ -1013,7 +1034,13 @@ async fn a_locally_refused_deploy_is_never_queued() {
         .deploy(&lab.pool, &lab.storage, Some(&lab.forwarder))
         .await
         .unwrap_err();
-    assert!(matches!(err, DeployFailure::Rejected(_)), "{err:?}");
+    assert!(
+        matches!(
+            err,
+            DeployFailure::Rejected(crate::write_deployer::RejectionKind::Superseded, _)
+        ),
+        "{err:?}"
+    );
     assert!(lab.row(&older.entity_id).await.is_none());
     assert!(
         lab.row(&newer.entity_id).await.is_none(),
@@ -1108,14 +1135,16 @@ async fn an_unpublished_scene_is_superseded_and_never_sent() {
     lab.cleanup().await;
 }
 
+/// The list and the sweep read the whole outbox, so this lab has a database
+/// of its own: on the shared one, a row another test queues between these
+/// lands in their pages (#2769), and the sweep takes other tests' old rows.
 #[tokio::test]
 async fn the_list_pages_newest_first_and_the_sweep_drops_old_terminal_rows() {
-    let Some(lab) = Lab::new(5).await else { return };
+    let Some(lab) = Lab::isolated(5).await else {
+        return;
+    };
     let ids: Vec<String> = (0..3).map(|i| format!("{}-list-{i}", lab.prefix)).collect();
-    lab.entities.lock().extend(ids.iter().cloned());
     let mut row_ids = Vec::new();
-    // Recent rows: another test's job sweeps on its start, and must not
-    // take these before they are listed.
     for (id, status) in ids.iter().zip(["accepted", "rejected", "queued"]) {
         let row: i64 = sqlx::query_scalar(
             "INSERT INTO content.forward_outbox (entity_id, target, status)
@@ -1130,34 +1159,22 @@ async fn the_list_pages_newest_first_and_the_sweep_drops_old_terminal_rows() {
         row_ids.push(row);
     }
     let top = *row_ids.last().unwrap();
-    let page = list(&lab.pool, &CONTENT_LANE, None, Some(top + 1), Some(1))
+    let page = list(&lab.pool, &CONTENT_LANE, None, None, Some(1))
         .await
         .unwrap();
-    assert_eq!(page["forwards"][0]["entityId"], json!(ids[2]));
+    assert_eq!(listed(&page), [ids[2].as_str()]);
     assert_eq!(page["forwards"][0]["status"], json!("queued"));
     assert!(page["forwards"][0]["nextAttemptAt"].is_string());
     assert_eq!(page["next"], json!(top));
     let rest = list(&lab.pool, &CONTENT_LANE, None, Some(top), Some(1000))
         .await
         .unwrap();
-    let ours: Vec<&Value> = rest["forwards"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| &r["entityId"])
-        .filter(|id| ids.iter().any(|ours| *id == &json!(ours)))
-        .collect();
-    assert_eq!(ours, [&json!(ids[1]), &json!(ids[0])]);
-    let rejected = list(
-        &lab.pool,
-        &CONTENT_LANE,
-        Some("rejected"),
-        Some(top + 1),
-        Some(1),
-    )
-    .await
-    .unwrap();
-    assert_eq!(rejected["forwards"][0]["entityId"], json!(ids[1]));
+    assert_eq!(listed(&rest), [ids[1].as_str(), ids[0].as_str()]);
+    assert_eq!(rest["next"], Value::Null, "the last page");
+    let rejected = list(&lab.pool, &CONTENT_LANE, Some("rejected"), None, Some(1000))
+        .await
+        .unwrap();
+    assert_eq!(listed(&rejected), [ids[1].as_str()]);
 
     // The sweep deletes terminal rows past the retention, never open ones,
     // a backlog larger than one statement's batch in one call.
@@ -1172,7 +1189,6 @@ async fn the_list_pages_newest_first_and_the_sweep_drops_old_terminal_rows() {
     let backlog: Vec<String> = (0..2 * SWEEP_BATCH + 500)
         .map(|i| format!("{}-old-{i}", lab.prefix))
         .collect();
-    lab.entities.lock().extend(backlog.iter().cloned());
     sqlx::query(
         "INSERT INTO content.forward_outbox (entity_id, target, status, updated_at)
          SELECT id, 'https://old.example', 'accepted', timezone('UTC', now()) - interval '40 days'
@@ -1183,18 +1199,17 @@ async fn the_list_pages_newest_first_and_the_sweep_drops_old_terminal_rows() {
     .await
     .unwrap();
     let cutoff = now() - chrono::Duration::days(30);
-    lab.forwarder
+    let swept = lab
+        .forwarder
         .sweep(cutoff, &CancellationToken::new())
         .await
         .unwrap();
-    let left: Vec<String> = sqlx::query_scalar(
-        "SELECT entity_id FROM content.forward_outbox WHERE entity_id = ANY($1) OR entity_id = ANY($2) ORDER BY id",
-    )
-    .bind(&ids)
-    .bind(&backlog)
-    .fetch_all(&lab.pool)
-    .await
-    .unwrap();
+    assert_eq!(swept, 2 + u64::try_from(backlog.len()).unwrap());
+    let left: Vec<String> =
+        sqlx::query_scalar("SELECT entity_id FROM content.forward_outbox ORDER BY id")
+            .fetch_all(&lab.pool)
+            .await
+            .unwrap();
     assert_eq!(left, [ids[2].clone()]);
     lab.cleanup().await;
 }

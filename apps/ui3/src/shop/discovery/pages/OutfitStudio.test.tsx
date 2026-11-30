@@ -1,5 +1,6 @@
 
-import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createShopClient } from "@shop/api/shop";
@@ -47,6 +48,25 @@ describe("the outfit studio", () => {
   it("an account the server refuses sees the styling-team notice", async () => {
     studio("web3", {});
     expect(await screen.findByTestId("outfit-studio-unavailable")).toHaveTextContent("This area is only for the shop's styling team.");
+  });
+
+  it("returns focus to the delete control after cancelling and only offers unpublish for published outfits", async () => {
+    const user = userEvent.setup();
+    studio("web3", { "/v1/outfits/all": { outfits: [OUTFIT, { ...OUTFIT, id: "draft", published: false }] } });
+    const rows = await screen.findAllByRole("listitem");
+    const published = within(rows[0]!).getByRole("button", {name:"Delete"});
+    const draft = within(rows[1]!).getByRole("button", {name:"Delete"});
+    await user.click(published);
+    const dialog = await screen.findByRole("dialog", {name:"Delete this outfit?"});
+    expect(within(dialog).getByRole("button", {name:"Unpublish"})).toBeEnabled();
+    await user.keyboard("{Escape}");
+    expect(dialog).not.toBeInTheDocument();
+    expect(published).toHaveFocus();
+    await user.click(draft);
+    const draftDialog = await screen.findByRole("dialog", {name:"Delete this outfit?"});
+    expect(within(draftDialog).queryByRole("button", {name:"Unpublish"})).toBeNull();
+    await user.click(within(draftDialog).getByRole("button", {name:"Cancel"}));
+    expect(draft).toHaveFocus();
   });
 
   it("a creator sees their outfits", async () => {

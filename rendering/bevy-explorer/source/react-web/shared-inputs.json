@@ -6311,6 +6311,14 @@
           "kind": "regular"
         },
         {
+          "name": "ShopOutfitStudioList.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopOutfitStudioList.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopPropertyCards.module.css",
           "kind": "regular"
         },
@@ -16370,6 +16378,14 @@
       "sha256": "69e2be0b7215cdaeaf8794da954981f594ef9dc457ad451363c4338df2f5fb5c"
     },
     {
+      "path": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
+      "sha256": "f6187e7654a513b35a6fa70689080b04ae84822cf16b6d2d785d9d68b17394be"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "sha256": "377888776f225aaf29cb6f33fbd11135ffe1e5ee2b2df141fce7e132a10b1126"
+    },
+    {
       "path": "library/ui/apps/shop/ShopPropertyCards.module.css",
       "sha256": "d1123926c5214c24075a81a0284a2918114563650979719a258a86eb1280383f"
     },
@@ -16443,7 +16459,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "fe5c65e74369f1eb2e7cc8c67783401a8145e73750524326d013fad33a1e7d81"
+      "sha256": "b22ee005454e5314af7de537e526e2abdbda39a9ac36fad1203afb9c2ed2a701"
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameCard.module.css",
@@ -56512,6 +56528,51 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopPropertyCards.tsx",
       "to": "library/ui/apps/shop/ShopPropertyCards.module.css",
       "kind": "native:runtime"
@@ -57079,6 +57140,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
       "kind": "test:runtime"
     },
     {
@@ -75299,6 +75375,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
       "kind": "type"
     },
     {

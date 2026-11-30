@@ -591,7 +591,7 @@ Movement:
   and its height over it, and `controller` (the debug panel's Locomotion section).
   `controller.scene` is the `title` and `hash` of the scene that drives the player's movement,
   null when none does and the player stands still. `controller.startupFailed` lists the startup
-  scene sources that failed to load after their three attempts. A player that stands still
+  scene sources that failed to resolve or to load their content after three attempts. A player that stands still
   with no `controller.scene` and the movement scene's source in `startupFailed` has no movement
   scene.
 

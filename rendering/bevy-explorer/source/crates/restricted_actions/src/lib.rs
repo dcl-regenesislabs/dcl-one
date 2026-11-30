@@ -37,7 +37,7 @@ use common::{
     structs::{
         server_mode, AvatarDynamicState, CurrentRealm, EngineMovementControl, PermissionType,
         PlayerAddress, PlayerTeleported, PreviewCommand, PreviewMode, PrimaryCamera, PrimaryUser,
-        ReturnedToWorld, SceneMeta, StartupScenes, ZOrder,
+        ReturnedToWorld, SceneMeta, StartupScene, StartupScenes, ZOrder,
     },
     util::{AsH160, TaskCompat, TaskExt, UrlLoopbackExt},
 };
@@ -64,8 +64,8 @@ use portables::StopPortable;
 use reqwest::StatusCode;
 use scene_runner::{
     initialize_scene::{
-        LiveScenes, PortableKind, PortableScenes, PortableSource, SceneLoading, SuperUserScene,
-        PARCEL_SIZE,
+        LiveScenes, PortableKind, PortableScenes, PortableSource, SceneHash, SceneLoading,
+        SuperUserScene, PARCEL_SIZE,
     },
     permissions::Permission,
     realm_base_url_and_name,
@@ -2718,8 +2718,9 @@ fn handle_entity_definition(
     })
 }
 
-/// Attempts at resolving a startup scene's source before it is given up: a server or CDN that
-/// fails once does not leave the session without its movement scene.
+/// Attempts at loading a startup scene, from resolving its source to loading its content, before
+/// it is given up: a server or CDN that fails once does not leave the session without its movement
+/// scene.
 const STARTUP_SCENE_ATTEMPTS: u32 = 3;
 /// The pause after a failed attempt, times the attempts made so far.
 const STARTUP_SCENE_RETRY_SECS: f64 = 1.0;
@@ -2732,6 +2733,35 @@ pub struct StartupLookups {
     running: Vec<(usize, u32, Task<Result<(String, PortableSource), String>>)>,
     /// (scene index, attempt from 1, the real time in seconds to start it at)
     waiting: Vec<(usize, u32, f64)>,
+    /// (scene index, attempt from 1) of the resolved scenes, whose content may yet fail to load
+    resolved: Vec<(usize, u32)>,
+}
+
+/// A failed attempt at a startup scene: it is tried again after a pause, or given up after the
+/// last attempt.
+fn startup_scene_attempt_failed(
+    scene: &mut StartupScene,
+    ix: usize,
+    attempt: u32,
+    error: &str,
+    waiting: &mut Vec<(usize, u32, f64)>,
+    now: f64,
+) {
+    if attempt < STARTUP_SCENE_ATTEMPTS {
+        let pause = STARTUP_SCENE_RETRY_SECS * f64::from(attempt);
+        warn!(
+            "startup scene {} failed to load (attempt {attempt} of \
+             {STARTUP_SCENE_ATTEMPTS}), retrying in {pause}s: {error}",
+            scene.source
+        );
+        waiting.push((ix, attempt + 1, now + pause));
+    } else {
+        error!(
+            "failed to load startup scene {} after {STARTUP_SCENE_ATTEMPTS} attempts: {error}",
+            scene.source
+        );
+        scene.failed = true;
+    }
 }
 
 pub fn process_startup_scenes(
@@ -2747,6 +2777,7 @@ pub fn process_startup_scenes(
         )>,
     >,
     mut writer: EventWriter<PreviewCommand>,
+    scene_loads: Query<(&SceneHash, &SceneLoading)>,
 ) {
     if let Some(command) = channel.as_mut().and_then(|(_, rx)| rx.try_recv().ok()) {
         writer.write(command);
@@ -2767,8 +2798,31 @@ pub fn process_startup_scenes(
     }
 
     let StartupLookups {
-        running, waiting, ..
+        running,
+        waiting,
+        resolved,
+        ..
     } = &mut *lookups;
+
+    // a resolved scene whose content failed to load (its entity, scene json, main crdt or script)
+    // leaves the portables, which despawns its entity, and is resolved again from the start
+    resolved.retain(|&(ix, attempt)| {
+        let scene = &mut startup_scenes.scenes[ix];
+        let Some(hash) = scene.hash.clone() else {
+            return false;
+        };
+        let failed = scene_loads.iter().any(|(scene_hash, loading)| {
+            scene_hash.0 == hash && matches!(loading, SceneLoading::Failed)
+        });
+        if !failed {
+            return true;
+        }
+        portables.remove(&hash);
+        scene.hash = None;
+        startup_scene_attempt_failed(scene, ix, attempt, "its content did not load", waiting, now);
+        false
+    });
+
     waiting.retain(|&(ix, attempt, at)| {
         if at > now {
             return true;
@@ -2794,6 +2848,7 @@ pub fn process_startup_scenes(
             info!("added startup scene from {}", source.pid);
             scene.hash = Some(hash.clone());
             portables.extend([(hash, source)]);
+            resolved.push((*ix, *attempt));
 
             if scene.preview {
                 let sx = channel
@@ -2814,21 +2869,7 @@ pub fn process_startup_scenes(
         }
         Some(Err(e)) => {
             let scene = startup_scenes.scenes.get_mut(*ix).unwrap();
-            if *attempt < STARTUP_SCENE_ATTEMPTS {
-                let pause = STARTUP_SCENE_RETRY_SECS * f64::from(*attempt);
-                warn!(
-                    "startup scene {} failed to load (attempt {attempt} of \
-                     {STARTUP_SCENE_ATTEMPTS}), retrying in {pause}s: {e}",
-                    scene.source
-                );
-                waiting.push((*ix, *attempt + 1, now + pause));
-            } else {
-                error!(
-                    "failed to load startup scene {} after {STARTUP_SCENE_ATTEMPTS} attempts: {e}",
-                    scene.source
-                );
-                scene.failed = true;
-            }
+            startup_scene_attempt_failed(scene, *ix, *attempt, &e, waiting, now);
             false
         }
         None => true,
@@ -3686,9 +3727,46 @@ mod startup_scene_tests {
         (url, requests)
     }
 
+    /// How many times a startup portable's content fails to load before it loads, and the loads
+    /// started.
+    #[derive(Resource)]
+    struct ContentLoads {
+        failures: u32,
+        started: u32,
+    }
+
+    /// Stands in for the scene lifecycle: it spawns an entity for each portable that has none, its
+    /// content failing to load the first `failures` times, and despawns a scene no longer a portable.
+    fn scene_lifecycle(
+        mut commands: Commands,
+        portables: Res<PortableScenes>,
+        scenes: Query<(Entity, &SceneHash)>,
+        mut loads: ResMut<ContentLoads>,
+    ) {
+        for (entity, hash) in &scenes {
+            if !portables.contains_key(&hash.0) {
+                commands.entity(entity).despawn();
+            }
+        }
+        for (hash, _) in portables.iter() {
+            if scenes.iter().any(|(_, scene)| &scene.0 == hash) {
+                continue;
+            }
+            let loading = if loads.started < loads.failures {
+                SceneLoading::Failed
+            } else {
+                SceneLoading::SceneSpawned
+            };
+            loads.started += 1;
+            commands.spawn((SceneHash(hash.clone()), loading));
+        }
+    }
+
     /// Runs `process_startup_scenes` on `source`, 100 ms of real time a frame, until the scene
-    /// resolves or is given up, and five more seconds after. Returns the scene and the portables.
-    fn load(source: String) -> (Option<String>, bool, Vec<String>) {
+    /// is loading or is given up (or 20 s have passed), and five more seconds after, its content
+    /// failing to load the first `content_failures` times. Returns the scene, the portables and
+    /// the content loads started.
+    fn load(source: String, content_failures: u32) -> (Option<String>, bool, Vec<String>, u32) {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .insert_resource(TimeUpdateStrategy::ManualDuration(
@@ -3716,17 +3794,26 @@ mod startup_scene_tests {
                     failed: false,
                 }],
             })
-            .add_systems(Update, process_startup_scenes);
-        let settled = |app: &App| {
+            .insert_resource(ContentLoads {
+                failures: content_failures,
+                started: 0,
+            })
+            .add_systems(Update, (process_startup_scenes, scene_lifecycle).chain());
+        let settled = |app: &mut App| {
             let scene = &app.world().resource::<StartupScenes>().scenes[0];
-            scene.hash.is_some() || scene.failed
+            let (failed, hash) = (scene.failed, scene.hash.clone());
+            failed
+                || hash.is_some_and(|hash| {
+                    app.world_mut()
+                        .query::<(&SceneHash, &SceneLoading)>()
+                        .iter(app.world())
+                        .any(|(scene, loading)| {
+                            scene.0 == hash && !matches!(loading, SceneLoading::Failed)
+                        })
+                })
         };
         let deadline = web_time::Instant::now() + std::time::Duration::from_secs(20);
-        while !settled(&app) {
-            assert!(
-                web_time::Instant::now() < deadline,
-                "the lookups never ended"
-            );
+        while !settled(&mut app) && web_time::Instant::now() < deadline {
             app.update();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -3744,6 +3831,7 @@ mod startup_scene_tests {
                 .filter(|hash| portables.contains_key(hash))
                 .map(str::to_owned)
                 .collect(),
+            app.world().resource::<ContentLoads>().started,
         )
     }
 
@@ -3752,11 +3840,12 @@ mod startup_scene_tests {
     fn a_startup_scene_that_fails_to_resolve_is_tried_again() {
         let (url, requests) = worlds_server(2);
         assert_eq!(
-            load(url),
+            load(url, 0),
             (
                 Some("bafymovement".to_owned()),
                 false,
-                vec!["bafymovement".to_owned()]
+                vec!["bafymovement".to_owned()],
+                1
             )
         );
         assert_eq!(requests.load(Ordering::SeqCst), 3);
@@ -3766,7 +3855,34 @@ mod startup_scene_tests {
     #[test]
     fn a_startup_scene_is_given_up_after_three_attempts() {
         let (url, requests) = worlds_server(u32::MAX);
-        assert_eq!(load(url), (None, true, vec![]));
+        assert_eq!(load(url, 0), (None, true, vec![], 0));
+        assert_eq!(requests.load(Ordering::SeqCst), STARTUP_SCENE_ATTEMPTS);
+    }
+
+    /// Nor does a content server that fails at start: the scene is resolved and loaded again.
+    #[test]
+    fn a_startup_scene_whose_content_fails_to_load_is_tried_again() {
+        let (url, requests) = worlds_server(0);
+        assert_eq!(
+            load(url, 2),
+            (
+                Some("bafymovement".to_owned()),
+                false,
+                vec!["bafymovement".to_owned()],
+                3
+            )
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
+    }
+
+    /// Content that keeps failing is given up after three attempts, and leaves the portables.
+    #[test]
+    fn a_startup_scene_whose_content_keeps_failing_is_given_up_after_three_attempts() {
+        let (url, requests) = worlds_server(0);
+        assert_eq!(
+            load(url, u32::MAX),
+            (None, true, vec![], STARTUP_SCENE_ATTEMPTS)
+        );
         assert_eq!(requests.load(Ordering::SeqCst), STARTUP_SCENE_ATTEMPTS);
     }
 }

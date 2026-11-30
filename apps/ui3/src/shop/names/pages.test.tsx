@@ -70,7 +70,7 @@ function setup(o: Setup) {
   render(
     <ShopHarness session={o.session} account={BUYER} provider={o.session === "web3" ? wallet : null} path={o.path ?? "/shop/names"} route="/shop/names" host={o.host}>
       <>
-        <NamesHub client={client} offerSource={offerSource} loadBanned={async () => ["banned"]} debounceMs={0} modal={{ readerFor: reader, portal: false, timing }} />
+        <NamesHub client={client} offerSource={offerSource} loadBanned={async () => ["banned"]} debounceMs={0} modal={{ readerFor: reader, timing }} />
         <Where />
       </>
     </ShopHarness>,

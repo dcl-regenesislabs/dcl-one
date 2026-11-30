@@ -18895,11 +18895,11 @@
     },
     {
       "path": "library/ui/components/Modal/Modal.module.css",
-      "sha256": "eb9b5860c0826f00393b78cdee7c544d1178f16a5e30b3c472aa3f6c98f68047"
+      "sha256": "f4d228d2894f40d958e066eb7848763f0ddf1d89022aba1b17ac0295b53349e4"
     },
     {
       "path": "library/ui/components/Modal/Modal.tsx",
-      "sha256": "2f7c8630bf9c71a6007e106391028afbee165ff40279a7537d12aaaf81a7bdca"
+      "sha256": "ec915bb87dff48f256bbef4bab017b38c775adaf0fb7d8a71b5b37542731588c"
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.module.css",

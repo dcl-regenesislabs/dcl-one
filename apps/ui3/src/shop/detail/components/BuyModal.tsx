@@ -379,19 +379,19 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
   };
 
   if (run.kind === "approve") {
-    return <AuthorizeStep auth={run.auth} requiredWei={combined.agreed?.manaWei} grant={combined.grant} onAuthorized={combined.approved} onCancel={combined.declined} portal={false} />;
+    return <AuthorizeStep closeOnEscape={false} auth={run.auth} requiredWei={combined.agreed?.manaWei} grant={combined.grant} onAuthorized={combined.approved} onCancel={combined.declined} />;
   }
 
   if (co.approval) {
     return (
       <AuthorizeStep
+        closeOnEscape={false}
         auth={co.approval.request.auth}
         step={{ index: co.approval.request.index, total: co.approval.request.total }}
         requiredWei={co.approval.request.requiredWei}
         grant={co.approval.grant}
         onAuthorized={() => co.approval?.resolve(true)}
         onCancel={() => co.approval?.resolve(false)}
-        portal={false}
       />
     );
   }

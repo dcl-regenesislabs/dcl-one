@@ -34,8 +34,6 @@ export type ModalProps = Omit<
    * on a phone (below 600px) it sits in the page flow, without a backdrop or a scroll lock.
    */
   pageContent?: boolean
-  /** Show a step inside an enclosing dialog. The enclosing surface owns focus, scrolling and Escape. */
-  embedded?: boolean
   /** Keeps the title out of view. It still names the dialog. */
   titleHidden?: boolean
   /** The body text. It is the dialog's description. */
@@ -62,6 +60,8 @@ export type ModalProps = Omit<
    * form; Escape and the close button still close it. Defaults to `true`.
    */
   closeOnBackdrop?: boolean
+  /** A checkout approval may require an explicit Cancel from the reader. */
+  closeOnEscape?: boolean
   /** Shows the close button in the corner. Defaults to `true`; without it an action must close the dialog. */
   closeButton?: boolean
   closeLabel?: string
@@ -110,7 +110,6 @@ export function Modal({
   title,
   layout = 'message',
   pageContent = false,
-  embedded = false,
   titleHidden = false,
   description,
   children,
@@ -121,6 +120,7 @@ export function Modal({
   onClose,
   dismissible = true,
   closeOnBackdrop = true,
+  closeOnEscape = true,
   closeButton = true,
   closeLabel = 'Close',
   returnFocusRef,
@@ -154,7 +154,7 @@ export function Modal({
 
   useEffect(() => {
     const dialog = ref.current
-    if (!dialog || embedded) return
+    if (!dialog) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const returnTo = returnFocusRef?.current ?? opener
     const root = document.documentElement
@@ -193,7 +193,7 @@ export function Modal({
       unlock()
       if (returnTo?.isConnected) returnTo.focus()
     }
-  }, [returnFocusRef, initialFocusRef, inPage, embedded])
+  }, [returnFocusRef, initialFocusRef, inPage])
 
   const describedByIds = [description != null ? descriptionId : undefined, describedBy]
     .filter(Boolean)
@@ -206,17 +206,16 @@ export function Modal({
       className={[styles.root, className].filter(Boolean).join(' ')}
       data-layout={layout === 'message' ? undefined : layout}
       data-page={inPage || undefined}
-      data-embedded={embedded || undefined}
       // A page dialog is server-rendered shown; the effect then decides between the page and the top layer.
-      open={embedded || inPage || undefined}
+      open={inPage || undefined}
       aria-labelledby={titleId}
       aria-describedby={describedByIds || undefined}
       onKeyDown={(event) => {
         onKeyDown?.(event)
-        if (event.defaultPrevented || embedded) return
+        if (event.defaultPrevented) return
         if (event.key === 'Escape') {
           event.preventDefault()
-          dismiss()
+          if (closeOnEscape) dismiss()
         } else if (event.key === 'Tab' && typeof event.currentTarget.showModal !== 'function') {
           // A browser without showModal still needs to wrap focus between the visible controls.
           const controls = event.currentTarget.querySelectorAll<HTMLElement>(
@@ -234,7 +233,7 @@ export function Modal({
       }}
       onCancel={(event) => {
         event.preventDefault()
-        if (!embedded) dismiss()
+        if (closeOnEscape) dismiss()
       }}
       // A close the browser forces (a repeated Escape, a back gesture) cannot be refused: show the
       // dialog again while it must stay open, otherwise let the caller follow.

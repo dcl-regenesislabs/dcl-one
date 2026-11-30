@@ -43,7 +43,6 @@ async function buy() {
         quoted={null}
         onClose={() => {}}
         onPending={onPending}
-        portal={false}
       />
     </DemoShell>,
   );

@@ -84,7 +84,7 @@ function setup(signedFor?: string, confirm?: "none" | "reverted", value = MANA, 
   const shell = () => (
     <DemoShell demo={demo} path="/shop/item/x/7" routes={routes}>
       <QueryProbe />
-      <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} portal={false} />
+      <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
     </DemoShell>
   );
   const shown = render(shell());
@@ -175,7 +175,7 @@ describe("buying with Credits and MANA", () => {
     const line = { asset: offer.asset, listing: { tradeId: "trade-creator-1" }, display: { name: "Rainbow Hat" } };
     render(
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} portal={false} />
+        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
       </DemoShell>,
     );
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
@@ -207,7 +207,7 @@ describe("buying with Credits and MANA", () => {
     const line = { asset: offer.asset, listing: { tradeId: "trade-creator-1" }, display: { name: "Rainbow Hat" } };
     render(
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} portal={false} />
+        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
       </DemoShell>,
     );
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
@@ -1937,7 +1937,7 @@ describe("a held split with no transaction to read", () => {
     if (opts.finalizedTimeMs !== undefined) demo.services.finalizedTimeMs = opts.finalizedTimeMs;
     const tree = () => (
       <DemoShell demo={demo} path="/shop/item/x/7">
-        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} portal={false} />
+        <CombinedBuy line={line} offer={offer} mixed={mixed} onClose={() => {}} />
       </DemoShell>
     );
     const shown = render(tree());

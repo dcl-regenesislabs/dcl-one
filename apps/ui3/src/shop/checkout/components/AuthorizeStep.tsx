@@ -32,10 +32,10 @@ export type AuthorizeStepProps = {
   grant(): Promise<void>;
   onAuthorized(): void;
   onCancel(): void;
-  portal?: boolean;
+  closeOnEscape?: boolean;
 };
 
-export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthorized, onCancel, portal }: AuthorizeStepProps) {
+export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthorized, onCancel, closeOnEscape }: AuthorizeStepProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const spender = contractAt(auth.chainId, auth.spenderAddress);
@@ -68,10 +68,11 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
   }
 
   return (
-    <Modal embedded={portal === false}
+    <Modal
       title="Approve MANA spending"
       onClose={onCancel}
       dismissible={!busy}
+      closeOnEscape={closeOnEscape}
       closeButton={!busy}
       data-testid="authorize-step"
       actions={

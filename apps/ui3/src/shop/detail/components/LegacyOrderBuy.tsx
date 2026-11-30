@@ -39,7 +39,6 @@ export type LegacyOrderBuyProps = {
   /** The sale was sent and is still confirming: the dialog stays on its notice, and the page may read the token again. */
   onPending?(txHash: string): void;
   wait?: WaitOptions;
-  portal?: boolean;
   /** Reads the Estate registry (defaults to the node's read relay for the order's chain). */
   reader?: ChainReader;
 };
@@ -52,7 +51,7 @@ const STEP_TEXT: Record<OrderPhase, string> = {
   pending: "Waiting for the transaction to confirm…",
 };
 
-export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, quoted, onClose, onDone, onPending, wait, portal, reader }: LegacyOrderBuyProps) {
+export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, quoted, onClose, onDone, onPending, wait, reader }: LegacyOrderBuyProps) {
   const wallet = useShopWallet();
   const qc = useQueryClient();
   const [phase, setPhase] = useState<Phase>({ kind: "review" });
@@ -126,7 +125,7 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
   }
 
   return (
-    <Modal embedded={portal === false} title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="legacy-order-buy">
+    <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="legacy-order-buy">
       <div className="shop-orderbuy">
         {phase.kind === "success" ? (
           <>

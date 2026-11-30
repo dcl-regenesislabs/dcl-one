@@ -1,12 +1,10 @@
-use crate::Report;
+use crate::{linux::FIOSETOWN, Report};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::process::{Command, Stdio};
-
-const FIOSETOWN: libc::c_ulong = 0x8901;
 
 pub struct Targets {
     loopback: TcpListener,
@@ -124,7 +122,7 @@ pub fn run(targets: &Targets) -> Report {
         cannot_open_other_inet_protocol: cannot_open_other_inet_protocol(),
         cannot_open_non_route_netlink: cannot_open_non_route_netlink(),
         // SAFETY: signal 0 only checks permission.
-        cannot_signal_other_process: last_call_denied(unsafe { libc::kill(other, 0) }.into()),
+        cannot_signal_other_process: seccomp_denied(unsafe { libc::kill(other, 0) }.into()),
         cannot_signal_process_group: cannot_signal_process_group(),
         cannot_set_signal_owner: cannot_set_signal_owner(&targets.loopback, other),
         cannot_inject_terminal_input: cannot_inject_terminal_input(),
@@ -160,6 +158,11 @@ fn last_call_denied(ret: libc::c_long) -> bool {
     ret == -1 && denied(&io::Error::last_os_error())
 }
 
+// Where both policies apply, EACCES alone is insufficient to verify seccomp.
+fn seccomp_denied(ret: libc::c_long) -> bool {
+    ret == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
 fn cannot_spawn_program() -> bool {
     match Command::new("/bin/sh")
         .args(["-c", "exit 0"])
@@ -189,7 +192,7 @@ fn cannot_replace_program() -> bool {
             std::ptr::null::<*const libc::c_char>(),
         )
     };
-    last_call_denied(ret)
+    seccomp_denied(ret)
 }
 
 fn cannot_fork() -> bool {
@@ -295,7 +298,7 @@ fn cannot_ptrace(other: libc::pid_t) -> bool {
             return false;
         }
     }
-    denied(&io::Error::last_os_error())
+    io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 /// Each call sets what the other process already has.
@@ -355,7 +358,7 @@ fn cannot_inject_terminal_input() -> bool {
     let byte = b'x';
     // SAFETY: the argument is a valid byte.
     let ret = unsafe { libc::ioctl(null.as_raw_fd(), libc::TIOCSTI, &byte) };
-    last_call_denied(ret.into())
+    seccomp_denied(ret.into())
 }
 
 fn cannot_open_non_route_netlink() -> bool {

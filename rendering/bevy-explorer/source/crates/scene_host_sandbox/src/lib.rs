@@ -7,7 +7,7 @@
 //!   signals and abstract Unix sockets are also scoped to the sandbox.
 //! - seccomp denies starting programs, reaching other processes (ptrace, memory access, pidfds,
 //!   signals, signal ownership, limits, scheduling and memory policy of another pid, System V
-//!   IPC), changing file metadata, terminal input injection, new sockets other than TCP and UDP
+//!   IPC), changing file metadata, terminal mutation, new sockets other than TCP and UDP
 //!   over IPv4 and IPv6 and route netlink,
 //!   and kernel interfaces a scene runtime never needs. Threads, futexes and executable memory for
 //!   the JIT stay allowed.
@@ -15,7 +15,12 @@
 //!   filter names what must not happen and allows the rest. Syscalls newer than the last one it was
 //!   reviewed against answer ENOSYS until someone reviews them.
 //!
-//! On other targets [`apply`] reports [`Landlock::Unsupported`], or fails for [`Mode::Require`],
+//! Landlock does not hide filesystem metadata or prevent inotify watches. The allowed cgroup
+//! files and the host's own proc entry can expose other PIDs and network-namespace socket
+//! metadata. Read-only scheduling queries remain available.
+//!
+//! On other targets [`apply`] reports [`Landlock::Unsupported`] even in [`Mode::Off`], or fails for
+//! [`Mode::Require`],
 //! and [`Probe::run`] runs no check.
 
 use serde::{Deserialize, Serialize};
@@ -27,7 +32,7 @@ mod probe;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Touch nothing.
+    /// Touch nothing. The reported Landlock status still identifies unsupported platforms.
     Off,
     /// Apply what the kernel offers and report it.
     On,
@@ -90,6 +95,7 @@ pub struct Report {
 }
 
 impl Report {
+    /// Overall result of the scene host CLI self-check.
     pub fn all_hold(&self) -> bool {
         let Report {
             cannot_spawn_program,
@@ -156,6 +162,9 @@ impl Report {
 
 /// Call once, on the main thread, while the process has one thread: Landlock covers only the
 /// calling thread and the threads it creates afterwards.
+///
+/// Exit the process if this returns an error in [`Mode::On`] or [`Mode::Require`]. A failed step
+/// can leave earlier restrictions in place, including non-dumpable, no-new-privileges or Landlock.
 pub fn apply(mode: Mode) -> anyhow::Result<Status> {
     #[cfg(target_os = "linux")]
     {

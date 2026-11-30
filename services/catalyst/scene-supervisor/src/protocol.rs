@@ -1,5 +1,5 @@
 //! The engine's control channel (`rendering/bevy-explorer/source/src/bin/headless.rs` and
-//! `multiplayer-hosting-channels.md`, "Engine control channel additions"): one JSON command per
+//! `multiplayer-channels.md`, "Engine control channel additions"): one JSON command per
 //! stdin line, and stdout lines prefixed `@bevy-ctl `, `@scene-log ` or `@scene-stats `.
 //! Everything on stdout comes from an untrusted engine.
 

@@ -1,5 +1,5 @@
-//! The scene pod supervisor (`docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md`,
-//! `docs/comms/multiplayer-hosting-channels.md`). It runs beside the headless engine in each
+//! The scene pod supervisor (`docs/adr/2026-11-28-multiplayer-pod-per-scene.md`,
+//! `docs/comms/multiplayer-channels.md`). It runs beside the headless engine in each
 //! scene pod and is the only container holding the pod's identity tokens:
 //!
 //! - reads the scene from the pod's annotations ([`annotations`]);

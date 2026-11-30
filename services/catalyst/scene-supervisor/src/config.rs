@@ -32,15 +32,15 @@ pub struct Cli {
     )]
     pub starts_path: PathBuf,
 
-    /// The controller's mint endpoint, `.../internal/multiplayer-hosting/v1/credentials`.
+    /// The controller's mint endpoint, `.../internal/multiplayer/v1/credentials`.
     #[arg(long, env = "MINT_URL")]
     pub mint_url: url::Url,
 
-    /// The projected token with audience `multiplayer-hosting-mint`.
+    /// The projected token with audience `multiplayer-mint`.
     #[arg(
         long,
         env = "MINT_TOKEN_PATH",
-        default_value = "/var/run/secrets/tokens/multiplayer-hosting-mint"
+        default_value = "/var/run/secrets/tokens/multiplayer-mint"
     )]
     pub mint_token_path: PathBuf,
 
@@ -143,7 +143,7 @@ mod tests {
         let cli = Cli::try_parse_from([
             "s",
             "--mint-url",
-            "http://controller:8080/internal/multiplayer-hosting/v1/credentials",
+            "http://controller:8080/internal/multiplayer/v1/credentials",
         ])
         .unwrap();
         assert_eq!(cli.limits(), Limits::default());

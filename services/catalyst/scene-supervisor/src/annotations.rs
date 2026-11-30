@@ -1,16 +1,16 @@
 //! The scene pod's metadata, read from the downward API annotations file
-//! (`multiplayer-hosting-channels.md`, "Scene pod metadata"). The supervisor has no cluster
+//! (`multiplayer-channels.md`, "Scene pod metadata"). The supervisor has no cluster
 //! API access; these values only build `add-scene` and label local logs and telemetry.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub const REALM: &str = "hosting.decentraland.org/realm";
-pub const SCENE_KEY: &str = "hosting.decentraland.org/scene-key";
-pub const ENTITY_HASH: &str = "hosting.decentraland.org/entity-hash";
-pub const URN: &str = "hosting.decentraland.org/urn";
-pub const BASE_PARCEL: &str = "hosting.decentraland.org/base-parcel";
-pub const EXECUTION_ID: &str = "hosting.decentraland.org/execution-id";
+pub const REALM: &str = "multiplayer.decentraland.org/realm";
+pub const SCENE_KEY: &str = "multiplayer.decentraland.org/scene-key";
+pub const ENTITY_HASH: &str = "multiplayer.decentraland.org/entity-hash";
+pub const URN: &str = "multiplayer.decentraland.org/urn";
+pub const BASE_PARCEL: &str = "multiplayer.decentraland.org/base-parcel";
+pub const EXECUTION_ID: &str = "multiplayer.decentraland.org/execution-id";
 
 /// The annotations the supervisor uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,7 +170,7 @@ pub(crate) fn sample_file(hash: &str) -> String {
          {ENTITY_HASH}=\"{hash}\"\n\
          {URN}=\"urn:decentraland:entity:{hash}?=&baseUrl=https://content.example/contents/\"\n\
          {BASE_PARCEL}=\"0,0\"\n\
-         hosting.decentraland.org/parcels=\"0,0;0,1\"\n\
+         multiplayer.decentraland.org/parcels=\"0,0;0,1\"\n\
          {EXECUTION_ID}=\"6f1c3e9a-0000-4000-8000-000000000001\"\n"
     )
 }
@@ -206,7 +206,8 @@ mod tests {
             SceneMeta::parse(&text),
             Err(AnnotationsError::Missing(EXECUTION_ID))
         ));
-        let text = sample_file("bafkreiabc").replace("\"0,0\"\nhosting", "\"zero\"\nhosting");
+        let text =
+            sample_file("bafkreiabc").replace("\"0,0\"\nmultiplayer", "\"zero\"\nmultiplayer");
         assert!(matches!(
             SceneMeta::parse(&text),
             Err(AnnotationsError::Malformed(BASE_PARCEL))

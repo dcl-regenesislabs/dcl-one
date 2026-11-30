@@ -1,6 +1,6 @@
-//! The mint endpoint client (`multiplayer-hosting-channels.md`, "Mint endpoint").
+//! The mint endpoint client (`multiplayer-channels.md`, "Mint endpoint").
 //!
-//! Every request re-reads the projected token (audience `multiplayer-hosting-mint`) and has a
+//! Every request re-reads the projected token (audience `multiplayer-mint`) and has a
 //! 10 s deadline. Error handling follows the contract's table; what it leaves open:
 //! a timeout, a connection error and any other 5xx are retried like `503` (whose `Retry-After`
 //! is honoured like `429`'s), any other 4xx and a `200` that breaks the response contract are fatal. Credentials are never logged.

@@ -31,12 +31,12 @@ const WAIT: Duration = Duration::from_secs(10);
 
 fn annotations() -> String {
     format!(
-        "hosting.decentraland.org/realm=\"myworld.dcl.eth\"\n\
-         hosting.decentraland.org/scene-key=\"world:myworld.dcl.eth:0,0\"\n\
-         hosting.decentraland.org/entity-hash=\"{HASH}\"\n\
-         hosting.decentraland.org/urn=\"urn:decentraland:entity:{HASH}?=&baseUrl=https://content.example/contents/\"\n\
-         hosting.decentraland.org/base-parcel=\"0,0\"\n\
-         hosting.decentraland.org/execution-id=\"{EXECUTION}\"\n"
+        "multiplayer.decentraland.org/realm=\"myworld.dcl.eth\"\n\
+         multiplayer.decentraland.org/scene-key=\"world:myworld.dcl.eth:0,0\"\n\
+         multiplayer.decentraland.org/entity-hash=\"{HASH}\"\n\
+         multiplayer.decentraland.org/urn=\"urn:decentraland:entity:{HASH}?=&baseUrl=https://content.example/contents/\"\n\
+         multiplayer.decentraland.org/base-parcel=\"0,0\"\n\
+         multiplayer.decentraland.org/execution-id=\"{EXECUTION}\"\n"
     )
 }
 
@@ -262,7 +262,7 @@ async fn start(options: Options) -> Pod {
     let mint_addr = serve(
         axum::Router::new()
             .route(
-                "/internal/multiplayer-hosting/v1/credentials",
+                "/internal/multiplayer/v1/credentials",
                 axum::routing::post(mint_handler),
             )
             .with_state(mint.clone()),
@@ -291,7 +291,7 @@ async fn start(options: Options) -> Pod {
             ..Paths::in_dir(&dir)
         },
         mint: MintClient::new(
-            format!("http://{mint_addr}/internal/multiplayer-hosting/v1/credentials")
+            format!("http://{mint_addr}/internal/multiplayer/v1/credentials")
                 .parse()
                 .unwrap(),
             dir.join("mint-token"),

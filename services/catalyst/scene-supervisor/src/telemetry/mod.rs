@@ -1,4 +1,4 @@
-//! Scene telemetry export (`multiplayer-hosting-channels.md`, "Telemetry export"; legacy
+//! Scene telemetry export (`multiplayer-channels.md`, "Telemetry export"; legacy
 //! `scene-telemetry/component.ts`): the pod's `@scene-log` and `@scene-stats` lines, sent over
 //! OTLP/HTTP to the collector with the pod's `scene-telemetry` token.
 //!

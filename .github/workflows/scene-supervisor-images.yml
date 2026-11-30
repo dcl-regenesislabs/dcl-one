@@ -79,12 +79,12 @@ jobs:
           docker run --rm scene-supervisor:ci --help > /dev/null
           dir=$(mktemp -d)
           printf '%s\n' \
-            'hosting.decentraland.org/realm="example.dcl.eth"' \
-            'hosting.decentraland.org/scene-key="world:example.dcl.eth:0,0"' \
-            'hosting.decentraland.org/entity-hash="bafkreiexample"' \
-            'hosting.decentraland.org/urn="urn:decentraland:entity:bafkreiexample?=&baseUrl=https://content.example/contents/"' \
-            'hosting.decentraland.org/base-parcel="0,0"' \
-            'hosting.decentraland.org/execution-id="6f1c3e9a-0000-4000-8000-000000000001"' > "$dir/annotations"
+            'multiplayer.decentraland.org/realm="example.dcl.eth"' \
+            'multiplayer.decentraland.org/scene-key="world:example.dcl.eth:0,0"' \
+            'multiplayer.decentraland.org/entity-hash="bafkreiexample"' \
+            'multiplayer.decentraland.org/urn="urn:decentraland:entity:bafkreiexample?=&baseUrl=https://content.example/contents/"' \
+            'multiplayer.decentraland.org/base-parcel="0,0"' \
+            'multiplayer.decentraland.org/execution-id="6f1c3e9a-0000-4000-8000-000000000001"' > "$dir/annotations"
           chmod 644 "$dir/annotations"
           # the shared emptyDir as the pod's fsGroup leaves it: group 65532, setgid, 2770
           docker volume create --driver local --opt type=tmpfs --opt device=tmpfs \
@@ -92,7 +92,7 @@ jobs:
           run=(docker run --read-only --cap-drop ALL --security-opt no-new-privileges
             --mount type=volume,src=scene-control,dst=/run/scene-control
             -v "$dir/annotations:/etc/scene-pod/annotations:ro"
-            -e MINT_URL=http://mint.invalid/internal/multiplayer-hosting/v1/credentials)
+            -e MINT_URL=http://mint.invalid/internal/multiplayer/v1/credentials)
           # without the supervisor's own volume the start count cannot be kept: setup fails
           code=0; timeout 30 "${run[@]}" --rm scene-supervisor:ci || code=$?
           test "$code" = 1

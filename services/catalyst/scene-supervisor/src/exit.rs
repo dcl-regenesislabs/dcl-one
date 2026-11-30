@@ -6,7 +6,7 @@
 //! | 0 | `409 superseded`, after `remove-scene` | the scene is done |
 //! | 1 | a setup error, or the engine bridge or the health listener stopping | the kubelet restarts the supervisor |
 //! | 75 | `scene-broken` | the kubelet restarts the supervisor |
-//! | 78 | a fatal refusal from the mint endpoint, or `scene-failed` | the controller stamps `hosting.decentraland.org/failed-at` and keeps the pod for the failure cooldown, then deletes it and replaces it while the room has players |
+//! | 78 | a fatal refusal from the mint endpoint, or `scene-failed` | the controller stamps `multiplayer.decentraland.org/failed-at` and keeps the pod for the failure cooldown, then deletes it and replaces it while the room has players |
 //! | 143 | SIGTERM or SIGINT | the kubelet restarts the supervisor |
 //!
 //! A kubelet restart never fails the pod. After a 78 the kubelet still restarts the supervisor:

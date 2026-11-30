@@ -31,7 +31,7 @@ import Rail from "../discovery/components/Rail";
 import SaleTag from "../discovery/components/SaleTag";
 import { OfferStock, SaleTimer } from "../discovery/components/SaleTimer";
 import SuggestedForYouRow, { RAIL_SIZE as SUGGESTED_RAIL_SIZE, useSuggestedForYou } from "../discovery/components/SuggestedForYouRow";
-import { suggestedHiddenReason } from "../discovery/lib/suggestionEvents";
+import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 import { indexUnavailable } from "@shop/discovery/freshness";
 import { useSaleActive, useSeo } from "../discovery/hooks";
 import { t } from "@shop/discovery/intl";
@@ -43,7 +43,7 @@ import { MAX_SUPPLY, rarityCardPalette, rarityDescription, rarityGlowCoreRgb, ra
 import { recordViewed } from "../discovery/lib/recently-viewed";
 import { itemRoute, routeSegment, tokenRoute } from "../discovery/lib/routes";
 import { saleDiscountPct, saleUnitsHint } from "@shop/discovery/lib/sale";
-import { mergeSuggestions, SUGGESTIONS_TARGET } from "../discovery/lib/suggestions";
+import { mergeSuggestions, SUGGESTIONS_TARGET } from "@shop/discovery/lib/suggestions";
 import { invalidateShopQueries, useShopQuery } from "../discovery/query";
 import { useReadOnClose } from "./lib/useReadOnClose";
 import {

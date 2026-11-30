@@ -13,6 +13,7 @@ declare var URLSearchParams: {
   new (init?: string): {
     append(name: string, value: string): void;
     set(name: string, value: string): void;
+    sort(): void;
     get(name: string): string | null;
     has(name: string): boolean;
     toString(): string;

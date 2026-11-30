@@ -26,7 +26,7 @@ enabled; you rarely need to run it by hand.
 | `--scene-hosts <shared\|per-scene>` | `shared` (default): one scene host process runs every scene. `per-scene`: each scene runs in its own scene host process, so losing one ends only that scene. |
 | `--scene-host-spares <n>` | `per-scene` only: scene hosts kept started with no scene, so a new scene does not wait for one. Defaults to 1. |
 | `--scene-host-memory-mb <n>` | `per-scene` only: a scene host running a scene whose resident memory goes over this many MiB is ended and reported with reason `memory`; idle spares are not capped. Memory is sampled every 2 seconds, so this is not a hard limit. No cap by default. |
-| `--scene-host-sandbox <off\|on\|require>` | The sandbox each scene host applies to itself before it takes a scene, on Linux (see [Scene host sandbox](#scene-host-sandbox)). `on` applies what the kernel offers and ends a host that cannot apply it at all; `require` also refuses a host that is not fully sandboxed. Defaults to `require` with `--orchestrated` on Linux, `off` otherwise. |
+| `--scene-host-sandbox <off\|on\|require>` | The sandbox each scene host applies to itself before it takes a scene, on Linux (see [Scene host sandbox](#scene-host-sandbox)). `on` applies what the kernel offers and ends a host that cannot apply it at all; `require` needs seccomp, `no_new_privs`, and an enforced Landlock ruleset using ABI 3 or later. Defaults to `require` with `--orchestrated` on Linux, `off` otherwise. |
 
 `--scene-id`, `--private-key` and `--env` are accepted for hammurabi compatibility and ignored.
 

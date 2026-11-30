@@ -32,7 +32,7 @@ pub enum Mode {
     Off,
     /// Apply what the kernel offers and report it.
     On,
-    /// Fail unless seccomp applied and Landlock is at least partially enforced.
+    /// Require seccomp, no_new_privs, and Landlock with filesystem ABI 3 or later.
     Require,
 }
 
@@ -90,6 +90,8 @@ pub enum Landlock {
     NotEnforced,
     /// The platform has no Landlock.
     Unsupported,
+    /// A ruleset is enforced, but the kernel ABI lacks file truncation controls.
+    BelowRequiredAbi,
 }
 
 /// One named result per check. Each field is true when the check holds: the action was denied for
@@ -264,7 +266,11 @@ mod tests {
         assert!(SANDBOXED.satisfies(Mode::Require));
         assert!(fully.satisfies(Mode::Require));
         assert!(!without_seccomp.satisfies(Mode::Require));
-        for landlock in [Landlock::NotEnforced, Landlock::Unsupported] {
+        for landlock in [
+            Landlock::NotEnforced,
+            Landlock::Unsupported,
+            Landlock::BelowRequiredAbi,
+        ] {
             let status = Status {
                 landlock,
                 ..SANDBOXED

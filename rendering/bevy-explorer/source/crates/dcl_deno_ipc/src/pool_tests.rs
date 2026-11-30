@@ -608,6 +608,11 @@ async fn per_scene_hosts_start_with_a_filtered_environment() {
     let (_, per_scene_host) = next_host(&mut per_scene_launched).await;
 
     assert_eq!(shared_host.command.env, None);
+    #[cfg(target_os = "linux")]
+    {
+        assert!(!shared_host.command.prefer_oom_eviction);
+        assert!(per_scene_host.command.prefer_oom_eviction);
+    }
     assert_eq!(shared_host.command.args.len(), 1);
     let env = per_scene_host.command.env.as_ref().unwrap();
     for (name, _) in env {
@@ -979,6 +984,8 @@ fn engine_with_a_printing_host() {
                 format!("echo '{FORGED}'; echo 'host stderr' >&2").into(),
             ],
             env: None,
+            #[cfg(target_os = "linux")]
+            prefer_oom_eviction: false,
         };
         // the host exits without connecting
         assert!(ProcessLauncher
@@ -1089,6 +1096,8 @@ async fn only_the_launched_host_s_own_connection_is_taken() {
         program: "/bin/sh".into(),
         args: vec!["-c".into(), "sleep 2".into()],
         env: None,
+        #[cfg(target_os = "linux")]
+        prefer_oom_eviction: false,
     };
     let launching = tokio::spawn(ProcessLauncher.launch(endpoint.clone(), command));
 

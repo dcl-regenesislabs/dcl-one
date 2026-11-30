@@ -9,7 +9,7 @@ A scene that declares `authoritativeMultiplayer` needs a server: a headless
 engine that runs the scene's code, joins the scene's room as its authority and
 reads and writes the scene's storage. Something has to start that engine when
 players arrive, give it credentials, renew them and stop it when the room
-empties ([#1526](https://github.com/decentraland/dcl-one/issues/1526)).
+empties.
 
 Scene code is written by creators and is not trusted. Running every scene in one
 shared engine process means a scene that crashes or exhausts memory takes the
@@ -31,7 +31,7 @@ hosting controller, starts and stops those pods and issues their credentials.
 flowchart LR
   subgraph node["Node services"]
     LK["LiveKit<br/>(self-hosted or Cloud)"]
-    GK["Comms gatekeeper<br/>(in serve)"]
+    GK["Comms gatekeeper<br/>(in the Catalyst node)"]
     NATS[("NATS")]
     PULSE["Pulse"]
     CONTENT["Content and Worlds"]
@@ -75,19 +75,20 @@ address in the adapter the gatekeeper mints.
 ### The controller is its own service
 
 The controller is a separate crate and binary
-(`services/catalyst/multiplayer-hosting`) with its own deployment. `serve`, the
-process that runs the node's APIs, does not link it. The reasons:
+(`services/catalyst/multiplayer-hosting`) with its own deployment. The Catalyst
+node, the single process that runs every other backend area, does not link it.
+The reasons:
 
 - **Privilege.** The controller holds the authoritative key and the right to
-  create and delete pods. `serve` answers the public internet and runs dozens of
-  unrelated routes; neither power belongs in that process. The controller's only
+  create and delete pods. The Catalyst node answers the public internet and
+  runs dozens of unrelated routes; neither power belongs in that process. The controller's only
   inbound route is the credentials endpoint, reachable only from scene pods.
 - **Availability.** Running pods renew credentials every few minutes. A release
-  or crash of `serve` must not interrupt that, and a controller release must not
-  restart the node's APIs.
+  or crash of the Catalyst node must not interrupt that, and a controller
+  release must not restart the node's APIs.
 - **Deployment shape.** A node can run without Kubernetes; hosting cannot.
-  Keeping the cluster client out of `serve` keeps that option and keeps the
-  Kubernetes dependencies out of its build.
+  Keeping the cluster client out of the Catalyst node keeps that option and
+  keeps the Kubernetes dependencies out of its build.
 
 The controller keeps no state of its own. Everything it needs to survive a
 restart is on the pods: the scene a pod was assigned, when its room emptied and
@@ -101,9 +102,8 @@ A pod is keyed by the scene's room and its entity hash and runs the engine with
 exactly one scene. A Genesis City room carries the node's realm name
 (`scene:<REALM_NAME>:<hash>`); `main` stays Genesis City's id for the allow
 list, storage and the gatekeeper's routes. Each pod has its own CPU and memory
-limits (request 384 MiB and 0.25 CPU, limit 512 MiB; measured in
-[#2779](https://github.com/decentraland/dcl-one/issues/2779)) and is its own
-failure and compromise boundary.
+limits (request 384 MiB and 0.25 CPU, limit 512 MiB) and is its own failure and
+compromise boundary.
 
 ### From a join to a running scene
 
@@ -204,8 +204,7 @@ when a pod stops; they expire.
 **Inside the pod.** The engine container holds no credentials and no service
 account token. The supervisor holds the pod identity token, fetches the
 credentials and passes the engine only what it needs over a local control
-channel. The engine also sandboxes itself with Landlock and seccomp
-([#2781](https://github.com/decentraland/dcl-one/issues/2781)). Both containers
+channel. The engine also sandboxes itself with Landlock and seccomp. Both containers
 run non-root with a read-only root filesystem, no capabilities and no privilege
 escalation.
 
@@ -292,9 +291,8 @@ channel, the grant format, the telemetry attributes) are in
 
 - A scene crash, memory-limit kill or compromise affects one scene.
 - Start latency includes pod scheduling, and image pull on a new node. The
-  engine is live within half a second of its container starting;
-  [#2779](https://github.com/decentraland/dcl-one/issues/2779) measures the rest
-  and decides whether a warm pool is needed.
+  engine is live within half a second of its container starting. Whether a warm
+  pool is needed depends on measuring the rest with players.
 - Each controller replica keeps its start window in memory, so with two replicas
   the effective start cap is twice the per-replica cap and a restart clears it.
   The failure cooldown survives, on the pod.
@@ -305,9 +303,7 @@ channel, the grant format, the telemetry attributes) are in
   admission policy contain that.
 - Every pod is a distinct Pulse and LiveKit participant, and all of them reach
   Pulse from the cluster's egress address, so Pulse's per-address limits must be
-  sized for it
-  ([#2785](https://github.com/decentraland/dcl-one/issues/2785)).
+  sized for it.
 - After a rollout several engine versions run side by side until rooms empty.
 - Hosting is gated by an allow list of realms in the controller. A realm left
-  off the list at the switchover has no server
-  ([#2786](https://github.com/decentraland/dcl-one/issues/2786)).
+  off the list at the switchover has no server.

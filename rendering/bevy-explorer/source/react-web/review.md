@@ -236,6 +236,17 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       the avatar on its podium, with nothing of the lobby stage or the world in between and nothing
       of the preview outside the modal; closing hands the live stage back. Jump In loads the world
       (the hold is released) and a failed trip returns to the lobby.
+- [ ] **Passport avatar** (`bridge-scene/src/domains/passportPreview.tsx`,
+      `library/ui/apps/hud/features/profile/PassportAvatar.tsx`): a passport, yours or another
+      player's, shows a spinner in its left column, then the live avatar fading in and waving once,
+      on the panel's own background with no edge where the column meets the rest of the panel, at
+      any window size. A left drag turns it with the rotate cursor in the pointer's place and it
+      coasts to a stop; the wheel and
+      a right drag do nothing. Badges hides it; back on another tab it faces front and does not wave
+      again. A click on an equipped emote's tile plays that emote. Nothing under the passport shows
+      in the column or takes its clicks: open it over the world's chat, the Backpack, the Shop, the
+      lobby and another passport (the Photos tab's people), and close it: what was under it draws
+      again. With no engine (`?mock=1`) the column shows the profile's picture at once.
 - [ ] **Minimap Camera style** (`bridge-scene/src/domains/minimap.tsx`, map region): picking Camera in
       Minimap settings, expanding the minimap in that style and entering a World each show the map
       square black until the engine reports `minimapReady`, then the top-down view, with nothing of
@@ -642,7 +653,8 @@ web shell; null here, so this HUD shows no Donate). The shared HUD names a place
 
 - **Where it shows:** the minimap's header for the scene the player stands in (the session's
   `minimap.donatePlace`: a Genesis City parcel or a World, none in a preview or a local realm), and the
-  map's place panel. Only when the host says the session may tip and the place has a creator; hidden while
+  map's place panel (a World by its name, any other place by the parcel it is based at, none for a parcel
+  with no place). Only when the host says the session may tip and the place has a creator; hidden while
   the first answer is pending. Whether the session may tip is asked once per sign-in. The minimap's place
   changes with the scene, not with each parcel crossed (none on a parcel with no scene), and its last answer
   stays while the next scene is asked about; on the map a newly picked place hides it until answered.
@@ -659,6 +671,7 @@ web shell; null here, so this HUD shows no Donate). The shared HUD names a place
   the shell only logs that outcome, and the tip itself stays sent.
 - Tests: `library/ui/apps/hud/test/donate.test.tsx` (gating, open, emote, notification),
   `library/ui/apps/hud/test/hosted/donateSend.test.tsx` (SEND TIP's wait),
+  `library/ui/apps/hud/test/hosted/map.page.test.tsx` (the map's place panel, a World and a city place),
   `library/explorer-core/test/donatePlace.test.ts`, `library/explorer-core/test/donateTip.test.ts` (the forward's
   retries and stops); the shell's side in `apps/ui3/src/play/test/donateShell.test.ts`
   and `donateGuard.test.ts`. No visual baseline: the panel is drawn by the `/play` shell, not by `?mock=1`.

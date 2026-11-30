@@ -921,8 +921,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **The MANA price comes from the deployment.** unity-explorer reads the MANA/USD rate from
   CoinGecko; the panel reads the catalyst's price service (`/price/api/v3/simple/price`), which
   answers in the same shape.
-- **The creator is the scene's deployer.** The places service's `creator_address`, which the tip
-  goes to, is the deployer of the place's scene here.
+- **The creator is the scene's deployer, or a World's owner.** The places service's
+  `creator_address`, which the tip goes to, is the deployer of the place's scene in Genesis City
+  and the owner of the World for a World, whichever of its scenes the player stands in. The minimap
+  and the map's place panel both offer Donate for a World.
 - **Donate's buttons.** The minimap's uses unity-explorer's tip icon, beside the collapse button;
   the map's place panel has it in its row of actions, between Home and Share, as there. The fourth
   amount choice reads OTHER, and the minimum reads "Tips must be ≥ 1 MANA".
@@ -1119,6 +1121,18 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **The passport offers no Call to a blocked user.** unity-explorer's passport shows Call
   whatever the block state; here Call follows Chat, hidden for a user you blocked and for one who
   blocked you.
+- **The passport's live avatar stays inside its column, is lit flat and stands on a fixed
+  background.** As in unity-explorer the passport draws the player's avatar live: it turns under a
+  left drag and coasts, waves once when it first shows, is hidden on the Badges tab and fades in
+  over half a second after a spinner, at the same size and place, with the glow behind it and the
+  shadow under its feet. Three things differ. unity-explorer's avatar picture runs under the
+  right-hand sections, so a wide emote reaches past the column; here the engine draws under the
+  page through an opening the width of the column, so the avatar is cut at its edge. The avatar is
+  lit as the Backpack's is, with no key light or cast shadow. The panel keeps its fixed
+  gradient where unity-explorer's drifts in the name colour. When the avatar cannot be drawn (its
+  look fails to load, or the page has no engine) the column shows the profile's full-body picture,
+  then its face; unity-explorer has no such picture. One avatar is live at a time: the Backpack's,
+  the Shop's or the lobby's keeps its last frame under an open passport.
 - **ACCEPT FRIEND on the passport shows its result.** As in unity-explorer, the click accepts;
   here "Accepting Friend Request" and then the result show over the passport.
 - **The passport menu's profile entry is a row with no copy buttons.** unity-explorer's entry
@@ -1193,6 +1207,31 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **No satellite floor.** unity-explorer lays the minimap's satellite images flat at 0.205 m under the
   terrain in Genesis City; here the ground covers that plane everywhere, so the floor would never be
   seen and is not shipped.
+- **The baked trees, bushes and stones** keep unity-explorer's layouts (Genesis City's and the
+  Worlds'), prototypes, scale ranges, footprints, first level of detail, the trees' and bushes'
+  collider shapes, material values and occupancy rule, and differ in these ways.
+  - Each instance is an entity, spawned when it is within 150 m of the player (horizontally) and
+    checked again when the player changes parcel; bevy batches the shared meshes. Unity hands the
+    whole layout to a GPU instancing package that draws a prototype's full mesh only while it
+    covers enough of the screen (out to about 15 m for the bushes, 70 to 85 m for the stones and
+    90 to 140 m for the trees, at scale 1), then an impostor or nothing; 150 m covers its farthest
+    full mesh, and the Landscape Distance does not drive the trees.
+  - Bevy's lit material replaces the trees' and bushes' simple Blinn-Phong one. Colour, texture,
+    cut-off, culling and normal maps carry over; the trunk takes a roughness of one minus its
+    smoothness. The leaves are fully rough: their Unity smoothness of 1 is a pin-point
+    highlight there, and a mirror of the sky under bevy's image-based light.
+  - The ground colour texture the stones take their foot's colour from is 512x512 (2048x2048 in
+    Unity). Otherwise they keep Unity's ground colour at their foot and moss on their upward faces,
+    on bevy's lit material as in Unity, with a roughness of one minus their smoothness.
+  - The wind moves the leaves in the depth and shadow passes too. Unity's moves the colour pass
+    only; here the depth prepass has to match it.
+  - The textures are 512x512 (1024x1024 in Unity), uncompressed RGBA8 with their mips built when
+    they load.
+  - Their colliders are built over the ground collider's 64 m patch around the player, like the
+    ground's, rather than parcel by parcel around each character.
+  - The stones collide with their own mesh, at their scale rounded to 0.05. Unity's stone collider
+    is one upright capsule as wide as the rock's widest side, which left the player standing up to
+    a metre above a big stone's top.
 - **Spring bones skip avatars the avatar limit hides.** Unity ranks every avatar in front of the
   camera for its ten simulated places. Here an avatar hidden for being beyond the `max_avatars`
   nearest to the player takes no place: its bones stay at rest and the place goes to the next
@@ -1207,7 +1246,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   over a neighbour's parcels too. Each scene here has a collider set of its own, so a query is
   cut to where the scene applies: the avatar asks a scene only while its capsule touches that
   space, and a ray or a swept capsule is cast against a scene only over the stretches inside it.
-  Three consequences look like mistakes:
+  A ray is cut exactly. The avatar and a swept capsule (an `RS_AVATAR` cast) are not: while the
+  capsule touches the space it meets all of the scene's colliders, so they still act on it
+  within the capsule's width (0.6 m) outside the edge the scene is drawn to, and within its
+  height (2 m) above the height a region is drawn to. Only a collider that the whole-collider
+  test (below) leaves on can be there: one inside the rectangle around the scene's parcels, or
+  overhanging it by at most 0.2 m, and under the scene's height limit. Three consequences look
+  like mistakes:
   - A ray that comes into a scene inside a solid primitive passes through that primitive, as a
     ray does not hit what its origin is inside. Mesh colliders are surfaces, hit as usual.
   - An avatar that comes into a scene already overlapping one of its colliders, having walked

@@ -297,20 +297,26 @@ On a populated ledger, prebuild `collection_event_creatorship_position_idx` with
 index procedure in `DATABASE.md`.
 The mainnet mirror posture gives the collections index ownership of both
 catalogues by default. Apply the [mainnet catalogue cutover runbook](../../DATABASE.md#mainnet-catalogue-cutover)
-when upgrading an existing writer. For the warming phase, explicitly keep
-`MARKETPLACE_COLLECTIONS_INDEX_OWNS=` empty and enable
-`MARKETPLACE_MIRRORS_ENABLED=true`. The mirrors skip each network once its
-index publishes ownership. Keep both subgraph URLs for direct readers such
-as the owner and trending pages. A start or stop block override keeps the
-affected network on its mirror by default. Sepolia and Amoy keep their
+when upgrading an existing writer. During warming, set
+`MARKETPLACE_COLLECTIONS_INDEX_OWNS=` on every writer and align the
+readers' ownership settings. Enable `MARKETPLACE_MIRRORS_ENABLED=true`
+on the mirror workers. The mirrors skip each network once its index
+publishes ownership. The runbook lists the direct reads that still
+use the collections subgraph URLs. A start or stop block override
+excludes the network from the default ownership list. Existing database
+ownership stays in place until hand-back. Sepolia and Amoy keep their
 collections mirrors.
 On Ethereum mainnet the same switch walks the 42 collections-v1 contracts over the `TRADE_RPC_URLS`
 entry for chain 1 (else `ETH_RPC_URL`), from block 8,828,687. Its first walk is a one-time catch-up:
 on an endpoint that takes 10,000 blocks per `eth_getLogs`, it measured 18 passes, about 7,100 RPC
 requests and 37 minutes back to back, plus the pause a job adds between passes (see `METRICS.md`).
-`CatalystIndexLagging` fires for `collections` on `ethereum` until the cursor catches up. Handing
-Ethereum to the index (`MARKETPLACE_COLLECTIONS_INDEX_OWNS=ethereum`) takes effect at its first
-publication after that.
+`CatalystIndexLagging` fires for `collections` on `ethereum` until the cursor catches up.
+For the standard two-network cutover, set `MARKETPLACE_COLLECTIONS_INDEX_OWNS=matic,ethereum`
+explicitly on every writer. Each network changes ownership on its own first projection commit.
+For an Ethereum-only setup, hand back any owned Polygon catalogue with the
+writers stopped before restarting them with `MARKETPLACE_COLLECTIONS_INDEX_OWNS=ethereum`.
+A Polygon walk left running with that list can publish a fold without projecting
+it, making the owned Polygon catalogue refuse even descriptive reads.
 
 Trade digest upgrade: run `catalyst schema migrate` before deploying. Step `0069_shop_trade_digest` adds
 `shop.trades.trade_digest` and `shop.trade_chain_state.digest_failed_at`, and needs no backfill: the next

@@ -515,7 +515,7 @@ async fn retry_after(conn: &mut PgConnection, sender: &str, own: bool) -> sqlx::
     .await?;
     Ok(wait
         .map_or(i64::try_from(POLL_SECS).unwrap_or(i64::MAX), |w| {
-            super::casts::saturating_i64(w.ceil())
+            super::casts::f64_to_i64(w.ceil())
         })
         .clamp(1, EVICTABLE_AFTER_SECS))
 }

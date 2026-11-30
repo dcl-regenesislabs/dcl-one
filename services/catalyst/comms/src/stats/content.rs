@@ -114,6 +114,10 @@ fn thumbnail(scene: &OrderedJson, url: &str) -> Result<Option<OrderedJson>, Erro
         .filter(|h| truthy(h))
         .map(|hash| OrderedJson::String(format!("{url}/contents/{}", js_string(hash)))))
 }
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "JavaScript numbers are f64; the rounding matches the upstream rendering"
+)]
 fn js_string(value: &OrderedJson) -> String {
     match value {
         OrderedJson::String(s) => s.clone(),
@@ -193,7 +197,8 @@ pub fn project_hot_scenes<'a>(
             base_coords: coords(base)?,
             users_total_count: raw_parcels
                 .iter()
-                .map(|p| counts.get(p.as_str().unwrap()).copied().unwrap_or(0))
+                .filter_map(OrderedJson::as_str)
+                .map(|p| counts.get(p).copied().unwrap_or(0))
                 .sum(),
             parcels: parsed,
             thumbnail: thumbnail(scene, url)?,
@@ -202,7 +207,7 @@ pub fn project_hot_scenes<'a>(
             description: metadata.get("display").and_then(|v| v.get("description")),
         });
     }
-    out.sort_by(|a, b| b.users_total_count.cmp(&a.users_total_count));
+    out.sort_by_key(|b| std::cmp::Reverse(b.users_total_count));
     out.truncate(100);
     Ok(out)
 }

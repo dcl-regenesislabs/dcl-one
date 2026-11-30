@@ -5,6 +5,14 @@
 //! LAND and name routes over the land and nft indexes, the contract lists,
 //! each before its source is ready (the unavailable envelope) and after.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::sync::Arc;
 
 use alloy_primitives::{Address, Bytes, U256};
@@ -690,7 +698,6 @@ async fn the_g1_lambdas_answer_from_the_mirrors_indexes_and_readers() {
 
     seed(&db.pool).await;
     seed_indexes(&db.pool).await;
-    state.mirror_ready.clear();
 
     // Comms consumes Shop's same name owner result, including the ready local
     // index when no subgraph exists and case-insensitive optional suffixes.
@@ -1676,6 +1683,89 @@ async fn assert_lambdas_profile_dependency_failure(state: &SharedState, layer: &
 }
 
 #[tokio::test]
+async fn cold_wearables_answer_the_base_leg_on_a_one_connection_pool() {
+    // The base wearables read the pool before the catalogue read holds its
+    // connection: on a one-connection pool, cold, the base leg must not
+    // time out into an empty list while the snapshot waits.
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    seed(&pool).await;
+    let mut answers = Vec::new();
+    for cap in [2, 1] {
+        let narrow = PgPoolOptions::new()
+            .max_connections(cap)
+            .acquire_timeout(std::time::Duration::from_millis(400))
+            .connect_with((*pool.connect_options()).clone())
+            .await
+            .unwrap();
+        let state = Arc::new(crate::market::MarketplaceState::new(
+            narrow,
+            crate::http::Outbound::for_tests(),
+            Settings::for_tests(),
+        ));
+        let (status, body) = get(&state, "/lambdas/collections/wearables?textSearch=eyes").await;
+        assert_eq!(status, StatusCode::OK, "pool of {cap}: {body}");
+        let ids: Vec<String> = body["wearables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|w| w["id"].as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["urn:decentraland:off-chain:base-avatars:eyes_00".to_string()],
+            "pool of {cap}"
+        );
+        answers.push(body);
+        state.pool.close().await;
+    }
+    assert_eq!(answers[0], answers[1]);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn a_burst_of_cold_identical_pages_answers_on_a_small_pool() {
+    // Requests that wait on another's memo fetch hold no connection: the
+    // leader reads the definitions through the pool while they wait.
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    seed(&pool).await;
+    let narrow = PgPoolOptions::new()
+        .max_connections(2)
+        .acquire_timeout(std::time::Duration::from_secs(2))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let state = Arc::new(crate::market::MarketplaceState::new(
+        narrow.clone(),
+        crate::http::Outbound::for_tests(),
+        Settings::for_tests(),
+    ));
+    for uri in [
+        "/lambdas/collections/emotes?textSearch=dance",
+        "/lambdas/collections",
+    ] {
+        let answers = futures::future::join_all((0..8).map(|_| get(&state, uri))).await;
+        for (status, body) in &answers {
+            assert_eq!(*status, StatusCode::OK, "{uri}: {body}");
+            assert_eq!(body, &answers[0].1, "{uri}: one page for all");
+        }
+        if uri.contains("emotes") {
+            assert_eq!(
+                answers[0].1["emotes"][0]["emoteDataADR74"]["category"], "dance",
+                "{}",
+                answers[0].1
+            );
+        }
+    }
+    drop(state);
+    narrow.close().await;
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn catalogue_and_user_pages_fail_when_the_content_read_fails() {
     // A node that walks the nft index: the user pages read their owner's
     // copies from the same closed pool first, and answer the same 500.
@@ -1691,6 +1781,7 @@ async fn catalogue_and_user_pages_fail_when_the_content_read_fails() {
         .test_allow_loopback
         .store(true, std::sync::atomic::Ordering::Relaxed);
     for path in [
+        "/lambdas/collections".to_string(),
         "/lambdas/collections/wearables?textSearch=hat".to_string(),
         "/lambdas/collections/emotes?textSearch=dance".to_string(),
         format!("/lambdas/users/{OWNER}/wearables?includeDefinitions"),
@@ -2265,6 +2356,92 @@ async fn nft_prices_answer_the_land_index_envelope_when_it_stops_being_ready_aft
     db.drop().await;
 }
 
+/// On a network the collections index owns, the nft leg of `/v1/prices`
+/// files its histogram under the catalogue copy its fill read: rewriting an
+/// item's rarity at the same nft publication (a republication of the
+/// catalogue alone) misses the memo. A withdrawal between the gate and the
+/// fill answers the index's 503, not a 500.
+#[tokio::test]
+async fn nft_prices_follow_the_catalogue_copy_on_an_owned_network() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    use super::catalogue::owning;
+    seed_mirrors(&db.pool).await;
+    seed_indexes(&db.pool).await;
+    super::trade_events::tests::publish_cursors(&db.pool).await;
+    sqlx::query(
+        "INSERT INTO shop.nft_order (network, contract_address, token_id, order_id, marketplace_address, status, seller, price, expires_at, created_at, updated_at, updated_block, updated_log) \
+         VALUES ('matic', $1, 10, '0x0a', '0x480a0f4e360e8964e68858dd231c2922f1df45ef', 'open', $2, 5000, $3, 1, 1, 20, 1)",
+    )
+    .bind(COFFEE)
+    .bind(OWNER)
+    .bind(chrono::Utc::now().timestamp_millis() + 86_400_000)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let state = Arc::new(MarketplaceState::new(
+        db.pool.clone(),
+        crate::http::Outbound::for_tests(),
+        Settings {
+            data_writes_enabled: true,
+            ..Settings::for_tests()
+        },
+    ));
+    owning::own(&db.pool, "matic", 137, 100, 60).await;
+    let epic = super::prices::parse_filters(&[
+        ("assetType".to_string(), "nft".to_string()),
+        ("category".to_string(), "wearable".to_string()),
+        ("itemRarity".to_string(), "epic".to_string()),
+    ])
+    .unwrap();
+    let priced = |state: Arc<MarketplaceState>, f: super::prices::PriceFilters| async move {
+        match super::prices::prices(&state, &f).await {
+            Ok(h) => h.into_iter().map(|(k, v)| (k.0, v)).collect::<Vec<_>>(),
+            Err(r) => {
+                let bytes = axum::body::to_bytes(r.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                panic!("prices refused: {}", String::from_utf8_lossy(&bytes))
+            }
+        }
+    };
+    assert_eq!(
+        priced(state.clone(), epic.clone()).await,
+        [("5000".to_string(), 1)]
+    );
+
+    // The catalogue alone republishes: the hat is no longer epic.
+    sqlx::query(
+        "UPDATE shop.items SET rarity = 'common' WHERE contract_address = $1 AND item_id = 1",
+    )
+    .bind(COFFEE)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    owning::own(&db.pool, "matic", 137, 100, 60).await;
+    assert_eq!(priced(state.clone(), epic.clone()).await, []);
+
+    // Withdrawn after the gate: the fill's own check names the index.
+    owning::rewind(&db.pool, "matic").await;
+    let wearables = super::nfts::NftFilters {
+        category: Some(super::wire::NftCategory::Wearable),
+        ..Default::default()
+    };
+    let refused = super::nft_reads::nft_prices(&state, &wearables)
+        .await
+        .unwrap_err();
+    let response = super::prices::nft_prices_error(refused);
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.headers().contains_key("retry-after"));
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["source"], "collections-index", "{body}");
+    db.drop().await;
+}
+
 /// The nft leg of `/v1/prices` keeps the 503s `/v1/nfts` answers through
 /// the prices memo: an nft index withdrawn between the gate and the read
 /// answers its envelope, and a statement the read bound cancelled the
@@ -2508,6 +2685,54 @@ async fn each_ownership_route_follows_the_nft_index_state() {
         return;
     };
     let dance = format!("urn:decentraland:matic:collections-v2:{COFFEE}:2");
+    // The order route's other readiness: the trades mirror, the land-authz
+    // index (a read of both networks could answer an open LAND order), and
+    // the order book folded at the nft cursor's block (100) on its recovery
+    // point, whose checkpoint needs the cursor row.
+    super::trade_events::tests::publish_cursors(&db.pool).await;
+    sqlx::query(
+        "INSERT INTO land_authz.index_cursor (network, land_registry, estate_registry, last_block, folded_block, folded_at, full_replay_started) \
+         VALUES ('ethereum-mainnet', $1, $2, 1, 1, timezone('UTC', now()), true) ON CONFLICT DO NOTHING",
+    )
+    .bind(crate::land_authz::LAND_REGISTRY_MAINNET)
+    .bind(crate::land_authz::ESTATE_REGISTRY_MAINNET)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    for network in ["ethereum", "matic"] {
+        set_nft_cursor(&db.pool, network, None).await;
+        sqlx::query(
+            "INSERT INTO shop.chain_checkpoint (indexer, network, block_number, block_hash, block_time) \
+             VALUES ('nft', $1, 100, '0x' || repeat('0', 64), 0) ON CONFLICT DO NOTHING",
+        )
+        .bind(network)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO shop.legacy_order_cursor (network, folded_through, through_hash) \
+             VALUES ($1, 100, '0x' || repeat('0', 64)) ON CONFLICT DO NOTHING",
+        )
+        .bind(network)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    // The order book also reads the trades mirror, which needs a source:
+    // this node's own trades.
+    let orders_state = {
+        let mut settings = walking.settings.clone();
+        settings.data_writes_enabled = true;
+        let state = MarketplaceState::new(
+            db.pool.clone(),
+            crate::http::Outbound::for_tests(),
+            settings,
+        );
+        state
+            .test_allow_loopback
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        state
+    };
     let set_cursor = |network: &'static str, published: Option<i64>| {
         let pool = db.pool.clone();
         async move { set_nft_cursor(&pool, network, published).await }
@@ -2681,18 +2906,26 @@ async fn each_ownership_route_follows_the_nft_index_state() {
                 assert_eq!(body["source"], "nft-index", "{label}: {uri}: {body}");
             }
         }
-        // The open listings' leg never fails the order book on the index:
-        // it is empty until the networks it reads are published, and
-        // unguarded on a node that does not walk the index.
-        for network in [None, Some(super::wire::Network::Matic)] {
+        // `/v1/orders` follows the same rule on a walking node: the
+        // envelope until the networks it reads are published and recent,
+        // never unguarded.
+        for (network, published) in [
+            (None, expect.nfts),
+            (Some(super::wire::Network::Matic), expect.nfts_matic),
+        ] {
+            if !super::owned_items::walks_here(state) {
+                continue;
+            }
             let f = super::orders::OrderFilters {
                 status: Some("open".into()),
                 network,
                 ..Default::default()
             };
-            assert!(
-                super::orders::trades_leg(state, &f).await.is_ok(),
-                "{label}: the orders leg on {network:?}"
+            let answered = super::orders::list_orders(&orders_state, &f).await.is_ok();
+            assert_eq!(
+                answered,
+                published == ok,
+                "{label}: the orders on {network:?}"
             );
         }
     }
@@ -2839,7 +3072,7 @@ async fn a_fill_is_filed_under_the_publication_its_read_observed() {
     .await
     .unwrap();
     assert!(filled[0].1.to_string().contains(&hat), "{filled:?}");
-    let outfits = super::lambdas_catalog::fill_outfits(state, OWNER, looked_up)
+    let (outfits, _) = super::lambdas_catalog::fill_outfits(state, OWNER, looked_up)
         .await
         .unwrap_or_else(|_| panic!("the outfits fill reads"));
     assert!(outfits.to_string().contains(&hat), "{outfits}");
@@ -2863,6 +3096,321 @@ async fn a_fill_is_filed_under_the_publication_its_read_observed() {
         (status, body["source"].as_str()),
         (StatusCode::SERVICE_UNAVAILABLE, Some("nft-index")),
         "{body}"
+    );
+    db.drop().await;
+}
+
+async fn post_profiles(state: &SharedState, ids: &[&str]) -> (StatusCode, Value) {
+    let resp = router(state.clone())
+        .oneshot(
+            Request::post("/lambdas/profiles")
+                .body(Body::from(json!({ "ids": ids }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+/// Polygon published `secs` ago (Ethereum two minutes ago).
+async fn publish_polygon_secs_ago(pool: &PgPool, secs: i64) {
+    set_nft_cursor(pool, "ethereum", Some(2)).await;
+    sqlx::query(
+        "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, folded_block, folded_at, full_history, chain_id) \
+         VALUES ('nft', 'matic', 1, 100, 100, timezone('UTC', now()) - make_interval(secs => $1), true, 137) \
+         ON CONFLICT (indexer, network) DO UPDATE SET folded_block = 100, folded_at = EXCLUDED.folded_at",
+    )
+    .bind(secs as f64)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A read in flight answers a joined outfits request only as the memo
+/// would (#2219): a request that arrives after the networks the read
+/// needed stop being fresh joins it under the same publications, but is
+/// not given its ownership; it reads again and fails closed. The read's
+/// own request is answered as before.
+#[tokio::test]
+async fn a_joined_outfits_read_is_not_served_past_its_freshness() {
+    let Some(OwnershipFixture {
+        db, walking, hat, ..
+    }) = ownership_fixture().await
+    else {
+        return;
+    };
+    let state = &walking;
+    let window = super::chain_walk::READY_WINDOW.num_seconds();
+    publish_polygon_secs_ago(&db.pool, window - 3).await;
+    let outfits = format!("/lambdas/outfits/{OWNER}");
+    state.test_hold_reads();
+    let leader = tokio::spawn({
+        let (state, uri) = (state.clone(), outfits.clone());
+        async move { get(&state, &uri).await }
+    });
+    state.test_held.notified().await;
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    let follower = tokio::spawn({
+        let (state, uri) = (state.clone(), outfits.clone());
+        async move { get(&state, &uri).await }
+    });
+    // The follower joins the read in flight before it answers.
+    state.lambdas.outfit_flights.until(|c| c.joins() >= 1).await;
+    assert_eq!(state.lambdas.outfit_flights.reads_started(), 1);
+    state.test_release();
+    let (status, body) = leader.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.to_string().contains(&hat), "{body}");
+    let (status, body) = follower.await.unwrap();
+    assert_eq!(
+        (status, body["source"].as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("nft-index")),
+        "a joined answer past the freshness window: {body}"
+    );
+    assert_eq!(state.lambdas.outfit_flights.reads_started(), 2);
+    db.drop().await;
+}
+
+/// A read in flight answers a joined request only under the publications
+/// that request looked up: the reads look up Polygon withdrawn, Polygon
+/// publishes before their ownership queries, and is withdrawn again while
+/// they are held (the same key as their lookup). Requests that join them
+/// then read again, and neither the outfits nor the profile come back from
+/// the withdrawn publication; the reads' own callers are answered as before.
+#[tokio::test]
+async fn a_joined_read_under_another_publication_is_read_again() {
+    let Some(OwnershipFixture {
+        db, walking, hat, ..
+    }) = ownership_fixture().await
+    else {
+        return;
+    };
+    let state = &walking;
+    set_nft_cursor(&db.pool, "ethereum", Some(2)).await;
+    set_nft_cursor(&db.pool, "matic", None).await;
+    let looked_up = super::owned_items::Publications::current(state)
+        .await
+        .unwrap();
+    assert_eq!(looked_up.matic, None);
+    set_nft_cursor(&db.pool, "matic", Some(2)).await;
+    state.test_hold_reads();
+    let outfits_leader = tokio::spawn({
+        let state = state.clone();
+        async move {
+            let resp = super::lambdas_catalog::outfits_under(&state, OWNER, looked_up).await;
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (status, String::from_utf8_lossy(&body).to_string())
+        }
+    });
+    state.test_held.notified().await;
+    let profile_leader = tokio::spawn({
+        let state = state.clone();
+        async move {
+            super::profiles::profiles_under(&state, &[OWNER.to_string()], looked_up)
+                .await
+                .map_err(|e| format!("{e:?}"))
+        }
+    });
+    state.test_held.notified().await;
+    set_nft_cursor(&db.pool, "matic", None).await;
+    assert_eq!(
+        super::owned_items::Publications::current(state)
+            .await
+            .unwrap(),
+        looked_up,
+        "the lookup key recurs"
+    );
+    let outfits_follower = tokio::spawn({
+        let state = state.clone();
+        async move { get(&state, &format!("/lambdas/outfits/{OWNER}")).await }
+    });
+    let profile_follower = tokio::spawn({
+        let state = state.clone();
+        async move { get(&state, &format!("/lambdas/profiles/{OWNER}")).await }
+    });
+    state.lambdas.outfit_flights.until(|c| c.joins() >= 1).await;
+    state.profile_flights.until(|c| c.joins() >= 1).await;
+    assert_eq!(state.lambdas.outfit_flights.reads_started(), 1);
+    assert_eq!(state.profile_flights.reads_started(), 1);
+    state.test_release();
+
+    let (status, body) = outfits_leader.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&hat), "{body}");
+    let profile = profile_leader.await.unwrap().unwrap();
+    assert!(profile[0].1.to_string().contains(&hat), "{profile:?}");
+    let (status, body) = outfits_follower.await.unwrap();
+    assert_eq!(
+        (status, body["source"].as_str()),
+        (StatusCode::SERVICE_UNAVAILABLE, Some("nft-index")),
+        "{body}"
+    );
+    let (status, body) = profile_follower.await.unwrap();
+    assert_eq!(
+        (status, body["message"].as_str()),
+        (StatusCode::NOT_FOUND, Some("Profile not found")),
+        "{body}"
+    );
+    db.drop().await;
+}
+
+/// A profile request that joins a wider read keeps its own answer when
+/// another wallet fails that read: with Polygon withdrawn, the wallet's
+/// ownership cannot be read, so `[default1, wallet]` answers `[]`, while
+/// `[default1]`, held on the same read, reads default1 alone (a default
+/// profile needs no ownership) and answers it.
+#[tokio::test]
+async fn a_narrow_profile_request_survives_a_wider_failing_read() {
+    let Some(OwnershipFixture { db, walking, .. }) = ownership_fixture().await else {
+        return;
+    };
+    let state = &walking;
+    deploy(
+        &db.pool,
+        "bafydefault1",
+        "profile",
+        "default1",
+        json!({ "avatars": [{ "name": "default-one", "avatar": { "bodyShape": "urn:decentraland:off-chain:base-avatars:BaseMale",
+            "wearables": ["urn:decentraland:off-chain:base-avatars:eyes_00"] } }] }),
+        &[],
+    )
+    .await;
+    set_nft_cursor(&db.pool, "ethereum", Some(2)).await;
+    set_nft_cursor(&db.pool, "matic", None).await;
+    state.test_hold_reads();
+    let wide = tokio::spawn({
+        let state = state.clone();
+        async move { post_profiles(&state, &["default1", OWNER]).await }
+    });
+    state.test_held.notified().await;
+    let narrow = tokio::spawn({
+        let state = state.clone();
+        async move { post_profiles(&state, &["default1"]).await }
+    });
+    state.profile_flights.until(|c| c.joins() >= 1).await;
+    assert_eq!(
+        state.profile_flights.reads_started(),
+        1,
+        "the narrow request joined"
+    );
+    state.test_release();
+    assert_eq!(wide.await.unwrap(), (StatusCode::OK, json!([])));
+    let (status, body) = narrow.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.as_array().map(Vec::len), Some(1), "{body}");
+    assert!(body.to_string().contains("default-one"), "{body}");
+    db.drop().await;
+}
+
+/// One profile page answers from one publication: a cold `[A, B]` request
+/// joins a read of A held after its ownership query (under the publication
+/// where A holds the NAME alice), then reads B after one transaction moved
+/// alice to B and published that fold. The two profiles were read under
+/// different publications, so the page is read again in one snapshot and
+/// exactly one of them claims alice.
+#[tokio::test]
+async fn a_profile_page_shows_one_holder_of_a_name() {
+    let Some(OwnershipFixture { db, walking, .. }) = ownership_fixture().await else {
+        return;
+    };
+    let other = "0xbbbb000000000000000000000000000000000002";
+    deploy(
+        &db.pool,
+        "bafyreceiver",
+        "profile",
+        other,
+        json!({ "avatars": [{ "name": "alice", "avatar": { "bodyShape": "urn:decentraland:off-chain:base-avatars:BaseFemale", "wearables": [] } }] }),
+        &[],
+    )
+    .await;
+    let registrar = super::nft_index::DCL_REGISTRAR;
+    sqlx::query(
+        "INSERT INTO shop.nft (network, contract_address, token_id, owner, ens_subdomain, minted_block, minted_at, transferred_block, transferred_log, transferred_at) \
+         VALUES ('ethereum', $1, 77, $2, 'alice', 1, 1, 1, 0, 1)",
+    )
+    .bind(registrar)
+    .bind(OWNER)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    set_nft_cursor(&db.pool, "ethereum", Some(0)).await;
+    set_nft_cursor(&db.pool, "matic", Some(0)).await;
+    walking.test_hold_reads();
+    let leader = tokio::spawn({
+        let state = walking.clone();
+        async move { post_profiles(&state, &[OWNER]).await }
+    });
+    walking.test_held.notified().await;
+    // The pair's own read of B waits on its entities until the transfer
+    // and its fold are published together.
+    let mut change = db.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE content.deployments IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *change)
+        .await
+        .unwrap();
+    let pair = tokio::spawn({
+        let state = walking.clone();
+        async move { post_profiles(&state, &[OWNER, other]).await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        while walking.profile_flights.reads_started() != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the pair joined A's read and started its own for B");
+    sqlx::query(
+        "UPDATE shop.nft SET owner = $1 WHERE network = 'ethereum' AND contract_address = $2 AND token_id = 77",
+    )
+    .bind(other)
+    .bind(registrar)
+    .execute(&mut *change)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE shop.chain_cursor SET last_block = 101, folded_block = 101, folded_at = timezone('UTC', now()) \
+         WHERE network = 'ethereum' AND indexer = 'nft'",
+    )
+    .execute(&mut *change)
+    .await
+    .unwrap();
+    change.commit().await.unwrap();
+    walking.test_held.notified().await;
+    walking.test_release();
+    let (status, alone) = leader.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{alone}");
+    assert_eq!(alone[0]["avatars"][0]["hasClaimedName"], true, "{alone}");
+    let (status, page) = pair.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let claims: Vec<(String, bool)> = page
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["avatars"][0]["ethAddress"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase(),
+                p["avatars"][0]["hasClaimedName"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(claims.len(), 2, "{page}");
+    assert_eq!(
+        claims
+            .iter()
+            .filter(|(_, claimed)| *claimed)
+            .collect::<Vec<_>>(),
+        vec![&(other.to_string(), true)],
+        "only the published holder claims alice: {page}"
     );
     db.drop().await;
 }

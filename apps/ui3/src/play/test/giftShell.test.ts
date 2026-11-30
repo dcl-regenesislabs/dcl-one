@@ -101,7 +101,9 @@ function setup(over: Partial<ShellGiftServices> = {}, opts: { login?: StoredLogi
     for (let i = 0; i < 20; i++) await Promise.resolve()
     await new Promise((r) => setTimeout(r, 0))
   }
-  return { gift, views, posts, opened, signed, settled, handlers: () => handlers!, setOwner: (o: string) => (owner = o) }
+  /** What the app frame was told of the transfer, in order. */
+  const told = (): unknown[] => posts.map((p) => (p as { state: unknown }).state)
+  return { gift, views, posts, told, opened, signed, settled, handlers: () => handlers!, setOwner: (o: string) => (owner = o) }
 }
 
 describe('who may gift', () => {
@@ -130,7 +132,10 @@ describe('a gift', () => {
     expect(preparing).toMatchObject({ item: { name: 'Cool Hat', rarity: 'epic', image: 'https://img.test/hat.png' }, recipient: { address: RECIPIENT, name: 'Bob', nameColor: '#ff0000' }, status: 'A browser window should open for you to confirm the transaction.' })
     expect((preparing as { recipient: { face?: string } }).recipient.face).toBeUndefined()
     expect(t.views.at(-1)).toMatchObject({ step: 'sent', recipient: { address: RECIPIENT } })
-    expect(t.posts).toEqual([{ type: GIFT_EVENT, v: 1, state: 'sent', urn: URN, transferredAt: 1700000000 }])
+    expect(t.posts).toEqual([
+      { type: GIFT_EVENT, v: 1, state: 'started', urn: URN, transferredAt: 1700000000 },
+      { type: GIFT_EVENT, v: 1, state: 'sent', urn: URN, transferredAt: 1700000000 }
+    ])
     expect(await t.gift.request('gift.pending', undefined)).toEqual({ v: 1, pending: [{ urn: URN, transferredAt: 1700000000 }] })
   })
 
@@ -146,6 +151,8 @@ describe('a gift', () => {
       await t.settled()
       expect(t.signed()).toBe(false)
       expect(t.views.at(-1)).toEqual({ step: 'failed' })
+      // nothing was confirmed, so no transfer started
+      expect(t.posts).toEqual([])
     }
   })
 
@@ -167,11 +174,13 @@ describe('a gift', () => {
     await t.gift.request('gift.open', OPEN)
     await t.settled()
     expect(t.views.at(-1)).toEqual({ step: 'failed' })
-    expect(t.posts).toEqual([])
+    expect(t.told()).toEqual(['started', 'failed'])
     t.handlers().onRetry()
     await t.settled()
     expect(nonces).toEqual([7n, 7n])
     expect(t.views.at(-1)).toMatchObject({ step: 'sent' })
+    // TRY AGAIN is confirmed again, and starts again
+    expect(t.told()).toEqual(['started', 'failed', 'started', 'sent'])
   })
 
   it("a lost relay answer is settled by the token's owner: gone from the account means sent", async () => {
@@ -186,7 +195,7 @@ describe('a gift', () => {
     await run.gift.request('gift.open', OPEN)
     await run.settled()
     expect(run.views.at(-1)).toMatchObject({ step: 'sent' })
-    expect(run.posts).toHaveLength(1)
+    expect(run.told()).toEqual(['started', 'sent'])
   })
 
   it('a lost answer for a token still the sender\'s is watched, then failed, with TRY AGAIN signing the same nonce', async () => {
@@ -205,6 +214,7 @@ describe('a gift', () => {
     t.handlers().onRetry()
     await t.settled()
     expect(nonces).toEqual([7n, 7n])
+    expect(t.told()).toEqual(['started', 'failed', 'started', 'failed'])
   })
 
   it('a declined signature fails it, and the links open the activity and support pages', async () => {
@@ -212,6 +222,7 @@ describe('a gift', () => {
     await t.gift.request('gift.open', OPEN)
     await t.settled()
     expect(t.views.at(-1)).toEqual({ step: 'failed' })
+    expect(t.told()).toEqual(['started', 'failed'])
     t.handlers().onSupport()
     t.handlers().onActivity()
     expect(t.opened).toEqual(['https://site.test/help', 'https://site.test/shop/activity'])
@@ -281,7 +292,7 @@ describe('the confirm step', () => {
     await t.gift.request('gift.open', OPEN)
     await t.settled()
     expect(relayed).not.toHaveBeenCalled()
-    expect(t.posts).toEqual([])
+    expect(t.told()).toEqual(['started', 'cancelled'])
   })
 })
 
@@ -296,7 +307,7 @@ describe('what never waits, and what cancels', () => {
       expect(t.views.at(-1)).toEqual({ step: 'failed' })
       // the check before signing is the only owner read
       expect(looks).toHaveBeenCalledTimes(1)
-      expect(t.posts).toEqual([])
+      expect(t.told()).toEqual(['started', 'failed'])
     }
   })
 
@@ -312,7 +323,7 @@ describe('what never waits, and what cancels', () => {
     await before.gift.request('gift.open', OPEN)
     await before.settled()
     expect(before.signed()).toBe(false)
-    expect(before.posts).toEqual([])
+    expect(before.told()).toEqual(['started', 'cancelled'])
     expect(before.gift.dialogOpen()).toBe(false)
 
     // eslint-disable-next-line prefer-const -- the send reaches it after setup returns
@@ -325,7 +336,7 @@ describe('what never waits, and what cancels', () => {
     })
     await after.gift.request('gift.open', OPEN)
     await after.settled()
-    expect(after.posts).toHaveLength(1)
+    expect(after.told()).toEqual(['started', 'sent'])
     expect(after.views.some((v) => v.step === 'sent')).toBe(false)
   })
 
@@ -339,6 +350,7 @@ describe('what never waits, and what cancels', () => {
     await held.settled()
     expect(held.signed()).toBe(false)
     expect(held.views.at(-1)).toEqual({ step: 'failed' })
+    expect(held.told()).toEqual(['started', 'failed'])
   })
 
   it('forgets a pending gift after a week', async () => {

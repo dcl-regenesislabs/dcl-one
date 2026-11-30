@@ -130,6 +130,9 @@ pub enum SegmentEvent {
     WalkedDistance(SegmentEventWalkedDistance),
     VerticalHeightReached(SegmentEventVerticalHeightReached),
     FeatureFlagsResolved(SegmentEventFeatureFlagsResolved),
+    ReactSituation(SegmentEventReactSituation),
+    ReactionVisualization(SegmentEventReactionVisualization),
+    SettingsSnapshot(SegmentEventSettingsSnapshot),
     /// An event the host page reports through `/track`: its name, properties and time as sent.
     Page {
         name: String,
@@ -181,6 +184,13 @@ impl SegmentEvent {
             }
             SegmentEvent::FeatureFlagsResolved(event) => {
                 ("Feature Flags Resolved", serde_json::to_value(event))
+            }
+            SegmentEvent::ReactSituation(event) => ("react_situation", serde_json::to_value(event)),
+            SegmentEvent::ReactionVisualization(event) => {
+                ("reaction_visualization", serde_json::to_value(event))
+            }
+            SegmentEvent::SettingsSnapshot(event) => {
+                ("Settings Snapshot", serde_json::to_value(event))
             }
             SegmentEvent::Page { .. } => return None,
         };
@@ -278,6 +288,19 @@ pub struct SegmentEventFeatureFlagsResolved {
     pub feature_flags_override: String,
     /// `service`, `unavailable`, `ignored` or `other-domain`.
     pub feature_flags_source: String,
+}
+
+/// The player settings that differ from their defaults.
+#[derive(Serialize)]
+pub struct SegmentEventSettingsSnapshot {
+    /// `startup` for the session's first snapshot, `changed` for one sent after the settings
+    /// changed.
+    pub reason: &'static str,
+    /// The number of entries in `changed`; 0 when every setting is at its default.
+    pub changed_count: u32,
+    /// Each changed setting by its registry name: the variant's name for a named setting, else
+    /// its number.
+    pub changed: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -515,6 +538,19 @@ pub struct SegmentEventWalkedDistance {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct SegmentEventVerticalHeightReached {
     pub height: f32,
+}
+
+/// The local user reacted with an emoji over their avatar: `reaction_id` is the emoji's index
+/// on the wire. Named and shaped as the desktop client's.
+#[derive(Serialize)]
+pub struct SegmentEventReactSituation {
+    pub reaction_id: i32,
+}
+
+/// The "Chat Reactions" setting changed: `state` is whether reactions now show on screen.
+#[derive(Serialize)]
+pub struct SegmentEventReactionVisualization {
+    pub state: bool,
 }
 
 /// Photo mode opened, from the key or a button.

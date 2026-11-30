@@ -7,6 +7,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 const shop = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../shell/shop/purchase', () => ({ createShellShop: () => ({ request: shop.request }) }))
 vi.mock('../shell/shop/overlay', () => ({ createShopOverlay: () => ({}) }))
+const light = vi.hoisted(() => ({ readShellBalance: vi.fn() }))
+vi.mock('../shell/shop/balance', () => ({ readShellBalance: light.readShellBalance }))
+const session = vi.hoisted(() => ({ login: null as null | { guest?: boolean } }))
+vi.mock('../shell/login', async (original) => ({ ...(await original<object>()), currentLogin: () => session.login }))
 // jsdom has no navigation
 const page = vi.hoisted(() => ({ reload: vi.fn() }))
 vi.mock('@explorer-core/lib/reloadPage', () => ({ reloadPage: page.reload }))
@@ -46,6 +50,8 @@ beforeAll(async () => {
 
 afterEach(() => {
   shop.request.mockReset()
+  light.readShellBalance.mockReset()
+  session.login = null
   page.reload.mockReset()
   sessionLive(false)
   // one shell for the file: an exit of one test must not hold the question of the next
@@ -54,10 +60,38 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// These come first: they are about the shell before its Shop code is loaded, which the first other shop request does.
+describe('the Credits balance before the Shop is loaded', () => {
+  it.each([
+    ['nobody', null],
+    ['a guest', { guest: true }]
+  ])('is none for %s, with nothing loaded to say so', async (_who, login) => {
+    session.login = login
+    expect(await ask('shop.balance')).toMatchObject({ result: null })
+    expect(light.readShellBalance).not.toHaveBeenCalled()
+    expect(shop.request).not.toHaveBeenCalled()
+  })
+
+  it('is read for a signed-in account without the Shop’s purchase code', async () => {
+    session.login = {}
+    light.readShellBalance.mockResolvedValue({ v: 1, credits: 700 })
+    expect(await ask('shop.balance')).toMatchObject({ result: { v: 1, credits: 700 } })
+    expect(shop.request).not.toHaveBeenCalled()
+  })
+})
+
 describe('the shell’s answers to the app', () => {
   it('posts back what a shop request came to', async () => {
-    shop.request.mockResolvedValue({ v: 1, credits: 700 })
-    expect(await ask('shop.balance')).toEqual({ type: 'bevy-shell:response', id: expect.any(Number), result: { v: 1, credits: 700 } })
+    shop.request.mockResolvedValue([])
+    expect(await ask('shop.status')).toEqual({ type: 'bevy-shell:response', id: expect.any(Number), result: [] })
+  })
+
+  it('answers the balance through the Shop once its code is loaded', async () => {
+    session.login = {}
+    shop.request.mockResolvedValue({ v: 1, credits: 55 })
+    expect(await ask('shop.balance')).toMatchObject({ result: { v: 1, credits: 55 } })
+    expect(shop.request).toHaveBeenCalledWith('shop.balance', {})
+    expect(light.readShellBalance).not.toHaveBeenCalled()
   })
 
   it('hands a shop request to the shop as the app sent it: its method and its params', async () => {

@@ -1,8 +1,9 @@
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver as StdReceiver, Sender as StdSender};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -71,6 +72,24 @@ pub struct WtHost {
     application: Arc<ApplicationSenders>,
     max_message_bytes: usize,
     max_datagram_bytes: usize,
+}
+
+/// A slot as its PeerId.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "WtHost::start bounds every slot below 65536"
+)]
+#[inline]
+fn to_peer_id(slot: u32) -> PeerId {
+    slot as PeerId
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "WtHost::start bounds slot_base + slot_capacity by 65536"
+)]
+fn slot_capacity(capacity: usize) -> u32 {
+    capacity as u32
 }
 
 impl WtHost {
@@ -160,7 +179,6 @@ impl WtHost {
             .application
             .peers
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&peer)
             .cloned()
             .ok_or_else(|| {
@@ -221,7 +239,7 @@ fn run_loop(
     let mut sessions = Sessions {
         by_quic: HashMap::new(),
         quic_by_peer: HashMap::new(),
-        free_slots: (config.slot_base..config.slot_base + config.slot_capacity as u32)
+        free_slots: (config.slot_base..config.slot_base + slot_capacity(config.slot_capacity))
             .rev()
             .collect(),
         application,
@@ -387,22 +405,18 @@ fn handle_connect(
         },
     );
     quic_by_peer.insert(slot, peer_id);
-    application
-        .peers
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(
-            slot,
-            ApplicationPeer {
-                connection: peer_id,
-                budget: ApplicationBudget::new(application.global.clone()),
-            },
-        );
+    application.peers.lock().insert(
+        slot,
+        ApplicationPeer {
+            connection: peer_id,
+            budget: ApplicationBudget::new(application.global.clone()),
+        },
+    );
     tracing::debug!(peer = slot, %remote_addr, "webtransport peer connected");
     send_event(
         events_tx,
         Event::Connect {
-            peer: slot as PeerId,
+            peer: to_peer_id(slot),
             ip: Some(parse_ip(&remote_addr)),
             webtransport_connection: Some(peer_id),
         },
@@ -426,7 +440,7 @@ fn handle_stream(
                 send_event(
                     events_tx,
                     Event::Receive {
-                        peer: peer as PeerId,
+                        peer: to_peer_id(peer),
                         channel: CHANNEL_RELIABLE,
                         packet: Packet::reliable(CHANNEL_RELIABLE, msg),
                     },
@@ -437,7 +451,7 @@ fn handle_stream(
                 return send_event(
                     events_tx,
                     Event::Oversized {
-                        peer: peer as PeerId,
+                        peer: to_peer_id(peer),
                     },
                 );
             }
@@ -445,7 +459,7 @@ fn handle_stream(
             Err(_overrun) => send_event(
                 events_tx,
                 Event::Corrupt {
-                    peer: peer as PeerId,
+                    peer: to_peer_id(peer),
                 },
             )?,
         }
@@ -467,7 +481,7 @@ fn handle_datagram(
         return send_event(
             events_tx,
             Event::Corrupt {
-                peer: peer as PeerId,
+                peer: to_peer_id(peer),
             },
         );
     };
@@ -485,7 +499,7 @@ fn handle_datagram(
     send_event(
         events_tx,
         Event::Receive {
-            peer: peer as PeerId,
+            peer: to_peer_id(peer),
             channel: channel_id,
             packet,
         },
@@ -507,17 +521,13 @@ fn handle_disconnect(
         return Ok(());
     };
     quic_by_peer.remove(&session.our_peer);
-    application
-        .peers
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&session.our_peer);
+    application.peers.lock().remove(&session.our_peer);
     free_slots.push(session.our_peer);
     tracing::debug!(peer = session.our_peer, "webtransport peer disconnected");
     send_event(
         events_tx,
         Event::Disconnect {
-            peer: session.our_peer as PeerId,
+            peer: to_peer_id(session.our_peer),
         },
     )
 }

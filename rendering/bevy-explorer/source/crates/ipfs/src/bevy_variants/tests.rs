@@ -261,7 +261,7 @@ fn io_with_cache(label: &str) -> (Arc<IpfsIo>, PathBuf) {
 #[tokio::test]
 async fn variants_are_off_by_default() {
     let (io, dir) = io_with_cache("off");
-    io.request_bevy_variants(SCENE);
+    io.request_bevy_variants(SCENE, VariantEntityKind::Scene);
     assert!(io.bevy_variants.manifests.lock_ignore_poison().is_empty());
     let path = content_path("tex.png");
     let ipfs_path = IpfsPath::new_from_path(&path).unwrap().unwrap();
@@ -273,8 +273,8 @@ async fn variants_are_off_by_default() {
 async fn preview_and_local_scenes_ask_for_no_manifest() {
     let (mut io, dir) = io_with_cache("preview");
     Arc::get_mut(&mut io).unwrap().is_preview = true;
-    io.set_bevy_variants_base("https://abgen.example");
-    io.request_bevy_variants(SCENE);
+    io.set_bevy_variants_base(Some("https://abgen.example"), "test");
+    io.request_bevy_variants(SCENE, VariantEntityKind::Scene);
     let mut state = io.bevy_variants.manifest(SCENE).unwrap();
     let state = state
         .wait_for(|state| !matches!(state, ManifestState::Pending))
@@ -289,7 +289,7 @@ async fn preview_and_local_scenes_ask_for_no_manifest() {
 async fn a_near_lod_descriptor_comes_from_the_variants_base() {
     let (io, dir) = io_with_cache("lod-descriptor");
     assert_eq!(io.bevy_lod_descriptor(SCENE), None);
-    io.set_bevy_variants_base("https://abgen.example/");
+    io.set_bevy_variants_base(Some("https://abgen.example/"), "test");
     assert_eq!(
         io.bevy_lod_descriptor(SCENE),
         Some(format!(
@@ -307,7 +307,7 @@ async fn a_far_lod_is_offered_on_the_terms_of_a_manifest_and_bc() {
         io.bevy_far_lod(SCENE),
         FarLodSource::Unavailable("bevy variants off".to_owned())
     );
-    io.set_bevy_variants_base("https://abgen.example/");
+    io.set_bevy_variants_base(Some("https://abgen.example/"), "test");
     assert_eq!(io.bevy_far_lod(SCENE), FarLodSource::NotYet);
     io.context.write().await.about = Some(ServerAbout {
         content: Some(EndpointConfig {
@@ -339,7 +339,7 @@ async fn a_far_lod_is_offered_on_the_terms_of_a_manifest_and_bc() {
 #[tokio::test]
 async fn a_missing_far_lod_is_remembered_and_failures_pause_far_lods() {
     let (io, dir) = io_with_cache("far-lod-health");
-    io.set_bevy_variants_base("https://abgen.example");
+    io.set_bevy_variants_base(Some("https://abgen.example"), "test");
     io.context.write().await.about = Some(ServerAbout {
         content: Some(EndpointConfig {
             healthy: true,
@@ -405,6 +405,49 @@ async fn a_missing_far_lod_is_remembered_and_failures_pause_far_lods() {
         io.bevy_far_lod("bafkreimissing"),
         FarLodSource::Unavailable(_)
     ));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn far_lods_outlive_the_variants_session_switch() {
+    let (io, dir) = io_with_cache("far-lod-session-switch");
+    io.set_bevy_variants_base(Some("https://abgen.example"), "test");
+    io.context.write().await.about = Some(ServerAbout {
+        content: Some(EndpointConfig {
+            healthy: true,
+            public_url: "https://peer.example/content".to_owned(),
+        }),
+        ..Default::default()
+    });
+    let _ = io.bevy_variants.bc.set(true);
+    let url = |scene: &str| match io.bevy_far_lod(scene) {
+        FarLodSource::Url(url) => url,
+        other => panic!("{scene}: {other:?}"),
+    };
+
+    // manifest and texture failures turn the variants client off for the session
+    for _ in 0..BREAKER_FAILURES {
+        io.bevy_variants.transport_failed("connection refused");
+    }
+    assert!(io.bevy_variants.disabled().is_some());
+
+    // far LODs are still offered, and their own breaker sees the outage
+    assert!(matches!(io.bevy_far_lod(SCENE), FarLodSource::Url(_)));
+    assert!(!io.far_lods_off());
+    assert!(io.far_lod_may_request());
+    for n in 0..far_lod::FAR_LOD_BREAKER_FAILURES {
+        io.far_lod_fetched(&url(&format!("bafkrei{n}")), Err(None));
+    }
+    let status = io.far_lod_status();
+    assert_eq!(status.failures, far_lod::FAR_LOD_BREAKER_FAILURES);
+    assert!(status.paused_for.is_some());
+    assert!(!io.far_lod_may_request());
+    assert!(!io.far_lods_off());
+
+    // an answer resumes them
+    io.far_lod_fetched(&url("bafkrei0"), Ok(()));
+    assert!(io.far_lod_status().paused_for.is_none());
+    assert!(io.far_lod_may_request());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -505,7 +548,7 @@ async fn scene_with_variant_of(
         secret: None,
         spawn_parcel: None,
     }));
-    io.set_bevy_variants_base(base);
+    io.set_bevy_variants_base(Some(base), "test");
     let _ = io.bevy_variants.bc.set(true);
     let manifest = format!(
         r#"{{"v": 3, "lanes": {{"texture": "t2", "mesh": "m1"}}, "files": {{"{ORIGINAL_CID}": ["{}"]}}}}"#,
@@ -576,6 +619,125 @@ async fn a_texture_variant_is_served_as_its_ktx2_and_cached_under_its_url() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A deployed scene with `files`, all of the same original.
+async fn deployed_scene(io: &Arc<IpfsIo>, files: &[&str]) {
+    io.context.write().await.entities.insert(
+        SCENE.to_owned(),
+        IpfsEntity {
+            collection: ContentMap::from_content(
+                files
+                    .iter()
+                    .map(|file| ((*file).to_owned(), ORIGINAL_CID.to_owned())),
+            ),
+            metadata: None,
+        },
+    );
+}
+
+/// Whether a variant answered the read of the scene's `file`.
+async fn read_variant(io: &Arc<IpfsIo>, file: &str) -> bool {
+    let path = content_path(file);
+    let ipfs_path = IpfsPath::new_from_path(&path).unwrap().unwrap();
+    io.read_bevy_variant(&ipfs_path, &path).await.is_some()
+}
+
+fn counts(load_count: u64, variant_load_count: u64) -> VariantLoadCounts {
+    VariantLoadCounts {
+        load_count,
+        variant_load_count,
+    }
+}
+
+/// A scene whose `tex.png` has a BC7 variant served beside its original; the texture's path.
+async fn scene_with_served_texture(label: &str) -> (Arc<IpfsIo>, PathBuf, PathBuf) {
+    let (io, dir) = io_with_cache(label);
+    let (ktx2, cid) = bc7_variant();
+    let (base, _log) = serve(vec![
+        (format!("/{}", served_path(&cid)), ktx2),
+        (
+            format!("/contents/{ORIGINAL_CID}"),
+            b"original png".to_vec(),
+        ),
+    ])
+    .await;
+    scene_with_variant(&io, &base, &cid).await;
+    (io, dir, content_path("tex.png"))
+}
+
+/// With variants off, each deployed file a variant could stand in for counts under its entity's
+/// kind as an original; other files do not count.
+#[tokio::test]
+async fn with_variants_off_a_deployed_texture_counts_as_an_original() {
+    let (io, dir) = io_with_cache("load-counts-off");
+    deployed_scene(&io, &["tex.png", "other.png", "main.js"]).await;
+    io.request_bevy_variants(SCENE, VariantEntityKind::Scene);
+    assert!(!read_variant(&io, "tex.png").await);
+    assert!(!read_variant(&io, "other.png").await);
+    assert!(!read_variant(&io, "main.js").await);
+    assert_eq!(
+        io.bevy_variants.load_counts(),
+        [
+            (VariantEntityKind::Scene, counts(2, 0)),
+            (VariantEntityKind::Wearable, VariantLoadCounts::default()),
+            (VariantEntityKind::Emote, VariantLoadCounts::default()),
+        ]
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A file name the entity did not deploy never counts.
+#[tokio::test]
+async fn a_file_the_entity_did_not_deploy_does_not_count() {
+    let (io, dir) = io_with_cache("load-counts-undeployed");
+    deployed_scene(&io, &["tex.png"]).await;
+    io.request_bevy_variants(SCENE, VariantEntityKind::Scene);
+    assert!(!read_variant(&io, "missing.png").await);
+    assert_eq!(io.bevy_variants.load_counts()[0].1, counts(0, 0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An entity's reads count only once its kind is known, under the first kind asked for.
+#[tokio::test]
+async fn reads_count_under_the_first_kind_asked_for() {
+    let (io, dir, path) = scene_with_served_texture("load-counts-kind").await;
+    read_all(&io, &path).await;
+    assert_eq!(io.bevy_variants.load_counts()[0].1, counts(0, 0));
+    io.request_bevy_variants(SCENE, VariantEntityKind::Wearable);
+    io.request_bevy_variants(SCENE, VariantEntityKind::Scene);
+    read_all(&io, &path).await;
+    assert_eq!(io.bevy_variants.load_counts()[0].1, counts(0, 0));
+    assert_eq!(io.bevy_variants.load_counts()[1].1, counts(1, 1));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A file read again, as a reload or a colliders-only load reads it, counts once.
+#[tokio::test]
+async fn a_file_read_again_counts_once() {
+    let (io, dir, path) = scene_with_served_texture("load-counts-reread").await;
+    io.request_bevy_variants(SCENE, VariantEntityKind::Scene);
+    read_all(&io, &path).await;
+    read_all(&io, &path).await;
+    assert_eq!(io.bevy_variants.load_counts()[0].1, counts(1, 1));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A variant that fails to load leaves its file counted as the original, which the reload
+/// reads.
+#[tokio::test]
+async fn a_failed_variant_counts_its_file_as_the_original() {
+    let (io, dir, path) = scene_with_served_texture("load-counts-failed").await;
+    io.request_bevy_variants(SCENE, VariantEntityKind::Scene);
+    read_all(&io, &path).await;
+    assert!(io
+        .bevy_variants
+        .decode_failed(&path, "x", &["ktx2-bc"])
+        .is_some());
+    assert_eq!(io.bevy_variants.load_counts()[0].1, counts(1, 0));
+    assert_eq!(read_all(&io, &path).await, b"original png");
+    assert_eq!(io.bevy_variants.load_counts()[0].1, counts(1, 0));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Wearables and emotes register their entity with the catalyst's content url as its own base
 /// (`collectibles::request_collectibles`) and request its manifest as a scene does: the
 /// manifest is fetched from the variants base and the entity's files read as their variants.
@@ -633,10 +795,10 @@ async fn a_wearable_entity_fetches_its_manifest_and_reads_its_variants() {
         secret: None,
         spawn_parcel: None,
     }));
-    io.set_bevy_variants_base(&base);
+    io.set_bevy_variants_base(Some(&base), "test");
     let _ = io.bevy_variants.bc.set(true);
 
-    io.request_bevy_variants(WEARABLE);
+    io.request_bevy_variants(WEARABLE, VariantEntityKind::Wearable);
     // A read waits for the manifest only until its deadline, then reads the original. The
     // deadline has its own test; this one reads after the manifest is there.
     let mut manifest = io.bevy_variants.manifest(WEARABLE).unwrap();
@@ -967,7 +1129,7 @@ fn repeated_transport_failures_turn_variants_off_for_the_session() {
 fn the_debug_snapshot_reports_state_and_fallbacks() {
     let variants = BevyVariants::default();
     assert_eq!(snapshot_of(&variants)["state"], "off");
-    variants.set_base("http://localhost:5147/");
+    variants.settle(Some("http://localhost:5147/"), "test");
     let _ = variants.bc.set(true);
     variants.fail(
         SCENE,
@@ -1007,6 +1169,12 @@ async fn files_wait_for_a_pending_manifest_only_until_its_deadline() {
         .manifests
         .lock_ignore_poison()
         .insert(SCENE.to_owned(), receiver);
+    // the base settled long ago, so the deadline counts from the request alone
+    io.bevy_variants.route.send_modify(|route| {
+        if let Base::On(_, settled_at) = &mut route.base {
+            *settled_at = web_time::Instant::now() - MANIFEST_DEADLINE * 2;
+        }
+    });
     let requested = |ago: Duration| {
         io.bevy_variants
             .requested_at
@@ -1061,5 +1229,255 @@ async fn files_wait_for_a_pending_manifest_only_until_its_deadline() {
         parse_manifest(manifest.as_bytes()).unwrap(),
     )));
     assert_eq!(reading.await.unwrap(), ktx2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_endpoint_flag_routes_only_to_decentraland_hosts() {
+    use common::feature_flags::FlagPayload;
+    const DEFAULT: &str = "https://abgen-cdn.decentraland.org";
+    let variant = |name: &str, enabled: bool, payload: Option<(&str, &str)>| FlagVariant {
+        name: name.to_owned(),
+        enabled,
+        payload: payload.map(|(kind, value)| FlagPayload {
+            kind: kind.to_owned(),
+            value: value.to_owned(),
+        }),
+    };
+    let base = |v: Option<FlagVariant>| flagged_base(v.as_ref(), Some(DEFAULT)).0;
+    let staging = Some(("string", "https://abgen-cdn.decentraland.zone/"));
+
+    // unread, disabled or without an enabled variant: the default
+    assert_eq!(base(None).as_deref(), Some(DEFAULT));
+    assert_eq!(
+        base(Some(variant("disabled", false, None))).as_deref(),
+        Some(DEFAULT)
+    );
+    assert_eq!(
+        base(Some(variant("zone", false, staging))).as_deref(),
+        Some(DEFAULT)
+    );
+    // `off`, `on`, or the url its payload names
+    assert_eq!(base(Some(variant("off", true, staging))), None);
+    assert_eq!(
+        base(Some(variant("on", true, staging))).as_deref(),
+        Some(DEFAULT)
+    );
+    assert_eq!(
+        base(Some(variant("zone", true, staging))).as_deref(),
+        Some("https://abgen-cdn.decentraland.zone/")
+    );
+    // a payload that is not an https Decentraland base keeps the default
+    for payload in [
+        None,
+        Some(("json", "https://abgen-cdn.decentraland.zone")),
+        Some(("string", "http://abgen-cdn.decentraland.zone")),
+        Some(("string", "https://abgen.example")),
+        Some(("string", "https://decentraland.org.example")),
+        Some(("string", "https://abgen-cdn.decentraland.org/?x=1")),
+        Some(("string", "not a url")),
+        Some(("string", "https://abgen-cdn.decentraland.org:8443")),
+        Some(("string", "https://user@abgen-cdn.decentraland.org")),
+        Some(("string", "https://abgen-cdn.decentraland.org#x")),
+    ] {
+        assert_eq!(
+            base(Some(variant("zone", true, payload))).as_deref(),
+            Some(DEFAULT),
+            "{payload:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_base_settles_from_an_http_url_or_off() {
+    let (io, dir) = io_with_cache("settle");
+    io.set_bevy_variants_base(Some("https://abgen.example/"), "test");
+    assert_eq!(
+        io.bevy_variants.base().as_deref(),
+        Some("https://abgen.example")
+    );
+    // a url that is not http(s) is off, and says so
+    io.set_bevy_variants_base(Some("ftp://abgen.example"), "launch option");
+    assert!(io.bevy_variants.is_off());
+    assert_eq!(
+        snapshot_of(&io.bevy_variants)["baseSource"],
+        "launch option: not an http(s) url"
+    );
+    io.set_bevy_variants_base(None, "test");
+    assert_eq!(io.bevy_lod_descriptor(SCENE), None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// While the base waits for the endpoint flag nothing is asked of any base: far LODs are not
+/// known yet but not off, a file waits for its manifest however long the base takes, and the
+/// manifest's deadline counts from when the base settled.
+#[tokio::test]
+async fn files_wait_for_a_pending_base_then_for_the_manifest_deadline() {
+    let (io, dir) = io_with_cache("pending-base");
+    let (ktx2, cid) = bc7_variant();
+    let variant_route = format!("/{}", served_path(&cid));
+    let (base, log) = serve(vec![(variant_route.clone(), ktx2.clone())]).await;
+    scene_with_variant(&io, &base, &cid).await;
+    let loaded = io.bevy_variants.manifest(SCENE).unwrap().borrow().clone();
+    let (sender, receiver) = watch::channel(ManifestState::Pending);
+    io.bevy_variants
+        .manifests
+        .lock_ignore_poison()
+        .insert(SCENE.to_owned(), receiver);
+    // requested long enough ago that a deadline counted from the request is over
+    io.bevy_variants.requested_at.lock_ignore_poison().insert(
+        SCENE.to_owned(),
+        web_time::Instant::now() - MANIFEST_DEADLINE * 2,
+    );
+    io.route_bevy_variants_by_flag(Some(&base), "test");
+    assert!(io.bevy_variants_pending());
+    assert_eq!(io.bevy_far_lod(SCENE), FarLodSource::NotYet);
+    assert!(!io.far_lods_off());
+    assert_eq!(io.bevy_lod_descriptor(SCENE), None);
+
+    let path = content_path("tex.png");
+    let io2 = io.clone();
+    let path2 = path.clone();
+    let reading = tokio::spawn(async move { read_all(&io2, &path2).await });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!reading.is_finished());
+    io.bevy_variants.settle(Some(&base), "test");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    sender.send_replace(loaded);
+    assert_eq!(reading.await.unwrap(), ktx2);
+    assert_eq!(requests_for(&log, &variant_route), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A pending base that settles off serves nothing: a waiting read reads the original, and an
+/// entity requested meanwhile gets no manifest.
+#[tokio::test]
+async fn a_pending_base_that_settles_off_serves_nothing() {
+    let (io, dir) = io_with_cache("pending-off");
+    let (ktx2, cid) = bc7_variant();
+    let variant_route = format!("/{}", served_path(&cid));
+    let (base, log) = serve(vec![(variant_route.clone(), ktx2)]).await;
+    scene_with_variant(&io, &base, &cid).await;
+    let (_sender, receiver) = watch::channel(ManifestState::Pending);
+    io.bevy_variants
+        .manifests
+        .lock_ignore_poison()
+        .insert(SCENE.to_owned(), receiver);
+    io.route_bevy_variants_by_flag(Some(&base), "test");
+    io.request_bevy_variants("bafkreiother", VariantEntityKind::Scene);
+    let path = content_path("tex.png");
+    let io2 = io.clone();
+    let path2 = path.clone();
+    let reading = tokio::spawn(async move {
+        let ipfs_path = IpfsPath::new_from_path(&path2).unwrap().unwrap();
+        io2.read_bevy_variant(&ipfs_path, &path2).await.is_none()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    io.bevy_variants.settle(None, "test");
+    assert!(reading.await.unwrap());
+    let mut other = io.bevy_variants.manifest("bafkreiother").unwrap();
+    let state = other
+        .wait_for(|state| !matches!(state, ManifestState::Pending))
+        .await
+        .unwrap()
+        .clone();
+    assert!(matches!(state, ManifestState::Failed(_)), "{state:?}");
+    assert_eq!(requests_for(&log, &variant_route), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The flag settles the base once the flags are read, here from `ff` alone.
+#[test]
+fn the_flag_settles_the_base_once_the_flags_are_read() {
+    const DEFAULT: &str = "https://abgen-cdn.decentraland.org";
+    for (ff, expected) in [
+        ("-*,bevy-variants-endpoint:off", None),
+        ("-*", Some(DEFAULT)),
+    ] {
+        let (io, dir) = io_with_cache("flag-routing");
+        io.route_bevy_variants_by_flag(Some(DEFAULT), "config");
+        let mut app = App::new();
+        app.insert_resource(common::structs::AppConfig::default())
+            .insert_resource(IpfsResource { inner: io.clone() })
+            .add_plugins(common::feature_flags::FeatureFlagsPlugin {
+                overrides: Some(ff.to_owned()),
+            })
+            .add_plugins(EndpointFlagRoutingPlugin);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(!io.bevy_variants_pending(), "{ff}");
+        assert_eq!(io.bevy_variants.base().as_deref(), expected, "{ff}");
+        let source = snapshot_of(&io.bevy_variants)["baseSource"].clone();
+        let source = source.as_str().unwrap();
+        assert!(source.starts_with("endpoint flag"), "{ff}: {source}");
+        assert!(source.ends_with("default: config"), "{ff}: {source}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// End to end from the flags service: an entity requested before the flags are read waits for
+/// them. Their answer names a plain `http` loopback base, which the scheme check refuses (other
+/// hosts are `flagged_base`'s table) and which is never asked for; the manifest comes from the
+/// fallback.
+#[tokio::test]
+async fn a_flagged_base_outside_decentraland_is_never_requested() {
+    let manifest_route = format!("/bevy/manifest/{SCENE}.json");
+    let manifest = format!(r#"{{"files": {{"{ORIGINAL_CID}": ["bevy/t4/{VARIANT_CID}"]}}}}"#);
+    let (default, default_log) = serve(vec![(manifest_route.clone(), manifest.into_bytes())]).await;
+    let (elsewhere, elsewhere_log) = serve(vec![]).await;
+    let file = format!(
+        r#"{{
+            "flags": {{ "explorer-bevy-variants-endpoint": true }},
+            "variants": {{ "explorer-bevy-variants-endpoint": {{
+                "name": "elsewhere", "enabled": true,
+                "payload": {{ "type": "string", "value": "{elsewhere}" }}
+            }} }}
+        }}"#
+    );
+    let (flags, flags_log) = serve(vec![("/explorer.json".to_owned(), file.into_bytes())]).await;
+    // the only test in this binary that resolves the feature-flags service
+    common::base_domain::set_services([(base_domain::Service::FeatureFlags, flags.as_str())])
+        .unwrap();
+
+    let (io, dir) = io_with_cache("flag-end-to-end");
+    io.context.write().await.about = Some(ServerAbout {
+        content: Some(EndpointConfig {
+            healthy: true,
+            public_url: "https://peer.example/content".to_owned(),
+        }),
+        ..Default::default()
+    });
+    io.route_bevy_variants_by_flag(Some(&default), "config");
+    io.request_bevy_variants(SCENE, VariantEntityKind::Scene);
+    let mut app = App::new();
+    app.insert_resource(common::structs::AppConfig::default())
+        .insert_resource(IpfsResource { inner: io.clone() })
+        .add_plugins(common::feature_flags::FeatureFlagsPlugin::default())
+        .add_plugins(EndpointFlagRoutingPlugin);
+    for _ in 0..500 {
+        app.update();
+        if !io.bevy_variants_pending() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(requests_for(&flags_log, "/explorer.json"), 1);
+    assert!(!io.bevy_variants_pending());
+    assert_eq!(io.bevy_variants.base().as_deref(), Some(default.as_str()));
+    assert!(snapshot_of(&io.bevy_variants)["baseSource"]
+        .as_str()
+        .unwrap()
+        .contains("`elsewhere` names no https Decentraland base url"));
+
+    let mut state = io.bevy_variants.manifest(SCENE).unwrap();
+    let state = state
+        .wait_for(|state| !matches!(state, ManifestState::Pending))
+        .await
+        .unwrap()
+        .clone();
+    assert!(matches!(state, ManifestState::Loaded(_)), "{state:?}");
+    assert_eq!(requests_for(&default_log, &manifest_route), 1);
+    assert!(elsewhere_log.lock_ignore_poison().is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -184,7 +184,7 @@ async fn database_projection_matches_active_entities_order_and_sees_immediate_ch
         let deployment:i64=sqlx::query_scalar("INSERT INTO content.deployments (deployer_address,version,entity_type,entity_id,entity_metadata,entity_timestamp,entity_pointers,local_timestamp,auth_chain) VALUES ('0x0000000000000000000000000000000000000001','v3','scene',$1,$2,timezone('UTC',now()),$3,timezone('UTC',now()),'[]'::json) RETURNING id::bigint")
             .bind(&ids[i]).bind(metadata).bind(vec![pointers[i].clone()]).fetch_one(&pool).await.unwrap();
         sqlx::query("INSERT INTO content.active_pointers (pointer,entity_id,entity_type) VALUES ($1,$2,'scene')").bind(&pointers[i]).bind(&ids[i]).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO content.content_files (deployment,key,content_hash) VALUES ($1,'thumb.png','hash')").bind(deployment as i32).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO content.content_files (deployment,key,content_hash) VALUES ($1,'thumb.png','hash')").bind(i32::try_from(deployment).unwrap()).execute(&pool).await.unwrap();
     }
     let source = content::Content {
         pool: pool.clone(),
@@ -341,7 +341,7 @@ fn selected_metadata_keeps_index_key_order_and_distinguishes_omitted_fields() {
 }
 
 struct CountingSource {
-    calls: std::sync::Mutex<Vec<Vec<String>>>,
+    calls: parking_lot::Mutex<Vec<Vec<String>>>,
 }
 #[async_trait::async_trait]
 impl content::Source for CountingSource {
@@ -349,7 +349,7 @@ impl content::Source for CountingSource {
         &self,
         pointers: &[String],
     ) -> Result<Vec<crate::content::OrderedJson>, content::Error> {
-        self.calls.lock().unwrap().push(pointers.to_vec());
+        self.calls.lock().push(pointers.to_vec());
         Ok(vec![json!({"id":"scene"})])
     }
 }
@@ -360,13 +360,13 @@ async fn tile_documents_skips_fetch_for_empty_tiles_and_fetches_once_in_tile_ord
     };
     let docs = content::tile_documents(&source, &[]).await.unwrap();
     assert!(docs.is_empty());
-    assert!(source.calls.lock().unwrap().is_empty());
+    assert!(source.calls.lock().is_empty());
 
     let tiles = [("3,4".to_string(), 2), ("1,2".to_string(), 5)];
     let docs = content::tile_documents(&source, &tiles).await.unwrap();
     assert_eq!(docs, vec![json!({"id":"scene"})]);
     assert_eq!(
-        *source.calls.lock().unwrap(),
+        *source.calls.lock(),
         vec![vec!["3,4".to_string(), "1,2".to_string()]]
     );
 }

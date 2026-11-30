@@ -4,8 +4,9 @@
 // Camera, Nearby Voice and Chat. Me, Discover, Shop, System, Volume and Camera each open a panel
 // beside the column, one at a time; Map shows and hides the minimap.
 
-import { useCallback, useContext, useEffect, useState } from 'react'
-import { ControlButton, IconButton, MaskIcon, MenuList, MenuPanel, MenuRow, Panel, Slider, Toggle } from '../../design'
+import { MaskIcon, MenuList, MenuPanel, MenuRow, Panel, Slider, Switch } from '@dcl/one-ui'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { ControlButton, IconButton } from '../../design'
 import { toggleDebugPanel, useDebugPanelState } from '../debug/useDebugPanel'
 import { debugPanelLauncherEnabled } from '@explorer-core/lib/debugPanelLauncher'
 import { keyHintFor, useBindingsSnapshot } from '../../lib/bindingLabels'
@@ -60,6 +61,7 @@ import { PortablesPopover, portablesTooltip, showPortables } from '../portables/
 import { useNearbyVoice } from '../voice/useNearbyVoice'
 import { withUtm } from '@explorer-core/lib/utm'
 import { IN_WORLD_SHOP, isNativeHud, siteUrl } from '@hud-host'
+import { useCredits } from '../credits/useCredits'
 
 /** A glyph of the design, drawn as it is in the 32px box inside the circle. */
 const glyph = (src: string): { src: string; size: number; color: true } => ({ src, size: 32, color: true })
@@ -162,9 +164,22 @@ export function Sidebar({
   const closePanel = useCallback(() => setPanel(null), [])
   const closeVoice = useCallback(() => setVoiceAnchor(null), [])
   const closePermissions = useCallback(() => setPermissionsAnchor(null), [])
+  // The rules are the current scene's and are dropped when the player crosses into another one:
+  // with the list open they are asked for again on every crossing, or its "In force now" rows
+  // would stay off. Keyed on the scene, so a second crossing before the first answer asks again.
+  const { scene: permissionsScene, loadRules: loadPermissionRules } = session.permissions
+  const permissionsOpen = useRef(false)
+  permissionsOpen.current = permissionsAnchor != null
+  const rulesScene = useRef(permissionsScene)
+  useEffect(() => {
+    if (rulesScene.current === permissionsScene) return
+    rulesScene.current = permissionsScene
+    if (permissionsOpen.current) loadPermissionRules()
+  }, [permissionsScene, loadPermissionRules])
   const closePortables = useCallback(() => setPortablesAnchor(null), [])
   const isOpen = (id: PanelId): boolean => panel?.id === id
   const [shopPanel] = useState(() => IN_WORLD_SHOP || mockHud())
+  const credits = useCredits(isOpen('shop'))
   // The notifications lie where the top panels and the minimap open, and no outside press closes
   // them: whichever of those opens next takes their place.
   const closeNotifications = (): void => {
@@ -412,7 +427,7 @@ export function Sidebar({
               onClose={closePanel}
             />
           )}
-          {panel.id === 'shop' && <ShopPanel explore={{ wearables: session.shop.toggle }} onClose={closePanel} />}
+          {panel.id === 'shop' && <ShopPanel credits={credits} explore={{ wearables: session.shop.toggle }} onClose={closePanel} />}
           {panel.id === 'system' && (
             <SystemPanel
               settingsKey={keyHintFor(snap, 'Settings')}
@@ -472,6 +487,7 @@ export function Sidebar({
           anchor={permissionsAnchor}
           visit={session.permissions.visit}
           triggered={session.permissions.triggered}
+          inForce={session.permissions.inForce}
           rules={session.permissions.rules}
           sceneName={session.minimap.sceneTitle}
           setRule={session.permissions.setRule}
@@ -494,7 +510,7 @@ export function Sidebar({
         <Panel className={styles.config} role="dialog" aria-label="Sidebar settings">
           <div className={styles.configRow}>
             <span>Hide Sidebar Automatically</span>
-            <Toggle size="sm" checked={autoHide.enabled} onChange={autoHide.setEnabled} aria-label="Hide Sidebar Automatically" />
+            <Switch appearance="hud" size="sm" checked={autoHide.enabled} onCheckedChange={autoHide.setEnabled} label="Hide Sidebar Automatically" labelHidden />
           </div>
           {/* `/debug` in the chat opens the same panel. */}
           <button type="button" className={styles.configExtra} onClick={() => {

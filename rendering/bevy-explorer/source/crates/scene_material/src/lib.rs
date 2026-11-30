@@ -29,7 +29,9 @@ pub type SceneMaterial = ExtendedMaterial<SceneBound>;
 
 pub const SCENE_MATERIAL_SHOW_OUTSIDE_BOUNDS_MESH_TAG: u32 = 0x01000000;
 pub const SCENE_MATERIAL_NO_DITHERING_MESH_TAG: u32 = 0x02000000;
-pub const SCENE_MATERIAL_CONE_ONLY_DITHER_MESH_TAG: u32 = 0x04000000;
+// a scene mesh that holds a collider the player camera is kept in front of: it is not faded
+// between the camera and the player (bound_material_effect.wgsl's camera_dither)
+pub const SCENE_MATERIAL_CAMERA_OBSTACLE_MESH_TAG: u32 = 0x04000000;
 // cel-shade this mesh (avatars) instead of standard PBR — see toon.wgsl
 pub const SCENE_MATERIAL_TOON_MESH_TAG: u32 = 0x08000000;
 // the tone-on-tone avatar outline (bound_material.wgsl, mask_material.wgsl)
@@ -84,8 +86,8 @@ pub fn avatar_style_shader_defs() -> Vec<ShaderDefVal> {
             SCENE_MATERIAL_NO_DITHERING_MESH_TAG,
         ),
         (
-            "CONE_ONLY_DITHER_MESH_TAG",
-            SCENE_MATERIAL_CONE_ONLY_DITHER_MESH_TAG,
+            "CAMERA_OBSTACLE_MESH_TAG",
+            SCENE_MATERIAL_CAMERA_OBSTACLE_MESH_TAG,
         ),
         ("TOON_MESH_TAG", SCENE_MATERIAL_TOON_MESH_TAG),
         ("OUTLINE_MESH_TAG", SCENE_MATERIAL_OUTLINE_MESH_TAG),
@@ -531,7 +533,7 @@ impl MaterialExtension for SceneBound {
     fn specialize(
         _: &bevy::pbr::MaterialExtensionPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
-        _: &bevy::render::mesh::MeshVertexBufferLayoutRef,
+        layout: &bevy::render::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialExtensionKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
         let data = key.bind_group_data;
@@ -558,6 +560,16 @@ impl MaterialExtension for SceneBound {
 
             if data.inverted_scale {
                 fragment.shader_defs.push("INVERTED_SCALE".into());
+            }
+
+            // a texture on the second UV set of a mesh without one reads the first, as bevy's
+            // main pass does; bevy's prepass alpha test and our normal map read would otherwise
+            // read the missing set
+            if !layout.0.contains(Mesh::ATTRIBUTE_UV_1) {
+                fragment.shader_defs.retain(|def| {
+                    !matches!(def, ShaderDefVal::Bool(name, _)
+                        if name.starts_with("STANDARD_MATERIAL_") && name.ends_with("_UV_B"))
+                });
             }
         }
         Ok(())

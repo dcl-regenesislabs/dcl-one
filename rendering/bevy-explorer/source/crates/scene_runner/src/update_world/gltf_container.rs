@@ -765,27 +765,65 @@ impl SharedMeshes {
     }
 }
 
-/// Forgets the meshes whose asset is gone.
+/// Forgets the meshes whose asset is gone, and converts again a cached mesh that loads again.
 fn maintain_shared_meshes(
     mut events: EventReader<AssetEvent<Mesh>>,
     mut shared: ResMut<SharedMeshes>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     for event in events.read() {
-        let AssetEvent::Removed { id } = event else {
-            continue;
-        };
-        let Some(hash) = shared.hash_by_id.remove(id) else {
-            continue;
-        };
-        for key in [(hash, true), (hash, false)] {
-            if shared
-                .by_hash
-                .get(&key)
-                .is_some_and(|data| data.mesh_id == *id)
-            {
-                shared.by_hash.remove(&key);
+        match *event {
+            AssetEvent::Removed { id } => {
+                let Some(hash) = shared.hash_by_id.remove(&id) else {
+                    continue;
+                };
+                for key in [(hash, true), (hash, false)] {
+                    if shared
+                        .by_hash
+                        .get(&key)
+                        .is_some_and(|data| data.mesh_id == id)
+                    {
+                        shared.by_hash.remove(&key);
+                    }
+                }
             }
+            // a model loading again replaces its labeled meshes in place, under ids other scenes
+            // may still draw, with unconverted data. Content paths name their content, so the
+            // data and its hash are the same: convert it again and keep the entry
+            AssetEvent::LoadedWithDependencies { id } => {
+                let Some(&hash) = shared.hash_by_id.get(&id) else {
+                    continue;
+                };
+                for visuals in [true, false] {
+                    let Some(data) = shared
+                        .by_hash
+                        .get(&(hash, visuals))
+                        .filter(|data| data.mesh_id == id)
+                    else {
+                        continue;
+                    };
+                    if let Some(mesh_data) = meshes.get_mut(id) {
+                        convert_mesh(mesh_data, visuals, data.is_skinned);
+                    }
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+/// Converts a loaded glTF mesh in place: joint weights normalized, joints and weights removed
+/// from an unskinned mesh (bevy crashes if an unskinned mesh has them, or a skinned one lacks
+/// them), and uploaded when drawn.
+/// A colliders part's meshes never reach the gpu.
+fn convert_mesh(mesh_data: &mut Mesh, visuals: bool, is_skinned: bool) {
+    mesh_data.normalize_joint_weights();
+    if visuals {
+        mesh_data.asset_usage |= RenderAssetUsages::RENDER_WORLD;
+    }
+    if !is_skinned {
+        mesh_data.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+        mesh_data.remove_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
     }
 }
 
@@ -1078,36 +1116,12 @@ impl NodeProcessing<'_, '_> {
                 }
                 (h_mesh, cached_data.clone())
             } else {
-                // fix up the mesh
                 let mesh_data = meshes.get_mut(h_gltf_mesh.0.id()).unwrap();
-                mesh_data.normalize_joint_weights();
-
-                // a colliders part's meshes never reach the gpu
-                if visuals {
-                    if maybe_hash.is_some() {
-                        // if we won't need the mesh data again, we can push it only to gpu
-                        mesh_data.asset_usage |= RenderAssetUsages::RENDER_WORLD;
-                    } else {
-                        // if we can't make a hash to reuse the mesh, we need to keep the data cpu-side as well,
-                        // to rebuild everything next time
-                        mesh_data.asset_usage |= RenderAssetUsages::RENDER_WORLD;
-                    }
-                }
-
                 let has_joints = mesh_data.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_some();
                 let has_weights = mesh_data.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_some();
                 let has_skin = maybe_skin.is_some();
                 let is_skinned = has_skin && has_joints && has_weights;
-
-                if !is_skinned {
-                    // bevy crashes if unskinned models have joints and weights, or if skinned models don't
-                    if has_joints {
-                        mesh_data.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
-                    }
-                    if has_weights {
-                        mesh_data.remove_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
-                    }
-                }
+                convert_mesh(mesh_data, visuals, is_skinned);
 
                 // a visuals part makes no colliders, so it builds no shape for them
                 let shape = colliders.then(|| collider_shape(mesh_data));

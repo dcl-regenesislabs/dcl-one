@@ -36,7 +36,8 @@ Annotations (all strings):
 |---|---|---|
 | `hosting.decentraland.org/room` | canonical LiveKit room name: `w1:…` for a world scene, `scene:<node realm>:<entity hash>` for Genesis City (below) | controller |
 | `hosting.decentraland.org/realm` | the realm name exactly as that realm's `/about` reports it (`configurations.realmName`), read by the controller | supervisor (`add-scene` `realm`), controller (grant `Realm`), collector |
-| `hosting.decentraland.org/scene-key` | the scene key of the legacy telemetry record shape | collector |
+| `hosting.decentraland.org/source` | the network the scene is hosted for: `dcl-one` (the only value today; `org` is reserved for decentraland.org scenes) | collector (`dcl.scene.source`) |
+| `hosting.decentraland.org/scene-key` | the scene key of the legacy telemetry record shape, unique only within its source | collector |
 | `hosting.decentraland.org/entity-hash` | entity hash (same as the label) | supervisor, collector |
 | `hosting.decentraland.org/urn` | `urn:decentraland:entity:<hash>?=&baseUrl=<content>/contents/` | supervisor (`add-scene` `urn`) |
 | `hosting.decentraland.org/base-parcel` | `x,y` | collector |
@@ -365,8 +366,11 @@ verifies the token as an OIDC token (signature against the cluster's issuer keys
 expiry), finds the pod by the request's source address, and requires the token's pod UID to match
 that pod. It does not call TokenReview, so a deleted pod's token stays valid until it expires: at
 most 10 minutes, since projected tokens last 600 s. The
-collector reads the annotations above for that pod and overwrites the scene key, realm, base
-parcel, entity hash and execution id on every record. Record shape and metric names follow the
+collector reads the annotations above for that pod and overwrites the scene source, scene key,
+realm, base parcel, entity hash and execution id on every record; a pod without a `source`
+annotation is recorded as `dcl-one`. The store keeps the source in its own column, ahead of the
+scene key in the sort keys, because a decentraland.org World and a dcl-one World of the same name
+share a scene key; readers bind both. Record shape and metric names follow the
 legacy telemetry schema (#2787), with one addition: every log and stats record carries
 `dcl.engine.start`, the engine run's `engineStart`, so records stay unique across engine restarts.
 The per-scene daily quota (lines and bytes, keyed by scene key) is not built yet. The proposal,

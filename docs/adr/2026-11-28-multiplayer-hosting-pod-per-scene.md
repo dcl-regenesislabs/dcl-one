@@ -114,7 +114,8 @@ before hosting arbitrary creators' scenes.
 **Telemetry.** The supervisor exports the scene's logs and stats over OTLP to a
 telemetry collector in the cluster. The collector alone holds the store's writer
 credentials and overwrites the scene labels on every record from the sending pod's
-identity. The per-scene daily quota is not built yet; the open proposal enforces
+identity, among them the scene's source (`dcl-one`, or `org` for a decentraland.org scene),
+which the store keeps next to the scene key because the two networks' keys can collide. The per-scene daily quota is not built yet; the open proposal enforces
 it in the store rather than in the collector. The store is its own ClickHouse
 instance in the cluster, not the legacy store, with the legacy tables and 7-day
 retention. The creator insights service reads it with reader credentials only (below).

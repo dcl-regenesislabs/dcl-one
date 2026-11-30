@@ -292,8 +292,8 @@ pub(crate) struct HostCommand {
     pub args: Vec<OsString>,
     /// The whole environment; `None` inherits the engine's.
     pub env: Option<Vec<(OsString, OsString)>>,
-    #[cfg(target_os = "linux")]
-    pub prefer_oom_eviction: bool,
+    /// The host is dedicated to one scene.
+    pub isolated: bool,
 }
 
 impl HostCommand {
@@ -318,20 +318,20 @@ impl HostCommand {
         if sandbox != SandboxMode::Off {
             args.extend(["--sandbox".into(), sandbox.as_str().into()]);
         }
-        // a sandboxed host, shared or not, can still open outbound connections, so it gets none
-        // of the engine's own settings
-        let env = (placement == Placement::PerScene || sandbox != SandboxMode::Off).then(|| {
-            let inherited = std::env::vars_os()
-                .filter(|(name, _)| scene_host_env_allows(name, sandbox == SandboxMode::Off));
-            inherited.collect()
-        });
-        Ok(Self {
+        let mut command = Self {
             program,
             args,
-            env,
-            #[cfg(target_os = "linux")]
-            prefer_oom_eviction: placement == Placement::PerScene,
-        })
+            env: None,
+            isolated: placement == Placement::PerScene,
+        };
+        // A sandboxed host can open outbound connections, so omit engine settings
+        // regardless of placement.
+        if command.isolated || sandbox != SandboxMode::Off {
+            let inherited = std::env::vars_os()
+                .filter(|(name, _)| scene_host_env_allows(name, sandbox == SandboxMode::Off));
+            command.env = Some(inherited.collect());
+        }
+        Ok(command)
     }
 }
 
@@ -387,7 +387,7 @@ impl Launch for ProcessLauncher {
             #[cfg(target_os = "linux")]
             {
                 let engine = std::process::id();
-                let prefer_oom_eviction = command.prefer_oom_eviction;
+                let isolated = command.isolated;
                 // SAFETY: only async-signal-safe calls between fork and exec
                 unsafe {
                     process.pre_exec(move || {
@@ -398,7 +398,7 @@ impl Launch for ProcessLauncher {
                             libc::_exit(1);
                         }
                         // Only an isolated scene host can be lost without ending its peers.
-                        if prefer_oom_eviction {
+                        if isolated {
                             let adj =
                                 libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY);
                             if adj >= 0 {

@@ -1,10 +1,9 @@
-// from: v2 ui3/src/marketplace/native-contract.ts (moved here; the old path is removed)
 // The versioned, same-document contract between the Explorer and the Shop runtime: no frame, cookies
 // or second login session. The host supplies its active identity and wallet provider; the runtime
 // navigates inside the Explorer's own route.
 
 import type { AuthIdentity } from "@web-core/auth/identity";
-import type { Eip1193Provider } from "../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 
 export type ShopHost = {
   identity: AuthIdentity | null;

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { shopFlags } from "@ui/shop/discovery/flags";
 import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
-import type { ShopHost } from "@ui/shop/native-contract";
+import type { ShopHost } from "./native-contract";
 
 import { mountShop } from "./native.client";
 

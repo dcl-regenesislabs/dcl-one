@@ -9,8 +9,7 @@ import {
 } from "react-router";
 
 import ShopChrome from "@ui/shop/discovery/frames/ShopChrome";
-import type { ShopHost } from "@ui/shop/native-contract";
-import { NativeShopContext } from "@ui/shop/native-context";
+import type { ShopHost } from "./native-contract";
 import { shopRouteObjects } from "@ui/shop/routes";
 import type { ShopWalletHost } from "@ui/shop/wallet/session";
 import type { AuthIdentity } from "@web-core/auth/identity";
@@ -82,17 +81,15 @@ function NativeLayout({ host }: { host: ShopHost }) {
     [host],
   );
   return (
-    <NativeShopContext.Provider value={true}>
-      <ChromeNavBridge>
-        <ShopProviders host={walletHost} services={services}>
-          <ShopChrome>
-            <div className="mk-native__view">
-              <Outlet />
-            </div>
-          </ShopChrome>
-        </ShopProviders>
-      </ChromeNavBridge>
-    </NativeShopContext.Provider>
+    <ChromeNavBridge>
+      <ShopProviders host={walletHost} services={services}>
+        <ShopChrome>
+          <div className="mk-native__view">
+            <Outlet />
+          </div>
+        </ShopChrome>
+      </ShopProviders>
+    </ChromeNavBridge>
   );
 }
 

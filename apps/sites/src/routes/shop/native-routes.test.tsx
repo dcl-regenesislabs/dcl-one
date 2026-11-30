@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import { CHAIN } from "@shop/model/chain";
 
-import type { ShopHost } from "@ui/shop/native-contract";
+import type { ShopHost } from "./native-contract";
 
 import { nativeShopRoutes } from "./native-routes";
 

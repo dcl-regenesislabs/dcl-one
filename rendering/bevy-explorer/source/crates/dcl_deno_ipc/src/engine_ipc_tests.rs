@@ -428,6 +428,41 @@ fn a_scene_over_its_reply_channel_limit_is_refused_alone() {
     assert!(!channels.is_ended(2));
 }
 
+#[test]
+fn host_reply_channel_capacity_is_released_only_after_engine_acknowledgement() {
+    let scene_limit = MAX_SCENE_IPC_CHANNELS as u64;
+    let mut channels = SceneChannels::default();
+    for scene in 0..15 {
+        let first_id = scene * scene_limit;
+        assert!(channels.open(scene, first_id..first_id + scene_limit));
+    }
+    let next_id = 15 * scene_limit;
+    assert!(!channels.open(15, next_id..next_id + 1));
+    assert!(channels.open(15, next_id..next_id));
+    assert!(channels.open_system(next_id..next_id + scene_limit));
+    assert!(!channels.open_system(next_id + scene_limit..next_id + scene_limit + 1));
+
+    assert_eq!(channels.end(0).len(), MAX_SCENE_IPC_CHANNELS);
+    assert!(!channels.open_system(next_id + scene_limit..next_id + scene_limit + 1));
+    channels.close(next_id);
+    assert!(channels.open_system(next_id + scene_limit..next_id + scene_limit + 1));
+}
+
+#[test]
+fn ending_a_scene_keeps_its_channels_charged_until_the_engine_closes_them() {
+    let scene_limit = MAX_SCENE_IPC_CHANNELS as u64;
+    let mut channels = SceneChannels::default();
+    for scene in 0..15 {
+        let first_id = scene * scene_limit;
+        assert!(channels.open(scene, first_id..first_id + scene_limit));
+    }
+    let next_id = 15 * scene_limit;
+    assert_eq!(channels.end(0).len(), MAX_SCENE_IPC_CHANNELS);
+    assert!(!channels.open(15, next_id..next_id + 1));
+    channels.close(0);
+    assert!(channels.open(15, next_id..next_id + 1));
+}
+
 fn subscription() -> (RpcCall, common::rpc::RpcStreamReceiver<String>) {
     let (sender, receiver) = RpcStreamSender::channel();
     (RpcCall::SubscribePlayerConnected { sender }, receiver)

@@ -172,6 +172,7 @@ async fn scene_ipc_out(
     mut close_rx: tokio::sync::mpsc::UnboundedReceiver<u64>,
     mut system_api_rx: tokio::sync::mpsc::UnboundedReceiver<SystemApi>,
 ) -> std::io::Result<()> {
+    let last_channel = || SCENE_IPC_CONTEXT.with_borrow(|ctx| ctx.as_ref().unwrap().next_id);
     loop {
         tokio::select! {
             scene_rx = scene_rx.recv() => {
@@ -183,7 +184,6 @@ async fn scene_ipc_out(
                 if SCENE_CHANNELS.with_borrow(|channels| channels.is_ended(scene)) {
                     continue;
                 }
-                let last_channel = || SCENE_IPC_CONTEXT.with_borrow(|ctx| ctx.as_ref().unwrap().next_id);
                 let before = last_channel();
                 let frame = rmp_encode(&SceneToEngine::SceneResponse(scene_id, response))
                     .map_err(std::io::Error::other)?;
@@ -193,7 +193,7 @@ async fn scene_ipc_out(
                     continue;
                 }
 
-                warn!("[{scene_id:?}] ended: it holds more than {MAX_SCENE_IPC_CHANNELS} open reply channels");
+                warn!("[{scene_id:?}] ended: scene or host reply channel limit reached");
                 let held = SCENE_CHANNELS.with_borrow_mut(|channels| channels.end(scene));
                 SCENE_IPC_CONTEXT.with_borrow_mut(|ctx| {
                     let registry = &mut ctx.as_mut().unwrap().registry;
@@ -205,7 +205,7 @@ async fn scene_ipc_out(
                     write_msg(&mut stream, &SceneToEngine::IpcMessage(id, IpcMessage::Closed)).await?;
                 }
                 let error = SceneResponse::Error(format!(
-                    "scene ended: more than {MAX_SCENE_IPC_CHANNELS} open reply channels"
+                    "scene ended: scene ({MAX_SCENE_IPC_CHANNELS}) or host reply channel limit reached"
                 ));
                 write_msg(&mut stream, &SceneToEngine::SceneResponse(scene_id, error)).await?;
                 dcl_deno::terminate_scene(scene_id);
@@ -216,7 +216,6 @@ async fn scene_ipc_out(
                     return Ok(());
                 };
 
-                SCENE_CHANNELS.with_borrow_mut(|channels| channels.close(close_id));
                 let was_open = SCENE_IPC_CONTEXT.with(|ctx| {
                     let mut ctx = ctx.borrow_mut();
                     let ctx = ctx.as_mut().unwrap();
@@ -232,7 +231,21 @@ async fn scene_ipc_out(
                     warn!("scene_ipc_out exit on system_api_rx closed");
                     return Ok(());
                 };
-                write_msg(&mut stream, &SceneToEngine::SystemApi(system_api)).await?;
+                let before = last_channel();
+                let frame = rmp_encode(&SceneToEngine::SystemApi(system_api))
+                    .map_err(std::io::Error::other)?;
+                let opened = before + 1..last_channel() + 1;
+                if SCENE_CHANNELS.with_borrow_mut(|channels| channels.open_system(opened.clone())) {
+                    write_frame(&mut stream, &frame).await?;
+                } else {
+                    warn!("system API request dropped: host reply channel limit reached");
+                    SCENE_IPC_CONTEXT.with_borrow_mut(|ctx| {
+                        let registry = &mut ctx.as_mut().unwrap().registry;
+                        for id in opened {
+                            registry.remove(&id);
+                        }
+                    });
+                }
             }
         }
     }

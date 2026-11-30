@@ -114,7 +114,7 @@ async fn main() -> anyhow::Result<()> {
     let controller = Arc::new(
         Controller::new(
             Pods::new(client, &cli.namespace),
-            PodTemplate::from_cli(&cli),
+            PodTemplate::from_cli(&cli)?,
             content,
             gatekeeper,
             Guards::new(
@@ -137,14 +137,12 @@ async fn main() -> anyhow::Result<()> {
         }),
     );
 
-    let nats = async_nats::connect(&cli.nats_url).await?;
-    let subscription = nats.subscribe(ROOM_EVENTS_SUBJECT).await?;
-    let consumer = tokio::spawn(
-        controller
-            .clone()
-            .consume(subscription, cli.event_concurrency as usize),
-    );
-    tokio::pin!(consumer);
+    // The room feed is retried here, never by exiting: the mint must stay up without NATS.
+    let consumer = tokio::spawn(consume_forever(
+        controller.clone(),
+        cli.nats_url.clone(),
+        cli.event_concurrency as usize,
+    ));
 
     let mut tick = tokio::time::interval(cli.reconcile_interval());
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -153,9 +151,6 @@ async fn main() -> anyhow::Result<()> {
     let outcome = loop {
         tokio::select! {
             _ = &mut shutdown => break Ok(()),
-            // Without the room feed the controller would only reconcile; the deployment
-            // restarts it instead.
-            _ = &mut consumer => break Err(anyhow::anyhow!("the room event subscription ended")),
             _ = tick.tick() => {}
         }
         // A signal ends a pass midway: every cluster call is idempotent or preconditioned.
@@ -180,6 +175,27 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("mints still in flight at shutdown");
     }
     outcome
+}
+
+/// How long the room feed waits before connecting again.
+const NATS_RETRY: Duration = Duration::from_secs(5);
+
+/// Subscribes to the room events and consumes them, reconnecting whenever the subscription
+/// ends or cannot be made; meanwhile reconciliation alone keeps rooms hosted.
+async fn consume_forever(controller: Arc<Controller>, url: String, concurrency: usize) {
+    loop {
+        match async_nats::connect(&url).await {
+            Ok(nats) => match nats.subscribe(ROOM_EVENTS_SUBJECT).await {
+                Ok(subscription) => {
+                    controller.clone().consume(subscription, concurrency).await;
+                    tracing::warn!("the room event subscription ended; subscribing again");
+                }
+                Err(error) => tracing::warn!(%error, "subscribing to the room events"),
+            },
+            Err(error) => tracing::warn!(%error, "connecting to NATS"),
+        }
+        tokio::time::sleep(NATS_RETRY).await;
+    }
 }
 
 /// Reads of the node's `/about` at startup, 5 s apart, before the controller gives up.

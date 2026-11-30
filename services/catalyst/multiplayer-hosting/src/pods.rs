@@ -94,7 +94,8 @@ pub fn log_budget(name: &str, raw: &str) -> Option<u32> {
 }
 
 impl PodTemplate {
-    pub fn from_cli(cli: &Cli) -> Self {
+    /// Refuses a configuration that gives scene engines no realm to boot into.
+    pub fn from_cli(cli: &Cli) -> anyhow::Result<Self> {
         let mut engine_args = vec![
             "--orchestrated".to_owned(),
             // No Pulse listener session without the controller's grant.
@@ -109,21 +110,18 @@ impl PodTemplate {
             .genesis_about_url
             .clone()
             .unwrap_or_else(|| default_genesis_about(&cli.content_url));
-        match realm_of_about(&about) {
-            Some(realm) => {
-                engine_args.push("--realm".to_owned());
-                engine_args.push(realm.to_owned());
-            }
-            None => tracing::warn!(
-                about,
-                "MULTIPLAYER_HOSTING_GENESIS_ABOUT_URL does not end in /about; scene engines get no realm"
-            ),
-        }
+        let realm = realm_of_about(&about).ok_or_else(|| {
+            anyhow::anyhow!(
+                "the Genesis about URL {about:?} does not end in /about: scene engines would get no realm"
+            )
+        })?;
+        engine_args.push("--realm".to_owned());
+        engine_args.push(realm.to_owned());
         for (service, url) in &cli.engine_service_urls.0 {
             engine_args.push(format!("--{service}"));
             engine_args.push(url.clone());
         }
-        Self {
+        Ok(Self {
             namespace: cli.namespace.clone(),
             service_account: cli.scene_service_account.clone(),
             engine_image: cli.engine_image.clone(),
@@ -147,7 +145,7 @@ impl PodTemplate {
                 "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINE_BYTES",
                 &cli.engine_log_max_line_bytes,
             ),
-        }
+        })
     }
 
     /// The engine container's command: `sh -c` redirecting to the FIFOs, then its arguments.
@@ -687,6 +685,7 @@ mod tests {
             ])
             .unwrap(),
         )
+        .unwrap()
     }
 
     fn assignment() -> Assignment {
@@ -764,7 +763,7 @@ mod tests {
     }
 
     fn realm_arg(args: &[&str]) -> Option<String> {
-        let template = PodTemplate::from_cli(&crate::config::tests::parse(args).unwrap());
+        let template = PodTemplate::from_cli(&crate::config::tests::parse(args).unwrap()).unwrap();
         let at = template.engine_args.iter().position(|a| a == "--realm")?;
         template.engine_args.get(at + 1).cloned()
     }
@@ -776,11 +775,13 @@ mod tests {
             realm_arg(&["--genesis-about-url", "https://node.example.org/about/"]).as_deref(),
             Some("https://node.example.org")
         );
-        // the engine appends `/about` itself: a URL it cannot be cut from gives no realm
-        assert_eq!(
-            realm_arg(&["--genesis-about-url", "https://node.example.org/status"]),
-            None
-        );
+        // the engine appends `/about` itself: a URL it cannot be cut from refuses to start
+        let cli = crate::config::tests::parse(&[
+            "--genesis-about-url",
+            "https://node.example.org/status",
+        ])
+        .unwrap();
+        assert!(PodTemplate::from_cli(&cli).is_err());
     }
 
     #[test]

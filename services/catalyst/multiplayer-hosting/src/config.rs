@@ -191,7 +191,8 @@ pub struct Cli {
     )]
     pub denied_world_names: String,
 
-    #[arg(long, env = "MULTIPLAYER_HOSTING_STORAGE_DELEGATION_TTL_MINUTES", default_value_t = 60, value_parser = clap::value_parser!(u64).range(10..=60))]
+    /// Not revoked on a stop: the default leaves margin under the 60-minute ceiling.
+    #[arg(long, env = "MULTIPLAYER_HOSTING_STORAGE_DELEGATION_TTL_MINUTES", default_value_t = 45, value_parser = clap::value_parser!(u64).range(10..=60))]
     pub storage_delegation_ttl_minutes: u64,
 
     /// credits-server refuses a claim expiring more than 16 minutes ahead.
@@ -536,7 +537,7 @@ pub(crate) mod tests {
         assert_eq!((cli.start_cap, cli.start_window_secs), (6, 60));
         assert_eq!(cli.max_scene_pods, 200);
         assert_eq!(cli.failure_cooldown_secs, 60);
-        assert_eq!(cli.storage_delegation_ttl_minutes, 60);
+        assert_eq!(cli.storage_delegation_ttl_minutes, 45);
         assert_eq!(cli.credits_delegation_ttl_minutes, 15);
         assert_eq!(cli.scene_service_account, "scene-pod");
         assert_eq!(cli.max_scene_parcels, 4096);

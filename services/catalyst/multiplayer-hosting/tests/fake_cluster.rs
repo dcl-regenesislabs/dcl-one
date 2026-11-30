@@ -454,7 +454,7 @@ async fn harness_on(node_realm: &str) -> Harness {
     let replica = || {
         Controller::new(
             Pods::new(client.clone(), NS),
-            PodTemplate::from_cli(&cli),
+            PodTemplate::from_cli(&cli).unwrap(),
             content.clone(),
             gatekeeper.clone(),
             Guards::new(

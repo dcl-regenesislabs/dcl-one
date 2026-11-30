@@ -97,6 +97,10 @@ baseline needs the frozen clock. Its contract is tier-1, in `library/ui/apps/hud
 navigation, the reminder, the detail, share and jump), `eventsStore.test.ts` and
 `eventFormat.test.ts`; the bridge's requests are in `src/test/bridgeEvents.test.ts`.
 
+Not yet baselined: the Credits balance (`features/credits`: the lobby's Credits button, which changes the `lobby`
+baseline in `?mock=1`, and the amount in the navigation bar's Shop panel). Its contract is tier-1:
+`library/ui/apps/hud/test/credits.test.tsx` and `shopPanel.test.tsx`.
+
 Not yet baselined: the integrated-GPU guide (`features/gate/IntegratedGpuGuide.tsx`, opened over the
 lobby or world when the pre-boot probe sees an Intel adapter on Windows; `?mock=1&gpuGuide=1` forces
 it). Its contract is tier-1: `library/ui/apps/hud/test/integratedGpuGuide.test.tsx`, `library/explorer-core/lib/integratedGpu.test.ts`.
@@ -569,6 +573,19 @@ preview socket; the engine relays it (`textureOptimization`, from `getTextureOpt
   through the session),
   `src/test/bridgeTextureOptimization.test.ts` (the relay).
 
+## Rewards
+
+A reward's two notifications, on every host. Expectations:
+
+- **`reward_in_progress`** opens the reward popup as it arrives (`features/rewards/RewardPopup.tsx`); its row
+  and its toast lead nowhere else.
+- **`reward_assignment`** (the reward reached the account): its row in the notifications panel, by click or
+  Enter, and its toast open the Backpack on Wearables (`notifications/summary.ts` `rewardTarget`). The toast
+  does not open the notifications panel. The Backpack is opened through `features/backpack/backpackOpener.ts`,
+  which the app sets once and the gift-received popup's GO TO BACKPACK uses too.
+- Tests: `library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx`, `notifications.toast.test.tsx`,
+  `rewardPopup*.test.tsx`. `?mock=1` delivers one of each a few seconds after the notifications are first read.
+
 ## Gallery (camera reel)
 
 The Gallery page and the passport's Photos tab (`library/ui/apps/hud/features/gallery`, bridge `domains/gallery.ts`).
@@ -600,6 +617,30 @@ Expectations:
   `hosted/gallery.page.test.tsx` (paging, failures, the menu and its actions),
   `profile.passport.test.tsx` (passport photos) and `reelGrid.test.tsx` (rows, virtualization, menu
   placement); here, `src/test/bridgeGallery.test.ts` (the bridge's requests and replies).
+
+## Credits
+
+The account's Credits, where the host can read the balance as the signed-in account (`@hud-host`'s `credits`: the
+Sites `/play` web shell; null here outside `?mock=1`, whose fake host answers a fixed 1250). Expectations:
+
+- **Where the balance shows:** the navigation bar's Shop panel, beside BUY CREDITS, and the lobby's top bar, as
+  a button before Notifications (`features/credits/useCredits.ts`). Whole Credits with no thousands separator.
+  Nothing shows for a guest, for nobody, on a failed read, or until the first answer.
+- **When it is read:** as its surface shows (the panel opening, the lobby mounting), and again when the host says
+  it may have changed: on `/play`, a purchase in the in-world Shop succeeding (once for each, and not for a NAME's
+  rehearsal), and the page becoming visible again (Credits bought on the site's page in another tab). One read at
+  a time: changes while one is on its way come to one more read after it. An amount already shown stays while it
+  is read again and when that read answers none (the host's answer for a read that failed too), and goes with the
+  account it was read for; a change of phase alone reads nothing.
+- **What the read costs the shell:** the lobby reads at every start, so before the Shop's code is loaded the shell
+  answers `shop.balance` without it (`apps/ui3/src/play/shell/shop/balance.ts`: no purchase code, dialog or wallet),
+  and nobody and a guest get their answer with nothing loaded at all (`shell/mount.ts`). Once the Shop is loaded it
+  answers, with the same read.
+- **BUY CREDITS and the lobby's Credits** open the site's credits page in a new tab (`openCreditsPage`). Neither
+  reports a click: no event name for it has been checked against mobile's.
+- Tests: `library/ui/apps/hud/test/credits.test.tsx`, `shopPanel.test.tsx`; the `/play` host's side in
+  `apps/ui3/src/play/test/creditsHost.test.ts`, `shellBalance.test.ts` and `shellMount.test.ts`. Both surfaces show
+  in `?mock=1`, whose guest is shown the fixed balance all the same.
 
 ## Map
 
@@ -697,6 +738,14 @@ Expectations:
   (`test/hosted/giftTransferPanel.test.tsx`).
 - **A `transfer_received` notification** opens the gift-received popup (`features/gifting/GiftReceivedPopup.tsx`),
   on every host: the item comes from the notification's token URI.
+- **Analytics** (`features/gifting/giftTracking.ts`): the host tells of each transfer by its token (`gifting.onTransfer`:
+  `started` as the player confirms it in the shell and again for each TRY AGAIN they confirm, then `sent`, `failed`, or
+  `cancelled` when the shell's dialog was closed before the wallet signed), and the HUD reports one event for each:
+  `sent_gift`, `successful_gift`, `failed_gift`, `canceled_gift`, with `item` (the item's urn, not the token's), `sender`,
+  `receiver` and `item_type` (`wearable` or `emote`, the picker's tab). The picker says what the gift is as it hands the
+  token over; a transfer of a token it did not hand over reports nothing. Closing on the confirm step reports nothing.
+- **Sound:** the `giftPopup` UI sound (`bridge-scene/src/domains/uiSound.ts`) plays once when a gift is sent and once
+  as the gift-received popup shows.
 - Tests: `library/ui/apps/hud/test/hosted/gift*.test.tsx`, `library/explorer-core/test/gift*.test.ts`,
   `src/test/bridgeGifting.test.ts`; the shell's side in `apps/ui3/src/play/test/giftShell.test.ts`, `giftGuard.test.ts`
   and `giftProtocol.test.ts`. The picker shows in `?mock=1`; the transfer panels are drawn by the `/play` shell.

@@ -12,7 +12,10 @@ use bevy::{
     platform::collections::HashMap,
     prelude::*,
     render::{
-        mesh::MeshAabb, primitives::Aabb, render_resource::ShaderRef, view::VisibilitySystems,
+        mesh::MeshAabb,
+        primitives::Aabb,
+        render_resource::{ShaderRef, TextureFormat},
+        view::VisibilitySystems,
     },
 };
 use bevy_console::ConsoleCommand;
@@ -24,6 +27,7 @@ use scene_runner::{initialize_scene::ScenePointers, vec3_to_parcel};
 use serde_json::json;
 
 use crate::{
+    mips::{add_mips, TexelKind},
     solids::prototype_solid,
     terrain::{TerrainSet, TerrainSurface},
 };
@@ -31,8 +35,8 @@ use layout::{
     hidden_by_occupancy, TreeLayout, TreeLayoutLoader, TreeLayouts, GENESIS_LABEL, WORLDS_LABEL,
 };
 use material::{
-    add_mips, stone_material, surface_material, StoneMaterial, Surface, SurfaceMaterial,
-    TreeMaterial, TreeSway, ALL_SURFACES,
+    stone_material, surface_material, StoneMaterial, Surface, SurfaceMaterial, TreeMaterial,
+    TreeSway, ALL_SURFACES,
 };
 use prototypes::PROTOTYPES;
 
@@ -239,8 +243,12 @@ fn add_texture_mips(
             continue;
         }
         if let Some(image) = images.get_mut(*id) {
-            if !add_mips(image) {
-                warn!("landscape tree texture {id} is not square RGBA8; drawn without mips");
+            let kind = match image.texture_descriptor.format {
+                TextureFormat::Rgba8UnormSrgb => TexelKind::Colour,
+                _ => TexelKind::Data,
+            };
+            if !add_mips(image, kind) {
+                warn!("landscape tree texture {id} is not plain RGBA8; drawn without mips");
             }
             image.asset_usage = RenderAssetUsages::RENDER_WORLD;
         }
@@ -291,8 +299,9 @@ fn dress_trees(
     }
 }
 
-/// Whether the trees and bushes sway. Still, they stand in their rest pose, so two frames of them
-/// agree whenever they were taken (the end-to-end suite's visual references need that).
+/// Whether the trees, bushes, grass, flowers and reeds sway. Still, they stand in their rest pose,
+/// so two frames of them agree whenever they were taken (the end-to-end suite's visual references
+/// need that).
 #[derive(Resource)]
 pub(crate) struct TreeWind(pub(crate) bool);
 
@@ -302,7 +311,7 @@ impl Default for TreeWind {
     }
 }
 
-/// Read or set whether the landscape's trees and bushes sway in the wind.
+/// Read or set whether the landscape's trees, bushes, grass, flowers and reeds sway in the wind.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/tree_wind")]
 struct TreeWindCommand {

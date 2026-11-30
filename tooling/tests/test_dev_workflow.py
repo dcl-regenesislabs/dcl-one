@@ -498,6 +498,16 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             {'id': 29, 'ref': 'refs/heads/main', 'key': native('test', '2')},
             {'id': 30, 'ref': 'refs/pull/11/merge', 'key': native('relay-wake', '1')},
             {'id': 31, 'ref': 'refs/pull/11/merge', 'key': native('relay-wake', '2')},
+            # The optimised web target keeps its newest generation per ref, by creation time and
+            # not by id. The patch bases and the image bundles share its prefix without being
+            # generations of it: only a key that is the prefix and a digest belongs to the family.
+            {'id': 32, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-' + 'a' * 64,
+             'created_at': '2026-01-02T00:00:00Z'},
+            {'id': 33, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-' + 'b' * 64,
+             'created_at': '2026-01-01T00:00:00Z'},
+            {'id': 34, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-patch-bases-' + 'a' * 64},
+            {'id': 35, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-image-linux-arm64-' + 'c' * 40,
+             'created_at': '2026-01-03T00:00:00Z'},
         ]
         with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'schedule', 'PR_NUMBER': '',
                                      'GITHUB_REPOSITORY': 'decentraland/dcl-one'}), \
@@ -518,6 +528,7 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             'repos/decentraland/dcl-one/actions/caches/26',
             'repos/decentraland/dcl-one/actions/caches/28',
             'repos/decentraland/dcl-one/actions/caches/30',
+            'repos/decentraland/dcl-one/actions/caches/33',
         ])
         self.assertEqual(sum('graphql' in call.args[0] for call in cli.call_args_list), 1)
 

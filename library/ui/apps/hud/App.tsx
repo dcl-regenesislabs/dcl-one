@@ -16,7 +16,7 @@ import { NotificationToastHost } from './features/notifications/NotificationToas
 import { SkyboxMenu } from './features/skybox/SkyboxMenu'
 import { EmotesWheel } from './features/emotes/EmotesWheel'
 import { BackpackPage } from './features/backpack/BackpackPage'
-import { setGiftBackpackOpener } from './features/gifting/GiftReceivedPopup'
+import { setBackpackOpener } from './features/backpack/backpackOpener'
 import { CommunitiesPage } from './features/communities/CommunitiesPage'
 import { MapPage } from './features/map/MapPage'
 import { PlacesPage } from './features/places/PlacesPage'
@@ -72,6 +72,7 @@ import { openEntryParamsDialog } from './features/gate/EntryParamsDialog'
 import { EDITOR_BUILD, editorOffered, FEATURES_PARAM } from '@explorer-core/features/editorHost/config'
 import { EditorOffered } from './features/editorHost/EditorOffered'
 import { useTipEmote } from './features/donate/useDonate'
+import { useGiftTransfers } from './features/gifting/giftTracking'
 // The scene editor's host and Create page: loaded once Create is first opened. lazy() keeps a
 // failed load, so a crash swaps in a fresh one for the next open.
 const loadEditorHost = () => lazy(() => import('./features/editorHost/EditorHost'))
@@ -261,6 +262,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
   const session = useEngineSession(createDriver, { purchaseSceneItem: host.purchaseSceneItem })
   // The tip emote once the host says a tip was sent (Donate, where the host can sign one).
   useTipEmote(session.emotes.play)
+  useGiftTransfers(session.profile.data?.address, session.playSound)
   // The signed-in account the places discovery reads for its favourites, once the profile names it.
   const discoveryAccount = session.profile.data?.address
   // mounted for good once wanted: `?editor`, or Create opened
@@ -377,16 +379,16 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
   useEffect(() => {
     if (!session.backpack.open) setBackpackTab('wearables')
   }, [session.backpack.open])
-  // A gift-received popup's GO TO BACKPACK opens the Backpack on the gift's tab.
+  // A gift-received popup's GO TO BACKPACK opens the Backpack on the gift's tab, and a reward's notification on Wearables.
   // Read through a ref: the session's backpack is a new object each render, and the opener is set once.
   const backpackRef = useRef(session.backpack)
   backpackRef.current = session.backpack
   useEffect(() => {
-    setGiftBackpackOpener((tab) => {
+    setBackpackOpener((tab) => {
       setBackpackTab(tab)
       if (!backpackRef.current.open) backpackRef.current.toggle()
     })
-    return () => setGiftBackpackOpener(null)
+    return () => setBackpackOpener(null)
   }, [])
   // Open MY OWN passport (Sidebar profile icon + the menu's "View Profile") — same popup the profile
   // card opens for others.

@@ -187,7 +187,7 @@ pub(super) async fn names_page_if_admitted(
         names: true,
         ..Default::default()
     };
-    let mut conn = match open_read_conn(&state.pool, state.land_network(), f, sources).await {
+    let mut conn = match open_read_conn(state, f, sources).await {
         Ok(conn) => conn,
         Err(ReadConnError::NftUnavailable(source, m)) => {
             return Ok(NamesPage::NotAdmitted(unavailable(source, &m)));
@@ -366,11 +366,11 @@ enum ReadConnError {
 /// LAND), else a read-only snapshot; on either the nft index is checked
 /// again ([`check_nft`]).
 async fn open_read_conn(
-    pool: &PgPool,
-    land: Option<LandNetwork>,
+    state: &MarketplaceState,
     f: &NftFilters,
     sources: Sources,
 ) -> Result<ReadConn, ReadConnError> {
+    let (pool, land) = (&state.pool, state.land_network());
     let mut conn = if sources.land {
         let Some(net) = land else {
             return Err(ReadConnError::LandUnavailable);
@@ -396,6 +396,7 @@ async fn open_read_conn(
         land.map(Catalogue::from_land).unwrap_or(Catalogue::Mainnet),
         f,
         sources,
+        state,
     )
     .await
     .map_err(|e| match e {
@@ -408,12 +409,11 @@ async fn open_read_conn(
 /// [`open_read_conn`] for a route: an index that is not ready answers its
 /// unavailable envelope.
 async fn read_conn(
-    pool: &PgPool,
-    land: Option<LandNetwork>,
+    state: &MarketplaceState,
     f: &NftFilters,
     sources: Sources,
 ) -> Result<ReadConn, Response> {
-    open_read_conn(pool, land, f, sources)
+    open_read_conn(state, f, sources)
         .await
         .map_err(|e| match e {
             ReadConnError::LandUnavailable => land_unavailable(),
@@ -445,11 +445,28 @@ async fn check_nft(
     catalogue: Catalogue,
     f: &NftFilters,
     sources: Sources,
+    state: &MarketplaceState,
 ) -> Result<(), owned_items::ReadError> {
     let (collections, others) = nft_networks(f, sources);
     let now = Utc::now();
-    owned_items::check(conn, catalogue, &collections, Rule::Fresh, true, now).await?;
-    owned_items::check(conn, catalogue, &others, Rule::Fresh, false, now).await
+    owned_items::check(
+        conn,
+        catalogue,
+        &collections,
+        Rule::Fresh,
+        owned_items::Naming::Items(state),
+        now,
+    )
+    .await?;
+    owned_items::check(
+        conn,
+        catalogue,
+        &others,
+        Rule::Fresh,
+        owned_items::Naming::Ownership,
+        now,
+    )
+    .await
 }
 
 /// The LAND publication was withdrawn before the NFT histogram snapshot.
@@ -493,11 +510,11 @@ pub(crate) fn nft_prices_not_ready(e: &str) -> Option<(Source, &str)> {
 /// `Err(envelope)` unless every index `sources` needs for `f` is published;
 /// LAND reads the index of `land`'s registries (`ETH_NETWORK`'s).
 pub async fn require_ready(
-    pool: &PgPool,
-    land: Option<LandNetwork>,
+    state: &MarketplaceState,
     f: &NftFilters,
     sources: Sources,
 ) -> Result<(), Response> {
+    let (pool, land) = (&state.pool, state.land_network());
     let checked = async {
         let mut conn = pool.acquire().await?;
         check_nft(
@@ -505,6 +522,7 @@ pub async fn require_ready(
             land.map(Catalogue::from_land).unwrap_or(Catalogue::Mainnet),
             f,
             sources,
+            state,
         )
         .await
     };
@@ -1189,7 +1207,7 @@ async fn require_sources(
     f: &NftFilters,
     sources: Sources,
 ) -> Result<(), Response> {
-    require_ready(&state.pool, state.land_network(), f, sources).await?;
+    require_ready(state, f, sources).await?;
     if needs_orders(f) {
         super::trades::require_ready(state).await?;
     }
@@ -2061,7 +2079,7 @@ pub(super) async fn land_page_snapshot(
     sources: Sources,
     now: chrono::DateTime<Utc>,
 ) -> Result<ReadConn, Response> {
-    let mut conn = read_conn(&state.pool, state.land_network(), f, sources).await?;
+    let mut conn = read_conn(state, f, sources).await?;
     if sources.land && state.settings.catalogue() == Catalogue::Testnet {
         super::rentals::require_sepolia_listings(&mut conn).await?;
     }
@@ -2136,11 +2154,11 @@ pub(super) async fn indexed_page(
     }
     // The page and optional source decisions use one publication snapshot.
     let land = state.land_network();
-    let mut conn = match open_read_conn(&state.pool, land, f, sources).await {
+    let mut conn = match open_read_conn(state, f, sources).await {
         Ok(conn) => conn,
         Err(ReadConnError::LandUnavailable) => {
             // Preserve the NFT refusal first when both are unavailable.
-            require_ready(&state.pool, land, f, sources).await?;
+            require_ready(state, f, sources).await?;
             return Err(land_unavailable());
         }
         Err(ReadConnError::NftUnavailable(source, m)) => return Err(unavailable(source, &m)),
@@ -2327,8 +2345,7 @@ pub(crate) async fn prices_read(
 ) -> Result<PricesRead, String> {
     let f = on_sale(f);
     let sources = sources_for(&f);
-    let land = state.land_network();
-    let conn = open_read_conn(&state.pool, land, &f, sources)
+    let conn = open_read_conn(state, &f, sources)
         .await
         .map_err(|e| match e {
             ReadConnError::LandUnavailable => NFT_PRICES_LAND_UNAVAILABLE.to_string(),
@@ -2408,7 +2425,7 @@ pub async fn estate_sizes(state: &MarketplaceState, f: &NftFilters) -> Result<Hi
     };
     require_sources(state, &f, sources).await?;
     let land = state.land_network();
-    let mut conn = read_conn(&state.pool, land, &f, sources).await?;
+    let mut conn = read_conn(state, &f, sources).await?;
     let mut b = Builder::new();
     let ctes = build_candidates(
         &mut b,
@@ -2593,7 +2610,12 @@ mod tests {
             return;
         };
         let pool = own.pool.clone();
-        let mut conn = open_read_conn(&pool, None, &NftFilters::default(), Sources::default())
+        let node = MarketplaceState::new(
+            pool.clone(),
+            crate::http::Outbound::for_tests(),
+            crate::market::Settings::for_tests(),
+        );
+        let mut conn = open_read_conn(&node, &NftFilters::default(), Sources::default())
             .await
             .unwrap_or_else(|_| panic!("a read of no source opens"));
         let bound: String = sqlx::query_scalar("SELECT current_setting('statement_timeout')")

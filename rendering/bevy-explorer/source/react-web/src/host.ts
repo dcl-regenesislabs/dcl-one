@@ -8,6 +8,7 @@ import { acceptedEntryParams, entryRealm, unrecognisedEntryParams } from './lib/
 import { untrustedLaunchParams } from './lib/launchGate'
 import { PAGE_DIR, publicUrl } from './lib/publicUrl'
 import { engineLaunch, seedBridgeSession } from './lib/engineLaunch'
+import { mockCredits } from './lib/mockCredits'
 import { mockGifting } from './lib/mockGifting'
 
 /** Site pages follow the domain the Explorer runs against (`?baseDomain=`, decentraland.org by default). */
@@ -23,6 +24,8 @@ const donations: HudHost['donations'] = null
 /** No Gift: this HUD's page holds no wallet that can sign a transfer. The mock HUD (?mock=1) fakes one, so the
  *  picker can be seen without an engine. */
 const gifting: HudHost['gifting'] = new URLSearchParams(location.search).get('mock') === '1' ? mockGifting : null
+/** No Credits balance: this HUD's page has no shell to sign the read. The mock HUD (?mock=1) shows a fixed one. */
+const credits: HudHost['credits'] = new URLSearchParams(location.search).get('mock') === '1' ? mockCredits : null
 /** This page's shell never asks before the page goes. */
 const CAN_ASK_BEFORE_LEAVING = false
 const siteRevision: HudHost['siteRevision'] = () => null
@@ -54,7 +57,7 @@ const BUILD_VERSION: string | null = (typeof __HUD_BUILD__ !== 'undefined' && __
 const exitUrl = (): string => 'https://decentraland.org'
 
 
-export { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, CAN_ASK_BEFORE_LEAVING, donations, gifting, siteRevision, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, gatewaySignedPath, siteUrl, checkoutSiteUrl, unattendedRun }
+export { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, CAN_ASK_BEFORE_LEAVING, donations, gifting, credits, siteRevision, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, gatewaySignedPath, siteUrl, checkoutSiteUrl, unattendedRun }
 
-const host: HudHost = { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, CAN_ASK_BEFORE_LEAVING, donations, gifting, siteRevision, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, gatewaySignedPath, siteUrl, checkoutSiteUrl, unattendedRun }
+const host: HudHost = { acceptedEntryParams, BUILD_VERSION, exitUrl, hostEntryParams, unrecognisedEntryParams, untrustedLaunchParams, BASE_DOMAIN, bootMode, engineExited, engineLaunch, seedBridgeSession, DEFAULT_REALM, entryRealm, IN_WORLD_SHOP, CAN_ASK_BEFORE_LEAVING, donations, gifting, credits, siteRevision, isNativeHud, nativeProfileImage, ownShopItemUrl, PAGE_DIR, publicUrl, serviceUrl, gatewaySignedPath, siteUrl, checkoutSiteUrl, unattendedRun }
 void host

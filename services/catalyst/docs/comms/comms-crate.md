@@ -698,7 +698,11 @@ pull requests; none is merged yet.
 right to create pods in the scenes namespace only.
 - It starts a pod on the first join for a scene with `authoritativeMultiplayer`, keyed by
   canonical room and entity hash; the pod name is derived from both, so two replicas cannot
-  start the same scene twice. A redeploy is a new entity hash: a new pod, and the old one drains.
+  start the same scene twice. A Genesis City room is `scene:<REALM_NAME>:<hash>`: the controller
+  reads the node's realm name from its `/about` once at startup
+  (`MULTIPLAYER_HOSTING_GENESIS_ABOUT_URL`) and hosts no other shared realm, `scene:main:` on a
+  node named otherwise included; `main` stays Genesis City's id on the gatekeeper's routes. A
+  redeploy is a new entity hash: a new pod, and the old one drains.
 - It stops a pod 60 s (configurable) after its room empties and drains every pod of an undeployed scene.
 - It keeps no state of its own. On start it rebuilds from the scene pods in the cluster; each pod
   carries its scene key, realm, base parcel, entity hash and execution id, and the time its room

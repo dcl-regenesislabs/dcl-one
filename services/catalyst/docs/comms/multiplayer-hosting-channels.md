@@ -34,7 +34,7 @@ Annotations (all strings):
 
 | Annotation | Value | Read by |
 |---|---|---|
-| `hosting.decentraland.org/room` | canonical LiveKit room name | controller |
+| `hosting.decentraland.org/room` | canonical LiveKit room name: `w1:…` for a world scene, `scene:<node realm>:<entity hash>` for Genesis City (below) | controller |
 | `hosting.decentraland.org/realm` | the realm name exactly as that realm's `/about` reports it (`configurations.realmName`), read by the controller | supervisor (`add-scene` `realm`), controller (grant `Realm`), collector |
 | `hosting.decentraland.org/scene-key` | the scene key of the legacy telemetry record shape | collector |
 | `hosting.decentraland.org/entity-hash` | entity hash (same as the label) | supervisor, collector |
@@ -46,6 +46,15 @@ Annotations (all strings):
 | `hosting.decentraland.org/engine-image` | the engine image, the full digest-pinned reference, written at creation, never patched | controller (mint image check) |
 | `hosting.decentraland.org/supervisor-image` | the supervisor image, the full digest-pinned reference, written at creation, never patched | controller (mint image check) |
 | `hosting.decentraland.org/failed-at` | RFC 3339 time, in milliseconds, the controller found the pod failed or stuck; added once, never changed, absent on a healthy pod | controller (failure cooldown, mint refusal) |
+
+Genesis City's node realm is the node's `REALM_NAME` (default `main`), the
+`configurations.realmName` of its `/about`, which players sign: its scene rooms are
+`scene:<REALM_NAME>:<entity hash>`. The controller reads it once at startup and refuses to start
+on a name no room can carry (empty, a world name, a `:`, surrounding whitespace); a changed
+`REALM_NAME` needs a controller restart, which stops the pods of rooms named with the old one.
+`main` stays Genesis City's id everywhere else: the allow list, storage, the scene key and the
+gatekeeper's scene room routes. A `scene:main:<hash>` room on a node named otherwise, or any
+other realm a player names, is never hosted.
 
 The supervisor uses the annotations only to build `add-scene` and its local logs. Every
 credential decision is made by the controller from the pod object, never from what the
@@ -106,7 +115,8 @@ a stale UID is refused.
 ```
 
 - `roomAdapter`: the controller obtains it from the gatekeeper's `POST /get-server-scene-adapter`,
-  signed with the authoritative key, for the pod's room.
+  signed with the authoritative key, for the pod's room: the signed `realmName` is the world's
+  name, or for Genesis City the node's realm name.
 - `storageDelegation`: the existing world-storage delegation envelope
   (`rendering/bevy-explorer/source/crates/wallet/src/delegation.rs`: base64 JSON `{ v: 1, ephemeral, scope }`), 60-minute expiry, for
   the pod's world, scene and base parcel.

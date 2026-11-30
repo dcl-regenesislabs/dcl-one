@@ -246,11 +246,9 @@ impl Controller {
                         self.higher_hold_seconds
                     };
                     self.higher_hold_until = now + hold;
-                } else if self.lower_further(now, from_steps, from_ms)
-                    && !limits.refresh_known
-                    && !self.descent_helped
-                {
-                    self.learn_display_rate(from_ms, limits.target_ms);
+                } else {
+                    // a rung helped to reach this phase, so the frame's period is not the display's
+                    self.lower_further(now, from_steps, from_ms);
                 }
             }
             Phase::TryingHigher { from_ms } => {

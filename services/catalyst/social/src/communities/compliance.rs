@@ -117,7 +117,7 @@ pub(crate) fn request_body(model: &str, content: Content<'_>) -> Value {
     } else {
         json!(text)
     };
-    json!({"model":model,"instructions":SYSTEM_PROMPT,"input":input,"text":{"format":{"type":"json_schema","name":"ComplianceValidationResult","schema":serde_json::from_str::<Value>(SCHEMA).unwrap()}}})
+    json!({"model":model,"instructions":SYSTEM_PROMPT,"input":input,"text":{"format":{"type":"json_schema","name":"ComplianceValidationResult","schema":serde_json::from_str::<Value>(SCHEMA).expect("SCHEMA is a JSON literal")}}})
 }
 
 // Operational bound on the whole provider effect, as `referral_slack`'s
@@ -304,8 +304,10 @@ fn retry_delay(attempt: u32, headers: Option<&reqwest::header::HeaderMap>) -> Du
                 .and_then(|s| {
                     s.parse::<f64>().map(|n| n * 1000.0).ok().or_else(|| {
                         chrono::DateTime::parse_from_rfc2822(s).ok().map(|date| {
-                            (date.with_timezone(&chrono::Utc) - chrono::Utc::now())
-                                .num_milliseconds() as f64
+                            crate::casts::approx_f64(
+                                (date.with_timezone(&chrono::Utc) - chrono::Utc::now())
+                                    .num_milliseconds(),
+                            )
                         })
                     })
                 })
@@ -314,8 +316,11 @@ fn retry_delay(attempt: u32, headers: Option<&reqwest::header::HeaderMap>) -> Du
             return Duration::from_secs_f64(ms / 1000.0);
         }
     }
-    let jitter = 1.0 - (uuid::Uuid::new_v4().as_u128() as u64 as f64 / u64::MAX as f64) * 0.25;
-    Duration::from_secs_f64(0.5 * 2f64.powi(attempt as i32) * jitter)
+    let low = uuid::Uuid::new_v4().as_u64_pair().1;
+    let jitter =
+        1.0 - (crate::casts::approx_u64_f64(low) / crate::casts::approx_u64_f64(u64::MAX)) * 0.25;
+    let exponent = i32::try_from(attempt).unwrap_or(i32::MAX);
+    Duration::from_secs_f64(0.5 * 2f64.powi(exponent) * jitter)
 }
 fn truthy(value: &Value) -> bool {
     match value {
@@ -484,8 +489,8 @@ impl super::State {
         let cached:Option<Value>=sqlx::query_scalar("SELECT result FROM social.community_compliance_cache WHERE model=$1 AND input_hash=$2 AND expires_at>timezone('UTC',now())").bind(model).bind(hash.as_slice()).fetch_optional(&self.pool).await.map_err(|error|{tracing::error!(%error,"community compliance cache read failed");CommError::Internal})?;
         let result = if let Some(value) = cached {
             let result = ResultValue::from_value(value).map_err(unavailable)?;
-            metrics::counter!("ai_compliance_validation_total", "result" => if result.is_compliant { "compliant_cached" } else { "non-compliant_cached" }).increment(1);
-            metrics::histogram!("ai_compliance_validation_duration_seconds")
+            dcl_metrics::counter!("ai_compliance_validation_total", "result" => if result.is_compliant { "compliant_cached" } else { "non-compliant_cached" }).increment(1);
+            dcl_metrics::histogram!("ai_compliance_validation_duration_seconds")
                 .record(started.elapsed().as_secs_f64());
             result
         } else {
@@ -493,23 +498,23 @@ impl super::State {
                 .compliance
                 .get_or_init(|| Adapter::new(self.settings.compliance.clone()));
             let adapter = adapter.as_ref().map_err(|error| {
-                metrics::counter!("ai_compliance_validation_total", "result" => "failed")
+                dcl_metrics::counter!("ai_compliance_validation_total", "result" => "failed")
                     .increment(1);
                 unavailable(format!(
                     "Unexpected error during compliance validation: {error}"
                 ))
             })?;
             let result = adapter.validate_bounded(content).await.map_err(|error| {
-                metrics::counter!("ai_compliance_validation_total", "result" => "failed")
+                dcl_metrics::counter!("ai_compliance_validation_total", "result" => "failed")
                     .increment(1);
                 unavailable(error)
             })?;
-            metrics::histogram!("ai_compliance_validation_duration_seconds")
+            dcl_metrics::histogram!("ai_compliance_validation_duration_seconds")
                 .record(started.elapsed().as_secs_f64());
-            metrics::counter!("ai_compliance_validation_total", "result" => if result.is_compliant { "compliant" } else { "non-compliant" }).increment(1);
+            dcl_metrics::counter!("ai_compliance_validation_total", "result" => if result.is_compliant { "compliant" } else { "non-compliant" }).increment(1);
             sqlx::query("INSERT INTO social.community_compliance_cache(model,input_hash,result,expires_at) VALUES($1,$2,$3,timezone('UTC',now())+interval '2 hours') ON CONFLICT(model,input_hash) DO UPDATE SET result=EXCLUDED.result,expires_at=EXCLUDED.expires_at")
-                .bind(model).bind(hash.as_slice()).bind(serde_json::to_value(&result).unwrap()).execute(&self.pool).await.map_err(|error| {
-                    metrics::counter!("ai_compliance_validation_total", "result" => "failed").increment(1);
+                .bind(model).bind(hash.as_slice()).bind(serde_json::to_value(&result).expect("a compliance result is plain data")).execute(&self.pool).await.map_err(|error| {
+                    dcl_metrics::counter!("ai_compliance_validation_total", "result" => "failed").increment(1);
                     unavailable(format!("Unexpected error during compliance validation: {error}"))
                 })?;
             result
@@ -531,4 +536,8 @@ pub fn spawn_job(state: &Arc<super::State>, jobs: &crate::jobs::Jobs) {
 
 #[cfg(test)]
 #[path = "compliance_transport_tests.rs"]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "test fixtures use small literal values"
+)]
 mod transport_tests;

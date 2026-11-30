@@ -19,13 +19,13 @@ import {
   SiteLayout,
   ChromeAuthContext,
   type ChromeAuth,
-  ChromeNavContext,
 } from "@dcl/one-ui";
-import DclTopBar from "@ui/web/frames/DclTopBar";
 import { forgetSignIn, recordSignIn } from "@/data/lib/auth/signin-kind";
 import { setIdentity } from "@/data/lib/auth/session";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import ChromeNavBridge from "./ChromeNavBridge";
+import SitesTopBar from "./SitesTopBar";
+import SitesLayout from "./SitesLayout";
 
 vi.hoisted(() => {
   Object.assign(window, {
@@ -44,7 +44,7 @@ vi.mock("@ui/shop/checkout/lib/mana", async (importOriginal) => ({
 let baseAuth: ChromeAuth;
 function Host({
   auth = baseAuth,
-  children = <DclTopBar active="shop" />,
+  children = <SitesTopBar active="shop" />,
   pathname = "/shop",
   locale = "en",
 }: {
@@ -142,6 +142,21 @@ function pendingWalletRead() {
 type Menu = ReturnType<typeof within>;
 
 describe("Sites native chrome integration", () => {
+  describe("when the visitor switches to Spanish on Events", () => {
+    beforeEach(() => {
+      render(<Host pathname="/events" locale="es"><SitesLayout active="whatson">Events content</SitesLayout></Host>);
+    });
+
+    it("should localize the shared skip link", () => {
+      expect(screen.getByRole("link", { name: "Saltar al contenido" })).toBeTruthy();
+    });
+
+    it("should localize the navigation and keep the Events link active", () => {
+      fireEvent.click(screen.getByRole("button", { name: "Descubrir" }));
+      expect(screen.getByRole("link", { name: "Eventos" }).getAttribute("aria-current")).toBe("page");
+    });
+  });
+
   describe("when the visitor is signed out", () => {
     beforeEach(() => {
       render(<Host />);
@@ -345,7 +360,7 @@ describe("Sites native chrome integration", () => {
 
     beforeEach(() => {
       render(
-        <Host pathname="/events" children={<DclTopBar active="events" />} />,
+        <Host pathname="/events" children={<SitesTopBar active="events" />} />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
       menu = within(screen.getByRole("dialog", { name: "Menu" }));
@@ -373,7 +388,7 @@ describe("Sites native chrome integration", () => {
           <Host
             pathname="/places"
             auth={{ ...baseAuth, signedIn, account: signedIn ? "0xa" : "" }}
-            children={<DclTopBar active="explore" />}
+            children={<SitesTopBar active="explore" />}
           />,
         );
         fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
@@ -415,7 +430,7 @@ describe("Sites native chrome integration", () => {
                 </button>
               )}
               navigation={
-                <DclTopBar
+                <SitesTopBar
                   balances={<a href="/shop/credits">Real credits</a>}
                   accountControl={<button>Host account</button>}
                 />
@@ -543,28 +558,6 @@ describe("Sites native chrome integration", () => {
       });
     });
   });
-
-  describe("when the standalone chrome is its own nav renderer", () => {
-    beforeEach(() => {
-      render(
-        <MemoryRouter>
-          <ChromeNavContext.Provider value={{ TopBar: DclTopBar }}>
-            <DclTopBar />
-          </ChromeNavContext.Provider>
-        </MemoryRouter>,
-      );
-    });
-
-    it("should keep the standalone banner", () => {
-      expect(screen.getByRole("banner")).toBeTruthy();
-    });
-
-    it("should refuse the self-recursive renderer and keep the standalone navigation toggle", () => {
-      expect(
-        screen.getByRole("button", { name: "Toggle navigation menu" }),
-      ).toBeTruthy();
-    });
-  });
 });
 
 describe("when a Sites page reports its area", () => {
@@ -576,7 +569,7 @@ describe("when a Sites page reports its area", () => {
     "and the area is %s on %s",
     (area, path, item, other) => {
       beforeEach(() => {
-        render(<Host pathname={path} children={<DclTopBar active={area} />} />);
+        render(<Host pathname={path} children={<SitesTopBar active={area} />} />);
         const discover = screen.getByRole("button", { name: "Discover" });
         fireEvent.click(discover);
       });
@@ -598,7 +591,7 @@ describe("when a Sites page reports its area", () => {
   describe("and the area is outside the navigation", () => {
     beforeEach(() => {
       render(
-        <Host pathname="/social/" children={<DclTopBar active="social" />} />,
+        <Host pathname="/social/" children={<SitesTopBar active="social" />} />,
       );
     });
 
@@ -697,6 +690,70 @@ describe("when Nav Profile reads the matching browser wallet", () => {
 
     it("should show the wallet network control", async () => {
       expect(await screen.findByRole("combobox", { name: "Red de la billetera" })).toBeTruthy();
+    });
+
+    describe("and Polygon is chosen", () => {
+      let select: HTMLSelectElement;
+      let polygon: string;
+      let answerSwitch: (outcome: "switch" | "refuse") => void;
+
+      beforeEach(async () => {
+        select = (await screen.findByRole("combobox", { name: "Red de la billetera" })) as HTMLSelectElement;
+        polygon = within(select).getByRole("option", { name: "Polygon" }).getAttribute("value")!;
+        let chain = "0x1";
+        request.mockImplementation(async ({ method }: { method: string }) => {
+          if (method === "eth_accounts") return [checksummedAccount];
+          if (method === "eth_chainId") return chain;
+          if (method === "wallet_switchEthereumChain") {
+            return new Promise((resolve, reject) => {
+              answerSwitch = (outcome) => {
+                if (outcome === "refuse") {
+                  reject(Object.assign(new Error("User rejected the request."), { code: 4001 }));
+                  return;
+                }
+                chain = `0x${Number(polygon).toString(16)}`;
+                resolve(null);
+              };
+            });
+          }
+          throw new Error(method);
+        });
+        fireEvent.change(select, { target: { value: polygon } });
+        await waitFor(() => expect(select.disabled).toBe(true));
+      });
+
+      it("should ask the wallet for Polygon", () => {
+        expect(request).toHaveBeenCalledWith({
+          method: "wallet_switchEthereumChain",
+          params: [{ chainId: `0x${Number(polygon).toString(16)}` }],
+        });
+      });
+
+      it("should hold the control while the wallet answers", () => {
+        expect(select.disabled).toBe(true);
+      });
+
+      describe("and the wallet switches", () => {
+        beforeEach(async () => {
+          await act(async () => answerSwitch("switch"));
+          await waitFor(() => expect(select.disabled).toBe(false));
+        });
+
+        it("should show Polygon", () => {
+          expect(select.value).toBe(polygon);
+        });
+      });
+
+      describe("and the wallet refuses", () => {
+        beforeEach(async () => {
+          await act(async () => answerSwitch("refuse"));
+          await waitFor(() => expect(select.disabled).toBe(false));
+        });
+
+        it("should keep Ethereum", () => {
+          expect(select.value).toBe("1");
+        });
+      });
     });
 
     describe("and the MANA reads settle with a Polygon RPC failure", () => {

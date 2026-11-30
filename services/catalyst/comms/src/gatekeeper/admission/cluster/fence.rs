@@ -495,12 +495,11 @@ impl AssignmentFence for PgAssignmentFence {
             if !desired.is_empty() {
                 targets.push((wallet.clone(), desired.clone()));
             }
-            if let Ok(state) = slot.state.try_lock() {
-                if let Some(owned) = &state.owned {
-                    if owned.session != desired {
-                        targets.push((wallet.clone(), owned.session.clone()));
-                    }
-                }
+            if let Ok(state) = slot.state.try_lock()
+                && let Some(owned) = &state.owned
+                && owned.session != desired
+            {
+                targets.push((wallet.clone(), owned.session.clone()));
             }
         }
         targets
@@ -1190,8 +1189,8 @@ impl PgAssignmentFence {
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(|_| FenceError::Unavailable)?;
-            let after = if unchanged {
-                let mut after = current.as_ref().unwrap().clone();
+            let after = if let Some(row) = current.as_ref().filter(|_| unchanged) {
+                let mut after = row.clone();
                 after.renewed = Some(renewed);
                 after.lapsed = false;
                 after.renewal_due = false;
@@ -1462,6 +1461,8 @@ impl PgAssignmentFence {
 }
 
 struct PgRealmLease {
+    // Read only by the unfenced test store.
+    #[cfg(any(test, feature = "test-support"))]
     generation_required: bool,
     selected: Option<SelectedLease>,
     read_only: bool,
@@ -1564,6 +1565,7 @@ impl PgAssignmentFence {
             .filter(PulseAdmissionStamp::valid);
         tx.commit().await.map_err(|_| FenceError::Unavailable)?;
         Ok(Box::new(PgRealmLease {
+            #[cfg(any(test, feature = "test-support"))]
             generation_required: self.generation_required,
             selected: None,
             read_only: false,
@@ -1682,9 +1684,9 @@ impl PgAssignmentFence {
             lane,
             authority_incarnation,
             owner_session,
-            owner_epoch: owner_epoch as u64,
-            assignment_revision: assignment_revision as u64,
-            fencing_token: fencing_token as u64,
+            owner_epoch: crate::casts::non_negative(owner_epoch),
+            assignment_revision: crate::casts::non_negative(assignment_revision),
+            fencing_token: crate::casts::non_negative(fencing_token),
             island_id,
         })
     }
@@ -1703,9 +1705,9 @@ impl RealmAssignmentLease for PgRealmLease {
             audience: self.audience.clone(),
             lane: REALM_LANE.to_string(),
             owner_session: self.session.clone(),
-            owner_epoch: self.owner_epoch as u64,
-            assignment_revision: (self.assignment_revision + 1) as u64,
-            fencing_token: self.fencing_token as u64,
+            owner_epoch: crate::casts::non_negative(self.owner_epoch),
+            assignment_revision: crate::casts::non_negative(self.assignment_revision + 1),
+            fencing_token: crate::casts::non_negative(self.fencing_token),
         }
     }
 
@@ -1864,10 +1866,10 @@ impl PgRealmLease {
             return Err(FenceError::Conflict);
         }
         lease.commit().await.map_err(|_| FenceError::Unavailable)?;
-        if let Some(slot) = selected_guard.as_mut() {
-            if let Some(attempt) = slot.attempt.take() {
-                slot.owned = Some(attempt.after.compact());
-            }
+        if let Some(slot) = selected_guard.as_mut()
+            && let Some(attempt) = slot.attempt.take()
+        {
+            slot.owned = Some(attempt.after.compact());
         }
         Ok(())
     }

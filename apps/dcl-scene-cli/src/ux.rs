@@ -85,6 +85,11 @@ pub fn events() -> bool {
 
 /// A line for the person at the terminal: stdout, or stderr when stdout
 /// carries [`events`].
+#[allow(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "the CLI writes to the terminal"
+)]
 pub fn say(line: impl fmt::Display) {
     match events() {
         true => eprintln!("{line}"),
@@ -94,6 +99,7 @@ pub fn say(line: impl fmt::Display) {
 
 /// One event of a `start --json` run, a JSON object on a line of its own;
 /// nothing without [`events`].
+#[allow(clippy::print_stdout, reason = "the CLI writes to the terminal")]
 pub fn event(line: &impl serde::Serialize) {
     if events()
         && let Ok(line) = serde_json::to_string(line)
@@ -379,6 +385,7 @@ pub fn render(err: &anyhow::Error, verbose: bool, color: bool) -> String {
     out
 }
 
+#[allow(clippy::print_stderr, reason = "the CLI writes to the terminal")]
 pub fn report(err: &anyhow::Error, verbose: bool) {
     eprint!("{}", render(err, verbose, stderr_color()));
 }
@@ -398,6 +405,7 @@ pub fn report_types(err: &anyhow::Error) {
     report_topic(Topic::Types, err);
 }
 
+#[allow(clippy::print_stderr, reason = "the CLI writes to the terminal")]
 fn report_topic(topic: Topic, err: &anyhow::Error) {
     eprint!("{}", user_block(err, "warning:", "1;33", stderr_color()));
     let fallen;
@@ -473,7 +481,7 @@ fn with_board<T>(f: impl FnOnce(&mut Board) -> T) -> T {
 fn record(topic: Topic, what: String, why: Option<String>, steps: Vec<String>) {
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        .map(crate::casts::millis_u64)
         .unwrap_or_default();
     let what = sanitize(&strip_sgr(&what));
     let why = why.as_deref().map(sanitize_block);
@@ -639,6 +647,7 @@ pub struct Slow {
 const SLOW_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Slow {
+    #[allow(clippy::print_stdout, reason = "the CLI writes to the terminal")]
     pub fn start(label: impl Into<String>) -> Self {
         let label = label.into();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -887,6 +896,7 @@ fn scene_headline(kind: SceneNote, where_: &str, color: bool) -> String {
     }
 }
 
+#[allow(clippy::print_stderr, reason = "the CLI writes to the terminal")]
 pub fn scene_note(
     kind: SceneNote,
     message: &str,
@@ -981,6 +991,7 @@ fn sanitize(s: &str) -> String {
     out
 }
 
+#[allow(clippy::print_stderr, reason = "the CLI writes to the terminal")]
 pub fn note_stderr(message: impl AsRef<str>) {
     eprintln!("{}", tint(stderr_color(), "2", message.as_ref()));
 }
@@ -1043,17 +1054,17 @@ pub fn fmt_elapsed(d: Duration) -> String {
     if secs < 60.0 && prints_below(secs, 60.0) {
         return format!("{} sec", sig3(secs));
     }
-    let whole_secs = secs.round() as u64;
+    let whole_secs = crate::casts::round_u64(secs);
     if whole_secs < 3_600 {
         return format!("{}min {}sec", whole_secs / 60, whole_secs % 60);
     }
-    let whole_mins = (secs / 60.0).round() as u64;
+    let whole_mins = crate::casts::round_u64(secs / 60.0);
     format!("{}hr {}min", whole_mins / 60, whole_mins % 60)
 }
 
 pub fn fmt_bytes(n: u64) -> String {
     const KB: f64 = 1024.0;
-    let v = n as f64;
+    let v = crate::casts::approx(n);
     if v < KB {
         format!("{n}b")
     } else if v < KB * KB {

@@ -84,9 +84,10 @@ pub struct WorldsConfig {
     // is turned on; back up first (DATABASE.md, "Bootstrap, schema versions
     // and local writes"); the reads, the admission mints and the sockets serve.
     /// Accept world publishes, permission and settings edits and storage
-    /// writes. Needs `MARKETPLACE_SUBGRAPH_URL` (the DCL NAME owner reader)
-    /// unless `IGNORE_BLOCKCHAIN_ACCESS_CHECKS=true`, where only personal
-    /// worlds take owner writes.
+    /// writes. DCL NAME owners read the nft index where the node walks it
+    /// (`MARKETPLACE_NFT_INDEX_ENABLED` on mainnet); elsewhere this needs
+    /// `MARKETPLACE_SUBGRAPH_URL` unless `IGNORE_BLOCKCHAIN_ACCESS_CHECKS=true`,
+    /// where only personal worlds take owner writes.
     #[arg(long, env = "WORLDS_WRITES_ENABLED", default_value_t = false, action = clap::ArgAction::Set)]
     pub worlds_writes_enabled: bool,
 
@@ -618,7 +619,7 @@ pub fn parse_island_changed_dedup_ms(input: &str) -> Result<f64, String> {
 pub fn parse_ban_sweep_interval_ms(input: &str) -> Result<u64, String> {
     let ms = parse_numeric_prefix(input, "BAN_SWEEP_INTERVAL_MS")?;
     Ok(if (1.0..=2_147_483_647.0).contains(&ms) {
-        ms as u64
+        catalyst_shared::casts::f64_to_u64(ms)
     } else {
         1
     })

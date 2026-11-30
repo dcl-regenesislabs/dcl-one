@@ -650,7 +650,8 @@ fn enum_field(value: &Value, key: &str, names: &[&str], default: &str) -> String
         Some(Value::String(text)) => text.to_ascii_lowercase(),
         Some(Value::Number(number)) => number
             .as_u64()
-            .and_then(|index| names.get(index as usize))
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| names.get(index))
             .map(|text| text.to_ascii_lowercase())
             .unwrap_or_else(|| default.to_owned()),
         _ => default.to_owned(),
@@ -674,7 +675,12 @@ pub fn parse_rooms(body: &Value) -> Result<Vec<Room>> {
             Ok(Room {
                 name,
                 sid: string_field(room, "sid"),
-                num_participants: number_field(room, "num_participants", "numParticipants") as u32,
+                num_participants: u32::try_from(number_field(
+                    room,
+                    "num_participants",
+                    "numParticipants",
+                ))
+                .unwrap_or(u32::MAX),
             })
         })
         .collect()
@@ -1033,6 +1039,10 @@ mod tests {
     /// A stand-in client: a shell running `script`.
     fn stand_in(script: &str) -> Command {
         if cfg!(windows) {
+            #[cfg_attr(
+                not(windows),
+                allow(unused_mut, reason = "only the Windows build sets a raw argument")
+            )]
             let mut command = Command::new("cmd");
             #[cfg(windows)]
             command.as_std_mut().raw_arg(format!("/C \"{script}\""));
@@ -1049,17 +1059,17 @@ mod tests {
 
     const CONNECTED: &str = r#"{"event":"connected","room":"r","identity":"me","sid":"PA_1"}"#;
 
-    /// Prints `lines` then waits for a long time.
+    /// Prints `lines` and stays alive past the 10-second assertion deadlines.
     fn printing_then_idle(lines: &[&str]) -> Command {
         if cfg!(windows) {
             let echoes: Vec<String> = lines.iter().map(|line| format!("echo {line}")).collect();
             stand_in(&format!(
-                "{} & ping -n 6 127.0.0.1 > nul",
+                "{} & ping -n 16 127.0.0.1 > nul",
                 echoes.join(" & ")
             ))
         } else {
             let echoes: Vec<String> = lines.iter().map(|line| format!("echo '{line}'")).collect();
-            stand_in(&format!("{}; sleep 6", echoes.join("; ")))
+            stand_in(&format!("{}; exec sleep 15", echoes.join("; ")))
         }
     }
 
@@ -1210,7 +1220,12 @@ mod tests {
                 .unwrap();
             String::from_utf8_lossy(&output.stdout).contains(&format!(" {pid} "))
         } else {
-            std::path::Path::new(&format!("/proc/{pid}")).exists()
+            std::process::Command::new("/bin/kill")
+                .args(["-0", &pid.to_string()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .expect("kill should run")
+                .success()
         }
     }
 }

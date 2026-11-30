@@ -44,6 +44,14 @@ fn should_paginate(page: Option<i64>, limit: Option<i64>) -> bool {
 
 /// Counts published-collection creator reads that failed, so the stored
 /// (possibly previous) owner answered.
+const CREATOR_READ_FAILURE_COUNTER: dcl_metrics::CounterFamily<0> = dcl_metrics::CounterFamily::new(
+    CREATOR_READ_FAILURES,
+    "Collection creator lookups that failed and used the stored owner.",
+    Some(dcl_metrics::Unit::Count),
+    &[],
+);
+pub const FAMILIES: &[dcl_metrics::Descriptor] = &[CREATOR_READ_FAILURE_COUNTER.descriptor];
+
 pub const CREATOR_READ_FAILURES: &str = "builder_collection_creator_read_failures_total";
 
 /// The collection with a published standard collection's owner taken from
@@ -85,7 +93,7 @@ pub(super) async fn synced_collection(
             Ok::<_, std::convert::Infallible>(match read.await {
                 Ok(creator) => Some(creator),
                 Err(error) => {
-                    metrics::counter!(CREATOR_READ_FAILURES).increment(1);
+                    CREATOR_READ_FAILURE_COUNTER.handle([]).increment(1);
                     tracing::warn!(collection = %id, error = ?error, "collection creator read failed; the stored owner answers");
                     None
                 }
@@ -399,10 +407,17 @@ mod tests {
     }
 
     async fn state_on(pool: sqlx::PgPool, committee: &str) -> SharedState {
-        let settings = crate::Settings {
-            admin_addresses: vec![committee.to_string()],
-            ..Default::default()
-        };
+        state_with(
+            pool,
+            crate::Settings {
+                admin_addresses: vec![committee.to_string()],
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    async fn state_with(pool: sqlx::PgPool, settings: crate::Settings) -> SharedState {
         Arc::new(
             crate::State::new(
                 pool,
@@ -799,9 +814,12 @@ mod tests {
         pool.close().await;
     }
 
-    /// The curation console lists the published index's current members,
-    /// an empty committee while the index is unpublished, and answers 503
-    /// when the index cannot be read.
+    /// On a deployment that walks the committee index, the curation console
+    /// lists the published index's current members, and answers 503 while
+    /// the publication is missing or stale (never an empty committee) and
+    /// when it cannot be read. On one that does not walk it (the switch off,
+    /// or a testnet, which schedules no committee walk), a missing
+    /// publication lists the queue with no indexed members.
     #[tokio::test]
     async fn curation_console_lists_the_indexed_committee() {
         let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
@@ -809,8 +827,17 @@ mod tests {
             return;
         };
         let admin = address_of(OWNER_KEY);
-        let state = state_on(pool.clone(), &admin).await;
+        let state = state_with(
+            pool.clone(),
+            crate::Settings {
+                admin_addresses: vec![admin.clone()],
+                committee_index_walked: true,
+                ..Default::default()
+            },
+        )
+        .await;
         let app = crate::router(state);
+        let index_off = crate::router(state_on(pool.clone(), &admin).await);
         let (removed, member) = (
             "0x00000000000000000000000000000000000000aa",
             "0x00000000000000000000000000000000000000bb",
@@ -842,9 +869,21 @@ mod tests {
                 .unwrap_or_default()
         };
 
+        let unpublished = |body: &Value| {
+            body["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("the curation committee index is not published"))
+        };
         let (status, body) = get(&app, "/v1/collections/curation", Some(OWNER_KEY)).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert!(committee(&body).is_empty(), "unpublished index: {body}");
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unpublished index: {body}"
+        );
+        assert!(unpublished(&body), "{body}");
+        let (status, body) = get(&index_off, "/v1/collections/curation", Some(OWNER_KEY)).await;
+        assert_eq!(status, StatusCode::OK, "index off: {body}");
+        assert!(committee(&body).is_empty(), "index off: {body}");
 
         sqlx::query(
             "INSERT INTO shop.chain_cursor (indexer, network, start_block, last_block, folded_block, fold_through, folded_at, full_history, chain_id) \
@@ -856,6 +895,31 @@ mod tests {
         let (status, body) = get(&app, "/v1/collections/curation", Some(OWNER_KEY)).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(committee(&body), vec![member.to_string()], "{body}");
+        // A current publication another process maintains is listed by a
+        // node that does not walk the index too.
+        let (status, body) = get(&index_off, "/v1/collections/curation", Some(OWNER_KEY)).await;
+        assert_eq!(status, StatusCode::OK, "index off: {body}");
+        assert_eq!(
+            committee(&body),
+            vec![member.to_string()],
+            "index off: {body}"
+        );
+
+        sqlx::query("UPDATE shop.chain_cursor SET folded_at = timezone('UTC', now()) - interval '2 hours' WHERE indexer = 'committee'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, body) = get(&app, "/v1/collections/curation", Some(OWNER_KEY)).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "stale index: {body}"
+        );
+        assert!(unpublished(&body), "{body}");
+        sqlx::query("UPDATE shop.chain_cursor SET folded_at = timezone('UTC', now()) WHERE indexer = 'committee'")
+            .execute(&pool)
+            .await
+            .unwrap();
 
         sqlx::query("ALTER TABLE shop.committee_event RENAME TO committee_event_gone")
             .execute(&pool)
@@ -887,8 +951,8 @@ mod tests {
             eprintln!("skipping: CATALYST_TEST_DATABASE_URL not set");
             return;
         };
-        let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
-        let _recording = metrics::set_default_local_recorder(&recorder);
+        let recorder = dcl_metrics::PrometheusBuilder::new().build_recorder();
+        let _recording = dcl_metrics::set_default_local_recorder(&recorder);
         let (owner, next) = (address_of(OWNER_KEY), address_of(STRANGER_KEY));
         let contract = format!("0x{}00000000", Uuid::new_v4().simple());
         let polygon = Arc::new(Mutex::new(FakePolygon {

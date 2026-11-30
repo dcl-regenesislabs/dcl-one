@@ -35,8 +35,7 @@ use catalyst::worlds::mirror::{MirrorSettings, run_pass};
 use catalyst::worlds::policy::{PersonalWorldsPolicy, Policy};
 use catalyst::worlds::{Settings, WorldsState, ZERO_ADDRESS};
 
-#[path = "support/db.rs"]
-mod db;
+use crate::db;
 
 // ── the fake upstream ──────────────────────────────────────────────────────
 
@@ -138,7 +137,7 @@ fn scene_entity(
         "version": "v3",
         "type": "scene",
         "pointers": [base],
-        "timestamp": 1_700_000_000_000i64 + state.blobs.len() as i64,
+        "timestamp": 1_700_000_000_000i64 + i64::try_from(state.blobs.len()).unwrap(),
         "content": content,
         "metadata": {
             "display": {"title": title, "navmapThumbnail": files.first().map(|f| f.0)},
@@ -1262,7 +1261,8 @@ async fn a_world_of_many_scenes_is_mirrored_whole_from_the_paged_listing() {
     );
     let held_before = node.scene_rows(world).await;
     let hidden = ids[3].clone();
-    let faults: Vec<Box<dyn Fn(&mut Upstream)>> = vec![
+    type Fault = Box<dyn Fn(&mut Upstream)>;
+    let faults: Vec<Fault> = vec![
         Box::new(|st| st.scenes_status = Some(StatusCode::SERVICE_UNAVAILABLE)),
         Box::new(|st| st.scenes_status = Some(StatusCode::NOT_FOUND)),
         Box::new(|st| st.scenes_ignore_offset = true),

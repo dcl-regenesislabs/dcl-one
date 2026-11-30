@@ -1,32 +1,43 @@
-//! `/v1/orders` and `/v1/orders/open-by-items`: the off-chain v3 leg from the
-//! trades mirror (an open `public_nft_order` is one that is effective, not
-//! expired and not in `trade_cancellations`; the old "signer still owns the
-//! nft" guard becomes `graph::owned_urns` on the item URN, so a listing whose
-//! signer no longer holds any copy of the item drops out) merged with the
-//! legacy on-chain `orders` of the collections subgraph reader (first ≤ 100,
-//! 30 s). The two legs are sorted together in memory over the `first + skip`
-//! window, read past the graph's 5,000 skip by keyset up to
-//! `readers::DEEP_WINDOW` (a deeper window is a 400). The legacy leg's total
-//! is a count capped at 5,000, or at the deep window for a deeper page.
-//! `nftName` is parsed and not applied, as the old query builder did (it
-//! selected the name and never filtered on it).
+//! `/v1/orders` and `/v1/orders/open-by-items` merge off-chain v3 NFT
+//! listings backed by the published trade and ownership indexes with legacy
+//! Marketplace orders.
+//!
+//! A node that walks the nft index reads both legs on one read-only
+//! [`book_snapshot`]. The legacy order book must hold the published nft
+//! fold on every requested network. Open LAND and estate orders also need
+//! the land-authz index. An open legacy order whose seller no longer holds
+//! the token reads as `transferred`. The v3 leg uses the shared trade query
+//! to prove that a listing is open and backed by the NFT or LAND fold.
+//!
+//! A node that does not walk the index keeps the collections subgraph
+//! reader for legacy orders. Its v3 leg uses the same published proof on
+//! a short local snapshot. Both routes emit `x-listings-owner-check: checked`.
+//!
+//! The two legs are sorted together over the `first + skip` window. The
+//! graph reader goes past its 5,000 skip by keyset, up to
+//! `readers::DEEP_WINDOW` (a deeper window is a 400). The legacy total is
+//! capped at 5,000 or at the deep window for a deeper page. The routes
+//! parse `nftName` for compatibility with the legacy query builder.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::Json;
 use axum::extract::{Query, State};
+use axum::http::{HeaderName, HeaderValue};
 use axum::response::{IntoResponse, Response};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::Row;
+use sqlx::{PgConnection, Postgres, Row, Transaction};
 
-use super::catalog::{ITEM_ID_SHIFT, unified_trades_cte};
+use super::catalog::{ITEM_ID_SHIFT, unified_trades_cte, unified_trades_cte_of};
+use super::chain_walk::ChainNet;
 use super::graph;
-use super::readers::{self, GraphPage, Ttl, seconds_to_ms};
+use super::owned_items::{self, Rule};
+use super::readers::{self, GraphPage, Ttl, index_read_error as read_error, seconds_to_ms};
 use super::wire::{
     ApiError, ChainId, DataTotalString, InvalidParameterError, Network, Params, clamp_first,
-    clamp_skip, network_and_chain,
+    clamp_skip, network_and_chain, wire_chain,
 };
 use super::{MarketplaceState, SharedState};
 
@@ -100,15 +111,17 @@ pub struct Order {
 #[derive(Debug, Clone)]
 pub struct Keyed {
     pub order: Order,
-    pub sort_price: u128,
+    pub sort_price: String,
     pub sort_token_id: String,
 }
 
 pub fn from_seconds_to_milliseconds(time: f64) -> i64 {
-    if time < 1e11_f64 {
-        (time * 1000.0).round() as i64
+    #[allow(clippy::cast_precision_loss, reason = "10^11 is exact in f64")]
+    let threshold = super::nft_index::LEGACY_EXPIRY_UNIT_THRESHOLD as f64;
+    if time < threshold {
+        super::casts::f64_to_i64((time * 1000.0).round())
     } else {
-        time.round() as i64
+        super::casts::f64_to_i64(time.round())
     }
 }
 
@@ -145,8 +158,8 @@ pub fn parse_filters(pairs: &[(String, String)]) -> Result<OrderFilters, Invalid
             }
         });
     Ok(OrderFilters {
-        first: p.get_number("first", None).map(|v| v as i64),
-        skip: p.get_number("skip", None).map(|v| v as i64),
+        first: p.get_integer("first"),
+        skip: p.get_integer("skip"),
         sort_by,
         marketplace_address: p.get_string("marketplaceAddress", None),
         owner: p.get_string("owner", None),
@@ -186,36 +199,65 @@ pub(crate) fn parse_open_by_items(
         items.push(item);
     }
     let per_contract = p
-        .get_number("perContract", None)
-        .map(|v| v as i64)
+        .get_integer("perContract")
         .unwrap_or(OPEN_BY_ITEMS_DEFAULT_PER_CONTRACT)
         .clamp(1, OPEN_BY_ITEMS_MAX_PER_CONTRACT);
     Ok((items, per_contract))
 }
 
-/// Open `public_nft_order` trades with the item they sell (when the mirror
-/// has it) and the filters that apply to the leg; `$1` binds `now`.
-const TRADES_LEG_SQL: &str = "SELECT u.id::text AS id, u.trade_contract AS marketplace_address, u.contract_address_sent AS nft_address, u.token_id, \
+const TRADE_ORDER_COLUMNS: &str = "u.id::text AS id, u.trade_contract AS marketplace_address, u.contract_address_sent AS nft_address, u.token_id, \
         u.amount_received::text AS price, u.signer AS owner, u.beneficiary AS payee, \
         (EXTRACT(EPOCH FROM u.created_at) * 1000)::bigint AS created_at, (EXTRACT(EPOCH FROM u.expires_at) * 1000)::bigint AS expires_at, \
-        upper(u.network) AS network, mod(u.token_id::numeric, SHIFT::numeric)::text AS issued_id, u.item_id::text AS item_id, i.urn \
- FROM unified_trades u \
- LEFT JOIN shop.items i ON i.contract_address = u.contract_address_sent AND i.item_id = u.item_id AND i.network = lower(u.network) \
- WHERE u.type = 'public_nft_order' AND u.token_id IS NOT NULL";
+        upper(u.network) AS network, u.chain_id::bigint AS chain_id, mod(u.token_id::numeric, SHIFT::numeric)::text AS issued_id";
+const TRADE_ORDER_CAP: i64 = 1000;
+const TRADE_ORDER_FROM: &str =
+    "FROM unified_trades u WHERE u.type = 'public_nft_order' AND u.token_id IS NOT NULL";
+
+/// The response header naming how the v3 listings were checked.
+pub const OWNER_CHECK_HEADER: &str = "x-listings-owner-check";
+
+fn stamp_owner_check(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        HeaderName::from_static(OWNER_CHECK_HEADER),
+        HeaderValue::from_static("checked"),
+    );
+    response
+}
 
 /// `$1` is now, `$2` the trades floor; `extra` binds from `$3`.
 fn trades_leg_sql(extra: &str) -> String {
-    format!(
-        "WITH {} {} {extra} ORDER BY u.created_at DESC, u.id::text ASC LIMIT 1000",
-        unified_trades_cte("$1", "$2"),
-        TRADES_LEG_SQL.replace("SHIFT", ITEM_ID_SHIFT)
-    )
+    let trades = unified_trades_cte("$1", "$2");
+    let columns = TRADE_ORDER_COLUMNS.replace("SHIFT", ITEM_ID_SHIFT);
+    if extra.is_empty() {
+        // Process candidates in creation order and verify each before
+        // the limit so a newer unbacked trade cannot displace an older
+        // eligible one.
+        format!(
+            "WITH {trades}
+             SELECT verified.* FROM (
+                 SELECT id, created_at FROM shop.trades
+                 WHERE type = 'public_nft_order' AND expires_at > $1 AND effective_since <= $1
+                 ORDER BY created_at DESC, id::text ASC OFFSET 0
+             ) candidate
+             CROSS JOIN LATERAL (
+                 SELECT {columns} {TRADE_ORDER_FROM} AND u.id = candidate.id OFFSET 0
+             ) verified
+             ORDER BY candidate.created_at DESC, candidate.id::text ASC LIMIT {TRADE_ORDER_CAP}"
+        )
+    } else {
+        format!(
+            "WITH {trades} SELECT {columns} {TRADE_ORDER_FROM} {extra}
+             ORDER BY u.created_at DESC, u.id::text ASC LIMIT {TRADE_ORDER_CAP}"
+        )
+    }
 }
 
-/// An open v3 listing ([`TRADES_LEG_SQL`]'s row) as an order: its id is the
+/// An open v3 listing ([`TRADE_ORDER_COLUMNS`]' row) as an order: its id is the
 /// trade's, and `tradeId` names it so a client cancels that trade.
-fn trade_row_order(r: &sqlx::postgres::PgRow) -> Order {
-    let (network, chain_id) = network_and_chain(&r.get::<String, _>("network"));
+pub(super) fn trade_row_order(r: &sqlx::postgres::PgRow) -> Order {
+    let (network, _) = network_and_chain(&r.get::<String, _>("network"));
+    // The trade's own chain, which the leg keeps to the served one.
+    let chain_id = wire_chain(r.get("chain_id"), network);
     let created_at: i64 = r.get("created_at");
     Order {
         id: r.get("id"),
@@ -246,18 +288,40 @@ fn trade_row_order(r: &sqlx::postgres::PgRow) -> Order {
 pub async fn open_trade_orders(
     state: &MarketplaceState,
     wanted: &[(String, String, String, String)],
-) -> Result<std::collections::HashMap<(String, String, String), Order>, ApiError> {
-    let mut out = std::collections::HashMap::new();
+) -> Result<HashMap<(String, String, String), Order>, Response> {
+    if wanted.is_empty() {
+        return Ok(Default::default());
+    }
+    let (mut tx, now) = trade_snapshot(state, &ChainNet::ALL).await?;
+    open_trade_orders_on(state, &mut *tx, wanted, now.naive_utc())
+        .await
+        .map_err(super::readers::index_read_error)
+}
+
+/// Newest listing and a stable choice when timestamps tie. The caller
+/// supplies the same millisecond and numeric projections used on the wire.
+pub(super) fn latest_trade_order_sql(time: &str, id: &str, price: &str, payee: &str) -> String {
+    format!("{time} DESC, {id} ASC, {price}, {payee}")
+}
+
+pub(super) async fn open_trade_orders_on<'e>(
+    state: &MarketplaceState,
+    conn: impl sqlx::PgExecutor<'e>,
+    wanted: &[(String, String, String, String)],
+    now: chrono::NaiveDateTime,
+) -> Result<HashMap<(String, String, String), Order>, sqlx::Error> {
+    let mut out = HashMap::new();
     if wanted.is_empty() {
         return Ok(out);
     }
     let sql = format!(
-        "WITH {} SELECT DISTINCT ON (x.network, x.nft_address, x.token_id) x.* FROM ({} \
+        "WITH {} SELECT DISTINCT ON (x.network, x.nft_address, x.token_id) x.* FROM (SELECT {} {TRADE_ORDER_FROM} \
            AND (lower(u.network), u.contract_address_sent, u.token_id, u.signer) IN \
                (SELECT * FROM unnest($3::text[], $4::text[], $5::text[], $6::text[]))) x \
-         ORDER BY x.network, x.nft_address, x.token_id, x.created_at DESC, x.id ASC",
+         ORDER BY x.network, x.nft_address, x.token_id, {}",
         unified_trades_cte("$1", "$2"),
-        TRADES_LEG_SQL.replace("SHIFT", ITEM_ID_SHIFT)
+        TRADE_ORDER_COLUMNS.replace("SHIFT", ITEM_ID_SHIFT),
+        latest_trade_order_sql("x.created_at", "x.id", "x.price::numeric", "x.payee")
     );
     let column = |i: usize| {
         wanted
@@ -270,7 +334,6 @@ pub async fn open_trade_orders(
             })
             .collect::<Vec<String>>()
     };
-    let now = Utc::now().naive_utc();
     let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(now)
         .bind(super::trades::mirrored_since(&state.settings, now))
@@ -278,7 +341,7 @@ pub async fn open_trade_orders(
         .bind(column(1))
         .bind(column(2))
         .bind(column(3))
-        .fetch_all(&state.pool)
+        .fetch_all(conn)
         .await?;
     for r in &rows {
         let order = trade_row_order(r);
@@ -295,7 +358,12 @@ pub async fn open_trade_orders(
 }
 
 fn keyed(order: Order, sort_token_id: String) -> Keyed {
-    let sort_price = order.price.parse::<u128>().unwrap_or(0);
+    let price = order.price.strip_prefix('+').unwrap_or(&order.price);
+    let sort_price = if price.bytes().all(|digit| digit.is_ascii_digit()) {
+        price.trim_start_matches('0').to_string()
+    } else {
+        String::new()
+    };
     Keyed {
         order,
         sort_price,
@@ -303,13 +371,338 @@ fn keyed(order: Order, sort_token_id: String) -> Keyed {
     }
 }
 
-/// The open v3 listings matching `f`, with the signer-still-owns guard.
-pub async fn trades_leg(
+/// A short read keeps the mirror check, trade verdict and ownership proof
+/// together. Release it before requesting legacy orders from the graph.
+async fn trade_snapshot(
     state: &MarketplaceState,
-    f: &OrderFilters,
-) -> Result<Vec<Keyed>, ApiError> {
-    if f.status.as_deref().is_some_and(|s| s != "open") || f.buyer.is_some() {
-        return Ok(Vec::new());
+    nets: &[ChainNet],
+) -> Result<(Transaction<'static, Postgres>, DateTime<Utc>), Response> {
+    let (mut tx, now) = order_snapshot(state).await?;
+    super::trades::ready_checked_for_networks_on(state, &mut tx, nets, now)
+        .await
+        .map_err(|error| error.into_response(read_error))?;
+    Ok((tx, now))
+}
+
+async fn order_snapshot(
+    state: &MarketplaceState,
+) -> Result<(Transaction<'static, Postgres>, DateTime<Utc>), Response> {
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|e| ApiError::from(e).into_response())?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ApiError::from(e).into_response())?;
+    super::nft_reads::set_read_timeout(&mut tx)
+        .await
+        .map_err(super::readers::index_read_error)?;
+    // set_read_timeout establishes the snapshot before this instant.
+    Ok((tx, Utc::now()))
+}
+
+/// The networks a read of `network` names (both without a filter).
+fn nets_of(network: Option<Network>) -> &'static [ChainNet] {
+    match network {
+        Some(Network::Ethereum) => &[ChainNet::Ethereum],
+        Some(Network::Matic) => &[ChainNet::Matic],
+        None => &ChainNet::ALL,
+    }
+}
+
+/// Whether `contract` is one of the node's LAND or Estate registries.
+fn is_land_registry(state: &MarketplaceState, contract: &str) -> bool {
+    let r = served(state);
+    !r.land.is_empty()
+        && (contract.eq_ignore_ascii_case(&r.land) || contract.eq_ignore_ascii_case(&r.estate))
+}
+
+/// Whether a read of `f` could answer an open (or `transferred`) LAND or
+/// estate order, whose seller is checked against the land-authz index: the
+/// filters leave Ethereum and the registries in, and an order that is open
+/// (a sold or cancelled status, or a buyer, which only a sale sets, keeps
+/// none).
+fn reads_land(state: &MarketplaceState, f: &OrderFilters) -> bool {
+    let open_possible = f.buyer.is_none()
+        && !matches!(f.status.as_deref(), Some(s) if s != "open" && s != "transferred");
+    let land_possible = match &f.contract_address {
+        Some(c) => is_land_registry(state, c),
+        None => !served(state).land.is_empty(),
+    };
+    open_possible && land_possible && f.network != Some(Network::Matic)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum BookRoute {
+    Orders,
+    OpenByItems,
+    Activity,
+    Catalog,
+    Nfts,
+    Owners,
+}
+
+impl BookRoute {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Orders => "orders",
+            Self::OpenByItems => "open_by_items",
+            Self::Activity => "activity",
+            Self::Catalog => "catalog",
+            Self::Nfts => "nfts",
+            Self::Owners => "owners",
+        }
+    }
+}
+
+/// Order-book checks of fold publication, including reads refused there.
+pub const FOLD_READ_CHECKS: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterFamily::new(
+    "catalyst_shop_order_book_fold_read_checks_total",
+    "Order-book checks of the NFT fold publication, by network and route.",
+    Some(dcl_metrics::Unit::Count),
+    &["network", "route"],
+);
+pub const UNPUBLISHED_FOLD_READS: dcl_metrics::CounterFamily<2> = dcl_metrics::CounterFamily::new(
+    "catalyst_shop_order_book_unpublished_fold_reads_total",
+    "Order-book reads refused because the NFT fold has unpublished writes, by network and route.",
+    Some(dcl_metrics::Unit::Count),
+    &["network", "route"],
+);
+const BOOK_READINESS_REFUSALS: dcl_metrics::CounterFamily<3> = dcl_metrics::CounterFamily::new(
+    "catalyst_shop_order_book_readiness_refusals_total",
+    "Reads refused by legacy order book readiness, by network, reason and route.",
+    Some(dcl_metrics::Unit::Count),
+    &["network", "reason", "route"],
+);
+pub const FAMILIES: &[dcl_metrics::Descriptor] = &[
+    FOLD_READ_CHECKS.descriptor,
+    UNPUBLISHED_FOLD_READS.descriptor,
+    BOOK_READINESS_REFUSALS.descriptor,
+];
+
+/// The scope of the book and listings on their shared snapshot.
+pub(super) struct BookRead {
+    pub tx: Transaction<'static, Postgres>,
+    pub now: DateTime<Utc>,
+    nets: Vec<ChainNet>,
+    land: bool,
+}
+
+impl BookRead {
+    fn scoped_filter(&self, mut filters: OrderFilters) -> OrderFilters {
+        filters.network = match self.nets.as_slice() {
+            [ChainNet::Ethereum] => Some(Network::Ethereum),
+            [ChainNet::Matic] => Some(Network::Matic),
+            _ => filters.network,
+        };
+        filters
+    }
+}
+
+/// Resolve the contract set using the catalogue evidence the book reads.
+/// An address without a proven assignment keeps the whole read in scope.
+/// A live mainnet trade keeps its network in scope through ownership
+/// rewind. Testnet trades also require the verified catalogue or registry.
+async fn book_networks(
+    conn: &mut PgConnection,
+    served: &Served,
+    network: Option<Network>,
+    contracts: &[String],
+    trades: bool,
+    now: DateTime<Utc>,
+    mirrored_since: Option<chrono::NaiveDateTime>,
+) -> Result<Vec<ChainNet>, sqlx::Error> {
+    if network.is_some() || contracts.is_empty() {
+        return Ok(nets_of(network).to_vec());
+    }
+    let contracts: Vec<_> = contracts.iter().map(|c| c.to_lowercase()).collect();
+    let catalogue = served.catalogue_sql();
+    let matched: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT DISTINCT requested.address, net.network
+         FROM unnest($1::text[]) AS requested(address)
+         CROSS JOIN (VALUES ('ethereum', $5::bigint), ('matic', $6::bigint))
+              AS net(network, chain_id)
+         WHERE (net.network = 'ethereum' AND requested.address <> ''
+                AND requested.address IN ($2, $3, $4))
+            OR EXISTS (SELECT 1 FROM shop.collections c
+                       WHERE c.network = net.network AND c.contract_address = requested.address
+                         AND {catalogue})
+            OR ($7 AND net.chain_id IN ({ethereum}, {matic}) AND EXISTS (
+                    SELECT 1 FROM shop.trade_assets sent JOIN shop.trades t ON t.id = sent.trade_id
+                    WHERE sent.direction = 'sent' AND sent.asset_type = 3
+                      AND sent.contract_address = requested.address
+                      AND lower(t.network) = net.network AND t.chain_id = net.chain_id
+                      AND t.type = 'public_nft_order' AND t.effective_since <= $8 AND t.expires_at > $8
+                      AND {counted}
+                      AND NOT EXISTS (SELECT 1 FROM shop.trade_cancellations c
+                                      WHERE c.target_hashed_signature = t.hashed_signature)))",
+        ethereum = ChainNet::Ethereum.chain_id(),
+        matic = ChainNet::Matic.chain_id(),
+        counted = super::trades::counted_sql("t.", "$9"),
+    )))
+    .bind(&contracts)
+    .bind(&served.land)
+    .bind(&served.estate)
+    .bind(&served.names)
+    .bind(served.ethereum)
+    .bind(served.matic)
+    .bind(trades)
+    .bind(now.naive_utc())
+    .bind(mirrored_since)
+    .fetch_all(conn)
+    .await?;
+    if contracts
+        .iter()
+        .any(|address| !matched.iter().any(|(c, _)| c == address))
+    {
+        return Ok(ChainNet::ALL.to_vec());
+    }
+    Ok(ChainNet::ALL
+        .into_iter()
+        .filter(|net| matched.iter().any(|(_, network)| network == net.db_name()))
+        .collect())
+}
+
+/// Check the requested book and optional v3 leg on the snapshot used by
+/// every row and count. The statement bound applies to checks and reads.
+pub(super) async fn book_snapshot(
+    state: &MarketplaceState,
+    network: Option<Network>,
+    contracts: &[String],
+    land_possible: bool,
+    trades: bool,
+    route: BookRoute,
+) -> Result<BookRead, Response> {
+    let (mut tx, now) = order_snapshot(state).await?;
+    let nets = book_networks(
+        &mut tx,
+        &served(state),
+        network,
+        contracts,
+        trades,
+        now,
+        super::trades::mirrored_since(&state.settings, now.naive_utc()),
+    )
+    .await
+    .map_err(read_error)?;
+    let land = land_possible && nets.contains(&ChainNet::Ethereum);
+    if land {
+        let chain = state.settings.catalogue().chain_id(ChainNet::Ethereum);
+        readers::require_land_on(&mut tx, state, chain).await?;
+    }
+    require_published_book(state, &mut tx, &nets, now, route)
+        .await
+        .map_err(readers::index_source_error)?;
+    if trades {
+        super::trades::ready_checked_for_networks_on(state, &mut tx, &nets, now)
+            .await
+            .map_err(|error| error.into_response(read_error))?;
+    }
+    Ok(BookRead {
+        tx,
+        now,
+        nets,
+        land,
+    })
+}
+
+/// The legacy book and its ownership fold must stand on this read's snapshot.
+pub(super) async fn require_published_book(
+    state: &MarketplaceState,
+    conn: &mut PgConnection,
+    nets: &[ChainNet],
+    now: DateTime<Utc>,
+    route: BookRoute,
+) -> Result<(), owned_items::ReadError> {
+    owned_items::check(
+        conn,
+        state.settings.catalogue(),
+        nets,
+        Rule::Fresh,
+        false,
+        now,
+    )
+    .await?;
+    // The ownership the book and the v3 listings read (and the
+    // book itself) as the published fold left them: a fold committed past it
+    // but not published yet, whichever binary wrote it, is not read.
+    let projections: &[&str] = &["nft", "legacy_order"];
+    for &net in nets {
+        if !listing_rows_published_on(conn, net, route, projections, None).await? {
+            return Err(owned_items::ReadError::NotReady(
+                super::Source::NftIndex,
+                format!(
+                    "the {} nft index holds a fold it has not published yet",
+                    net.db_name()
+                ),
+            ));
+        }
+    }
+    for &net in nets {
+        use super::legacy_orders::Readiness;
+        let (reason, message) = match super::legacy_orders::readiness_on(conn, net).await? {
+            Readiness::Published => continue,
+            Readiness::Behind => (
+                "fold_behind",
+                format!(
+                    "the {} legacy order book has not caught up with the published nft fold",
+                    net.db_name()
+                ),
+            ),
+            Readiness::RefoldQueued => (
+                "refold_queued",
+                format!(
+                    "the {} legacy order book has a queued refold",
+                    net.db_name()
+                ),
+            ),
+        };
+        BOOK_READINESS_REFUSALS
+            .handle([net.db_name(), reason, route.label()])
+            .increment(1);
+        return Err(owned_items::ReadError::NotReady(
+            super::Source::NftIndex,
+            message,
+        ));
+    }
+    Ok(())
+}
+
+/// Count one check of the NFT fold and any refusal on the reader's snapshot.
+pub(super) async fn listing_rows_published_on(
+    conn: &mut PgConnection,
+    net: ChainNet,
+    route: BookRoute,
+    projections: &[&str],
+    required_projection: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let labels = [net.db_name(), route.label()];
+    FOLD_READ_CHECKS.handle(labels).increment(1);
+    let published = super::chain_walk::rows_published_on(
+        conn,
+        super::chain_walk::INDEXER_NFT,
+        net,
+        projections,
+        required_projection,
+    )
+    .await?;
+    if !published {
+        UNPUBLISHED_FOLD_READS.handle(labels).increment(1);
+    }
+    Ok(published)
+}
+
+fn reads_trades(f: &OrderFilters) -> bool {
+    f.buyer.is_none() && f.status.as_deref().is_none_or(|s| s == "open")
+}
+
+/// The v3 leg's predicates for `f` and their binds (from `$3`); `None` when
+/// the leg reads nothing (a status other than open, or a buyer).
+fn trades_filters(f: &OrderFilters) -> Option<(String, Vec<String>)> {
+    if !reads_trades(f) {
+        return None;
     }
     let mut extra = String::new();
     let mut binds: Vec<String> = Vec::new();
@@ -345,41 +738,399 @@ pub async fn trades_leg(
         let p = next(&mut binds, n.db_name().to_string());
         extra.push_str(&format!(" AND lower(u.network) = {p}"));
     }
-    let now = Utc::now().naive_utc();
-    let mut q = sqlx::query(sqlx::AssertSqlSafe(trades_leg_sql(&extra)))
+    Some((extra, binds))
+}
+
+/// The backed open v3 listings matching `f` on the caller's snapshot.
+pub(super) async fn read_trades(
+    conn: &mut PgConnection,
+    state: &MarketplaceState,
+    f: &OrderFilters,
+    now: DateTime<Utc>,
+) -> Result<Vec<Keyed>, sqlx::Error> {
+    let Some((extra, binds)) = trades_filters(f) else {
+        return Ok(Vec::new());
+    };
+    let now = now.naive_utc();
+    let sql = trades_leg_sql(&extra);
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(now)
         .bind(super::trades::mirrored_since(&state.settings, now));
     for b in &binds {
         q = q.bind(b);
     }
-    let rows = q.fetch_all(&state.pool).await?;
-    let mut out: Vec<(Keyed, Option<String>)> = rows
+    let rows = q.fetch_all(conn).await?;
+    Ok(rows
         .iter()
         .map(|r| {
             let order = trade_row_order(r);
             let token_id = order.token_id.clone().unwrap_or_default();
-            (keyed(order, token_id), r.get::<Option<String>, _>("urn"))
+            keyed(order, token_id)
         })
-        .collect();
-    let requested: HashSet<(String, String)> = out
-        .iter()
-        .filter_map(|(k, urn)| {
-            urn.as_ref()
-                .map(|u| (k.order.owner.clone(), graph::normalize_urn(u)))
-        })
-        .collect();
-    if !requested.is_empty()
-        && graph::any_collections_reader(&state.index)
-        && let Ok(owned) = graph::owned_urns(&state.index, &requested).await
-    {
-        out.retain(|(k, urn)| match urn {
-            Some(u) => owned
-                .get(&k.order.owner)
-                .is_some_and(|set| set.contains(&graph::normalize_urn(u))),
-            None => true,
-        });
+        .collect())
+}
+
+/// What the book serves, on the chains the node serves (its catalogue,
+/// `Settings::catalogue`, the chains its readiness checks): the
+/// collections the nft index walks there ([`Served::catalogue_sql`]) and,
+/// on Ethereum, that chain's LAND, Estate and names registrar, lowercase;
+/// empty where the chain has none, so no order of theirs is served.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Served {
+    ethereum: i64,
+    matic: i64,
+    land: String,
+    estate: String,
+    land_network: &'static str,
+    names: String,
+}
+
+impl Served {
+    /// `c` (a `shop.collections` row) is in the catalogue the nft index
+    /// walks on its network's served chain: a row of that chain and, on a
+    /// testnet, verified there (`NftIndex::load`'s address set). The
+    /// marketplace log also holds orders for assets outside it; those are
+    /// not served.
+    fn catalogue_sql(&self) -> String {
+        format!(
+            "({} OR {})",
+            super::catalogue::collection_membership_sql(ChainNet::Ethereum, self.ethereum),
+            super::catalogue::collection_membership_sql(ChainNet::Matic, self.matic),
+        )
     }
-    Ok(out.into_iter().map(|(k, _)| k).collect())
+
+    /// `i` (a `shop.items` row an Ethereum item filter joins) is an item of
+    /// the served Ethereum chain and, on a testnet, verified there, as
+    /// `nft_reads::collection_source` requires of the item it shows.
+    fn item_proof_sql(&self) -> String {
+        format!(
+            "i.chain_id = {}{}",
+            self.ethereum,
+            if self.ethereum == ChainNet::Ethereum.chain_id() {
+                ""
+            } else {
+                " AND i.testnet_verified"
+            }
+        )
+    }
+
+    /// The wire `chainId` of a book row on `network`: the served chain.
+    fn chain_id(&self, network: Network) -> ChainId {
+        wire_chain(
+            match network {
+                Network::Ethereum => self.ethereum,
+                Network::Matic => self.matic,
+            },
+            network,
+        )
+    }
+}
+
+fn served(state: &MarketplaceState) -> Served {
+    let catalogue = state.settings.catalogue();
+    let ethereum = catalogue.chain_id(ChainNet::Ethereum);
+    let deployments =
+        super::nft_index::deployments::Deployments::for_chain(ChainNet::Ethereum, ethereum);
+    let land_deployment = deployments.and_then(|d| d.land);
+    let (land, estate) = land_deployment
+        .map(|n| {
+            (
+                n.land_registry.to_lowercase(),
+                n.estate_registry.to_lowercase(),
+            )
+        })
+        .unwrap_or_default();
+    Served {
+        ethereum,
+        matic: catalogue.chain_id(ChainNet::Matic),
+        land,
+        estate,
+        land_network: land_deployment.map_or("", |land| land.network),
+        names: deployments
+            .and_then(|d| d.registrar())
+            .unwrap_or_default()
+            .to_lowercase(),
+    }
+}
+
+/// Whether `s` is a decimal `uint256` as the index stores token and item ids.
+fn is_uint(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 78 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(super) const BOOK_NFT_FOLD_JOIN: &str = "LEFT JOIN shop.chain_cursor nft_fold \
+    ON nft_fold.indexer = 'nft' AND nft_fold.network = o.network";
+
+/// The `shop.legacy_order` leg's `FROM ... WHERE` for `f` at `now_ms`, its
+/// binds from `$1`, or `None` when no order can match (a token or item id
+/// that is not a decimal). `land` joins the land-authz rights, whose owner
+/// decides `transferred` for LAND and estate orders; without it no open
+/// LAND or estate order may be read ([`reads_land`]).
+fn book_from(
+    served: &Served,
+    f: &OrderFilters,
+    now_ms: i64,
+    land: bool,
+) -> Option<(String, Vec<String>)> {
+    let mut binds: Vec<String> = Vec::new();
+    let next = |binds: &mut Vec<String>, v: String| {
+        binds.push(v);
+        format!("${}", binds.len())
+    };
+    let catalogue = served.catalogue_sql();
+    let listed = format!(
+        "(EXISTS (SELECT 1 FROM shop.collections c WHERE c.network = o.network AND c.contract_address = o.contract_address AND {catalogue}) \
+          OR (o.network = 'ethereum' AND o.contract_address IN ({}, {}, {})))",
+        next(&mut binds, served.land.clone()),
+        next(&mut binds, served.estate.clone()),
+        next(&mut binds, served.names.clone()),
+    );
+    let land_joins = if land {
+        format!(
+            "LEFT JOIN land_authz.index_cursor land_fold ON land_fold.network = '{}' AND o.network = 'ethereum' \
+               AND land_fold.land_registry = $1 AND land_fold.estate_registry = $2 \
+             LEFT JOIN land_authz.token_right tr ON o.network = 'ethereum' AND tr.token_address = o.contract_address AND tr.token_id = o.token_id",
+            served.land_network,
+        )
+    } else {
+        String::new()
+    };
+    let mut sql = format!(
+        "FROM shop.legacy_order o \
+         LEFT JOIN shop.nft n ON n.network = o.network AND n.contract_address = o.contract_address AND n.token_id = o.token_id \
+         {BOOK_NFT_FOLD_JOIN} {land_joins} WHERE {listed}",
+    );
+    let status = book_status(land);
+    if let Some(v) = &f.marketplace_address {
+        let p = next(&mut binds, v.to_lowercase());
+        sql.push_str(&format!(" AND o.marketplace_address = {p}"));
+    }
+    if let Some(v) = &f.owner {
+        let p = next(&mut binds, v.to_lowercase());
+        sql.push_str(&format!(" AND o.seller = {p}"));
+    }
+    if let Some(v) = &f.buyer {
+        let p = next(&mut binds, v.to_lowercase());
+        sql.push_str(&format!(" AND o.buyer = {p}"));
+    }
+    if let Some(v) = &f.contract_address {
+        let p = next(&mut binds, v.to_lowercase());
+        sql.push_str(&format!(" AND o.contract_address = {p}"));
+    }
+    if let Some(v) = &f.token_id {
+        if !is_uint(v) {
+            return None;
+        }
+        let p = next(&mut binds, v.clone());
+        sql.push_str(&format!(" AND o.token_id = {p}::numeric"));
+    }
+    // As the subgraph `where` read: open is open and unexpired, another
+    // status that status at any expiry, no status any unexpired order.
+    match f.status.as_deref() {
+        Some("open") => {
+            let now_p = next(&mut binds, now_ms.to_string());
+            sql.push_str(&format!(
+                " AND o.status = 'open' AND o.expires_at > {now_p}::bigint AND {status} = 'open'"
+            ))
+        }
+        Some("transferred") => sql.push_str(&format!(
+            " AND o.status = 'open' AND {status} = 'transferred'"
+        )),
+        Some(s) => {
+            let p = next(&mut binds, s.to_string());
+            sql.push_str(&format!(" AND o.status = {p}"));
+        }
+        None => {
+            let now_p = next(&mut binds, now_ms.to_string());
+            sql.push_str(&format!(" AND o.expires_at > {now_p}::bigint"))
+        }
+    }
+    if let Some(n) = f.network {
+        let p = next(&mut binds, n.db_name().to_string());
+        sql.push_str(&format!(" AND o.network = {p}"));
+    }
+    if let Some(v) = &f.item_id {
+        // The subgraph's item is `<contract>-<item id>`; a bare id takes the
+        // contract filter.
+        let (contract, item) = match v.split_once('-') {
+            Some((c, i)) => (c.to_lowercase(), i.to_string()),
+            None => (
+                f.contract_address.as_deref().unwrap_or("").to_lowercase(),
+                v.clone(),
+            ),
+        };
+        if !is_uint(&item) {
+            return None;
+        }
+        let contract = next(&mut binds, contract);
+        let item = next(&mut binds, item);
+        sql.push_str(&format!(
+            " AND o.contract_address = {contract} AND ( \
+                (o.network = 'matic' AND div(o.token_id, {ITEM_ID_SHIFT}::numeric) = {item}::numeric) \
+                OR (o.network = 'ethereum' AND EXISTS ( \
+                    SELECT 1 FROM shop.collections c \
+                    JOIN shop.items i ON i.network = c.network AND i.contract_address = c.contract_address AND i.urn = c.urn || ':' || n.wearable_id \
+                    WHERE c.network = 'ethereum' AND c.contract_address = o.contract_address AND {catalogue} AND {item_proof} \
+                      AND i.item_id = {item}::numeric)))",
+            item_proof = served.item_proof_sql()
+        ));
+    }
+    Some((sql, binds))
+}
+
+/// The status a legacy order reads. An open order stays open only while its
+/// owner source proves the seller holds the token: `shop.nft` for the
+/// collections and names, `land_authz.token_right` for the LAND and Estate
+/// registries (`$1`, `$2` of [`book_from`]'s binds, joined only with
+/// `land`). Use the same post-fold transfer and unfinished-history checks as
+/// backed v3 listings. An open order whose ownership cannot be proven
+/// reads `transferred`. `book_from` and the catalog aggregation supply
+/// `BOOK_NFT_FOLD_JOIN` on their checked snapshot.
+pub(super) fn book_status(land: bool) -> String {
+    let nft = super::catalog::nft_owner_at_fold_sql("n", "nft_fold");
+    let nft_backed = format!("(n.owner = o.seller AND {nft})");
+    let backed = if land {
+        let land = super::catalog::land_owner_at_fold_sql("tr", "land_fold.folded_block");
+        format!(
+            "(CASE WHEN o.network = 'ethereum' AND o.contract_address IN ($1, $2) \
+                   THEN tr.owner = o.seller AND {land} ELSE {nft_backed} END)"
+        )
+    } else {
+        nft_backed
+    };
+    format!(
+        "(CASE WHEN o.status = 'open' AND NOT COALESCE({backed}, false) THEN 'transferred' ELSE o.status END)"
+    )
+}
+
+/// The legacy leg's order for `sort_by`, ties by id as [`sort_merged`].
+fn book_order_by(sort_by: Option<OrderSortBy>) -> &'static str {
+    match sort_by {
+        Some(OrderSortBy::Oldest) => "o.created_at ASC, o.order_id ASC",
+        Some(OrderSortBy::RecentlyUpdated) => "o.updated_at DESC, o.order_id ASC",
+        Some(OrderSortBy::Cheapest) => "o.price ASC, o.order_id ASC",
+        Some(OrderSortBy::IssuedIdAsc) => "o.token_id ASC, o.order_id ASC",
+        Some(OrderSortBy::IssuedIdDesc) => "o.token_id DESC, o.order_id ASC",
+        _ => "o.created_at DESC, o.order_id ASC",
+    }
+}
+
+/// A legacy row's columns, with the names it shares with a v3 order.
+fn book_order_columns(land: bool) -> String {
+    format!(
+        "o.order_id AS id, o.marketplace_address, o.contract_address AS nft_address, o.token_id::text AS token_id,
+         o.seller AS owner, o.buyer, o.price::text AS price, {} AS status, o.expires_at, o.created_at, o.updated_at,
+         upper(o.network) AS network,
+         CASE WHEN o.network = 'matic' THEN mod(o.token_id, {ITEM_ID_SHIFT}::numeric)::text ELSE n.issued_id::text END AS issued_id",
+        book_status(land)
+    )
+}
+
+fn book_row(served: &Served, r: &sqlx::postgres::PgRow) -> Order {
+    let (network, _) = network_and_chain(&r.get::<String, _>("network"));
+    Order {
+        id: r.get("id"),
+        marketplace_address: r.get("marketplace_address"),
+        contract_address: r.get("nft_address"),
+        token_id: Some(r.get("token_id")),
+        owner: r.get("owner"),
+        buyer: r.get("buyer"),
+        price: r.get("price"),
+        status: r.get("status"),
+        expires_at: r.get("expires_at"),
+        created_at: seconds_to_ms(r.get("created_at")),
+        updated_at: seconds_to_ms(r.get("updated_at")),
+        network,
+        chain_id: served.chain_id(network),
+        issued_id: r.get("issued_id"),
+        trade_id: Some(String::new()),
+        payee: None,
+    }
+}
+
+/// The legacy orders of `f` over the merged `window` from
+/// `shop.legacy_order` on a [`book_snapshot`].
+async fn book_rows(
+    conn: &mut PgConnection,
+    state: &MarketplaceState,
+    f: &OrderFilters,
+    window: i64,
+    land: bool,
+    now_ms: i64,
+) -> Result<Vec<Keyed>, sqlx::Error> {
+    let served = served(state);
+    let Some((from, binds)) = book_from(&served, f, now_ms, land) else {
+        return Ok(Vec::new());
+    };
+    let sql = format!(
+        "SELECT {} {from} ORDER BY {} LIMIT {}",
+        book_order_columns(land),
+        book_order_by(f.sort_by),
+        window.max(0)
+    );
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for b in &binds {
+        q = q.bind(b);
+    }
+    let rows = q.fetch_all(conn).await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let order = book_row(&served, r);
+            let token = order.token_id.clone().unwrap_or_default();
+            keyed(order, token)
+        })
+        .collect())
+}
+
+/// How many legacy orders match `f` at `now_ms`: each network's count
+/// capped at `cap`, summed, as the subgraph reader counts them.
+async fn book_total(
+    conn: &mut PgConnection,
+    state: &MarketplaceState,
+    f: &OrderFilters,
+    cap: i64,
+    land: bool,
+    now_ms: i64,
+) -> Result<i64, sqlx::Error> {
+    let Some((from, binds)) = book_from(&served(state), f, now_ms, land) else {
+        return Ok(0);
+    };
+    let unfiltered = f.status.is_none()
+        && f.marketplace_address.is_none()
+        && f.owner.is_none()
+        && f.buyer.is_none()
+        && f.contract_address.is_none()
+        && f.token_id.is_none()
+        && f.item_id.is_none();
+    let cap = cap.max(0);
+    let mut total = 0;
+    for net in nets_of(f.network) {
+        let from = format!("{from} AND o.network = '{}'", net.db_name());
+        let sql = if unfiltered {
+            // The open-expiry index can fill a shallow count on its own.
+            // Count unexpired terminal orders only for the remaining cap.
+            format!(
+                "WITH live AS (
+                     SELECT count(*) AS found FROM (
+                         SELECT 1 {from} AND o.status = 'open' LIMIT {cap}
+                     ) open_orders
+                 )
+                 SELECT live.found + (SELECT count(*) FROM (
+                     SELECT 1 {from} AND o.status <> 'open' LIMIT ({cap} - live.found)
+                 ) terminal_orders) FROM live"
+            )
+        } else {
+            format!("SELECT count(*) FROM (SELECT 1 {from} LIMIT {cap}) x")
+        };
+        let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(sql));
+        for b in &binds {
+            q = q.bind(b);
+        }
+        let n: i64 = q.fetch_one(&mut *conn).await?;
+        total += n;
+    }
+    Ok(total)
 }
 
 const ORDER_FIELDS: &str = "id marketplaceAddress nftAddress tokenId owner buyer price status expiresAt createdAt updatedAt nft { issuedId }";
@@ -404,10 +1155,10 @@ fn legacy_where(f: &OrderFilters, now_ms: i64) -> Value {
     match f.status.as_deref() {
         Some("open") => {
             w["status"] = json!("open");
-            w["expiresAt_gt"] = json!(now_ms.to_string());
+            w["and"] = readers::graph_unexpired("expiresAt", now_ms);
         }
         Some(s) => w["status"] = json!(s),
-        None => w["expiresAt_gt"] = json!(now_ms.to_string()),
+        None => w["and"] = readers::graph_unexpired("expiresAt", now_ms),
     }
     if let Some(v) = &f.item_id {
         let composite = if v.contains('-') {
@@ -438,7 +1189,7 @@ fn legacy_order_by(sort_by: Option<OrderSortBy>) -> (&'static str, &'static str)
 pub fn order_from_graph(o: &Value, network: Network) -> Order {
     let ms = |key: &str| {
         let raw = readers::int_of(o, key);
-        if raw != 0 && raw < 100_000_000_000 {
+        if raw != 0 && raw < super::nft_index::LEGACY_EXPIRY_UNIT_THRESHOLD {
             seconds_to_ms(raw)
         } else {
             raw
@@ -473,12 +1224,12 @@ pub async fn legacy_leg(
     state: &MarketplaceState,
     f: &OrderFilters,
     window: i64,
+    now_ms: i64,
 ) -> Result<(Vec<Keyed>, i64), Response> {
     let networks = match f.network {
         Some(n) => vec![n.graph()],
         None => vec![graph::Network::Ethereum, graph::Network::Matic],
     };
-    let now_ms = readers::now_ms();
     let where_ = legacy_where(f, now_ms);
     let (order_by, direction) = legacy_order_by(f.sort_by);
     let mut rows = Vec::new();
@@ -532,7 +1283,7 @@ pub fn sort_merged(rows: &mut [Keyed], sort_by: Option<OrderSortBy>) {
             Some(OrderSortBy::RecentlyUpdated) => {
                 b.order.updated_at.cmp(&a.order.updated_at).then(id)
             }
-            Some(OrderSortBy::Cheapest) => a.sort_price.cmp(&b.sort_price).then(id),
+            Some(OrderSortBy::Cheapest) => numeric_cmp(&a.sort_price, &b.sort_price).then(id),
             Some(OrderSortBy::IssuedIdAsc) => {
                 numeric_cmp(&a.sort_token_id, &b.sort_token_id).then(id)
             }
@@ -548,22 +1299,63 @@ pub async fn list_orders(
     state: &MarketplaceState,
     f: &OrderFilters,
 ) -> Result<(Vec<Order>, i64), Response> {
+    list_orders_for(state, f, BookRoute::Orders).await
+}
+
+pub(super) async fn list_orders_for(
+    state: &MarketplaceState,
+    f: &OrderFilters,
+    route: BookRoute,
+) -> Result<(Vec<Order>, i64), Response> {
     let limit = clamp_first(f.first, 1000).min(readers::READER_MAX_FIRST);
     let offset = clamp_skip(f.skip);
     readers::check_window(limit, offset)?;
-    readers::require_networks(state, f.network.map(|n| n.graph()))?;
-    super::trades::require_ready(state).await?;
-    let (mut merged, legacy_total) = legacy_leg(state, f, offset + limit).await?;
-    let trades = trades_leg(state, f)
+    let window = offset + limit;
+    let (mut merged, legacy_total, trades) = if owned_items::walks_here(state) {
+        let mut read = book_snapshot(
+            state,
+            f.network,
+            f.contract_address.as_slice(),
+            reads_land(state, f),
+            reads_trades(f),
+            route,
+        )
+        .await?;
+        let f = read.scoped_filter(f.clone());
+        let now_ms = read.now.timestamp_millis();
+        let (rows, total, trades) = async {
+            let rows = book_rows(&mut read.tx, state, &f, window, read.land, now_ms).await?;
+            let cap = readers::count_cap(0, window);
+            let total = book_total(&mut read.tx, state, &f, cap, read.land, now_ms).await?;
+            let trades = read_trades(&mut read.tx, state, &f, read.now).await?;
+            Ok::<_, sqlx::Error>((rows, total, trades))
+        }
         .await
-        .map_err(IntoResponse::into_response)?;
-    let total = legacy_total + trades.len() as i64;
+        .map_err(read_error)?;
+        read.tx.rollback().await.ok();
+        (rows, total, trades)
+    } else {
+        readers::require_networks(state, f.network.map(|n| n.graph()))?;
+        let (trades, now) = if reads_trades(f) {
+            let (mut tx, now) = trade_snapshot(state, nets_of(f.network)).await?;
+            let trades = read_trades(&mut tx, state, f, now)
+                .await
+                .map_err(read_error)?;
+            drop(tx);
+            (trades, now)
+        } else {
+            (Vec::new(), Utc::now())
+        };
+        let (rows, total) = legacy_leg(state, f, window, now.timestamp_millis()).await?;
+        (rows, total, trades)
+    };
+    let total = legacy_total + crate::market::casts::len_i64(trades.len());
     merged.extend(trades);
     sort_merged(&mut merged, f.sort_by);
     let page = merged
         .into_iter()
-        .skip(offset as usize)
-        .take(limit as usize)
+        .skip(crate::market::casts::page(offset))
+        .take(crate::market::casts::page(limit))
         .map(|k| k.order)
         .collect();
     Ok((page, total))
@@ -578,11 +1370,13 @@ pub async fn get_orders(
         Err(e) => return ApiError::from(e).into_response(),
     };
     match list_orders(&state, &filters).await {
-        Ok((data, total)) => Json(DataTotalString {
-            data,
-            total: total.to_string(),
-        })
-        .into_response(),
+        Ok((data, total)) => stamp_owner_check(
+            Json(DataTotalString {
+                data,
+                total: total.to_string(),
+            })
+            .into_response(),
+        ),
         Err(r) => r,
     }
 }
@@ -593,40 +1387,161 @@ pub fn item_of_token(token_id: &str) -> Option<String> {
     Some((token >> 216u32).to_string())
 }
 
-/// Open orders of `(contract, item)` pairs within each contract's
-/// cheapest-first window: the mirror leg ranks in SQL, the reader leg reads
-/// one cheapest page (≤ 1000) per contract and keeps the wanted items.
+/// The local candidates for a batch on one snapshot. Legacy orders take the
+/// cheapest window per contract. V3 listings take the same newest-first cap
+/// as the single-contract query before they compete on price.
+async fn open_candidates(
+    conn: &mut PgConnection,
+    state: &MarketplaceState,
+    contracts: &[String],
+    network: Option<Network>,
+    now: DateTime<Utc>,
+    land: bool,
+    legacy_limit: Option<i64>,
+) -> Result<HashMap<String, Vec<Keyed>>, sqlx::Error> {
+    let served = served(state);
+    let (legacy_from, legacy_binds) = if legacy_limit.is_some() {
+        let filter = OrderFilters {
+            status: Some("open".into()),
+            network,
+            ..Default::default()
+        };
+        book_from(&served, &filter, now.timestamp_millis(), land).expect("open order filter")
+    } else {
+        (String::new(), Vec::new())
+    };
+    let [contracts_p, now_p, since_p, network_p] =
+        [1, 2, 3, 4].map(|offset| format!("${}", legacy_binds.len() + offset));
+    let columns = "id, marketplace_address, nft_address, token_id, price, owner, payee,
+                   created_at, expires_at, network, chain_id, issued_id, buyer, status, updated_at";
+    let mut sql = format!(
+        "WITH {}, ranked_trades AS (
+             SELECT {}, NULL::text AS buyer, 'open'::text AS status, NULL::bigint AS updated_at,
+                    row_number() OVER (PARTITION BY u.contract_address_sent ORDER BY u.created_at DESC, u.id::text ASC) AS row_num
+             {TRADE_ORDER_FROM}
+             AND ({network_p}::text IS NULL OR lower(u.network) = {network_p})
+         )",
+        unified_trades_cte_of(&now_p, &since_p, Some(&contracts_p)),
+        TRADE_ORDER_COLUMNS.replace("SHIFT", ITEM_ID_SHIFT),
+    );
+    if let Some(limit) = legacy_limit {
+        sql.push_str(&format!(
+            ", legacy_batch AS (
+                SELECT picked.* FROM unnest({contracts_p}::text[]) AS requested(address)
+                CROSS JOIN LATERAL (
+                    SELECT {}, NULL::text AS payee, NULL::bigint AS chain_id
+                    {legacy_from} AND o.contract_address = requested.address
+                    ORDER BY o.price, o.order_id LIMIT {}
+                ) picked
+            )",
+            book_order_columns(land),
+            limit.max(0)
+        ));
+    }
+    sql.push_str(&format!(
+        " SELECT {columns}, true AS is_trade FROM ranked_trades WHERE row_num <= {TRADE_ORDER_CAP}"
+    ));
+    if legacy_limit.is_some() {
+        sql.push_str(&format!(
+            " UNION ALL SELECT {columns}, false AS is_trade FROM legacy_batch"
+        ));
+    }
+    let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+    for bind in legacy_binds {
+        q = q.bind(bind);
+    }
+    let now = now.naive_utc();
+    let rows = q
+        .bind(contracts)
+        .bind(now)
+        .bind(super::trades::mirrored_since(&state.settings, now))
+        .bind(network.map(|n| n.db_name()))
+        .fetch_all(conn)
+        .await?;
+    let mut per = HashMap::<String, Vec<Keyed>>::new();
+    for r in rows
+        .iter()
+        .filter(|r| !r.get::<bool, _>("is_trade"))
+        .chain(rows.iter().filter(|r| r.get::<bool, _>("is_trade")))
+    {
+        let order = if r.get("is_trade") {
+            trade_row_order(r)
+        } else {
+            book_row(&served, r)
+        };
+        let token = order.token_id.clone().unwrap_or_default();
+        per.entry(order.contract_address.clone())
+            .or_default()
+            .push(keyed(order, token));
+    }
+    Ok(per)
+}
+
+/// Open orders of `(contract, item)` pairs within each contract's cheapest
+/// window. An order for another item still takes its place in that window.
 pub async fn open_orders_by_items(
     state: &MarketplaceState,
     items: &[(String, String)],
     per_contract: i64,
 ) -> Result<Vec<Order>, Response> {
-    readers::require_both_collections(state)?;
-    super::trades::require_ready(state).await?;
     let contracts: Vec<String> = items
         .iter()
-        .map(|(c, _)| c.clone())
+        .map(|(c, _)| c.to_ascii_lowercase())
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let wanted: HashSet<(String, String)> = items.iter().cloned().collect();
-    let mut all: Vec<Keyed> = Vec::new();
-    for contract in &contracts {
-        let f = OrderFilters {
-            contract_address: Some(contract.clone()),
-            status: Some("open".to_string()),
-            sort_by: Some(OrderSortBy::Cheapest),
-            ..Default::default()
-        };
-        let (legacy, _) =
-            legacy_leg(state, &f, per_contract.min(graph::THE_GRAPH_PAGE_SIZE)).await?;
-        let trades = trades_leg(state, &f)
+    let wanted: HashSet<(String, String)> = items
+        .iter()
+        .map(|(c, i)| (c.to_ascii_lowercase(), i.clone()))
+        .collect();
+    let per = if owned_items::walks_here(state) {
+        let land = contracts.iter().any(|c| is_land_registry(state, c));
+        let mut read =
+            book_snapshot(state, None, &contracts, land, true, BookRoute::OpenByItems).await?;
+        let network = read.scoped_filter(OrderFilters::default()).network;
+        let per = open_candidates(
+            &mut read.tx,
+            state,
+            &contracts,
+            network,
+            read.now,
+            read.land,
+            Some(per_contract),
+        )
+        .await
+        .map_err(read_error)?;
+        read.tx.rollback().await.ok();
+        per
+    } else {
+        readers::require_both_collections(state)?;
+        let (mut tx, now) = trade_snapshot(state, &ChainNet::ALL).await?;
+        let mut per = open_candidates(&mut tx, state, &contracts, None, now, false, None)
             .await
-            .map_err(IntoResponse::into_response)?;
-        let mut rows = legacy;
-        rows.extend(trades);
+            .map_err(read_error)?;
+        drop(tx);
+        for contract in &contracts {
+            let f = OrderFilters {
+                contract_address: Some(contract.clone()),
+                status: Some("open".into()),
+                sort_by: Some(OrderSortBy::Cheapest),
+                ..Default::default()
+            };
+            let (mut rows, _) = legacy_leg(
+                state,
+                &f,
+                per_contract.min(graph::THE_GRAPH_PAGE_SIZE),
+                now.timestamp_millis(),
+            )
+            .await?;
+            rows.extend(per.remove(contract).unwrap_or_default());
+            per.insert(contract.clone(), rows);
+        }
+        per
+    };
+    let mut all: Vec<Keyed> = Vec::new();
+    for (contract, mut rows) in per {
         sort_merged(&mut rows, Some(OrderSortBy::Cheapest));
-        rows.truncate(per_contract as usize);
+        rows.truncate(crate::market::casts::page(per_contract));
         all.extend(rows.into_iter().filter(|k| {
             k.order
                 .token_id
@@ -639,7 +1554,7 @@ pub async fn open_orders_by_items(
         a.order
             .contract_address
             .cmp(&b.order.contract_address)
-            .then(a.sort_price.cmp(&b.sort_price))
+            .then(numeric_cmp(&a.sort_price, &b.sort_price))
             .then(a.order.id.cmp(&b.order.id))
     });
     Ok(all.into_iter().map(|k| k.order).collect())
@@ -654,11 +1569,13 @@ pub async fn get_open_orders_by_items(
         Err(e) => return ApiError::from(e).into_response(),
     };
     match open_orders_by_items(&state, &items, per_contract).await {
-        Ok(data) => Json(DataTotalString {
-            total: data.len().to_string(),
-            data,
-        })
-        .into_response(),
+        Ok(data) => stamp_owner_check(
+            Json(DataTotalString {
+                total: data.len().to_string(),
+                data,
+            })
+            .into_response(),
+        ),
         Err(r) => r,
     }
 }
@@ -784,14 +1701,174 @@ mod tests {
         let w = legacy_where(&f, 1_000);
         assert_eq!(w["nftAddress"], "0xabc");
         assert_eq!(w["item"], "0xabc-12");
-        assert_eq!(w["expiresAt_gt"], "1000");
+        assert_eq!(
+            w["and"][0]["or"],
+            json!([
+                {"expiresAt_gt":"1","expiresAt_lt":"100000000000"},
+                {"expiresAt_gt":"1000","expiresAt_gte":"100000000000"}
+            ])
+        );
         assert_eq!(legacy_order_by(f.sort_by), ("price", "asc"));
         let sql = trades_leg_sql(" AND u.signer = $3");
         assert!(
-            sql.contains("u.type = 'public_nft_order'")
+            sql.contains("JOIN shop.nft n")
+                && sql.contains("JOIN land_authz.token_right n")
+                && sql.contains("u.type = 'public_nft_order'")
                 && sql.contains("trade_cancellations")
                 && sql.contains("LIMIT 1000"),
             "{sql}"
+        );
+    }
+
+    #[test]
+    fn the_book_reads_the_served_contracts_with_the_subgraph_status_rules() {
+        let registries = Served {
+            ethereum: 1,
+            matic: 137,
+            land: "0xland".to_string(),
+            estate: "0xestate".to_string(),
+            land_network: "ethereum-mainnet",
+            names: "0xnames".to_string(),
+        };
+        let open = parse_filters(&pairs(&[
+            ("owner", "0xABC"),
+            ("status", "open"),
+            ("sortBy", "cheapest"),
+        ]))
+        .unwrap();
+        let (sql, binds) = book_from(&registries, &open, 1_000, true).unwrap();
+        assert!(
+            sql.contains("FROM shop.legacy_order o")
+                && sql.contains("shop.collections c WHERE c.network = o.network AND c.contract_address = o.contract_address AND ((c.network = 'ethereum' AND c.chain_id = 1) OR (c.network = 'matic' AND c.chain_id = 137)))")
+                && sql.contains("o.contract_address IN ($1, $2, $3)")
+                && sql.contains("LEFT JOIN land_authz.token_right tr")
+                && sql.contains("o.seller = $4")
+                && sql.contains("o.status = 'open' AND o.expires_at > $5::bigint")
+                && sql.contains("THEN tr.owner = o.seller AND (tr.updated_block <= land_fold.folded_block")
+                && sql.contains("n.transferred_block <= nft_fold.folded_block")
+                && sql.contains("e.block_number > land_fold.folded_block")
+                && sql.contains("e.block_number > nft_fold.folded_block")
+                && sql.contains("watched.refold_owed"),
+            "{sql}"
+        );
+        assert_eq!(
+            binds,
+            vec![
+                "0xland".to_string(),
+                "0xestate".to_string(),
+                "0xnames".to_string(),
+                "0xabc".to_string(),
+                "1000".to_string()
+            ]
+        );
+        assert_eq!(book_order_by(open.sort_by), "o.price ASC, o.order_id ASC");
+        let (polygon, _) = book_from(&registries, &open, 1_000, false).unwrap();
+        assert!(!polygon.contains("land_authz"), "{polygon}");
+        // Another status is that status at any expiry; none is any unexpired.
+        let sold = parse_filters(&pairs(&[("status", "sold")])).unwrap();
+        let (sql, binds) = book_from(&registries, &sold, 1_000, false).unwrap();
+        assert!(
+            sql.ends_with("AND o.status = $4") && !sql.contains("expires_at"),
+            "{sql}"
+        );
+        assert_eq!(binds.last().map(String::as_str), Some("sold"));
+        let any = parse_filters(&[]).unwrap();
+        let (sql, _) = book_from(&registries, &any, 1_000, false).unwrap();
+        assert!(sql.ends_with("AND o.expires_at > $4::bigint"), "{sql}");
+        let moved = parse_filters(&pairs(&[("status", "transferred")])).unwrap();
+        let (sql, _) = book_from(&registries, &moved, 1_000, false).unwrap();
+        assert!(sql.contains("= 'transferred'"), "{sql}");
+        // The subgraph's composite item, or a bare id beside the contract.
+        let item = parse_filters(&pairs(&[("itemId", "0xC-3")])).unwrap();
+        let (sql, binds) = book_from(&registries, &item, 0, false).unwrap();
+        assert!(sql.contains("div(o.token_id"), "{sql}");
+        assert!(
+            sql.contains("c.contract_address = o.contract_address AND ((c.network = 'ethereum' AND c.chain_id = 1) OR (c.network = 'matic' AND c.chain_id = 137)) AND i.chain_id = 1 AND i.item_id = $6::numeric"),
+            "{sql}"
+        );
+        assert!(binds.ends_with(&["0xc".to_string(), "3".to_string()]));
+        let bare = parse_filters(&pairs(&[("contractAddress", "0xD"), ("itemId", "4")])).unwrap();
+        let (_, binds) = book_from(&registries, &bare, 0, false).unwrap();
+        assert!(binds.ends_with(&["0xd".to_string(), "4".to_string()]));
+        // A token or item no index could hold matches no order.
+        for bad in [("tokenId", "abc"), ("itemId", "0xc-x"), ("tokenId", "")] {
+            let f = parse_filters(&pairs(&[bad])).unwrap();
+            assert!(book_from(&registries, &f, 0, false).is_none(), "{bad:?}");
+        }
+    }
+
+    /// The served-contracts filter names the registries of the chain the
+    /// node serves on Ethereum, never mainnet's by default: on the
+    /// Sepolia/Amoy pair, Sepolia's LAND, Estate and names registrar. Its
+    /// collections are those the nft index walks there, verified on a
+    /// testnet, and its rows carry the served chains.
+    #[tokio::test]
+    async fn the_served_registries_follow_the_served_ethereum_chain() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://postgres@127.0.0.1:1/unused")
+            .unwrap();
+        let state = |chain: i64| {
+            let mut settings = super::super::Settings::for_tests();
+            settings.market.indexes.chain_id_ethereum = chain;
+            settings.market.indexes.chain_id_matic = if chain == ChainNet::Ethereum.chain_id() {
+                ChainNet::Matic.chain_id()
+            } else {
+                ChainNet::Matic.testnet_chain_id()
+            };
+            MarketplaceState::new(pool.clone(), crate::http::Outbound::for_tests(), settings)
+        };
+        let deployments = |chain| {
+            super::super::nft_index::deployments::Deployments::for_chain(ChainNet::Ethereum, chain)
+                .unwrap()
+        };
+        for chain in [
+            ChainNet::Ethereum.chain_id(),
+            ChainNet::Ethereum.testnet_chain_id(),
+        ] {
+            let land = deployments(chain).land.unwrap();
+            let served = served(&state(chain));
+            assert_eq!(
+                (
+                    served.land.as_str(),
+                    served.estate.as_str(),
+                    served.names.as_str()
+                ),
+                (
+                    land.land_registry.to_lowercase().as_str(),
+                    land.estate_registry.to_lowercase().as_str(),
+                    deployments(chain)
+                        .registrar()
+                        .unwrap()
+                        .to_lowercase()
+                        .as_str(),
+                ),
+                "{chain}"
+            );
+        }
+        assert_ne!(
+            served(&state(ChainNet::Ethereum.testnet_chain_id())).land,
+            served(&state(ChainNet::Ethereum.chain_id())).land
+        );
+        let testnet = served(&state(ChainNet::Ethereum.testnet_chain_id()));
+        assert_eq!(
+            testnet.catalogue_sql(),
+            "((c.network = 'ethereum' AND c.chain_id = 11155111 AND c.testnet_verified) \
+             OR (c.network = 'matic' AND c.chain_id = 80002 AND c.testnet_verified))"
+        );
+        assert_eq!(
+            (
+                testnet.chain_id(Network::Ethereum),
+                testnet.chain_id(Network::Matic)
+            ),
+            (ChainId::EthereumSepolia, ChainId::MaticAmoy)
+        );
+        let mainnet = served(&state(ChainNet::Ethereum.chain_id()));
+        assert_eq!(
+            (
+                mainnet.chain_id(Network::Ethereum),
+                mainnet.chain_id(Network::Matic)
+            ),
+            (ChainId::EthereumMainnet, ChainId::MaticMainnet)
         );
     }
 

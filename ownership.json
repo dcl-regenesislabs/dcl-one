@@ -114,6 +114,7 @@
       "paths": [
         "/library/dcl-auth/",
         "/library/dcl-http/",
+        "/library/dcl-metrics/",
         "/library/catalyst-api/",
         "/services/catalyst/fed/",
         "/services/catalyst/jobs/",
@@ -134,7 +135,9 @@
         "@decentraland/apis"
       ],
       "paths": [
-        "/library/protocol/"
+        "/library/protocol/",
+        "/.github/workflows/protocol.yml",
+        "/.github/workflows/protocol-release.yml"
       ]
     },
     {
@@ -144,7 +147,8 @@
       "paths": [
         "/library/js-sdk-toolchain/",
         "/library/hashing/",
-        "/.github/workflows/sdk.yml"
+        "/.github/workflows/sdk.yml",
+        "/.github/workflows/sdk-release.yml"
       ]
     },
     {
@@ -212,7 +216,9 @@
         "/apps/ui3/",
         "/library/ui/",
         "/library/web-core/",
-        "/tooling/creators-e2e/"
+        "/tooling/creators-e2e/",
+        "/tooling/ui-kit-ceiling.json",
+        "/tooling/ui-token-floor.json"
       ]
     },
     {
@@ -258,7 +264,6 @@
         "@decentraland/web-applications"
       ],
       "paths": [
-        "/apps/ui3/src/editor/",
         "/apps/ui3/editor-scene/",
         "/apps/creator-hub/",
         "/.github/workflows/creator-hub-*.yml",

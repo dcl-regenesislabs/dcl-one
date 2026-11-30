@@ -122,8 +122,8 @@ impl super::State {
             timeout,
         )
         .await?;
-        metrics::gauge!("social_dapps_flags_last_refresh_timestamp_seconds")
-            .set(chrono::Utc::now().timestamp() as f64);
+        dcl_metrics::gauge!("social_dapps_flags_last_refresh_timestamp_seconds")
+            .set(crate::casts::approx_f64(chrono::Utc::now().timestamp()));
         Ok(())
     }
 

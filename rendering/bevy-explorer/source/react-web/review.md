@@ -205,11 +205,21 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       ring. A message said in a **community** chat by a player standing nearby shows the community's
       name on a smaller, dimmer row above their name, cut short with an ellipsis (and over your own
       head for your own); a **DM** shows a green `DM` tag after the name, and your own names who it is
-      for when they are around. The Chat bubbles setting (All / Nearby only / None) picks which show.
+      for when they are around. The Chat bubbles and reactions setting (All / Nearby only / None)
+      picks which show.
       A translated message replaces the bubble's text. `<b>` and `<i>` tags are left out of the
       bubble, which shows the words between them unstyled; a tag that styles no text (`<b></b>`, a
       closing tag with nothing open) is shown as typed, in the bubble and in chat, and a link next
       to a tag is coloured as chat links it.
+- [ ] **Reactions**: an emoji picked from the chat's Reactions button rises from just over your
+      nametag: it pops in small, rises about a metre while it sways, swells once and is gone within
+      a second, drawn over the nametag and over whatever stands in front of it. Picks made one after
+      another each rise, the bar staying open. Another player's rise over their avatar, a burst of
+      them one every 0.2 s. None shows over an avatar a scene hides, over a blocked player, with
+      nametags off, over your own head in first person, or, for other players, farther than 25 m
+      from the camera; with the Chat bubbles and reactions setting at None none shows over anyone.
+      The debug panel's "Situational reactions" section counts them (those with nothing to show
+      over as "player not shown") and its buttons play one without the HUD.
 - [ ] **Voice badges**: a talking player's tag shows three green bars swinging; your own shows three
       dots while your microphone is open and you are quiet. While a player whose nearby voice you muted
       (profile menu, Hush) is talking, their tag shows the red hushed icon in place of the bars, and
@@ -226,6 +236,17 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       the avatar on its podium, with nothing of the lobby stage or the world in between and nothing
       of the preview outside the modal; closing hands the live stage back. Jump In loads the world
       (the hold is released) and a failed trip returns to the lobby.
+- [ ] **Passport avatar** (`bridge-scene/src/domains/passportPreview.tsx`,
+      `library/ui/apps/hud/features/profile/PassportAvatar.tsx`): a passport, yours or another
+      player's, shows a spinner in its left column, then the live avatar fading in and waving once,
+      on the panel's own background with no edge where the column meets the rest of the panel, at
+      any window size. A left drag turns it with the rotate cursor in the pointer's place and it
+      coasts to a stop; the wheel and
+      a right drag do nothing. Badges hides it; back on another tab it faces front and does not wave
+      again. A click on an equipped emote's tile plays that emote. Nothing under the passport shows
+      in the column or takes its clicks: open it over the world's chat, the Backpack, the Shop, the
+      lobby and another passport (the Photos tab's people), and close it: what was under it draws
+      again. With no engine (`?mock=1`) the column shows the profile's picture at once.
 - [ ] **Minimap Camera style** (`bridge-scene/src/domains/minimap.tsx`, map region): picking Camera in
       Minimap settings, expanding the minimap in that style and entering a World each show the map
       square black until the engine reports `minimapReady`, then the top-down view, with nothing of
@@ -249,6 +270,11 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       out only once the engine reports `signinStageReady`, and comes back at once on Back. Picking a
       look or body type changes the avatar in place. Check a 16:9 window and a much wider or taller one.
       Mock has no engine, so the page's background stays.
+- [ ] **Shop NAMEs framing** (`avatarPreview.tsx`, `previewView.ts`): on the Shop's NAMEs pages the
+      avatar is drawn smaller and lower than on the catalogue pages, with room over its head for the
+      nametag, as the design's NAMEs frames draw it. Switching between a catalogue page and NAMEs eases
+      the camera from one framing to the other; resizing the window midway neither snaps nor restarts
+      it. Closing the Shop gives the Backpack its own framing back. Mock has no engine, so nothing moves.
 - [ ] **Full-screen view entrance** (`features/menu/MainMenuShell`): opening Map, Backpack or any other
       menu page from the world darkens the world to black, then reveals the page, in 0.2 s; the
       Backpack's engine-drawn avatar appears only after the black frame. Switching between menu pages
@@ -283,7 +309,8 @@ Run through this on every diff (it encodes `AGENTS.md`):
       `alert`/`confirm`/`prompt`. On native the HUD is rendered offscreen and CEF paints popup
       widgets as a separate surface the engine never composites (`update_hud_texture` takes whatever
       paint arrives), so opening one replaces the whole HUD with the widget's bitmap. Use `Select`,
-      `DateField` and `showConfirm`/`showDialog` from `@hud/design`.
+      `ColorPicker` and `showConfirm`/`showDialog` from `@hud/design`, and `DateField` from
+      `@dcl/one-ui`.
 
 ---
 
@@ -315,6 +342,11 @@ from HUD-side key matching. The rules:
   where the engine deliberately resolves nothing (`UiText`). There: match with
   `isCancelKey`, and `stopPropagation()` anything you consumed so the blur rule doesn't
   also fire on the same press.
+- **What counts as a text field is one rule in two places**: `isEditableTarget` (the HUD's
+  `text` focus) and the engine page's key forwarding (`isTextField` in
+  `../deploy/web/engine/boot.js`). A checkbox (every switch) or a radio is not one: Escape and
+  movement still reach the engine from it, and Space and Enter press it. Change both together;
+  `src/test/bootKeyForwarding.test.ts` fails when they disagree.
 - **A new panel/popup/overlay must be visible to `uiFocus`** — panels via the session's
   `anyPanelOpen`, dialogs via the popup stack (`openPopup`), full-screen input freezes via
   `inputLock`. If the engine can't see that your surface is active, scenes keep receiving
@@ -349,6 +381,45 @@ shows them and stops or restarts them (`bridge-scene/src/domains/portables.ts`).
 - **Toasts**: entering running, paused, stopped or failed is toasted, from the list the player
   arrived with (no burst at login).
 - Mock: `?mock=1&mockportables=1`. Tests: `library/ui/apps/hud/test/portables.test.tsx`.
+
+## Reactions
+
+A situational reaction is an emoji the player picks from the chat's Reactions button. The engine
+shows it over their avatar and tells the players around them (`crates/avatar/src/reaction`); the
+HUD offers the pick and shows each reaction the engine plays on screen
+(`bridge-scene/src/domains/reactions.ts`). Expectations:
+
+- **Button**: the heart in the chat's strip, named `Reactions`, pressed while its bar is open. It
+  shows while the chat is open and not showing the nearby list, in every conversation, a blocked
+  DM included. It types nothing into the message.
+- **Bar**: the bar a message's React button opens (the fixed emoji, up to three recent ones, `+`
+  for the full picker), named `Reactions`, over the button. A pick sends `sendReaction` and the
+  bar stays for the next. The bar's picks leave the recent emoji alone; the full picker's become
+  recent, and the picker stays open too. A press outside, the button again, another conversation,
+  the nearby list, or the chat closing or giving way to a panel closes it; Cancel closes the
+  picker, then the bar. It and a message's bar are never both open.
+- **Chat Reactions switch**: in the bar, bound to the engine's `Chat Reactions` setting (off until
+  the player turns it on; the Settings page lists it too). Absent on an engine with no such
+  setting.
+- **On screen**: while the setting is on the engine passes each reaction it plays (`reaction`),
+  the player's own included, and each rises from beside the button for about two seconds
+  (`features/chat/ReactionLane.tsx`, its numbers in `reactionMotion.ts`). It starts at the same
+  place while the chat is collapsed and the button is not drawn, at every HUD scale. At most 30
+  fly at once; more are not shown. The lane is part of the chat: while the chat gives way to a
+  panel (Friends) or the HUD is hidden (a full-screen page, the camera, the scene editor, Hide
+  UI) none is shown, the ones in flight go with it and none is shown later. A panel opened over
+  the chat (Notifications) is over its reactions too. An emoji the wire has no index for (a
+  flag) plays nowhere, so the HUD shows none of its own accord. With reduced motion a reaction
+  fades in place.
+- Mock: `?mock=1&mockreactions=1` (the setting on and the nearby players reacting). Tests:
+  `library/ui/apps/hud/test/hosted/chatReactions.test.tsx`, `chatReactions.clicks.test.tsx` and
+  `chatReactionLane.test.tsx`, `library/ui/apps/hud/features/chat/reactionMotion.test.ts`,
+  `src/test/bridgeReactions.test.ts`.
+- No visual baseline yet: the bar (its row of emoji and the `Chat Reactions` row under it) needs
+  a capture of the open chat with the bar up. The lane has none to take: it is motion only, the
+  harness stops animations at capture, and a flight that is over draws nothing. Where a reaction
+  starts and its scale are tier-1 (`chatReactionLane.test.tsx`); its look is checked by eye in
+  the mock above.
 
 ## Analytics
 
@@ -498,6 +569,19 @@ preview socket; the engine relays it (`textureOptimization`, from `getTextureOpt
   through the session),
   `src/test/bridgeTextureOptimization.test.ts` (the relay).
 
+## Rewards
+
+A reward's two notifications, on every host. Expectations:
+
+- **`reward_in_progress`** opens the reward popup as it arrives (`features/rewards/RewardPopup.tsx`); its row
+  and its toast lead nowhere else.
+- **`reward_assignment`** (the reward reached the account): its row in the notifications panel, by click or
+  Enter, and its toast open the Backpack on Wearables (`notifications/summary.ts` `rewardTarget`). The toast
+  does not open the notifications panel. The Backpack is opened through `features/backpack/backpackOpener.ts`,
+  which the app sets once and the gift-received popup's GO TO BACKPACK uses too.
+- Tests: `library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx`, `notifications.toast.test.tsx`,
+  `rewardPopup*.test.tsx`. `?mock=1` delivers one of each a few seconds after the notifications are first read.
+
 ## Gallery (camera reel)
 
 The Gallery page and the passport's Photos tab (`library/ui/apps/hud/features/gallery`, bridge `domains/gallery.ts`).
@@ -539,7 +623,18 @@ Expectations:
   favourites and a place's photos in `domains/places.ts`; events at parcels and reminders through the
   events domain's own `getEvents` and `setEventAttending`. Each request kind has its own answer kind
   that echoes `request` (a reminder's names its event), and every request is answered, a failed one
-  with `failed`. The points-of-interest list and the connected players are plain fetches.
+  with `failed`. The points-of-interest list, the connected players and the parcel grid's age
+  (`/v2/tiles/info` on `mapApi`) are plain fetches; `?mock=1` answers all three from fixed data
+  (`fixMapPublicReads`) and reads none of them.
+- **Age label:** the Parcels view shows "Updated N min ago" beside the zoom controls when the map
+  API's `checkedAt` is over five minutes old, measured on the server's clock (the answer's `serverNow`,
+  else its `Date`, which a cross-origin read may not expose); only the map API's own 503 envelope
+  clears it, while any other failed read keeps the last answer;
+  nothing without `checkedAt`, on the Satellite view or while the page is hidden. It is read when
+  shown and every minute (`features/map/useMapGridAge.ts`; the Shop's LAND map reads the same
+  explorer-core `gridAge` through TanStack Query), and drawn in HUD styles matching the Shop LAND
+  map's label, since the HUD keeps its own styles until its move to the shared library (its build
+  admits only the foundations).
 - **Ids:** the map and the Events page both send `getEvents`; their ids come from one sequence
   (`engine/requestIds.ts`), so each takes only the answers to its own requests.
 - **Nothing draws per frame:** the camera writes custom properties on the viewport; the sea is one
@@ -557,7 +652,8 @@ Expectations:
   The Quest Mini-Games layer, on by default, draws them on the map and on the Genesis City minimap; a
   pin outside the city is dropped. Every pin draws the default quest pin: the scene's own icon is
   not read. Clicking one selects its parcel, it never teleports. `?mock=1&mockpins=1` shows two pins.
-- Tests: `library/explorer-core/test/{navmap,mapCore}.test.ts`, `library/ui/apps/hud/test/hosted/map.page.test.tsx`,
+- Tests: `library/explorer-core/test/{navmap,mapCore,gridAge}.test.ts`, `library/ui/apps/hud/test/mapGridAge.test.tsx`,
+  `library/ui/apps/hud/test/hosted/map.page.test.tsx`,
   `hosted/home.session.test.tsx`, `hosted/placeDetail.test.tsx`, `mapEventInfo.test.tsx`, `mapPins.test.tsx`; here,
   `src/test/bridgePlaces.test.ts` and `bridgeEvents.test.ts`. Visual baseline: `panel-map`.
 
@@ -570,7 +666,8 @@ web shell; null here, so this HUD shows no Donate). The shared HUD names a place
 
 - **Where it shows:** the minimap's header for the scene the player stands in (the session's
   `minimap.donatePlace`: a Genesis City parcel or a World, none in a preview or a local realm), and the
-  map's place panel. Only when the host says the session may tip and the place has a creator; hidden while
+  map's place panel (a World by its name, any other place by the parcel it is based at, none for a parcel
+  with no place). Only when the host says the session may tip and the place has a creator; hidden while
   the first answer is pending. Whether the session may tip is asked once per sign-in. The minimap's place
   changes with the scene, not with each parcel crossed (none on a parcel with no scene), and its last answer
   stays while the next scene is asked about; on the map a newly picked place hides it until answered.
@@ -587,6 +684,7 @@ web shell; null here, so this HUD shows no Donate). The shared HUD names a place
   the shell only logs that outcome, and the tip itself stays sent.
 - Tests: `library/ui/apps/hud/test/donate.test.tsx` (gating, open, emote, notification),
   `library/ui/apps/hud/test/hosted/donateSend.test.tsx` (SEND TIP's wait),
+  `library/ui/apps/hud/test/hosted/map.page.test.tsx` (the map's place panel, a World and a city place),
   `library/explorer-core/test/donatePlace.test.ts`, `library/explorer-core/test/donateTip.test.ts` (the forward's
   retries and stops); the shell's side in `apps/ui3/src/play/test/donateShell.test.ts`
   and `donateGuard.test.ts`. No visual baseline: the panel is drawn by the `/play` shell, not by `?mock=1`.
@@ -612,6 +710,14 @@ Expectations:
   (`test/hosted/giftTransferPanel.test.tsx`).
 - **A `transfer_received` notification** opens the gift-received popup (`features/gifting/GiftReceivedPopup.tsx`),
   on every host: the item comes from the notification's token URI.
+- **Analytics** (`features/gifting/giftTracking.ts`): the host tells of each transfer by its token (`gifting.onTransfer`:
+  `started` as the player confirms it in the shell and again for each TRY AGAIN they confirm, then `sent`, `failed`, or
+  `cancelled` when the shell's dialog was closed before the wallet signed), and the HUD reports one event for each:
+  `sent_gift`, `successful_gift`, `failed_gift`, `canceled_gift`, with `item` (the item's urn, not the token's), `sender`,
+  `receiver` and `item_type` (`wearable` or `emote`, the picker's tab). The picker says what the gift is as it hands the
+  token over; a transfer of a token it did not hand over reports nothing. Closing on the confirm step reports nothing.
+- **Sound:** the `giftPopup` UI sound (`bridge-scene/src/domains/uiSound.ts`) plays once when a gift is sent and once
+  as the gift-received popup shows.
 - Tests: `library/ui/apps/hud/test/hosted/gift*.test.tsx`, `library/explorer-core/test/gift*.test.ts`,
   `src/test/bridgeGifting.test.ts`; the shell's side in `apps/ui3/src/play/test/giftShell.test.ts`, `giftGuard.test.ts`
   and `giftProtocol.test.ts`. The picker shows in `?mock=1`; the transfer panels are drawn by the `/play` shell.

@@ -73,7 +73,8 @@ jobs:
                                or 'secondary rate limit' in lowered
                                or ' 500' in lowered or ' 502' in lowered
                                or ' 503' in lowered or ' 504' in lowered
-                               or 'gateway timeout' in lowered or 'timed out' in lowered)
+                               or 'gateway timeout' in lowered or 'timed out' in lowered
+                               or 'something went wrong while executing your query' in lowered)
                   # Retrying the primary limit inside the job cannot help, so surface it.
                   if not transient and 'rate limit' in lowered and 'exceeded' in lowered:
                       raise RateLimited(error[:300])
@@ -97,11 +98,10 @@ jobs:
               left = budget['left']
               return left is not None and left <= RESERVE
 
-          def pull_request_states(repository, numbers):
+          def pull_request_states(repository, numbers, states):
               # One GraphQL call per 100 PRs instead of one REST call each. GraphQL reports
               # MERGED separately, where REST folds it into 'closed'; both mean deletable.
               owner, name = repository.split('/', 1)
-              states = {}
               ordered = sorted(numbers, key=int)
               for start in range(0, len(ordered), 100):
                   chunk = ordered[start:start + 100]
@@ -117,7 +117,6 @@ jobs:
                       node = repo.get(f'p{number}')
                       # An unresolvable PR stays unknown and its caches are left alone.
                       states[number] = node.get('state') if node else None
-              return states
 
           number = os.environ.get('PR_NUMBER', '')
           event = os.environ.get('GITHUB_EVENT_NAME', 'pull_request')
@@ -150,14 +149,16 @@ jobs:
           caches = [cache for page in pages for cache in page['actions_caches']
                     if type(cache.get('id')) is int]
           cache_ids, snapshots, images = set(), {}, {}
-          # The smoke snapshots, every rust-cache key and the Explorer's native build caches,
-          # whose prefixes end with the platform, and the web target of an unoptimised build.
+          # The smoke snapshots, every rust-cache key and the Explorer's Cargo build caches,
+          # whose prefixes end with the platform, the web target of an unoptimised build and,
+          # named by its digest alone, the web target of an optimised one.
           # A flake hash inside a prefix folds away, so a flake update supersedes the entry.
           namespace = re.compile(r'^foundation-dev-v2-smoke-' + re.escape(repository)
                                  + r'-(Linux|macOS)-(X64|ARM64)-'
                                  r'|^v0-rust-.+?-(Linux|Darwin|Windows_NT)-(x64|arm64)-'
-                                 r'|^bevy-native-v1-[a-z]+-(Linux|macOS|Windows)-(X64|ARM64)-'
-                                 r'|^bevy-web-unopt-v1-(main|pr)-')
+                                 r'|^bevy-native-v1-.+-(Linux|macOS|Windows)-(X64|ARM64)-'
+                                 r'|^bevy-web-unopt-v1-(main|pr)-'
+                                 r'|^bevy-explorer-web-(?=[0-9a-f]{64}$)')
           image_namespace = re.compile(
               r'images-v2-(main|pr-[1-9][0-9]*)-(catalyst|sites|apis|sites-app|ui-gallery)-(amd64|arm64)-[0-9a-f]{64}')
           pull_refs = {}
@@ -165,15 +166,17 @@ jobs:
               match = re.fullmatch(r'refs/pull/([1-9][0-9]*)/merge', cache.get('ref', ''))
               if match and not targeted:
                   pull_refs[match[1]] = True
-          closed = {}
+          closed, states, state_failure = {}, {}, None
           if pull_refs:
               try:
-                  states = pull_request_states(repository, pull_refs)
+                  pull_request_states(repository, pull_refs, states)
               except RateLimited as error:
                   # Snapshot and image pruning below needs no PR state, so keep going.
-                  print(f'::warning::rate limited resolving PR states, closed-PR cleanup '
-                        f'deferred to the next sweep: {error}')
-                  states = {}
+                  print(f'::warning::rate limited resolving PR states, closed-PR cleanup deferred to the next sweep '
+                        f'for {len(pull_refs) - len(states)} of {len(pull_refs)} PRs: {error}')
+              except RuntimeError as error:
+                  # Prune with the states resolved so far, then fail: this may not clear by itself.
+                  state_failure = error
               for pr, state in states.items():
                   closed[pr] = state in ('CLOSED', 'MERGED')
           for cache in caches:
@@ -248,4 +251,8 @@ jobs:
               print(f'::warning::stopped with {len(deferred)} entries left to free; '
                     f'rate budget {budget["left"]} remaining, '
                     f'{time.monotonic() - STARTED:.0f}s elapsed, resuming next sweep')
+          if state_failure is not None:
+              print(f'::error::PR states unresolved for {len(pull_refs) - len(states)} of {len(pull_refs)} PRs, '
+                    f'their closed-PR cleanup skipped: {str(state_failure).split(" -> ", 1)[-1]}')
+              raise SystemExit(1)
           PY

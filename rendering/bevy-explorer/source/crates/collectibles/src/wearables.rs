@@ -19,7 +19,10 @@ use bevy::{
 use serde::Deserialize;
 
 use common::util::{TaskCompat, TaskExt};
-use ipfs::{ipfs_path::ContentPathExt, EntityDefinitionLoader, IpfsAssetServer};
+use ipfs::{
+    bevy_variants::VariantEntityKind, ipfs_path::ContentPathExt, EntityDefinitionLoader,
+    IpfsAssetServer,
+};
 
 pub struct WearablePlugin;
 
@@ -339,6 +342,10 @@ impl CollectibleType for Wearable {
         "wearable"
     }
 
+    fn variant_entity_kind() -> VariantEntityKind {
+        VariantEntityKind::Wearable
+    }
+
     fn data_extension() -> &'static str {
         "wearable_data"
     }
@@ -443,6 +450,9 @@ impl AssetLoader for WearableLoader {
                     .with_settings::<GltfLoaderSettings>(|s| {
                         s.load_cameras = false;
                         s.load_lights = false;
+                        // the avatar reads its materials' emissive strengths from the source,
+                        // then drops it (avatar::drop_emissive_strengths)
+                        s.include_source = true;
                         s.load_meshes = RenderAssetUsages::MAIN_WORLD;
                         s.load_materials = RenderAssetUsages::RENDER_WORLD;
                         s.transfer_priority = RenderAssetTransferPriority::Priority(2);

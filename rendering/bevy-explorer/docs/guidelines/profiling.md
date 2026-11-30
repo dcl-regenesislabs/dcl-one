@@ -23,7 +23,8 @@ numbers.
   spans the pause.
 - **Snapshots.** Every 15 s of sampled time one `PerformanceSnapshot` is taken: the CPU frame
   times (`Time<Real>` deltas, unclamped) and the GPU frame times (`gpu/frame_time`, where the
-  adapter has timestamp queries) as a summary each: count, min, mean, p1 to p99, max, and the
+  adapter has timestamp queries and its readings are reliable: not in a browser on macOS, see
+  `benchmark.md`, *GPU time*) as a summary each: count, min, mean, p1 to p99, max, and the
   frames over the hiccup threshold with their time sum and their excess over the threshold.
   `inProgressSample.sampledSeconds` counts up to the next one. The GPU readings of the first four
   sampled frames after a resume are dropped too: a frame's GPU time is read back frames later,
@@ -73,7 +74,8 @@ numbers.
   its pacing wait and, on the web, without the handoff wait, `pipelined/wait_handoff`, the app
   blocked until the render worker takes the frame) and the render world's CPU time; a CPU-bound
   frame is `render_thread_cpu` when the render world's CPU time is the longer, by the margin, of
-  it and the main world's schedules. Null until a GPU time exists.
+  it and the main world's schedules. Null until a GPU time exists, and always where the GPU
+  frame time is unreliable (a browser on macOS).
 - **System.** On Linux and Windows in a `performance-profiler` build, Bevy's system information:
   system and process CPU usage, the OS, the CPU, its cores and the RAM.
 
@@ -170,8 +172,9 @@ Bevy's `trace_chrome` and set `TRACE_CHROME=<file>`; open it in `chrome://tracin
 The autopilot's CSV holds every frame's CPU and GPU time (`benchmark.md`, *Files*). When the
 measured phase ends the engine logs two `perf_summary` lines: the CPU and GPU p99 and hiccup
 counts over the whole phase with the threshold in effect, the peak engine memory, the JavaScript
-heap sum, the entity count and the sample count; then, in a `performance-profiler` build, the
+heap sum, the entity count, the sample count and each content type's Bevy variant load counts;
+then, in a `performance-profiler` build, the
 top 30 scopes by self time over every frame of the phase, focused or not (the profiler's table,
 reset when the phase starts; the line is empty without the feature). The report
-shows them as *Hiccups per run*, *Peak memory* and *Top scopes* (`benchmark.md`, *Reading the
-results*).
+shows them as *Hiccups per run*, *Peak memory*, *Top scopes* and *Scene / Wearable / Emote loads
+from variants* (`benchmark.md`, *Reading the results*).

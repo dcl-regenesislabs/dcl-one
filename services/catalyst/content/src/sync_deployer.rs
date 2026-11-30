@@ -33,6 +33,7 @@
 //! to a week, and never retries a refusal.
 
 use crate::failed_deployments_store::LiveFailedDeploymentsStore;
+use crate::shared::casts::{ApproxF64, f64_to_i64};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -66,6 +67,8 @@ struct ParsedEntity {
     auth_chain: Value,
     content: Vec<(String, String)>,
     report: Option<Arc<DeploymentReport>>,
+    /// What brought it here, for `total_deployments_count`.
+    context: DeploymentContext,
     /// Retry state the entity must be recorded with if the batch flush that carries it fails.
     /// The deployer is asynchronous -- `deploy_entity` returns once the entity is buffered, so
     /// the caller's attempt is already spent by the time a flush failure re-reports it, and
@@ -138,7 +141,7 @@ fn flush_failure_record(
         failure_timestamp: now_ms,
         snapshot_hash: None,
         retry_count: retry.0,
-        next_retry_at: now_ms + retry.1 as i64,
+        next_retry_at: now_ms + crate::shared::casts::saturating_i64(retry.1),
     }
 }
 
@@ -230,6 +233,7 @@ fn parse_entity_for_deploy(
         auth_chain: auth_chain_json,
         content,
         report: None,
+        context: DeploymentContext::Synced,
         retry_count: 0,
         backoff_ms: 0,
         backlog_permit: None,
@@ -405,7 +409,10 @@ fn spawn_flush(
 type Flushed = Result<HashMap<String, String>, SyncError>;
 
 /// [`spawn_flush`] with the batch written by `flush` (the tests' seam).
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the flush task owns each shared handle it updates"
+)]
 fn spawn_flush_with<F>(
     pool: PgPool,
     storage: Option<Arc<Storage>>,
@@ -686,7 +693,7 @@ impl LiveSyncDeployer {
             #[cfg(any(test, feature = "test-support"))]
             SyncValidation::AuthChainOnly => {
                 let parsed = parse_entity_for_deploy(entity_data, entity_id, auth_chain)?;
-                verify_peer_entity_chain(entity_id, auth_chain, parsed.entity_timestamp as i64)
+                verify_peer_entity_chain(entity_id, auth_chain, f64_to_i64(parsed.entity_timestamp))
                     .await
             }
         }
@@ -1128,6 +1135,12 @@ async fn flush_batch(
     tx.commit()
         .await
         .map_err(|e| SyncError::Storage(e.to_string()))?;
+    for e in entities
+        .iter()
+        .filter(|e| id_map.contains_key(e.entity_id.as_str()))
+    {
+        crate::series::deployment_stored(&e.entity_type, e.context.label());
+    }
 
     tracing::info!(
         count = rows.len(),
@@ -1169,13 +1182,16 @@ impl LiveSyncDeployer {
     /// `content[]` when the store holds them: each is touched
     /// ([`crate::deploy_remote_entity::touch_renders`]) once the entity is verified and holds
     /// its backlog slot, just before it is buffered.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the remote deploy carries its context, report, retry and renders"
+    )]
     pub async fn deploy_entity_with_files(
         &self,
         entity_data: &[u8],
         entity_id: &str,
         auth_chain: &AuthChain,
-        _context: DeploymentContext,
+        context: DeploymentContext,
         report: Option<&Arc<DeploymentReport>>,
         retry_state: Option<(u32, u64)>,
         renders: Option<(&crate::storage::Storage, Vec<(String, String)>)>,
@@ -1184,6 +1200,7 @@ impl LiveSyncDeployer {
         let verdict = self
             .verify_entity(entity_data, entity_id, auth_chain, SyncedContent::Fetched)
             .await?;
+        parsed.context = context;
         parsed.buffered = Some(BufferedMark::new(entity_id));
         scene_parcels::report_drift(
             &parsed.entity_type,
@@ -1312,7 +1329,7 @@ pub async fn is_entity_deployed(
                        WHERE entity_id = $1 AND entity_timestamp >= to_timestamp($2 / 1000.0))",
     )
     .bind(entity_id)
-    .bind(timestamp_ms as f64)
+    .bind(timestamp_ms.approx_f64())
     .fetch_one(pool)
     .await
     .map_err(|e| SyncError::Storage(e.to_string()))?;
@@ -1326,7 +1343,7 @@ pub async fn deployed_entity_ids(
     entities: &[(&str, Timestamp)],
 ) -> Result<HashSet<String>, SyncError> {
     let ids: Vec<&str> = entities.iter().map(|(id, _)| *id).collect();
-    let timestamps: Vec<f64> = entities.iter().map(|(_, ts)| *ts as f64).collect();
+    let timestamps: Vec<f64> = entities.iter().map(|(_, ts)| ts.approx_f64()).collect();
     let rows: Vec<String> = sqlx::query_scalar(
         "SELECT d.entity_id FROM unnest($1::text[], $2::float8[]) AS r(entity_id, ts)
          JOIN content.deployments d

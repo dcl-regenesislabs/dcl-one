@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::eip1654::Eip1654Validator;
 use super::error::AuthError;
+use crate::js_date::js_number;
 use dcl_http::{jsonrpc, read_body_capped};
 
 pub const DEFAULT_RPC_TIMEOUT: Duration = Duration::from_secs(30);
@@ -62,6 +63,21 @@ impl RpcBudget {
 
 tokio::task_local! {
     pub(crate) static RPC_BUDGET: Arc<RpcBudget>;
+}
+
+/// Admits one JSON-RPC call, or refuses it with the error the call then fails with.
+pub type CallGate = Arc<dyn Fn() -> Result<(), AuthError> + Send + Sync>;
+
+tokio::task_local! {
+    static CALL_GATE: CallGate;
+}
+
+/// `future` with every JSON-RPC call an [`RpcEip1654Validator`] makes in it
+/// admitted by `gate` first: a refused call fails with the gate's error before
+/// it is sent, and counts toward no [`RpcBudget`]. For work whose number of
+/// calls is not known up front, such as a verification-block lookup.
+pub async fn with_call_gate<F: std::future::Future>(gate: CallGate, future: F) -> F::Output {
+    CALL_GATE.scope(gate, future).await
 }
 
 /// ERC-1271 answers one ABI word at most: `0x` and up to 32 bytes of hex.
@@ -198,6 +214,9 @@ impl RpcEip1654Validator {
     }
 
     async fn rpc(&self, method: &str, params: Value) -> Result<Value, EthCallError> {
+        if let Ok(Err(refused)) = CALL_GATE.try_with(|gate| gate()) {
+            return Err(EthCallError::Failed(refused));
+        }
         let budget = RPC_BUDGET.try_with(Arc::clone).ok();
         let mut timeout = self.timeout;
         if let Some(budget) = &budget {
@@ -409,8 +428,8 @@ impl<'a> VerificationBlocks<'a> {
     }
 
     async fn select(&mut self, started_ms: i64) -> Result<u64, AuthError> {
-        let target = started_ms as f64 / 1000.0;
-        let lookup_now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
+        let target = js_number(started_ms.into()) / 1000.0;
+        let lookup_now = js_number(chrono::Utc::now().timestamp_millis().into()) / 1000.0;
         self.select_at(target, lookup_now).await
     }
 
@@ -484,6 +503,12 @@ fn invalid_block(message: &str) -> AuthError {
     AuthError::Eip1654ValidationFailed(message.into())
 }
 
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "checked first: a non-negative integer below 2^64, which converts exactly"
+)]
 fn block_integer(number: f64) -> Result<u64, AuthError> {
     if !number.is_finite() || number < 0.0 || number.fract() != 0.0 || number >= u64::MAX as f64 {
         return Err(invalid_block(
@@ -500,7 +525,7 @@ fn block_quantity(value: &Value) -> Result<f64, AuthError> {
         .ok_or_else(|| invalid_block("block lookup returned no hex quantity"))?;
     let number = u64::from_str_radix(text, 16)
         .map_err(|_| invalid_block("block lookup returned an invalid quantity"))?;
-    Ok(number as f64)
+    Ok(js_number(number.into()))
 }
 
 /// Why `eth_call` gave no result: the contract reverted, which is its answer that the
@@ -1015,10 +1040,10 @@ mod tests {
                 };
                 // ABI layout asserted independently of encode_is_valid_signature.
                 let data = format!(
-                    "0x1626ba7e{}{}{}1234{}",
+                    "0x1626ba7e{}{:064x}{:064x}1234{}",
                     hex::encode(hash),
-                    format!("{:064x}", 64),
-                    format!("{:064x}", 2),
+                    64,
+                    2,
                     "0".repeat(60)
                 );
                 let block = if index < latest_count {
@@ -1118,7 +1143,7 @@ mod tests {
             let elapsed = started.elapsed();
             let calls = calls.lock().unwrap();
             assert_eq!(calls.len(), 11 * links);
-            for (index, link_calls) in calls.chunks_exact(11).enumerate() {
+            for (index, link_calls) in calls.as_chunks::<11>().0.iter().enumerate() {
                 assert_eq!(link_calls[0]["params"][1], "latest");
                 assert_eq!(
                     link_calls[0]["params"][0]["to"],

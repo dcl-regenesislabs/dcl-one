@@ -7,6 +7,7 @@
 //! the due query excludes them, so a cycle moves only the rows it acts on. Plus
 //! the daily prune of records older than a TTL.
 
+use crate::shared::casts::ApproxF64;
 use futures::StreamExt;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -14,7 +15,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 use super::{DeploymentContext, FailedDeployment, FailureReason, SyncError};
-use crate::deploy_remote_entity::{ContentSource, RemoteDeployment, deploy_entity_streaming};
+use crate::deploy_remote_entity::{
+    ContentSource, CurrentDownloadPeers, DownloadPeers, RemoteDeployment, deploy_entity_streaming,
+};
 use crate::failed_deployments_store::{
     DueCursor, LiveFailedDeploymentsStore, prune_failed_deployments,
 };
@@ -91,7 +94,7 @@ pub const UNDECIDED_RECORDS: &str = "content_failed_deployments_undecided";
 /// undecided (its first failure, which no re-report moves), between the base interval and a
 /// day: the wait doubles attempt by attempt.
 fn undecided_attempt(failure: &FailedDeployment, now_ms: i64) -> (u32, u64) {
-    let undecided_for = (now_ms - failure.failure_timestamp).max(0) as u64;
+    let undecided_for = (now_ms - failure.failure_timestamp).max(0).unsigned_abs();
     (
         failure.retry_count,
         undecided_for.clamp(BASE_RETRY_INTERVAL_MS, MAX_RETRY_INTERVAL_MS),
@@ -129,7 +132,7 @@ fn retried_record(
         reason,
         error_description: error.to_string(),
         retry_count,
-        next_retry_at: now_ms + wait_ms as i64,
+        next_retry_at: now_ms + crate::shared::casts::saturating_i64(wait_ms),
         ..failure.clone()
     }
 }
@@ -170,7 +173,7 @@ pub struct RetryFailedDeployments {
     storage: Arc<Storage>,
     deployer: Arc<LiveSyncDeployer>,
     failed_store: Arc<LiveFailedDeploymentsStore>,
-    peer_servers: Arc<tokio::sync::RwLock<Vec<String>>>,
+    peer_servers: CurrentDownloadPeers,
 }
 
 impl RetryFailedDeployments {
@@ -225,6 +228,25 @@ impl RetryFailedDeployments {
         }
     }
 
+    /// Sets `dcl_content_server_failed_deployments` to the rows of `content.failed_deployments`.
+    async fn count_failed_deployments(&self) {
+        match self.failed_store.count_all().await {
+            Ok(rows) => crate::sync::metrics::failed_deployments(rows),
+            Err(e) => warn!(error = %e, "Failed to count failed deployments"),
+        }
+    }
+
+    /// Exports `dcl_content_server_failed_deployments` while this process retries: counted now,
+    /// as the legacy content server did at its start, then once per cycle, and zeroed when the
+    /// guard drops (the lease moved or the process stops), so only the process that retries
+    /// reports the rows and a fleet `sum()` counts them once. A guard from an earlier worker of
+    /// this process that drops later leaves the gauge alone.
+    pub async fn export_failed_deployments(&self) -> crate::sync::metrics::FailedDeploymentsExport {
+        let export = crate::sync::metrics::FailedDeploymentsExport::start();
+        self.count_failed_deployments().await;
+        export
+    }
+
     /// One cycle: `now` is fixed once, so a record re-reported during the cycle (deadline moved
     /// past `now`) or recorded fresh (deadline at the epoch, before the cursor) waits for the next
     /// cycle, and the keyset cursor moves forward even when a re-report fails to land. Each page
@@ -237,9 +259,10 @@ impl RetryFailedDeployments {
         let now_ms = chrono::Utc::now().timestamp_millis();
         let evicted = self.evict_exhausted(now_ms).await;
         match self.failed_store.count_undecided().await {
-            Ok(undecided) => metrics::gauge!(UNDECIDED_RECORDS).set(undecided as f64),
+            Ok(undecided) => dcl_metrics::gauge!(UNDECIDED_RECORDS).set(undecided.approx_f64()),
             Err(e) => warn!(error = %e, "Failed to count undecided failed deployments"),
         }
+        self.count_failed_deployments().await;
         let waiting = self.failed_store.count_waiting(now_ms).await?;
 
         let retry_concurrency = self.config.retry_concurrency.max(1);
@@ -248,11 +271,11 @@ impl RetryFailedDeployments {
         let succeeded = AtomicU64::new(0);
         let still_failing = AtomicU64::new(0);
         let discarded = AtomicU64::new(0);
-        let mut skipped: u64 = 0;
+        let skipped = AtomicU64::new(0);
         let mut pages: u64 = 0;
 
         let mut cursor: Option<DueCursor> = None;
-        let mut servers: Option<Vec<String>> = None;
+        let servers = DownloadPeers::current(&[], self.peer_servers.clone());
         loop {
             let batch = self
                 .failed_store
@@ -263,18 +286,9 @@ impl RetryFailedDeployments {
                 break;
             }
             pages += 1;
-            if servers.is_none() {
-                let peers = self.peer_servers.read().await.clone();
-                if peers.is_empty() {
-                    warn!(due = fetched, "No peer servers available for retry");
-                    return Ok(RetryStats {
-                        waiting,
-                        evicted,
-                        pages,
-                        ..Default::default()
-                    });
-                }
-                servers = Some(peers);
+            if self.peer_servers.read().await.is_empty() {
+                warn!(due = fetched, "No peer servers available for retry");
+                break;
             }
             if pages == 1 {
                 info!(count = fetched, waiting, "Retrying failed deployments");
@@ -290,7 +304,7 @@ impl RetryFailedDeployments {
                             entity_type = %failure.entity_type,
                             "Can't retry failed deployment. Because it lacks of authChain"
                         );
-                        skipped += 1;
+                        skipped.fetch_add(1, Ordering::Relaxed);
                     }
                     RetryDisposition::Exhausted | RetryDisposition::Waiting { .. } => {
                         debug!(
@@ -299,32 +313,34 @@ impl RetryFailedDeployments {
                             next_retry_at = failure.next_retry_at,
                             "Due query returned a record the cycle no longer acts on"
                         );
-                        skipped += 1;
+                        skipped.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             }
 
-            let servers_ref: &[String] = servers.as_deref().unwrap_or_default();
             let succeeded_ref = &succeeded;
             let still_failing_ref = &still_failing;
             let discarded_ref = &discarded;
+            let skipped_ref = &skipped;
             let content_semaphore = &content_semaphore;
 
             futures::stream::iter(due)
                 .for_each_concurrent(retry_concurrency, |failure| {
                     let content_semaphore = content_semaphore.clone();
+                    let servers = servers.clone();
                     async move {
                         let attempt = next_attempt(failure);
                         let outcome = deploy_entity_streaming(
                             ContentSource {
                                 client: &self.http_client,
                                 storage: self.storage.clone(),
-                                servers: servers_ref,
+                                servers,
                                 content_semaphore,
                             },
                             self.deployer.as_ref(),
                             RemoteDeployment {
                                 entity_id: &failure.entity_id,
+                                entity_type: &failure.entity_type,
                                 auth_chain: &failure.auth_chain,
                                 context: DeploymentContext::SyncedFix,
                                 report: None,
@@ -358,6 +374,10 @@ impl RetryFailedDeployments {
                             Ok(Retried::Buffered) => {
                                 info!(entity_id = %failure.entity_id, "Retried failed deployment");
                                 succeeded_ref.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Err(SyncError::NoServers) => {
+                                debug!(entity_id = %failure.entity_id, "No peers available during retry");
+                                skipped_ref.fetch_add(1, Ordering::Relaxed);
                             }
                             Err(e) => {
                                 debug!(entity_id = %failure.entity_id, error = %e, "Retry still failing");
@@ -398,7 +418,7 @@ impl RetryFailedDeployments {
             discarded: discarded.load(Ordering::Relaxed),
             waiting,
             evicted,
-            skipped,
+            skipped: skipped.load(Ordering::Relaxed),
             pages,
         };
 
@@ -464,7 +484,7 @@ pub struct RetryStats {
     /// Records whose deadline was still ahead when the cycle started.
     pub waiting: u64,
     pub evicted: u64,
-    /// Due records the cycle fetched but did not attempt (an auth chain that does not parse).
+    /// Due records skipped for missing auth chains or unavailable peers.
     pub skipped: u64,
     /// Due pages the cycle fetched, the page the peer guard turned back included.
     pub pages: u64,
@@ -499,6 +519,10 @@ pub async fn run_prune_loop(
     }
 }
 
+#[allow(
+    clippy::cast_possible_wrap,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,6 +549,130 @@ mod tests {
     fn without_auth_chain(mut failure: FailedDeployment) -> FailedDeployment {
         failure.auth_chain = Vec::new();
         failure
+    }
+
+    #[tokio::test]
+    async fn losing_all_peers_during_a_retry_page_preserves_due_records_and_budgets() {
+        use axum::{Router, http::StatusCode, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::sync_test_support::{RemoveOnDrop, temp_storage};
+
+        let Some(pool) = catalyst_db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let store = Arc::new(LiveFailedDeploymentsStore::new(pool.clone()));
+        for entity in [b"first due entity".as_slice(), b"second due entity"] {
+            store
+                .report_failure(FailedDeployment {
+                    entity_id: dcl_auth::hash_bytes_v1(entity),
+                    ..failure(2, 0)
+                })
+                .await
+                .unwrap();
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let peers = Arc::new(tokio::sync::RwLock::new(vec![url]));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let membership = peers.clone();
+        let counted = hits.clone();
+        let app = Router::new().route(
+            "/contents/{hash}",
+            get(move || {
+                let peers = membership.clone();
+                counted.fetch_add(1, Ordering::Relaxed);
+                async move {
+                    peers.write().await.clear();
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (storage, tmp) = temp_storage("retry-peer-loss").await;
+        let _tmp = RemoveOnDrop(tmp);
+        let deployer = Arc::new(LiveSyncDeployer::new(
+            pool.clone(),
+            storage.clone(),
+            1,
+            crate::sync_deployer::SyncValidation::AuthChainOnly,
+        ));
+        let retry = RetryFailedDeployments::new(
+            RetryFailedConfig {
+                retry_concurrency: 1,
+                ..Default::default()
+            },
+            crate::sync::test_sync_client(reqwest::Client::new()),
+            storage,
+            deployer,
+            store.clone(),
+            peers,
+        );
+
+        let (_metrics, handle) = crate::sync::metrics::local_recorder();
+        let rows = || {
+            crate::sync::metrics::sample(&handle.render(), "dcl_content_server_failed_deployments")
+        };
+        let stats = retry.execute_retry_cycle().await.unwrap();
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert_eq!((stats.skipped, stats.still_failing), (2, 0));
+        assert_eq!(rows(), Some(2.0), "the cycle counts every row");
+        let page = store.select_due(0, 10, None, 10).await.unwrap();
+        assert_eq!(page.failures.len(), 2);
+        assert!(
+            page.failures
+                .iter()
+                .all(|record| record.retry_count == 2 && record.next_retry_at == 0)
+        );
+        server.abort();
+    }
+
+    /// The retry worker reports the rows from its start, before any cycle, and zeroes the gauge
+    /// when it stops, so a former leader does not keep reporting them.
+    #[tokio::test]
+    async fn the_retry_worker_reports_the_rows_while_it_runs() {
+        use crate::sync_test_support::{RemoveOnDrop, temp_storage};
+
+        let Some(pool) = catalyst_db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let store = Arc::new(LiveFailedDeploymentsStore::new(pool.clone()));
+        for entity in [b"one".as_slice(), b"two", b"three"] {
+            store
+                .report_failure(FailedDeployment {
+                    entity_id: dcl_auth::hash_bytes_v1(entity),
+                    ..failure(0, 0)
+                })
+                .await
+                .unwrap();
+        }
+        let (storage, tmp) = temp_storage("retry-failed-gauge").await;
+        let _tmp = RemoveOnDrop(tmp);
+        let deployer = Arc::new(LiveSyncDeployer::new(
+            pool.clone(),
+            storage.clone(),
+            1,
+            crate::sync_deployer::SyncValidation::AuthChainOnly,
+        ));
+        let retry = RetryFailedDeployments::new(
+            RetryFailedConfig::default(),
+            crate::sync::test_sync_client(reqwest::Client::new()),
+            storage,
+            deployer,
+            store,
+            Arc::new(tokio::sync::RwLock::new(Vec::new())),
+        );
+        let (_metrics, handle) = crate::sync::metrics::local_recorder();
+        let rows = || {
+            crate::sync::metrics::sample(&handle.render(), "dcl_content_server_failed_deployments")
+        };
+
+        assert_eq!(rows(), None);
+        let exported = retry.export_failed_deployments().await;
+        assert_eq!(rows(), Some(3.0));
+        drop(exported);
+        assert_eq!(rows(), Some(0.0));
     }
 
     #[test]

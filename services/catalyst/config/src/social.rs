@@ -82,7 +82,13 @@ fn source_number(raw: &str) -> Result<f64, String> {
 fn source_idle_timeout(raw: &str) -> Result<u64, String> {
     let number = source_number(raw)?;
     let seconds = if number.is_finite() {
-        number.trunc().rem_euclid(65536.0) as u64
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "rem_euclid keeps it in [0, 65536)"
+        )]
+        let seconds = number.trunc().rem_euclid(65536.0) as u64;
+        seconds
     } else {
         0
     };
@@ -106,8 +112,12 @@ fn source_body_limit(raw: &str) -> Result<usize, String> {
             }
         } else if value.abs() >= 1e21 || value.abs() < 1e-6 {
             let scientific = format!("{value:e}");
-            let (mantissa, exponent) = scientific.split_once('e').unwrap();
-            let exponent: i32 = exponent.parse().unwrap();
+            let (mantissa, exponent) = scientific
+                .split_once('e')
+                .expect("`{:e}` always writes an exponent");
+            let exponent: i32 = exponent
+                .parse()
+                .expect("an f64 exponent is a small integer");
             format!("{mantissa}e{exponent:+}")
         } else {
             value.to_string()
@@ -116,7 +126,7 @@ fn source_body_limit(raw: &str) -> Result<usize, String> {
             "Invalid HTTP_MAX_REQUEST_BODY_BYTES: expected an integer number of bytes between 1 and 16777216, got {display}"
         ));
     }
-    Ok(value as usize)
+    Ok(catalyst_shared::casts::f64_to_usize(value))
 }
 
 /// Upstream's presence badge defaults (the badges processor's environment),
@@ -461,18 +471,6 @@ pub struct SocialConfig {
     #[arg(long, env = "CURRENT_VERSION")]
     pub social_rpc_current_version: Option<String>,
 
-    /// Legacy uWS metrics path; unset/empty uses /metrics under /social-rpc.
-    #[arg(long, env = "WKC_METRICS_PUBLIC_PATH")]
-    pub wkc_metrics_public_path: Option<String>,
-
-    /// Legacy metrics Bearer; unset/empty permits scrapes.
-    #[arg(long, env = "WKC_METRICS_BEARER_TOKEN", hide_env_values = true)]
-    pub wkc_metrics_bearer_token: Option<String>,
-
-    /// Source opt-in reset flag. Shared-recorder reset parity remains a known gap.
-    #[arg(long, env = "WKC_METRICS_RESET_AT_NIGHT")]
-    pub wkc_metrics_reset_at_night: Option<String>,
-
     // comms::gatekeeper: the comms gatekeeper (LiveKit token minting, scene and
     // platform moderation, voice presence). The LiveKit media server is a
     // separate process reached over the network.
@@ -567,7 +565,10 @@ pub struct SocialConfig {
     pub comms_gatekeeper_auth_token: Option<String>,
 
     /// Lambdas base whose `/parcels/{x}/{y}/operators` protects LAND
-    /// owners/operators from scene bans (old LAMBDAS_URL); unset protects none.
+    /// owners/operators from scene bans (old LAMBDAS_URL), read only by a
+    /// permission core without the land-authz index. `catalyst serve` always
+    /// attaches the index, whose published fold is then the only LAND
+    /// authority, so the URL is not read there.
     #[arg(long, env = "COMMS_LAND_OPERATORS_URL")]
     pub comms_land_operators_url: Option<String>,
 
@@ -1146,6 +1147,10 @@ impl std::fmt::Debug for SocialConfig {
     }
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use crate::config::Config;
@@ -1507,30 +1512,11 @@ mod tests {
     }
 
     #[test]
-    fn legacy_uws_status_and_metrics_keep_raw_source_strings() {
-        let config = social(&[
-            ("CURRENT_VERSION", ""),
-            ("WKC_METRICS_PUBLIC_PATH", ""),
-            ("WKC_METRICS_BEARER_TOKEN", "  "),
-            ("WKC_METRICS_RESET_AT_NIGHT", "TRUE"),
-        ])
-        .unwrap();
-        assert_eq!(config.social_rpc_current_version.as_deref(), Some(""));
-        assert_eq!(config.wkc_metrics_public_path.as_deref(), Some(""));
-        assert_eq!(config.wkc_metrics_bearer_token.as_deref(), Some("  "));
-        assert_eq!(config.wkc_metrics_reset_at_night.as_deref(), Some("TRUE"));
-        let config = social(&[
-            ("CURRENT_VERSION", "source-version"),
-            ("WKC_METRICS_PUBLIC_PATH", "/custom"),
-            ("WKC_METRICS_RESET_AT_NIGHT", "true"),
-        ])
-        .unwrap();
-        assert_eq!(
-            config.social_rpc_current_version.as_deref(),
-            Some("source-version")
-        );
-        assert_eq!(config.wkc_metrics_public_path.as_deref(), Some("/custom"));
-        assert_eq!(config.wkc_metrics_reset_at_night.as_deref(), Some("true"));
+    fn social_rpc_status_keeps_raw_version_strings() {
+        for version in ["", "source-version"] {
+            let config = social(&[("CURRENT_VERSION", version)]).unwrap();
+            assert_eq!(config.social_rpc_current_version.as_deref(), Some(version));
+        }
     }
 
     #[test]

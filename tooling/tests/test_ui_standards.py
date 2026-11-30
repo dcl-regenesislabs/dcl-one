@@ -1,3 +1,4 @@
+import json
 import importlib.util
 import subprocess
 import sys
@@ -77,6 +78,16 @@ class UiStandardsTest(unittest.TestCase):
                           'library/shop/cart.ts', 'tooling/shop-parity/page.mts'])
         self.assertIn("from '@dcl/one-ui' instead", issues[0])
 
+    def test_inspector_tooltip_import_is_limited_to_its_adapter_and_component(self):
+        adapter = 'apps/creator-hub/packages/inspector/src/components/ui/Tooltip.ts'
+        shop = 'apps/ui3/src/shop/detail/ItemDetail.tsx'
+        tooltip = 'export { Tooltip } from "@dcl/one-ui/components/Tooltip/Tooltip"'
+        button = 'export { Button } from "@dcl/one-ui/components/Button/Button"'
+        sources = {adapter: tooltip, shop: tooltip}
+        self.assertEqual([issue.split(':')[0] for issue in ui_standards.shared_import_issues(
+            sources, sources.__getitem__)], [shop])
+        self.assertTrue(ui_standards.shared_import_issues([adapter], {adapter: button}.__getitem__))
+
     def test_relative_shared_imports(self):
         found = ui_standards.relative_shared_imports('apps/sites/scripts/check.mts', (
             'import { SECTIONS } from "../../../library/ui/apps/sites/flow-map/exflowmapdata"\n'
@@ -101,7 +112,7 @@ class UiStandardsTest(unittest.TestCase):
                                  '../../../library/ui'])
 
     def test_relative_shared_imports_allow_stylesheets_tooling_fixtures_and_other_paths(self):
-        self.assertEqual(ui_standards.relative_shared_imports('apps/ui3/src/web/pages/StInvite.browser.test.ts', (
+        self.assertEqual(ui_standards.relative_shared_imports('apps/ui3/src/web/pages/Example.browser.test.ts', (
             'import styles from "../../../../../library/ui/components/Button/Button.module.css"\n'
             'import css from "../../../../../library/ui/components/Button/Button.module.css?inline"\n'
             'import { openSession } from "../../../../../library/ui/figma/review/scripts/capture-browser.mjs"\n'
@@ -276,6 +287,37 @@ class TokensReportTest(unittest.TestCase):
         self.assertEqual(sorted(recorded), ['a.css', 'b.css'])
         self.assertEqual(ui_standards.floor_issues(recorded, current), [])
 
+    def test_kit_ceiling_counts_components_and_skips_tests_stories_and_other_files(self):
+        files = ['kit/Button.tsx', 'kit/menu/Menu.jsx', 'kit/Button.test.tsx', 'kit/Button.spec.tsx',
+                 'kit/Button.stories.tsx', 'kit/Button.browser.test.tsx', 'kit/index.ts', 'kit/Button.module.css',
+                 'kitchen/Sink.tsx', 'other/Other.tsx']
+        self.assertEqual(ui_standards.kit_counts(files, ('kit', 'gone')), {'kit': 2, 'gone': 0})
+
+    def test_kit_ceiling_file_must_map_kits_to_whole_numbers(self):
+        self.assertEqual(ui_standards.read_kit_ceiling('{"kit": 2}'), {'kit': 2})
+        for text in ('[1]', '"kit"', '{"kit": "2"}', '{"kit": 1.5}', '{"kit": true}', '{"kit": -1}', '{"kit": null}',
+                     '{'):
+            with self.assertRaises(ValueError, msg=text):
+                ui_standards.read_kit_ceiling(text)
+
+    def test_raised_ceilings_names_each_value_above_its_limit_and_lets_a_new_kit_pass(self):
+        self.assertEqual(ui_standards.raised_ceilings({'kit': 3, 'other': 2}, {'kit': 3, 'other': 1, 'new': 5}), [])
+        self.assertEqual(ui_standards.raised_ceilings({'kit': 3}, {'kit': 4}),
+                         ['kit: 4 is above the recorded ceiling of 3; a ceiling is never raised'])
+
+    def test_kit_ceiling_fails_when_a_kit_grows_and_passes_when_one_is_below_its_ceiling(self):
+        ceiling = {'kit': 3, 'other': 1}
+        self.assertEqual(ui_standards.kit_issues(ceiling, {'kit': 3, 'other': 1}), [])
+        self.assertEqual(ui_standards.kit_issues(ceiling, {'kit': 4, 'other': 0}), [
+            'kit: 4 component files, the ceiling is 3; add shared components to library/ui/components instead'])
+
+    def test_kit_ceiling_fails_on_an_unrecorded_kit_and_on_an_entry_that_names_no_kit(self):
+        self.assertEqual(ui_standards.kit_issues({}, {'new': 1}), [
+            'new: 1 component files, the ceiling is 0; add shared components to library/ui/components instead'])
+        self.assertEqual(ui_standards.kit_issues({}, {'empty': 0}), [])
+        self.assertEqual(ui_standards.kit_issues({'removed': 2}, {}), [
+            'removed: the ceiling records a kit that is not in KIT_PATHS; run --write-kit-ceiling'])
+
 
 class UiStandardsIntegrationTest(unittest.TestCase):
     def setUp(self):
@@ -291,11 +333,105 @@ class UiStandardsIntegrationTest(unittest.TestCase):
         self.path.mkdir(parents=True)
 
     def git(self, *args):
-        return subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
+        return subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True,
+                              encoding='utf-8').stdout
+
+    def check_in_locale(self, encoding):
+        """check('HEAD') in a child interpreter whose locale encoding is `encoding`, as Windows' cp1252 is, with
+        UTF-8 mode off so the host's PYTHONUTF8 cannot mask a git read that decodes with the locale."""
+        program = ('import json, locale, sys\n'
+                   f'locale.getencoding = locale.getpreferredencoding = lambda *_: {encoding!r}\n'
+                   'sys.path.insert(0, sys.argv[1])\n'
+                   'import ui_standards\n'
+                   'from pathlib import Path\n'
+                   'ui_standards.ROOT = Path(sys.argv[2])\n'
+                   'print(json.dumps(ui_standards.check("HEAD")))\n')
+        result = subprocess.run([sys.executable, '-X', 'utf8=0', '-c', program, str(SCRIPT.parent), str(self.root)],
+                                cwd=self.root, capture_output=True, encoding='utf-8', errors='replace')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
 
     def commit(self, message):
         self.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
                  'commit', '--allow-empty', '-qm', message)
+
+    def kit(self, *components, ceiling=None):
+        """Commit a kit with these component files and, when given, its recorded ceiling."""
+        kit = self.root / ui_standards.KIT_PATHS[0]
+        kit.mkdir(parents=True, exist_ok=True)
+        for name in components:
+            (kit / name).write_text('')
+        if ceiling is not None:
+            self.write_ceiling({ui_standards.KIT_PATHS[0]: ceiling, ui_standards.KIT_PATHS[1]: 0})
+        self.git('add', '-A')
+        self.commit('kit')
+        return kit
+
+    def write_ceiling(self, ceiling):
+        file = self.root / ui_standards.KIT_FILE
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(ceiling))
+
+    def test_kit_ceiling_counts_tracked_files_only(self):
+        kit = self.kit('Button.tsx', ceiling=1)
+        (kit / 'Scratch.tsx').write_text('')
+        self.assertEqual(ui_standards.kit_ceiling('HEAD'), [])
+        self.git('add', '-N', str(kit / 'Scratch.tsx'))
+        self.assertEqual(len(ui_standards.kit_ceiling('HEAD')), 1)
+
+    def test_kit_ceiling_fails_on_a_ceiling_raised_by_hand_above_the_base(self):
+        kit = self.kit('Button.tsx', ceiling=1)
+        (kit / 'Added.tsx').write_text('')
+        self.git('add', '-A')
+        self.write_ceiling({ui_standards.KIT_PATHS[0]: 2, ui_standards.KIT_PATHS[1]: 0})
+        self.assertEqual(ui_standards.kit_ceiling('HEAD'), [
+            f'{ui_standards.KIT_PATHS[0]}: 2 is above the recorded ceiling of 1; a ceiling is never raised',
+            f'{ui_standards.KIT_PATHS[0]}: 2 component files, the base revision has 1; a kit only shrinks'])
+
+    def test_kit_ceiling_writer_refuses_a_raise_even_after_the_file_is_deleted(self):
+        kit = self.kit('Button.tsx', ceiling=1)
+        (kit / 'Added.tsx').write_text('')
+        self.git('add', '-A')
+        file = self.root / ui_standards.KIT_FILE
+        self.assertEqual(len(ui_standards.kit_ceiling('HEAD', write=True)), 1)
+        file.unlink()
+        self.assertEqual(len(ui_standards.kit_ceiling('HEAD', write=True)), 1)
+        self.assertFalse(file.exists())
+
+    def test_kit_ceiling_writer_lowers_the_ceiling_and_records_a_kit_the_base_lacks(self):
+        kit = self.kit('Button.tsx', 'Modal.tsx', ceiling=2)
+        (kit / 'Modal.tsx').unlink()
+        self.assertEqual(ui_standards.kit_ceiling('HEAD'), [])
+        self.assertEqual(ui_standards.kit_ceiling('HEAD', write=True), [])
+        self.assertEqual(ui_standards.kit_ceiling('HEAD'), [])
+        self.assertEqual(json.loads((self.root / ui_standards.KIT_FILE).read_text())[ui_standards.KIT_PATHS[0]], 1)
+
+    def test_kit_ceiling_fails_when_a_kit_grows_back_under_a_ceiling_a_removal_did_not_lower(self):
+        kit = self.kit('Button.tsx', 'Modal.tsx', ceiling=2)
+        (kit / 'Modal.tsx').unlink()
+        self.git('add', '-A')
+        self.commit('remove a component and keep the ceiling')
+        self.assertEqual(ui_standards.kit_ceiling('HEAD'), [])
+        (kit / 'Tabs.tsx').write_text('')
+        self.git('add', '-A')
+        self.assertEqual(ui_standards.kit_ceiling('HEAD'), [
+            f'{ui_standards.KIT_PATHS[0]}: 2 component files, the base revision has 1; a kit only shrinks'])
+
+    def test_kit_ceiling_lets_one_component_replace_another_and_a_kit_the_base_did_not_cap_grow(self):
+        kit = self.kit('Button.tsx', ceiling=1)
+        (kit / 'Button.tsx').unlink()
+        (kit / 'Tabs.tsx').write_text('')
+        self.git('add', '-A')
+        self.assertEqual(ui_standards.kit_ceiling('HEAD'), [])
+        self.assertEqual(ui_standards.grown_kits({}, {'kit': 1}, {'kit': 3}), [])
+        self.assertEqual(ui_standards.grown_kits({'kit': 3}, {'kit': 1}, {'kit': 1}), [])
+
+    def test_kit_ceiling_passes_when_the_base_records_none_and_fails_when_the_file_is_missing(self):
+        self.kit('Button.tsx')
+        with self.assertRaises(ValueError):
+            ui_standards.kit_ceiling('HEAD')
+        self.write_ceiling({ui_standards.KIT_PATHS[0]: 1, ui_standards.KIT_PATHS[1]: 0})
+        self.assertEqual(ui_standards.kit_ceiling('HEAD'), [])
 
     def test_untracked_unicode_styles_fail_then_module_passes(self):
         (self.path / 'Botón.tsx').write_text('export const Button = () => null\n')
@@ -309,6 +445,20 @@ class UiStandardsIntegrationTest(unittest.TestCase):
         (self.path / 'Botón.tsx').write_text("import styled from 'styled-components'\n")
         self.git('add', '.')
         self.assertEqual(ui_standards.check('HEAD'), ['apps/sites/src/Botón.tsx: new CSS-in-JS imports are not allowed'])
+
+    def test_non_ascii_paths_are_read_as_utf8_whatever_the_locale_encoding(self):
+        (self.path / 'Botón.tsx').write_text("import styled from 'styled-components'\n")
+        self.git('add', '.')
+        (self.path / 'menú.css').write_text('.root {}\n')
+        (self.path / 'Menú.tsx').write_text('export const Menu = () => null\n')
+        self.assertEqual(self.check_in_locale('cp1252'), [
+            'apps/sites/src/menú.css: new component styles must use .module.css',
+            'apps/sites/src/Botón.tsx: new CSS-in-JS imports are not allowed'])
+
+    def test_tracked_non_utf8_source_does_not_stop_the_check(self):
+        (self.path / 'Latin.tsx').write_bytes(b"// caf\xe9\nimport styled from 'styled-components'\n")
+        self.git('add', '.')
+        self.assertEqual(ui_standards.check('HEAD'), ['apps/sites/src/Latin.tsx: new CSS-in-JS imports are not allowed'])
 
     def test_renamed_stylesheet_is_checked(self):
         (self.path / 'Chat.tsx').write_text('export const Chat = () => null\n')

@@ -182,7 +182,11 @@ async fn publish_call(stream: &mut (impl AsyncWrite + Unpin), call: Call) -> std
     let admitted = SCENE_CHANNELS.with_borrow_mut(|channels| {
         channels.open_with_priority(call.scene, call.system, call.channels.clone())
     });
-    debug_assert!(admitted);
+    if !admitted {
+        error!("refusing a scene RPC frame whose reply channels could not be charged");
+        remove_endpoints(call.channels, true);
+        return Ok(());
+    }
     let acknowledgements: Vec<_> = SCENE_IPC_CONTEXT.with_borrow_mut(|ctx| {
         let registry = &mut ctx.as_mut().unwrap().registry;
         call.channels
@@ -217,7 +221,7 @@ async fn submit_call(
     let count = call.channels.end.saturating_sub(call.channels.start) as usize;
     let (exceeds_scene, fits_host) = SCENE_CHANNELS.with_borrow(|channels| {
         (
-            channels.exceeds_scene_limit(scene, count),
+            channels.exceeds_scene_limit(scene, system, count),
             channels.fits_host(system, count),
         )
     });
@@ -255,7 +259,16 @@ async fn submit_call(
                 }
                 break;
             };
-            if older.channels.is_empty() && is_scene_active(scene) {
+            let slots = older.channels.end.saturating_sub(older.channels.start) as usize;
+            let can_publish = is_scene_active(scene)
+                && !caller_cancelled(&older)
+                && (slots == 0
+                    || (Instant::now() < older.deadline
+                        && SCENE_CHANNELS.with_borrow(|channels| {
+                            !channels.exceeds_scene_limit(scene, older.system, slots)
+                                && channels.fits_host(older.system, slots)
+                        })));
+            if can_publish {
                 publish_call(stream, older).await?;
             } else {
                 remove_endpoints(older.channels, true);
@@ -293,7 +306,7 @@ async fn scene_ipc_out(
                 }
                 let count = call.channels.end.saturating_sub(call.channels.start) as usize;
                 SCENE_CHANNELS.with_borrow(|channels| {
-                    if channels.exceeds_scene_limit(call.scene, count) {
+                    if channels.exceeds_scene_limit(call.scene, call.system, count) {
                         Some(Ready::Refuse)
                     } else {
                         channels
@@ -374,7 +387,7 @@ async fn scene_ipc_out(
                 // intact when its calls all fit and cannot overtake any deferred calls.
                 let max_channels = rpc_calls.len();
                 let fits = SCENE_CHANNELS.with_borrow(|channels| {
-                    !channels.exceeds_scene_limit(scene, max_channels)
+                    !channels.exceeds_scene_limit(scene, system, max_channels)
                         && channels.fits_host(system, max_channels)
                 });
                 if fits

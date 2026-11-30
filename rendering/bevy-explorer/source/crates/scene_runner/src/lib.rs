@@ -2123,7 +2123,11 @@ fn receive_scene_updates(
                 }
                 SceneResponse::CompareSnapshot(compare) => {
                     debug!("[{scene_id:?}] requested snapshot");
-                    if let Ok(context) = scenes.get(scene_id.0) {
+                    if let Some(context) = scenes
+                        .get(scene_id.0)
+                        .ok()
+                        .filter(|context| !context.broken())
+                    {
                         rpc_call_events.write(RpcCallEvent {
                             origin: RpcOrigin::Scene {
                                 entity: scene_id.0,
@@ -2231,7 +2235,11 @@ fn receive_scene_updates(
                 }
                 SceneResponse::ImmediateRpcCall(call) => {
                     debug!("[{scene_id:?}] immediate rpc: {call:?}");
-                    if let Ok(context) = scenes.get(scene_id.0) {
+                    if let Some(context) = scenes
+                        .get(scene_id.0)
+                        .ok()
+                        .filter(|context| !context.broken())
+                    {
                         rpc_call_events.write(RpcCallEvent {
                             origin: RpcOrigin::Scene {
                                 entity: scene_id.0,

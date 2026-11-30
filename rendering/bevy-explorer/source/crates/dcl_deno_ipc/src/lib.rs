@@ -92,8 +92,8 @@ impl SceneChannels {
         }
     }
 
-    pub fn exceeds_scene_limit(&self, scene: u64, count: usize) -> bool {
-        self.open.get(&scene).copied().unwrap_or(0) + count > MAX_SCENE_IPC_CHANNELS
+    pub fn exceeds_scene_limit(&self, scene: u64, system: bool, count: usize) -> bool {
+        !system && self.open.get(&scene).copied().unwrap_or(0) + count > MAX_SCENE_IPC_CHANNELS
     }
 
     pub fn fits_host(&self, system: bool, count: usize) -> bool {
@@ -126,7 +126,7 @@ impl SceneChannels {
         if opened == 0 {
             return true;
         }
-        if self.exceeds_scene_limit(scene, opened) || !self.fits_host(system, opened) {
+        if self.exceeds_scene_limit(scene, system, opened) || !self.fits_host(system, opened) {
             return false;
         }
         self.open.insert(scene, open + opened);
@@ -135,7 +135,8 @@ impl SceneChannels {
     }
 
     /// Records reply channels for a system API message within the host's total limit.
-    pub fn open_system(&mut self, ids: std::ops::Range<u64>) -> bool {
+    #[cfg(test)]
+    fn open_system(&mut self, ids: std::ops::Range<u64>) -> bool {
         let opened = ids.end.saturating_sub(ids.start) as usize;
         if !self.fits_host(true, opened) {
             return false;

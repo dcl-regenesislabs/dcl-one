@@ -10,7 +10,7 @@ use bevy::{
 };
 use bimap::BiMap;
 use common::{
-    rpc::{RpcCall, RpcCallEvent, RpcOrigin, RpcStreamSender},
+    rpc::RpcStreamSender,
     structs::{
         AudioDecoderError, EmoteCommand, EmoteLifecycle, EmoteLifecycleEvent, EmoteLifecycleSource,
         EmoteMask, GlobalCrdtStateUpdate, HeadSync, MoveKind, PlayerAddress, PlayerLanguage,
@@ -934,7 +934,6 @@ pub fn process_transport_updates(
         EventWriter<ReactionEvent>,
     ),
     mut messagebus: SceneMessageBus,
-    mut subscribers: EventReader<RpcCallEvent>,
     mut duplicate_chat_filter: Local<HashMap<Entity, f64>>,
     mut remote_anim: Local<RemoteAnimState>,
     (discard_player_updates, transports): (
@@ -945,25 +944,6 @@ pub fn process_transport_updates(
         )>,
     ),
 ) {
-    // gather any event receivers
-    for ev in subscribers.read() {
-        match (&ev.origin, &ev.call) {
-            (RpcOrigin::Scene { entity, hash }, RpcCall::SubscribeMessageBus { sender }) => {
-                commands.entity(*entity).try_insert(SceneStringBus {
-                    hash: hash.to_string(),
-                    sender: sender.clone(),
-                });
-            }
-            (RpcOrigin::Scene { entity, hash }, RpcCall::SubscribeBinaryBus { sender }) => {
-                commands.entity(*entity).try_insert(SceneBinaryBus {
-                    hash: hash.to_string(),
-                    sender: sender.clone(),
-                });
-            }
-            _ => (),
-        }
-    }
-
     // forget per-player state for despawned players (cheap unless a map outgrew the live set)
     let live_players = players.iter().len();
     prune_player_map(&mut duplicate_chat_filter, live_players, |e| {
@@ -1776,6 +1756,7 @@ pub fn acceptable_emote_urn(urn: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use common::rpc::{RpcCall, RpcCallEvent, RpcOrigin};
 
     #[derive(Resource, Default)]
     struct Doomed(Option<String>);
@@ -2121,6 +2102,45 @@ mod tests {
             ("presentation-bot:session".to_owned(), frame[1..].to_vec())
         );
         assert!(bus_rx.try_recv().is_err());
+    }
+
+    /// A message handled in the frame a scene subscribes reaches its queue and is counted on its
+    /// root.
+    #[test]
+    fn a_scene_receives_messages_from_the_frame_it_subscribes() {
+        use crate::scene_rooms::test_support::spawn_client_room;
+        let (mut app, context) = presence_app();
+        let (room, _) = spawn_client_room(&mut app, "bafyscene", context);
+        let (topics, mut topics_rx) = RpcStreamSender::<(String, Vec<u8>)>::channel();
+        let scene = app
+            .world_mut()
+            .spawn(crate::scene_messages::SceneMessagesDelivered::default())
+            .id();
+        app.world_mut().send_event(RpcCallEvent {
+            origin: RpcOrigin::Scene {
+                entity: scene,
+                hash: "bafyscene".into(),
+            },
+            call: RpcCall::SubscribeSceneTopics { sender: topics },
+        });
+        let frame = presentation_state_frame();
+        queue_presenter_message(
+            &app,
+            context,
+            room,
+            "presentation-bot:session",
+            "bafyscene",
+            frame.clone(),
+        );
+        app.update();
+        assert_eq!(topics_rx.try_recv().unwrap().1, frame[1..].to_vec());
+        assert_eq!(
+            app.world()
+                .get::<crate::scene_messages::SceneMessagesDelivered>(scene)
+                .unwrap()
+                .0,
+            1
+        );
     }
 
     #[test]

@@ -3,14 +3,15 @@
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_console::ConsoleCommand;
-use common::{
-    rpc::{RpcCall, RpcCallEvent, RpcOrigin, RpcStreamSender},
-    sets::SceneSets,
-};
+use common::rpc::{RpcCall, RpcCallEvent, RpcOrigin, RpcStreamSender};
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 use dcl_types::{CommsMessageType, MAX_TOPIC_MESSAGE_BYTES};
 
-use crate::{scene_messages::SceneMessageTraffic, scene_rooms::SceneRooms, SceneRoom};
+use crate::{
+    scene_messages::{SceneBinaryBus, SceneMessageTraffic, SceneStringBus},
+    scene_rooms::SceneRooms,
+    SceneRoom,
+};
 
 pub struct SceneTopicsPlugin;
 
@@ -55,7 +56,7 @@ impl Plugin for SceneTopicsRoutingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SceneMessageTraffic>().add_systems(
             Update,
-            subscribe_scene_topics.in_set(SceneSets::RestrictedActions),
+            subscribe_scene_queues.before(crate::global_crdt::process_transport_updates),
         );
     }
 }
@@ -75,15 +76,34 @@ pub fn is_topic_frame(data: &[u8]) -> bool {
         && data.len() <= MAX_TOPIC_MESSAGE_BYTES
 }
 
-fn subscribe_scene_topics(mut commands: Commands, mut events: EventReader<RpcCallEvent>) {
+/// Puts each scene's subscribed inbound queue (string bus, binary bus, topic inbox) on its root.
+fn subscribe_scene_queues(mut commands: Commands, mut events: EventReader<RpcCallEvent>) {
     for ev in events.read() {
-        if let (RpcOrigin::Scene { entity, hash }, RpcCall::SubscribeSceneTopics { sender }) =
-            (&ev.origin, &ev.call)
-        {
-            commands.entity(*entity).try_insert(SceneTopicInbox {
-                hash: hash.to_string(),
-                sender: sender.clone(),
-            });
+        let RpcOrigin::Scene { entity, hash } = &ev.origin else {
+            continue;
+        };
+        let hash = hash.to_string();
+        let mut root = commands.entity(*entity);
+        match &ev.call {
+            RpcCall::SubscribeMessageBus { sender } => {
+                root.try_insert(SceneStringBus {
+                    hash,
+                    sender: sender.clone(),
+                });
+            }
+            RpcCall::SubscribeBinaryBus { sender } => {
+                root.try_insert(SceneBinaryBus {
+                    hash,
+                    sender: sender.clone(),
+                });
+            }
+            RpcCall::SubscribeSceneTopics { sender } => {
+                root.try_insert(SceneTopicInbox {
+                    hash,
+                    sender: sender.clone(),
+                });
+            }
+            _ => (),
         }
     }
 }

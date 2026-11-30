@@ -120,7 +120,7 @@ pub struct SceneUpdates {
     /// The frame length `run_scene_loop` last targeted (vsync refresh rate or the fps target,
     /// with the session override); None when the target is uncapped (fps 0).
     pub frame_target: Option<Duration>,
-    pub scene_queue: VecDeque<QueuedScene>,
+    pub(crate) scene_queue: VecDeque<QueuedScene>,
     /// Engine frames since startup (one per `update_scene_priority` run).
     pub frames: u64,
     /// Scene-frames lost because the scene's previous job was still in flight when
@@ -143,13 +143,13 @@ pub struct SceneUpdates {
 }
 
 /// A scene due this frame.
-pub struct QueuedScene {
-    pub scene: Entity,
+pub(crate) struct QueuedScene {
+    pub(crate) scene: Entity,
     /// The queue key ([`scene_tick_key`]).
-    pub key: FloatOrd,
+    pub(crate) key: FloatOrd,
     /// Whether it is due before its band allows, on unread global updates or peer messages
     /// (`GLOBAL_UPDATE_BACKLOG_DUE`, `SCENE_MESSAGE_BACKLOG_DUE`).
-    pub due_on_backlog: bool,
+    pub(crate) due_on_backlog: bool,
 }
 
 impl SceneUpdates {
@@ -2641,28 +2641,20 @@ fn push_time_to_crdt(time_of_day: Res<TimeOfDay>, mut contexts: Query<&mut Globa
     }
 }
 
-/// Push the active camera's vertical FOV to scene workers via GlobalCrdtState.
-/// Sends immediately when the value changes, and at least every two seconds so
-/// that scenes loaded after a change still see the latest value.
+/// Pushes the active camera's vertical FOV to scene workers via GlobalCrdtState when it changes.
 fn push_camera_fov_to_crdt(
     camera: Query<&Projection, With<PrimaryCamera>>,
     mut contexts: Query<&mut GlobalCrdtState>,
-    time: Res<Time>,
-    mut last_pushed: Local<Option<(f32, f64)>>,
+    mut last_pushed: Local<Option<f32>>,
 ) {
     let Ok(Projection::Perspective(p)) = camera.single() else {
         return;
     };
-    let now = time.elapsed_secs_f64();
-    let should_push = match *last_pushed {
-        None => true,
-        Some((last_fov, last_time)) => last_fov != p.fov || now - last_time >= 2.0,
-    };
-    if should_push {
+    if *last_pushed != Some(p.fov) {
         for mut global_crdt_state in contexts.iter_mut() {
             global_crdt_state.update_camera_fov(p.fov);
         }
-        *last_pushed = Some((p.fov, now));
+        *last_pushed = Some(p.fov);
     }
 }
 

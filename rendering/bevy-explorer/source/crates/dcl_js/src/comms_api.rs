@@ -6,9 +6,10 @@ use dcl_component::proto_components::kernel::apis::VideoTracksActiveStreamsRespo
 use serde::Serialize;
 
 use crate::State;
-use dcl_types::TOPIC_INBOX_CAPACITY;
-use dcl_types::{CommsMessageType, RpcCalls, SceneResourceCounters};
-pub use dcl_types::{MAX_QUEUED_TOPIC_BYTES, MAX_TOPIC_BYTES, MAX_TOPIC_MESSAGE_BYTES};
+use dcl_types::{
+    CommsMessageType, RpcCalls, SceneResourceCounters, MAX_QUEUED_TOPIC_BYTES, TOPIC_INBOX_CAPACITY,
+};
+pub use dcl_types::{MAX_TOPIC_BYTES, MAX_TOPIC_MESSAGE_BYTES};
 
 pub async fn op_get_active_video_streams(
     state: Rc<RefCell<impl State>>,

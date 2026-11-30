@@ -23,7 +23,6 @@ import { ShopSignInPanel } from "./SellerSignIn";
 import StoreDashboard from "./StoreDashboard";
 import type { PublishableItem } from "@shop/market/collections";
 import { useMyStoreAccess, useShopCapabilities } from "../lib/featureFlags";
-import { shopClient } from "../../api/host";
 import { fetchSalesPage } from "@shop/market/sales";
 import type { Delta } from "@shop/market/storeMetrics";
 import type { StoreCollection, StoreItem, StoreStats } from "@shop/market/storeStats";

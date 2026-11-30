@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "./market-test-setup";
+import "./shop-test-setup";
 import userEvent from "@testing-library/user-event";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -9,9 +9,9 @@ import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { BOOK } from "@shop/payment/fixtures";
 import { StoryShell } from "./market-test-harness";
 import { fakeShop } from "@ui/shop/market/testing";
-import { marketplaceOn } from "@ui/shop/market/testing-flags";
+import { marketplaceOn } from "@/features/shop/market/testing-flags";
 import { shopFavorites } from "@ui/shop/market/store/favorites";
-import FavoriteButton from "@ui/shop/market/components/FavoriteButton";
+import FavoriteButton from "@/features/shop/market/components/FavoriteButton";
 import { setShopClient } from "@ui/shop/api/host";
 
 beforeEach(() => { localStorage.clear(); shopFavorites.reloadFor(null); });

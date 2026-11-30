@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "./market-test-setup";
+import "./shop-test-setup";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -11,14 +11,14 @@ import { MANA, sale } from "@ui/shop/market/fixtures";
 import { COLLECTION_V2_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, COUPON_MANAGER_ABI, COUPON_MANAGERS } from "@shop/market/lib/contracts";
 import { fakeChain, fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
 import { mountShop, StoryShell } from "./market-test-harness";
-import { CreatorSaleForm, salePrice } from "@ui/shop/seller/components/CreatorSales";
-import { IssueForm } from "@ui/shop/seller/components/IssueModal";
-import { ImportListingsView } from "@ui/shop/seller/components/ImportListings";
+import { CreatorSaleForm, salePrice } from "@/features/shop/seller/components/CreatorSales";
+import { IssueForm } from "@/features/shop/seller/components/IssueModal";
+import { ImportListingsView } from "@/features/shop/seller/components/ImportListings";
 import type { PublishableItem } from "@shop/market/collections";
-import type { ImportItem } from "@ui/shop/seller/lib/import";
+import type { ImportItem } from "@/features/shop/seller/lib/import";
 import type { SalesSummary } from "@shop/market/sales";
 import { setShopCapabilities } from "@ui/shop/seller/lib/featureFlags";
-import { marketplaceOn } from "@ui/shop/market/testing-flags";
+import { marketplaceOn } from "@/features/shop/market/testing-flags";
 import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
 
 const MY_STORE_FLAG = "dapps-shop-my-store";

@@ -1,4 +1,4 @@
-import Page from "@ui/shop/market/workflows/AcceptBid";
+import Page from "@/features/shop/market/workflows/AcceptBid";
 import { MarketplaceGate } from "@ui/shop/market/access";
 
 import { shopLoader } from "../shop/loader.server";

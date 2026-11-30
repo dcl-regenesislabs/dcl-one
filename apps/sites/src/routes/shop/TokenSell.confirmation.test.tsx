@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "./market-test-setup";
+import "./shop-test-setup";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "./market-test-setup";
+import "./shop-test-setup";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { decodeFunctionData, type Hex } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";

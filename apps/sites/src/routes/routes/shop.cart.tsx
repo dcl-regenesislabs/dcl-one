@@ -1,4 +1,4 @@
-import Page from "@ui/shop/checkout/CartPage";
+import Page from "@/features/shop/checkout/CartPage";
 
 import type { HeadScriptHandle } from "../root";
 import { cartPicturesHeadScript } from "../shop/cart-pictures";

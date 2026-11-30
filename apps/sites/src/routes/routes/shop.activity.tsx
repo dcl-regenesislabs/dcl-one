@@ -1,4 +1,4 @@
-import Page from "@ui/shop/history/ActivityPage";
+import Page from "@/features/shop/history/ActivityPage";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";

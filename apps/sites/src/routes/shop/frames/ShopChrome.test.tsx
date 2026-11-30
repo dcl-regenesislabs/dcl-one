@@ -20,7 +20,7 @@ import { shopCartDrawer } from "@shop/cart/drawer";
 import { shopCart } from "@ui/shop/cart/store";
 import { itemAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";
-import { marketplaceOn } from "@ui/shop/market/testing-flags";
+import { marketplaceOn } from "@/features/shop/market/testing-flags";
 import { catalogTransport, ShopHarness, type SessionKind } from "@ui/shop/discovery/fixtures";
 import ShopChrome, { shopTabs } from "./ShopChrome";
 import ShopCreditsChip from "./ShopCreditsChip";

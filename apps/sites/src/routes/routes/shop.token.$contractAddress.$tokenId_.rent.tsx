@@ -1,4 +1,4 @@
-import Page from "@ui/shop/land/RentPage";
+import Page from "@/features/shop/land/RentPage";
 import { MarketplaceGate } from "@ui/shop/market/access";
 
 import { shopLoader } from "../shop/loader.server";

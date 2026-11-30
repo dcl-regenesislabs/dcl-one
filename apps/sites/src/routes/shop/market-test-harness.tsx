@@ -9,7 +9,7 @@ import { nativeShopPages } from "./native-pages";
 import { ShopWalletProvider } from "@ui/shop/wallet/context";
 import type { ShopWalletHost, WalletKind } from "@ui/shop/wallet/session";
 import { fakeShop, fakeWallet, type FakeRoute, type FakeShop, type FakeWallet } from "@ui/shop/market/testing";
-import { marketplaceOn } from "@ui/shop/market/testing-flags";
+import { marketplaceOn } from "@/features/shop/market/testing-flags";
 import { setShopClient } from "@ui/shop/api/host";
 
 export function testIdentity(signer: string, ms = 3_600_000): AuthIdentity {

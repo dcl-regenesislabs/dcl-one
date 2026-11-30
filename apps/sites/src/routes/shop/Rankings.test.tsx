@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "./market-test-setup";
+import "./shop-test-setup";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +7,7 @@ import { BOOK } from "@shop/payment/fixtures";
 import { COLLECTOR_RANKS, CREATOR_RANKS, ITEM_RANKS, MANA, VOLUME } from "@ui/shop/market/fixtures";
 import type { FakeRoute } from "@ui/shop/market/testing";
 import { mountShop } from "./market-test-harness";
-import { parseRankingsHash } from "@ui/shop/market/pages/rankings/RankingsTable";
+import { parseRankingsHash } from "@/features/shop/market/pages/rankings/RankingsTable";
 
 const catalog: FakeRoute = {
   method: "GET",

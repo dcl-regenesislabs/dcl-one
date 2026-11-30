@@ -1,4 +1,4 @@
-import Page from "@ui/shop/market/pages/TokenBid";
+import Page from "@/features/shop/market/pages/TokenBid";
 import { MarketplaceGate } from "@ui/shop/market/access";
 
 import { shopLoader } from "../shop/loader.server";

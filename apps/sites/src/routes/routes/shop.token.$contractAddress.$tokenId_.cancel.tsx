@@ -1,4 +1,4 @@
-import Page from "@ui/shop/seller/components/RemoveListingModal";
+import Page from "@/features/shop/seller/components/RemoveListingModal";
 import { MarketplaceGate } from "@ui/shop/market/access";
 
 import { shopLoader } from "../shop/loader.server";

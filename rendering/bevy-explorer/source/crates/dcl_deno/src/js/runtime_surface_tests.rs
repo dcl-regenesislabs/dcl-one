@@ -560,9 +560,8 @@ fn a_scene_past_its_array_buffer_budget_is_terminated() {
     });
 }
 
-/// One request past twice the budget is refused with a `RangeError`. V8's last-resort
-/// collection for the failed allocation then reaches the heap-limit callback, which ends the
-/// scene; the process lives on.
+/// A large request past twice the budget returns a `RangeError`. The allocator requests
+/// scene termination when it refuses the allocation.
 #[test]
 fn an_array_buffer_past_the_ceiling_is_refused() {
     run_in_child("an_array_buffer_past_the_ceiling_is_refused", || {

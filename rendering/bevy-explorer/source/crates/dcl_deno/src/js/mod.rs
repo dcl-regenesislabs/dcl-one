@@ -398,7 +398,8 @@ fn web_extensions() -> [Extension; 3] {
         false,
         deno_web::InMemoryBroadcastChannel::default(),
     );
-    // scenes get none of these classes
+    // Keep ImageData out of scene globals. It needs a large backing store and V8 aborts
+    // if that allocation fails.
     web.objects = Default::default();
     sources::embed_upstream(&mut webidl);
     sources::embed_upstream(&mut web);

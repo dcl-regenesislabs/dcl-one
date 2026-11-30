@@ -81,12 +81,14 @@ asked each time. Fetch and WebSocket go through that path on native, where `dcl_
 `crates/dcl_deno/src/js/websocket.rs`); on web they are deliberately ungated, because scene code
 there can always reach the page's raw `fetch`, so a check on them would be bypassable.
 
-**On native, a scene's memory ends the scene, not the sidecar.** Each isolate has a heap cap
-and an ArrayBuffer budget (`crates/dcl_deno/src/js/mod.rs`, `array_buffers.rs`); going past
-either terminates that scene. Never make a limit refuse an allocation V8 makes for the host:
-V8 aborts the process when one fails, so the budget never refuses a small request. Buffers V8
-adopts from Rust memory, Blob parts, resizable and growable buffers and WebAssembly memory are
-not counted yet.
+**A native scene has its own heap cap and ArrayBuffer budget.** Crossing either requests
+termination of that scene (`crates/dcl_deno/src/js/mod.rs`, `array_buffers.rs`). Backing stores
+count toward the budget until V8 frees them, including stores awaiting collection. A request
+of at least 64 KiB is refused if it would push the count past twice the budget. Smaller requests
+bypass the budget ceiling. Every scene-reachable path that requests a large store must handle
+refusal. Keep `ImageData` out of the scene globals because its allocation can abort the sidecar
+on failure. The budget excludes buffers V8 adopts from Rust memory, Blob parts, resizable and
+growable buffers, and WebAssembly memory.
 
 ## Network capabilities
 

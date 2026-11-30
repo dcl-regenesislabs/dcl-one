@@ -1,11 +1,12 @@
-//! ArrayBuffer memory lives outside the V8 heap limit, so each scene isolate gets an allocator
-//! that counts it. Past the scene's budget the allocation still succeeds and the scene is
-//! terminated, as on its heap cap: V8 aborts the process when an allocation it makes for the
-//! host fails (`v8::ArrayBuffer::New`, `serde_v8` byte copies, small stores it creates on
-//! demand), so refusing at the budget would turn it into a way to end every scene. Only a
-//! request of at least `REFUSABLE` bytes past twice the budget is refused; the scene sees a
-//! `RangeError` and is terminated. Termination lands at V8's next interrupt check, so until
-//! then smaller requests are granted past the ceiling.
+//! ArrayBuffer backing stores live outside the V8 heap limit. The isolate's allocator counts
+//! their bytes until V8 frees the stores, including those awaiting garbage collection. Crossing
+//! the budget requests scene termination at V8's next interrupt check, without waiting for a
+//! collection.
+//!
+//! The budget refuses a request only if it is at least `REFUSABLE` bytes and would push the
+//! count past twice the budget. Refusal also requests termination. Smaller requests bypass the
+//! ceiling because V8 needs small internal stores even while termination is pending. Every
+//! scene-reachable path that requests a large store must handle refusal.
 //!
 //! Not counted, because their memory never goes through the allocator: resizable and
 //! growable buffers, WebAssembly memory, Blob parts (copied into Rust memory), and results V8
@@ -20,7 +21,7 @@ use deno_core::v8;
 
 const ALIGN: usize = 16;
 
-/// Requests below this are never refused, so V8's small internal stores always succeed.
+/// Requests below this bypass the budget ceiling to allow V8's small internal allocations.
 const REFUSABLE: usize = 64 * 1024;
 
 pub(super) struct ArrayBufferBudget {

@@ -47,7 +47,17 @@ const ASSET_EXTENSIONS = [
 // them at the watcher keeps the watch cheap and, crucially, stops chokidar descending
 // node_modules. Matched against path segments RELATIVE to the project root, so a project
 // that itself lives under a folder named e.g. `dist` is not self-ignored.
-const IGNORED_DIRS = ['node_modules', '.git', 'dist', 'bin', 'coverage', '.editor'];
+// `.claude` and `.agents` hold the AI assistant's skills, linked into the shared skills cache.
+const IGNORED_DIRS = [
+  'node_modules',
+  '.git',
+  'dist',
+  'bin',
+  'coverage',
+  '.editor',
+  '.claude',
+  '.agents',
+];
 
 // Collapse a burst of changes (a multi-file drop, or a folder copy) into one refresh.
 const DEBOUNCE_MS = 400;

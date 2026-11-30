@@ -77,6 +77,49 @@ describe('linkSkillsIntoProject', () => {
     ).toBe('# a');
   });
 
+  it('leaves links that already point at the cache in place on later turns', () => {
+    // The scene's preview server watches the scene folder, and on Windows a recreated junction
+    // can hold it busy long enough to stop a preview whose watcher has no error listener.
+    const { cache, project } = setup();
+    const userSkills = path.join(project, '.agents', 'skills');
+    fs.mkdirSync(userSkills, { recursive: true }); // per-skill links in .agents, one whole-dir link in .claude
+    linkSkillsIntoProject(project, cache, noop);
+
+    const symlink = vi.spyOn(fs, 'symlinkSync');
+    const unlink = vi.spyOn(fs, 'unlinkSync');
+    try {
+      linkSkillsIntoProject(project, cache, noop);
+      expect(symlink).not.toHaveBeenCalled();
+      expect(unlink).not.toHaveBeenCalled();
+    } finally {
+      symlink.mockRestore();
+      unlink.mockRestore();
+    }
+    expect(fs.readdirSync(path.join(project, '.claude', 'skills')).sort()).toEqual([
+      'skill-a',
+      'skill-b',
+    ]);
+    expect(fs.realpathSync(path.join(userSkills, 'skill-a'))).toBe(
+      fs.realpathSync(path.join(cache, 'skill-a')),
+    );
+  });
+
+  it('repoints its own links that point elsewhere in the cache', () => {
+    const { cache, project } = setup();
+    fs.mkdirSync(path.join(project, '.claude'), { recursive: true });
+    fs.symlinkSync(path.join(cache, 'skill-a'), path.join(project, '.claude', 'skills'), 'dir');
+    const userSkills = path.join(project, '.agents', 'skills');
+    fs.mkdirSync(userSkills, { recursive: true });
+    fs.symlinkSync(path.join(cache, 'skill-b'), path.join(userSkills, 'skill-a'), 'dir');
+
+    linkSkillsIntoProject(project, cache, noop);
+
+    expect(fs.realpathSync(path.join(project, '.claude', 'skills'))).toBe(fs.realpathSync(cache));
+    expect(fs.realpathSync(path.join(userSkills, 'skill-a'))).toBe(
+      fs.realpathSync(path.join(cache, 'skill-a')),
+    );
+  });
+
   it('merges into a user-owned real skills dir without touching their skills', () => {
     const { cache, project } = setup();
     // The user already keeps their own .claude/skills with a hand-written skill.

@@ -345,15 +345,31 @@ function isSymlink(p: string): boolean {
 // sdk-skills checkout) must never be destroyed, so ownership is an exact cache-path
 // match, not a name heuristic.
 function isOwnedLink(linkPath: string, cacheSkillsDir: string): boolean {
-  let target: string;
+  const target = readLinkTarget(linkPath);
+  if (target === null) return false;
+  const cache = normalizeLinkPath(cacheSkillsDir);
+  return target === cache || target.startsWith(cache + path.sep);
+}
+
+// A junction's target reads back with Windows' \\?\ prefix.
+function normalizeLinkPath(p: string): string {
+  return path.normalize(p.replace(/^\\\\\?\\/, '')).replace(/[\\/]+$/, '');
+}
+
+function readLinkTarget(linkPath: string): string | null {
   try {
-    target = fs.readlinkSync(linkPath);
+    return normalizeLinkPath(fs.readlinkSync(linkPath));
   } catch {
-    return false;
+    return null;
   }
-  const norm = path.normalize(target.replace(/^\\\\\?\\/, '')).replace(/[\\/]+$/, '');
-  const cache = path.normalize(cacheSkillsDir).replace(/[\\/]+$/, '');
-  return norm === cache || norm.startsWith(cache + path.sep);
+}
+
+// A link already in place is left alone, not recreated: every AI turn links the skills, and
+// the scene's preview server watches the scene folder. On Windows a recreated junction can
+// hold that folder busy for a moment, and @dcl/sdk-commands releases whose watchers have no
+// error listener stop the preview on the EBUSY that follows.
+function pointsAt(linkPath: string, target: string): boolean {
+  return readLinkTarget(linkPath) === normalizeLinkPath(target);
 }
 
 // Link the cached skills into one agent dir of the project (.claude or .agents).
@@ -374,7 +390,11 @@ function linkAgentDir(
       logger(`${agentDir}/skills is a user-made symlink — leaving it alone`);
       return;
     }
-    removeLink(skillsPath); // ours from a previous open — repoint in case the cache moved
+    if (pointsAt(skillsPath, cacheSkillsDir)) {
+      ensureGitignored(dir, 'skills');
+      return;
+    }
+    removeLink(skillsPath); // ours, pointing elsewhere in the cache: repoint it
   }
   if (!fs.existsSync(skillsPath)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -394,13 +414,18 @@ function linkAgentDir(
   }
   for (const name of cacheNames) {
     const linkPath = path.join(skillsPath, name);
+    const target = path.join(cacheSkillsDir, name);
     if (isSymlink(linkPath)) {
       if (!isOwnedLink(linkPath, cacheSkillsDir)) continue; // their symlink
-      removeLink(linkPath);
+      if (!pointsAt(linkPath, target)) {
+        removeLink(linkPath);
+        linkDir(target, linkPath);
+      }
     } else if (fs.existsSync(linkPath)) {
       continue; // their own skill of the same name
+    } else {
+      linkDir(target, linkPath);
     }
-    linkDir(path.join(cacheSkillsDir, name), linkPath);
     ensureGitignored(skillsPath, name);
   }
 }

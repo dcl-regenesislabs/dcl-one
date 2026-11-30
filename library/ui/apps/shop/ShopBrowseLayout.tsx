@@ -4,6 +4,7 @@
 import { useEffect, type ReactNode } from 'react'
 
 import { t } from '../../../shop/discovery/intl'
+import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { Modal } from '../../components/Modal/Modal'
 import { Button } from '../../components/Button/Button'
 import styles from './ShopBrowseLayout.module.css'
@@ -23,6 +24,7 @@ export function ShopBrowseLayout({
   onClose: () => void
   testId?: string
 }) {
+  const mobile = useMediaQuery('(max-width: 900px)')
   useEffect(() => {
     if (!open) return
     const desktop = window.matchMedia?.('(min-width: 901px)')
@@ -37,13 +39,14 @@ export function ShopBrowseLayout({
     <div data-shop-browse="root" className={styles.root} data-testid={testId}>
       <div data-shop-browse="sidebar-column" className={styles.col}>
         {sidebarTop}
-        {open ? (
+        {mobile || open ? (
           <Modal
             layout="sheet"
+            open={open}
             title={t('assets.filters')}
             closeLabel={t('assets.closeFilters')}
             onClose={onClose}
-            data-open
+            data-open={open || undefined}
             data-testid="browse-sidebar"
             actions={
               <Button className={styles.showItems} onClick={onClose}>

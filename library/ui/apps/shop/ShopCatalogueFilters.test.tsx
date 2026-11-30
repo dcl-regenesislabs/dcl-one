@@ -1,6 +1,7 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
+import { ShopBrowseLayout } from './ShopBrowseLayout'
 import { ShopCategoryFilter as CategoryFilter } from './ShopCategoryFilter'
 
 function filter(category: string) {
@@ -40,5 +41,35 @@ describe('CategoryFilter', () => {
       'aria-expanded',
       'false'
     )
+  })
+})
+
+describe('ShopBrowseLayout on a phone', () => {
+  it('retains expanded filters while closing and reopening its sheet', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 900px)',
+      addEventListener() {},
+      removeEventListener() {}
+    }))
+    try {
+      const layout = (open: boolean) => (
+        <ShopBrowseLayout open={open} onClose={() => {}} sidebar={filter('all')}>
+          Results
+        </ShopBrowseLayout>
+      )
+      const { rerender } = render(layout(false))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      rerender(layout(true))
+      const wearables = screen.getByRole('button', { name: 'Wearables' })
+      fireEvent.click(wearables)
+      expect(wearables).toHaveAttribute('aria-expanded', 'true')
+      rerender(layout(false))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      rerender(layout(true))
+      expect(screen.getByRole('button', { name: 'Wearables' })).toBe(wearables)
+      expect(wearables).toHaveAttribute('aria-expanded', 'true')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

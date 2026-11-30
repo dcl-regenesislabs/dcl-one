@@ -34,6 +34,8 @@ export type ModalProps = Omit<
    * on a phone (below 600px) it sits in the page flow, without a backdrop or a scroll lock.
    */
   pageContent?: boolean
+  /** A closed dialog keeps its children mounted without locking scroll or taking focus. */
+  open?: boolean
   /** Keeps the title out of view. It still names the dialog. */
   titleHidden?: boolean
   /** The body text. It is the dialog's description. */
@@ -109,6 +111,7 @@ function hide(dialog: HTMLDialogElement) {
 export function Modal({
   title,
   layout = 'message',
+  open = true,
   pageContent = false,
   titleHidden = false,
   description,
@@ -154,7 +157,7 @@ export function Modal({
 
   useEffect(() => {
     const dialog = ref.current
-    if (!dialog) return
+    if (!dialog || !open) return
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const returnTo = returnFocusRef?.current ?? opener
     const root = document.documentElement
@@ -193,7 +196,7 @@ export function Modal({
       unlock()
       if (returnTo?.isConnected) returnTo.focus()
     }
-  }, [returnFocusRef, initialFocusRef, inPage])
+  }, [returnFocusRef, initialFocusRef, inPage, open])
 
   const describedByIds = [description != null ? descriptionId : undefined, describedBy]
     .filter(Boolean)
@@ -207,7 +210,7 @@ export function Modal({
       data-layout={layout === 'message' ? undefined : layout}
       data-page={inPage || undefined}
       // A page dialog is server-rendered shown; the effect then decides between the page and the top layer.
-      open={inPage || undefined}
+      open={(open && inPage) || undefined}
       aria-labelledby={titleId}
       aria-describedby={describedByIds || undefined}
       onKeyDown={(event) => {
@@ -240,7 +243,7 @@ export function Modal({
       onClose={() => {
         const dialog = ref.current
         // The event arrives a task later: a dialog already shown again has nothing to follow.
-        if (!dialog || dialog.open) return
+        if (!dialog || !open || dialog.open) return
         if (dismissible && closeOnEscape) onClose()
         else show(dialog)
       }}

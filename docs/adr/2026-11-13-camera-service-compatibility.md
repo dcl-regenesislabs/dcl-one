@@ -12,8 +12,14 @@ Its image dependency is the separately named `image-camera` package, pinned to
 `image` 0.24.9 with the codecs in the captured source corpus. The workspace's
 general image dependency remains independent. Uploads accept only PNG and JPEG,
 and their signatures must match the declared MIME; decoding is bounded to
-8,192 pixels per dimension and 128 MiB, and runs on blocking workers behind a
-two-permit semaphore. The broader codec set remains for source compatibility
+4,096 pixels per dimension and a 16 MiB output allocation (decoder working
+memory is larger but bounded by those limits), rejects lossless and
+more-than-12-scan JPEGs before decoding, and runs on blocking workers behind a
+two-permit semaphore. These decode bounds adopt camera-reel-service #65
+(`ad903c9751059f745f429c7a07659c53a50fa92c`), a deliberate tightening beyond the
+`3e8bd0b` reference contract above; #65 changed only the decode path, so the
+migration schema and the codec corpus fixtures stay captured at `3e8bd0b`. The
+broader codec set remains for source compatibility
 fixtures and is not reachable from the upload path. Codec changes require
 comparisons of accepted inputs, error classes, thumbnail dimensions, decoded
 pixels and output media types;

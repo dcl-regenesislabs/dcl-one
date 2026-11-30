@@ -30,9 +30,9 @@ mod queries;
 use queries::ReferenceItem;
 pub(crate) use queries::coupon_pairings;
 pub use queries::{
-    FeedClock, build_importable_listings_sql, build_items_by_ids_sql, build_items_by_keys_sql,
-    build_legacy_listings_sql, build_related_items_sql, build_shop_listings_sql,
-    build_unified_items_sql, build_unified_listings_sql,
+    FeedClock, build_importable_listings_sql, build_items_by_keys_sql, build_legacy_listings_sql,
+    build_related_items_sql, build_shop_listings_sql, build_unified_items_sql,
+    build_unified_listings_sql,
 };
 #[cfg(test)]
 use queries::{
@@ -1157,24 +1157,6 @@ pub async fn unified_items(
     Ok((rows.iter().map(map_unified_item).collect(), total))
 }
 
-pub async fn items_by_ids(
-    state: &MarketplaceState,
-    read: &mut CatalogueRead,
-    ids: &[String],
-    f: &UnifiedCatalogFilters,
-    rate: ManaUsdRate,
-) -> Result<Vec<UnifiedItem>, ApiError> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let rows = fetch(
-        &mut read.tx,
-        build_items_by_ids_sql(ids, f, rate, FeedClock::of(state, read.now)),
-    )
-    .await?;
-    Ok(rows.iter().map(map_unified_item).collect())
-}
-
 /// The unified rows of `keys`, each item on its own network
 /// ([`build_items_by_keys_sql`]).
 pub async fn items_by_keys(
@@ -1195,40 +1177,67 @@ pub async fn items_by_keys(
     Ok(rows.iter().map(map_unified_item).collect())
 }
 
+/// The related rail's anchor: the item at `contract_address` and `item_id`
+/// on `network`, or, with no network named, Polygon's before Ethereum's (the
+/// two networks' contracts can share an address), with its network and its
+/// canonical item ID (`00` names item `0`).
 async fn reference_item(
     conn: &mut sqlx::PgConnection,
+    network: Option<Network>,
     contract_address: &str,
     item_id: &str,
-) -> Result<Option<ReferenceItem>, ApiError> {
-    let row: Option<(String, String, String)> = sqlx::query_as("SELECT rarity, item_type, category FROM shop.items WHERE contract_address = $1 AND item_id = $2::numeric LIMIT 1")
-        .bind(contract_address.to_lowercase())
-        .bind(item_id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    Ok(row.map(|(rarity, item_type, category)| ReferenceItem {
-        category: top_level_category(Some(&item_type)),
-        wearable_category: Some(category),
-        rarity: Some(rarity),
-    }))
+) -> Result<Option<(Network, String, ReferenceItem)>, ApiError> {
+    let row: Option<(String, String, String, String, String)> = sqlx::query_as(
+        "SELECT network, item_id::text, rarity, item_type, category FROM shop.items \
+         WHERE contract_address = $1 AND item_id = $2::numeric AND ($3::text IS NULL OR network = $3) \
+         ORDER BY network DESC LIMIT 1",
+    )
+    .bind(contract_address.to_lowercase())
+    .bind(item_id)
+    .bind(network.map(Network::db_name))
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(
+        row.and_then(|(network, item_id, rarity, item_type, category)| {
+            Some((
+                Network::parse(&network)?,
+                item_id,
+                ReferenceItem {
+                    category: top_level_category(Some(&item_type)),
+                    wearable_category: Some(category),
+                    rarity: Some(rarity),
+                },
+            ))
+        }),
+    )
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the anchor's identity, the page, the rail's filters and the rate"
+)]
 pub async fn related_items(
     state: &MarketplaceState,
     read: &mut CatalogueRead,
+    network: Option<Network>,
     contract_address: &str,
     item_id: &str,
     first: Option<i64>,
     rail: &RelatedItemsFilters,
     rate: ManaUsdRate,
 ) -> Result<Vec<UnifiedItem>, ApiError> {
-    let Some(reference) = reference_item(&mut read.tx, contract_address, item_id).await? else {
+    let Some((network, item_id, reference)) =
+        reference_item(&mut read.tx, network, contract_address, item_id).await?
+    else {
         return Ok(Vec::new());
     };
+    // The anchor leaves the rail under its canonical item ID.
     let rows = fetch(
         &mut read.tx,
         build_related_items_sql(
+            network,
             contract_address,
-            item_id,
+            &item_id,
             reference.category,
             reference.wearable_category.as_deref(),
             reference.rarity.as_deref(),
@@ -1499,6 +1508,10 @@ pub async fn get_related_catalog(
     let p = Params::new(&pairs);
     let contract_address = p.get_address("contractAddress", true, None);
     let item_id = p.get_string("itemId", None);
+    // The anchor's network: Polygon's item first when none is named.
+    let network = p
+        .get_string("network", None)
+        .and_then(|s| Network::parse(&s));
     let first = finite_i64(p.get_number("first", None));
     let target = match (contract_address, item_id) {
         (Some(contract_address), Some(item_id)) if is_numeric_item_id(&item_id) => {
@@ -1520,6 +1533,7 @@ pub async fn get_related_catalog(
             match related_items(
                 &state,
                 &mut read,
+                network,
                 &contract_address,
                 &item_id,
                 first,
@@ -1653,21 +1667,6 @@ fn name_creators(body: &mut Value, directory: &Value, denylist: &Denylist) {
             }
         }
     }
-}
-
-/// The request lists the shop sends (`seeds`, `exclude`), comma-separated
-/// or repeated, bounded (catalyrst-market handlers/suggestions.rs).
-fn id_list(p: &Params, key: &str, cap: usize) -> Vec<String> {
-    p.get_list(key, &[])
-        .into_iter()
-        .flat_map(|v| {
-            v.split(',')
-                .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .take(cap)
-        .collect()
 }
 
 pub async fn get_suggested_catalog(
@@ -2067,6 +2066,36 @@ mod tests {
         }
     }
 
+    /// Equal scores keep the order the wire ids give, whatever order the
+    /// candidates came in; only the same wire id on two networks falls to
+    /// the network.
+    #[test]
+    fn a_tie_is_broken_by_the_wire_id_then_the_network() {
+        let tied = |id: &str, collection: &str| {
+            candidate(id, collection, collection, "hat", true, collection, 1.0)
+        };
+        let candidates = vec![
+            tied("matic:0x111-0", "a"),
+            tied("ethereum:0x999-0", "b"),
+            tied("matic:0xaaa-0", "c"),
+            tied("ethereum:0xaaa-0", "d"),
+        ];
+        let order = |input: Vec<RailCandidate>| {
+            rerank_for_diversity(input, 4, 1.0)
+                .into_iter()
+                .map(|c| c.id)
+                .collect::<Vec<_>>()
+        };
+        let expected = [
+            "matic:0x111-0",
+            "ethereum:0x999-0",
+            "ethereum:0xaaa-0",
+            "matic:0xaaa-0",
+        ];
+        assert_eq!(order(candidates.clone()), expected);
+        assert_eq!(order(candidates.into_iter().rev().collect()), expected);
+    }
+
     #[test]
     fn the_rail_is_re_ranked_for_variety_and_relaxes_in_tiers() {
         // Eight items from one drop by one creator outscore everything else.
@@ -2204,8 +2233,9 @@ mod tests {
         let p = Params::new(&pairs);
         assert_eq!(
             item_id_values(&p, "equipped", MAX_EQUIPPED),
-            vec![format!("{c}-1"), format!("{c}-2")],
-            "de-duplicated across spellings"
+            vec![format!("matic:{c}-1"), format!("{c}-1"), format!("{c}-2")],
+            "a URN names Polygon's item; a bare id names no network, until the \
+             profile resolves it (Polygon's first) and merges the two"
         );
         assert_eq!(item_id_values(&p, "equipped", 1).len(), 1);
         let profile = build_profile(
@@ -2350,26 +2380,32 @@ mod tests {
     }
 
     #[test]
-    fn items_by_ids_read_only_the_open_trades_of_the_ids_contracts() {
+    fn items_by_keys_read_only_the_open_trades_of_the_keys_contracts() {
         let ids = vec![
             "0xaa-1".to_string(),
             "0xAA-2".to_string(),
             "0xbb-3".to_string(),
         ];
         assert_eq!(id_contracts(&ids), vec!["0xaa", "0xbb"]);
+        let keys: Vec<trending_sales::ItemKey> =
+            [("matic", "0xaa", "1"), ("ethereum", "0xbb", "3")]
+                .map(|(n, c, i)| (n.into(), c.into(), i.into()))
+                .into();
         let rate = ManaUsdRate::parse_usd_per_mana("0.5").unwrap();
-        let by_ids = build_items_by_ids_sql(
-            &ids,
+        let by_keys = build_items_by_keys_sql(
+            &keys,
             &UnifiedCatalogFilters::default(),
             rate,
             FeedClock::unbounded(),
         )
         .sql;
         assert!(
-            by_ids.contains(
+            by_keys.contains(
                 "sent.direction = 'sent' AND sent.contract_address IN (SELECT unnest($3::text[]))"
-            ) && by_ids.contains("(d.contract_address || '-' || d.item_id) = ANY("),
-            "{by_ids}"
+            ) && by_keys.contains(
+                "(lower(d.network) || ':' || d.contract_address || '-' || d.item_id) = ANY("
+            ),
+            "{by_keys}"
         );
         let feed = build_unified_items_sql(
             &UnifiedCatalogFilters::default(),
@@ -2510,7 +2546,7 @@ mod tests {
             unified.sql.contains("search_is_store_minter = true")
                 && unified
                     .sql
-                    .contains("DISTINCT ON (f.contract_address, f.item_id)")
+                    .contains("DISTINCT ON (f.network, f.contract_address, f.item_id)")
                 && unified.sql.contains("listing_count"),
             "{}",
             unified.sql
@@ -2533,6 +2569,7 @@ mod tests {
             importable.sql
         );
         let related = build_related_items_sql(
+            Network::Matic,
             "0xabc",
             "7",
             "wearable",

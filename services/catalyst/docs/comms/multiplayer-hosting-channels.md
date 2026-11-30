@@ -225,7 +225,10 @@ reads its first command.
 }
 ```
 
-The scene pod starts the engine with `--orchestrated --require-pulse-grant`. With
+The scene pod starts the engine with `--orchestrated --require-pulse-grant` and `--realm` set to
+the node's Genesis City realm: the controller's Genesis `/about` URL without `/about`. That realm
+lists no scenes and the engine loads none by distance; it only stops the engine from falling back
+to `localhost:8000` for its content and signed-fetch metadata. With
 `--require-pulse-grant`, `pulseGrant` is required: without it the engine opens no listener session
 and emits `{"type":"error","scene":…,"error":"pulse grant missing"}`, and the listener announces
 only the scene its grant covers. Without the flag the engine ignores `pulseGrant` and listens as

@@ -45,8 +45,9 @@ export type CompileOptions = {
 }
 
 /**
- * The compiler watcher's `ignored` test. Dot-folders hold no scene source and change
- * outside the scene's control: `.git`, editor settings, and the `.claude/skills` and
+ * The compiler watcher's `ignored` test. Dot-files and dot-folders (any path segment that
+ * starts with `.`, so a root `.eslintrc.js` too) hold no scene source and change outside
+ * the scene's control: `.git`, editor settings, and the `.claude/skills` and
  * `.agents/skills` links an AI assistant's host recreates.
  */
 export function compilerWatchIgnored(root: string, outputFile: string) {
@@ -321,8 +322,12 @@ export async function bundleSingleProject(components: BundleComponents, options:
     // An 'error' event with no listener is thrown as an uncaught exception and ends
     // `sdk-commands start`. Windows reports EBUSY or EPERM while another process holds a
     // watched folder, for example while Creator Hub relinks `.claude/skills`.
+    // chokidar does not watch a folder again after its handle fails, so say what to do.
     watcher.on('error', (err) => {
-      components.logger.error(`The compiler's file watcher reported an error: ${String(err)}`)
+      components.logger.error(
+        `The compiler's file watcher reported an error: ${String(err)}. ` +
+          'Changes may stop rebuilding the scene; restart the preview if they do.'
+      )
     })
 
     const debouncedRebuild = debounce(async () => {

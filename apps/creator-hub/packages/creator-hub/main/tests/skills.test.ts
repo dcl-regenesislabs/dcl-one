@@ -58,15 +58,15 @@ describe('linkSkillsIntoProject', () => {
     }
   });
 
-  it('is idempotent — a second run repoints without throwing', () => {
+  it('is idempotent — a second run keeps the links without throwing', () => {
     const { cache, project } = setup();
     linkSkillsIntoProject(project, cache, noop);
     expect(() => linkSkillsIntoProject(project, cache, noop)).not.toThrow();
     expect(fs.lstatSync(path.join(project, '.claude', 'skills')).isSymbolicLink()).toBe(true);
   });
 
-  it('repoints its own links on later runs without logging a failure', () => {
-    // linkSkillsIntoProject catches and logs, so "doesn't throw" can't see a failed relink.
+  it('keeps its own links on later runs without logging a failure', () => {
+    // linkSkillsIntoProject catches and logs, so "doesn't throw" can't see a failed link.
     const { cache, project } = setup();
     const logged: string[] = [];
     linkSkillsIntoProject(project, cache, msg => logged.push(msg));
@@ -102,6 +102,37 @@ describe('linkSkillsIntoProject', () => {
     expect(fs.realpathSync(path.join(userSkills, 'skill-a'))).toBe(
       fs.realpathSync(path.join(cache, 'skill-a')),
     );
+  });
+
+  it('leaves Windows junctions that read back with a \\\\?\\ prefix in place', () => {
+    // On Windows, readlink of a junction returns its target as \\?\C:\...; that must still
+    // count as pointing at the cache, or every turn recreates the links.
+    const { cache, project } = setup();
+    fs.mkdirSync(path.join(project, '.agents', 'skills'), { recursive: true });
+    linkSkillsIntoProject(project, cache, noop);
+
+    const readlinkSync = fs.readlinkSync;
+    const readlink = vi
+      .spyOn(fs, 'readlinkSync')
+      .mockImplementation(
+        ((p: fs.PathLike) => '\\\\?\\' + readlinkSync(p)) as typeof fs.readlinkSync,
+      );
+    const symlink = vi.spyOn(fs, 'symlinkSync');
+    const unlink = vi.spyOn(fs, 'unlinkSync');
+    const logged: string[] = [];
+    try {
+      linkSkillsIntoProject(project, cache, msg => logged.push(msg));
+      expect(readlink).toHaveBeenCalled();
+      // Without the prefix strip the link reads as user-made and is skipped, which also
+      // leaves it untouched; only the log tells the two apart.
+      expect(logged.filter(msg => msg.includes('user-made'))).toEqual([]);
+      expect(symlink).not.toHaveBeenCalled();
+      expect(unlink).not.toHaveBeenCalled();
+    } finally {
+      readlink.mockRestore();
+      symlink.mockRestore();
+      unlink.mockRestore();
+    }
   });
 
   it('repoints its own links that point elsewhere in the cache', () => {

@@ -10,10 +10,7 @@ import type { PreviewComponents } from '../types'
 import { sceneUpdateClients } from './routes'
 import type { ProjectUnion } from '../../../logic/project-validations'
 import { b64HashingFunction } from '../../../logic/project-files'
-import {
-  WsSceneMessage,
-  UpdateModelType
-} from '../../../generated/decentraland/sdk/development/local_development.gen'
+import { WsSceneMessage, UpdateModelType } from '../../../generated/decentraland/sdk/development/local_development.gen'
 import { debounce } from '../../../logic/debounce'
 
 /**
@@ -53,7 +50,11 @@ export async function wireFileWatcherToWebSockets(
       // Without a listener, chokidar's 'error' event is thrown as an uncaught exception
       // and ends the preview server. Windows reports EBUSY or EPERM while another process
       // holds a watched folder, for example while Creator Hub relinks `.claude/skills`.
-      components.logger.error(`The scene file watcher reported an error: ${String(err)}`)
+      // chokidar does not watch a folder again after its handle fails, so say what to do.
+      components.logger.error(
+        `The scene file watcher reported an error: ${String(err)}. ` +
+          'Changes may stop reloading the preview; restart the preview if they do.'
+      )
     })
 }
 

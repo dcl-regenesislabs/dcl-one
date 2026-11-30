@@ -60,22 +60,23 @@ pub async fn op_subscribe_checked(
     id: String,
 ) -> anyhow::Result<()> {
     let admission = subscribe(&mut *state.borrow_mut(), &id)?;
-    let Some(admission) = admission else {
-        return Ok(());
-    };
-    let result = admission.wait().await;
-    let mut state = state.borrow_mut();
-    let events = &mut state.borrow_mut::<EventSubscriptions>().0;
-    if let Some(event) = events.get_mut(id.as_str()) {
-        if event.is_pending(&admission) {
-            if result.is_ok() {
-                event.admission = None;
-            } else {
-                events.remove(id.as_str());
-            }
-        }
-    }
-    result
+    Subscription::settle(
+        &state,
+        admission,
+        |state| {
+            state
+                .borrow_mut::<EventSubscriptions>()
+                .0
+                .get_mut(id.as_str())
+        },
+        |state| {
+            state
+                .borrow_mut::<EventSubscriptions>()
+                .0
+                .remove(id.as_str());
+        },
+    )
+    .await
 }
 
 fn subscribe(state: &mut impl State, id: &str) -> anyhow::Result<Option<Rc<Admission>>> {

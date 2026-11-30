@@ -1021,6 +1021,14 @@
           "kind": "regular"
         },
         {
+          "name": "route-pages.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "route-pages.ts",
+          "kind": "regular"
+        },
+        {
           "name": "tsconfig.json",
           "kind": "regular"
         }

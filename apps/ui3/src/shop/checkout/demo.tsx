@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
 import { createCartStore, type CartStorage, type CartStore } from "../cart/store";
-import type { OfferFetcher } from "../cart/revalidate";
+import type { OfferFetcher } from "@shop/cart/revalidate";
 import type { CartListingRef, PurchaseOffer, PurchaseState } from "@shop/model/purchase";
 import type { Session } from "@shop/model/settlement";
 import { BOOK, SIGNED_OUT, web2, web3 } from "@shop/payment/fixtures";

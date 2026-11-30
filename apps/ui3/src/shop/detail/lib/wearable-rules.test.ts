@@ -3,15 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 
 import { fetchEntities } from "../../../wearable-preview/outfit"
-import {
-  fetchWearableRules,
-  fetchVrmExportBlocked,
-  keepEquipped,
-  faceOnly,
-  hiddenBy,
-  sharedEntityBase,
-  type WearableRule
-} from "./wearable-rules"
+import { keepEquipped, faceOnly, hiddenBy, type WearableRule } from "@shop/detail/lib/wearableRules";
+import { fetchWearableRules, fetchVrmExportBlocked, sharedEntityBase } from "./wearable-rules";
 
 // Categories stay plain strings at the call sites (they read as the Catalyst writes them); the cast is
 // the same trust the wire type takes.

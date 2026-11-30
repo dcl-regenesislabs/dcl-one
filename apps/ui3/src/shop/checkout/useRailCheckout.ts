@@ -4,7 +4,7 @@
 // the re-priced cart stays on screen, with its new total, for a second press.
 import { useEffect, useState } from "react";
 
-import { revalidationIdentity } from "../cart/revalidate";
+import { revalidationIdentity } from "@shop/cart/revalidate";
 import type { CartPartition } from "@shop/cart/partition";
 import type { CartLine } from "@shop/model/purchase";
 import type { PaymentMethod } from "@shop/model/settlement";

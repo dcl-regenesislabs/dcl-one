@@ -15,7 +15,7 @@ import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { useShopWallet } from "../../wallet/context";
 import { ManaAmount } from "../../credits/components/Amount";
-import type { LineChange } from "../../cart/revalidate";
+import type { LineChange } from "@shop/cart/revalidate";
 import type { LineRefusal } from "@shop/cart/partition";
 import { lineUnits } from "@shop/cart/partition";
 import { creditsCeil, creditsFloor, formatMana, mulCents, mulMana, type ManaWei } from "@shop/model/money";

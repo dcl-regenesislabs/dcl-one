@@ -7,7 +7,6 @@
 
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { fetchTransport } from "@web-core/auth/shopRequest";
-import { catalystBase } from "@web-core/catalyst/client";
 import { fetchCollection } from "@shop/discovery/api";
 import { fetchItemMeta, fetchPrimaryListingForItem, fetchTokenById, itemListingKey } from "@shop/detail/api";
 import { LAND_NETWORKS } from "@shop/land/contracts";
@@ -39,7 +38,7 @@ function shopTarget(env: BaseEnv) {
 export function serverShopClient(env: BaseEnv = processEnv(), fetchImpl?: typeof fetch): ShopClient {
   const { base, mode, key } = shopTarget(env);
   if (fetchImpl || !shared || shared.key !== key) {
-    const client = createShopClient({ base: catalystBase(base), mode, signer: null, transport: fetchTransport(fetchImpl) });
+    const client = createShopClient({ base, mode, signer: null, transport: fetchTransport(fetchImpl) });
     if (fetchImpl) return client;
     shared = { key, client };
   }

@@ -45,6 +45,7 @@ export default defineConfig({
             'apps/shop/*.test.{ts,tsx}',
             'apps/shop/preview/*.test.{ts,tsx}',
             'foundations/**/*.test.ts',
+            'hooks/**/*.test.ts',
             'test/**/*.test.{ts,tsx}',
             'figma/review/test/**/*.dom.test.tsx',
             'gallery/test/**/*.test.{ts,tsx}'

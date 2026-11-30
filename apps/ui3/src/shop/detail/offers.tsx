@@ -3,7 +3,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { OfferFetcher } from "../cart/revalidate";
+import type { OfferFetcher } from "@shop/cart/revalidate";
 import { purchaseOfferSource } from "../api/offers";
 import { useShopServices } from "../checkout/services";
 import { assetKey, type AssetId } from "@shop/model/asset";

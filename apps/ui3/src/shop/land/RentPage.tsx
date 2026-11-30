@@ -24,7 +24,15 @@ import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { erc20Abi, readContract, rpcReader, txHref, type ChainReader } from "./evm";
 import { Mana, shortDateText } from "./format";
 import { CREATOR_HUB_HREF } from "./ManageAsset";
-import { acceptRentalListing, isOwnedBy, isRentalExecuted, isRentalOpen, pricePerRent, rentalEndDate, type RentalListing, type RentalTxStage } from "./rentals";
+import {
+  isOwnedBy,
+  isRentalExecuted,
+  isRentalOpen,
+  pricePerRent,
+  rentalEndDate,
+  type RentalListing,
+} from "@shop/land/rentalTerms";
+import { acceptRentalListing, type RentalTxStage } from "./rentals";
 import { fetchTiles, type TilesResult } from "./tiles";
 import { txOutcome, type TxOutcome } from "./txText";
 import { useLandWallet } from "./useLandWallet";

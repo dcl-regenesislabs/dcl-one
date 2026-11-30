@@ -300,6 +300,7 @@ The manifest also witnesses the immediate names and kinds in the finite ancestor
 
 ```text
 library/ui/
+  hooks/                shared React hooks including useMediaQuery
   foundations/
     colors/             primitive and semantic colors; gradients
     typography/         font families, sizes and text styles

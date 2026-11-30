@@ -13,7 +13,7 @@ import { settlementChainId } from "../checkout/chain/config";
 import { useShopServices } from "../checkout/services";
 import type { UsdBalance } from "@shop/credits/credits";
 import { creditsBalanceQuery } from "@shop/credits/balance-query";
-import { CREDIT_PACKS, fetchCreditPacks, type CreditPack } from "./payments";
+import { CREDIT_PACKS, fetchCreditPacks, type CreditPack } from "@shop/credits/packs";
 
 /** The signed-in account's spendable credits (1 credit = $0.10). */
 export function useBalance(address: string | null | undefined) {

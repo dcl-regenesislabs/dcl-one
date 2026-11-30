@@ -18,17 +18,15 @@ import { Mana } from "./format";
 import {
   daysByPeriod,
   isRentalOpen,
-  listingPeriods,
   maxPriceOfPeriods,
   PERIOD_LABEL,
   PERIOD_OPTIONS,
   periodsByDays,
-  removeRental,
   RENTAL_MIN_PRICE_MANA,
-  upsertRental,
   type PeriodOption,
   type RentalListing,
-} from "./rentals";
+} from "@shop/land/rentalTerms";
+import { listingPeriods, removeRental, upsertRental } from "./rentals";
 import { txOutcome } from "./txText";
 import "./land.css";
 

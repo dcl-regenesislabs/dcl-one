@@ -10111,6 +10111,10 @@
       "path": "library/ui/hooks",
       "entries": [
         {
+          "name": "useMediaQuery.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "useMediaQuery.ts",
           "kind": "regular"
         }

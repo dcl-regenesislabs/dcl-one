@@ -11,7 +11,8 @@ import { Button, Modal } from "@dcl/one-ui";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ShopClient } from "@shop/api/shop";
 import { txHref } from "./evm";
-import { claimAsset, removeRental, type RentalListing, type RentalTxStage } from "./rentals";
+import { type RentalListing } from "@shop/land/rentalTerms";
+import { claimAsset, removeRental, type RentalTxStage } from "./rentals";
 import { txOutcome, type TxOutcome } from "./txText";
 import "./land.css";
 

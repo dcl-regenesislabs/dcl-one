@@ -26,6 +26,8 @@ The browser logic the web apps share, with no UI ([ADR](../../docs/adr/2026-11-1
 | `creator-hub-host.ts` | The Creator Hub host contract: its paths, scope and the installed host |
 | `multiplayer-test/` | The Creator Hub multiplayer test: its lanes, launch rules and limits (`rules.ts`), the sidecar's run, report and event types with their normalizers (`types.ts`), and the client of the local sidecar (`sidecar.ts`) |
 | `catalyst/client.ts` | The catalyst HTTP client: node and service bases (Vite env, page globals or the node's own paths), JSON reads and writes, and its error. Signed requests through the engine bridge stay in ui3 |
+| `catalyst/profile.ts`, `catalyst/memberProfiles.ts`, `profile/address.ts` | Profile reads, face URLs, batched community member names and wallet address normalization |
+| `clipboard.ts`, `thumbnail.ts`, `pagedRail.ts` | Browser clipboard access, thumbnail selection and scroll geometry for paged rails |
 | `catalyst/rows.ts`, `catalyst/schemas/` | The row guards and the zod schemas of the places, events and backpack replies |
 | `catalyst/places.ts`, `catalyst/placesSchema.ts` | The place and category views and the places, worlds and categories reads |
 | `catalyst/events.ts` | The event views, their parsers and the events reads |

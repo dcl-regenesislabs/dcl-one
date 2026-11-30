@@ -1121,6 +1121,31 @@
       ]
     },
     {
+      "path": "library/shop/land",
+      "entries": [
+        {
+          "name": "atlas.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "contracts.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "read.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "redirects.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "redirects.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
       "path": "library/ui",
       "entries": [
         {
@@ -1236,6 +1261,10 @@
     {
       "path": "library/ui/apps",
       "entries": [
+        {
+          "name": "creatorHub.ts",
+          "kind": "regular"
+        },
         {
           "name": "hud",
           "kind": "directory"
@@ -8138,6 +8167,10 @@
           "kind": "directory"
         },
         {
+          "name": "ParcelAtlas",
+          "kind": "directory"
+        },
+        {
           "name": "PlaceCard",
           "kind": "directory"
         },
@@ -9332,6 +9365,23 @@
         },
         {
           "name": "Panel.tsx",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/ui/components/ParcelAtlas",
+      "entries": [
+        {
+          "name": "ParcelAtlas.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ParcelAtlas.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ParcelAtlas.tsx",
           "kind": "regular"
         }
       ]
@@ -11617,6 +11667,10 @@
     {
       "path": "library/shop/discovery/lib/rarity.ts",
       "sha256": "731b638ac4feddb5b42807388c191bb7e0bc3311f215d5ee179943d9bbdc49f0"
+    },
+    {
+      "path": "library/shop/land/atlas.ts",
+      "sha256": "3087d5d99c0d80dca6e436b7d2d219801ad3d89ee88cda8bdba98c5df0892f72"
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
@@ -17543,6 +17597,14 @@
       "sha256": "99b92dc4131b7b7a06f6eab7166aa314f9a1354f52aec99ab65080876d5ebceb"
     },
     {
+      "path": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
+      "sha256": "7eddbbdeaffa2f476ffe0b9d1500d6da9c080599dfb1e78d1bb58016290277ff"
+    },
+    {
+      "path": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "sha256": "d4d4761c6f79f0936c4645d0551140f14b650797146b130ff33d173cb7212c29"
+    },
+    {
       "path": "library/ui/components/PlaceCard/PlaceCard.module.css",
       "sha256": "0e67648743935b41664200d9270bb163331c00471afb9c958ae019ea2a107f24"
     },
@@ -17856,7 +17918,7 @@
     },
     {
       "path": "library/ui/index.ts",
-      "sha256": "61c00d132a0f48c41cd5052dd5c5158154dc3d056c9709b7f354fe9b8c8aa94b"
+      "sha256": "cdc88e2cb49c5f92029412aed5b8ca6808ea094c62d922d623c957a93f153253"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -65938,6 +66000,36 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/components/PlaceCard/PlaceCard.tsx",
       "to": "library/ui/components/PlaceCard/PlaceCard.module.css",
       "kind": "native:runtime"
@@ -67900,6 +67992,21 @@
     {
       "from": "library/ui/index.ts",
       "to": "library/ui/components/Panel/Panel.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
       "kind": "test:runtime"
     },
     {
@@ -70025,6 +70132,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/discovery/lib/rarity.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/land/atlas.ts",
       "kind": "type"
     },
     {
@@ -73240,6 +73352,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/components/Panel/Panel.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
       "kind": "type"
     },
     {

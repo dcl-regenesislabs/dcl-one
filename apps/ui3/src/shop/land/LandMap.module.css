@@ -47,3 +47,17 @@
   left: 12px;
   pointer-events: none;
 }
+
+/* Keep half a parcel of alignment at fractional zoom levels. */
+.atlasImage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  transform: translate(calc(-100% / 680), calc(-100% / 680));
+  image-rendering: pixelated;
+  pointer-events: none;
+  user-select: none;
+}

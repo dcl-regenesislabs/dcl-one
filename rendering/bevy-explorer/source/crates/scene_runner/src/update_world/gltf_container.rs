@@ -724,8 +724,8 @@ pub(crate) struct CachedMeshData {
 #[derive(Component, Default)]
 pub struct SceneResourceLookup {
     pub materials: HashMap<Handle<StandardMaterial>, Handle<SceneMaterial>>,
-    /// the meshes it uses, by the hash of their data
-    pub mesh_ids_by_hash: HashMap<u64, AssetId<Mesh>>,
+    /// the meshes it uses, by the hash of their data and whether they are drawn
+    pub mesh_ids_by_hash: HashMap<(u64, bool), AssetId<Mesh>>,
 }
 
 /// The converted meshes of every scene, with their collision shapes, by the salted hash of their
@@ -1102,7 +1102,8 @@ impl NodeProcessing<'_, '_> {
                 .and_then(|hash| {
                     shared_meshes.by_hash.get(&(hash, visuals)).filter(|data| {
                         shared_meshes.hash_salt.is_some()
-                            || resource_lookup.mesh_ids_by_hash.get(&hash) == Some(&data.mesh_id)
+                            || resource_lookup.mesh_ids_by_hash.get(&(hash, visuals))
+                                == Some(&data.mesh_id)
                     })
                 })
                 .and_then(|data| asset_server.get_id_handle(data.mesh_id).map(|h| (h, data)));
@@ -1189,7 +1190,7 @@ impl NodeProcessing<'_, '_> {
             if let Some(hash) = maybe_hash {
                 if resource_lookup
                     .mesh_ids_by_hash
-                    .insert(hash, data.mesh_id)
+                    .insert((hash, visuals), data.mesh_id)
                     .is_none()
                 {
                     *tracker.0.entry("Unique Meshes").or_default() += 1;

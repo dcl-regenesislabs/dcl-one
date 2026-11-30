@@ -705,9 +705,19 @@ fn a_skinned_mesh_under_a_node_with_other_extras_gets_no_collider() {
 
 /// A container in `root` whose node `primitive` draws a new triangle, ready to be processed.
 fn spawn_triangle(app: &mut App, root: Entity, primitive: &str) -> (Entity, Handle<Mesh>) {
+    spawn_drawn_mesh(app, root, primitive, triangle())
+}
+
+/// A container in `root` whose node `primitive` draws `mesh`, ready to be processed.
+fn spawn_drawn_mesh(
+    app: &mut App,
+    root: Entity,
+    primitive: &str,
+    mesh: Mesh,
+) -> (Entity, Handle<Mesh>) {
     let (container, _) = spawn_container(app, root, &[&format!("top_{primitive}"), primitive]);
     app.update();
-    let mesh = app.world().resource::<AssetServer>().add(triangle());
+    let mesh = app.world().resource::<AssetServer>().add(mesh);
     let node = node(app, primitive);
     app.world_mut()
         .entity_mut(node)
@@ -853,4 +863,63 @@ fn a_shared_mesh_that_loads_again_is_converted_again() {
     assert!(mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_none());
     assert!(mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_none());
     assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 1);
+}
+
+/// A triangle with joints and weights, in main-world memory only, as the scene loader loads it.
+fn loaded_jointed_triangle() -> Mesh {
+    let mut mesh = triangle()
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_JOINT_INDEX,
+            VertexAttributeValues::Uint16x4(vec![[0; 4]; 3]),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, vec![[1.0, 0.0, 0.0, 0.0]; 3]);
+    mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
+    mesh
+}
+
+#[test]
+fn the_same_data_skinned_and_unskinned_is_not_shared() {
+    let mut app = app();
+    let roots = [scene_root(&mut app), scene_root(&mut app)];
+    spawn_drawn_mesh(&mut app, roots[0], "skinned", loaded_jointed_triangle());
+    spawn_drawn_mesh(&mut app, roots[1], "unskinned", loaded_jointed_triangle());
+    let skinned = node(&mut app, "skinned");
+    app.world_mut().entity_mut(skinned).insert(SkinnedMesh {
+        inverse_bindposes: Handle::default(),
+        joints: Vec::new(),
+    });
+    for root in roots {
+        give_context(&mut app, root);
+    }
+    app.update();
+
+    assert_ne!(
+        drawn_mesh(&mut app, "skinned"),
+        drawn_mesh(&mut app, "unskinned")
+    );
+    assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 2);
+}
+
+#[test]
+fn a_colliders_part_and_a_visuals_part_of_the_same_data_keep_their_own_meshes() {
+    let mut app = app();
+    let root = scene_root(&mut app);
+    let (colliders, _) = spawn_drawn_mesh(&mut app, root, "colliders", loaded_jointed_triangle());
+    app.world_mut()
+        .entity_mut(colliders)
+        .insert(GltfPart::Colliders);
+    let (visuals, _) = spawn_drawn_mesh(&mut app, root, "visuals", loaded_jointed_triangle());
+    app.world_mut()
+        .entity_mut(visuals)
+        .insert(GltfPart::Visuals);
+    give_context(&mut app, root);
+    app.update();
+
+    let lookup = app.world().get::<SceneResourceLookup>(root).unwrap();
+    assert_eq!(lookup.mesh_ids_by_hash.len(), 2);
+    let meshes = app.world().resource::<Assets<Mesh>>();
+    for (&(_, drawn), &id) in &lookup.mesh_ids_by_hash {
+        let usage = meshes.get(id).expect("a mesh").asset_usage;
+        assert_eq!(usage.contains(RenderAssetUsages::RENDER_WORLD), drawn);
+    }
 }

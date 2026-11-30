@@ -1,4 +1,5 @@
-import Page from "@ui/shop/pages/TokenManage";
+import Page from "@ui/shop/land/ManageAsset";
+import { MarketplaceGate } from "@ui/shop/market/access";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -13,7 +14,9 @@ export const headers = shopHeaders;
 export default function ShopTokenManageRoute() {
   return (
     <ShopPage>
-      <Page />
+      <MarketplaceGate>
+        <Page />
+      </MarketplaceGate>
     </ShopPage>
   );
 }

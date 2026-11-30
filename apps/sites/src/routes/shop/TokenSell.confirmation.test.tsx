@@ -1,10 +1,12 @@
+// @vitest-environment jsdom
+import "./market-test-setup";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { BOOK } from "@shop/payment/fixtures";
-import { nftRow } from "../../market/fixtures";
-import { fakeWallet } from "../../market/testing";
-import { mountShop } from "../../market/testHarness";
+import { nftRow } from "@ui/shop/market/fixtures";
+import { fakeWallet } from "@ui/shop/market/testing";
+import { mountShop } from "./market-test-harness";
 
 describe("when an owner confirms a listing price", () => {
   it("returns focus to the listing button and clears the confirmation after Escape", async () => {

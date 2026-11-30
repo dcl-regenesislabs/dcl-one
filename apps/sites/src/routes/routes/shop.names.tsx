@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/Names";
+import Page from "@ui/shop/names/NamesHub";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopHeaders, shopMeta } from "../shop/page";

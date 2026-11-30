@@ -4,7 +4,7 @@
 // (managed) session never sees them: those features pay in MANA and need a wallet the buyer holds. This only decides
 // what is drawn: the APIs behind it are public, and the lock is the node's shop service refusing those calls under the
 // same flag, so the flag is turned on only where the node does.
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Navigate } from "react-router";
 
 import { hostOr } from "../discovery/flags";
@@ -36,14 +36,4 @@ export function MarketplaceGate({ children }: { children: ReactNode }) {
   if (access === "pending") return null;
   if (access === "off") return <Navigate to={shopPath("overview")} replace />;
   return <>{children}</>;
-}
-
-export function marketplacePage<P extends object>(Page: ComponentType<P>): ComponentType<P> {
-  const Gated = (props: P) => (
-    <MarketplaceGate>
-      <Page {...props} />
-    </MarketplaceGate>
-  );
-  Gated.displayName = `Marketplace(${Page.displayName ?? Page.name ?? "Page"})`;
-  return Gated;
 }

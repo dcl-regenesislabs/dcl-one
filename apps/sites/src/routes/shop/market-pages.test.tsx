@@ -1,16 +1,18 @@
+// @vitest-environment jsdom
+import "./market-test-setup";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { decodeFunctionData, type Hex } from "viem";
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 
-import salesEmptyArt from "../../components/empty-art/sales-empty.svg?url";
+import salesEmptyArt from "@ui/shop/components/empty-art/sales-empty.svg?url";
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { resetArchivedBidsForTests } from "../store/archivedBids";
-import { FIXTURE_NOW, LEGACY_BID_ROW, MADE_BIDS, MANA, nftRow, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS } from "../fixtures";
+import { resetArchivedBidsForTests } from "@ui/shop/market/store/archivedBids";
+import { FIXTURE_NOW, LEGACY_BID_ROW, MADE_BIDS, MANA, nftRow, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS } from "@ui/shop/market/fixtures";
 import { COLLECTION_V2_ABI, ERC20_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, manaToken } from "@shop/market/lib/contracts";
-import { fakeChain, fakeWallet, type FakeRoute } from "../testing";
-import { mountShop } from "../testHarness";
-import { primeRemoteFlags } from "../../discovery/lib/remoteFlags";
+import { fakeChain, fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
+import { mountShop } from "./market-test-harness";
+import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
 
 const MARKET = latestOffChainMarketplace(CHAIN.POLYGON).address;
 const MANA_POLYGON = manaToken(CHAIN.POLYGON).address;
@@ -244,7 +246,7 @@ describe("My items", () => {
   });
 
   it("with the store dashboard off, creations stay reachable from My items (as upstream)", async () => {
-    const { setShopCapabilities } = await import("../../seller/lib/featureFlags");
+    const { setShopCapabilities } = await import("@ui/shop/seller/lib/featureFlags");
     setShopCapabilities({ myStore: false });
     try {
       mountShop({ path: "/shop/my-items?section=creations", who: "web3", routes: [nfts(), importable(0)] });
@@ -370,7 +372,7 @@ describe("Transfer", () => {
   });
 
   it("a wallet moved to another account never signs for the session: the switch is explicit", async () => {
-    const { testIdentity } = await import("../testHarness");
+    const { testIdentity } = await import("./market-test-harness");
     mountShop({ path: `/shop/token/${BOOK.collection}/105312/transfer`, who: "web3", host: { identity: testIdentity(BOOK.buyer) }, routes: [nfts([owned(BOOK.buyer)])] });
     const notice = await screen.findByTestId("shop-account-mismatch");
     expect(notice).toHaveTextContent("you are signed in as 0x0000…0b0b");

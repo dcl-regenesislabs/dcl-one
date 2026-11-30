@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/MyFavorites";
+import Page from "@ui/shop/market/pages/MyFavorites";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";

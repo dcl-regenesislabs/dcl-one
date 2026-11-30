@@ -1,4 +1,5 @@
-import Page from "@ui/shop/workflows/AcceptBid";
+import Page from "@ui/shop/market/workflows/AcceptBid";
+import { MarketplaceGate } from "@ui/shop/market/access";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -13,7 +14,9 @@ export const headers = shopHeaders;
 export default function ShopTokenBidsRoute() {
   return (
     <ShopPage>
-      <Page />
+      <MarketplaceGate>
+        <Page />
+      </MarketplaceGate>
     </ShopPage>
   );
 }

@@ -1,6 +1,6 @@
 import { redirect } from "react-router";
 
-import Page from "@ui/shop/pages/Credits";
+import Page from "@ui/shop/credits/CreditsPage";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";

@@ -1,4 +1,5 @@
-import Page from "@ui/shop/pages/FavoriteList";
+import Page from "@ui/shop/market/pages/FavoriteList";
+import { MarketplaceGate } from "@ui/shop/market/access";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";
@@ -13,7 +14,9 @@ export const headers = shopHeaders;
 export default function ShopFavoriteListRoute() {
   return (
     <ShopPage>
-      <Page />
+      <MarketplaceGate>
+        <Page />
+      </MarketplaceGate>
     </ShopPage>
   );
 }

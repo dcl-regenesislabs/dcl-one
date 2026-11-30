@@ -1,10 +1,12 @@
+// @vitest-environment jsdom
+import "./market-test-setup";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { BOOK } from "@shop/payment/fixtures";
-import { OWNED_NAMES, OWNED_WEARABLES } from "../../fixtures";
-import type { FakeRoute } from "../../testing";
-import { mountShop } from "../../testHarness";
+import { OWNED_NAMES, OWNED_WEARABLES } from "@ui/shop/market/fixtures";
+import type { FakeRoute } from "@ui/shop/market/testing";
+import { mountShop } from "./market-test-harness";
 import { parseSection, sortOptions } from "@shop/market/lib/accountInventory";
 
 const nfts = (seen: URLSearchParams[]): FakeRoute => ({

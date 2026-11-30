@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/ItemDetail";
+import { ItemDetailRoute as Page } from "@ui/shop/detail/ItemDetail";
 
 import type { AgentMarkdownHandle } from "@/data/lib/agent/markdown";
 

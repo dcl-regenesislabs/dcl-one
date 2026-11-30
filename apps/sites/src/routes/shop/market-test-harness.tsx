@@ -1,7 +1,3 @@
-// Renders a Shop page the way a host mounts it: ui3's router with the /shop route table, the wallet seam
-// (a signed-out, web2 or web3 session over a fake wallet), a fresh query client, and the document's Shop
-// client pointed at an in-memory transport.
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -9,12 +5,12 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { onTestFinished } from "vitest";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
-import { shopRouteObjects } from "../routes";
-import { ShopWalletProvider } from "../wallet/context";
-import type { ShopWalletHost, WalletKind } from "../wallet/session";
-import { fakeShop, fakeWallet, type FakeRoute, type FakeShop, type FakeWallet } from "./testing";
-import { marketplaceOn } from "./testing-flags";
-import { setShopClient } from "../api/host";
+import { nativeShopPages } from "./native-pages";
+import { ShopWalletProvider } from "@ui/shop/wallet/context";
+import type { ShopWalletHost, WalletKind } from "@ui/shop/wallet/session";
+import { fakeShop, fakeWallet, type FakeRoute, type FakeShop, type FakeWallet } from "@ui/shop/market/testing";
+import { marketplaceOn } from "@ui/shop/market/testing-flags";
+import { setShopClient } from "@ui/shop/api/host";
 
 export function testIdentity(signer: string, ms = 3_600_000): AuthIdentity {
   return {
@@ -47,7 +43,7 @@ export function mountShop(opts: { path: string; who: Who; routes?: FakeRoute[]; 
   };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   onTestFinished(() => client.clear());
-  const router = createMemoryRouter([{ path: "/shop", children: shopRouteObjects() }], { initialEntries: [opts.path] });
+  const router = createMemoryRouter([{ path: "/shop", children: nativeShopPages }], { initialEntries: [opts.path] });
   const view = render(
     <QueryClientProvider client={client}>
       <ShopWalletProvider host={host}>

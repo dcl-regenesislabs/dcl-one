@@ -1,15 +1,17 @@
+// @vitest-environment jsdom
+import "./market-test-setup";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { decodeFunctionData, type Hex } from "viem";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { MANA, nftRow } from "../../market/fixtures";
+import { MANA, nftRow } from "@ui/shop/market/fixtures";
 import { COLLECTION_V2_ABI, ERC20_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, manaToken } from "@shop/market/lib/contracts";
-import { createManaListing } from "../../market/lib/trades";
-import { fakeChain, fakeWallet, type FakeRoute } from "../../market/testing";
-import { mountShop } from "../../market/testHarness";
-import { setShopCapabilities } from "../lib/featureFlags";
+import { createManaListing } from "@ui/shop/market/lib/trades";
+import { fakeChain, fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
+import { mountShop } from "./market-test-harness";
+import { setShopCapabilities } from "@ui/shop/seller/lib/featureFlags";
 
 const MARKET = latestOffChainMarketplace(CHAIN.POLYGON).address;
 let restoreChain: (() => void) | null = null;

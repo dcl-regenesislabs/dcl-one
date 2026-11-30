@@ -1,4 +1,4 @@
-import Page from "@ui/shop/pages/Collection";
+import Page from "@ui/shop/discovery/pages/Collection";
 
 import type { AgentMarkdownHandle } from "@/data/lib/agent/markdown";
 

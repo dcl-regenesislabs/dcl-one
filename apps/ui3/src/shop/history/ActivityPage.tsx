@@ -14,7 +14,7 @@ import { shortAddress } from "@shop/model/address";
 import { chainLabel } from "@shop/model/chain";
 import { manaWei } from "@shop/model/money";
 import { useShopWallet } from "../wallet/context";
-import { explorerTxUrl } from "../checkout/chain/config";
+import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { SHOP_QUERY_KEYS } from "../checkout/lib/after-purchase";
 import { fetchAssetDisplay, fetchTradeDisplay, fetchUserActivity, fetchUserSales } from "../checkout/lib/api";
 import { formatAmount } from "@shop/checkout/lib/currency";

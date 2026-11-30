@@ -68,17 +68,29 @@ export function startsRequestRecovery(loaded: { isDeepLink: boolean; valid: bool
   return !loaded.isDeepLink && loaded.valid;
 }
 
-const ENVIRONMENT = "production";
+/**
+ * The `dclenv` a deep link carries for the site serving it, as upstream adds one outside production (development is
+ * `zone`): `zone` on decentraland.zone, none anywhere else. An app reads it as the domain to use from then on (Bevy maps
+ * `org` and `zone` to a base domain and refuses any other value), so dcl.dev, whose Explorer resolves its services from
+ * its own base domain, and decentraland.org, which is production, send none.
+ */
+export function dclEnvForHost(host: string): string | null {
+  const name = host.toLowerCase().replace(/:\d+$/, "");
+  return name === "decentraland.zone" || name.endsWith(".decentraland.zone") ? "zone" : null;
+}
+
+function currentHost(): string {
+  return typeof window === "undefined" ? "" : window.location.host;
+}
 
 function getDeeplinkQueryParams(
   bridgeOnly?: boolean,
   authRequestId?: string | null,
+  host: string = currentHost(),
 ): URLSearchParams {
-  const env = ENVIRONMENT.toLowerCase();
   const params = new URLSearchParams();
-  if (env !== "production") {
-    params.set("dclenv", env === "development" ? "zone" : env);
-  }
+  const env = dclEnvForHost(host);
+  if (env) params.set("dclenv", env);
   if (bridgeOnly) params.set("bridgeOnly", "true");
   if (authRequestId) params.set("authRequestId", authRequestId);
   return params;
@@ -88,9 +100,10 @@ export function getExplorerDeeplink(
   deepLink?: string,
   bridgeOnly?: boolean,
   authRequestId?: string | null,
+  host?: string,
 ): string {
   const base = deepLink || EXPLORER_DEEP_LINK;
-  const query = getDeeplinkQueryParams(bridgeOnly, authRequestId).toString();
+  const query = getDeeplinkQueryParams(bridgeOnly, authRequestId, host).toString();
   return query ? `${base}?${query}` : base;
 }
 
@@ -99,9 +112,10 @@ export function getSigninDeeplink(
   identityId: string,
   bridgeOnly?: boolean,
   authRequestId?: string | null,
+  host?: string,
 ): string {
   const params = new URLSearchParams({ signin: identityId });
-  getDeeplinkQueryParams(bridgeOnly, authRequestId).forEach((value, key) =>
+  getDeeplinkQueryParams(bridgeOnly, authRequestId, host).forEach((value, key) =>
     params.set(key, value),
   );
   return `${deepLink || EXPLORER_DEEP_LINK}open?${params.toString()}`;

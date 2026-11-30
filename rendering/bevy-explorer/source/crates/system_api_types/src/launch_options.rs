@@ -97,16 +97,28 @@ impl LaunchOptions {
             .split(';')
     }
 
-    /// The sources of the default set that an explicit `portables` leaves out: with the movement
-    /// scene among them, the player walks only if one of the given portables drives it.
-    pub fn left_out_default_portables(&self) -> Vec<&'static str> {
+    /// Whether an explicit `portables` leaves out the movement scene, so the player walks only if
+    /// one of the given portables drives it. The movement scene is a source of the default set
+    /// ([`DEFAULT_PORTABLES`]) or a static export of it, the realm [`MOVEMENT_SCENE_REALM`] that the
+    /// web pages and the desktop binary pass when they ship it.
+    ///
+    /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
+    /// [`MOVEMENT_SCENE_REALM`]: crate::web_params::MOVEMENT_SCENE_REALM
+    pub fn leaves_out_movement_scene(&self) -> bool {
         let Some(portables) = self.portables.as_deref() else {
-            return Vec::new();
+            return false;
         };
-        crate::web_params::DEFAULT_PORTABLES
-            .split(';')
-            .filter(|default| !portables.split(';').any(|source| source == *default))
-            .collect()
+        let is_movement_scene = |source: &str| {
+            crate::web_params::DEFAULT_PORTABLES
+                .split(';')
+                .any(|default| source == default)
+                || source
+                    .trim_end_matches(['/', '\\'])
+                    .rsplit(['/', '\\'])
+                    .next()
+                    == Some(crate::web_params::MOVEMENT_SCENE_REALM)
+        };
+        !portables.split(';').any(is_movement_scene)
     }
 }
 
@@ -299,27 +311,42 @@ mod tests {
     }
 
     #[test]
-    fn an_explicit_portable_set_without_the_default_leaves_it_out() {
+    fn only_an_explicit_portable_set_without_the_movement_scene_leaves_it_out() {
         use crate::web_params::DEFAULT_PORTABLES;
 
-        let left_out = |portables: Option<String>| {
+        let leaves_out = |portables: Option<&str>| {
             LaunchOptions {
-                portables,
+                portables: portables.map(str::to_owned),
                 ..Default::default()
             }
-            .left_out_default_portables()
+            .leaves_out_movement_scene()
         };
-        assert!(left_out(None).is_empty());
-        assert!(left_out(Some(DEFAULT_PORTABLES.to_owned())).is_empty());
-        assert!(left_out(Some(format!("other.dcl.eth;{DEFAULT_PORTABLES}"))).is_empty());
-        assert_eq!(
-            left_out(Some("other.dcl.eth".to_owned())),
-            DEFAULT_PORTABLES.split(';').collect::<Vec<_>>()
-        );
-        assert_eq!(
-            left_out(Some(String::new())),
-            DEFAULT_PORTABLES.split(';').collect::<Vec<_>>()
-        );
+        assert!(!leaves_out(None));
+        assert!(!leaves_out(Some(DEFAULT_PORTABLES)));
+        assert!(!leaves_out(Some(&format!(
+            "other.dcl.eth;{DEFAULT_PORTABLES}"
+        ))));
+        // the scene a web page or the desktop binary ships
+        assert!(!leaves_out(Some(
+            "https://cdn.example/web/1.0.0/movement-scene/static/MovementScene"
+        )));
+        assert!(!leaves_out(Some(
+            "http://localhost:5212/play/movement-scene/static/MovementScene/"
+        )));
+        assert!(!leaves_out(Some(
+            r"C:\Program Files\Decentraland\assets\movement-scene\MovementScene"
+        )));
+        assert!(!leaves_out(Some(r".\assets/movement-scene/MovementScene")));
+        assert!(!leaves_out(Some(
+            "other.dcl.eth;./assets/movement-scene/MovementScene"
+        )));
+        // a user's set without it
+        assert!(leaves_out(Some("other.dcl.eth")));
+        assert!(leaves_out(Some(
+            "https://cdn.example/web/1.0.0/bridge-scene/static/BevyExplorerUI"
+        )));
+        assert!(leaves_out(Some("https://cdn.example/MovementScene/other")));
+        assert!(leaves_out(Some("")));
     }
 
     #[test]

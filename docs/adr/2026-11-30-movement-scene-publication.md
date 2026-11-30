@@ -49,7 +49,9 @@ world (`DEFAULT_PORTABLES`), for hosts that ship no export.
   as it finds the bridge scene (`src/main.rs`). Otherwise it loads the world.
 
 An explicit `--portables` / `?portables=` still replaces the default, so a scene under development
-is tried with its preview server as before.
+is tried with its preview server as before. When that set has no movement scene, neither a source of
+`DEFAULT_PORTABLES` nor a realm named `MovementScene`, the engine warns at start that the player
+walks only if one of the given scenes drives the movement.
 
 ## Alternatives
 

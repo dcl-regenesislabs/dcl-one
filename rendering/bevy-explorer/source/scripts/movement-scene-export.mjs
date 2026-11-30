@@ -13,6 +13,7 @@ import { closeSync, openSync, readFileSync, readSync, readdirSync, rmSync } from
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// the engine recognizes the scene by this name (MOVEMENT_SCENE_REALM in system_api_types)
 const REALM = 'MovementScene'
 const LFS_POINTER = 'version https://git-lfs.github.com/spec/v1'
 

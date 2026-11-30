@@ -332,7 +332,10 @@ fn default_ui_scene() -> Option<String> {
 fn bundled_movement_scene(roots: impl IntoIterator<Item = std::path::PathBuf>) -> Option<String> {
     roots
         .into_iter()
-        .map(|root| root.join("assets/movement-scene/MovementScene"))
+        .map(|root| {
+            root.join("assets/movement-scene")
+                .join(system_api_types::web_params::MOVEMENT_SCENE_REALM)
+        })
         .find(|realm| realm.join("about").is_file())
         .map(|realm| realm.to_string_lossy().into_owned())
 }

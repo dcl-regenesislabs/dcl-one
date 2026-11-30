@@ -69,6 +69,10 @@ pub struct WebParam {
 /// the movement scene's world.
 pub const DEFAULT_PORTABLES: &str = "movecontroller.dcl.eth";
 
+/// The realm name of the movement scene's static export (`scripts/movement-scene-export.mjs`), the
+/// last path segment of the source the web pages and the desktop binary pass as `portables`.
+pub const MOVEMENT_SCENE_REALM: &str = "MovementScene";
+
 /// The web-only half of a parameter's declaration, keyed by the [`LaunchOptions`] field.
 fn delivery(field: &str) -> Delivery {
     use Delivery::*;

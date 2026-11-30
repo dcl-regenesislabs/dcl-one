@@ -69,7 +69,6 @@
         "optimize": "优化",
         "play": "运行",
         "publish": "发布",
-        "refresh": "从磁盘重新加载场景",
         "preview_options": {
           "title": "运行选项",
           "client": {

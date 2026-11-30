@@ -227,7 +227,7 @@ export async function attachSceneDebugger(
   // (sender.send) races the renderer's listener registration: the renderer only subscribes
   // to `eventName` once THIS invoke resolves, so a pushed backlog arrives first and is
   // dropped. That is invisible on the first attach (the backlog is ~empty, and live output
-  // keeps coming), but on every re-attach after "Reload scene from disk" it silently emptied
+  // keeps coming), but on every re-attach after an inspector reload it silently emptied
   // the console of a still-running preview. Returning it lets the renderer replay it after it
   // has registered, with no race.
   // The shared server started before this preview, so its logs so far go first.

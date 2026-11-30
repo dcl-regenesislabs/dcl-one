@@ -20,11 +20,12 @@ import { PrimaryListForm } from "../components/PrimaryListModal";
 import { useStore, useStoreStats, type StorePeriod } from "../hooks";
 import { ShopSignInPanel } from "./SellerSignIn";
 import StoreDashboard from "./StoreDashboard";
-import type { PublishableItem } from "../lib/builder";
+import type { PublishableItem } from "@shop/market/collections";
 import { useMyStoreAccess, useShopCapabilities } from "../lib/featureFlags";
-import { fetchSalesPage } from "../lib/sales";
-import type { Delta } from "../lib/storeMetrics";
-import type { StoreCollection, StoreItem, StoreStats } from "../lib/storeStats";
+import { shopClient } from "../../api/host";
+import { fetchSalesPage } from "@shop/market/sales";
+import type { Delta } from "@shop/market/storeMetrics";
+import type { StoreCollection, StoreItem, StoreStats } from "@shop/market/storeStats";
 
 const PERIODS: { key: StorePeriod; label: string }[] = [
   { key: "7d", label: "7 days" },
@@ -195,7 +196,7 @@ export function CollectionsTable({ stats, catalogue }: { stats: StoreStats; cata
 
 export function SalesHistory({ address }: { address: string }) {
   const [page, setPage] = useState(0);
-  const query = useQuery({ queryKey: ["store-sales-page", address, page], queryFn: () => fetchSalesPage({ seller: address }, { first: SALES_PER_PAGE, skip: page * SALES_PER_PAGE }) });
+  const query = useQuery({ queryKey: ["store-sales-page", address, page], queryFn: () => fetchSalesPage({ seller: address }, { first: SALES_PER_PAGE, skip: page * SALES_PER_PAGE }, shopClient()) });
   const pages = query.data ? Math.max(1, Math.ceil(query.data.total / SALES_PER_PAGE)) : 1;
   return (
     <section className="mk-panel" aria-label="Recent sales">

@@ -5,6 +5,7 @@
 // item id: a listing and a trade name `blockchainItemId`.
 
 import { catalystBase } from "../../../data/catalyst/client";
+import type { PublishableItem } from "@shop/market/collections";
 import type { ShopSigner } from "@shop/api/signer";
 
 type RawCollection = {
@@ -52,27 +53,6 @@ export type CreatorCollection = {
   contractAddress: string;
   isPublished: boolean;
   isApproved: boolean;
-  minters: string[];
-};
-
-export type PublishableItem = {
-  id: string;
-  collectionId: string;
-  collectionName: string;
-  contractAddress: string;
-  /** The on-chain item index: what a primary listing's COLLECTION_ITEM names. */
-  blockchainItemId: string;
-  name: string;
-  category: string;
-  rarity: string;
-  thumbnail: string;
-  type: "wearable" | "emote";
-  isPublished: boolean;
-  isApproved: boolean;
-  totalSupply: number;
-  maxSupply: number;
-  remainingSupply: number;
-  createdAt?: number;
   minters: string[];
 };
 

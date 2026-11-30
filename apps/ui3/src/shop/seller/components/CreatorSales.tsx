@@ -26,7 +26,7 @@ import {
   type CreatorSale,
   type SaleInputProblem,
 } from "../lib/coupons";
-import type { SaleableCollection } from "../lib/saleableCollections";
+import type { SaleableCollection } from "@shop/market/saleableCollections";
 import { settlementChainId } from "../../checkout/chain/config";
 
 const DAY = 86_400_000;

@@ -9,15 +9,15 @@ import { type ShopSigner } from "@shop/api/signer";
 import { useShopWallet } from "../wallet/context";
 import { fetchFavoriteStats } from "../market/lib/favorites";
 import { fetchPublishableItems } from "./lib/builder";
-import { fetchCollectionSaleState, type CollectionSaleState } from "./lib/collections";
+import { fetchCollectionSaleState, type CollectionSaleState } from "@shop/market/collections";
 import { fetchCreatorSales } from "./lib/coupons";
 import { fetchImportable } from "./lib/import";
-import { countSales, fetchSalesSummary, fetchSellerSales, weiOf } from "./lib/sales";
-import { toSaleableCollections } from "./lib/saleableCollections";
-import { collectorsOf, daysSinceLastSale, deltaOf, deltaOfWei, topBuyers } from "./lib/storeMetrics";
-import { buildStoreStats, type StoreStats } from "./lib/storeStats";
+import { countSales, fetchSalesSummary, fetchSellerSales, weiOf } from "@shop/market/sales";
+import { toSaleableCollections } from "@shop/market/saleableCollections";
+import { collectorsOf, daysSinceLastSale, deltaOf, deltaOfWei, topBuyers } from "@shop/market/storeMetrics";
+import { buildStoreStats, type StoreStats } from "@shop/market/storeStats";
 import { fetchStore } from "./lib/store";
-import { identitySigner } from "../api/host";
+import { identitySigner, shopClient } from "../api/host";
 
 /** The Shop signer for the signed-in account's own identity; null when signed out or expired. */
 export function useSellerSigner(): ShopSigner | null {
@@ -56,15 +56,15 @@ export function useStoreStats(address: string | null, period: StorePeriod) {
   const now = useMemo(() => Math.floor(Date.now() / DAY_MS) * DAY_MS + DAY_MS - 1, []);
   const from = days ? now - days * DAY_MS : undefined;
 
-  const sales = useQuery({ queryKey: ["store-sales", address, period], enabled: !!address, queryFn: () => fetchSellerSales({ seller: address!, from }) });
-  const summary = useQuery({ queryKey: ["store-summary", address, period], enabled: !!address, retry: false, queryFn: () => fetchSalesSummary({ seller: address!, from }) });
+  const sales = useQuery({ queryKey: ["store-sales", address, period], enabled: !!address, queryFn: () => fetchSellerSales({ seller: address!, from }, {}, shopClient()) });
+  const summary = useQuery({ queryKey: ["store-summary", address, period], enabled: !!address, retry: false, queryFn: () => fetchSalesSummary({ seller: address!, from }, shopClient()) });
   const previous = useQuery({
     queryKey: ["store-summary-previous", address, period],
     enabled: !!address && days != null,
     retry: false,
-    queryFn: () => fetchSalesSummary({ seller: address!, from: now - 2 * days! * DAY_MS, to: now - days! * DAY_MS }),
+    queryFn: () => fetchSalesSummary({ seller: address!, from: now - 2 * days! * DAY_MS, to: now - days! * DAY_MS }, shopClient()),
   });
-  const mints = useQuery({ queryKey: ["store-mints", address, period], enabled: !!address, queryFn: () => countSales({ seller: address!, from, type: "mint" }) });
+  const mints = useQuery({ queryKey: ["store-mints", address, period], enabled: !!address, queryFn: () => countSales({ seller: address!, from, type: "mint" }, shopClient()) });
   const catalogue = useQuery({
     queryKey: ["store-catalogue", address],
     enabled: !!address && !!signer,
@@ -75,7 +75,7 @@ export function useStoreStats(address: string | null, period: StorePeriod) {
     queryKey: ["store-sale-state", address, addresses],
     enabled: addresses.length > 0,
     queryFn: async () => {
-      const settled = await Promise.allSettled(addresses.map((ca) => fetchCollectionSaleState(ca)));
+      const settled = await Promise.allSettled(addresses.map((ca) => fetchCollectionSaleState(ca, shopClient())));
       const states: Record<string, CollectionSaleState> = {};
       const unreadable = new Set<string>();
       settled.forEach((result, i) => {

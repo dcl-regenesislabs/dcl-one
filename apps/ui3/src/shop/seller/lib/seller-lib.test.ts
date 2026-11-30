@@ -13,7 +13,7 @@ import type { MyAsset } from "../../market/lib/api";
 import { createPrimaryUsdPeggedListing, TRADE_ASSET, type Trade } from "../../market/lib/trades";
 import { fakeChain, fakeShop, fakeWallet, noWait } from "../../market/testing";
 import { fetchPublishableItems, isPublishable, RARITY_MAX_SUPPLY } from "./builder";
-import { fetchCreatorSaleState, sanitizeCollectionName } from "./collections";
+import { fetchCreatorSaleState, sanitizeCollectionName } from "@shop/market/collections";
 import {
   collectionsRoot,
   couponTypes,
@@ -33,7 +33,7 @@ import { DEFAULT_CAPABILITIES, myStoreAccess, myStoreAccessWith, parseAddressLis
 import { countConfirmations, fetchImportable, ImportRestrictedError, importListing, postListingWithRetry, RelistFailedError, type ImportItem } from "./import";
 import { patchManageCaches } from "./manage-cache";
 import { standardLeafHash, standardMerkleRoot } from "./merkle";
-import { fetchSellerSales } from "./sales";
+import { fetchSellerSales } from "@shop/market/sales";
 import { buildStoreMetadata, draftFromStore, fetchStore, isValidLink, saveStore, storeUrn } from "./store";
 
 const FIXTURES = join(__dirname, "../../../../../../services/catalyst/tests/fixtures/shop/offchain-marketplace-contract@87350c63e/derived");

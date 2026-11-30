@@ -173,18 +173,18 @@ settings:
 
 overrides:
   '@dcl/asset-packs': 2.15.3
-  '@dcl/quests-client>@dcl/sdk': 7.27.1-33247605236.commit-732120a
+  '@dcl/quests-client>@dcl/sdk': 7.33.1-45449076924.commit-76c9960
 
 importers:
 
   .:
     dependencies:
       '@dcl/js-runtime':
-        specifier: 7.27.1-33247605236.commit-732120a
-        version: 7.27.1-33247605236.commit-732120a
+        specifier: 7.33.1-45449076924.commit-76c9960
+        version: 7.33.1-45449076924.commit-76c9960
       '@dcl/sdk':
-        specifier: 7.27.1-33247605236.commit-732120a
-        version: 7.27.1-33247605236.commit-732120a
+        specifier: 7.33.1-45449076924.commit-76c9960
+        version: 7.33.1-45449076924.commit-76c9960
 
 packages:
 
@@ -227,11 +227,15 @@ packages:
     resolution: {integrity: sha512-8HSFLxnIHDeA8I/6yGAUwbCin2TX2oPn2uBLj5UmR0NFAyN5wYJCqbeolaJaIdmqN9RFjdb9ixKOY4uKF5Q2XA==}
     engines: {node: '>=22.0.0'}
 
+  '@dcl/crypto@3.9.0':
+    resolution: {integrity: sha512-ZMDTfkkEHEGCujtg5jNnpjyHu7+PUvBb0XWBPVftgWVJDoUNlVIGpbOZk4lP42hXIUrv5zLbodkMVI5lLRrx+g==}
+    engines: {node: '>=22.0.0'}
+
   '@dcl/ecs-math@2.1.0':
     resolution: {integrity: sha512-tXoLKwKaWLJR9z9Iq29eMMttBovc/U8J0wkwTwZUJgCDSFhwjuN10HqpKuzr7ziC6npATpyga9fFBzjsgYkeyw==}
 
-  '@dcl/ecs@7.27.1-33247605236.commit-732120a':
-    resolution: {integrity: sha512-cUrLWiZhZbvHGcD+hYzKZM+lp1WDq4WiikuO1jYf3+oeCqQhHvXMr8i9oG8wwFjV2VkgniJATCqg/tgdZt83hA==}
+  '@dcl/ecs@7.33.1-45449076924.commit-76c9960':
+    resolution: {integrity: sha512-EoYzTo5xInBYc1nKiZqNBKdcSlyEYINg9JtDTLAltvV8KMHRRk30kFMf/BbBf8Th6RknDMl7cpxWui8XUqx86Q==}
 
   '@dcl/fetch-component@1.1.2':
     resolution: {integrity: sha512-AzryeK3QwE13NgszhvIx9mib/S5+r3yZOiltFha/4rtJ27cs5TBf+jzQZKDFyhqDFEGBcEqOrJNAKYXCemp85Q==}
@@ -249,17 +253,17 @@ packages:
   '@dcl/inspector@7.36.3':
     resolution: {integrity: sha512-EwvXoZlXvDKZsK2qrRYG+Yia7qKHWgQUqbWY7e6zSVMffRDhhjVyS2FEipgrLqL0YMrTkJcfAsHaNnZgZsnP4A==}
 
-  '@dcl/js-runtime@7.27.1-33247605236.commit-732120a':
-    resolution: {integrity: sha512-lrHqhNBdAkKJXLs2o3/gnysVpkuaCyCp5dRNZTnqjhpVbitjhEOEx0R/lkiXGFWrrZTmJ3ItQTNlMPgWtKl5rQ==}
+  '@dcl/js-runtime@7.33.1-45449076924.commit-76c9960':
+    resolution: {integrity: sha512-EBeJ5e3jkGasfGI+VlnLxJeHmLUwk3MMvesdVy8zocCLq3upsgbk/7ELnqCUP2qju/9KyO9IUWJ2JYchBQ9DuA==}
 
-  '@dcl/linker-dapp@0.15.2':
-    resolution: {integrity: sha512-aYUCfcQp0eMCZfDt+iV2wMBl3oVMsl68uMz6jSVpnfTFqEqMlCmfeh0uZTr/eVMkSvQl8JUSrsKE1aGSE//bNw==}
+  '@dcl/linker-dapp@0.16.0':
+    resolution: {integrity: sha512-UdEWZGQc7Zg8YARBNrC6zXONoVRh3ivJULASdZHJj8+9aA28fNJjxZHSCPhgPP459i1ZD5w022ubL1Vgm/e+tA==}
 
   '@dcl/mini-comms@1.0.1-20230216163137.commit-a4c75be':
     resolution: {integrity: sha512-gRatBUHwYTk9Ko03fVnU6aIpIrPwLVUiJg67MQJ42F/9/W0SONm7SFjuOtSIwNff+Cq6my5K3rbS0itut/TH+w==}
 
-  '@dcl/protocol@1.0.0-33247403125.commit-6e4ee4a':
-    resolution: {integrity: sha512-FmR3J9QaK0VJUJRiDHwGoX9k1Fj24Isnx0k3/Ob102Bp8qdHr3BMkIiRK4z/6pR9QHUgrBobCNfXY3Qy/QbYnQ==}
+  '@dcl/protocol@1.0.0-45443187908.commit-ad382e2':
+    resolution: {integrity: sha512-9DRgcx0wmXKX6Qp3MWPt0+wBvCGDuhrL1mtrQFQK5I8KG+PHCEO765D8lFWg2p6kdxcU2yluGaa8ozwoD+v57g==}
 
   '@dcl/quests-client@1.0.3':
     resolution: {integrity: sha512-VwZbXuHsRbRcboUUlBrauuR7VQ7IQP31rWI7wNKIYfWroTH4Yw7Bby1au9JBPWPayM/zRDij4uSd9pMJtidsqw==}
@@ -267,17 +271,17 @@ packages:
   '@dcl/quests-manager@0.1.4':
     resolution: {integrity: sha512-IPB043+NbQB3om2FlmQGmaRxTokHaSM9o3a7sEL0yJgBb60mukCpMdNXxzdIcemixfV3EhIJQ2G8HgK30XKTkA==}
 
-  '@dcl/react-ecs@7.27.1-33247605236.commit-732120a':
-    resolution: {integrity: sha512-B+4+WbuccDsFNhfNIEiFHqSRDFcmLdKogkzjNhHv4Bu3bTFKwVMiUqNmShN26VPWVHkez1VHVn4K6KhmqQJWsA==}
+  '@dcl/react-ecs@7.33.1-45449076924.commit-76c9960':
+    resolution: {integrity: sha512-aO6FC3GQiJqQRDbmMyZ+CwOJCt5m4djp/Gfu5rIdUMaOQ0DzOFq0XpVu34ZrozQXmE4Gol3BaX0YQp749/CiYQ==}
 
   '@dcl/rpc@1.1.2':
     resolution: {integrity: sha512-HgZe9umoD48ZQRaiKTss+vj/War/HjH/DBnb6pzd5fx2OMInaB1YYso3OZ4dCT/OC0AtNny8Tkb3CUJdYAvj/w==}
 
-  '@dcl/schemas@23.1.0':
-    resolution: {integrity: sha512-2+Sp4OrUKyGxEe1nLMuLtEmNwLThGUDei0QqXzurkQMkhQdJvB1viS4UW86Wia7AelmCzBewSLU6to8CgQ8UEw==}
-
   '@dcl/schemas@25.3.0':
     resolution: {integrity: sha512-ChFW3jU3ELN6YsRvs8TZIueBR8/DDxFcWPOeCoPafjLzSRK4GX9wHYrD3Crent07C3i3tm1rX8L/2rw+S39bzQ==}
+
+  '@dcl/schemas@27.5.0':
+    resolution: {integrity: sha512-B4HG4Yo8FqyxWAYSLF9i1hv4esnduXAUe71jBS9cxIjZHMKr9Ssm/JtQsg4b5Ok2R6Q6PmS7Yuhd/iVquVl1ZA==}
 
   '@dcl/schemas@6.19.0':
     resolution: {integrity: sha512-S8lrq8L1vriVXkBzeycxppjbfgJ5XofA9pbCKdteJR+79r6Dn5oLo3t5g7RcMQDihdjWdDLbbwxlEAkPgmvc8w==}
@@ -285,13 +289,13 @@ packages:
   '@dcl/schemas@8.2.3-20230801124703.commit-ade94fc':
     resolution: {integrity: sha512-GP8veICDcxZaxcCbsr8oT0tgOtv3OPN+LJMo3DsNPx1ABe2UhrjJGk5qETfZX5qyTtcKLNMhEMZ3SP11PbU2qg==}
 
-  '@dcl/sdk-commands@7.27.1-33247605236.commit-732120a':
-    resolution: {integrity: sha512-gsxGB4HbFE+/+pGPyV/GKTcgk1PtVb8yXKr4fL4k2nk3vIdBQkjNIOYm+YXe17ZiurXH7y/ZOHKHPp3Wwb2aqg==}
+  '@dcl/sdk-commands@7.33.1-45449076924.commit-76c9960':
+    resolution: {integrity: sha512-ebFpTBeD75S22tlQjvoevMQT8CQGU5moGgb1x+zAnCWDfZrEEg/OqVAWPMoxvE/q+TH8/R9yr5vaQ0irLiG+MQ==}
     engines: {node: '>=22.0.0'}
     hasBin: true
 
-  '@dcl/sdk@7.27.1-33247605236.commit-732120a':
-    resolution: {integrity: sha512-VbYK6Cet+De6aIMobm34xjDYaho9LNLJBr6ApHYniBr9E8jQYgc9I7Ly79qJrxf3XC/sh7Au6LtSWPcSIGcGSA==}
+  '@dcl/sdk@7.33.1-45449076924.commit-76c9960':
+    resolution: {integrity: sha512-KwXuwhHMZMB5CfLNRPBJeQavJjFT0xLWZaEc/41gwz8+otMPhN07PBiRZftSuDRJh33P02vhYp/7B2jotxIWvw==}
 
   '@dcl/ts-proto@1.154.0':
     resolution: {integrity: sha512-2S5AKMMPVZrVfa/1WRy4/h0niikcbu3Yf6dCoudh7ScG7BsyKAPC3CMg6IJKHzrmWS593UZClq7YJof6Vt4O+w==}
@@ -705,10 +709,6 @@ packages:
   concat-map@0.0.1:
     resolution: {integrity: sha512-/Srv4dswyQNBfohGpz9o6Yb3Gz3SrUDqBH5rTuhGR7ahtlbYKnVxw2bCFMRljaA7EXHaXZ8wsHdodFvbkhKmqg==}
 
-  cookie@0.5.0:
-    resolution: {integrity: sha512-YZ3GUyn/o8gfKJlnlX7g7xq4gyO6OSuhGPKaaGssGB2qgDUS0gPgtTvoyZLTt9Ab6dC4hfc9dV5arkvc/OCmrw==}
-    engines: {node: '>= 0.6'}
-
   core-util-is@1.0.3:
     resolution: {integrity: sha512-ZQBvi1DcpJ4GDqanjucZ2Hj3wEO5pZDS89BWbkcrvdxksJorwUDDZamX9ldFkp9aw2lmBDLgkObEA4DWNJ9FYQ==}
 
@@ -728,8 +728,8 @@ packages:
   dataloader@1.4.0:
     resolution: {integrity: sha512-68s5jYdlvasItOJnCuI2Q9s4q98g0pCyL3HrcKJu8KNugUl8ahgmZYg38ysLTgQjjXX3H8CJLkAvWrclWfcalw==}
 
-  dcl-catalyst-client@22.0.0:
-    resolution: {integrity: sha512-K2cjYR5RZcdH6YNC7YjQMmZd4fhlE7zGyc79sYWvJGgofjO8TxAJ7CCNahqqllzMrdnxidFFGOWXTYJMJmOdqA==}
+  dcl-catalyst-client@23.0.0:
+    resolution: {integrity: sha512-6UzO1JDDlEvVqrQftXnLJ3sNiAd4AXq5kYYOV/Pbn9wd6YumQ2FH5zT8pVNLrart+sDt6Kr0apVJqqmsUV5c8g==}
     engines: {node: '>=18'}
 
   debug@4.4.3:
@@ -1449,9 +1449,9 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  '@dcl/asset-packs@2.15.3(@dcl/ecs@7.27.1-33247605236.commit-732120a)':
+  '@dcl/asset-packs@2.15.3(@dcl/ecs@7.33.1-45449076924.commit-76c9960)':
     dependencies:
-      '@dcl/ecs': 7.27.1-33247605236.commit-732120a
+      '@dcl/ecs': 7.33.1-45449076924.commit-76c9960
       '@types/glob': 8.1.0
       glob: 11.1.0
       mitt: 3.0.1
@@ -1468,9 +1468,15 @@ snapshots:
       eth-connect: 6.4.0
       ethereum-cryptography: 2.2.1
 
+  '@dcl/crypto@3.9.0':
+    dependencies:
+      '@dcl/schemas': 27.5.0
+      eth-connect: 6.4.0
+      ethereum-cryptography: 2.2.1
+
   '@dcl/ecs-math@2.1.0': {}
 
-  '@dcl/ecs@7.27.1-33247605236.commit-732120a': {}
+  '@dcl/ecs@7.33.1-45449076924.commit-76c9960': {}
 
   '@dcl/fetch-component@1.1.2':
     dependencies:
@@ -1489,22 +1495,22 @@ snapshots:
 
   '@dcl/hashing@3.0.4': {}
 
-  '@dcl/inspector@7.36.3(@dcl/ecs@7.27.1-33247605236.commit-732120a)':
+  '@dcl/inspector@7.36.3(@dcl/ecs@7.33.1-45449076924.commit-76c9960)':
     dependencies:
       '@babel/parser': 7.28.5
-      '@dcl/asset-packs': 2.15.3(@dcl/ecs@7.27.1-33247605236.commit-732120a)
+      '@dcl/asset-packs': 2.15.3(@dcl/ecs@7.33.1-45449076924.commit-76c9960)
       ts-deepmerge: 7.0.3
     transitivePeerDependencies:
       - '@dcl/ecs'
 
-  '@dcl/js-runtime@7.27.1-33247605236.commit-732120a': {}
+  '@dcl/js-runtime@7.33.1-45449076924.commit-76c9960': {}
 
-  '@dcl/linker-dapp@0.15.2': {}
+  '@dcl/linker-dapp@0.16.0': {}
 
   '@dcl/mini-comms@1.0.1-20230216163137.commit-a4c75be':
     dependencies:
       '@dcl/crypto': 3.7.0
-      '@dcl/protocol': 1.0.0-33247403125.commit-6e4ee4a
+      '@dcl/protocol': 1.0.0-45443187908.commit-ad382e2
       '@dcl/rpc': 1.1.2
       '@dcl/schemas': 6.19.0
       '@types/ws': 8.18.1
@@ -1520,23 +1526,23 @@ snapshots:
       - encoding
       - utf-8-validate
 
-  '@dcl/protocol@1.0.0-33247403125.commit-6e4ee4a':
+  '@dcl/protocol@1.0.0-45443187908.commit-ad382e2':
     dependencies:
       '@dcl/ts-proto': 1.154.0
       protobufjs: 7.2.4
 
   '@dcl/quests-client@1.0.3':
     dependencies:
-      '@dcl/protocol': 1.0.0-33247403125.commit-6e4ee4a
+      '@dcl/protocol': 1.0.0-45443187908.commit-ad382e2
       '@dcl/rpc': 1.1.2
-      '@dcl/sdk': 7.27.1-33247605236.commit-732120a
+      '@dcl/sdk': 7.33.1-45449076924.commit-76c9960
       mitt: 3.0.1
 
   '@dcl/quests-manager@0.1.4': {}
 
-  '@dcl/react-ecs@7.27.1-33247605236.commit-732120a':
+  '@dcl/react-ecs@7.33.1-45449076924.commit-76c9960':
     dependencies:
-      '@dcl/ecs': 7.27.1-33247605236.commit-732120a
+      '@dcl/ecs': 7.33.1-45449076924.commit-76c9960
       react: 18.3.1
       react-reconciler: 0.29.2(react@18.3.1)
 
@@ -1545,14 +1551,14 @@ snapshots:
       mitt: 3.0.1
       ts-proto: 1.181.2
 
-  '@dcl/schemas@23.1.0':
+  '@dcl/schemas@25.3.0':
     dependencies:
       ajv: 8.20.0
       ajv-errors: 3.0.0(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
       mitt: 3.0.1
 
-  '@dcl/schemas@25.3.0':
+  '@dcl/schemas@27.5.0':
     dependencies:
       ajv: 8.20.0
       ajv-errors: 3.0.0(ajv@8.20.0)
@@ -1571,16 +1577,16 @@ snapshots:
       ajv-errors: 3.0.0(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
 
-  '@dcl/sdk-commands@7.27.1-33247605236.commit-732120a':
+  '@dcl/sdk-commands@7.33.1-45449076924.commit-76c9960':
     dependencies:
       '@dcl/crypto': 3.7.0
-      '@dcl/ecs': 7.27.1-33247605236.commit-732120a
+      '@dcl/ecs': 7.33.1-45449076924.commit-76c9960
       '@dcl/gltf-validator-ts': 1.0.14
       '@dcl/hashing': 1.1.3
-      '@dcl/inspector': 7.36.3(@dcl/ecs@7.27.1-33247605236.commit-732120a)
-      '@dcl/linker-dapp': 0.15.2
+      '@dcl/inspector': 7.36.3(@dcl/ecs@7.33.1-45449076924.commit-76c9960)
+      '@dcl/linker-dapp': 0.16.0
       '@dcl/mini-comms': 1.0.1-20230216163137.commit-a4c75be
-      '@dcl/protocol': 1.0.0-33247403125.commit-6e4ee4a
+      '@dcl/protocol': 1.0.0-45443187908.commit-ad382e2
       '@dcl/quests-client': 1.0.3
       '@dcl/quests-manager': 0.1.4
       '@dcl/rpc': 1.1.2
@@ -1593,7 +1599,7 @@ snapshots:
       archiver: 5.3.2
       arg: 5.0.2
       chokidar: 3.6.0
-      dcl-catalyst-client: 22.0.0
+      dcl-catalyst-client: 23.0.0
       esbuild: 0.18.20
       extract-zip: 2.0.1
       i18next: 25.10.10(typescript@5.9.3)
@@ -1609,13 +1615,13 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@dcl/sdk@7.27.1-33247605236.commit-732120a':
+  '@dcl/sdk@7.33.1-45449076924.commit-76c9960':
     dependencies:
-      '@dcl/ecs': 7.27.1-33247605236.commit-732120a
+      '@dcl/ecs': 7.33.1-45449076924.commit-76c9960
       '@dcl/ecs-math': 2.1.0
-      '@dcl/js-runtime': 7.27.1-33247605236.commit-732120a
-      '@dcl/react-ecs': 7.27.1-33247605236.commit-732120a
-      '@dcl/sdk-commands': 7.27.1-33247605236.commit-732120a
+      '@dcl/js-runtime': 7.33.1-45449076924.commit-76c9960
+      '@dcl/react-ecs': 7.33.1-45449076924.commit-76c9960
+      '@dcl/sdk-commands': 7.33.1-45449076924.commit-76c9960
 
   '@dcl/ts-proto@1.154.0':
     dependencies:
@@ -2027,8 +2033,6 @@ snapshots:
 
   concat-map@0.0.1: {}
 
-  cookie@0.5.0: {}
-
   core-util-is@1.0.3: {}
 
   crc-32@1.2.2: {}
@@ -2046,14 +2050,13 @@ snapshots:
 
   dataloader@1.4.0: {}
 
-  dcl-catalyst-client@22.0.0:
+  dcl-catalyst-client@23.0.0:
     dependencies:
       '@dcl/catalyst-contracts': 4.4.2
-      '@dcl/crypto': 3.7.0
+      '@dcl/crypto': 3.9.0
       '@dcl/fetch-component': 1.1.2
       '@dcl/hashing': 3.0.4
-      '@dcl/schemas': 23.1.0
-      cookie: 0.5.0
+      '@dcl/schemas': 27.5.0
 
   debug@4.4.3:
     dependencies:

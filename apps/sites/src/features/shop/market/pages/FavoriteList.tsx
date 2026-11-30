@@ -23,7 +23,7 @@ import { EnsureQueryClient, shortAddr } from "../components/kit";
 import couldNotLoad from "./could-not-load-list.svg?url";
 import emptyList from "./empty-list.svg?url";
 import notFound from "./list-not-found.svg?url";
-import "@ui/shop/discovery/components/browselayout.css";
+import "@/features/shop/discovery/components/browselayout.css";
 import "./shopfavorites.css";
 
 function Panel({ icon, title, subtitle, children, testId }: { icon: string; title: string; subtitle?: string; children?: ReactNode; testId?: string }) {

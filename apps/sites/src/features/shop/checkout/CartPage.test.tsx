@@ -12,7 +12,7 @@ import { marketplaceOn } from "../market/testing-flags";
 import CartPage from "./CartPage";
 import { batchAuthorization, creatorTrade } from "@ui/shop/checkout/fakes";
 import { createDemo, DemoShell, type DemoLine, type DemoScenario } from "@ui/shop/checkout/demo";
-import { cartPicturesScript, PRIORITY_LINE_COUNT } from "@ui/shop/cart/pictures";
+import { cartPicturesScript, PRIORITY_LINE_COUNT } from "@/features/shop/cart/pictures";
 import { preloaded, preloads, SIGNED_OUT } from "@ui/shop/cart/pictures.test-helper";
 import { resetIapModeCache } from "@ui/shop/credits/iap";
 import { takeTopUpReturn } from "@ui/shop/credits/returns";

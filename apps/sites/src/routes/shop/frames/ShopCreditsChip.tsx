@@ -8,7 +8,7 @@ import { Link } from "react-router";
 import { formatCreditsBalance } from "@shop/credits/balance-query";
 
 import { EnsureQueryClient } from "@ui/shop/checkout/services";
-import HeldCredits from "@ui/shop/credits/components/HeldCredits";
+import HeldCredits from "@/features/shop/credits/components/HeldCredits";
 import { useBalance } from "@ui/shop/credits/hooks";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "@ui/shop/wallet/context";

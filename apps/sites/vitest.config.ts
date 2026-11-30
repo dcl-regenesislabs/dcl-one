@@ -5,7 +5,7 @@ export default mergeConfig(
   viteConfig,
   defineConfig({
     test: {
-      css: { include: [/\/shop\/.*\.css$/] },
+      css: { include: [/\/shop\/.*\.css(?:\?.*)?$/] },
       exclude: ["**/node_modules/**", "**/dist/**", "test/e2e/**"],
     },
   }),

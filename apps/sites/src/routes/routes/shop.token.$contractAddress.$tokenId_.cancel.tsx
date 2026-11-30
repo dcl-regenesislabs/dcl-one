@@ -1,5 +1,5 @@
 import Page from "@/features/shop/seller/components/RemoveListingModal";
-import { MarketplaceGate } from "@ui/shop/market/access";
+import { MarketplaceGate } from "@/features/shop/market/MarketplaceGate";
 
 import { shopLoader } from "../shop/loader.server";
 import { ShopPage, shopClientLoader, shopHeaders, shopMeta } from "../shop/page";

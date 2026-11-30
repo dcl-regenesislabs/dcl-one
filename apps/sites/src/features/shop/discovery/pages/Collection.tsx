@@ -12,7 +12,7 @@ import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogItems, fetchCollection } from "@shop/discovery/api";
 import AssetCard from "@ui/shop/discovery/components/AssetCard";
-import Filters from "@ui/shop/discovery/components/Filters";
+import Filters from "@/features/shop/discovery/components/Filters";
 import { SORTS, STATUSES, type FilterStatus } from "@shop/discovery/lib/itemsGrid";
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useProfile, useScrollTopOnChange, useSeo, useUrlFilters } from "@ui/shop/discovery/hooks";
@@ -21,13 +21,13 @@ import { SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { RARITIES, rarityLabel } from "@shop/discovery/lib/rarity";
 import { routeSegment } from "@shop/discovery/lib/routes";
-import { EMOTE_FILTER_DEFAULTS, emoteFilterBindings } from "@ui/shop/discovery/lib/itemsGrid";
+import { EMOTE_FILTER_DEFAULTS, emoteFilterBindings } from "@/features/shop/discovery/lib/itemsGrid";
 
 import { fetchStore } from "../../seller/lib/store";
-import CreatorCard from "@ui/shop/discovery/pages/collection/CreatorCard";
-import defaultCover from "@ui/shop/discovery/pages/collection/default-cover.jpeg";
-import "@ui/shop/discovery/components/browselayout.css";
-import "@ui/shop/discovery/pages/collection/collection.css";
+import CreatorCard from "@/features/shop/discovery/pages/collection/CreatorCard";
+import defaultCover from "@/features/shop/discovery/pages/collection/default-cover.jpeg";
+import "@/features/shop/discovery/components/browselayout.css";
+import "@/features/shop/discovery/pages/collection/collection.css";
 import { shopReads } from "@ui/shop/discovery/reads";
 
 const PAGE_SIZE = 48;

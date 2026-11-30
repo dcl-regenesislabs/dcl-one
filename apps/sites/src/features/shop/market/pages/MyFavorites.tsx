@@ -20,7 +20,7 @@ import ItemCard from "../components/ItemCard";
 import { ListEditor } from "../components/ListEditor";
 import SaveToLists from "../components/SaveToLists";
 import { EnsureQueryClient, LoadFailure } from "../components/kit";
-import "@ui/shop/discovery/components/browselayout.css";
+import "@/features/shop/discovery/components/browselayout.css";
 
 const PAGE_SIZE = 24;
 

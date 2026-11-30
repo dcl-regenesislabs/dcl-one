@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { PRIORITY_LINE_COUNT } from "@ui/shop/cart/pictures";
+import { PRIORITY_LINE_COUNT } from "@/features/shop/cart/pictures";
 import { hat, picture, preloaded } from "@ui/shop/cart/pictures.test-helper";
 import { createCartStore } from "@ui/shop/cart/store";
 import { installCreatorHubHost } from "@web-core/creator-hub-host";

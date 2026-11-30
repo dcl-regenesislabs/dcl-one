@@ -9,8 +9,8 @@ import { evmAddress } from "@shop/model/address";
 import { SIGNED_OUT, type Session } from "@shop/model/settlement";
 import { ShopWalletProvider } from "@ui/shop/wallet/context";
 import { fixtureHost, type SessionKind } from "@ui/shop/discovery/fixtures";
-import { MarketplaceGate, marketplaceAccess } from "@ui/shop/market/access";
-import { marketplaceSession } from "@shop/market/access-rule";
+import { MarketplaceGate } from "./MarketplaceGate";
+import { marketplaceAccess, marketplaceSession } from "@shop/market/access-rule";
 import { marketplaceOn } from "./testing-flags";
 
 const ME = evmAddress("0x0000000000000000000000000000000000000b0b");

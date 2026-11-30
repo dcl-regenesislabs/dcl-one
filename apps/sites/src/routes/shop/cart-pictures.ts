@@ -1,4 +1,4 @@
-import { cartPicturesScript } from "@ui/shop/cart/pictures";
+import { cartPicturesScript } from "@/features/shop/cart/pictures";
 
 import { headAccountScript } from "@/data/lib/auth/head-account";
 

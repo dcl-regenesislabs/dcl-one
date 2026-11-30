@@ -9,7 +9,7 @@ import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { marketplaceOn } from "../../market/testing-flags";
 import { catalogClient, catalogTransport, COLLECTION, CREATOR, PRIMARY_WEARABLE, ShopHarness, catalogRow, type CatalogScenario, type SessionKind } from "@ui/shop/discovery/fixtures";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
-import Items from "@ui/shop/discovery/pages/Items";
+import Items from "@/features/shop/discovery/pages/Items";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));

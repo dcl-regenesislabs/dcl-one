@@ -51,16 +51,16 @@ import { useShopWallet } from "@ui/shop/wallet/context";
 import LegacyOrderBuy from "@ui/shop/detail/components/LegacyOrderBuy";
 import LandAtlas from "./LandAtlas";
 import LandTradeBuy from "@ui/shop/detail/components/LandTradeBuy";
-import { useReadOnClose } from "@ui/shop/detail/lib/useReadOnClose";
-import backIcon from "@ui/shop/detail/components/landbranch-assets/onBack.png";
-import pinIcon from "@ui/shop/detail/components/landbranch-assets/pin-land.svg";
-import jumpIcon from "@ui/shop/detail/components/landbranch-assets/jump_in.svg";
-import offerIcon from "@ui/shop/detail/components/landbranch-assets/make_offer.svg";
-import plazaIcon from "@ui/shop/detail/components/landbranch-assets/plaza.svg";
-import roadIcon from "@ui/shop/detail/components/landbranch-assets/road.svg";
-import districtIcon from "@ui/shop/detail/components/landbranch-assets/district.svg";
+import { useReadOnClose } from "@/features/shop/detail/lib/useReadOnClose";
+import backIcon from "@/features/shop/detail/components/landbranch-assets/onBack.png";
+import pinIcon from "@/features/shop/detail/components/landbranch-assets/pin-land.svg";
+import jumpIcon from "@/features/shop/detail/components/landbranch-assets/jump_in.svg";
+import offerIcon from "@/features/shop/detail/components/landbranch-assets/make_offer.svg";
+import plazaIcon from "@/features/shop/detail/components/landbranch-assets/plaza.svg";
+import roadIcon from "@/features/shop/detail/components/landbranch-assets/road.svg";
+import districtIcon from "@/features/shop/detail/components/landbranch-assets/district.svg";
 import { shopClient } from "@ui/shop/api/host";
-import "@ui/shop/detail/components/landbranch.css";
+import "@/features/shop/detail/components/landbranch.css";
 
 export function isLandToken(contractAddress: string | null | undefined, tokenId: string | null | undefined): boolean {
   return !!tokenId && !!contractAddress && !!landCategoryOf(contractAddress);

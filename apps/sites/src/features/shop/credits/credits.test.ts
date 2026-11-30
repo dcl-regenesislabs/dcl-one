@@ -19,7 +19,7 @@ import { nextBalancePoll } from "@shop/credits/balance-query";
 import { CREDIT_PACKS, offerablePacks, packBonus, fetchCreditPacks, creditsForUsd, usdForCredits } from "@shop/credits/packs";
 import { createPackCheckout, pollCreditGrant } from "@ui/shop/credits/payments";
 import { ORDER_NOT_FOUND, pollCreditGrantReal } from "@ui/shop/credits/payments-stripe";
-import { parseSseChunk } from "@ui/shop/credits/program";
+import { parseSseChunk } from "@/features/shop/credits/program";
 import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
 import { stashNameResume } from "../names/resume";
 import { bindBuyNowTopUp, bindTopUpReturn, clearTopUpHandoffs, dropBuyNowTopUp, keepHandoffsOf, stashBuyNowTopUp, stashTopUpReturn, takeBuyNowReturn, takeTopUpReturn } from "@ui/shop/credits/returns";

@@ -13,7 +13,7 @@ import { fetchCatalogByIds, fetchListings } from "@shop/discovery/api";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 
-import FittingRoom from "@ui/shop/detail/components/FittingRoom";
+import FittingRoom from "@/features/shop/detail/components/FittingRoom";
 import { clearTopUpHandoffs } from "@ui/shop/credits/returns";
 import { saveReceipt, type SuccessNavState } from "../history/receipt";
 import { creditsCeil, creditsFloor, type ManaWei } from "@shop/model/money";
@@ -31,7 +31,7 @@ import PaymentCtas from "@ui/shop/checkout/components/PaymentCtas";
 import { cartRails } from "@ui/shop/checkout/lib/cart-rails";
 import { EnsureQueryClient, useShopServices } from "@ui/shop/checkout/services";
 import { useMarketplace } from "@ui/shop/market/access";
-import { PRIORITY_LINE_COUNT } from "@ui/shop/cart/pictures";
+import { PRIORITY_LINE_COUNT } from "@/features/shop/cart/pictures";
 import { CREDITS_SHORT, useCheckout, type CheckoutView } from "@ui/shop/checkout/useCheckout";
 import { useRailCheckout } from "@ui/shop/checkout/useRailCheckout";
 import cartEmptyIllustration from "@ui/shop/checkout/assets/cart-empty.svg?url";

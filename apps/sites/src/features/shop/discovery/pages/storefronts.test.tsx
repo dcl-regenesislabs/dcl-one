@@ -10,8 +10,8 @@ import { catalogClient, COLLECTION, CREATOR, ShopHarness, type CatalogAnswers, t
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import Collection from "./Collection";
 import Creator from "./Creator";
-import Event from "@ui/shop/discovery/pages/Event";
-import NotFound from "@ui/shop/discovery/pages/NotFound";
+import Event from "@/features/shop/discovery/pages/Event";
+import NotFound from "@/features/shop/discovery/pages/NotFound";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));

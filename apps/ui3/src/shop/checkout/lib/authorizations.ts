@@ -2,7 +2,7 @@
 //       (the MANA/NFT approvals a buyer and seller hold). Marketplace UI: Apache-2.0, Copyright 2020 Metaverse Holdings Ltd.
 import { decodeFunctionResult, encodeFunctionData, maxUint256, type Hex } from "viem";
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import type { WalletKind } from "../../wallet/session";
 import { COLLECTION_MINTER_ABI, ERC20_ABI, ERC721_ABI } from "@shop/checkout/chain/abi";

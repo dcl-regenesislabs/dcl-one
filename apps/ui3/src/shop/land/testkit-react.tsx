@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { createCartStore } from "../cart/store";
 import { ShopWalletProvider } from "../wallet/context";
 import type { ShopWalletHost } from "../wallet/session";

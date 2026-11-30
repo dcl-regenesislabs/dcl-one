@@ -16,7 +16,8 @@ import { useProfiles } from "../../discovery/hooks";
 import { shortAddress } from "@shop/model/address";
 import { shopPath } from "../../routes";
 import { useMarketplace } from "../access";
-import { fetchWhoPicked } from "../lib/favorites";
+import { shopClient } from "../../api/host";
+import { fetchWhoPicked } from "@shop/market/lib/favorites";
 import { EnsureQueryClient, LoadFailure, Loading } from "./kit";
 import styles from "./SavedBy.module.css";
 
@@ -37,7 +38,7 @@ function SavedByDialog({ itemKey, name, onClose, returnFocusRef }: Props) {
   const marketplace = useMarketplace();
   const q = useInfiniteQuery({
     queryKey: ["saved-by", itemKey],
-    queryFn: ({ pageParam }) => fetchWhoPicked(itemKey, { first: SAVED_BY_PAGE, skip: pageParam }),
+    queryFn: ({ pageParam }) => fetchWhoPicked(shopClient(), itemKey, { first: SAVED_BY_PAGE, skip: pageParam }),
     initialPageParam: 0,
     // A failed read says so, with its retry: the reader chooses to ask again.
     retry: false,

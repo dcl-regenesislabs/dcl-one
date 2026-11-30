@@ -8,7 +8,7 @@ import { useState } from "react";
 import { Button } from "@dcl/one-ui";
 import type { ChainId } from "@shop/model/chain";
 import { useShopProvider, useWalletBlock, useWrite, WriteStatus } from "../../market/components/kit";
-import type { PublishableItem } from "../lib/builder";
+import type { PublishableItem } from "@shop/market/collections";
 import { isIssueValid, isValidIssueAddress, issueTokens, totalToIssue, type IssueEntry } from "../lib/issue";
 import { settlementChainId } from "../../checkout/chain/config";
 

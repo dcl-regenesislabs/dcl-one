@@ -8,7 +8,7 @@
 import { useState, type RefObject } from "react";
 
 import { Button, Modal } from "@dcl/one-ui";
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ShopClient } from "@shop/api/shop";
 import { txHref } from "./evm";
 import { claimAsset, removeRental, type RentalListing, type RentalTxStage } from "./rentals";

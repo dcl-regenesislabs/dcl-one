@@ -12,7 +12,8 @@ import SuggestedForYouRow from "../../discovery/components/SuggestedForYouRow";
 import { useSeo } from "../../discovery/hooks";
 import { shopPath } from "../../routes";
 import { useShopWallet } from "../../wallet/context";
-import { fetchLists, type FavoriteList } from "../lib/favorites";
+import { shopClient } from "../../api/host";
+import { fetchLists, type FavoriteList } from "@shop/market/lib/favorites";
 import { shopFavorites, useFavorites } from "../store/favorites";
 import { useMarketplace } from "../access";
 import ItemCard from "../components/ItemCard";
@@ -121,7 +122,7 @@ export function SavedItems({ head }: { head?: ReactNode }) {
 export function ListsOverview({ account }: { account: string }) {
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
-  const lists = useQuery({ queryKey: ["favorite-lists", account], queryFn: () => fetchLists({ first: 100, sortBy: "updatedAt", sortDirection: "desc" }) });
+  const lists = useQuery({ queryKey: ["favorite-lists", account], queryFn: () => fetchLists(shopClient(), { first: 100, sortBy: "updatedAt", sortDirection: "desc" }) });
   const own = (lists.data?.results ?? []).filter((l) => !l.isDefaultList);
   return (
     <div className="shop-fav__lists" aria-label="Lists">

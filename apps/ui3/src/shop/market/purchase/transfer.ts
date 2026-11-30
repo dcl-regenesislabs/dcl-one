@@ -4,7 +4,7 @@
 
 import { encodeFunctionData } from "viem";
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { parseEvmAddress, sameAddress } from "@shop/model/address";
 import { isPolygon, type ChainId } from "@shop/model/chain";
 import { collectionV2, ERC721_ABI } from "@shop/market/lib/contracts";

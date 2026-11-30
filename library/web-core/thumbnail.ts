@@ -1,7 +1,5 @@
 import { catalystBase } from "./catalyst/client";
 
-export { useThumbnailPublicBase } from "@dcl/one-ui";
-
 export type ThumbnailWidth = 80 | 160 | 320 | 640 | 960;
 
 function catalystOrigin(): string | null {
@@ -29,7 +27,7 @@ function embeddedSiteBase(): string {
 }
 
 function mediaBase(): string {
-  return (import.meta.env.VITE_CATALYST_URL ?? "").replace(/\/$/, "") || embeddedSiteBase();
+  return (import.meta.env?.VITE_CATALYST_URL ?? "").replace(/\/$/, "") || embeddedSiteBase();
 }
 
 function parseBase(value: string | undefined): URL | undefined {
@@ -43,8 +41,8 @@ function parseBase(value: string | undefined): URL | undefined {
 
 function mountedPoster(url: URL, publicBase: string | undefined): { path: string; converterBase: string } | undefined {
   // The SSR transport can use a different origin than the public page.
-  const renderedBase = import.meta.env.SSR
-    ? (typeof process === "undefined" ? undefined : process.env.PUBLIC_CATALYST_URL)
+  const renderedBase = import.meta.env?.SSR
+    ? (globalThis as { process?: { env?: { PUBLIC_CATALYST_URL?: string } } }).process?.env?.PUBLIC_CATALYST_URL
     : (typeof window === "undefined" ? undefined : (window as EmbeddedWindow).__CATALYST_BASE__);
   const base = parseBase(mediaBase()) ?? parseBase(renderedBase || publicBase);
   if (!base) return undefined;

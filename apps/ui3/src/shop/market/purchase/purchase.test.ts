@@ -14,7 +14,7 @@ import { acceptBid, cancelBid, isBidTrade, placeBid } from "./bids";
 import { buyTradeWithMana, executeLegacyOrder, manaAllowanceFor } from "./executeOrder";
 import { ensureManaAllowance, resetUnconfirmedApprovalsForTests } from "../lib/mana";
 import { APPROVAL_REVERTED, purchaseFailure, TxPendingError, TxRevertedError, type WaitOptions } from "../lib/tx";
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { transferItem, transferProblem } from "./transfer";
 
 const MARKET = latestOffChainMarketplace(CHAIN.POLYGON).address;

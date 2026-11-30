@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { landTokenId } from "../../data/catalyst/landListing";
+import { landTokenId } from "@shop/land/contracts";
 import { CHAIN } from "@shop/model/chain";
 import {
   DEFAULT_LAND_FILTERS,
@@ -13,24 +13,23 @@ import {
   landNftsQuery,
   landParcels,
   landSortsFor,
-} from "./api";
+} from "@shop/land/api";
 import { landChainId } from "./chain";
 import { landCategoryOf, landNetwork, LAND_NETWORKS } from "@shop/land/contracts";
 import { computeEstateFingerprint, isEstateListingAffectedByUpgrade, ESTATE_V2_FINGERPRINT_LISTING_CUTOFF } from "./estate";
-import { distanceText, estateProximity, parcelProximity, proximityIndex } from "./proximity";
+import { distanceText, estateProximity, parcelProximity, proximityIndex } from "@shop/land/proximity";
 import { stubClient } from "./testkit";
 import {
   coordsId,
   decodeLandTokenId,
-  fetchTiles,
   isTileInSelection,
-  MapNotReadyError,
   nearestTile,
   parseLegacyTile,
   selectionCenter,
   tilesByEstateId,
   type Tiles,
-} from "./tiles";
+} from "@shop/land/tiles";
+import { fetchTiles, MapNotReadyError } from "./tiles";
 
 function grid(rows: string[], originX = 0, originY = 0): Tiles {
   const kinds: Record<string, "road" | "plaza" | "district" | "owned" | "unowned"> = { R: "road", P: "plaza", D: "district", o: "owned", _: "unowned" };

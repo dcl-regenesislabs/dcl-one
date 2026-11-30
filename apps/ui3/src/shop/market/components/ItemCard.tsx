@@ -6,15 +6,15 @@ import { CardLink } from "../../discovery/components/CardLink";
 
 import { Coin } from "../../../atoms/icons";
 import { rarityDescription } from "@shop/discovery/lib/rarity";
-import { ShopCard, ShopThumbnailImage } from "@dcl/one-ui";
-import { publicThumbnail, publicThumbnailSet, useThumbnailPublicBase } from "../../../data/thumbnail";
+import { ShopCard, ShopThumbnailImage, useThumbnailPublicBase } from "@dcl/one-ui";
+import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import Icon from "../../discovery/components/Icon";
 import { CreditsAmount } from "../../discovery/components/PriceTag";
 import { useCreatorName } from "../../discovery/hooks";
 import { t } from "@shop/discovery/intl";
 import { categoryIcon } from "../../discovery/lib/itemIcons";
 import { shopPath } from "../../routes";
-import type { FavoriteItem } from "../lib/catalog";
+import type { FavoriteItem } from "@shop/market/lib/catalog";
 import "../../discovery/components/assetcard.css";
 import "../../discovery/components/pricetag.css";
 import "../pages/shopfavorites.css";

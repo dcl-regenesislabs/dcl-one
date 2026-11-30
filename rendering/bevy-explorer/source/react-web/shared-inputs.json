@@ -1063,7 +1063,19 @@
           "kind": "regular"
         },
         {
+          "name": "catalogRows.ts",
+          "kind": "regular"
+        },
+        {
           "name": "categories.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "highlight.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "highlight.ts",
           "kind": "regular"
         },
         {
@@ -1084,6 +1096,14 @@
         },
         {
           "name": "outfit.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "popularSearches.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "popularSearches.ts",
           "kind": "regular"
         },
         {
@@ -1112,6 +1132,38 @@
         },
         {
           "name": "sale.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchHistory.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchHistory.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionEvents.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionEvents.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionSeeds.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionSeeds.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestions.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestions.ts",
           "kind": "regular"
         },
         {
@@ -1177,6 +1229,10 @@
         },
         {
           "name": "gallery",
+          "kind": "directory"
+        },
+        {
+          "name": "hooks",
           "kind": "directory"
         },
         {
@@ -9984,6 +10040,15 @@
       ]
     },
     {
+      "path": "library/ui/hooks",
+      "entries": [
+        {
+          "name": "useMediaQuery.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
       "path": "library/web-core",
       "entries": [
         {
@@ -10001,6 +10066,14 @@
         {
           "name": "catalyst",
           "kind": "directory"
+        },
+        {
+          "name": "clipboard.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "clipboard.ts",
+          "kind": "regular"
         },
         {
           "name": "connection-speed.test.ts",
@@ -10076,6 +10149,14 @@
         },
         {
           "name": "status-copy.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "thumbnail.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "thumbnail.ts",
           "kind": "regular"
         },
         {
@@ -17855,8 +17936,12 @@
       "sha256": "4224fd5c2c14a6e9858e6af7b34c21643b6611840a8dc6c06c621086f5822cd9"
     },
     {
+      "path": "library/ui/hooks/useMediaQuery.ts",
+      "sha256": "dab6984a4d0c4c20a7608af25b1162cc7a7eb1b2eae8cf4a58592e7cc4c8df2a"
+    },
+    {
       "path": "library/ui/index.ts",
-      "sha256": "61c00d132a0f48c41cd5052dd5c5158154dc3d056c9709b7f354fe9b8c8aa94b"
+      "sha256": "fc659fe47c5a92575fe0ace8b207c866cbf0a0329b5fecd2bb28a4c3f2e4a762"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -68249,6 +68334,21 @@
     },
     {
       "from": "library/ui/index.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
       "to": "library/ui/text-styles.ts",
       "kind": "native:runtime"
     },
@@ -73485,6 +73585,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/foundations/typography/typography.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/hooks/useMediaQuery.ts",
       "kind": "type"
     },
     {

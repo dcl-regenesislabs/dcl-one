@@ -6,7 +6,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router";
 
 import { Spinner } from "@dcl/one-ui";
 import { useShopWallet } from "../wallet/context";
-import { explorerTxUrl } from "../checkout/chain/config";
+import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { formatCredits } from "@shop/checkout/lib/currency";
 import { CreatorBadge } from "../discovery/components/Hero";
 import { myItemsRouteFor } from "../discovery/lib/routes";

@@ -7,7 +7,7 @@
 // permissions are in the wearable's scene.json on the content server. Both are presentation, so both
 // fail soft: no answer is no button and no permission list.
 
-import { catalystBase } from "../../data/catalyst/client";
+import { catalystBase } from "@web-core/catalyst/client";
 import { shopPeers } from "../api/host";
 import { peerUrlFor } from "@shop/detail/lib/urn";
 

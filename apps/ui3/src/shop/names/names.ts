@@ -18,7 +18,7 @@
 
 import { parseAbi, type Hex } from "viem";
 
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { isShopApiError } from "@shop/api/client";
 import { type ShopClient } from "@shop/api/shop";
 import type { AuthorizedCredit, CreditAuthorization } from "@shop/api/types";

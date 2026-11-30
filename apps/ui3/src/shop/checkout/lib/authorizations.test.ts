@@ -9,7 +9,7 @@ import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
 import { requireContracts } from "../chain/contracts";
 import type { ChainReader } from "../chain/rpc";
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { createFakeChain, createFakeLocks, createFakeRelay, createFakeWallet, relayedApproval } from "../fakes";
 import { encodeExecuteMetaTransaction } from "../chain/metatx";
 import { TxRevertedError } from "../chain/wallet";

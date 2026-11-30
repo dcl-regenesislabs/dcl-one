@@ -226,7 +226,7 @@ describe("the host seam of the Shop's read modules", () => {
     expect(hostImports(file, 'import { readBannedNames } from "../../names/reads";')).toHaveLength(1);
     expect(hostImports(file, 'import { requireChain } from "../../wallet/chain";')).toHaveLength(1);
     expect(hostImports(file, 'import { ASSET_TYPE } from "./trade";')).toEqual([]);
-    expect(hostImports(file, 'import type { SaleRecord } from "../../history/activity";')).toEqual([]);
+    expect(hostImports(file, 'import type { SaleRecord } from "@shop/market/activity";')).toEqual([]);
     expect(hostImports(file, 'import { isShopApiError } from "@shop/api/client";')).toEqual([]);
     expect(hostImports(file, 'const host = require("../../api/host");')).toHaveLength(1);
     expect(hostImports(file, 'import { hostApiOptions } from "../../api/host.js";')).toHaveLength(1);

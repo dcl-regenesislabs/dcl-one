@@ -5,7 +5,7 @@ import { BOOK } from "@shop/payment/fixtures";
 import { OWNED_NAMES, OWNED_WEARABLES } from "../../fixtures";
 import type { FakeRoute } from "../../testing";
 import { mountShop } from "../../testHarness";
-import { parseSection, sortOptions } from "./api";
+import { parseSection, sortOptions } from "@shop/market/lib/accountInventory";
 
 const nfts = (seen: URLSearchParams[]): FakeRoute => ({
   method: "GET",

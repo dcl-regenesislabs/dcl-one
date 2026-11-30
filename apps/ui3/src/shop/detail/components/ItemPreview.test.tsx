@@ -26,7 +26,7 @@ vi.mock("../../../wearable-preview/WearablePreview", async () => {
     },
   };
 });
-vi.mock("../../../data/catalyst/profile", () => ({
+vi.mock("@web-core/catalyst/profile", () => ({
   fetchProfile: () => new Promise((resolve) => (reads.profile = resolve)),
 }));
 vi.mock("../lib/wearable-rules", async (importOriginal) => ({

@@ -10,8 +10,9 @@ import Icon from "../../discovery/components/Icon";
 import { pdpText } from "../../detail/copy";
 import { useShopQuery } from "../../discovery/query";
 import { useShopWallet } from "../../wallet/context";
-import { fetchCatalogByIds } from "../lib/catalog";
-import { fetchFavoriteStats } from "../lib/favorites";
+import { shopClient } from "../../api/host";
+import { fetchCatalogByIds } from "@shop/market/lib/catalog";
+import { fetchFavoriteStats } from "../lib/favoriteStats";
 import { shopFavorites, useFavorites } from "../store/favorites";
 import SavedBy from "./SavedBy";
 
@@ -47,7 +48,7 @@ export default function FavoriteButton({
     const owner = shopFavorites.getState().account;
     const was = saved;
     try {
-      const item = shopFavorites.getState().items[key] ?? (await fetchCatalogByIds([key]))[0];
+      const item = shopFavorites.getState().items[key] ?? (await fetchCatalogByIds([key], shopClient()))[0];
       if (!item) throw new Error("Item unavailable");
       if (shopFavorites.getState().account === owner) {
         await shopFavorites.toggle(item);

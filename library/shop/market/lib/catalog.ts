@@ -6,8 +6,8 @@
 // never re-priced in MANA here.
 
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
-import { type ShopClient } from "@shop/api/shop";
-import { shopClient } from "../../api/host";
+import { type ShopClient } from "../../api/shop";
+import { catalogRowsByIds } from "../../discovery/lib/catalogRows";
 
 export type FavoriteItem = {
   id: string;
@@ -46,13 +46,8 @@ export function toFavoriteItem(row: Row): FavoriteItem {
   };
 }
 
-const CHUNK = 50;
-
-export async function fetchCatalogByIds(ids: string[], c: ShopClient = shopClient()): Promise<FavoriteItem[]> {
-  if (ids.length === 0) return [];
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
-  const pages = await Promise.all(chunks.map(async (chunk) => (await c.catalog.items<{ data?: Row[] }>({ id: chunk, first: chunk.length })).data ?? []));
-  const byKey = new Map(pages.flat().map((row) => [`${row.contractAddress.toLowerCase()}-${row.itemId}`, toFavoriteItem(row)]));
+export async function fetchCatalogByIds(ids: string[], client: ShopClient): Promise<FavoriteItem[]> {
+  const rows = await catalogRowsByIds<Row>(client, ids);
+  const byKey = new Map(rows.map((row) => [`${row.contractAddress.toLowerCase()}-${row.itemId}`, toFavoriteItem(row)]));
   return ids.map((id) => byKey.get(id.toLowerCase())).filter((item): item is FavoriteItem => !!item);
 }

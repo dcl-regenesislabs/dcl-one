@@ -5,21 +5,20 @@
 //       decentraland-ui@RarityBadge (small) and AssetImage's rarity wash; @dcl/schemas rarity colours.
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace, decentraland-ui, schemas), Apache-2.0.
 
-import { ShopManaMark } from "@dcl/one-ui";
+import { ShopManaMark, useMediaQuery } from "@dcl/one-ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
-import { useMediaQuery } from "../../../../data/hooks/useMediaQuery";
-import { fetchProfile, profileFaceUrl } from "../../../../data/catalyst/profile";
+import { fetchProfile, profileFaceUrl } from "@web-core/catalyst/profile";
 import Blockie from "../../../checkout/settings/Blockie";
 import { useManaRate } from "../../../credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
 import { formatMana, parseManaWei } from "@shop/model/money";
 import { shopPath } from "../../../routes";
-import { fetchRankings, type AnalyticsTimeframe, type CollectorRank, type CreatorRank, type ItemRank, type RankingEntity, type RankingsSortBy } from "../../lib/api";
+import { fetchRankings, type AnalyticsTimeframe, type CollectorRank, type CreatorRank, type ItemRank, type RankingEntity, type RankingsSortBy } from "@shop/market/lib/api";
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
-import { toFavoriteItem, type FavoriteItem } from "../../lib/catalog";
+import { toFavoriteItem, type FavoriteItem } from "@shop/market/lib/catalog";
 import { LoadFailure, Loading } from "../../components/kit";
 import infoIcon from "./info.svg?url";
 import { shopClient } from "../../../api/host";
@@ -394,7 +393,7 @@ function TableHeader({ entity }: { entity: RankingEntity }) {
 type RankingsData = { kind: "items"; rows: ItemRow[] } | { kind: "creators"; rows: CreatorRank[] } | { kind: "collectors"; rows: CollectorRank[] };
 
 async function loadRankings(entity: RankingEntity, timeframe: AnalyticsTimeframe, filters: Filters): Promise<RankingsData> {
-  const rows = await fetchRankings(entity, timeframe, { ...filters, first: 5 });
+  const rows = await fetchRankings(shopClient(), entity, timeframe, { ...filters, first: 5 });
   if (entity === "creators") return { kind: "creators", rows: rows as CreatorRank[] };
   if (entity === "collectors") return { kind: "collectors", rows: rows as CollectorRank[] };
   const items = (rows as ItemRank[]).filter((r) => /^\d+$/.test(r.id.split("-")[1] ?? ""));

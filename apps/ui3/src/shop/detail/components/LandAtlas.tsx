@@ -12,7 +12,7 @@ import { serviceHref } from "@web-core/catalyst/client";
 import { shortAddress } from "@shop/model/address";
 import { tileHref } from "../../land/LandMap";
 import { Mana } from "../../land/format";
-import { coordsId, isTileInSelection, selectionCenter, type Coord, type LandTile, type Tiles } from "../../land/tiles";
+import { coordsId, isTileInSelection, selectionCenter, type Coord, type LandTile, type Tiles } from "@shop/land/tiles";
 import "../../land/land.css";
 
 const GRID_MIN = -170;

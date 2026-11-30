@@ -7,7 +7,7 @@
 
 import { encodeFunctionData } from "viem";
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { isPolygon, type ChainId } from "@shop/model/chain";
 import type { ManaWei } from "@shop/model/money";
 import { ERC20_ABI, manaToken } from "@shop/market/lib/contracts";

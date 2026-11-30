@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { fetchProfile } from "../../data/catalyst/profile";
+import { fetchProfile } from "@web-core/catalyst/profile";
 import type { SceneRecipient, SceneRecipientRole } from "../../data/catalyst/sceneOwner";
 import { qk, STALE } from "../../data/queryKeys";
 import { truncateAddress } from "../../data/format";

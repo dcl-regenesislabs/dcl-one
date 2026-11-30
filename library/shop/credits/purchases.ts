@@ -3,9 +3,9 @@
 // settlement hash are one order; lines with no hash (older rows, still pending) fold by time proximity
 // and equal status, since one transaction settles all-or-nothing. An order is PENDING while any line is,
 // SETTLED if any line settled, EXPIRED otherwise; EXPIRED rows only reach here when they were actually
-// submitted (see activity.ts), so the pill says FAILED for them.
+// submitted (see market/activity.ts), so the pill says FAILED for them.
 
-import type { PurchaseRecord } from "@shop/credits/credits";
+import type { PurchaseRecord } from "./credits";
 
 export type PurchaseOrder = {
   /** The shared settlement hash when present, else the earliest line's id. */

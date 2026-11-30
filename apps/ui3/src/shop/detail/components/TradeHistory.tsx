@@ -18,7 +18,8 @@ import { useProfiles, type CreatorProfile } from "../../discovery/hooks";
 import { Pager } from "@dcl/one-ui";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { dateText, epochMs, relativeText } from "../../land/format";
-import { fetchOwners, fetchSales } from "../../market/lib/api";
+import { shopClient } from "../../api/host";
+import { fetchOwners, fetchSales } from "@shop/market/lib/api";
 import { shopPath } from "../../routes";
 import styles from "./TradeHistory.module.css";
 
@@ -81,7 +82,7 @@ export function LatestSales({ contractAddress, tokenId, itemId }: { contractAddr
   const target = tokenId ? { tokenId } : itemId ? { itemId } : null;
   const q = useShopQuery(
     target ? ["asset-sales", contractAddress.toLowerCase(), tokenId ?? "", itemId ?? "", page] : null,
-    (signal) => fetchSales({ contractAddress: contractAddress.toLowerCase(), ...target, first: HISTORY_PAGE, skip: page * HISTORY_PAGE }, undefined, signal),
+    (signal) => fetchSales(shopClient(), { contractAddress: contractAddress.toLowerCase(), ...target, first: HISTORY_PAGE, skip: page * HISTORY_PAGE }, signal),
     { staleMs: 60_000, keepPrevious: true },
   );
   const rows = q.data?.items ?? [];
@@ -137,7 +138,7 @@ export function ItemOwners({ contractAddress, itemId }: { contractAddress: strin
   const [page, setPage] = useState(0);
   const q = useShopQuery(
     ["item-owners", contractAddress.toLowerCase(), itemId, page],
-    (signal) => fetchOwners({ contractAddress, itemId, first: HISTORY_PAGE, skip: page * HISTORY_PAGE, sortBy: "issuedId", orderDirection: "asc" }, undefined, signal),
+    (signal) => fetchOwners(shopClient(), { contractAddress, itemId, first: HISTORY_PAGE, skip: page * HISTORY_PAGE, sortBy: "issuedId", orderDirection: "asc" }, signal),
     { staleMs: 60_000, keepPrevious: true },
   );
   const rows = q.data?.data ?? [];

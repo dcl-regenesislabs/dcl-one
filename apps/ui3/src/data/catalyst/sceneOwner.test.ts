@@ -1,7 +1,7 @@
+import { asAddress } from "@web-core/profile/address";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  asAddress,
   deployerFromAuthChain,
   fetchSceneDeployment,
   fetchLandOwner,

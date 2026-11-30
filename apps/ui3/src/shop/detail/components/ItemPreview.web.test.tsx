@@ -38,7 +38,7 @@ vi.mock("@web-core/connection-speed", () => ({
     return new Promise(() => {});
   },
 }));
-vi.mock("../../../data/catalyst/profile", () => ({
+vi.mock("@web-core/catalyst/profile", () => ({
   fetchProfile: () => new Promise((resolve) => (env.profile = resolve)),
 }));
 vi.mock("../../../wearable-preview/WearablePreview", () => ({

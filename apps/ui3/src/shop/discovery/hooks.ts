@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
 
-import { fetchCommunityProfiles } from "../../data/hooks/useCommunityProfiles";
+import { fetchCommunityProfiles } from "@web-core/catalyst/memberProfiles";
 import { shortAddress } from "@shop/model/address";
 import { readUrlFilters, type FilterValue } from "@shop/discovery/lib/urlFilters";
 import { readMirrorFreshness, type IndexFreshness } from "@shop/discovery/freshness";

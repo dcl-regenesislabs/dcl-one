@@ -96,7 +96,7 @@ class UiStandardsTest(unittest.TestCase):
 
     def test_inspector_tooltip_import_is_limited_to_its_adapter_and_component(self):
         adapter = 'apps/creator-hub/packages/inspector/src/components/ui/Tooltip.ts'
-        shop = 'apps/ui3/src/shop/detail/ItemDetail.tsx'
+        shop = 'apps/sites/src/features/shop/detail/ItemDetail.tsx'
         tooltip = 'export { Tooltip } from "@dcl/one-ui/components/Tooltip/Tooltip"'
         button = 'export { Button } from "@dcl/one-ui/components/Button/Button"'
         sources = {adapter: tooltip, shop: tooltip}

@@ -8,7 +8,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
-import { Button, EmptyState, ShopBadgeSkeleton, ShopOfferStock, ShopSaleTimer, Tooltip, ShopIndexNotice as IndexNotice, useShopQuery } from "@dcl/one-ui";
+import { Button, EmptyState, ShopBadgeSkeleton, ShopOfferStock, ShopSaleTimer, Tooltip, ShopIndexNotice as IndexNotice, useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { useCart } from "@ui/shop/cart/store";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress, sameAddress } from "@shop/model/address";
@@ -26,7 +26,6 @@ import { cardEligibility } from "@shop/discovery/cardPrice";
 import { cartInputFor } from "@ui/shop/discovery/components/AssetCard";
 import { useMarketplace } from "@ui/shop/market/access";
 import { DetailCollection, DetailCreator } from "@ui/shop/detail/components/DetailBadges";
-import Icon from "@ui/shop/discovery/components/Icon";
 
 import Rail from "@ui/shop/discovery/components/Rail";
 import SaleTag from "@ui/shop/discovery/components/SaleTag";

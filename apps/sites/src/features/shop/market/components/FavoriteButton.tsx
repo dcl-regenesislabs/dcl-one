@@ -6,9 +6,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import Icon from "@ui/shop/discovery/components/Icon";
 import { pdpText } from "@ui/shop/detail/copy";
-import { useShopQuery } from "@dcl/one-ui";
+import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";

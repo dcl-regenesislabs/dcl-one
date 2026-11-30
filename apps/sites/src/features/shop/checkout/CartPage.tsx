@@ -5,8 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
-import { Button, useShopQuery } from "@dcl/one-ui";
-import Icon from "@ui/shop/discovery/components/Icon";
+import { Button, useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import Rail from "@ui/shop/discovery/components/Rail";
 import SuggestedForYouRow, { RAIL_SIZE as CART_RAIL_SIZE, useSuggestedForYou } from "@ui/shop/discovery/components/SuggestedForYouRow";
 import { fetchCatalogByIds, fetchListings } from "@shop/discovery/api";

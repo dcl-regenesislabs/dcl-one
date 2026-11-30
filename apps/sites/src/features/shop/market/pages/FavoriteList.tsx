@@ -8,8 +8,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
-import { Button, ShopSkeletonCards } from "@dcl/one-ui";
-import Icon from "@ui/shop/discovery/components/Icon";
+import { Button, ShopSkeletonCards, ShopGlyph as Icon } from "@dcl/one-ui";
 import { useCreatorName, useSeo } from "@ui/shop/discovery/hooks";
 import { shopPath } from "@shop/route-pages";
 import { MarketSignIn } from "../../seller/pages/SellerSignIn";

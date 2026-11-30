@@ -28,7 +28,7 @@ React DOM. `apps/sites`, `apps/ui3` and the Explorer HUD
 `library/ui/foundations/` is the consumer entry for tokens and text styles.
 `foundations.css` carries the tokens (`colors/colors.css`,
 `spacing/spacing.css`, `layout/layout.css`) and the library's Inter faces
-(`typography/inter.css`, variable Inter from Git LFS). The HUD loads that stylesheet. Sites instead imports the token sheets individually. Its Shop uses the Inter v20 faces in `library/ui/apps/sites/inter.css`, loaded by `apps/ui3/src/atoms/primitives.css`. Both the Sites asset build and the parity reference serve the bytes under `library/ui/apps/sites/assets/fonts` so the preload at `/fonts/Inter-v20-latin.woff2` matches the CSS. UI3's standalone public directory links to the same assets. Readable token names alias the generated ones and never redefine a value.
+(`typography/inter.css`, variable Inter from Git LFS). The HUD loads that stylesheet. The Sites root imports the token sheets individually. Several route modules also load the full foundations stylesheet, including its variable font faces. Its Shop uses the Inter v20 faces in `library/ui/apps/sites/inter.css`, loaded by `apps/ui3/src/atoms/primitives.css`. Both the Sites asset build and the parity reference serve the bytes under `library/ui/apps/sites/assets/fonts` so the preload at `/fonts/Inter-v20-latin.woff2` matches the CSS. UI3's standalone public directory links to the same assets. Readable token names alias the generated ones and never redefine a value.
 
 ## Consequences
 
@@ -40,3 +40,7 @@ React DOM. `apps/sites`, `apps/ui3` and the Explorer HUD
   `tooling/ui_standards.py --tokens` counts as drift.
 - When promotion replaces `foundations/`, consumers keep importing
   `@dcl/one-ui`; the readable aliases are re-pointed, not the pages.
+
+## Open points
+
+Sites routes that import the full foundations stylesheet declare both static and variable Inter. Before removing either declaration, compare the affected pages with a single set of faces and verify the text metrics.

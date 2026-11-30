@@ -4,8 +4,7 @@
 
 import { Link } from "react-router";
 
-import { ShopThumbnailImage } from "@dcl/one-ui";
-import Icon from "@ui/shop/discovery/components/Icon";
+import { ShopThumbnailImage, ShopGlyph as Icon } from "@dcl/one-ui";
 import { categoryIcon, genderIcon } from "@ui/shop/discovery/lib/itemIcons";
 import { rarityMedia } from "@shop/discovery/lib/rarity";
 import { shopPath } from "@shop/route-pages";

@@ -1,5 +1,4 @@
-// The names of the Shop's icons (discovery/icons/*.svg), apart from the component that draws them
-// (components/Icon.tsx), so that data naming an icon (categories, search facets, item icons) needs no UI.
+// Catalogue, search and item data use these names for the glyphs drawn by the shared Shop UI.
 
 export type IconName =
   | "arrow-left"

@@ -13,6 +13,6 @@
 
 @media (max-width: 768px) {
   .page {
-    padding: 16px 16px 56px;
+    padding: var(--dcl-space-16) var(--dcl-space-16) 56px;
   }
 }

@@ -3,8 +3,8 @@
 //       (the Rarity box), webapp/src/themes/shop-parity.css ("My Assets rail")
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
-import Icon from "@ui/shop/discovery/components/Icon";
-import type { IconName } from "@ui/shop/discovery/components/Icon";
+import { ShopGlyph as Icon } from "@dcl/one-ui";
+import type { IconName } from "@shop/discovery/lib/iconName";
 import { RARITIES, rarityColor, rarityLabel } from "@shop/discovery/lib/rarity";
 import { WEARABLE_SECTIONS, isWearableSection, type AssetType, type Section } from "@shop/market/lib/accountInventory";
 import assetsIcon from "./icons/assets.svg?url";

@@ -10,9 +10,8 @@ import { shortAddress } from "@shop/model/address";
 import { fetchCollection, searchCollections, searchCreators } from "@shop/discovery/api";
 import { useProfiles } from "@ui/shop/discovery/hooks";
 import { t } from "@shop/discovery/intl";
-import { useShopQuery } from "@dcl/one-ui";
+import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { loadTopCreators } from "@ui/shop/discovery/components/TopCreators";
-import Icon from "@ui/shop/discovery/components/Icon";
 import styles from "./PickerFilters.module.css";
 import { shopReads } from "@ui/shop/discovery/reads";
 

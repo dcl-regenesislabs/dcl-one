@@ -7,7 +7,7 @@ import { Link } from "react-router";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
 import { LoadFailure, Loading } from "../../market/components/kit";
-import Icon from "@ui/shop/discovery/components/Icon";
+import { ShopGlyph as Icon } from "@dcl/one-ui";
 import { useProfile } from "@ui/shop/discovery/hooks";
 import CreatorSales from "../components/CreatorSales";
 import ImportListings from "../components/ImportListings";

@@ -5,7 +5,7 @@ import { SHOP_ALIASES, resolveShopAliasTarget, type ShopAlias } from "@shop/rout
 
 import { landAliasOptions } from "@/core/lib/shop/land-redirects";
 
-const modules = import.meta.glob<ComponentType>(["../routes/shop.*.tsx", "!../routes/shop._index.tsx"], { import: "default" });
+const modules = import.meta.glob<ComponentType>(["../routes/shop.*.tsx", "!../routes/shop._index.tsx", "!../routes/*.test.*"], { import: "default" });
 
 /** Flat route names use a trailing underscore to escape layout nesting and a dollar sign for params. */
 export function shopRoutePattern(file: string): string {

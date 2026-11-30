@@ -40,6 +40,7 @@ export {
 } from './ShopCollection'
 export { ShopFavoriteLists, ShopFavoritesView, ShopSavedItems } from './ShopFavorites'
 export { ShopCategoryGlyph } from './ShopCategoryGlyph'
+export { ShopGlyph } from './ShopGlyph'
 export {
   ShopInventoryBids,
   ShopInventoryFilters,

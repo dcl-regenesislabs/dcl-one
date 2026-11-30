@@ -5,9 +5,8 @@ import type { ReactNode } from "react";
 import { CardLink } from "@ui/shop/discovery/components/CardLink";
 
 import { rarityDescription } from "@shop/discovery/lib/rarity";
-import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase } from "@dcl/one-ui";
+import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase, ShopGlyph as Icon } from "@dcl/one-ui";
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
-import Icon from "@ui/shop/discovery/components/Icon";
 import { CreditsAmount } from "@ui/shop/discovery/components/PriceTag";
 import { useCreatorName } from "@ui/shop/discovery/hooks";
 import { t } from "@shop/discovery/intl";

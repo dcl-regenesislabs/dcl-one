@@ -16,7 +16,7 @@ import { REMOTE_FLAG, remoteFlagVariant, useRemoteFlag } from "@dcl/one-ui/apps/
 import ShopLayout from "../routes/shop";
 
 type RouteModule = { default: ComponentType<{ loaderData: unknown }> };
-const MODULES = import.meta.glob<RouteModule>(["../routes/shop.*.tsx"], { eager: true });
+const MODULES = import.meta.glob<RouteModule>(["../routes/shop.*.tsx", "!../routes/*.test.*"], { eager: true });
 
 /** react-router flat-route file name -> URL pattern (`shop.item.$contractAddress.$itemId_.bid` -> `/shop/item/:contractAddress/:itemId/bid`). */
 function patternOf(file: string): string {

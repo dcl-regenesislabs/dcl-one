@@ -13,12 +13,11 @@ import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardPrice } from "@shop/discovery/cardPrice";
-import Icon from "@ui/shop/discovery/components/Icon";
 import PriceTag, { formatCreditsFull } from "@ui/shop/discovery/components/PriceTag";
 import { useSeo } from "@ui/shop/discovery/hooks";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { isWearable, playingEmote } from "@shop/discovery/lib/outfit";
-import { useShopQuery } from "@dcl/one-ui";
+import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { invalidateShopQueries, primeShopQuery } from "@shop/discovery/queryCache";
 import {
   DEFAULT_OUTFIT_GRADIENT,

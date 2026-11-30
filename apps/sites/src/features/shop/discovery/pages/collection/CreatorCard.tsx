@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { copyText } from "@web-core/clipboard";
 import { shortAddress } from "@shop/model/address";
-import Icon from "@ui/shop/discovery/components/Icon";
+import { ShopGlyph as Icon } from "@dcl/one-ui";
 import { useProfile } from "@ui/shop/discovery/hooks";
 import { getAvatarBackgroundColor, getDisplayName } from "@web-core/profile/avatarColor";
 

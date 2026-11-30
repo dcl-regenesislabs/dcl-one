@@ -2,8 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 
-import Icon from "@ui/shop/discovery/components/Icon";
-import { useShopQuery } from "@dcl/one-ui";
+import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { pdpText } from "@ui/shop/detail/copy";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";

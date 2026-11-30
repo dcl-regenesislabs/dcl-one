@@ -6247,6 +6247,18 @@
           "kind": "regular"
         },
         {
+          "name": "ShopGlyph.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopGlyph.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopGlyph.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopHeldCredits.module.css",
           "kind": "regular"
         },
@@ -6484,6 +6496,10 @@
           "kind": "regular"
         },
         {
+          "name": "carousel-arrow.svg",
+          "kind": "regular"
+        },
+        {
           "name": "cart",
           "kind": "directory"
         },
@@ -6510,6 +6526,14 @@
         {
           "name": "names",
           "kind": "directory"
+        },
+        {
+          "name": "play-loop.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "play-once.svg",
+          "kind": "regular"
         },
         {
           "name": "sound-on.svg",
@@ -12431,7 +12455,7 @@
     },
     {
       "path": "library/shop/discovery/lib/iconName.ts",
-      "sha256": "84d2564adf9db52e65687d5f37183f5f175338648eb67b6e9994c32fb7349831"
+      "sha256": "db7a798c7cdc7f52d82c91badd6808bb3206a96bd97d2a8e869d2fed0a7da652"
     },
     {
       "path": "library/shop/discovery/lib/pageWindow.ts",
@@ -16295,7 +16319,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCategoryGlyph.tsx",
-      "sha256": "83425326c59b724fbf94f8d5cbb38592131994ac5616df3545dd62195eb042ee"
+      "sha256": "8e08a4d026b593d2a20ef344da4b6b176e1f90f3be5f0f4816b4959a2d07ffbe"
     },
     {
       "path": "library/ui/apps/shop/ShopCelebration.tsx",
@@ -16362,6 +16386,14 @@
       "sha256": "a868984af63358b66c0c5d86daa035fa9e0a125b7d381fe4a37f1434bcc5c1b3"
     },
     {
+      "path": "library/ui/apps/shop/ShopGlyph.module.css",
+      "sha256": "ff80f1aaae228e3b908de531ab09e1ed2fa8139a4120562d3e24e58264c0387a"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopGlyph.tsx",
+      "sha256": "9d4daf6f17bc2f5ad9be90687de59c57066c6d3d5211f0aac265ad252d906676"
+    },
+    {
       "path": "library/ui/apps/shop/ShopHeldCredits.module.css",
       "sha256": "873bf2593193d0e60d58b875a8b6f998d9d9bf6794816fb006f285510b3f843e"
     },
@@ -16411,7 +16443,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopNotFoundView.module.css",
-      "sha256": "3a459635ba84800311edbe575885d386089f6c385e1d23f7a657bac96fe7ec73"
+      "sha256": "00f74d601120b55f8f57040a6c9cfa6da419c497954d3d2082eb9d00a9b0a161"
     },
     {
       "path": "library/ui/apps/shop/ShopNotFoundView.tsx",
@@ -16462,6 +16494,10 @@
       "sha256": "9708aae52639e2ca2c3dba8a0ad3b78609718ba7868a8c850a6cdfb8c370bc74"
     },
     {
+      "path": "library/ui/apps/shop/assets/carousel-arrow.svg",
+      "sha256": "d1c1108a041c31a3bbf4f2eec532a1b319ec9889905021fc50578d7f71dc695d"
+    },
+    {
       "path": "library/ui/apps/shop/assets/cart.svg",
       "sha256": "f63b8135b9b2aba7e722c860bd13aecc41bd58dc2f9b702cdce87d75506b6c96"
     },
@@ -16494,8 +16530,16 @@
       "sha256": "4eeffc9ab3ebea05d0c3693a2c070126b2c85b5d50a829edb3de016892479dee"
     },
     {
+      "path": "library/ui/apps/shop/assets/play-loop.svg",
+      "sha256": "5095f8b2215e30973c12c90e351806ecd398b733f49e5f2ad85bd5269a8d9ef2"
+    },
+    {
+      "path": "library/ui/apps/shop/assets/play-once.svg",
+      "sha256": "3796b408f7964f21988e5b39bda9ca90b41b5bc0165682efdf680649496b1ea7"
+    },
+    {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "fd79062d345863d322361cb0ba7b74444b08f4f5ebbe8438c15b5b4bfaf47ba8"
+      "sha256": "c69b365746059d9d12e9994e0fdfe9f0b6656a4d052a4854f093ee672e11d127"
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameCard.module.css",
@@ -56073,6 +56117,81 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/ShopCategoryGlyph.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/ShopCategoryGlyph.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/ShopCategoryGlyph.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/ShopGlyph.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/ShopGlyph.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/ShopGlyph.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/carousel-arrow.svg",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/carousel-arrow.svg",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/carousel-arrow.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/play-loop.svg",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/play-loop.svg",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/play-loop.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/play-once.svg",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/play-once.svg",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/apps/shop/assets/play-once.svg",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopHeldCredits.tsx",
       "to": "library/ui/apps/shop/ShopHeldCredits.module.css",
       "kind": "native:runtime"
@@ -57030,6 +57149,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopFooter.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopGlyph.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopGlyph.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopGlyph.tsx",
       "kind": "test:runtime"
     },
     {
@@ -75369,6 +75503,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopGlyph.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopHeldCredits.tsx",
       "kind": "type"
     },
@@ -82659,6 +82798,21 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/carousel-arrow.svg",
+      "kind": "native:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/carousel-arrow.svg",
+      "kind": "production:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/carousel-arrow.svg",
+      "kind": "test:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
       "to": "library/ui/apps/shop/assets/cart.svg",
       "kind": "native:asset"
     },
@@ -82775,6 +82929,36 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
       "to": "library/ui/apps/shop/assets/names/card/verified-outline.svg",
+      "kind": "test:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/play-loop.svg",
+      "kind": "native:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/play-loop.svg",
+      "kind": "production:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/play-loop.svg",
+      "kind": "test:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/play-once.svg",
+      "kind": "native:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/play-once.svg",
+      "kind": "production:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/play-once.svg",
       "kind": "test:asset"
     },
     {

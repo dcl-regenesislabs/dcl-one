@@ -68,7 +68,7 @@ export function browserPage(entry: string, { aliases = false, dedupe = [], prebu
         root: fileURLToPath(new URL("../../..", import.meta.url)),
         appType: "custom",
         logLevel: "error",
-        resolve: { alias: ui3?.config.resolve?.alias, dedupe: ["react", "react-dom", ...dedupe] },
+        resolve: { alias: ui3?.config.resolve?.alias, dedupe: [...new Set([...(ui3?.config.resolve?.dedupe ?? ["react", "react-dom"]), ...dedupe])] },
         optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-dev-runtime", ...prebundle] },
         server: { host: "127.0.0.1", port: 0 },
       });

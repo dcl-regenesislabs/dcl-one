@@ -31,7 +31,9 @@ read from. The export refuses Git LFS pointers in the scene's assets.
   `movement-scene/static/`. The tested web app carries it to Sites (`tooling/play-artifact.py`
   requires `movement-scene/static/MovementScene/about`, Sites serves it at `/play/movement-scene/`,
   and `tooling/image-smoke.py` checks the served realm and entity against the build), and the CDN
-  package job copies it into the npm and CDN package beside the bridge scene.
+  package job copies it into the package directory beside the bridge scene. The CDN upload
+  (`decentraland/actions/cdn-deploy`) takes that directory as it is; the npm package leaves the
+  scene out (`deploy/web/.npmignore`), and its consumers load the world.
 - **Desktop.** Bevy Explorer / Desktop exports it into `assets/movement-scene`, which every
   package copies beside the executable.
 

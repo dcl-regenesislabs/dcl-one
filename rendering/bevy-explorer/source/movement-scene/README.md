@@ -49,7 +49,8 @@ scene of its own commit.
 
 - **Web.** `apps/bevy-explorer/build-web.py` runs `export-web` into the web app's
   `movement-scene/static/`. Sites serves it at `/play/movement-scene/`, the CDN package carries it
-  beside the bridge scene, and the web pages name it when the url has no `?portables=`. A pull
+  beside the bridge scene (the npm package does not), and the web pages name it when the url has no
+  `?portables=`. A pull
   request's web preview therefore runs that pull request's scene.
 - **Desktop.** Bevy Explorer / Desktop runs `export-native` into `assets/movement-scene`, which
   the engine reads beside the executable when `--portables` is absent.

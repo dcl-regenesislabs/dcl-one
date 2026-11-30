@@ -713,7 +713,7 @@
   },
   "library/ui/components/Modal/Modal.module.css": {
     "primitives": 0,
-    "tokens": 27
+    "tokens": 42
   },
   "library/ui/components/ModalCard/ModalCard.module.css": {
     "primitives": 1,
@@ -821,7 +821,7 @@
   },
   "library/ui/components/TabsBar/TabsBar.module.css": {
     "primitives": 0,
-    "tokens": 52
+    "tokens": 53
   },
   "library/ui/components/Tag/Tag.module.css": {
     "primitives": 0,

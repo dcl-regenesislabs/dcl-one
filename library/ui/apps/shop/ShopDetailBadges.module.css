@@ -6,7 +6,7 @@
   gap: 6px;
   min-width: 0;
   max-width: 100%;
-  color: var(--pdp-soft, #fcfcfc);
+  color: var(--dcl-neutrals-snow);
   font: inherit;
   font-size: 16px;
   font-weight: 600;
@@ -30,8 +30,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--ava-color);
-  color: #fff;
+  color: var(--dcl-neutrals-white);
   font-size: 18px;
   font-weight: 700;
   line-height: 1;
@@ -40,7 +39,7 @@
 
 .name {
   overflow: hidden;
-  color: var(--pdp-soft, #fcfcfc);
+  color: var(--dcl-neutrals-snow);
   font-size: 16px;
   font-weight: 600;
   white-space: nowrap;
@@ -75,23 +74,23 @@
 }
 
 /* The cart line's creator: a small ringed avatar and the bare name in the line's ink. */
-.root[data-size="sm"] {
+.root[data-size='sm'] {
   font-size: 12px;
   font-weight: 400;
 }
-.root[data-size="sm"] .ava {
+.root[data-size='sm'] .ava {
   width: 20px;
   height: 20px;
   border-width: 1.43px;
 }
-.root[data-size="sm"] .ava[data-letter] {
+.root[data-size='sm'] .ava[data-letter] {
   font-size: 11px;
 }
-.root[data-size="sm"] .name {
+.root[data-size='sm'] .name {
   font-size: 12px;
   font-weight: 400;
   line-height: 1.2;
 }
-.root[data-size="sm"] .display {
+.root[data-size='sm'] .display {
   color: inherit;
 }

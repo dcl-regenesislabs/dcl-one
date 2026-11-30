@@ -6195,6 +6195,10 @@
           "kind": "regular"
         },
         {
+          "name": "ShopDetailBadges.module.css",
+          "kind": "regular"
+        },
+        {
           "name": "ShopFavorites.module.css",
           "kind": "regular"
         },
@@ -6208,6 +6212,14 @@
         },
         {
           "name": "ShopFilterBar.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopFittingRoom.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopFittingRoom.tsx",
           "kind": "regular"
         },
         {
@@ -16008,11 +16020,11 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCollection.module.css",
-      "sha256": "5a1fb6cfdd9809c46d09934dcb1d25e0cd635c737a9503d1ae04287f1bd71252"
+      "sha256": "8ab0e1473e410b19f07e3b1468227fed0dceb7e8d36410affc576fc10ad66a6d"
     },
     {
       "path": "library/ui/apps/shop/ShopCollection.tsx",
-      "sha256": "8a7dad0fc0be482b6a84bb89f843fae683b90437b80aa5aa57631baa9cea657b"
+      "sha256": "d839f0600df1a064c17ed014a7f1d09614f24ed48ab4ff00f6511614de0e32d6"
     },
     {
       "path": "library/ui/apps/shop/ShopCreditMark.tsx",
@@ -16025,6 +16037,10 @@
     {
       "path": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
       "sha256": "4814180e4752b56d7b065d40c295aa5fddde2ee243354a587b92f7fdbb9aa295"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopDetailBadges.module.css",
+      "sha256": "c700e0be96b9b0016b291b2be04b0c56ed2850bf11b7139c7f11c1756a61cc34"
     },
     {
       "path": "library/ui/apps/shop/ShopFavorites.module.css",
@@ -16041,6 +16057,14 @@
     {
       "path": "library/ui/apps/shop/ShopFilterBar.tsx",
       "sha256": "0d12601cf145e2e96f4bba76d4a700cdd127aab942168b2cb33338c6db0a7a9d"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopFittingRoom.module.css",
+      "sha256": "e0a05dcfbf53a10ed695444aef93e4af35be0562130372837b4867231b4ee397"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "sha256": "6b836003dd0e229597df85734d7b2e0367b5efda80e2913e65cfd0f81849dc70"
     },
     {
       "path": "library/ui/apps/shop/ShopFooter.module.css",
@@ -16140,7 +16164,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "54c0727f43e2c77560008772f615a0c13e7b5f10e7c4db5a1efb900d573298b8"
+      "sha256": "fc46bf4937246ff6540d945bb03a2e1582517dd334919d95ceee4a90820c235d"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -55302,6 +55326,21 @@
     },
     {
       "from": "library/ui/apps/shop/ShopCollection.tsx",
+      "to": "library/ui/apps/shop/ShopDetailBadges.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCollection.tsx",
+      "to": "library/ui/apps/shop/ShopDetailBadges.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCollection.tsx",
+      "to": "library/ui/apps/shop/ShopDetailBadges.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCollection.tsx",
       "to": "library/ui/components/ShopCard/ShopCard.tsx",
       "kind": "native:runtime"
     },
@@ -55613,6 +55652,66 @@
     {
       "from": "library/ui/apps/shop/ShopFilterBar.tsx",
       "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/apps/shop/ShopFittingRoom.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/apps/shop/ShopFittingRoom.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/apps/shop/ShopFittingRoom.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/components/Checkbox/Checkbox.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/components/Checkbox/Checkbox.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/components/Checkbox/Checkbox.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
       "kind": "test:runtime"
     },
     {
@@ -56438,6 +56537,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopFilterBar.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopFittingRoom.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopFittingRoom.tsx",
       "kind": "test:runtime"
     },
     {
@@ -74593,6 +74707,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopFilterBar.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopFittingRoom.tsx",
       "kind": "type"
     },
     {

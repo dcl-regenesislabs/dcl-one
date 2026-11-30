@@ -30,6 +30,7 @@ export { ShopBuyStatus, type ShopBuyStatusState } from './ShopBuyStatus'
 export { ShopPurchaseReceipt } from './ShopPurchaseReceipt'
 export { ShopConfetti, ShopJumpInIcon } from './ShopCelebration'
 export {
+  ShopCollectionBadge,
   ShopCollectionCard,
   ShopCollectionHero,
   ShopCollectionMosaic,
@@ -42,3 +43,4 @@ export {
   ShopInventoryGrid,
   ShopInventorySearch
 } from './ShopInventory'
+export { ShopFittingRoom } from './ShopFittingRoom'

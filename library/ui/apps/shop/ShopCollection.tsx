@@ -1,12 +1,13 @@
 // from: shop@2d3bf62:app/src/components/CollectionHero/CollectionHero.tsx;
 //       shop@94584a5c:app/src/components/CollectionCreatorCard/CollectionCreatorCard.tsx, app/src/components/CreatorBadge/CreatorBadge.tsx
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Skeleton } from '../../components/Skeleton/Skeleton'
 import { t } from '../../../shop/discovery/intl'
 import { rarityMedia } from '../../../shop/discovery/lib/rarity'
 import { ShopCard, type ShopCardLinkComponent } from '../../components/ShopCard/ShopCard'
 import styles from './ShopCollection.module.css'
+import detail from './ShopDetailBadges.module.css'
 
 export function ShopCollectionHero({ name, cover }: { name: string; cover?: string | null }) {
   return (
@@ -24,6 +25,9 @@ export function ShopCollectionHero({ name, cover }: { name: string; cover?: stri
 }
 
 type CreatorBadgeProps = {
+  size?: 'md' | 'sm'
+  className?: string
+  prefix?: string
   name: string
   fallback?: { initial: string; color: string }
   picture?: string | null
@@ -38,39 +42,71 @@ export function ShopCreatorBadge({
   picture,
   href,
   linkComponent,
-  fallback
+  fallback,
+  size,
+  className,
+  prefix
 }: CreatorBadgeProps) {
   const Anchor = linkComponent ?? 'a'
   const [failedPicture, setFailedPicture] = useState<string | null>(null)
   const showPicture = picture && picture !== failedPicture
+  const avatarClass = size ? detail.ava : styles.avatar
+  const rootClass = [size ? detail.root : styles.badge, className].filter(Boolean).join(' ')
   const body = (
     <>
+      {showPicture ? (
+        <img
+          className={avatarClass}
+          src={picture}
+          alt=""
+          loading="lazy"
+          data-creator-avatar
+          data-testid={size ? 'creator-ava' : undefined}
+          onError={() => setFailedPicture(picture)}
+        />
+      ) : (
+        <span
+          className={avatarClass}
+          data-creator-avatar
+          data-letter={fallback ? true : undefined}
+          data-testid={size ? 'creator-ava-letter' : undefined}
+          style={fallback ? { backgroundColor: fallback.color } : undefined}
+          aria-hidden
+        >
+          {fallback?.initial}
+        </span>
+      )}
       <span
-        className={styles.avatar}
-        data-creator-avatar
-        style={fallback && !showPicture ? { backgroundColor: fallback.color } : undefined}
+        className={size ? detail.name : styles.name}
+        data-creator-name
+        data-testid={size ? 'creator-name' : undefined}
       >
-        {showPicture ? (
-          <img src={picture} alt="" onError={() => setFailedPicture(picture)} />
+        {prefix}
+        {size ? (
+          <span className={detail.display} data-testid="creator-display">
+            {name}
+          </span>
         ) : (
-          fallback?.initial
+          name
         )}
-      </span>
-      <span className={styles.name} data-creator-name>
-        {name}
       </span>
     </>
   )
+  const attrs = {
+    className: rootClass,
+    'data-size': size,
+    'data-creator-badge': true,
+    'data-testid': size ? 'creator' : 'creator-badge'
+  }
   return href ? (
-    <Anchor className={styles.badge} href={href} data-creator-badge data-testid="creator-badge">
+    <Anchor {...attrs} href={href}>
       {body}
     </Anchor>
   ) : (
-    <span className={styles.badge} data-creator-badge data-testid="creator-badge">
-      {body}
-    </span>
+    <span {...attrs}>{body}</span>
   )
 }
+
 export function ShopCollectionMosaic({
   items,
   className
@@ -156,5 +192,52 @@ export function ShopCollectionCard({
         </Anchor>
       }
     />
+  )
+}
+
+export function ShopCollectionBadge({
+  href,
+  linkComponent: Anchor,
+  name,
+  thumbnails,
+  label
+}: {
+  href: string
+  linkComponent: ShopCardLinkComponent
+  name?: string
+  thumbnails?: string[]
+  label?: (name: ReactNode) => ReactNode
+}) {
+  if (!name) return null
+  const thumbs = (thumbnails ?? []).filter(Boolean).slice(0, 4)
+  const row1 = thumbs.slice(0, 2)
+  const row2 = thumbs.slice(2, 4)
+  const display = (
+    <span className={detail.display} data-testid="creator-display">
+      {name.charAt(0).toUpperCase() + name.slice(1)}
+    </span>
+  )
+  return (
+    <Anchor className={detail.root} href={href} data-testid="creator" data-kind="collection">
+      {thumbs.length > 0 ? (
+        <span className={`${detail.ava} ${detail.collage}`} data-testid="creator-ava" aria-hidden>
+          <span className={detail.row} data-full={row2.length === 0 || undefined}>
+            {row1.map((src, i) => (
+              <img key={i} src={src} alt="" />
+            ))}
+          </span>
+          {row2.length > 0 ? (
+            <span className={detail.row}>
+              {row2.map((src, i) => (
+                <img key={i} src={src} alt="" />
+              ))}
+            </span>
+          ) : null}
+        </span>
+      ) : null}
+      <span className={detail.name} data-testid="creator-name">
+        {label ? label(display) : display}
+      </span>
+    </Anchor>
   )
 }

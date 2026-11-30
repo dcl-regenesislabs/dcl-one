@@ -444,6 +444,29 @@ These single-execution SQL timings reflect the local cache state.
 Primary, secondary, and mixed rails returned byte-identical pairs of
 15 rows in both plan modes, including listing counts and prices.
 
+## Legacy catalogue listing sorts
+
+The reconstructed two-network fixture held 12,432 items, 5.50M NFTs,
+1.17M legacy orders and 70,648 live orders. For the 24-item wearable
+page sorted by recently listed with the on-sale filter, the full query
+performed 70,648 NFT lookups. The per-item rank and complete page
+details performed 20,053 lookups together. The initial custom plans
+took 1.26 s for the full query and 0.41 s for the two statements.
+
+| Prepared wearable page | Generic warm median before | Generic warm median after |
+| --- | ---: | ---: |
+| Recently listed, on sale | 300 ms | 249 ms |
+| Cheapest, on sale | 290 ms | 249 ms |
+| Recently sold, on sale | 272 ms | 39 ms |
+| Recently listed, all | 301 ms | 229 ms |
+
+Each median uses 10 alternating executions per variant. All 32
+comparisons of rows and exact totals matched across the four shapes,
+four offsets and both plan modes. With 2,048 events beyond the Polygon
+fold and two competing local scans, the recently listed on-sale query
+took 1.26 s before and 0.52 s after. In reverse execution order it
+took 0.43 s before and 0.37 s after.
+
 ## Unscoped legacy catalogue price ranking
 
 The two-network fixture added 438 Ethereum items, 217,358 NFTs, and

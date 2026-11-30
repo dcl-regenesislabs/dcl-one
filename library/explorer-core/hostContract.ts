@@ -87,6 +87,12 @@ export interface PendingGift {
   transferredAt: number
 }
 
+/**
+ * How a transfer the player confirmed in the host moves on: `started` as they confirm it (again on each retry),
+ * then `sent`, `failed`, or `cancelled` when they closed it before the wallet signed.
+ */
+export type GiftTransferState = 'started' | 'sent' | 'failed' | 'cancelled'
+
 /** Sending a wearable or emote as a gift, where the host's page holds a wallet that can sign (Sites /play). */
 export interface HostGifting {
   /** Whether this session may gift here at all (the feature on, a web3 or managed sign-in, not a guest); false
@@ -98,6 +104,8 @@ export interface HostGifting {
   open(gift: GiftRequest & { transferredAt: number }): Promise<void>
   /** Calls `fn` with each token the host sent; returns the unsubscribe. */
   onSent(fn: (gift: PendingGift) => void): () => void
+  /** Calls `fn` with a token's urn as its transfer starts and as it ends; returns the unsubscribe. */
+  onTransfer(fn: (urn: string, state: GiftTransferState) => void): () => void
 }
 
 export interface HudHost {

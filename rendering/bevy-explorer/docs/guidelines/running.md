@@ -538,18 +538,22 @@ State, in every build:
   as `--deep-link` does at launch, and answers once the realm or the teleport is set. Sign-in links
   are not handled.
 
-- `/tree_wind [true|false]`: whether the landscape's trees and bushes sway in the wind. Still,
-  they stand in their rest pose, so two frames of them agree whenever they were taken; the visual
-  scenarios hold them still for their frames. The debug panel's "Landscape" section toggles it
-  ("Tree wind").
+- `/tree_wind [true|false]`: whether the landscape's trees, bushes, grass, flowers and reeds sway
+  in the wind. Still, they stand in their rest pose, so two frames of them agree whenever they
+  were taken; the visual scenarios hold them still for their frames. The debug panel's
+  "Landscape" section toggles it ("Tree wind").
 - `/landscape [ground|trees|grass|impostors] [true|false]`: the landscape layers as JSON:
-  `ground`, `trees` and `grass` (each layer's toggle), `treeCount` (the trees, bushes and stones
-  drawing a model or an impostor), `treeLods` (those in range by what they draw: model, impostor,
-  nothing), `grassParcels`, `loadDistance` (the scene load distance), `landscapeDistance` (how
-  far the hills and trees reach, in m), `treeWind` (whether the trees sway, as `/tree_wind` sets it) and
-  `impostors` (whether distant trees and bushes draw their impostors; without, they are culled
-  once past their model's range). With a layer and a value it shows or hides that layer, or
-  switches the impostors, in preview mode only. The debug panel's "Landscape" section binds it.
+  `ground`, `trees` and `grass` (each layer's toggle; `grass` covers the grass, flowers and
+  reeds), `treeCount` (the trees, bushes and stones drawing a model or an impostor), `treeLods`
+  (those in range by what they draw: model, impostor, nothing), `grassParcels` (empty parcels
+  carrying grass), `grassTufts` (grass tufts in their meshes), `loadDistance` (the scene load
+  distance), `landscapeDistance` (how far the landscape reaches, in m), `treeWind` (whether the
+  landscape sways, as `/tree_wind` sets it), `impostors` (whether distant trees and bushes draw
+  their impostors; without, they are culled once past their model's range) and `groundTextures`
+  (`loading`, `loaded` or `failed`: the ground, sand and cliff textures; until one loads, or if it
+  fails, its part of the ground or cliffs is drawn in a flat colour). With a layer and a value it
+  shows or hides that layer, or switches the impostors, in preview mode only. The debug panel's
+  "Landscape" section binds it.
 - `/bake_landscape_impostors <out_dir>` (native, outside preview mode): bakes the trees' and
   bushes' impostors into `<out_dir>/<model>.boimp`, as the embedded ones were made, replacing
   the old files, and answers with the files written, or fails if one was not written or the bake

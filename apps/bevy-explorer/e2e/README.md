@@ -305,12 +305,12 @@ banned topic sender increments both `bannedSenderDrops` and `receiveDropped`.
 ## Scenario map
 
 explorer-automation's 89 Explorer tests outside the sign-in flows, by fixture; the class of each
-test is in the spec file's header. Port 49, Partial 34, Gap 4, Drop 2.
+test is in the spec file's header. Port 50, Partial 33, Gap 4, Drop 2.
 
 | Fixture (tests) | Spec | Port | Partial | Gap | Drop | What changed |
 | --- | --- | --- | --- | --- | --- | --- |
 | ExplorePanel (7) | `explore-panel` | 6 | 1 | | | Pages instead of one panel, each opened by a row of the rail's Discover, Me or System panel; the top bar's Shop tab is not driven |
-| Shortcuts (7) | `shortcuts` | 6 | 1 | | | Gallery is `G`, not `K` |
+| Shortcuts (7) | `shortcuts` | 7 | | | | |
 | Navbar (4) | `navbar` | | 3 | 1 | | A fixed rail set, no flags, the other entries rows of the Me, Discover and System panels; the help rows are in the System panel, which has no controls row |
 | Minimap (5) | `minimap` | 4 | 1 | | | The rail's Map button shows the minimap; the dots menu adds the minimap's own settings; name and compass are unreadable text |
 | Navmap (1) | `navmap` | 1 | | | | `Sports`, not `Sport` |
@@ -379,15 +379,16 @@ header and bio, the skybox slider and switch; `aria-selected` and `aria-pressed`
 InWorld spec `smart-wearables` previews ([scenes/README.md](scenes/README.md)).
 `specs/visual/visual.test.ts` builds their entities, serves them as a realm on loopback
 (`driver/realm.ts`: `/about`, `/content/contents/<hash>`), boots the client on it as a guest in a
-960x540 window, turns the nametags off and holds the landscape's trees still (`/nametags false`:
+960x540 window, turns the nametags off and holds the landscape still (`/nametags false`:
 the scenes hide avatars, not the nametag over the hidden guest, whose name changes every run;
-`/tree_wind false`: the trees and bushes sway in the wind, so no two frames of them agree),
-clears the sky (`/cloud 0 0`: cover 0 clears the cloud strips, and speed 0 holds them and the
-horizon noise in a fixed pose; the stars keep twinkling, though the scenes are at noon and show
-none), turns the empty parcels' grass off for the session (`/session_graphics grass off`: its
-stacked shells are not drawn in a fixed order, so its pixels move with each bevy pin), teleports
-to each scene, waits for its entities and its settle time, and compares the engine's frame
-(`/screenshot`, the canvas without the HUD) with `references/<id>.png`: a pixel
+`/tree_wind false`: the trees, bushes, grass, flowers and reeds sway in the wind, so no two frames
+of them agree), clears the sky (`/cloud 0 0`: cover 0 clears the cloud strips, and speed 0 holds
+them and the horizon noise in a fixed pose; the stars keep twinkling, though the scenes are at
+noon and show none), turns the empty parcels' grass, flowers and reeds off for the session
+(`/session_graphics grass off`: the references hold the scene, its ground and the trees, not the
+scattered blades), teleports to each scene, waits for its entities and its settle time, and
+compares the engine's frame (`/screenshot`, the canvas without the HUD) with
+`references/<id>.png`: a pixel
 differs when any RGB channel differs by more than 8, and the scene passes when at most 0.3% of the
 pixels differ (1.5% for `avatar-shape`), as explorer-automation compared. A last scenario turns
 the nametags back on at `avatar-shape` and reads `/nametag_state` until the scene's five avatars

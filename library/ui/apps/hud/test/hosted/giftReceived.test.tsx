@@ -6,6 +6,8 @@ import { PopupHost, resetPopups } from '../../design'
 import { setBackpackOpener } from '../../features/backpack/backpackOpener'
 import { GiftReceivedPopup, giftOf, openGiftReceived } from '../../features/gifting/GiftReceivedPopup'
 import { giftTarget, summarize } from '../../features/notifications/summary'
+import { SessionProvider } from '../../features/session/SessionContext'
+import { fakeSession } from '../harness'
 
 const SENDER = '0x1234567890abcdef1234567890abcdef12345678'
 const URI = 'https://peer.example.com/lambdas/collections/standard/erc721/137/0xabc/1/2'
@@ -66,6 +68,22 @@ describe('the gift-received popup', () => {
     expect(opener).toHaveBeenCalledWith('emotes')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fetchSpy.mockRestore()
+  })
+
+  it('plays the gift sound once as it shows', async () => {
+    const session = fakeSession()
+    const view = render(
+      <SessionProvider value={session}>
+        <GiftReceivedPopup gift={{ senderAddress: SENDER }} onClose={() => undefined} onOpenBackpack={() => undefined} load={async () => ITEM} />
+      </SessionProvider>
+    )
+    await screen.findByText('Cool Hat')
+    view.rerender(
+      <SessionProvider value={{ ...session }}>
+        <GiftReceivedPopup gift={{ senderAddress: SENDER }} onClose={() => undefined} onOpenBackpack={() => undefined} load={async () => ITEM} />
+      </SessionProvider>
+    )
+    expect(vi.mocked(session.playSound).mock.calls).toEqual([['giftPopup']])
   })
 
   it('CLOSE only closes it', async () => {

@@ -235,8 +235,12 @@ export interface BackpackState {
   total: number
   /** True while a catalog page is in flight. */
   loading: boolean
+  /** The newest page could not be read, so its empty list says nothing about the inventory. */
+  failed: boolean
   /** Request a catalog page (page + filters); the newest response wins (stale ones are dropped). */
   query: (q: CatalogQuery) => void
+  /** Ask again for the page last requested. */
+  retry: () => void
   equipped: Wearable[]
   open: boolean
   toggle: () => void
@@ -586,6 +590,8 @@ export interface ShopState {
 export interface SkyboxState {
   open: boolean
   toggle: () => void
+  /** Close the menu alone, leaving the chat and the other panels as they are (an outside press). */
+  close: () => void
   /** Hour of day shown on the slider, 0–24. */
   hours: number
   /** The sky follows the engine's day cycle; the slider is locked while on. */
@@ -1191,6 +1197,8 @@ function emitVoiceChatEvent(event: CommunityVoiceUpdateMessage): void {
 
 export interface EngineSession {
   phase: SessionPhase
+  /** Plays a UI sound through the engine, at its volume settings. */
+  playSound: (sound: UiSound) => void
   playerReady: boolean
   /** The engine has drawn the lobby stage and avatar, so the page's stand-in can fade out. */
   lobbyStageReady: boolean
@@ -1690,7 +1698,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const [catalogItems, setCatalogItems] = useState<Wearable[]>([])
   const [catalogTotal, setCatalogTotal] = useState(0)
   const [catalogLoading, setCatalogLoading] = useState(false)
+  const [catalogFailed, setCatalogFailed] = useState(false)
   const catalogReqId = useRef(0)
+  const lastCatalogQuery = useRef<CatalogQuery | null>(null)
   const [equippedWearables, setEquippedWearables] = useState<Wearable[]>([])
   const [bodyShape, setBodyShape] = useState<string | undefined>(undefined)
   const [forceRender, setForceRenderState] = useState<string[]>([])
@@ -2398,6 +2408,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           if (msg.catalog === 'wearables' && msg.requestId === catalogReqId.current) {
             setCatalogItems(msg.items)
             setCatalogTotal(msg.total)
+            setCatalogFailed(msg.failed)
             setCatalogLoading(false)
           }
           break
@@ -3575,6 +3586,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       .catch((e: unknown) => console.warn('[hud] /time failed:', e))
   }, [])
   const toggleSkybox = useCallback(() => exclusive(setSkyboxOpen), [exclusive])
+  const closeSkybox = useCallback(() => setSkyboxOpen(false), [])
   const setSkyboxHours = useCallback(
     (hours: number) => {
       setSkyboxHoursState(hours)
@@ -4298,9 +4310,13 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [])
   const queryCatalog = useCallback((q: CatalogQuery) => {
     catalogReqId.current += 1
+    lastCatalogQuery.current = q
     setCatalogLoading(true)
     driverRef.current?.send({ kind: 'catalogQuery', catalog: 'wearables', requestId: catalogReqId.current, ...q })
   }, [])
+  const retryCatalog = useCallback(() => {
+    if (lastCatalogQuery.current != null) queryCatalog(lastCatalogQuery.current)
+  }, [queryCatalog])
   // A page the bridge never answers (or no engine) reads as a failed one.
   const queryGifting = useCallback(
     async (q: GiftingQuery): Promise<GiftingPageMessage> =>
@@ -5546,6 +5562,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
 
   return {
     phase,
+    playSound: playUiSound,
     playerReady,
     lobbyStageReady,
     signinStageReady,
@@ -5653,6 +5670,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     skybox: {
       open: skyboxOpen,
       toggle: toggleSkybox,
+      close: closeSkybox,
       hours: skyboxHours,
       progressing: skyboxProgressing,
       sceneLocked: skyboxSceneLocked,
@@ -5669,7 +5687,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     emotes: { list: emotes, open: emotesOpen, toggle: toggleEmotes, play: playEmote, equip: equipEmote },
     queryGifting,
     backpack: {
-      list: catalogItems, total: catalogTotal, loading: catalogLoading, query: queryCatalog,
+      list: catalogItems, total: catalogTotal, loading: catalogLoading, failed: catalogFailed, query: queryCatalog, retry: retryCatalog,
       equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, forceRender, setForceRender,
       outfits: outfits.outfits, outfitSlots: extraOutfitSlots ? 10 : 5, outfitsLoaded, outfitOperation, outfitEquipping, warnAboutClearingExtraOutfits,
       saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview,

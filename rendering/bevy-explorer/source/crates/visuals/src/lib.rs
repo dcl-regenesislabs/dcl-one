@@ -6,9 +6,11 @@ mod coast;
 mod day_night;
 mod debug_panel;
 mod environment;
+mod grass;
+mod landscape_textures;
 mod landscape_trees;
 mod lens_flare;
-pub mod shell_texturing;
+mod mips;
 mod sky_envmap;
 pub use common::sky_preset;
 mod solids;
@@ -52,8 +54,9 @@ use console::DoAddConsoleCommand;
 use crate::{
     coast::CoastPlugin,
     day_night::{day_fraction, DayNightPlugin},
+    grass::GrassPlugin,
+    landscape_textures::LandscapeTexturesPlugin,
     landscape_trees::LandscapeTreesPlugin,
-    shell_texturing::ShellTexturingPlugin,
     sky_envmap::{SkyAmbient, SkyEnvmapPlugin, SkyEnvmapSettings},
     sky_preset::{
         ambient_trilight, fog_color, fog_falloff_density, time_to_phase, FOG_DENSITY_PER_METRE,
@@ -80,8 +83,9 @@ impl Plugin for VisualsPlugin {
             .add_plugins(WireframePlugin::default())
             .add_plugins(DayNightPlugin)
             .add_plugins(auto_graphics::AutoGraphicsPlugin)
-            .add_plugins(ShellTexturingPlugin)
+            .add_plugins(LandscapeTexturesPlugin)
             .add_plugins(TerrainPlugin)
+            .add_plugins(GrassPlugin)
             .add_plugins(CoastPlugin)
             .add_plugins((LandscapeTreesPlugin, SolidsPlugin))
             .add_systems(

@@ -2700,6 +2700,13 @@ A wallet-filtered sale with an unresolved seller withholds a response only when 
 
 The published sales readers use a 10-second PostgreSQL statement timeout. Recent unfiltered pages select asset keys in timestamp order and obtain the count from published daily rollups. Wallet lookups use indexes on the buyer, seller, payment beneficiary and collection item before enrichment. Filtered sales and proceeds pages cap the returned total at 5,000 or 25,000 for the requested page window. Sorting proceeds and checking unresolved seller evidence may still scan the seller's history. Seller summaries and store totals include the entire published history in scope.
 
+**The trending signal.** `/v1/trendings`, `/v3/catalog/trending`, `/v3/catalog/creators`, the trending floor of `/v3/catalog/suggested` and the collection tiebreak of `/v3/catalog/suggest` rank on recent sales. On a node that serves the mainnet sales index (`MARKETPLACE_SALES_INDEX_ENABLED` on a mainnet node) they read them from the published history (`market::trending_sales`), on the route's own catalogue snapshot, as below. Elsewhere (a testnet, or the index off) they keep the collections subgraphs' `sales`: both readers required, 10-minute memo, the same window, cap and order, read with no connection held before the page's read. So a mainnet node with every subgraph URL unset reads only the native index, and a testnet node is unchanged.
+- Both networks' sales publications must be valid and fresh. Otherwise the route answers `503 sales-index`. It checks the publications' deadline again when it answers, after the page read on the signal (a memoized ranking included), and answers the same once one has expired. The suggest tiebreak only drops.
+- Per network, Ethereum first, the read takes the newest 1,000 sales after midnight UTC `days` ago, within the published block, latest log first within a block.
+- A sale counts when it sold a catalogue item (no LAND, estate or NAME) at a positive price in the network's MANA, through the CollectionStore, a legacy order or a bid. An Ethereum v1 resale has a token ID, not an item ID, in the ledger: its item is the chain-1 catalogue item named by the token's latest `Issue` at or before the sale (the collection's URN and the Issue's wearable ID), as the historical holdings read it.
+
+These are the rows the collections subgraphs' `sales` held, read their way. The off-chain marketplace's trades and NAME registration fees are left out. These reads run on the catalogue read, under its statement bound, not the 10-second bound above. Each network's read walks `sale_execution_read_time` newest first, which leads with the time and so passes the other network's executions too, and stops at the cap. A network with fewer qualifying sales than the cap reads its whole window. On a production-shaped year (20,000 Polygon executions, trades included, and 6,000 Ethereum ones, mostly LAND and NAME), a read took 6 to 10 ms on Polygon and 1 to 17 ms on Ethereum, the widest being Ethereum over 365 days. On a node with the native signal, the search suggest's tiebreak reads sales only when the query matches a collection, and then reads them on the request's own snapshot every time. Nothing is memoized, so the counts are exactly what that snapshot's sales publications and catalogue hold: 6 to 17 ms per network, as measured above. It checks the sales publications first, so a withdrawn or stale publication drops the tiebreak. The window's start is taken once per request and bounds the read. A dropped tiebreak is logged unless the history is merely unavailable (`503 sales-index`) or the fault was already logged (a 500). The creators ranking is memoized under each network's published height and generation as well as the catalogue copy, so neither an advance nor a replaced history serves a ranking of sales outside the request's snapshot; a warm ranking still checks the publications. The suggest tiebreak reads under a savepoint, so a failed read leaves the snapshot usable.
+
 `/v1/owners/top` ranks a creator's current holders using the NFT folds and current item and collection metadata. Both mainnet sales publications must be ready. The same snapshot supplies MANA spend from the published sales of the creator's items. Ethereum v1 Issue logs identify an item within its collection and Polygon v2 token IDs encode the item ID. The query aggregates and ranks holders before paging, within a five-second statement timeout. The 30-second page cache is keyed by both NFT publications, the sales generations and heights, and the metadata proofs, including native catalogue projection generations and heights. Every request rechecks the publications on its snapshot. One cold owner-ranking request can run concurrently on its own permit. `/v1/items` reads distinct pickers for the returned item IDs using `picks_item_idx`. Picks by the same wallet on multiple lists count once.
 
 Accounts, rankings and volume cache successful answers for 30 seconds across append-only advances. Each request checks the current publication and auxiliary sources in one snapshot. A rewind, replaced source identity, backfilled history or correction to a published sale changes the cache key. A withdrawn or expired required publication returns HTTP 503 even for a cached query. Warm hits bypass the query limits. Cold accounts and other analytics have separate limits of one and two concurrent reads. Sales pages have four. Seller summary, store stats, proceeds and the sales leg of activity share four slots. A request waits up to 250 milliseconds for a seller slot before opening the read transaction. Excess read requests receive HTTP 503. Activity logs when the wait expires and returns its available legs. The accounts address selector accepts up to 50 distinct wallets. Creator rankings check the items and Polygon collections catalogue copies and the Polygon collection log in the published sales snapshot. Each mirror's freshness budget and the index publication deadlines bound cached answers.
@@ -3766,6 +3773,27 @@ means there are no matching providers. The index exposes on-chain slot
 availability as the maximum less consumed slots. Publish reservations and
 submission state still belong to the service that processes the submission.
 
+`GET /lambdas/third-party-integrations` lists approved providers.
+`GET /lambdas/third-party-integrations/providers/{id}` reads one
+provider and includes its decimal slot counters, including for an unapproved
+provider. Both routes use the API reader's served chain from `ETH_NETWORK`
+to select the native Polygon registry on chain 137. Without a configured
+registry subgraph, a disabled index, unavailable publication or database
+query error returns `503 third-party-registry-index` with `Retry-After: 60`.
+A configured `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` can serve either read
+when native data is unavailable. The by-ID route asks the subgraph for the
+requested ID and calculates available slots from its two unsigned decimal
+counters. A failed read or invalid counter from the subgraph returns 502.
+The native response reports the registry's approval flag. The fallback
+reports the subgraph's `isApproved` field, which is false on provider
+creation while the root is empty.
+[Subgraph provider mapping](https://github.com/decentraland/tpr-graph/blob/53b3e068b02a9f26031c904c8b5821c80b8684e7/src/modules/ThirdParty/index.ts).
+
+A current registry with no approved providers returns `200 {"data":[]}` on
+the list. A registry with no matching ID returns 404 on the by-ID route.
+Sepolia/Amoy uses the same empty and missing responses when no registry
+subgraph is configured.
+
 ## Collections index
 
 The Polygon `collections` walk (`MARKETPLACE_COLLECTIONS_INDEX_ENABLED`, enabled
@@ -4123,6 +4151,18 @@ eligible items. The reader then loads all listing details for the selected
 item keys on the same snapshot. If the prefix cannot prove the page,
 the reader uses the full query. The `catalog price prefix evaluated`
 debug event records whether the proof covered the page on a cache miss.
+
+For the v1 `recently_listed` sort and the on-sale `cheapest` and
+`recently_sold` sorts, eligible shallow pages that include Polygon
+select the filtered catalogue keys first. The reader groups live Polygon
+orders by contract and the item ID encoded in the folded NFT token ID.
+For each item it checks orders in rank order until one passes the same
+ownership and published-fold predicates as the full book. That order
+establishes the newest listing, cheapest listing or resale existence,
+respectively. The item rank and count use that evidence with the existing
+mint rules. Ethereum uses its full legacy order leg. The selected page
+gets complete listing fields in the same snapshot.
+
 V2 combines the legacy counts and prices with backed v3 resales. A v3
 resale needs published NFT ownership even when the legacy book is withheld.
 Polygon mainnet uses the folded item ID without the collection publication.
@@ -4145,14 +4185,16 @@ The transaction holds a pooled connection, so a reader never waits on
 anything else while it holds it:
 - pool work that reads no catalogue row runs before the transaction opens or
   after it is released; what does read the catalogue reuses the transaction;
-- a route with an external call (the sales reader's subgraph query, the
-  EIP-1654 signer check) first opens a short read for the gate and its page
-  memo, so a refusal or a warm page answers at once. On a miss it releases
-  the read for the call, then opens it again, checking readiness again, and
-  reads the whole page on that read (the suggested feed rebuilds its personal
-  rows there too) and files it under the copy that read saw. The answer's
-  `as_of` comes only from the reads that supplied its rows: the short read on
-  a warm page, the final read on a miss;
+- a route with an external call (the EIP-1654 signer check, or, without the
+  mainnet sales index, the trending readers' subgraph query) first opens a
+  short read for the gate, so a refusal answers at once. It then releases
+  the read for the call, opens it again, checking readiness again, and reads
+  the whole page on that read. The answer's `as_of` comes only from the read
+  that supplied its rows;
+- with the mainnet sales index, the trending readers read their sales signal
+  on the catalogue read itself (see "The trending signal"). The creators ranking checks its gate, the
+  sales publications and its memo on one read, and ranks on that read on a
+  miss;
 - a request never waits on another's memo fetch while it holds the
   connection.
 
@@ -4345,9 +4387,11 @@ snapshot also prevents fallback.
 
 On processes serving the direct subgraph reads, configure both
 `ETH_COLLECTIONS_SUBGRAPH_URL` and `MATIC_COLLECTIONS_SUBGRAPH_URL`
-even after catalogue ownership commits. Both URLs supply the sales
-signal for `/v1/trendings` and the `/v1/owners` path on a node without
-the native NFT reader. These calls can require the URLs with
+even after catalogue ownership commits. Both URLs supply the `/v1/owners`
+path on a node without the native NFT reader, and the trending readers'
+sales signal (`/v1/trendings`, `/v3/catalog/trending`, `/v3/catalog/creators`,
+the suggested floor and the suggest tiebreak) on a node without the mainnet
+sales index. These calls can require the URLs with
 `MARKETPLACE_MIRRORS_ENABLED=false`. A missing URL can return a named
 503 at request time even when local catalogue reads work. The mirror
 posture validates each network separately. Subject to its bounded

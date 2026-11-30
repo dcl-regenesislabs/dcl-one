@@ -538,15 +538,19 @@ State, in every build:
   as `--deep-link` does at launch, and answers once the realm or the teleport is set. Sign-in links
   are not handled.
 
-- `/tree_wind [true|false]`: whether the landscape's trees and bushes sway in the wind. Still,
-  they stand in their rest pose, so two frames of them agree whenever they were taken; the visual
-  scenarios hold them still for their frames. The debug panel's "Landscape" section toggles it
-  ("Tree wind").
+- `/tree_wind [true|false]`: whether the landscape's trees, bushes, grass, flowers and reeds sway
+  in the wind. Still, they stand in their rest pose, so two frames of them agree whenever they
+  were taken; the visual scenarios hold them still for their frames. The debug panel's
+  "Landscape" section toggles it ("Tree wind").
 - `/landscape [ground|trees|grass] [true|false]`: the landscape layers as JSON:
-  `ground`, `trees` and `grass` (each layer's toggle), `treeCount`, `grassParcels`,
-  `loadDistance` (the scene load distance), `landscapeDistance` (how far the hills reach, in m)
-  and `treeWind` (whether the trees sway, as `/tree_wind` sets it). With a layer and a value it
-  shows or hides that layer, in preview mode only. The debug panel's "Landscape" section binds it.
+  `ground`, `trees` and `grass` (each layer's toggle; `grass` covers the grass, flowers and
+  reeds), `treeCount`, `grassParcels` (empty parcels carrying grass), `grassTufts` (grass tufts in
+  their meshes), `loadDistance` (the scene load distance), `landscapeDistance` (how far the
+  landscape reaches, in m), `treeWind` (whether the landscape sways, as `/tree_wind` sets it) and
+  `groundTextures` (`loading`, `loaded` or `failed`: the ground, sand and cliff textures; until
+  one loads, or if it fails, its part of the ground or cliffs is drawn in a flat colour). With a
+  layer and a value it shows or hides that layer, in preview mode only. The debug panel's
+  "Landscape" section binds it.
 - `/media_state`: the loaded video players and audio streams as JSON, the Media player debug
   section's reading. On the web each row also carries the source's reopen state:
   `retryAttempt` (reopens since its last 5 s of playback), `retryFailures` (failures since the

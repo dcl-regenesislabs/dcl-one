@@ -16554,11 +16554,11 @@
     },
     {
       "path": "library/ui/apps/sites/help/HelpChatBanner.module.css",
-      "sha256": "e144d831636e5acd18fc1283d6b606f430c5d2d754d3e3ef3f14ecbd71b1a213"
+      "sha256": "cf40b273ddeb6a45891f279c961a3ddcc08a9b9df284ea1cbdea08b700e01885"
     },
     {
       "path": "library/ui/apps/sites/help/HelpChatBanner.tsx",
-      "sha256": "8f2a2c0de79edcb1333ec9a1eedb4fe5e576d9a9d9f7da19178e1c3f3e24f3ba"
+      "sha256": "9f37b6baea84059a019eaaf7c5a97aef386b93974733875a203f4be00e3b4782"
     },
     {
       "path": "library/ui/apps/sites/help/HelpPage.module.css",

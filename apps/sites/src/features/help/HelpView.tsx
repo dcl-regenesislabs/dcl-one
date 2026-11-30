@@ -112,7 +112,15 @@ export function HelpView({
           actionLabel={HELP_COPY.chat.button}
           {...(showContact
             ? {
-                emailAction: { address: HELP_COPY.chat.supportEmail, label: HELP_COPY.chat.emailButton },
+                emailAction: {
+                  address: HELP_COPY.chat.supportEmail,
+                  label: HELP_COPY.chat.emailButton,
+                  copyLabel: HELP_COPY.chat.copyEmailButton,
+                  copiedLabel: HELP_COPY.chat.emailCopied,
+                  copySuccessAnnouncement: HELP_COPY.chat.copyEmailSuccess,
+                  copyFailureAnnouncement: HELP_COPY.chat.copyEmailFailure,
+                  copyFailureHint: HELP_COPY.chat.copyEmailRetryHint,
+                },
                 onAction: chatAvailable ? openChat : undefined,
               }
             : { onAction: openChat })}

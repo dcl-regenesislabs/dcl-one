@@ -50,7 +50,18 @@
   margin-top: var(--dcl-space-16);
 }
 
-.copyAction {
+.emailActions,
+.copyControl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+}
+
+.emailActions {
+  margin-top: var(--dcl-space-16);
+}
+
+.copyControl {
   width: 100%;
 }
 

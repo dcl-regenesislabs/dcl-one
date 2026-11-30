@@ -33,6 +33,11 @@ export const HELP_COPY = {
     button: "CHAT NOW",
     contactPrompt: "You can also reach support at",
     emailButton: "Email support",
+    copyEmailButton: "Copy email",
+    emailCopied: "Copied",
+    copyEmailSuccess: "Support email copied.",
+    copyEmailFailure: "Could not copy the support email.",
+    copyEmailRetryHint: "Copy failed. Try again",
     supportEmail: "support@decentraland.org",
   },
 } as const;

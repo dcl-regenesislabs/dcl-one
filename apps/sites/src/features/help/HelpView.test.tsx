@@ -388,6 +388,8 @@ describe("HelpView chat banner", () => {
       act(() => (intercom.mock.calls.find(([command]) => command === "ready")![1] as () => void)());
       expect(document.activeElement).toBe(contactLink());
       await user.tab();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy email" }));
+      await user.tab();
       expect(document.activeElement).toBe(chatButton());
       await user.keyboard("{Enter}");
       expect(intercom).toHaveBeenCalledWith("show");

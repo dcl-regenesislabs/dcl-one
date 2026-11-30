@@ -1,11 +1,19 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 
 import { HelpChatBanner } from './HelpChatBanner'
 
-const EMAIL = { address: 'support@example.com', label: 'Email support' }
+const EMAIL = {
+  address: 'support@example.com',
+  label: 'Email support',
+  copyLabel: 'Copy email',
+  copiedLabel: 'Copied',
+  copySuccessAnnouncement: 'Support email copied.',
+  copyFailureAnnouncement: 'Could not copy the support email.',
+  copyFailureHint: 'Copy failed. Try again'
+}
 const COPY = { title: 'Need help?', subtitle: 'Contact the support team.', actionLabel: 'Chat Now' }
 
 afterEach(cleanup)
@@ -38,7 +46,7 @@ describe('HelpChatBanner', () => {
 
   describe('when the visitor copies the support address', () => {
     let user: ReturnType<typeof userEvent.setup>
-    let writeText: ReturnType<typeof vi.spyOn<Clipboard, 'writeText'>>
+    let writeText: MockInstance<Clipboard['writeText']>
 
     beforeEach(() => {
       user = userEvent.setup()
@@ -59,7 +67,9 @@ describe('HelpChatBanner', () => {
       writeText.mockRejectedValueOnce(new Error('Clipboard access denied'))
       writeText.mockResolvedValueOnce(undefined)
       await user.click(screen.getByRole('button', { name: 'Copy email' }))
-      await user.click(await screen.findByRole('button', { name: 'Copy failed. Try again' }))
+      expect(await screen.findByText(EMAIL.copyFailureHint)).toBeVisible()
+      expect(screen.getByRole('status')).toHaveTextContent(EMAIL.copyFailureAnnouncement)
+      await user.click(screen.getByRole('button', { name: EMAIL.copyLabel }))
       await waitFor(() => expect(screen.getByText('Copied')).toBeVisible())
     })
   })

@@ -9,12 +9,11 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button, EmptyState, ShopMyItemsView } from "@dcl/one-ui";
 import BrowseLayout from "../../discovery/components/BrowseLayout";
 import FilterBar, { type SortOption } from "../../discovery/components/FilterBar";
-import { CategoryFilter, subCategoryLabel } from "../../discovery/components/Filters";
+import { ShopCategoryFilter as CategoryFilter, ShopFilterSidebar, ShopFilterSection, ShopRarityFilter, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink, type ShopCardLinkProps } from "@dcl/one-ui";
 import Icon from "../../discovery/components/Icon";
-import "../../discovery/components/filters.css";
 import "../../discovery/components/filterbar.css";
-import { CATEGORIES, SUBCAT_MAP } from "@shop/discovery/lib/categories";
-import { RARITIES, rarityColor } from "@shop/discovery/lib/rarity";
+import { CATEGORIES, SUBCAT_MAP, subCategoryLabel } from "@shop/discovery/lib/categories";
+import { RARITIES } from "@shop/discovery/lib/rarity";
 import itemsEmptyIllustration from "../../components/empty-art/items-empty.svg?url";
 import salesEmptyIllustration from "../../components/empty-art/sales-empty.svg?url";
 import { shopPath } from "../../routes";
@@ -211,20 +210,11 @@ function OwnedGrid({
   );
 }
 
+function InventoryLink({href,...props}:ShopCardLinkProps) { return <Link to={href} {...props}/>; }
+
 function FilterGroup({ title, summary, defaultOpen = true, children }: { title: string; summary?: string; defaultOpen?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
-  return (
-    <section className="shop-filters__section">
-      <button type="button" className="shop-filters__head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span className="shop-filters__title">{title}</span>
-        <Icon name="chevron-down" size={20} className={open ? "shop-cats__chev shop-cats__chev--open" : "shop-cats__chev"} />
-      </button>
-      {!open && summary ? <p className="shop-filters__summary">{summary}</p> : null}
-      <div hidden={!open} className="shop-filters__content">
-        {children}
-      </div>
-    </section>
-  );
+  return <ShopFilterSection title={title} open={open} onToggle={() => setOpen(o=>!o)} summary={summary}>{children}</ShopFilterSection>;
 }
 
 /** from: shop@3a322cf9:app/src/pages/MyAssets.styles.ts (SearchBar): the page's own search, in the toolbar beside Sort By. */
@@ -352,25 +342,13 @@ function OwnedMain({
     <>
       {showRarity ? (
         <FilterGroup title="Rarity" defaultOpen={false} summary={RARITIES.filter((r) => rarities.includes(r)).join(", ")}>
-          <div className="shop-filters__rarities" role="group" aria-label="Rarity" data-testid="rarity-filter">
-            {RARITIES.map((r) => {
-              const on = rarities.includes(r);
-              return (
-                <button key={r} type="button" className="shop-filters__rarity" data-rarity={r} aria-pressed={on} onClick={() => toggleRarity(r)}>
-                  <span className="shop-filters__swatch" style={{ background: rarityColor(r) }}>
-                    {on ? <Icon name="check" size={12} /> : null}
-                  </span>
-                  <span className="shop-myitems__rarityname">{r}</span>
-                </button>
-              );
-            })}
-          </div>
+          <ShopRarityFilter rarities={rarities} onToggle={toggleRarity} />
         </FilterGroup>
       ) : null}
       <FilterGroup title="Status" summary={status === "all" ? "" : STATUS_LABEL[status]}>
         <div role="group" aria-label="Status">
           {(["all", "on_sale", "not_for_sale"] as Status[]).map((s) => (
-            <button key={s} type="button" className="shop-filters__radio shop-myitems__radio" aria-pressed={status === s} onClick={() => setStatus(s)}>
+            <button key={s} type="button" className="shop-myitems__radio" aria-pressed={status === s} onClick={() => setStatus(s)}>
               <span className="shop-myitems__dot" aria-hidden />
               <span>{STATUS_LABEL[s]}</span>
             </button>
@@ -441,7 +419,7 @@ export function MyItemsView({
   // "Shop All" and with "My Creations" as its extra entry while the store dashboard is off. dcl-one's own
   // sections (LAND, Bids, My store) follow it.
   const renderSidebar = (extra: ReactNode) => (
-    <div className="shop-filters" data-testid="my-items-sidebar">
+    <ShopFilterSidebar testId="my-items-sidebar">
       <nav className="shop-myitems__nav" aria-label="My items sections">
         <CategoryFilter
           title="Items"
@@ -460,21 +438,19 @@ export function MyItemsView({
           extraLabel="My Creations"
           hideAll
         />
-        <div className="shop-cats shop-myitems__cats">
+        <ShopCategoryActions>
           {(marketplace ? (["land", "bids"] as const) : []).map((s) => (
-            <button key={s} type="button" className="shop-cats__cat" data-selected={shown === s || undefined} aria-pressed={shown === s} onClick={() => pick(s)}>
-              <span>{SECTION_LABEL[s]}</span>
-            </button>
+            <ShopCategoryButton key={s} selected={shown === s} label={SECTION_LABEL[s]} onClick={() => pick(s)}/>
           ))}
           {storeOn ? (
-            <Link className="shop-cats__cat" to={shopPath("myStore")}>
-              <span>My store</span>
-            </Link>
+            <ShopCategoryLink Link={InventoryLink} href={shopPath("myStore")}>
+              My store
+            </ShopCategoryLink>
           ) : null}
-        </div>
+        </ShopCategoryActions>
       </nav>
       {extra}
-    </div>
+    </ShopFilterSidebar>
   );
 
   if (waiting) return <Loading label="Loading your items…" />;

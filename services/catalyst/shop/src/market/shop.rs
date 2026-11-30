@@ -1280,6 +1280,7 @@ pub async fn top_creators(
     held: &mut Option<CatalogueRead>,
     first: Option<i64>,
     days: Option<i64>,
+    from: i64,
     sales: CreatorSales<'_>,
 ) -> Result<Option<Vec<TopCreator>>, Response> {
     let copy = held.as_ref().expect("a request holds its read").key();
@@ -1287,13 +1288,13 @@ pub async fn top_creators(
         CreatorSales::Published(published) => Some(published),
         CreatorSales::Fetched(_) => None,
     };
-    let key = top_creators_key(first, days, &copy, published);
+    let key = top_creators_key(first, days, from, &copy, published);
     let first = top_creators_clamp_first(first);
     let days = top_creators_clamp_days(days);
     let min_sales = top_creators_min_sales(days);
     let value = memoized_holding(state, Ttl::M15, key, held, async move |read: &mut CatalogueRead| {
         let sales = match sales {
-            CreatorSales::Published(published) => published.sales(&mut read.tx, days).await?,
+            CreatorSales::Published(published) => published.sales_since(&mut read.tx, from).await?,
             CreatorSales::Fetched(sales) => sales.to_vec(),
         };
         let ranked = creator_tally(&sales);
@@ -1360,15 +1361,19 @@ pub enum CreatorSales<'a> {
 
 /// The creators memo's key for a read of `copy` and, for the native
 /// signal, of the `sales` histories.
+/// The creators memo's key: the clamped `first` and `days`, the window's
+/// start `from` (unix seconds), so a ranking never outlives its window's
+/// UTC day, the catalogue copy and the sales publications.
 fn top_creators_key(
     first: Option<i64>,
     days: Option<i64>,
+    from: i64,
     copy: &str,
     sales: Option<&trending_sales::Published>,
 ) -> String {
     let sales = sales.map(|p| format!(":{}", p.key())).unwrap_or_default();
     format!(
-        "creators:{}:{}:{copy}{sales}",
+        "creators:{}:{}:{from}:{copy}{sales}",
         top_creators_clamp_first(first),
         top_creators_clamp_days(days),
     )
@@ -1864,6 +1869,9 @@ pub async fn get_top_creators(
     // Without the mainnet sales index a miss releases the read for the
     // subgraph reader's call, then starts again on a new one.
     let native = trending_sales::native(&state);
+    // The window's start, taken once: the memo key and the sales read use
+    // the same one, so a ranking can't cross a UTC midnight.
+    let from = super::items::midnight_days_ago(top_creators_clamp_days(days));
     let mut fetched: Option<Vec<SignalSale>> = None;
     let (ranked, directory, published) = loop {
         let mut read = match priced_preflight(&state, None).await {
@@ -1878,7 +1886,7 @@ pub async fn get_top_creators(
         } else {
             None
         };
-        let key = top_creators_key(first, days, &read.key(), published.as_ref());
+        let key = top_creators_key(first, days, from, &read.key(), published.as_ref());
         let (stamp, sources) = (read.stamp(), read.sources());
         if let Some(value) = state.readers.fresh(Ttl::M15, &key) {
             // A warm ranking answers from this read's copy, so its stamp is
@@ -1896,7 +1904,7 @@ pub async fn get_top_creators(
             (None, Some(sales)) => CreatorSales::Fetched(sales),
             (None, None) => {
                 drop(read);
-                match trending_sales::subgraph_sales(&state, top_creators_clamp_days(days)).await {
+                match trending_sales::subgraph_sales_since(&state, from).await {
                     Ok(sales) => {
                         fetched = Some(sales);
                         continue;
@@ -1914,7 +1922,7 @@ pub async fn get_top_creators(
         // it; one that waits drops it first, and starts again if that fetch
         // failed.
         let mut held = Some(read);
-        match top_creators(&state, &mut held, first, days, sales).await {
+        match top_creators(&state, &mut held, first, days, from, sales).await {
             Ok(Some(data)) => {
                 // Released before the directory, which may read the pool.
                 drop(held);

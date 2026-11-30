@@ -1,5 +1,5 @@
-//! The trending signal: each network's newest sales of collection items,
-//! read from the published sales history (`shop.sale_execution`,
+//! The trending signal: each network's sales of collection items in a time
+//! window, read from the published sales history (`shop.sale_execution`,
 //! `shop.sale_asset`) on the caller's own snapshot.
 //!
 //! A sale counts when it sold a catalogue item (no LAND, estate or NAME) at
@@ -12,10 +12,13 @@
 //! stay out. The read also leaves out any asset of a trade with several, as
 //! the other published readers (`/v1/sales`) do, so a bundle never counts
 //! even if a later pricing path priced one. The window starts after
-//! midnight UTC `days` ago; each network gives its newest
-//! [`TRENDING_SALES_LIMIT`], latest log first within a block, Ethereum's
-//! before Polygon's. Each sale keeps its network, and every reader keys an
-//! item by it, since the two networks' contracts can share an address.
+//! midnight UTC `days` ago and bounds the read: each network gives every
+//! sale in it, newest first, latest log first within a block, Ethereum's
+//! before Polygon's, up to [`TRENDING_SALES_SAFETY_CAP`]. The cap guards
+//! against a runaway read, not a ranking's size; a read that reaches it
+//! keeps the newest and logs a warning. Each sale keeps its network, and
+//! every reader keys an item by it, since the two networks' contracts can
+//! share an address.
 //!
 //! Those are the collections subgraphs' `sales`, read their way, plus the
 //! trades, which those subgraphs never indexed.
@@ -32,8 +35,9 @@
 //! That is the signal of a node that serves the mainnet sales index
 //! ([`native`]). Elsewhere (a testnet, or the index off) the routes keep the
 //! collections subgraphs' `sales` ([`subgraph_sales`]: both readers needed,
-//! 10 min, the same window, cap and order, no trades), read with no
-//! connection held before their page's read, as before.
+//! 10 min, the same window and order, no trades, and at most the query's
+//! page, [`SUBGRAPH_SALES_PAGE`], per network), read with no connection held
+//! before their page's read, as before.
 
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -43,8 +47,17 @@ use sqlx::PgConnection;
 use super::chain_walk::ChainNet;
 use super::{MarketplaceState, listings, readers, sale_fold, sale_reads};
 
-/// The rows each network gives at most, newest first.
-pub const TRENDING_SALES_LIMIT: i64 = 1000;
+/// The rows each network's native read gives at most, newest first. The
+/// window bounds the read; this guards against a runaway one. It is about
+/// twice the past year's Polygon sales (~26,000 to 2026-11-30), so only a
+/// 365-day window of a much busier year reaches it, and a capped Polygon
+/// read cost about 230 ms in the measurements (DATABASE.md, "The trending
+/// signal").
+pub const TRENDING_SALES_SAFETY_CAP: i64 = 50_000;
+
+/// The rows each collections subgraph query gives at most (`first`), the
+/// subgraph's page: the signal of a node without the sales index.
+pub const SUBGRAPH_SALES_PAGE: i64 = 1000;
 
 /// The networks the signal reads, in the order their rows come.
 const NETWORKS: [ChainNet; 2] = [ChainNet::Ethereum, ChainNet::Matic];
@@ -150,7 +163,8 @@ impl Published {
     }
 
     /// The sales after `from` (unix seconds) within these publications, read
-    /// on `c`, the snapshot that took them. A publication that expires
+    /// on `c`, the snapshot that took them: the whole window, up to
+    /// [`TRENDING_SALES_SAFETY_CAP`] per network. A publication that expires
     /// during the read answers `503 sales-index`. A 500 it answers is logged
     /// where it is built ([`readers::index_read_error`]), which the suggest
     /// tiebreak relies on when it drops one without a log of its own.
@@ -158,6 +172,19 @@ impl Published {
         &self,
         c: &mut PgConnection,
         from: i64,
+    ) -> Result<Vec<SignalSale>, Response> {
+        self.sales_capped(c, from, TRENDING_SALES_SAFETY_CAP).await
+    }
+
+    /// [`Self::sales_since`], at most `cap` rows per network. A network
+    /// whose read reaches `cap` keeps its newest and logs a warning: the
+    /// window may hold older sales, left out of the ranking (a read of
+    /// exactly `cap` rows can't tell).
+    async fn sales_capped(
+        &self,
+        c: &mut PgConnection,
+        from: i64,
+        cap: i64,
     ) -> Result<Vec<SignalSale>, Response> {
         let mut out = Vec::new();
         for (net, published) in &self.nets {
@@ -167,10 +194,18 @@ impl Published {
                 .bind(from)
                 .bind(listings::mana_token(net.chain_id()))
                 .bind(net.chain_id())
-                .bind(TRENDING_SALES_LIMIT)
+                .bind(cap)
                 .fetch_all(&mut *c)
                 .await
                 .map_err(readers::index_read_error)?;
+            if super::casts::len_i64(rows.len()) >= cap {
+                tracing::warn!(
+                    network = net.db_name(),
+                    from,
+                    cap,
+                    "the trending signal's read reached its safety cap; the window's older sales may have been left out"
+                );
+            }
             out.extend(rows);
         }
         self.ensure_fresh()?;
@@ -248,26 +283,28 @@ query recentSales($from: BigInt!, $first: Int!) {
 
 /// The signal of a node without the mainnet sales index: the last `days`
 /// of `sales` on both collections subgraphs (each required), at most
-/// [`TRENDING_SALES_LIMIT`] per network, memoized 10 min. A row keeps an
+/// [`SUBGRAPH_SALES_PAGE`] per network, memoized 10 min. A row keeps an
 /// empty contract or item when the subgraph has none; the readers skip
 /// those as they did. An external call: made with no connection held.
 pub async fn subgraph_sales(
     state: &MarketplaceState,
     days: i64,
 ) -> Result<Vec<SignalSale>, Response> {
+    subgraph_sales_since(state, super::items::midnight_days_ago(days)).await
+}
+
+/// [`subgraph_sales`] after `from` (unix seconds), a window's start the
+/// caller took once.
+pub async fn subgraph_sales_since(
+    state: &MarketplaceState,
+    from: i64,
+) -> Result<Vec<SignalSale>, Response> {
     let urls = readers::require_both_collections(state)?;
-    let from = super::items::midnight_days_ago(days);
     let mut out = Vec::new();
     for (network, url) in urls {
         let key = format!("sales:{}:{from}", network.db_name());
         let data = readers::cached(state, readers::Ttl::M10, key, || async {
-            readers::query(
-                state,
-                url,
-                SUBGRAPH_SALES,
-                json!({ "from": from.to_string(), "first": TRENDING_SALES_LIMIT }),
-            )
-            .await
+            readers::query(state, url, SUBGRAPH_SALES, subgraph_variables(from)).await
         })
         .await
         .map_err(|e| readers::upstream_failed("/v1/trendings", &e))?;
@@ -284,6 +321,12 @@ pub async fn subgraph_sales(
         }));
     }
     Ok(out)
+}
+
+/// The subgraph query's variables for the sales after `from`: its page,
+/// [`SUBGRAPH_SALES_PAGE`], whatever the window holds.
+fn subgraph_variables(from: i64) -> Value {
+    json!({ "from": from.to_string(), "first": SUBGRAPH_SALES_PAGE })
 }
 
 fn published_error(error: anyhow::Error) -> Response {
@@ -401,6 +444,8 @@ mod tests {
     /// with no item ID, its token's Issue naming the item) over the seeded
     /// catalogue: for each window, the signal is the rows the subgraph query
     /// returned for it, in its order, a tie on the timestamp latest log first.
+    /// No window here holds more than the subgraph's page, so the native
+    /// read, bounded by the window alone, takes the same rows.
     #[tokio::test]
     async fn the_signal_is_the_subgraphs_sales_on_captured_fixtures() {
         use super::super::trending_parity_tests::{
@@ -424,7 +469,6 @@ mod tests {
                     sales
                         .iter()
                         .filter(move |s| s.net == net && s.time > from)
-                        .take(1000)
                         .map(|s| SignalSale {
                             network: s.net.db_name().to_string(),
                             contract_address: s.contract.clone(),
@@ -632,10 +676,11 @@ mod tests {
         pool.close().await;
     }
 
-    /// Each network gives its newest 1,000, Ethereum's first; a block's
-    /// sales come latest log first, a log's assets latest first.
+    /// Each network gives its whole window, past the subgraph's 1,000,
+    /// Ethereum's first; a block's sales come latest log first, a log's
+    /// assets latest first.
     #[tokio::test]
-    async fn each_network_gives_its_newest_thousand() {
+    async fn each_network_gives_its_whole_window() {
         let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
             return;
         };
@@ -670,12 +715,101 @@ mod tests {
         let got = read(&state(&pool, true), &pool, from).await.unwrap();
         let items: Vec<&str> = got.iter().map(|s| s.item_id.as_str()).collect();
         assert_eq!(&items[..4], ["9003", "9002", "9001", "9000"]);
-        assert_eq!(items.len(), 4 + 1000);
+        assert_eq!(items.len(), 4 + 1001);
         assert_eq!(items[4], "1000", "the newest Polygon sale");
-        assert_eq!(items[4 + 999], "1", "the oldest of the newest 1,000");
+        assert_eq!(items[4 + 1000], "0", "the oldest, past the newest 1,000");
         let distinct: BTreeSet<&str> = items.iter().copied().collect();
         assert_eq!(distinct.len(), items.len());
         pool.close().await;
+    }
+
+    /// What a test's thread logs, as text.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Captured {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    /// A read that reaches the safety cap keeps each network's newest `cap`
+    /// sales and logs one warning for that network, with the window's start
+    /// and the cap. A network under the cap, one row short, logs nothing.
+    #[tokio::test]
+    async fn a_read_that_reaches_the_cap_keeps_the_newest_and_warns() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let now = Utc::now().timestamp() - 60;
+        for i in 0..5i64 {
+            let s = sale(
+                ChainNet::Matic,
+                1 + i,
+                0,
+                now - 10 + i,
+                "store",
+                &i.to_string(),
+            );
+            insert(&pool, &s).await;
+        }
+        for i in 0..2i64 {
+            let item = (100 + i).to_string();
+            insert(
+                &pool,
+                &sale(ChainNet::Ethereum, 1 + i, 0, now - 10 + i, "order", &item),
+            )
+            .await;
+        }
+        for net in ChainNet::ALL {
+            publish(&pool, net, 100).await;
+        }
+        let logs = Captured::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .finish();
+        let _logging = tracing::subscriber::set_default(subscriber);
+        let state = state(&pool, true);
+        let mut c = pool.acquire().await.unwrap();
+        let published = published(&state, &mut c).await.unwrap();
+        let from = week();
+        let got = published.sales_capped(&mut c, from, 3).await.unwrap();
+        let items: Vec<&str> = got.iter().map(|s| s.item_id.as_str()).collect();
+        assert_eq!(items, ["101", "100", "4", "3", "2"]);
+        let text = logs.text();
+        let warnings: Vec<&str> = text.lines().filter(|l| l.contains("safety cap")).collect();
+        assert_eq!(warnings.len(), 1, "{text}");
+        assert!(
+            warnings[0].contains("matic")
+                && warnings[0].contains(&format!("from={from}"))
+                && warnings[0].contains("cap=3"),
+            "{text}"
+        );
+        drop(c);
+        pool.close().await;
+    }
+
+    /// The subgraph signal asks for the subgraph's page, whatever the window.
+    #[test]
+    fn the_subgraph_query_asks_for_its_page() {
+        assert_eq!(
+            subgraph_variables(5),
+            serde_json::json!({ "from": "5", "first": 1000 })
+        );
     }
 
     /// A disabled index, a network without a publication, a stale one and a

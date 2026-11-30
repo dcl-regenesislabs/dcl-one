@@ -1,19 +1,19 @@
-use std::marker::PhantomData;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use bevy::log::{debug, error, warn};
-use common::rpc::{RpcCall, RpcEventSender, RpcStreamReceiver};
+use common::rpc::{RpcCall, RpcEventSender};
 use serde::Serialize;
 
-use dcl_types::RpcCalls;
-
-use super::{runtime::player_language, State};
+use super::{
+    runtime::player_language,
+    subscription::{self, Admission, Subscription},
+    State,
+};
 
 const MAX_NETWORK_MESSAGE_QUEUE: usize = 1024;
 
-struct EventReceiver<T: EventType> {
-    inner: RpcStreamReceiver<String>,
-    _p: PhantomData<fn() -> T>,
-}
+#[derive(Default)]
+struct EventSubscriptions(HashMap<&'static str, Subscription<String>>);
 
 trait EventType {
     fn label() -> &'static str;
@@ -52,26 +52,42 @@ struct LocaleChangedBody {
 }
 
 pub fn op_subscribe(state: &mut impl State, id: &str) -> Result<(), anyhow::Error> {
+    subscribe(state, id).map(|_| ())
+}
+
+pub async fn op_subscribe_checked(
+    state: Rc<RefCell<impl State>>,
+    id: String,
+) -> anyhow::Result<()> {
+    let admission = subscribe(&mut *state.borrow_mut(), &id)?;
+    let Some(admission) = admission else {
+        return Ok(());
+    };
+    let result = admission.wait().await;
+    let mut state = state.borrow_mut();
+    let events = &mut state.borrow_mut::<EventSubscriptions>().0;
+    if let Some(event) = events.get_mut(id.as_str()) {
+        if event.is_pending(&admission) {
+            if result.is_ok() {
+                event.admission = None;
+            } else {
+                events.remove(id.as_str());
+            }
+        }
+    }
+    result
+}
+
+fn subscribe(state: &mut impl State, id: &str) -> anyhow::Result<Option<Rc<Admission>>> {
     macro_rules! register {
-        ($id: expr, $state: expr, $marker: ty, $call: expr) => {{
-            if id == <$marker as EventType>::label() {
-                if $state.has::<EventReceiver<$marker>>() {
-                    // already subscribed
-                    return Ok(());
-                }
-                let (sx, rx) = RpcEventSender::channel();
-
-                // propagate failure without storing the receiver, so the scene observes the
-                // error and a later resubscribe isn't blocked by the already-subscribed check
-                #[allow(clippy::redundant_closure_call)]
-                state.borrow_mut::<RpcCalls>().push($call(sx))?;
-
-                state.put(EventReceiver::<$marker> {
-                    inner: rx,
-                    _p: Default::default(),
-                });
-                debug!("subscribed to {}", <$marker as EventType>::label());
-                return Ok(());
+        ($id:expr, $state:expr, $marker:ty, $call:expr) => {{
+            if $id == <$marker as EventType>::label() {
+                return register_event(
+                    $state,
+                    <$marker as EventType>::label(),
+                    RpcEventSender::channel,
+                    $call,
+                );
             }
         }};
     }
@@ -106,19 +122,12 @@ pub fn op_subscribe(state: &mut impl State, id: &str) -> Result<(), anyhow::Erro
 
     // MessageBus carries untrusted peer traffic, so use a tighter bound than the default event channel.
     if id == <MessageBus as EventType>::label() {
-        if state.has::<EventReceiver<MessageBus>>() {
-            return Ok(());
-        }
-        let (sender, rx) = RpcEventSender::channel_with_capacity(MAX_NETWORK_MESSAGE_QUEUE);
-        state
-            .borrow_mut::<RpcCalls>()
-            .push(RpcCall::SubscribeMessageBus { sender })?;
-        state.put(EventReceiver::<MessageBus> {
-            inner: rx,
-            _p: Default::default(),
-        });
-        debug!("subscribed to {}", <MessageBus as EventType>::label());
-        return Ok(());
+        return register_event(
+            state,
+            <MessageBus as EventType>::label(),
+            || RpcEventSender::channel_with_capacity(MAX_NETWORK_MESSAGE_QUEUE),
+            |sender| RpcCall::SubscribeMessageBus { sender },
+        );
     }
 
     if id == "localeChanged" {
@@ -127,11 +136,34 @@ pub fn op_subscribe(state: &mut impl State, id: &str) -> Result<(), anyhow::Erro
             let current = player_language(&*state);
             state.put(LastLocale(current));
         }
-        return Ok(());
+        return Ok(None);
     }
 
     warn!("subscribe to unrecognised event {id}");
-    Ok(())
+    Ok(None)
+}
+
+fn register_event(
+    state: &mut impl State,
+    id: &'static str,
+    channel: impl FnOnce() -> (RpcEventSender, common::rpc::RpcStreamReceiver<String>),
+    call: impl FnOnce(RpcEventSender) -> RpcCall,
+) -> anyhow::Result<Option<Rc<Admission>>> {
+    if let Some(event) = state
+        .try_borrow::<EventSubscriptions>()
+        .and_then(|events| events.0.get(id))
+    {
+        return Ok(event.admission.clone());
+    }
+    let (sender, receiver) = channel();
+    let event = subscription::register(state, sender, receiver, call)?;
+    let admission = event.admission.clone();
+    if !state.has::<EventSubscriptions>() {
+        state.put(EventSubscriptions::default());
+    }
+    state.borrow_mut::<EventSubscriptions>().0.insert(id, event);
+    debug!("subscribed to {id}");
+    Ok(admission)
 }
 
 pub fn op_unsubscribe(state: &mut impl State, id: &str) {
@@ -141,7 +173,9 @@ pub fn op_unsubscribe(state: &mut impl State, id: &str) {
         ($id: expr, $state: expr, $marker: ty) => {{
             if id == <$marker as EventType>::label() {
                 // removing the receiver will cause the sender to error so it can be cleaned up at the sender side
-                state.try_take::<EventReceiver<$marker>>();
+                if let Some(events) = $state.try_borrow_mut::<EventSubscriptions>() {
+                    events.0.remove($id);
+                }
                 return;
             }
         }};
@@ -184,8 +218,12 @@ pub fn op_send_batch(state: &mut impl State) -> Vec<Event> {
 
     macro_rules! poll {
         ($state: expr, $marker: ty, $id: expr) => {{
-            if let Some(receiver) = state.try_borrow_mut::<EventReceiver<$marker>>() {
-                while let Ok(event_data) = receiver.inner.try_recv() {
+            if let Some(event) = $state
+                .try_borrow_mut::<EventSubscriptions>()
+                .and_then(|events| events.0.get_mut(<$marker as EventType>::label()))
+                .filter(|event| event.admission.is_none())
+            {
+                while let Ok(event_data) = event.receiver.try_recv() {
                     debug!(
                         "received {} event [{}]",
                         <$marker as EventType>::label(),

@@ -4,7 +4,7 @@
 import { useId, useState, type ReactNode } from 'react'
 
 import { t } from '../../../shop/discovery/intl'
-import type { FilterStatus } from '../../../shop/discovery/lib/itemsGrid'
+import type { FilterStatus } from '../../../shop/discovery/lib/urlFilters'
 import { CATEGORIES, subCategoryLabel } from '../../../shop/discovery/lib/categories'
 import {
   PRICE_SLIDER_MAX,

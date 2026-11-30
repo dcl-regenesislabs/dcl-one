@@ -6,14 +6,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 
-import { Button, ShopSkeletonCards } from "@dcl/one-ui";
+import { Button, Pager, ShopSkeletonCards } from "@dcl/one-ui";
 import { SHOP_BASE } from "../../routes";
 import AssetCard from "../components/AssetCard";
 import BrowseLayout from "../components/BrowseLayout";
 import FilterBar, { RARITIES, type FilterChip } from "../components/FilterBar";
 import Filters, { type FilterStatus } from "../components/Filters";
 import IndexNotice from "../components/IndexNotice";
-import Pager from "../components/Pager";
 import { useCollectionName, useCreatorNames } from "../components/PickerFilters";
 import LoadMore from "../components/LoadMore";
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
@@ -238,7 +237,7 @@ export default function Items({ contracts, hideNames = false, seo, lockStatus, p
             {!paginated ? <LoadMore hasNextPage={infinite.hasNextPage} isFetching={infinite.isFetchingNextPage} isError={infinite.isFetchNextPageError} onLoadMore={infinite.fetchNextPage} /> : null}
           </>
         )}
-        {paginated && !correctingPage ? <Pager page={page} pages={Math.max(pages, page + 1)} label={t("overview.carouselPages", { title: t("nav.collectibles") })} onPage={pickPage} /> : null}
+        {paginated && !correctingPage ? <Pager variant="catalogue" previousLabel={t("overview.previous")} nextLabel={t("overview.next")} page={page} count={Math.max(pages, page + 1)} label={t("overview.carouselPages", { title: t("nav.collectibles") })} onChange={pickPage} /> : null}
       </BrowseLayout>
     </div>
   );

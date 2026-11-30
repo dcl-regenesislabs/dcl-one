@@ -9299,6 +9299,14 @@
         {
           "name": "Pager.tsx",
           "kind": "regular"
+        },
+        {
+          "name": "pageWindow.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "pageWindow.ts",
+          "kind": "regular"
         }
       ]
     },
@@ -17520,11 +17528,15 @@
     },
     {
       "path": "library/ui/components/Pager/Pager.module.css",
-      "sha256": "a2ade0771038d4ccfdf461016df028aa8ee26d702a48c039c1601a148dea737a"
+      "sha256": "17cd6b1431c474d7f568e8b4745ba75d3e986a01924c3e3d2065dbd38fea4482"
     },
     {
       "path": "library/ui/components/Pager/Pager.tsx",
-      "sha256": "7934a4bc7f94e7487194729d02525ed78cfd5440dc5d92797b40cf89088fb88a"
+      "sha256": "729c117bf5682c98ccef47eedac3ba71e90a28c37a69e184c32266ad492cc14a"
+    },
+    {
+      "path": "library/ui/components/Pager/pageWindow.ts",
+      "sha256": "d03754098ac71147f14c76947a56bbcfa34fc607964d7553eaf5f9e21a4321bf"
     },
     {
       "path": "library/ui/components/PaginationDots/PaginationDots.module.css",
@@ -65908,6 +65920,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/components/Pager/Pager.tsx",
+      "to": "library/ui/components/Pager/pageWindow.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/Pager/Pager.tsx",
+      "to": "library/ui/components/Pager/pageWindow.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/Pager/Pager.tsx",
+      "to": "library/ui/components/Pager/pageWindow.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/components/PaginationDots/PaginationDots.tsx",
       "to": "library/ui/components/PaginationDots/PaginationDots.module.css",
       "kind": "native:runtime"
@@ -73230,6 +73257,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/components/Pager/Pager.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/components/Pager/pageWindow.ts",
       "kind": "type"
     },
     {

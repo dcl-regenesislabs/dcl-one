@@ -24,3 +24,10 @@
 .steps li[data-state='active'] {
   font-weight: 700;
 }
+
+@media (max-width: 768px) {
+  .actions {
+    flex-direction: column-reverse;
+    gap: 0.9375rem;
+  }
+}

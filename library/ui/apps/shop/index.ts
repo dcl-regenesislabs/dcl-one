@@ -47,4 +47,4 @@ export { ShopFittingRoom } from './ShopFittingRoom'
 
 export { ShopLandCard } from './ShopPropertyCards'
 export { ShopNameCard } from './ui/ShopNameCard'
-export { ShopSellForm } from './ShopSellForm'
+export { ShopSellForm, ShopRemoveListingActions } from './ShopSellForm'

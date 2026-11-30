@@ -148,3 +148,24 @@ export function ShopSellForm(props: SellFormProps) {
     </>
   )
 }
+
+export function ShopRemoveListingActions({
+  busy = false,
+  onBack,
+  onConfirm
+}: {
+  busy?: boolean
+  onBack: () => void
+  onConfirm?: () => void
+}) {
+  return (
+    <div className={styles.actions}>
+      <Button size="md" variant="secondaryLight" disabled={busy} onClick={onBack}>
+        Cancel
+      </Button>
+      <Button size="md" tone="danger" disabled={busy || !onConfirm} onClick={onConfirm}>
+        {busy ? 'Removing…' : 'Confirm'}
+      </Button>
+    </div>
+  )
+}

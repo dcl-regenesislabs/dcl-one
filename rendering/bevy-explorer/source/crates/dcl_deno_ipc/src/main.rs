@@ -84,10 +84,11 @@ fn main() -> Result<()> {
 
     let mut args = env::args().skip(1);
     let name_str = args.next().expect("No socket name provided");
-    let name = name_str.to_fs_name::<GenericFilePath>()?;
     if let Some(arg) = args.next() {
         panic!("unknown argument {arg}");
     }
+
+    let name = name_str.to_fs_name::<GenericFilePath>()?;
 
     // connect ipc stream
     let stream = rt.block_on(async move { Stream::connect(name).await.unwrap() });

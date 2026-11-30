@@ -44,3 +44,6 @@ export {
   ShopInventorySearch
 } from './ShopInventory'
 export { ShopFittingRoom } from './ShopFittingRoom'
+
+export { ShopLandCard } from './ShopPropertyCards'
+export { ShopNameCard } from './ui/ShopNameCard'

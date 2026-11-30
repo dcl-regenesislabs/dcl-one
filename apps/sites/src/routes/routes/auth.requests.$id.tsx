@@ -13,7 +13,10 @@ import { data, useLoaderData } from "react-router";
 import { useAuth } from "@/data/lib/auth/context";
 import { isIdentityExpired } from "@/data/lib/auth/expiry";
 import { getIdentity } from "@/data/lib/auth/session";
+import { magicApiKey } from "@/data/lib/auth/magic-config";
+import { hasMagicSession, magicClient } from "@/data/lib/auth/magic-session";
 import { signInKindFor } from "@/data/lib/auth/signin-kind";
+import { getThirdwebSession, makeInAppSigner } from "@/data/lib/auth/thirdweb";
 import { formatUntrustedLabel } from "@/data/lib/auth/untrusted-label";
 import {
   connectWallet,
@@ -21,6 +24,8 @@ import {
   hasWallet,
   selectWallet,
   walletProvider,
+  WalletError,
+  type Eip1193Provider,
 } from "@/data/lib/auth/wallet";
 
 import {
@@ -56,6 +61,16 @@ import {
 } from "../lib/auth-message-scroll";
 import { runExclusive } from "../lib/auth-reentrancy";
 import {
+  approvalSignerFor,
+  failureCode,
+  inAppRequestProvider,
+  magicRequestProvider,
+  UNSUPPORTED_METHOD,
+  type ApprovalSigner,
+  type SessionFacts,
+  type SignGuard,
+} from "../lib/auth-request-signer";
+import {
   RPC_USER_REJECTED,
   approveBlocked,
   buildWalletRequest,
@@ -78,6 +93,7 @@ import { MALICIOUS_REQUEST_TITLE, requestWarnings } from "../lib/auth-request-wa
 import {
   escapeUnreadableTypedDataText,
   sanitizeTypedDataForDisplay,
+  MAX_DISPLAYED_TYPED_DATA_CHARS,
   truncateForDisplay,
 } from "../lib/auth-typed-data-escape";
 
@@ -159,62 +175,76 @@ const UNVERIFIABLE_NOTICE: Record<UnverifiableReason, string> = {
     "This page can't preview what this transaction will do with your assets. Only send it if you trust the app that requested it.",
 };
 
-function typedDataDetail(value: unknown): string {
+// The payload as the card would show it whole; `shown` then cuts it to what the page can display.
+function typedDataText(value: unknown): string {
   if (typeof value === "string") {
     try {
-      return truncateForDisplay(
-        JSON.stringify(sanitizeTypedDataForDisplay(JSON.parse(value)), null, 2),
-      );
+      return JSON.stringify(sanitizeTypedDataForDisplay(JSON.parse(value)), null, 2);
     } catch {
-      return truncateForDisplay(escapeUnreadableTypedDataText(value));
+      return escapeUnreadableTypedDataText(value);
     }
   }
-  return truncateForDisplay(JSON.stringify(sanitizeTypedDataForDisplay(value), null, 2));
+  return JSON.stringify(sanitizeTypedDataForDisplay(value), null, 2);
 }
 
-function messageDetail(params: unknown[]): string {
-  return truncateForDisplay(JSON.stringify(sanitizeTypedDataForDisplay(params), null, 2));
+function messageParamsText(params: unknown[]): string {
+  return JSON.stringify(sanitizeTypedDataForDisplay(params), null, 2);
 }
 
 const MAX_LISTED_DROPPED_FIELDS = 3;
 
-function droppedFieldsNote(dropped: string[]): string {
+function droppedFieldsText(dropped: string[]): string {
   const listed = dropped
     .slice(0, MAX_LISTED_DROPPED_FIELDS)
     .map((name) => formatUntrustedLabel(name));
   const rest = dropped.length - listed.length;
-  return truncateForDisplay(
-    `Not sent to the wallet: ${listed.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`,
-  );
+  return `Not sent to the wallet: ${listed.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
 }
 
-type RequestSummary = { title: string; detail: string; note?: string };
+/**
+ * What the card shows of a request. `truncated`: the page cut the detail or the note short, measured on the whole text
+ * before cutting (never read back from what is shown, which a message could imitate).
+ */
+type RequestSummary = { title: string; detail: string; note?: string; truncated: boolean };
 
 export function describeRequest(request: ReadyRequest): RequestSummary {
+  let truncated = false;
+  const shown = (text: string): string => {
+    if (text.length > MAX_DISPLAYED_TYPED_DATA_CHARS) truncated = true;
+    return truncateForDisplay(text);
+  };
   switch (request.method) {
     case "personal_sign": {
       const message = decodeSignatureMessage(request.params[0]);
-      if (message === null) return { title: "Sign a message", detail: messageDetail(request.params) };
-      return {
-        title: "Sign a message",
-        detail: isOpaqueSignatureMessage(message)
-          ? truncateForDisplay(escapeUnreadableTypedDataText(message))
-          : truncateForDisplay(message),
-      };
+      const detail =
+        message === null
+          ? shown(messageParamsText(request.params))
+          : shown(isOpaqueSignatureMessage(message) ? escapeUnreadableTypedDataText(message) : message);
+      return { title: "Sign a message", detail, truncated };
     }
     case "eth_signTypedData_v3":
-    case "eth_signTypedData_v4":
-      return { title: "Sign typed data", detail: typedDataDetail(request.params[1]) };
+    case "eth_signTypedData_v4": {
+      const detail = shown(typedDataText(request.params[1]));
+      return { title: "Sign typed data", detail, truncated };
+    }
     case "eth_sendTransaction": {
-      const { shown, dropped } = previewTransaction(request.params);
-      return {
-        title: "Send a transaction",
-        detail: JSON.stringify(shown, null, 2),
-        note: dropped.length > 0 ? droppedFieldsNote(dropped) : undefined,
-      };
+      const { shown: fields, dropped } = previewTransaction(request.params);
+      const note = dropped.length > 0 ? shown(droppedFieldsText(dropped)) : undefined;
+      return { title: "Send a transaction", detail: JSON.stringify(fields, null, 2), note, truncated };
     }
   }
 }
+
+/**
+ * Whether the card could not show the whole request: an account the page signs for has no wallet window to show the
+ * rest, so it can't approve what the card cut short.
+ */
+export function previewIncomplete(request: ReadyRequest): boolean {
+  return describeRequest(request).truncated;
+}
+
+const TOO_LARGE_FOR_PAGE =
+  "This request is too large to show here in full, so this account can't approve it from this page.";
 
 function formatCountdown(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -347,6 +377,48 @@ export default function AuthRequestRoute() {
   return <AuthRequestPage key={loaded.id} loaded={loaded} />;
 }
 
+/** What decides who signs an approval: this site's session and how it signed in. */
+function sessionFacts(): SessionFacts {
+  return {
+    identity: getIdentity(),
+    kind: signInKindFor,
+    inAppSessionFor: (account) => getThirdwebSession()?.address.toLowerCase() === account.toLowerCase(),
+    hasMagicSession,
+  };
+}
+
+/** The wallet an email or social account approves with: the in-app signer, or Magic's provider. */
+async function accountProvider(
+  signer: Exclude<ApprovalSigner, { kind: "browser" }>,
+  beforeSign: SignGuard,
+): Promise<Eip1193Provider> {
+  if (signer.kind === "in-app") {
+    const session = getThirdwebSession();
+    if (!session || session.address.toLowerCase() !== signer.account) {
+      throw new Error("Your sign-in on this site has ended. Sign in again, then reopen this link.");
+    }
+    // The in-app session's token signs: it must still be this browser's when the signature is made.
+    const stillThisSession: SignGuard = () => {
+      beforeSign();
+      const now = getThirdwebSession();
+      if (now?.token !== session.token || now.address.toLowerCase() !== signer.account) throw sessionChanged();
+    };
+    return inAppRequestProvider(
+      signer.account,
+      makeInAppSigner({ token: session.token, walletAddress: session.address }),
+      stillThisSession,
+    );
+  }
+  const apiKey = magicApiKey();
+  if (!apiKey) throw new Error("Social sign-in is not configured on this site.");
+  const client = await magicClient(apiKey);
+  return magicRequestProvider(signer.account, client, beforeSign);
+}
+
+function sessionChanged(): WalletError {
+  return new WalletError("Your sign-in on this site changed before signing. Sign in again, then reopen this link.", 4100);
+}
+
 function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   const [phase, setPhase] = useState<Phase>(() => {
     if (loaded.isDeepLink) {
@@ -380,6 +452,12 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   const isReviewedRef = useRef(true);
   const authApi = useMemo(() => authApiClient(loaded.authApiUrl), [loaded.authApiUrl]);
   const { disconnect } = useAuth();
+  // Whether the page signs this request for the site's own email or social account: read again on each tick of the
+  // request's countdown, so a session that ends while the card is open stops saying so.
+  const signsInPage = useMemo(
+    () => request !== null && approvalSignerFor(request.sender ?? null, sessionFacts()).kind !== "browser",
+    [request, remaining],
+  );
 
   useEffect(() => {
     isReviewedRef.current = true;
@@ -468,11 +546,38 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       setError(null);
       setPhase("signing");
 
+      // An email or social account signs here, with the site's session; any other account in a browser wallet.
+      const signer = approvalSignerFor(request.sender ?? null, sessionFacts());
+      if (signer.kind !== "browser" && previewIncomplete(request)) {
+        await authApi.reportOutcome(loaded.id, {
+          sender: signer.account,
+          error: { code: UNSUPPORTED_METHOD, message: TOO_LARGE_FOR_PAGE },
+        });
+        setError(TOO_LARGE_FOR_PAGE);
+        setPhase("error");
+        return;
+      }
+      // The last check before a page-signed signature: the reviewed request, still alive, for the same account the site
+      // is still signed in as. The waits before the signature (the validation recheck, Magic's session) leave time for
+      // any of them to change.
+      const beforeSign: SignGuard = () => {
+        if (!isReviewedRef.current) throw new WalletError("The request changed before it was signed. Reopen the link.", 4100);
+        if (isRequestExpired(request.expiration)) throw new WalletError("This request expired before it was signed.", 4100);
+        const now = approvalSignerFor(request.sender ?? null, sessionFacts());
+        if (signer.kind === "browser" || now.kind !== signer.kind || now.account !== signer.account) throw sessionChanged();
+      };
       let sender: string;
+      let provider: Eip1193Provider;
       try {
-        const rdns = RDNS_BY_METHOD[loaded.loginMethod.toLowerCase()] ?? null;
-        selectWallet(rdns);
-        sender = (await getConnectedAddress()) ?? (await connectWallet());
+        if (signer.kind === "browser") {
+          const rdns = RDNS_BY_METHOD[loaded.loginMethod.toLowerCase()] ?? null;
+          selectWallet(rdns);
+          sender = (await getConnectedAddress()) ?? (await connectWallet());
+          provider = walletProvider();
+        } else {
+          sender = signer.account;
+          provider = await accountProvider(signer, beforeSign);
+        }
       } catch (err) {
         setError((err as Error)?.message ?? "Couldn't connect your wallet.");
         setPhase("ready");
@@ -500,7 +605,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
         setMustValidate(false);
       }
 
-      if (!isSameAccount(await getConnectedAddress().catch(() => null), sender)) {
+      if (signer.kind === "browser" && !isSameAccount(await getConnectedAddress().catch(() => null), sender)) {
         setExpectedAccount(sender);
         setPhase("different_account");
         return;
@@ -514,7 +619,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
 
       let executed = false;
       try {
-        const result = await walletProvider().request(wallet.request);
+        const result = await provider.request(wallet.request);
         executed = true;
         setPhase("done");
         const res = await authApi.postOutcome(loaded.id, { sender, result });
@@ -539,7 +644,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
           return;
         }
         const message = (err as Error)?.message ?? "The wallet couldn't complete the request.";
-        await authApi.reportOutcome(loaded.id, { sender, error: { code: 999, message } });
+        await authApi.reportOutcome(loaded.id, { sender, error: { code: failureCode(err), message } });
         setError(message);
         setPhase("error");
       }
@@ -561,7 +666,9 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
 
     await runExclusive(isDenyingRef, async () => {
       setPhase("denied");
-      const sender = denialSender(request, await getConnectedAddress().catch(() => null));
+      const signer = approvalSignerFor(request.sender ?? null, sessionFacts());
+      const connected = signer.kind === "browser" ? await getConnectedAddress().catch(() => null) : signer.account;
+      const sender = denialSender(request, connected);
       if (sender) {
         await authApi
           .postOutcome(loaded.id, {
@@ -850,6 +957,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       error={error}
       isSigning={phase === "signing"}
       walletDetected={walletName !== null}
+      signsInPage={signsInPage}
       onApprove={onApprove}
       onDeny={onDeny}
     />
@@ -869,6 +977,8 @@ type ApprovalCardProps = {
   error: string | null;
   isSigning: boolean;
   walletDetected: boolean;
+  /** The page signs for this account (an email or social sign-in), so there is no wallet window to wait for. */
+  signsInPage?: boolean;
   onApprove: () => void;
   onDeny: () => void;
 };
@@ -886,10 +996,12 @@ export function ApprovalCard({
   error,
   isSigning,
   walletDetected,
+  signsInPage = false,
   onApprove,
   onDeny,
 }: ApprovalCardProps) {
   const summary = useMemo(() => describeRequest(request), [request]);
+  const tooLargeForPage = signsInPage && summary.truncated;
   const isTransaction = request.method === "eth_sendTransaction";
   const blocked = approveBlocked({
     isSigning,
@@ -1022,14 +1134,26 @@ export function ApprovalCard({
         </p>
       ) : null}
 
-      <button style={button} onClick={onApprove} disabled={blocked || ackBlocked}>
-        {isSigning ? "Waiting for your wallet\u{2026}" : "Approve in wallet"}
+      {tooLargeForPage ? (
+        <p style={{ ...subtle, color: "#ff5c77", marginTop: 12 }} role="note">
+          {TOO_LARGE_FOR_PAGE}
+        </p>
+      ) : null}
+
+      <button style={button} onClick={onApprove} disabled={blocked || ackBlocked || tooLargeForPage}>
+        {signsInPage
+          ? isSigning
+            ? "Signing\u{2026}"
+            : "Approve"
+          : isSigning
+            ? "Waiting for your wallet\u{2026}"
+            : "Approve in wallet"}
       </button>
       <button style={denyButton} onClick={onDeny} disabled={isSigning}>
         Deny
       </button>
 
-      {!walletDetected ? (
+      {!walletDetected && !signsInPage ? (
         <p style={{ ...subtle, fontSize: 13, marginTop: 12 }}>
           No wallet detected in this browser. Approving will prompt you to connect one.
         </p>

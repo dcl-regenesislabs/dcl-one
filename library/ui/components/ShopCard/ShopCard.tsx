@@ -89,6 +89,8 @@ export type ShopCardProps = {
   linkComponent?: ShopCardLinkComponent
   /** Without `href`, the whole card is a toggle button that calls this. */
   onSelect?: () => void
+  /** Disables both targets of a selectable card when the selection limit is reached. */
+  selectDisabled?: boolean
   selected?: boolean
   /**
    * `shop` is the in-world Shop's card: one meta row, actions on hover or focus. `catalogue` is a web
@@ -145,6 +147,7 @@ export function ShopCard({
   linkLabel,
   linkComponent: LinkComponent,
   onSelect,
+  selectDisabled = false,
   selected = false,
   variant = 'shop',
   headingLevel,
@@ -172,7 +175,7 @@ export function ShopCard({
       {name}
     </Anchor>
   ) : onSelect ? (
-    <button type="button" className={styles.control} aria-pressed={selected} onClick={onSelect}>
+    <button type="button" className={styles.control} aria-pressed={selected} disabled={selectDisabled} onClick={onSelect}>
       {name}
     </button>
   ) : (
@@ -186,6 +189,7 @@ export function ShopCard({
       className={styles.hit}
       tabIndex={-1}
       aria-hidden="true"
+      disabled={selectDisabled}
       onClick={onSelect}
     />
   ) : null
@@ -195,6 +199,7 @@ export function ShopCard({
       className={classes}
       aria-label={label}
       data-testid={testId}
+      data-disabled={onSelect && selectDisabled || undefined}
       data-rarity={tint}
       data-compact={compactAction != null || undefined}
     >

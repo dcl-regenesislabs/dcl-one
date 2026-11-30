@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
-import { Button, EmptyState, Modal, ShopOutfitStudioList, Spinner } from "@dcl/one-ui";
+import { Button, EmptyState, Modal, ShopOutfitItemPicker, ShopOutfitStudioList, Spinner } from "@dcl/one-ui";
 import { CardLink } from "@ui/shop/discovery/components/CardLink";
 import { isShopApiError } from "@shop/api/client";
 import { BASE_FEMALE, BASE_MALE } from "@shop/detail/lib/bodyShape";
@@ -79,10 +79,6 @@ const COPY = {
   remove: "Remove",
   playsInPreview: "Plays in preview",
   needsWearable: "Add at least one wearable to publish.",
-  pickerCategory: "What to browse",
-  searchWearables: "Search wearables…",
-  searchEmotes: "Search emotes…",
-  noResults: "No results",
   gradient: "Background colors",
   gradientTop: "Top",
   gradientBottom: "Bottom",
@@ -104,7 +100,6 @@ const COPY = {
   retry: "Try again",
   unavailable: "No longer available",
   totalPrice: "Total price",
-  loadMore: "Load more",
 };
 
 const THUMB_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -704,66 +699,19 @@ function OutfitItemPicker({ selectedKeys, onPick, canPick }: { selectedKeys: Rea
     return true;
   });
   const total = q.data?.total ?? 0;
-  const searchLabel = category === "emote" ? COPY.searchEmotes : COPY.searchWearables;
-
   return (
-    <div className="shop-studio__picker" data-testid="outfit-picker">
-      <div className="shop-studio__cats" role="group" aria-label={COPY.pickerCategory} data-testid="outfit-picker-category">
-        {(["wearable", "emote"] as const).map((key) => (
-          <button
-            key={key}
-            type="button"
-            className="shop-studio__cat"
-            data-selected={category === key || undefined}
-            aria-pressed={category === key}
-            onClick={() => {
-              setCategory(key);
-              setQuery("");
-            }}
-          >
-            {key === "wearable" ? "Wearables" : "Emotes"}
-          </button>
-        ))}
-      </div>
-      <label className="shop-studio__search">
-        <Icon name="search" size={16} />
-        <input value={query} placeholder={searchLabel} aria-label={searchLabel} onChange={(e) => setQuery(e.target.value)} data-testid="outfit-picker-search" />
-      </label>
-      {q.error && !q.data ? (
-        <p className="shop-studio__hint">{OUTFIT_ERRORS.generic}</p>
-      ) : q.isLoading && !q.data ? (
-        <div className="shop-studio__pickgrid" aria-busy="true">
-          {Array.from({ length: 8 }, (_, i) => (
-            <span key={i} className="shop-studio__pickph" aria-hidden />
-          ))}
-        </div>
-      ) : items.length === 0 ? (
-        <p className="shop-studio__hint">{COPY.noResults}</p>
-      ) : (
-        <div className="shop-studio__pickgrid">
-          {items.map((item) => {
-            const key = `${item.contractAddress.toLowerCase()}-${item.itemId}`;
-            const selected = selectedKeys.has(key);
-            return (
-              <button key={key} type="button" className="shop-studio__pick" data-testid="outfit-picker-item" data-selected={selected || undefined} disabled={!selected && !canPick(item)} onClick={() => onPick(item)} title={item.name}>
-                <img className="shop-studio__pickthumb" src={item.thumbnail} alt="" loading="lazy" />
-                <span className="shop-studio__pickname">{item.name}</span>
-                <PriceTag price={cardPrice(item, session)} compactView />
-                {selected ? (
-                  <span className="shop-studio__pickcheck" aria-hidden>
-                    <Icon name="check" size={14} />
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {items.length > 0 && items.length < total ? (
-        <Button variant="outline" size="sm" disabled={q.isLoading} onClick={() => setPages((n) => n + 1)}>
-          {COPY.loadMore}
-        </Button>
-      ) : null}
-    </div>
+    <ShopOutfitItemPicker
+      category={category} query={query} onQuery={setQuery}
+      onCategory={(key) => { setCategory(key); setQuery(""); }}
+      choices={items.map((item) => {
+        const key = `${item.contractAddress.toLowerCase()}-${item.itemId}`;
+        const selected = selectedKeys.has(key);
+        return { key, name: item.name, image: item.thumbnail, selected, disabled: !selected && !canPick(item),
+          onSelect: () => onPick(item), price: <PriceTag price={cardPrice(item, session)} compactView /> };
+      })}
+      error={q.error && !q.data ? OUTFIT_ERRORS.generic : undefined}
+      loading={q.isLoading && !q.data} loadingMore={q.isLoading}
+      hasMore={items.length > 0 && items.length < total} onMore={() => setPages((n) => n + 1)}
+    />
   );
 }

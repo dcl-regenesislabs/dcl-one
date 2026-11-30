@@ -108,6 +108,14 @@ export interface HostGifting {
   onTransfer(fn: (urn: string, state: GiftTransferState) => void): () => void
 }
 
+/** The player's Credits balance, where the host's page can read it as the signed-in account (Sites /play). */
+export interface HostCredits {
+  /** The signed-in account's whole Credits; null where there is none to show (nobody signed in, a guest) and on any failure. */
+  balance(): Promise<number | null>
+  /** Calls `fn` when the balance may have changed; returns the unsubscribe. */
+  onChange(fn: () => void): () => void
+}
+
 export interface HudHost {
   /** The URL this host loads a profile image from: the native HUD routes profile images through its
    *  own proxy, the web hosts load them as given. */
@@ -162,6 +170,8 @@ export interface HudHost {
   donations: HostDonations | null
   /** Gifting, where this host can sign a transfer; null where it can't (the Explorer's own HUD). */
   gifting: HostGifting | null
+  /** The Credits balance, where this host can read it; null where it can't (the Explorer's own HUD). */
+  credits: HostCredits | null
   /** The Sites build revision serving this page ('' when Sites reports none), or null where no Sites serves the HUD. */
   siteRevision(): string | null
   /** Whether the engine ended its own run (react-web's benchmark autopilot): the bridge scene went

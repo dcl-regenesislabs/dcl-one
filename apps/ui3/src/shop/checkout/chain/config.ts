@@ -2,7 +2,7 @@
 //       app/src/config/env/{prod,dev}.json, app/src/lib/gasless-config.ts
 import { catalystBase } from "@web-core/catalyst/client";
 import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
-import { CHAIN, type ChainId } from "@shop/model/chain";
+import type { ChainId } from "@shop/model/chain";
 import { parseShopChainId, shopChainEnvironment } from "@web-core/shop-chain-env";
 import { pageOverride } from "../../pageOverride";
 
@@ -14,18 +14,7 @@ export type ShopChainOverrides = {
   gasless?: boolean;
 };
 
-const DEFAULT_RPC: Record<number, string> = {
-  [CHAIN.POLYGON]: "https://rpc.decentraland.org/polygon",
-  [CHAIN.ETHEREUM]: "https://rpc.decentraland.org/mainnet",
-  [CHAIN.AMOY]: "https://rpc.decentraland.org/amoy",
-  [CHAIN.SEPOLIA]: "https://rpc.decentraland.org/sepolia",
-};
-
 type ShopEnvKey =
-  | "VITE_SHOP_RPC_POLYGON"
-  | "VITE_SHOP_RPC_ETHEREUM"
-  | "VITE_SHOP_RPC_AMOY"
-  | "VITE_SHOP_RPC_SEPOLIA"
   | "VITE_SHOP_CREDITS_MANAGER"
   | "VITE_SHOP_CHAIN_ID"
   | "VITE_SHOP_RELAYER_URL"
@@ -36,10 +25,6 @@ type ShopEnvKey =
 function env(name: ShopEnvKey): string | undefined {
   if (typeof import.meta === "undefined") return undefined;
   const values: Record<ShopEnvKey, string | undefined> = {
-    VITE_SHOP_RPC_POLYGON: import.meta.env?.VITE_SHOP_RPC_POLYGON,
-    VITE_SHOP_RPC_ETHEREUM: import.meta.env?.VITE_SHOP_RPC_ETHEREUM,
-    VITE_SHOP_RPC_AMOY: import.meta.env?.VITE_SHOP_RPC_AMOY,
-    VITE_SHOP_RPC_SEPOLIA: import.meta.env?.VITE_SHOP_RPC_SEPOLIA,
     VITE_SHOP_CREDITS_MANAGER: import.meta.env?.VITE_SHOP_CREDITS_MANAGER,
     VITE_SHOP_CHAIN_ID: import.meta.env?.VITE_SHOP_CHAIN_ID,
     VITE_SHOP_RELAYER_URL: import.meta.env?.VITE_SHOP_RELAYER_URL,
@@ -64,22 +49,6 @@ export function settlementChainId(): ChainId {
 
 export function ethereumChainId(): ChainId {
   return selectEthereumChain(shopChainEnvironment());
-}
-
-export function rpcUrl(chainId: ChainId): string | null {
-  const o = overrides().rpc?.[chainId];
-  if (o) return o;
-  const named =
-    chainId === CHAIN.POLYGON
-      ? env("VITE_SHOP_RPC_POLYGON")
-      : chainId === CHAIN.ETHEREUM
-        ? env("VITE_SHOP_RPC_ETHEREUM")
-        : chainId === CHAIN.AMOY
-          ? env("VITE_SHOP_RPC_AMOY")
-          : chainId === CHAIN.SEPOLIA
-            ? env("VITE_SHOP_RPC_SEPOLIA")
-            : undefined;
-  return named ?? DEFAULT_RPC[chainId] ?? null;
 }
 
 /**

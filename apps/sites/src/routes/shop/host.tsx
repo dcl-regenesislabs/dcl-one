@@ -9,7 +9,7 @@ import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 
 import { useLocation } from "react-router";
 
 import { identitySigner } from "@web-core/auth/shopRequest";
-import { ShopServicesProvider, type ShopServices } from "@ui/shop/checkout/services";
+import { ShopServicesProvider, useShopServices, type ShopServices } from "@ui/shop/checkout/services";
 import ShopChrome from "./frames/ShopChrome";
 import ShopCreditsChip from "./frames/ShopCreditsChip";
 import { ShopWalletProvider, useShopWallet } from "@ui/shop/wallet/context";
@@ -73,9 +73,11 @@ export function ShopProviders({ host, services, children }: { host: ShopWalletHo
 }
 
 function ShopTopBar() {
+  const { reader } = useShopServices();
   const wallet = useShopWallet();
   return (
     <SitesTopBar
+      manaReader={reader}
       variant="sites"
       active="shop"
       signedIn={wallet.session.kind !== "signedOut"}

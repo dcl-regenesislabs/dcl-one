@@ -32,7 +32,9 @@ import { browserProvider, web3Usable } from "@/data/lib/auth/shop-wallet";
 import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
 import { shopChainEnvironment } from "@web-core/shop-chain-env";
 import { manaWeiToNumber } from "@shop/checkout/lib/mana-format";
-import { useManaBalance } from "@ui/shop/credits/hooks";
+import { useQuery } from "@tanstack/react-query";
+import { manaBalanceQuery } from "@shop/credits/mana-balance-query";
+import { shopChainReader, type ChainReader } from "@web-core/shop-rpc";
 import { useWalletAccount, useWalletChain } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import {
@@ -131,7 +133,8 @@ export default function SitesTopBar({
   accountControl,
   balances,
   onNavigate,
-}: ChromeTopBarProps) {
+  manaReader = shopChainReader(),
+}: ChromeTopBarProps & { manaReader?: Pick<ChainReader, "call"> }) {
   const NavigationLink = useMemo(
     () =>
       function NavigationLink(props: NavBarLinkProps) {
@@ -183,8 +186,8 @@ export default function SitesTopBar({
   const chainEnvironment = shopChainEnvironment();
   const ethereum = selectEthereumChain(chainEnvironment);
   const polygon = selectSettlementChain(chainEnvironment);
-  const { data: mana, isPending: manaPending } = useManaBalance(manaAccount, ethereum);
-  const { data: polygonMana, isPending: polygonManaPending } = useManaBalance(manaAccount, polygon);
+  const { data: mana, isPending: manaPending } = useQuery(manaBalanceQuery(manaAccount, ethereum, manaReader));
+  const { data: polygonMana, isPending: polygonManaPending } = useQuery(manaBalanceQuery(manaAccount, polygon, manaReader));
   const menuBalances = manaAccount
     ? {
         mana: mana === undefined ? undefined : manaWeiToNumber(mana),

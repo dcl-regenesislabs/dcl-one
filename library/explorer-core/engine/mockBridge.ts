@@ -505,7 +505,7 @@ const defaultBindings = (): BindingEntry[] => [
   [{ System: 'Events' }, ['KeyX']],
   [{ System: 'Communities' }, ['KeyO']],
   [{ System: 'Backpack' }, ['KeyI']],
-  [{ System: 'Gallery' }, ['KeyG']],
+  [{ System: 'Gallery' }, ['KeyK']],
   [{ System: 'Settings' }, ['KeyP']],
   [{ System: 'Friends' }, ['KeyL']],
   [{ System: 'ChatPanel' }, []]

@@ -34,7 +34,7 @@ describe('photo mode overlay', () => {
     ...over
   })
 
-  it('Gallery closes photo mode before it opens the gallery, like the G key', async () => {
+  it('Gallery closes photo mode before it opens the gallery, like the Gallery key', async () => {
     const calls: string[] = []
     const mode = photoMode({ set: vi.fn((enable: boolean) => calls.push(`set:${enable}`)) })
     render(<PhotoModeOverlay photoMode={mode} onOpenGallery={() => calls.push('gallery')} />)

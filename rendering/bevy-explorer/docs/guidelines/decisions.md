@@ -761,8 +761,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   way the wheel turned, not how far, so the setting has nothing to scale there.
 - **Photo mode follows the engine's cursor convention.** unity-explorer's in-world camera has its
   own Lock/Unlock cursor actions. Here right-click toggles the lock as everywhere else, left-drag
-  looks while the cursor is free (Unity's drag), and Escape closes photo mode. The gallery key (G,
-  Unity's K) closes photo mode and opens the gallery, where Unity's K only closes it.
+  looks while the cursor is free (Unity's drag), and Escape closes photo mode. The gallery key (K,
+  as in Unity) closes photo mode and opens the gallery, where Unity's K only closes it.
 - **Left-drag camera: reticle at the centre, no per-frame cursor warp.** unity-explorer's
   left-button drag hides the cursor, shows its crosshair at the press point and warps the OS
   cursor back to the press point every frame. Here the drag holds the engine's `"camera"` cursor

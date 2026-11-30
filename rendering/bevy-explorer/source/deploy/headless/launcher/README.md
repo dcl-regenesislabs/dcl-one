@@ -53,9 +53,9 @@ could not be started, and `sandbox` when it did not apply the sandbox `--scene-h
 require` asks for. The engine exits with status 1 only after three host starts in a row fail
 while no other host is running (`78` when they failed the sandbox). A removed scene's host process
 is ended once the scene's 5-second kill grace period is over, and reported to nobody. A per-scene
-host starts with a fixed pool of two V8 worker threads and an environment holding only the
-variables it reads (logging, the scene log budget, temporary files, TLS roots, HTTP proxies, time
-zone and locale); on Linux it is killed when the engine exits, and the kernel's out-of-memory
+host starts with an environment holding the variables it reads (logging, the scene log budget,
+temporary files, TLS roots, HTTP proxies, time zone and locale). Unsandboxed hosts also receive
+scene storage paths. On Linux a host is killed when the engine exits, and the kernel's out-of-memory
 killer picks a host before the engine. With the default `shared`, losing the one host process
 exits the engine with status 1, as before. The `starting` event names the mode in `sceneHosts`.
 

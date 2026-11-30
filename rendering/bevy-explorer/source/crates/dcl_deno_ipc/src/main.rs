@@ -49,15 +49,9 @@ fn main() -> Result<()> {
         };
         std::process::exit(sandbox_self_test(mode));
     }
-    let mut v8_threads = None;
     let mut sandbox = SandboxMode::Off;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--v8-threads" => {
-                let threads = args.next().and_then(|n| n.parse::<u32>().ok());
-                let threads = threads.filter(|n| *n > 0);
-                v8_threads = Some(threads.expect("--v8-threads takes a positive count"));
-            }
             "--sandbox" => {
                 let mode = args.next().map(|mode| mode.parse::<SandboxMode>());
                 sandbox = mode.expect("--sandbox takes off, on or require")?;
@@ -106,7 +100,7 @@ fn main() -> Result<()> {
     }
 
     // init engine
-    dcl_deno::init_runtime(v8_threads);
+    dcl_deno::init_runtime();
 
     rt.block_on(write_msg(
         &mut send_half,

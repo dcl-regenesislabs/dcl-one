@@ -13,6 +13,7 @@ import { openFriendRequest } from '../friends/FriendRequestPopup'
 import { peekProfile } from '../session/profileStore'
 import { showToast } from '../../design'
 import { GIFT_ON_ITS_WAY, giftOf, openGiftReceived } from '../gifting/GiftReceivedPopup'
+import { openBackpack } from '../backpack/backpackOpener'
 import { inCommunityStream, streamAct, streamLive } from '../voiceChat/callGate'
 
 function humanize(s: string): string {
@@ -163,6 +164,11 @@ export function referralTarget(n: AppNotification): (() => void) | undefined {
 export function giftTarget(n: AppNotification): (() => void) | undefined {
   const gift = giftOf(n)
   return gift == null ? undefined : () => openGiftReceived(gift)
+}
+
+/** A reward that reached the account opens the Backpack, where the item now is. */
+export function rewardTarget(n: AppNotification): (() => void) | undefined {
+  return n.type === 'reward_assignment' ? () => openBackpack('wearables') : undefined
 }
 
 /** A community stream notification joins the stream if it is still live (an old one would hang up the

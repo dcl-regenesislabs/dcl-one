@@ -1960,7 +1960,8 @@ export interface CommunityPresenceMessage {
 /** Play a UI sound (page → scene → engine). A chat line landing in the selected conversation
  *  (`chatMessage`, or `chatMention` when it mentions the user) or in any other one
  *  (`chatUnfocused`), a line sent, a change of the chat input's text, an emoji or suggestion
- *  taken or the emoji panel opening, and the chat's buttons. */
+ *  taken or the emoji panel opening, the chat's buttons, and a gift's "sent" and "received"
+ *  popups showing (`giftPopup`). */
 export type UiSound =
   | 'chatMessage'
   | 'chatMention'
@@ -1971,6 +1972,7 @@ export type UiSound =
   | 'buttonPress'
   | 'buttonHover'
   | 'buttonClose'
+  | 'giftPopup'
 export interface PlayUiSoundRequest {
   kind: 'playUiSound'
   sound: UiSound

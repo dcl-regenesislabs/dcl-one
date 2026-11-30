@@ -49,21 +49,21 @@ the size limit, cut short, nested too deep, undecodable, or that does not fit th
 for scene host frames (`dcl_deno_ipc::HOST_FRAME_BUDGET_BYTES`, shared by every host), ends that
 host's connection, which the engine handles as a lost sidecar. So does opening more reply channels
 than a host may hold: a channel counts until the engine drops its sender, whatever the host says,
-so engine code that keeps senders drops the closed ones. The bundled host ends a scene that
-exceeds its own reply-channel limit. If the shared allowance is full, the host defers unseen RPCs
+so engine code that keeps senders drops the closed ones. The bundled host ends an ordinary scene
+that exceeds its own reply-channel limit. If the shared allowance is full, the host defers unseen RPCs
 for up to two seconds. It stores at most 32 RPCs and 1 MiB of encoded requests per scene, and
 1024 RPCs and 8 MiB across ordinary scenes. The system scene has a separate allowance of 64 RPCs
 and 2 MiB, within the same per-scene limits, and priority for the engine's reserved reply
 channels. The engine releases capacity when it acknowledges dropping the sender. The host
-serves queued scenes in turn and preserves each scene's RPC order. Tick updates proceed while
+serves queued scenes in turn and preserves each scene's deferred RPC order. Tick updates proceed while
 RPCs wait. If a channel-free call needs room in a full queue, the host can refuse still-unpublished
 calls in that scene's queue to keep the channel-free call in order. On timeout or queue overflow,
 the host reports overload without dispatching the refused call. It discards queued calls whose
 scene unloads or whose caller cancels. A native subscription receipt confirms a successful write
 to the renderer pipe. Trusted system streams report overload when first read.
 A response for a scene the host was not given, a `SystemApi` message from a host running no
-system scene, or IPC data from a
-host is dropped and counted (`dcl_deno_ipc::rejected_host_messages`), with one warning per
+system scene, or IPC data from a host is dropped and counted
+(`dcl_deno_ipc::rejected_host_messages`), with one warning per
 connection. `crates/dcl_deno_ipc/src/engine_ipc_tests.rs`
 plays a scene host against the engine side of the pipe; cover every new `SceneToEngine` message
 there.

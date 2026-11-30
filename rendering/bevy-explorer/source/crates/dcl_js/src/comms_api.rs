@@ -249,25 +249,18 @@ pub async fn op_comms_subscribe_topic(
             .and_then(|inbox| inbox.admission.clone())
     };
 
-    if let Some(admission) = admission {
-        let result = admission.wait().await;
-        let mut state = state.borrow_mut();
-        let topics = scene_topics(&mut *state);
-        if let Some(inbox) = topics.inbox.as_mut() {
-            if inbox.is_pending(&admission) {
-                if result.is_ok() {
-                    inbox.admission = None;
-                } else {
-                    topics.inbox = None;
-                    topics.queues.clear();
-                    topics.queued_bytes = 0;
-                }
-            }
-        }
-        result?;
-    }
-
-    Ok(())
+    Subscription::settle(
+        &state,
+        admission,
+        |state| scene_topics(state).inbox.as_mut(),
+        |state| {
+            let topics = scene_topics(state);
+            topics.inbox = None;
+            topics.queues.clear();
+            topics.queued_bytes = 0;
+        },
+    )
+    .await
 }
 
 pub async fn op_comms_unsubscribe_topic(

@@ -8,7 +8,7 @@
 // fail soft: no answer is no button and no permission list.
 
 import { catalystBase } from "@web-core/catalyst/client";
-import { shopPeers } from "@ui/shop/api/host";
+import { shopPeers } from "@web-core/shop-content";
 import { peerUrlFor } from "@shop/detail/lib/urn";
 
 const VIDEO_FILE = "video.mp4";

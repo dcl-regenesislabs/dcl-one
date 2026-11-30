@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ShopClient } from "@shop/api/shop";
 import type { LandFilters } from "@shop/land/api";
 import { fetchRentalListingPrices } from "@shop/land/rentalListings";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 export const CHART_LOG_SCALE = 5;
 const CHART_BAR_QTY = 24;

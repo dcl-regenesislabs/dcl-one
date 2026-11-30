@@ -5,7 +5,7 @@
 // badge.
 
 import type { WearableRule } from "@shop/detail/lib/wearableRules";
-import { shopPeers } from "../../api/host";
+import { shopPeers } from "@web-core/shop-content";
 import { peerUrlFor } from "@shop/detail/lib/urn";
 import { fetchEntities, type Entity } from "../../../wearable-preview/outfit";
 

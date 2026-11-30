@@ -21,7 +21,7 @@ import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import { toFavoriteItem, type FavoriteItem } from "@shop/market/lib/catalog";
 import { LoadFailure, Loading } from "../../components/kit";
 import infoIcon from "./info.svg?url";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import "./rankingstable.css";
 
 const ENTITIES: RankingEntity[] = ["wearables", "emotes", "creators", "collectors"];

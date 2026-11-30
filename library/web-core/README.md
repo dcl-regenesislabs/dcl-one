@@ -17,6 +17,7 @@ The browser logic the web apps share, with no UI ([ADR](../../docs/adr/2026-11-1
 | `site.ts` | The site's base URL, absolute URLs and host, for the browser and for a server render |
 | `docs.ts` | The base and URLs of the documentation site |
 | `newsletter.ts` | The site newsletter subscription request |
+| `shop-content.ts`, `shop-rpc.ts` | The Shop’s document content peers and its per-network read-only RPC connection |
 | `shop-chain-env.ts` | The Shop's chain selection from the build environment, with page overrides in development builds only |
 | `connection-speed.ts` | The link speed from one uncached probe download, which the creators item editor and the Shop's previews choose their renderer by |
 | `place-view.ts` | Whether a place has a thumbnail of its own, and the viewer's relation to a place |

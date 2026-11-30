@@ -41,7 +41,7 @@ import {
   walletReader,
   type ChainReader,
 } from "@ui/shop/land/evm";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { NAME_PRICE_IN_WEI, NAME_PRICE_WEI, nameTokenIdOf, registrarAbi, validateName } from "@shop/names/name";
 
 export {

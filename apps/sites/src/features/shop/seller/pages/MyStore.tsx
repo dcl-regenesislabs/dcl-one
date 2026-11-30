@@ -12,7 +12,7 @@ import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { EnsureQueryClient, formatDate, LoadFailure, Loading, ManaAmount, shortAddr } from "../../market/components/kit";
 import { useMarketplace, useMarketplaceAccess } from "@ui/shop/market/access";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchOpenOrderById } from "@shop/market/lib/api";
 import CreatorSales from "../components/CreatorSales";
 import ImportListings from "../components/ImportListings";

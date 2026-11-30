@@ -10,7 +10,7 @@ import { Button } from "@dcl/one-ui";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { markListingCancelled } from "../../market/lib/dead-listings";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchLegacyOrders } from "@shop/market/lib/api";
 import { cancelTrade, fetchTrade, GaslessCancelFailedError, type CancelMode } from "@ui/shop/market/lib/trades";
 import { cancelLegacyOrder } from "@ui/shop/market/purchase/executeOrder";

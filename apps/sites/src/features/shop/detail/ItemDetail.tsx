@@ -78,7 +78,7 @@ import { takeBuyNowReturn, type BuyNowReturn } from "@ui/shop/credits/returns";
 import { listingTypeFor } from "@shop/market/access-rule";
 import { landCategoryOf } from "@shop/land/contracts";
 import { serviceBase } from "@web-core/catalyst/client";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { shopReads } from "@ui/shop/discovery/reads";
 import "@/features/shop/detail/itemdetail.css";
 

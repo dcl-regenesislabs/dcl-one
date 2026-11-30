@@ -8,7 +8,7 @@ import { Link, useParams } from "react-router";
 import { Button } from "@dcl/one-ui";
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import type { ShopClient } from "@shop/api/shop";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { chainLabel, gasTokenSymbol } from "@shop/model/chain";
 import { fetchNftResult, indexOutage, landData } from "@shop/land/api";
 import { landCategoryOf } from "@shop/land/contracts";

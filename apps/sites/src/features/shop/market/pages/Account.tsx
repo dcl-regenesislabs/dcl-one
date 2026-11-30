@@ -17,7 +17,7 @@ import { EnsureQueryClient, LoadFailure } from "../components/kit";
 import AccountBanner from "./account/AccountBanner";
 import AccountSidebar from "./account/AccountSidebar";
 import NftCard from "./account/NftCard";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchAccountNfts, isWearableSection, parseSection, sortOptions, wearableCategoriesOf, type AccountNft, type AssetType, type Section } from "@shop/market/lib/accountInventory";
 import { shopReads } from "@ui/shop/discovery/reads";
 import "./account/account.css";

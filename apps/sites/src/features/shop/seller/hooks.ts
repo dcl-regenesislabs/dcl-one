@@ -18,7 +18,8 @@ import { toSaleableCollections } from "@shop/market/saleableCollections";
 import { collectorsOf, daysSinceLastSale, deltaOf, deltaOfWei, topBuyers } from "@shop/market/storeMetrics";
 import { buildStoreStats, type StoreStats } from "@shop/market/storeStats";
 import { fetchStore } from "./lib/store";
-import { identitySigner, shopClient } from "@ui/shop/api/host";
+import { identitySigner } from "@web-core/auth/shopRequest";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 /** The Shop signer for the signed-in account's own identity; null when signed out or expired. */
 export function useSellerSigner(): ShopSigner | null {

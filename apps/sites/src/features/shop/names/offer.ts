@@ -23,7 +23,7 @@ import { landNetwork } from "@shop/land/contracts";
 import { rpcReader, type ChainReader } from "@ui/shop/land/evm";
 import { quoteNameCredits } from "@shop/names/api";
 import { checkNameAvailability, creditsChainFor, NAME_PRICE_WEI } from "./names";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 export type NameOfferSource = (label: NameLabel, session: Session, signal: AbortSignal) => Promise<PurchaseOffer>;
 

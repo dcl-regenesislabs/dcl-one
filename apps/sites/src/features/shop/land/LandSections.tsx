@@ -17,7 +17,7 @@ import LandMap from "./LandMap";
 import MapGridAge from "./MapGridAge";
 import { distanceText, estateProximity, parcelProximity, proximityIndex, PROXIMITY_TITLE, type ProximityKind } from "@shop/land/proximity";
 import { isRentalExecuted, rentalEndDate, type RentalListing } from "@shop/land/rentalTerms";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchRentalListings } from "@shop/land/rentalListings";
 import { selectionCenter, type Tiles } from "@shop/land/tiles";
 import { useResource } from "./useResource";

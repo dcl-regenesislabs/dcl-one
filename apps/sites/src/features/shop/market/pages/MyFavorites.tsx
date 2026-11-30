@@ -12,7 +12,7 @@ import SuggestedForYouRow from "@ui/shop/discovery/components/SuggestedForYouRow
 import { useSeo } from "@ui/shop/discovery/hooks";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@ui/shop/wallet/context";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchLists } from "@shop/market/lib/favorites";
 import { shopFavorites, useFavorites } from "@ui/shop/market/store/favorites";
 import { useMarketplace } from "@ui/shop/market/access";

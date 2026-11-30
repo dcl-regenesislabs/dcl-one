@@ -15,7 +15,7 @@ import { normalizeDecimal } from "@shop/model/decimal";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import AssetActionLayout from "../frames/AssetActionLayout";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchToken, type MyAsset } from "@shop/market/lib/api";
 import { EnsureQueryClient, LoadFailure, Loading } from "./kit";
 

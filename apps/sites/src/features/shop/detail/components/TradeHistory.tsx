@@ -18,7 +18,7 @@ import { useProfiles, type CreatorProfile } from "@ui/shop/discovery/hooks";
 
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { dateText, epochMs, relativeText } from "../../land/format";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchOwners, fetchSales } from "@shop/market/lib/api";
 import { shopPath } from "@shop/route-pages";
 import styles from "@/features/shop/detail/components/TradeHistory.module.css";

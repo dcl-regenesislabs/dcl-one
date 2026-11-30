@@ -15,7 +15,7 @@ import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { useMyStoreAccess } from "@ui/shop/seller/lib/featureFlags";
 import { fetchImportable } from "../../seller/lib/import";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchBidsByAddress, fetchMyAssets, type Bid, type MyAsset, type MyAssetsCategory } from "@shop/market/lib/api";
 import { useArchivedBids } from "@ui/shop/market/store/archivedBids";
 import { useMarketplace, useMarketplaceAccess } from "@ui/shop/market/access";

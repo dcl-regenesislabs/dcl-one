@@ -8,7 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { Button } from "@dcl/one-ui";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { createList, deleteList, LIST_DESCRIPTION_MAX, LIST_NAME_MAX, updateList, validateListDraft, type FavoriteList, type ListDraft } from "@shop/market/lib/favorites";
 import { useWrite, WriteStatus } from "./kit";
 

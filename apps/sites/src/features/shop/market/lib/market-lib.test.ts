@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
 import { LISTS, MANA, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS, MADE_BIDS, SALES, list } from "@ui/shop/market/fixtures";
-import * as host from "@ui/shop/api/host";
+import { setShopClient } from "@shop/api/document-client";
 import { fakeShop } from "@ui/shop/market/testing";
 import { dataUnavailable, fetchBidsByAddress, fetchMyAssets, fetchOwnedToken, fetchUserSales, fetchVolume, fetchRankings } from "@shop/market/lib/api";
 import { fetchFavoriteStats } from "@ui/shop/market/lib/favoriteStats";
@@ -25,6 +25,7 @@ import {
 } from "@shop/market/lib/favorites";
 
 afterEach(() => {
+  setShopClient(null);
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -128,7 +129,7 @@ describe("favorites and lists over /shop-api", () => {
         }),
       },
     ]);
-    vi.spyOn(host, "shopClient").mockReturnValue(shop.client);
+    setShopClient(shop.client);
     const [a, b] = await Promise.all([fetchFavoriteStats("k1", BOOK.buyer), fetchFavoriteStats("k2", BOOK.buyer)]);
     expect(a).toEqual({ count: 4, pickedByUser: true });
     expect(b).toEqual({ count: 0, pickedByUser: false });

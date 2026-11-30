@@ -36,7 +36,7 @@ import {
   type UseCreditsSubmitter,
 } from "./names";
 import { stashNameResume, clearNameResume } from "./resume";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import "./names.css";
 
 type Rail = "credits" | "mana" | "mixed";

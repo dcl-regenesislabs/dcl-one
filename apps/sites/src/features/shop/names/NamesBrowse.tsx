@@ -14,7 +14,7 @@ import type { ShopClient } from "@shop/api/shop";
 import { reasonText } from "@shop/payment/copy";
 import { indexOutage } from "@shop/land/api";
 import { useResource } from "../land/useResource";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchNameResales, NAME_SORT_LABEL, nameOf, parsePriceBound, nameResaleQueryFromSearch, nameResaleQueryToSearch, NAMES_PAGE_SIZE, type NameResaleQuery } from "@shop/names/api";
 import NameCard from "./NameCard";
 import "./names.css";

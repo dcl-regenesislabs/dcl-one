@@ -10,7 +10,7 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import { Button, EmptyState, ShopManaMark } from "@dcl/one-ui";
 import type { ShopClient } from "@shop/api/shop";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { chainLabel, gasTokenSymbol } from "@shop/model/chain";
 import { reasonText } from "@shop/payment/copy";
 import { useShopWallet } from "@ui/shop/wallet/context";

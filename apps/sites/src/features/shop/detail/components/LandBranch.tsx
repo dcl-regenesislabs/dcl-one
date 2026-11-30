@@ -59,7 +59,7 @@ import offerIcon from "@/features/shop/detail/components/landbranch-assets/make_
 import plazaIcon from "@/features/shop/detail/components/landbranch-assets/plaza.svg";
 import roadIcon from "@/features/shop/detail/components/landbranch-assets/road.svg";
 import districtIcon from "@/features/shop/detail/components/landbranch-assets/district.svg";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import "@/features/shop/detail/components/landbranch.css";
 
 export function isLandToken(contractAddress: string | null | undefined, tokenId: string | null | undefined): boolean {

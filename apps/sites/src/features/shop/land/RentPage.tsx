@@ -8,7 +8,7 @@ import { Link, useLocation, useParams } from "react-router";
 
 import { Button } from "@dcl/one-ui";
 import type { ShopClient } from "@shop/api/shop";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { tokenAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";
 import { chainLabel } from "@shop/model/chain";

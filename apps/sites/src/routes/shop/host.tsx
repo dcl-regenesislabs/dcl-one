@@ -1,10 +1,4 @@
-// The Shop's host in sites: ONE wallet session (sites' signed identity), ONE cart and ONE /shop-api
-// client for every /shop page, around ui3's Shop frame. The pages themselves are ui3/src/shop's; this
-// file only says who is signed in, how (a web3 wallet or a managed in-app wallet, a fact of the sign-in,
-// never inferred from an address or a balance), what signs for it (the browser wallet, or the in-app
-// signer for a managed session, so a web2 buyer can confirm the credits purchase that is their main
-// action), how to sign in, and where the node is.
-
+// The website supplies its recorded sign-in kind, account signer and API client to the Shop.
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation } from "react-router";
 
@@ -88,7 +82,7 @@ function ShopTopBar() {
   );
 }
 
-/** The /shop layout: sites' session around ui3's Shop frame. */
+/** The web Shop frame and its document session. */
 export default function SitesShopFrame({ children }: { children: ReactNode }) {
   useState(installSitesShopClient);
   const host = useSitesShopHost();

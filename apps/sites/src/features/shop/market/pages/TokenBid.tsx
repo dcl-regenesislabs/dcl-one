@@ -23,7 +23,7 @@ import { DEFAULT_BID_DAYS, placeBid, type BidPhase, type BidTarget } from "@ui/s
 import { EnsureQueryClient, formatDate, LoadFailure, Loading, NetworkNotice, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";
 import { TokenFrame, useIsOwner, useToken, useTokenParams } from "../components/TokenAction";
 import { ConfirmValueModal, dateInputMs, dateInputValue, manaNetwork, RequireSignIn, TaButton, TaField, TokenActionRoot } from "./tokenActionUi";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 const DAY = 86_400_000;
 

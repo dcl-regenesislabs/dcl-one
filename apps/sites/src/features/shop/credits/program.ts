@@ -11,7 +11,7 @@ import type { SeasonsData } from "@catalyst-api/credits/SeasonsData";
 import { type ShopClient } from "@shop/api/shop";
 import type { ShopSigner } from "@shop/api/signer";
 import { decodeUserCredits, type UserCreditsResponse } from "@shop/credits/credits";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 /** GET /shop-api/v1/credit-program/season: the current season (null when the program is off). */
 export async function fetchSeason(client: ShopClient = shopClient()): Promise<unknown | null> {

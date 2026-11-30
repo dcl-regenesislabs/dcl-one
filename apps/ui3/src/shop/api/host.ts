@@ -10,13 +10,10 @@ import { getDocumentShopClient, setShopClient } from "@shop/api/document-client"
 
 export { fetchTransport, identitySigner, setShopClient, shopApiMode };
 import { catalystBase, signedFetch } from "../../data/catalyst/client";
-import type { ShopPeers, UrnNetwork } from "@shop/detail/lib/urn";
+export { shopPeers } from "@web-core/shop-content";
 import type { ShopApiOptions } from "@shop/api/client";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import type { ShopSigner, ShopTransport } from "@shop/api/signer";
-
-type ShopWindow = Window &
-  typeof globalThis & { __SHOP_PEERS__?: Partial<Record<UrnNetwork, string>> };
 
 export type HostApiOptions = Partial<ShopApiOptions> & { fetchImpl?: typeof fetch };
 
@@ -28,12 +25,6 @@ export function hostApiOptions(opts: HostApiOptions = {}): ShopApiOptions {
     signer: opts.signer,
     transport: opts.transport ?? fetchTransport(opts.fetchImpl),
   };
-}
-
-/** Where a URN list's content may be read: the page's `window.__SHOP_PEERS__` per network, else the node. */
-export function shopPeers(): ShopPeers {
-  const byNetwork = typeof window !== "undefined" ? (window as ShopWindow).__SHOP_PEERS__ : undefined;
-  return { byNetwork: byNetwork ?? {}, base: catalystBase() };
 }
 
 /**

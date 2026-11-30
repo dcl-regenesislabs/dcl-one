@@ -10,7 +10,7 @@ import Icon from "@ui/shop/discovery/components/Icon";
 import { pdpText } from "@ui/shop/detail/copy";
 import { useShopQuery } from "@dcl/one-ui";
 import { useShopWallet } from "@ui/shop/wallet/context";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { fetchFavoriteStats } from "@ui/shop/market/lib/favoriteStats";
 import { shopFavorites, useFavorites } from "@ui/shop/market/store/favorites";

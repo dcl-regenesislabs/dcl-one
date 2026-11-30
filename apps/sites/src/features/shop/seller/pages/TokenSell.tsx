@@ -12,7 +12,7 @@ import { isPolygon, type ChainId } from "@shop/model/chain";
 import { formatMana } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@ui/shop/wallet/context";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchLegacyOrders } from "@shop/market/lib/api";
 import { markListingCancelled } from "../../market/lib/dead-listings";
 import { cancelLegacyOrder } from "@ui/shop/market/purchase/executeOrder";

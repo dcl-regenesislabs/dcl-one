@@ -35,7 +35,7 @@ import {
   type ApprovalStage,
   type ChainReader,
 } from "@ui/shop/land/evm";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 

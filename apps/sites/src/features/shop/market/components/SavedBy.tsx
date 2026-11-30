@@ -16,7 +16,7 @@ import { useProfiles } from "@ui/shop/discovery/hooks";
 import { shortAddress } from "@shop/model/address";
 import { shopPath } from "@shop/route-pages";
 import { useMarketplace } from "@ui/shop/market/access";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchWhoPicked } from "@shop/market/lib/favorites";
 import { EnsureQueryClient, LoadFailure, Loading } from "./kit";
 import styles from "./SavedBy.module.css";

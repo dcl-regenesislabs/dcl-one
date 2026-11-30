@@ -16,7 +16,7 @@ import { readContract } from "@ui/shop/market/lib/rpc";
 import { networkOf, OFFCHAIN_MARKETPLACE_TYPES, randomSalt, type TradeChecks } from "@ui/shop/market/lib/trades";
 import { chainSalt, sendCall, signTypedData, waitForReceipt, walletAccount, type WaitOptions } from "@ui/shop/market/lib/tx";
 import { standardMerkleRoot } from "./merkle";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 /** Percentage discount, in parts per million on chain: 30% is 300_000. The only type the Shop signs. */
 export const DISCOUNT_TYPE_RATE = 1;

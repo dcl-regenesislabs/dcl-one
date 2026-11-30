@@ -5,7 +5,8 @@ import { ENDPOINTS } from "@shop/api/endpoints";
 import type { AuthIdentity } from "@web-core/auth/identity";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { slotOf } from "@shop/discovery/lib/outfit";
-import { identitySigner, shopClient } from "@ui/shop/api/host";
+import { identitySigner } from "@web-core/auth/shopRequest";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 
 export type OutfitBodyShape = "male" | "female" | "unisex";
 export type OutfitItemRef = { contractAddress: string; itemId: string };

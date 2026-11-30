@@ -15,7 +15,7 @@ import { shopPath } from "@shop/route-pages";
 import { MarketSignIn } from "../../seller/pages/SellerSignIn";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { bulkPick, canEditList, fetchListPicks, getList, ListNotAvailableError, listPath, type FavoriteList as List } from "@shop/market/lib/favorites";
 import ItemCard from "../components/ItemCard";
 import { DeleteList, ListEditor } from "../components/ListEditor";

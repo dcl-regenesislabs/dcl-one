@@ -10821,6 +10821,10 @@
           "kind": "regular"
         },
         {
+          "name": "shop-content.ts",
+          "kind": "regular"
+        },
+        {
           "name": "shop-document.ts",
           "kind": "regular"
         },

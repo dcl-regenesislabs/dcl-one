@@ -12,7 +12,7 @@ import { fakeShop } from "@ui/shop/market/testing";
 import { marketplaceOn } from "@/features/shop/market/testing-flags";
 import { shopFavorites } from "@ui/shop/market/store/favorites";
 import FavoriteButton from "@/features/shop/market/components/FavoriteButton";
-import { setShopClient } from "@ui/shop/api/host";
+import { setShopClient } from "@shop/api/document-client";
 
 beforeEach(() => { localStorage.clear(); shopFavorites.reloadFor(null); });
 afterEach(() => setShopClient(null));

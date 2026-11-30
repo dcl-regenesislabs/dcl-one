@@ -262,7 +262,7 @@ const publishable: PublishableItem = {
 
 describe("Discounts, issuance and the listing import", () => {
   it("previews a discount in whole credits and refuses to publish on a node without its coupons index", async () => {
-    const { setShopClient } = await import("@ui/shop/api/host");
+    const { setShopClient } = await import("@shop/api/document-client");
     const { fakeShop } = await import("@ui/shop/market/testing");
     setShopClient(fakeShop([{ method: "POST", path: /^\/v1\/coupons$/, reply: () => ({ status: 503, body: { error: "Service Unavailable", message: "x", source: "coupons" } }) }]).client);
     try {
@@ -285,7 +285,7 @@ describe("Discounts, issuance and the listing import", () => {
   });
 
   it("signs and publishes a discount on the Shop's settlement chain, not always Polygon", async () => {
-    const { setShopClient } = await import("@ui/shop/api/host");
+    const { setShopClient } = await import("@shop/api/document-client");
     const { fakeShop } = await import("@ui/shop/market/testing");
     const shop = fakeShop([{ method: "POST", path: /^\/v1\/coupons$/, reply: () => ({ status: 503, body: { error: "Service Unavailable", message: "x", source: "coupons" } }) }]);
     setShopClient(shop.client);

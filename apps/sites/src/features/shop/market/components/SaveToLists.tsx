@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { Button } from "@dcl/one-ui";
-import { shopClient } from "@ui/shop/api/host";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { bulkPick, fetchLists } from "@shop/market/lib/favorites";
 import { ListEditor } from "./ListEditor";
 import { LoadFailure, Loading, useWrite, WriteStatus } from "./kit";

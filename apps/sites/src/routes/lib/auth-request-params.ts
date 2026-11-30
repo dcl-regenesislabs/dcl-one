@@ -68,7 +68,11 @@ export type RejectionKind =
   | "unsupported_method"
   | "impersonated_sign_in"
   | "malformed_signature"
-  | "malformed_transaction";
+  | "malformed_transaction"
+  /** A call to a Decentraland contract this page relays, but not one of the calls it sends (auth-request-route.ts). */
+  | "unrelayed_call"
+  /** A relayed call whose request names another chain than the one the site relays on. */
+  | "wrong_chain";
 
 export type RequestRejection = {
   code: typeof RPC_METHOD_NOT_SUPPORTED | typeof RPC_INVALID_PARAMS;

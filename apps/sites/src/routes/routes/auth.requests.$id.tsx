@@ -18,6 +18,7 @@ import { hasMagicSession, magicClient } from "@/data/lib/auth/magic-session";
 import { signInKindFor } from "@/data/lib/auth/signin-kind";
 import { getThirdwebSession, makeInAppSigner } from "@/data/lib/auth/thirdweb";
 import { formatUntrustedLabel } from "@/data/lib/auth/untrusted-label";
+import { MetaTransactionError } from "@/data/lib/creators/chain/metaTransaction";
 import {
   connectWallet,
   getConnectedAddress,
@@ -90,6 +91,10 @@ import {
   type ReadyRequest,
 } from "../lib/auth-request-recovery";
 import { MALICIOUS_REQUEST_TITLE, requestWarnings } from "../lib/auth-request-warnings";
+import { isDecentralandCollection, relayChainFor, trustedRpc } from "../lib/auth-relay-contracts";
+import { relayReviewedCall } from "../lib/auth-request-relay";
+import { routeTransaction, type TransactionRoute } from "../lib/auth-request-route";
+import { relayedFacts, type RelayedFact } from "../lib/auth-relay-facts";
 import {
   escapeUnreadableTypedDataText,
   sanitizeTypedDataForDisplay,
@@ -162,6 +167,10 @@ const REJECTION_COPY: Record<RejectionKind, string> = {
     "This request's parameters don't match what your wallet would sign, so it was blocked.",
   malformed_transaction:
     "This request's transaction parameters aren't something your wallet can execute as shown, so it was blocked.",
+  unrelayed_call:
+    "This page only sends tips and gifts to Decentraland's contracts, and this request asks for something else, so it was blocked.",
+  wrong_chain:
+    "This request is for another network than the one this site sends Decentraland transactions on, so it was blocked.",
 };
 
 const UNVERIFIABLE_NOTICE: Record<UnverifiableReason, string> = {
@@ -243,6 +252,10 @@ export function previewIncomplete(request: ReadyRequest): boolean {
   return describeRequest(request).truncated;
 }
 
+const REQUEST_CHANGED = "The request changed before it was signed. Reopen the link.";
+const EXPIRED_BEFORE_SIGNED = "This request expired before it was signed.";
+const ACCOUNT_CHANGED = "Your wallet switched accounts before signing. Switch back, then reopen this link.";
+
 const TOO_LARGE_FOR_PAGE =
   "This request is too large to show here in full, so this account can't approve it from this page.";
 
@@ -272,7 +285,8 @@ type Phase =
   | "deeplink_ready"
   | "deeplink_signing"
   | "continue_in_app"
-  | "client_login_error";
+  | "client_login_error"
+  | "lookup_unavailable";
 
 const card: CSSProperties = {
   maxWidth: 460,
@@ -427,6 +441,10 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     return loaded.valid ? "loading" : "invalid";
   });
   const [request, setRequest] = useState<ReadyRequest | null>(null);
+  // Where the reviewed transaction goes, decided once with the request (auth-request-route.ts): approval dispatches on it.
+  const [route, setRoute] = useState<TransactionRoute | null>(null);
+  // Bumped to look the request up again after Decentraland's RPC couldn't check its contract.
+  const [attempt, setAttempt] = useState(0);
   const [rejection, setRejection] = useState<RequestRejection | null>(null);
   const [mustValidate, setMustValidate] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -451,6 +469,8 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   const isLeavingRef = useRef(false);
   const isReviewedRef = useRef(true);
   const authApi = useMemo(() => authApiClient(loaded.authApiUrl), [loaded.authApiUrl]);
+  const rpc = useMemo(() => trustedRpc(), []);
+  const relayChainId = relayChainFor(loaded.host);
   const { disconnect } = useAuth();
   // Whether the page signs this request for the site's own email or social account: read again on each tick of the
   // request's countdown, so a session that ends while the card is open stops saying so.
@@ -486,11 +506,17 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
             AUTH_API_TIMEOUT_MS,
             { ok: false },
           ),
+        route: (params) =>
+          routeTransaction(params, {
+            relayChainId,
+            isCollection: (address, chainId) => isDecentralandCollection(address, chainId, rpc),
+          }),
       });
       if (cancelled) return;
 
       switch (outcome.kind) {
         case "ready":
+          setRoute(outcome.route);
           setRequest(outcome.request);
           setMustValidate(outcome.needsValidation);
           setUnverifiable(outcome.unverifiable);
@@ -512,7 +538,14 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     return () => {
       cancelled = true;
     };
-  }, [framed, loaded.id, loaded.valid, authApi]);
+  }, [framed, loaded.id, loaded.valid, authApi, rpc, relayChainId, attempt]);
+
+  // Nothing was answered while the contract couldn't be checked: the request is looked up and reviewed again.
+  const onLookAgain = useCallback(() => {
+    startedRef.current = false;
+    setPhase("loading");
+    setAttempt((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!request) return;
@@ -561,8 +594,8 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       // is still signed in as. The waits before the signature (the validation recheck, Magic's session) leave time for
       // any of them to change.
       const beforeSign: SignGuard = () => {
-        if (!isReviewedRef.current) throw new WalletError("The request changed before it was signed. Reopen the link.", 4100);
-        if (isRequestExpired(request.expiration)) throw new WalletError("This request expired before it was signed.", 4100);
+        if (!isReviewedRef.current) throw new WalletError(REQUEST_CHANGED, 4100);
+        if (isRequestExpired(request.expiration)) throw new WalletError(EXPIRED_BEFORE_SIGNED, 4100);
         const now = approvalSignerFor(request.sender ?? null, sessionFacts());
         if (signer.kind === "browser" || now.kind !== signer.kind || now.account !== signer.account) throw sessionChanged();
       };
@@ -619,7 +652,23 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
 
       let executed = false;
       try {
-        const result = await provider.request(wallet.request);
+        const result =
+          route?.kind === "relayed"
+            ? await relayReviewedCall(route, sender, {
+                provider,
+                rpc,
+                // The relay reads the nonce and the account's code before it asks for the signature: the review, its
+                // lifetime and the wallet's account are checked again at that moment. An account the page signs for
+                // checks its own session in its provider.
+                beforeSign: async () => {
+                  if (!isReviewedRef.current) throw new WalletError(REQUEST_CHANGED, 4100);
+                  if (isRequestExpired(request.expiration)) throw new WalletError(EXPIRED_BEFORE_SIGNED, 4100);
+                  if (signer.kind === "browser" && !isSameAccount(await getConnectedAddress().catch(() => null), sender)) {
+                    throw new WalletError(ACCOUNT_CHANGED, 4100);
+                  }
+                },
+              })
+            : await provider.request(wallet.request);
         executed = true;
         setPhase("done");
         const res = await authApi.postOutcome(loaded.id, { sender, result });
@@ -635,7 +684,10 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
           console.error("Error delivering the outcome of an executed wallet interaction", err);
           return;
         }
-        if (isUserRejection(err)) {
+        // The relay wraps what went wrong in a MetaTransactionError; the wallet's own error, when there was one, is its
+        // cause, and carries the code the app is told.
+        const cause = err instanceof MetaTransactionError && err.cause !== undefined ? err.cause : err;
+        if (isUserRejection(cause)) {
           await authApi.reportOutcome(loaded.id, {
             sender,
             error: { code: RPC_USER_REJECTED, message: "Request rejected" },
@@ -644,13 +696,14 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
           return;
         }
         const message = (err as Error)?.message ?? "The wallet couldn't complete the request.";
-        await authApi.reportOutcome(loaded.id, { sender, error: { code: failureCode(err), message } });
+        await authApi.reportOutcome(loaded.id, { sender, error: { code: failureCode(cause), message } });
         setError(message);
         setPhase("error");
       }
     });
   }, [
     request,
+    route,
     phase,
     mustValidate,
     acknowledged,
@@ -659,6 +712,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     loaded.id,
     loaded.loginMethod,
     authApi,
+    rpc,
   ]);
 
   const onDeny = useCallback(async () => {
@@ -836,6 +890,22 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     );
   }
 
+  if (phase === "lookup_unavailable") {
+    return (
+      <Terminal
+        title="We couldn't verify this request yet"
+        action={
+          <button style={button} onClick={onLookAgain}>
+            Try again
+          </button>
+        }
+      >
+        Decentraland&#x2019;s network couldn&#x2019;t be reached to check the contract this request targets. Nothing was
+        signed or sent, and the request is still waiting. Try again in a moment.
+      </Terminal>
+    );
+  }
+
   if (phase === "load_error") {
     return (
       <Terminal title="Couldn't load the request">
@@ -958,6 +1028,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       isSigning={phase === "signing"}
       walletDetected={walletName !== null}
       signsInPage={signsInPage}
+      relayed={route?.kind === "relayed" ? relayedFacts(route) : null}
       onApprove={onApprove}
       onDeny={onDeny}
     />
@@ -979,6 +1050,8 @@ type ApprovalCardProps = {
   walletDetected: boolean;
   /** The page signs for this account (an email or social sign-in), so there is no wallet window to wait for. */
   signsInPage?: boolean;
+  /** The transaction is relayed through Decentraland (auth-request-route.ts): what the decoded call does. */
+  relayed?: RelayedFact[] | null;
   onApprove: () => void;
   onDeny: () => void;
 };
@@ -997,6 +1070,7 @@ export function ApprovalCard({
   isSigning,
   walletDetected,
   signsInPage = false,
+  relayed = null,
   onApprove,
   onDeny,
 }: ApprovalCardProps) {
@@ -1070,6 +1144,21 @@ export function ApprovalCard({
         <p style={{ ...subtle, fontSize: 13, textAlign: "left", margin: "-8px 2px 16px" }}>
           {summary.note}
         </p>
+      ) : null}
+      {relayed ? (
+        <div role="note" aria-label="What this call does" style={{ textAlign: "left", margin: "-6px 2px 16px" }}>
+          <dl style={{ margin: 0, fontSize: 13 }} data-testid="relayed-facts">
+            {relayed.map((fact) => (
+              <div key={fact.label} style={{ display: "flex", gap: 8, marginBottom: 4 }}>
+                <dt style={{ ...subtle, fontSize: 13, minWidth: 92 }}>{fact.label}</dt>
+                <dd style={{ margin: 0, wordBreak: "break-all", color: "#fcfcfc" }}>{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p style={{ ...subtle, fontSize: 13, margin: "6px 0 0" }}>
+            Decentraland sends it and pays the network fee: you sign a message, not a transaction.
+          </p>
+        </div>
       ) : null}
 
       {request.sender ? (

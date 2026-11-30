@@ -9,6 +9,7 @@ import {
   type RecoverResponse,
   type RecoveryDeps,
 } from "./auth-request-recovery";
+import { ContractLookupUnavailable, RefusedDecentralandCall } from "./auth-request-route";
 
 const ID = "123e4567-e89b-42d3-a456-426614174000";
 const SENDER = "0x1234567890abcdef1234567890abcdef12345678";
@@ -62,6 +63,7 @@ function deps(
     requiresValidation: vi.fn(async () => false),
     connectedAddress: vi.fn(async () => null),
     postOutcome: vi.fn(async () => ({ ok: true })),
+    route: vi.fn(async () => ({ kind: "wallet" as const })),
     ...overrides,
   } as RecoveryDeps & { postOutcome: ReturnType<typeof vi.fn> };
 }
@@ -248,5 +250,54 @@ describe("parseRecoverResponse", () => {
     for (const [label, value] of refused) {
       expect(parseRecoverResponse(value), label).toBeNull();
     }
+  });
+});
+
+describe("recoverAuthRequest, for a transaction", () => {
+  const TRANSACTION = request({
+    method: "eth_sendTransaction",
+    params: [{ to: "0xa1c57f48f0deb89f569dfbe6e2b7f46d33606fd4", data: "0xa9059cbb" }],
+  });
+
+  it("decides where the transaction goes once, and hands the route to the review", async () => {
+    const route = { kind: "wallet" as const };
+    const d = deps({ kind: "ok", request: TRANSACTION }, { route: vi.fn(async () => route) });
+    expect(await recoverAuthRequest(ID, d)).toMatchObject({ kind: "ready", route });
+    expect(d.route).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes nothing for a signature", async () => {
+    const d = deps({ kind: "ok", request: request({}) });
+    expect(await recoverAuthRequest(ID, d)).toMatchObject({ kind: "ready", route: null });
+    expect(d.route).not.toHaveBeenCalled();
+  });
+
+  it("refuses a malformed call to a Decentraland contract, and tells the app", async () => {
+    const refused = new RefusedDecentralandCall(
+      "unrelayed_call",
+      'The "eth_sendTransaction" request calls approve on the Decentraland MANA contract, which this page doesn\'t send',
+    );
+    const d = deps(
+      { kind: "ok", request: TRANSACTION },
+      { route: vi.fn(async () => Promise.reject(refused)) },
+    );
+    expect(await recoverAuthRequest(ID, d)).toEqual({
+      kind: "rejected",
+      rejection: { code: RPC_INVALID_PARAMS, kind: "unrelayed_call", message: refused.message },
+      reported: true,
+    });
+    expect(d.postOutcome).toHaveBeenCalledWith(ID, {
+      sender: SENDER,
+      error: { code: RPC_INVALID_PARAMS, message: refused.message },
+    });
+  });
+
+  it("answers nothing when the contract couldn't be checked, so the page can look again", async () => {
+    const d = deps(
+      { kind: "ok", request: TRANSACTION },
+      { route: vi.fn(async () => Promise.reject(new ContractLookupUnavailable("0xabc"))) },
+    );
+    expect(await recoverAuthRequest(ID, d)).toEqual({ kind: "lookup_unavailable" });
+    expect(d.postOutcome).not.toHaveBeenCalled();
   });
 });

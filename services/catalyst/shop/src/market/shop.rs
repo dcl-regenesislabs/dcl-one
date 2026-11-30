@@ -30,9 +30,9 @@ mod queries;
 use queries::ReferenceItem;
 pub(crate) use queries::coupon_pairings;
 pub use queries::{
-    FeedClock, build_importable_listings_sql, build_items_by_ids_sql, build_legacy_listings_sql,
-    build_related_items_sql, build_shop_listings_sql, build_unified_items_sql,
-    build_unified_listings_sql,
+    FeedClock, build_importable_listings_sql, build_items_by_ids_sql, build_items_by_keys_sql,
+    build_legacy_listings_sql, build_related_items_sql, build_shop_listings_sql,
+    build_unified_items_sql, build_unified_listings_sql,
 };
 #[cfg(test)]
 use queries::{
@@ -1175,6 +1175,26 @@ pub async fn items_by_ids(
     Ok(rows.iter().map(map_unified_item).collect())
 }
 
+/// The unified rows of `keys`, each item on its own network
+/// ([`build_items_by_keys_sql`]).
+pub async fn items_by_keys(
+    state: &MarketplaceState,
+    read: &mut CatalogueRead,
+    keys: &[trending_sales::ItemKey],
+    f: &UnifiedCatalogFilters,
+    rate: ManaUsdRate,
+) -> Result<Vec<UnifiedItem>, ApiError> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = fetch(
+        &mut read.tx,
+        build_items_by_keys_sql(keys, f, rate, FeedClock::of(state, read.now)),
+    )
+    .await?;
+    Ok(rows.iter().map(map_unified_item).collect())
+}
+
 async fn reference_item(
     conn: &mut sqlx::PgConnection,
     contract_address: &str,
@@ -1239,8 +1259,11 @@ pub async fn trending_items(
 ) -> Result<Vec<TrendingItem>, Response> {
     let first = trending_clamp_first(first);
     let signals = aggregate_sales(sales);
-    let ids: Vec<String> = signals.keys().cloned().collect();
-    let items = items_by_ids(state, read, &ids, filters, rate)
+    // Each sold item on its own network: a listing on the other network at
+    // the same contract and item ID neither shadows nor stands in for it.
+    let mut keys: Vec<trending_sales::ItemKey> = signals.keys().cloned().collect();
+    keys.sort_unstable();
+    let items = items_by_keys(state, read, &keys, filters, rate)
         .await
         .map_err(readers::index_api_error)?;
     Ok(rank_trending(items, &signals, first))
@@ -1276,7 +1299,9 @@ pub async fn top_creators(
         let ranked = creator_tally(&sales);
         let creators: Vec<String> = ranked.iter().filter(|(_, (_, sales))| *sales >= min_sales).map(|(c, _)| c.clone()).collect();
         let catalogue: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT creator, COUNT(*)::int8 AS items, COUNT(DISTINCT contract_address)::int8 AS collections \
+            // A collection is its network and contract: the two networks'
+            // contracts can share an address.
+            "SELECT creator, COUNT(*)::int8 AS items, COUNT(DISTINCT (network, contract_address))::int8 AS collections \
              FROM shop.items WHERE search_is_collection_approved = true AND creator = ANY($1) GROUP BY creator",
         )
         .bind(&creators)
@@ -1796,22 +1821,21 @@ async fn suggested_personal(
 
 /// Fills `data` up to `limit` with the trending items it does not hold yet.
 fn fill_with_trending(data: &mut Vec<SuggestedItem>, trending: Vec<TrendingItem>, limit: usize) {
+    // An item is its network, contract and item ID: the two networks'
+    // contracts can share an address.
+    let key = |i: &UnifiedItem| {
+        (
+            i.network,
+            i.contract_address.clone(),
+            i.item_id.clone().unwrap_or_default(),
+        )
+    };
     for t in trending {
         if data.len() >= limit {
             break;
         }
-        let id = format!(
-            "{}-{}",
-            t.item.contract_address,
-            t.item.item_id.clone().unwrap_or_default()
-        );
-        if data.iter().any(|d| {
-            format!(
-                "{}-{}",
-                d.item.contract_address,
-                d.item.item_id.clone().unwrap_or_default()
-            ) == id
-        }) {
+        let id = key(&t.item);
+        if data.iter().any(|d| key(&d.item) == id) {
             continue;
         }
         data.push(SuggestedItem {
@@ -2596,12 +2620,76 @@ mod tests {
         );
     }
 
+    /// Two networks' items at one contract and item ID, tied on sales and
+    /// volume, rank the same whichever order the lookup returns them in.
+    #[test]
+    fn rank_trending_breaks_a_tie_by_network() {
+        let first = |networks: [Network; 2]| {
+            let rows = networks.map(|network| {
+                let mut row = unified_item("0xa", "0");
+                row.network = network;
+                row
+            });
+            let signals = rows
+                .iter()
+                .map(|r| {
+                    (
+                        (r.network.db_name().to_string(), "0xa".into(), "0".into()),
+                        SaleSignal {
+                            sales: 1,
+                            volume: 1,
+                        },
+                    )
+                })
+                .collect();
+            rank_trending(Vec::from(rows), &signals, 1)[0].item.network
+        };
+        assert_eq!(
+            first([Network::Ethereum, Network::Matic]),
+            Network::Ethereum
+        );
+        assert_eq!(
+            first([Network::Matic, Network::Ethereum]),
+            Network::Ethereum
+        );
+    }
+
+    /// The suggested rail's trending fill takes an item by its network,
+    /// contract and item ID: a trending item on the other network at a
+    /// personal row's contract and item ID fills, the same item doesn't.
+    #[test]
+    fn the_trending_fill_keeps_the_other_networks_item() {
+        let mut ethereum = unified_item("0xa", "1");
+        ethereum.network = Network::Ethereum;
+        let row = |item: UnifiedItem| SuggestedItem {
+            item,
+            reason: SuggestionReason {
+                kind: "similar",
+                item_id: None,
+                creator: None,
+            },
+            score: 1.0,
+        };
+        let mut data = vec![row(unified_item("0xa", "1"))];
+        let trending = [unified_item("0xa", "1"), ethereum]
+            .into_iter()
+            .map(|item| TrendingItem {
+                item,
+                trending_sales: 1,
+            })
+            .collect();
+        fill_with_trending(&mut data, trending, 5);
+        let networks: Vec<Network> = data.iter().map(|d| d.item.network).collect();
+        assert_eq!(networks, [Network::Matic, Network::Ethereum]);
+    }
+
     #[test]
     fn trending_takes_the_sales_cut_then_volume() {
         let mk = unified_item;
-        let sales = |c: &str, i: &str, n: usize, price: &str| {
+        let on = |network: &str, c: &str, i: &str, n: usize, price: &str| {
             (0..n)
                 .map(|_| crate::market::trending_sales::SignalSale {
+                    network: network.into(),
                     contract_address: c.into(),
                     item_id: i.into(),
                     price: price.into(),
@@ -2609,17 +2697,29 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
+        let sales = |c: &str, i: &str, n: usize, price: &str| on("matic", c, i, n, price);
         let mut all = sales("0xa", "1", 5, "1");
         all.extend(sales("0xb", "2", 3, "1"));
         all.extend(sales("0xc", "3", 1, "1000"));
         all.extend(sales("0xd", "4", 2, "1"));
+        // Ethereum's item at a Polygon row's contract and item ID.
+        all.extend(on("ethereum", "0xe", "5", 9, "1"));
         let signals = aggregate_sales(&all);
         assert_eq!(
-            signals["0xc-3"],
+            signals[&("matic".into(), "0xc".into(), "3".into())],
             SaleSignal {
                 sales: 1,
                 volume: 1000
             }
+        );
+        let unsold = rank_trending(vec![mk("0xe", "5"), mk("0xa", "1")], &signals, 5);
+        assert_eq!(
+            unsold
+                .iter()
+                .map(|t| t.item.contract_address.as_str())
+                .collect::<Vec<_>>(),
+            ["0xa"],
+            "the Polygon row has no sales of its own"
         );
         let ranked = rank_trending(
             vec![

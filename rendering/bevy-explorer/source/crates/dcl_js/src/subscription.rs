@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use common::rpc::{RpcCall, RpcOverloaded, RpcStreamReceiver, RpcStreamSender};
 use dcl_types::{NativeRpcAdmission, RpcCalls, SceneResponse, SceneResponseSender};
@@ -46,10 +46,33 @@ pub(crate) struct Subscription<T> {
 }
 
 impl<T> Subscription<T> {
-    pub(crate) fn is_pending(&self, admission: &Rc<Admission>) -> bool {
-        self.admission
-            .as_ref()
-            .is_some_and(|current| Rc::ptr_eq(current, admission))
+    /// Complete only the pending registration this caller joined. A later unsubscribe or
+    /// retry may already have replaced it while the admission was in flight.
+    pub(crate) async fn settle<S: State>(
+        state: &RefCell<S>,
+        admission: Option<Rc<Admission>>,
+        current: impl FnOnce(&mut S) -> Option<&mut Self>,
+        remove: impl FnOnce(&mut S),
+    ) -> anyhow::Result<()> {
+        let Some(admission) = admission else {
+            return Ok(());
+        };
+        let result = admission.wait().await;
+        let mut state = state.borrow_mut();
+        if let Some(subscription) = current(&mut *state) {
+            if subscription
+                .admission
+                .as_ref()
+                .is_some_and(|pending| Rc::ptr_eq(pending, &admission))
+            {
+                if result.is_ok() {
+                    subscription.admission = None;
+                } else {
+                    remove(&mut *state);
+                }
+            }
+        }
+        result
     }
 }
 

@@ -14,52 +14,6 @@
     padding-top: 16px;
   }
 }
-.shop-fav__head {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-.shop-fav__title {
-  margin: 0;
-  color: #fcfcfc;
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1.25;
-}
-.shop-fav__count {
-  color: #a09ba8;
-  font-size: 14px;
-}
-.shop-fav__note {
-  margin: -8px 0 20px;
-  color: #cfcdd4;
-  font-size: 14px;
-}
-.shop-fav__tabs {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-.shop-fav__tab {
-  appearance: none;
-  border: 0;
-  border-radius: 999px;
-  padding: 6px 14px;
-  background: rgba(0, 0, 0, 0.2);
-  color: #fcfcfc;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.shop-fav__tab[aria-selected="true"] {
-  background: #fcfcfc;
-  color: #16141a;
-}
-
 .shop-fav__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
@@ -71,49 +25,6 @@
   }
 }
 
-.shop-fav__emptywrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.shop-fav__suggested {
-  width: 100%;
-  margin-top: 56px;
-}
-@media (max-width: 767px) {
-  .shop-fav__suggested {
-    margin-top: 36px;
-  }
-}
-
-.shop-fav__lists {
-  display: grid;
-  gap: 16px;
-}
-.shop-fav__listrow {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 14px 18px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.2);
-  color: #fcfcfc;
-}
-.shop-fav__listrow a {
-  color: inherit;
-  font-weight: 600;
-}
-.shop-fav__listmain {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-}
-.shop-fav__sub {
-  color: #cfcdd4;
-  font-size: 14px;
-}
 .shop-fav__badge {
   display: inline-flex;
   align-items: center;

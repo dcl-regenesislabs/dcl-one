@@ -710,6 +710,14 @@ Expectations:
   (`test/hosted/giftTransferPanel.test.tsx`).
 - **A `transfer_received` notification** opens the gift-received popup (`features/gifting/GiftReceivedPopup.tsx`),
   on every host: the item comes from the notification's token URI.
+- **Analytics** (`features/gifting/giftTracking.ts`): the host tells of each transfer by its token (`gifting.onTransfer`:
+  `started` as the player confirms it in the shell and again for each TRY AGAIN they confirm, then `sent`, `failed`, or
+  `cancelled` when the shell's dialog was closed before the wallet signed), and the HUD reports one event for each:
+  `sent_gift`, `successful_gift`, `failed_gift`, `canceled_gift`, with `item` (the item's urn, not the token's), `sender`,
+  `receiver` and `item_type` (`wearable` or `emote`, the picker's tab). The picker says what the gift is as it hands the
+  token over; a transfer of a token it did not hand over reports nothing. Closing on the confirm step reports nothing.
+- **Sound:** the `giftPopup` UI sound (`bridge-scene/src/domains/uiSound.ts`) plays once when a gift is sent and once
+  as the gift-received popup shows.
 - Tests: `library/ui/apps/hud/test/hosted/gift*.test.tsx`, `library/explorer-core/test/gift*.test.ts`,
   `src/test/bridgeGifting.test.ts`; the shell's side in `apps/ui3/src/play/test/giftShell.test.ts`, `giftGuard.test.ts`
   and `giftProtocol.test.ts`. The picker shows in `?mock=1`; the transfer panels are drawn by the `/play` shell.

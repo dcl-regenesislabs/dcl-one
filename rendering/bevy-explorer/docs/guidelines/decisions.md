@@ -960,10 +960,16 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   voice-stream panel's menu has none, as in unity-explorer. As there, a guest recipient is offered
   Gift too. A picker error is a toast and the
   picker stays open; unity-explorer closes its picker on SEND before it can show the error.
-- **Gifting's analytics events and popup sounds are not ported.** unity-explorer reports sent,
-  successful, failed and cancelled gifts and plays a sound with the sent and received popups; this
-  port leaves both out for now. The shell's "Preparing Gift for" tile shows the
-  marketplace index's item category (wearable or emote), so its corner glyph is the generic one.
+- **A gift is reported as sent when it is confirmed in the shell.** The four gift events
+  (`sent_gift`, `successful_gift`, `failed_gift`, `canceled_gift`) carry unity-explorer's
+  properties. unity-explorer reports `sent_gift` as its transfer view opens from the picker; here
+  the shell's confirm step comes first, so `sent_gift` goes out on SEND GIFT there, and again on
+  each TRY AGAIN the player confirms. Closing on the confirm step reports nothing, since no
+  transfer started; closing before the wallet signed reports `canceled_gift`. The shell cannot
+  reach analytics, so it tells the HUD how each transfer went and the HUD reports it. The sent and
+  received popups play unity-explorer's gift sound; its sound for the gift toast is not ported.
+- **The gift tile's corner glyph is the generic one.** The shell's "Preparing Gift for" tile shows
+  the marketplace index's item category (wearable or emote), not the item's own.
 - **Media reopens on the web.** The web backend keeps unity-explorer's counts and delays: a
   failed URL source is reopened up to 5 times, 2, 4, 8, 16 and 32 s after each failure, the count
   restarts when the scene changes the source, and a source that gave up stays failed until the

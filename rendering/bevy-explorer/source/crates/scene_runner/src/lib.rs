@@ -27,8 +27,8 @@ use common::{
     rpc::{RpcCall, RpcCallEvent, RpcOrigin},
     sets::{SceneLoopSets, SceneSets},
     structs::{
-        AppConfig, AppError, CurrentRealm, DebugInfo, EditorMode, MicState, NearbyVoiceDisabled,
-        NoRenderApp, PreviewMode, PrimaryCamera, PrimaryUser, SessionGraphics, TimeOfDay,
+        AppConfig, AppError, CurrentRealm, DebugInfo, EditorMode, NoRenderApp, PreviewMode,
+        PrimaryCamera, PrimaryUser, SessionGraphics, TimeOfDay,
     },
     util::{dcl_assert, TryPushChildrenEx},
 };
@@ -67,7 +67,7 @@ use common::partition::PartitionData;
 
 use self::{
     initialize_scene::{
-        LiveScenes, PointerResult, SceneLifecyclePlugin, SceneLoading, ScenePointers, PARCEL_SIZE,
+        LiveScenes, NoParcelScene, SceneLifecyclePlugin, SceneLoading, ScenePointers, PARCEL_SIZE,
     },
     renderer_context::{RendererSceneContext, SceneState, SCENE_FIRST_DISPATCH_TICK},
     update_scene::SceneInputPlugin,
@@ -79,10 +79,10 @@ pub mod asset_preload;
 pub mod automatic_testing;
 mod loop_pacing;
 pub mod visible_content_bytes;
+mod voice_block;
 /// Region decomposition, in `common` so `comms` can reach it too; re-exported here because this is
 /// where it has always lived for callers.
 pub use common::bounds_calc;
-pub mod genesis_occupancy;
 pub mod gltf_resolver;
 pub mod initialize_scene;
 pub mod load_timing;
@@ -94,6 +94,7 @@ pub mod scene_lod;
 pub mod scene_partition;
 pub mod scene_spawn_slice;
 mod scene_traffic;
+mod stage;
 #[cfg(test)]
 pub mod test;
 pub mod update_scene;
@@ -284,10 +285,9 @@ pub struct SceneLoopSchedule {
     schedule: Schedule,
 }
 
-#[cfg(feature = "test-support")]
-impl SceneLoopSchedule {
-    /// An empty scene loop, for other crates' tests that build a plugin scheduling into it.
-    pub fn empty() -> Self {
+/// An empty scene loop, labelled `SceneLoopLabel`.
+impl Default for SceneLoopSchedule {
+    fn default() -> Self {
         Self {
             schedule: Schedule::new(SceneLoopLabel),
         }
@@ -456,7 +456,8 @@ impl Plugin for SceneRunnerPlugin {
         );
         app.add_plugins(loop_pacing::LoopPacingPlugin);
 
-        let mut scene_schedule = Schedule::new(SceneLoopLabel);
+        let mut scene_loop = SceneLoopSchedule::default();
+        let scene_schedule = &mut scene_loop.schedule;
         // most passes find nothing to do, so handing each system to a worker costs more
         // than running it
         scene_schedule.set_executor_kind(ExecutorKind::SingleThreaded);
@@ -475,9 +476,7 @@ impl Plugin for SceneRunnerPlugin {
         scene_schedule.add_systems(receive_scene_updates.in_set(SceneLoopSets::ReceiveFromScene));
         scene_schedule.add_systems(process_scene_entity_lifecycle.in_set(SceneLoopSets::Lifecycle));
 
-        app.insert_resource(SceneLoopSchedule {
-            schedule: scene_schedule,
-        });
+        app.insert_resource(scene_loop);
 
         app.add_plugins(SceneInputPlugin);
         app.add_plugins(SceneOutputPlugin);
@@ -491,9 +490,17 @@ impl Plugin for SceneRunnerPlugin {
         app.add_plugins(AssetPreloadPlugin);
         app.add_plugins(scene_spawn_slice::SceneSpawnSlicePlugin);
 
+        app.init_resource::<permissions::PermissionsInForce>();
         app.add_systems(
             Update,
-            (update_scene_room, update_scene_voice_block).in_set(SceneSets::PostLoop),
+            (
+                update_scene_room,
+                voice_block::update_scene_voice_block,
+                permissions::publish_permissions_in_force
+                    .after(update_world::camera_mode_area::update_camera_mode_area)
+                    .after(update_world::avatar_modifier_area::update_avatar_modifier_area),
+            )
+                .in_set(SceneSets::PostLoop),
         );
         app.init_resource::<load_timing::FirstRingTiming>();
         app.add_systems(
@@ -805,15 +812,47 @@ impl ContainingScene<'_, '_> {
             || self.portable_scenes.is_changed()
     }
 
+    /// The hash of the scene on `parcel`, or why the parcel has none (yet).
+    pub(crate) fn parcel_hash(&self, parcel: IVec2) -> Result<&str, NoParcelScene> {
+        self.pointers.scene_hash(parcel)
+    }
+
+    /// The live scene on `parcel`, or why there is none (yet).
+    pub(crate) fn parcel_scene(&self, parcel: IVec2) -> Result<Entity, NoParcelScene> {
+        self.live(self.pointers.scene_hash(parcel)?)
+    }
+
+    /// [`Self::parcel_hash`] for the local player: a scene `bans` refuses them is
+    /// [`NoParcelScene::Refused`] (`ScenePointers::admitted_hash`).
+    pub(crate) fn admitted_hash(
+        &self,
+        parcel: IVec2,
+        bans: &comms::SceneBanGate,
+    ) -> Result<&str, NoParcelScene> {
+        self.pointers.admitted_hash(parcel, bans)
+    }
+
+    /// [`Self::parcel_scene`] for the local player: a scene `bans` refuses them is
+    /// [`NoParcelScene::Refused`], not one still to spawn.
+    pub(crate) fn admitted_scene(
+        &self,
+        parcel: IVec2,
+        bans: &comms::SceneBanGate,
+    ) -> Result<Entity, NoParcelScene> {
+        self.live(self.pointers.admitted_hash(parcel, bans)?)
+    }
+
+    fn live(&self, hash: &str) -> Result<Entity, NoParcelScene> {
+        self.live_scenes
+            .scenes
+            .get(hash)
+            .copied()
+            .ok_or(NoParcelScene::NotSpawned)
+    }
+
     // just the parcel at the position
     pub fn get_parcel_position(&self, position: Vec3) -> Option<Entity> {
-        let parcel = vec3_to_parcel(position);
-
-        if let Some(PointerResult::Exists { hash, .. }) = self.pointers.get(parcel) {
-            self.live_scenes.scenes.get(hash).copied()
-        } else {
-            None
-        }
+        self.parcel_scene(vec3_to_parcel(position)).ok()
     }
 
     // just the parcel at the entity's position
@@ -837,18 +876,8 @@ impl ContainingScene<'_, '_> {
 
     // the parcel at the position, plus any global scenes
     pub fn get_position(&self, position: Vec3) -> HashSet<Entity> {
-        let parcel = (position.xz() * Vec2::new(1.0, -1.0) / PARCEL_SIZE)
-            .floor()
-            .as_ivec2();
-
         let mut results = HashSet::default();
-
-        if let Some(PointerResult::Exists { hash, .. }) = self.pointers.get(parcel) {
-            if let Some(scene) = self.live_scenes.scenes.get(hash) {
-                results.insert(*scene);
-            }
-        }
-
+        results.extend(self.get_parcel_position(position));
         results.extend(self.get_portables(false));
         results
     }
@@ -923,6 +952,16 @@ impl ContainingScene<'_, '_> {
             return self.get_portables(false);
         };
 
+        self.get_area_xz(focus, radius)
+    }
+
+    /// The scenes within `radius` of `position` on the ground plane, plus any global scenes.
+    pub fn get_area_at(&self, position: Vec3, radius: f32) -> HashSet<Entity> {
+        self.get_area_xz(position.xz() * Vec2::new(1.0, -1.0), radius)
+    }
+
+    // `focus` is in parcel orientation: world x, world -z
+    fn get_area_xz(&self, focus: Vec2, radius: f32) -> HashSet<Entity> {
         let min_point = focus - Vec2::splat(radius);
         let max_point = focus + Vec2::splat(radius);
 
@@ -933,13 +972,7 @@ impl ContainingScene<'_, '_> {
 
         for parcel_x in min_parcel.x..=max_parcel.x {
             for parcel_y in min_parcel.y..=max_parcel.y {
-                if let Some(PointerResult::Exists { hash, .. }) =
-                    self.pointers.get(IVec2::new(parcel_x, parcel_y))
-                {
-                    if let Some(scene) = self.live_scenes.scenes.get(hash).copied() {
-                        results.insert(scene);
-                    }
-                }
+                results.extend(self.parcel_scene(IVec2::new(parcel_x, parcel_y)).ok());
             }
         }
 
@@ -1015,6 +1048,7 @@ impl ContainingScene<'_, '_> {
 #[cfg(test)]
 mod player_scenes_tests {
     use super::*;
+    use crate::initialize_scene::PointerResult;
     use bevy::ecs::system::RunSystemOnce;
 
     // parcel (2,2) is x 32..48, z -48..-32; (3,2) is x 48..64
@@ -1239,6 +1273,7 @@ mod player_scenes_tests {
 #[cfg(test)]
 mod get_ray_tests {
     use super::*;
+    use crate::initialize_scene::PointerResult;
     use bevy::ecs::system::RunSystemOnce;
 
     #[test]
@@ -2103,19 +2138,16 @@ fn update_scene_room(
             return None;
         }
         let (transform, out_of_world) = containing_scene.transforms.get(player).ok()?;
-        let Some(PointerResult::Exists { hash, .. }) = containing_scene
-            .pointers
-            .get(vec3_to_parcel(transform.translation()))
-        else {
-            return None;
-        };
+        let hash = containing_scene
+            .parcel_hash(vec3_to_parcel(transform.translation()))
+            .ok()?;
         // A banned parcel has no live scene to identify it. Its pointer must select the room
         // even when the player arrives from another scene, so fresh admission can restore it.
         let banned = bans.is_banned(hash);
         let previous = last.as_ref().is_some_and(|previous| {
             previous.realm_about_url == realm.about_url && previous.scene_id == *hash
         });
-        (banned || (!out_of_world && previous)).then_some(hash.as_str())
+        (banned || (!out_of_world && previous)).then_some(hash)
     });
     let (Some(realm_name), Some(scene_id)) = (realm.config.realm_name.as_ref(), scene_id) else {
         if last.take().is_some() {
@@ -2148,26 +2180,6 @@ fn update_scene_room(
     writer.write(ev);
 }
 
-/// Only the parcel scene under the player counts: a portable experience never blocks.
-fn update_scene_voice_block(
-    mic_state: Option<ResMut<MicState>>,
-    containing_scene: ContainingScene,
-    player: Query<Entity, With<PrimaryUser>>,
-    disabling_scenes: Query<(), With<NearbyVoiceDisabled>>,
-) {
-    let Some(mut mic_state) = mic_state else {
-        return;
-    };
-    let disabled = player
-        .single()
-        .ok()
-        .and_then(|player| containing_scene.get_parcel(player))
-        .is_some_and(|scene| disabling_scenes.contains(scene));
-    if mic_state.scene_disabled() != disabled {
-        mic_state.set_scene_disabled(disabled);
-    }
-}
-
 fn log_app_errors(mut toaster: Toaster, mut errors: EventReader<AppError>, frame: Res<FrameCount>) {
     for (i, error) in errors.read().enumerate() {
         toaster.add_toast(format!("app-error {}-{i}", frame.0), format!("{error:?}"));
@@ -2194,7 +2206,7 @@ fn set_ui_constraints(
 
 fn push_time_to_crdt(time_of_day: Res<TimeOfDay>, mut contexts: Query<&mut GlobalCrdtState>) {
     for mut global_crdt_state in contexts.iter_mut() {
-        global_crdt_state.update_time(time_of_day.time);
+        global_crdt_state.update_time(*time_of_day);
     }
 }
 

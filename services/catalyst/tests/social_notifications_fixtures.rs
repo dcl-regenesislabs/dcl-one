@@ -24,8 +24,7 @@ use catalyst::shared::signed_fetch::{
 };
 use catalyst::social::notifications::{Settings, State, router};
 
-#[path = "support/db.rs"]
-mod db;
+use crate::db;
 
 const ADMIN: &str = "fixture-admin-token";
 const METADATA: &str = r#"{"signer":"dcl:explorer"}"#;
@@ -144,7 +143,6 @@ async fn the_notification_fixtures_replay_against_the_mounted_router() {
             ..Settings::default()
         },
         Outbound::for_tests(),
-        None,
         None,
     ));
     let app = Router::new().nest("/notifications", router(state));

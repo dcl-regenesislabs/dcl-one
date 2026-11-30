@@ -58,6 +58,13 @@ mod write_support;
 
 #[cfg(test)]
 pub(crate) mod test_names;
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests;
 
@@ -400,6 +407,15 @@ impl State {
                 Err(CommError::Status(
                     axum::http::StatusCode::SERVICE_UNAVAILABLE,
                     message,
+                ))
+            }
+            // A transient database fault: retryable, as the index not being
+            // current is. The fault itself is for the log.
+            Err(NamesError::Transient(fault)) => {
+                tracing::warn!(%fault, %wallet, "NAME ownership read hit a transient fault");
+                Err(CommError::Status(
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    "the DCL NAME source could not be read just now; retry shortly".into(),
                 ))
             }
             Err(error) => {

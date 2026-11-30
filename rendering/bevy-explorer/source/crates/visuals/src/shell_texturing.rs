@@ -141,8 +141,18 @@ pub struct ShellTexture {
 }
 
 impl Material for ShellTexture {
+    // The shells discard in both passes, so they are a mask material, not an opaque one:
+    // - a camera with a depth prepass and no normal prepass (the avatar outline off) gets a
+    //   prepass pipeline without a fragment stage for opaque materials. Every shell would then
+    //   write solid depth, the main pass would reject the layers below the top one and the
+    //   ground would show black. A mask material keeps its prepass fragment stage.
+    // - the alpha-mask phases draw after the opaque ones: by then the scene's floors and
+    //   buildings are in the depth buffer and the ground and grass fragments behind them fail
+    //   the depth test before their noise runs.
+    // The colour is unchanged: the shader never calls `alpha_discard`, so the cutoff is unused,
+    // and the shells cast no shadows.
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Opaque
+        AlphaMode::Mask(0.5)
     }
 
     fn vertex_shader() -> ShaderRef {
@@ -315,6 +325,10 @@ fn spawn_ground(mut commands: Commands, mut materials: ResMut<Assets<TerrainFlat
                 metallic: 0.0,
                 depth_bias: -100.0,
                 fog_enabled: false,
+                // the shader discards beyond the coast in both passes: a mask material keeps
+                // its fragment stage in a depth prepass without a normal prepass (see
+                // `ShellTexture::alpha_mode`). The colour is opaque, so the cutoff discards nothing
+                alpha_mode: AlphaMode::Mask(0.5),
                 ..Default::default()
             },
             extension: TerrainExtension::default(),
@@ -721,10 +735,10 @@ mod test {
     use super::*;
 
     /// The softened sun shadow overrides compile on this machine's adapter, in a renderer with no
-    /// window: a grass shell (`shell_texturing.wgsl`), a landscape tree surface and a stone
-    /// (`landscape_tree.wgsl` and `soft_shadows.wgsl`), the flat ground (`terrain_flat.wgsl`), a
+    /// window: a grass shell (`shell_texturing.wgsl`), the flat ground (`terrain_flat.wgsl`), a
     /// cliff (`coast_cliff.wgsl`) and the ocean (`coast_water.wgsl`) in front of an HDR camera
-    /// with the prepasses and a shadowing light.
+    /// with the prepasses and a shadowing light. The landscape trees' and stones' surfaces have
+    /// their own test (`landscape_tree_shader_compiles`).
     /// Needs a GPU, so `#[ignore]`d and skipped by CI:
     ///
     /// ```text
@@ -747,18 +761,15 @@ mod test {
 
         use crate::{
             coast::{CliffExtension, CliffMaterial, WaterExtension, WaterMaterial},
-            landscape_trees::material::{StoneBlend, StoneMaterial, TreeMaterial, TreeSway},
             terrain::NO_COAST,
         };
 
         let mut app = headless_app();
-        // the shaders as `ShellTexturingPlugin`, `LandscapeTreesPlugin`, `TerrainPlugin` and
-        // `CoastPlugin` embed them; those plugins need the scene runner and the terrain
+        // the shaders as `ShellTexturingPlugin`, `TerrainPlugin` and `CoastPlugin` embed them;
+        // those plugins need the scene runner and the terrain
         let registry = app.world().resource::<EmbeddedAssetRegistry>();
         for (name, source) in [
             ("shell_texturing.wgsl", include_str!("shell_texturing.wgsl")),
-            ("landscape_tree.wgsl", include_str!("landscape_tree.wgsl")),
-            ("soft_shadows.wgsl", include_str!("soft_shadows.wgsl")),
             ("terrain_vertex.wgsl", include_str!("terrain_vertex.wgsl")),
             ("terrain_params.wgsl", include_str!("terrain_params.wgsl")),
             ("terrain_flat.wgsl", include_str!("terrain_flat.wgsl")),
@@ -772,8 +783,6 @@ mod test {
         }
         app.add_plugins((
             MaterialPlugin::<ShellTexture>::default(),
-            MaterialPlugin::<TreeMaterial>::default(),
-            MaterialPlugin::<StoneMaterial>::default(),
             MaterialPlugin::<TerrainFlatMaterial>::default(),
             MaterialPlugin::<CliffMaterial>::default(),
             MaterialPlugin::<WaterMaterial>::default(),
@@ -797,10 +806,9 @@ mod test {
             ),
         );
         let ripples = images.add(Image::default());
-        let stone_ground = images.add(Image::default());
         let mut meshes = world.resource_mut::<Assets<Mesh>>();
         let grass_mesh = meshes.add(parcel_mesh(grid_segments(HIGH_LOD)));
-        let rock_mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
+        let cliff_mesh = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
         let plane_mesh = meshes.add(Plane3d::default().mesh().size(4.0, 4.0));
         let grass = world
             .resource_mut::<Assets<ShellTexture>>()
@@ -813,26 +821,13 @@ mod test {
                 terrain_steps: TERRAIN_TEXTURE,
                 terrain: TerrainParams::default(),
             });
-        let tree = world
-            .resource_mut::<Assets<TreeMaterial>>()
-            .add(TreeMaterial {
-                base: StandardMaterial::default(),
-                extension: TreeSway::default(),
-            });
-        let stone = world
-            .resource_mut::<Assets<StoneMaterial>>()
-            .add(StoneMaterial {
-                base: StandardMaterial::default(),
-                extension: StoneBlend {
-                    moss: Vec4::ZERO,
-                    terrain: Vec4::ZERO,
-                    terrain_texture: stone_ground,
-                },
-            });
         let ground = world
             .resource_mut::<Assets<TerrainFlatMaterial>>()
             .add(TerrainFlatMaterial {
-                base: StandardMaterial::default(),
+                base: StandardMaterial {
+                    alpha_mode: AlphaMode::Mask(0.5),
+                    ..default()
+                },
                 extension: TerrainExtension::default(),
             });
         let cliff = world
@@ -861,12 +856,25 @@ mod test {
         world.spawn((
             Camera3d::default(),
             Camera {
-                target: RenderTarget::Image(target.into()),
+                target: RenderTarget::Image(target.clone().into()),
                 hdr: true,
                 ..default()
             },
             DepthPrepass,
             NormalPrepass,
+            Transform::from_xyz(0.0, 2.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        ));
+        // the avatar outline off: a depth prepass that writes no normals, so it has no fragment
+        // output
+        world.spawn((
+            Camera3d::default(),
+            Camera {
+                target: RenderTarget::Image(target.into()),
+                hdr: true,
+                order: 1,
+                ..default()
+            },
+            DepthPrepass,
             Transform::from_xyz(0.0, 2.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
         ));
         world.spawn((
@@ -885,22 +893,12 @@ mod test {
             Transform::default(),
         ));
         world.spawn((
-            Mesh3d(rock_mesh.clone()),
-            MeshMaterial3d(tree),
-            Transform::from_xyz(1.0, 0.5, 0.0),
-        ));
-        world.spawn((
-            Mesh3d(rock_mesh.clone()),
-            MeshMaterial3d(stone),
-            Transform::from_xyz(1.0, 0.5, -1.0),
-        ));
-        world.spawn((
             Mesh3d(plane_mesh.clone()),
             MeshMaterial3d(ground),
             Transform::from_xyz(-1.0, 0.0, 0.0),
         ));
         world.spawn((
-            Mesh3d(rock_mesh),
+            Mesh3d(cliff_mesh),
             MeshMaterial3d(cliff),
             Transform::from_xyz(-1.0, 0.5, 1.0),
         ));
@@ -917,8 +915,6 @@ mod test {
         for (name, at_least) in [
             // the main pass and the prepass
             ("shell_texturing.wgsl", 2),
-            // the tree's and the stone's main passes
-            ("soft_shadows.wgsl", 2),
             // the main pass and the prepass
             ("terrain_flat.wgsl", 2),
             // the main pass

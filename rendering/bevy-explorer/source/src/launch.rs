@@ -32,6 +32,9 @@ pub fn latch(launch: &LaunchOptions) -> Result<(), String> {
     if let Some(domain) = &launch.base_domain {
         common::base_domain::set(domain)?;
     }
+    if let Some(gateway) = &launch.gateway {
+        common::base_domain::set_gateway(gateway)?;
+    }
     common::base_domain::set_services(launch.services.iter())
 }
 
@@ -48,6 +51,7 @@ pub fn apply(app: &mut App, launch: &LaunchOptions, config: &AppConfig, boot_ser
         portables: _,
         // latch
         base_domain: _,
+        gateway: _,
         services: _,
         preview,
         log_fps,
@@ -114,16 +118,20 @@ pub fn apply_client(
         imposters::imposter_spec::set_source(source);
     }
 
-    // abgen's Bevy variants: the launch option, else the config, else the asset-bundle
-    // generator's CDN for this base domain; `off` in either turns them off
-    let bevy_variants_base = bevy_variants
-        .as_deref()
-        .or(config.bevy_variants_url.as_deref())
-        .map(str::to_owned)
-        .unwrap_or_else(|| common::base_domain::service(common::base_domain::Service::AbgenCdn));
-    if !bevy_variants_base.trim().eq_ignore_ascii_case("off") {
-        if let Some(ipfs) = app.world().get_resource::<ipfs::IpfsResource>() {
-            ipfs.set_bevy_variants_base(&bevy_variants_base);
+    let abgen_cdn = common::base_domain::Service::AbgenCdn;
+    let routing = bevy_variants_routing(
+        bevy_variants.as_deref(),
+        config.bevy_variants_url.as_deref(),
+        common::base_domain::service_override(abgen_cdn),
+        common::base_domain::service(abgen_cdn),
+    );
+    if let Some(ipfs) = app.world().get_resource::<ipfs::IpfsResource>() {
+        let base = (!routing.base.trim().eq_ignore_ascii_case("off")).then_some(&*routing.base);
+        // the flags plugin is added above, so a base left to the flag settles
+        if routing.flag_may_route {
+            ipfs.route_bevy_variants_by_flag(base, routing.source);
+        } else {
+            ipfs.set_bevy_variants_base(base, routing.source);
         }
     }
 
@@ -132,5 +140,90 @@ pub fn apply_client(
         app.insert_resource(RenderAssetBytesPerFrame::new_with_priorities(
             gpu_bytes_per_frame,
         ));
+    }
+}
+
+/// Where the Bevy variants start in a session.
+#[derive(Debug, PartialEq)]
+struct BevyVariantsRouting {
+    /// A base url, or `off`.
+    base: String,
+    /// What set it.
+    source: &'static str,
+    /// Whether it waits for the endpoint flag, as the flag's fallback.
+    flag_may_route: bool,
+}
+
+/// Launch options first: `bevy_variants`, then an `abgen_cdn` service override; both settle the
+/// base at launch. Otherwise the endpoint flag settles it once the flags are read, falling back
+/// to the config field, else to the `abgen_cdn` service composed for the base domain.
+fn bevy_variants_routing(
+    launch_option: Option<&str>,
+    config: Option<&str>,
+    abgen_cdn_override: Option<&str>,
+    abgen_cdn: String,
+) -> BevyVariantsRouting {
+    let pinned = |base: &str, source| BevyVariantsRouting {
+        base: base.to_owned(),
+        source,
+        flag_may_route: false,
+    };
+    if let Some(base) = launch_option {
+        pinned(base, "launch option")
+    } else if let Some(base) = abgen_cdn_override {
+        pinned(base, "`abgen_cdn` service override")
+    } else if let Some(base) = config {
+        BevyVariantsRouting {
+            base: base.to_owned(),
+            source: "config",
+            flag_may_route: true,
+        }
+    } else {
+        BevyVariantsRouting {
+            base: abgen_cdn,
+            source: "the `abgen_cdn` service for the base domain",
+            flag_may_route: true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CDN: &str = "https://abgen-cdn.decentraland.org";
+
+    fn routing(
+        launch_option: Option<&str>,
+        config: Option<&str>,
+        abgen_cdn_override: Option<&str>,
+    ) -> BevyVariantsRouting {
+        bevy_variants_routing(launch_option, config, abgen_cdn_override, CDN.to_owned())
+    }
+
+    #[test]
+    fn launch_options_pin_the_bevy_variants_base_and_the_flag_outranks_the_config() {
+        let option = routing(
+            Some("https://a.example"),
+            Some("off"),
+            Some("https://c.example"),
+        );
+        assert_eq!(
+            (option.base.as_str(), option.source, option.flag_may_route),
+            ("https://a.example", "launch option", false)
+        );
+        let overridden = routing(None, Some("off"), Some("https://c.example"));
+        assert_eq!(
+            (overridden.base.as_str(), overridden.flag_may_route),
+            ("https://c.example", false)
+        );
+        // the config field is only the flag's fallback
+        let config = routing(None, Some("off"), None);
+        assert_eq!((config.base.as_str(), config.flag_may_route), ("off", true));
+        let unpinned = routing(None, None, None);
+        assert_eq!(
+            (unpinned.base.as_str(), unpinned.flag_may_route),
+            (CDN, true)
+        );
     }
 }

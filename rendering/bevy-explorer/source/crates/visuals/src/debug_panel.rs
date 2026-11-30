@@ -223,10 +223,21 @@ impl Plugin for VisualsDebugPanelPlugin {
         .add_debug_section(DebugSection {
             title: "Skybox",
             query: "/sky_state",
-            fields: &[],
+            fields: &[
+                ("Time set by", "timeSource"),
+                ("Held by the scene (menu locked)", "sceneLocked"),
+                ("Allow overriding scene controls", "overrideAllowed"),
+            ],
             actions: &[("Resume sky clock", "/time --resume")],
             inputs: &[
-                slider("Fixed hour", "hour", "/time {value} 0", 0.0, 23.99, 0.01),
+                slider(
+                    "Fixed hour",
+                    "hour",
+                    "/time {value} 0 --force",
+                    0.0,
+                    23.99,
+                    0.01,
+                ),
                 slider("Cloud cover", "cover", "/cloud {value}", 0.0, 1.0, 0.01),
                 slider(
                     "Cloud speed",
@@ -375,7 +386,7 @@ fn landscape_command(
     preview: Option<Res<common::structs::PreviewMode>>,
     mut layers: ResMut<LandscapeLayers>,
     (load, landscape): (Res<SceneLoadDistance>, Res<LandscapeDistance>),
-    (trees, wind): (Query<(), With<Tree>>, Option<Res<TreeWind>>),
+    (trees, wind): (Query<(), With<Tree>>, Res<TreeWind>),
     (instances, mut impostors): (Option<Res<TreeInstances>>, Option<ResMut<ImpostorsEnabled>>),
     grass: Query<(), With<ParcelGrass>>,
 ) {
@@ -398,7 +409,7 @@ fn landscape_command(
     }
     cmd.reply_ok(json!({"ground":layers.ground, "trees":layers.trees, "grass":layers.grass,
         "treeCount":trees.iter().len(), "grassParcels":grass.iter().len(), "loadDistance":load.load, "landscapeDistance":landscape.0,
-        "treeWind":wind.is_some_and(|wind| wind.0), "impostors":impostors.is_some_and(|impostors| impostors.0),
+        "treeWind":wind.0, "impostors":impostors.is_some_and(|impostors| impostors.0),
         "treeLods":instances.map(|instances| instances.counts())}).to_string());
 }
 
@@ -440,14 +451,24 @@ fn apply_landscape_visibility(
 #[command(name = "/sky_state")]
 struct SkyState;
 
-fn sky_state(mut cmd: ConsoleCommand<SkyState>, time: Res<TimeOfDay>, clouds: Res<CloudCover>) {
+fn sky_state(
+    mut cmd: ConsoleCommand<SkyState>,
+    time: Res<TimeOfDay>,
+    clouds: Res<CloudCover>,
+    hold: Single<&crate::day_night::SkyHold>,
+    config: Res<AppConfig>,
+) {
     if let Some(Ok(_)) = cmd.take() {
-        cmd.reply_ok(sky_state_json(time.time, &clouds));
+        let mut state = sky_state_json(time.time, &clouds);
+        state["timeSource"] = hold.source.name().into();
+        state["sceneLocked"] = time.locked.into();
+        state["overrideAllowed"] = config.allow_scene_control_override.into();
+        cmd.reply_ok(state.to_string());
     }
 }
 
-fn sky_state_json(clock_secs: f32, clouds: &CloudCover) -> String {
-    json!({"hour": clock_secs / 3600., "cover": clouds.cover, "speed": clouds.speed}).to_string()
+fn sky_state_json(clock_secs: f32, clouds: &CloudCover) -> serde_json::Value {
+    json!({"hour": clock_secs / 3600., "cover": clouds.cover, "speed": clouds.speed})
 }
 
 /// Read the render scale in effect, the resolution the world is drawn at, and whether the FSR
@@ -660,8 +681,7 @@ mod tests {
             cover: 0.25,
             speed: 2.0,
         };
-        let state: serde_json::Value =
-            serde_json::from_str(&sky_state_json(7.5 * 3600.0, &clouds)).unwrap();
+        let state = sky_state_json(7.5 * 3600.0, &clouds);
         assert_eq!(state["hour"], 7.5);
         assert_eq!(state["cover"], 0.25);
         assert_eq!(state["speed"], 2.0);

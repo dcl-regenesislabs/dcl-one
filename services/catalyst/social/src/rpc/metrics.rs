@@ -108,7 +108,9 @@ pub(crate) fn json_bytes(value: &serde_json::Value) -> usize {
                 5
             }
         }
-        Value::String(value) => serde_json::to_string(value).unwrap().len(),
+        Value::String(value) => serde_json::to_string(value)
+            .expect("a string serializes to JSON")
+            .len(),
         Value::Number(value) => {
             if let Some(value) = value.as_i64() {
                 return value.to_string().len();
@@ -116,12 +118,18 @@ pub(crate) fn json_bytes(value: &serde_json::Value) -> usize {
             if let Some(value) = value.as_u64() {
                 return value.to_string().len();
             }
-            let value = value.as_f64().unwrap();
+            let Some(value) = value.as_f64() else {
+                return value.to_string().len();
+            };
             if value == 0.0 {
                 1
             } else if value.abs() >= 1e21 || value.abs() < 1e-6 {
                 let text = format!("{value:e}");
-                text.len() + usize::from(!text.split_once('e').unwrap().1.starts_with('-'))
+                text.len()
+                    + usize::from(
+                        text.split_once('e')
+                            .is_some_and(|(_, exponent)| !exponent.starts_with('-')),
+                    )
             } else {
                 value.to_string().len()
             }
@@ -133,7 +141,11 @@ pub(crate) fn json_bytes(value: &serde_json::Value) -> usize {
             2 + values
                 .iter()
                 .map(|(key, value)| {
-                    serde_json::to_string(key).unwrap().len() + 1 + json_bytes(value)
+                    serde_json::to_string(key)
+                        .expect("a string serializes to JSON")
+                        .len()
+                        + 1
+                        + json_bytes(value)
                 })
                 .sum::<usize>()
                 + values.len().saturating_sub(1)
@@ -144,7 +156,7 @@ pub(crate) fn json_bytes(value: &serde_json::Value) -> usize {
 pub(super) fn rpc_request(name: &str, request: &serde_json::Value) -> std::time::Instant {
     let started = std::time::Instant::now();
     dcl_metrics::histogram!("rpc_in_procedure_call_size_bytes", "procedure" => procedure_label(name))
-        .record(json_bytes(request) as f64);
+        .record(crate::casts::approx_len_f64(json_bytes(request)));
     started
 }
 
@@ -180,7 +192,7 @@ fn response_code(response: &serde_json::Value) -> &'static str {
 
 pub(super) fn rpc_response(name: &str, response: &serde_json::Value, started: std::time::Instant) {
     let code = response_code(response);
-    dcl_metrics::histogram!("rpc_out_procedure_call_size_bytes", "code" => code, "procedure" => procedure_label(name)).record(json_bytes(response) as f64);
+    dcl_metrics::histogram!("rpc_out_procedure_call_size_bytes", "code" => code, "procedure" => procedure_label(name)).record(crate::casts::approx_len_f64(json_bytes(response)));
     rpc_finished(name, code, started);
 }
 
@@ -245,6 +257,13 @@ pub(super) async fn record_request(request: Request<Body>, next: Next) -> Respon
     response
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::super::State as RpcState;
@@ -308,6 +327,31 @@ mod tests {
             } else {
                 assert_eq!(ws_close_code_label(code), "other", "{code}");
             }
+        }
+    }
+
+    #[test]
+    fn json_bytes_matches_javascript_number_serialization() {
+        for (value, expected) in [
+            (serde_json::json!(0), 1),
+            (serde_json::json!(-3), 2),
+            (serde_json::json!(u64::MAX), 20),
+            (serde_json::json!(0.0), 1),
+            (serde_json::json!(1.5), 3),
+            (serde_json::json!(-0.25), 5),
+            // JSON.stringify: "1e+21" and "1e-7".
+            (serde_json::json!(1e21), 5),
+            (serde_json::json!(1e-7), 4),
+            (serde_json::json!([1, 2.5, null]), 12),
+            (serde_json::json!({"k": 1}), 7),
+        ] {
+            assert_eq!(json_bytes(&value), expected, "{value}");
+        }
+        match serde_json::from_str::<serde_json::Value>("1e400") {
+            // Only with serde_json's arbitrary_precision: as_f64 is None, so the raw text is used.
+            Ok(value) => assert_eq!(json_bytes(&value), 5),
+            // Default build: out of range, and the fallback is unreachable.
+            Err(error) => assert!(error.to_string().contains("out of range"), "{error}"),
         }
     }
 

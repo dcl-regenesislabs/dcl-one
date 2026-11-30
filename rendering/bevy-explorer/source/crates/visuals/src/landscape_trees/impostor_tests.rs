@@ -866,6 +866,7 @@ fn lod_cost_at(distance: f32) {
             worlds: default(),
             scenes: default(),
             impostors: default(),
+            meshes: default(),
         })
         .add_systems(Update, update_lods);
     let camera = app

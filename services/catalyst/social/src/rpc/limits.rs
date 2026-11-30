@@ -7,6 +7,7 @@
 //! [`Admission`] holds the per-address socket limits the RPC socket and
 //! `/v1/stream` share (upstream #503).
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
@@ -116,10 +117,10 @@ impl FriendshipMutationLimiter {
         // when that first EXPIRE fails, leaving a persistent key.
         let window_ms = if window.is_finite()
             && window.fract() == 0.0
-            && window >= i64::MIN as f64
-            && window < i64::MAX as f64
+            && window >= crate::casts::approx_f64(i64::MIN)
+            && window < crate::casts::approx_f64(i64::MAX)
         {
-            (window as i64).checked_mul(1000)
+            crate::casts::f64_to_i64(window).checked_mul(1000)
         } else {
             None
         };
@@ -145,7 +146,7 @@ impl FriendshipMutationLimiter {
                 dcl_metrics::counter!("friendship_rate_limiter_unavailable").increment(1);
                 true
             }
-            Ok((count, _)) => (count as f64) <= limit,
+            Ok((count, _)) => crate::casts::approx_f64(count) <= limit,
             Err(error) => {
                 tracing::error!(%error, "friendship rate limiter unavailable; allowing action");
                 dcl_metrics::counter!("friendship_rate_limiter_unavailable").increment(1);
@@ -220,7 +221,7 @@ struct Budget {
 impl Budget {
     fn full(limits: &AdmissionLimits, now: Instant) -> Self {
         Self {
-            tokens: limits.subscription_burst as f64,
+            tokens: crate::casts::approx_len_f64(limits.subscription_burst),
             updated_at: now,
         }
     }
@@ -228,7 +229,7 @@ impl Budget {
     fn replenish(&mut self, limits: &AdmissionLimits, now: Instant) {
         let elapsed = now.saturating_duration_since(self.updated_at).as_secs_f64();
         self.tokens = (self.tokens + elapsed * limits.subscriptions_per_second)
-            .min(limits.subscription_burst as f64);
+            .min(crate::casts::approx_len_f64(limits.subscription_burst));
         self.updated_at = now;
     }
 }
@@ -330,16 +331,18 @@ impl Admission {
         let now = Instant::now();
         let mut inner = self.inner.lock();
         let limits = inner.limits;
-        let Some(state) = inner.connected.get_mut(&address) else {
+        let Entry::Occupied(mut slot) = inner.connected.entry(address) else {
             return;
         };
+        let state = slot.get_mut();
         state.sockets.retain(|(s, _)| !Arc::ptr_eq(s, handle));
         if !state.sockets.is_empty() {
             return;
         }
-        let mut budget = inner.connected.remove(&address).map(|s| s.budget).unwrap();
+        let (address, state) = slot.remove_entry();
+        let mut budget = state.budget;
         budget.replenish(&limits, now);
-        if budget.tokens >= limits.subscription_burst as f64 {
+        if budget.tokens >= crate::casts::approx_len_f64(limits.subscription_burst) {
             return;
         }
         if inner.idle.len() >= limits.idle_budget_capacity
@@ -375,6 +378,13 @@ impl Admission {
     }
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;

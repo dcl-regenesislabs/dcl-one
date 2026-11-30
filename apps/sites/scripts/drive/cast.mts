@@ -204,7 +204,7 @@ async function startMedia(dir: string, ports: Ports): Promise<string> {
       `  port_range_start: ${ports.rtcUdp}`,
       `  port_range_end: ${ports.rtcUdp + 100}`,
       "  use_external_ip: false",
-      "  node_ip: 127.0.0.1",
+      // No node_ip: LiveKit offers the interface addresses, as tooling/dev.py; a loopback candidate never connected.
       "keys:",
       `  ${LIVEKIT_KEY}: ${LIVEKIT_SECRET}`,
       "webhook:",
@@ -252,6 +252,8 @@ async function startNode(dir: string, ports: Ports, databaseUrl: string, livekit
     BVIMPOSTERS_STORE_ROOT: path.join(dir, "bvimposters"),
     ENCRYPTION_KEY: crypto.randomBytes(32).toString("hex"),
     WORLDS_WRITES_ENABLED: "true",
+    // This node reads no chain: personal worlds need no DCL NAME holder reader (the `journey` posture sets it too).
+    IGNORE_BLOCKCHAIN_ACCESS_CHECKS: "true",
     // The Cast tokens are social writes (presenters in the room metadata).
     SOCIAL_WRITES_ENABLED: "true",
     WORLDS_PERSONAL_WORLDS_MAX: "5",
@@ -331,7 +333,9 @@ async function signedFetch(w: Wallet, method: string, url: string, metadata: Rec
   const timestamp = String(Date.now());
   const meta = JSON.stringify(metadata);
   const headers: Record<string, string> = { "x-identity-timestamp": timestamp, "x-identity-metadata": meta };
-  (await chain(w, `${method}:${pathname}:${timestamp}:${meta}`.toLowerCase())).forEach((link, i) => {
+  // crypto-middleware 6.x payload: method and path folded, metadata signed verbatim
+  const payload = `${method.toLowerCase()}:${pathname.toLowerCase()}:${timestamp}:${meta}`;
+  (await chain(w, payload)).forEach((link, i) => {
     headers[`x-identity-auth-chain-${i}`] = JSON.stringify(link);
   });
   return fetch(url, { method, headers });

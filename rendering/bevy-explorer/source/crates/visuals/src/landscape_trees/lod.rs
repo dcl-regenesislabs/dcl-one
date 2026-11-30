@@ -19,10 +19,7 @@ use common::structs::{PrimaryCamera, PLAYER_CAMERA_FOV};
 use super::{
     impostor::TreeImpostor, prototypes::PROTOTYPES, LandscapeTreeAssets, Tree, SPAWN_BUDGET,
 };
-use crate::{
-    solids::{prototype_solids, Solid},
-    terrain::TerrainSurface,
-};
+use crate::{solids::prototype_solid, terrain::TerrainSurface};
 
 /// What an instance draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -434,9 +431,10 @@ fn switch_lod(
                 instance.transform,
                 Visibility::default(),
             ));
-            let solids = prototype_solids(instance.prototype);
-            if !solids.is_empty() {
-                root.insert(Solid(solids));
+            if let Some(solid) =
+                prototype_solid(instance.prototype, &assets.meshes[instance.prototype])
+            {
+                root.insert(solid);
             }
             let entity = root.id();
             instance.entity = Some(entity);

@@ -42,6 +42,9 @@
 //! Routing is decided by the message type alone, so no per-cell "kind" flag
 //! exists to be order-dependent.
 
+// Decodes untrusted input: malformed bytes must not panic.
+#![deny(clippy::indexing_slicing, clippy::expect_used)]
+
 use std::collections::{BTreeMap, VecDeque};
 
 pub mod msg_type {
@@ -119,8 +122,17 @@ impl CrdtMessage {
 
 #[inline]
 fn read_u32(buf: &[u8], off: usize) -> Option<u32> {
-    let bytes = buf.get(off..off + 4)?;
-    Some(u32::from_le_bytes(bytes.try_into().unwrap()))
+    let bytes = buf.get(off..)?.first_chunk::<4>()?;
+    Some(u32::from_le_bytes(*bytes))
+}
+
+/// The first `N` little-endian words of `buf`.
+fn read_u32s<const N: usize>(buf: &[u8]) -> Option<[u32; N]> {
+    let mut words = [0u32; N];
+    for (i, word) in words.iter_mut().enumerate() {
+        *word = read_u32(buf, i * 4)?;
+    }
+    Some(words)
 }
 
 #[inline]
@@ -141,7 +153,12 @@ pub fn decode_batch(buf: &[u8]) -> Vec<CrdtMessage> {
             None => break,
         };
 
-        if len < HEADER_LEN || off + len > buf.len() {
+        let body = if len < HEADER_LEN {
+            None
+        } else {
+            buf.get(off + HEADER_LEN..off + len)
+        };
+        let Some(body) = body else {
             tracing::warn!(
                 offset = off,
                 declared_len = len,
@@ -149,58 +166,68 @@ pub fn decode_batch(buf: &[u8]) -> Vec<CrdtMessage> {
                 "CRDT framing error: unframeable record; discarding rest of batch"
             );
             break;
-        }
-        let body = &buf[off + HEADER_LEN..off + len];
+        };
         match ty {
-            msg_type::PUT_COMPONENT | msg_type::APPEND_VALUE if body.len() >= 16 => {
-                let entity = read_u32(body, 0).unwrap();
-                let component_id = read_u32(body, 4).unwrap();
-                let timestamp = read_u32(body, 8).unwrap();
-                let data_len = read_u32(body, 12).unwrap() as usize;
-                if 16 + data_len != body.len() {
-                    tracing::warn!(
-                        offset = off,
-                        declared_data_len = data_len,
-                        body_len = body.len(),
-                        "CRDT framing error: record does not carry exactly the payload \
-                         it declares; dropping the record"
-                    );
-                } else {
-                    let data = body[16..16 + data_len].to_vec();
-                    out.push(if ty == msg_type::PUT_COMPONENT {
-                        CrdtMessage::Put {
-                            entity,
-                            component_id,
-                            timestamp,
-                            data,
-                        }
+            msg_type::PUT_COMPONENT | msg_type::APPEND_VALUE => {
+                if let Some([entity, component_id, timestamp, data_len]) = read_u32s(body) {
+                    let data_len = data_len as usize;
+                    let payload = body.get(16..).filter(|d| d.len() == data_len);
+                    if let Some(payload) = payload {
+                        let data = payload.to_vec();
+                        out.push(if ty == msg_type::PUT_COMPONENT {
+                            CrdtMessage::Put {
+                                entity,
+                                component_id,
+                                timestamp,
+                                data,
+                            }
+                        } else {
+                            CrdtMessage::Append {
+                                entity,
+                                component_id,
+                                timestamp,
+                                data,
+                            }
+                        });
                     } else {
-                        CrdtMessage::Append {
-                            entity,
-                            component_id,
-                            timestamp,
-                            data,
-                        }
+                        tracing::warn!(
+                            offset = off,
+                            declared_data_len = data_len,
+                            body_len = body.len(),
+                            "CRDT framing error: record does not carry exactly the payload \
+                             it declares; dropping the record"
+                        );
+                    }
+                }
+            }
+            msg_type::DELETE_COMPONENT => {
+                if let Some([entity, component_id, timestamp]) = read_u32s(body) {
+                    out.push(CrdtMessage::DeleteComponent {
+                        entity,
+                        component_id,
+                        timestamp,
                     });
                 }
             }
-            msg_type::DELETE_COMPONENT if body.len() >= 12 => {
-                out.push(CrdtMessage::DeleteComponent {
-                    entity: read_u32(body, 0).unwrap(),
-                    component_id: read_u32(body, 4).unwrap(),
-                    timestamp: read_u32(body, 8).unwrap(),
-                });
-            }
-            msg_type::DELETE_ENTITY if body.len() >= 4 => {
-                out.push(CrdtMessage::DeleteEntity {
-                    entity: read_u32(body, 0).unwrap(),
-                });
+            msg_type::DELETE_ENTITY => {
+                if let Some(entity) = read_u32(body, 0) {
+                    out.push(CrdtMessage::DeleteEntity { entity });
+                }
             }
             _ => {}
         }
         off += len;
     }
     out
+}
+
+/// A CRDT length as its u32 wire field.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the wire length is u32; a CRDT message stays far below 4 GiB"
+)]
+fn wire_len(n: usize) -> u32 {
+    n as u32
 }
 
 pub fn encode_message(msg: &CrdtMessage, out: &mut Vec<u8>) {
@@ -222,13 +249,13 @@ pub fn encode_message(msg: &CrdtMessage, out: &mut Vec<u8>) {
             } else {
                 msg_type::APPEND_VALUE
             };
-            let len = (HEADER_LEN + 16 + data.len()) as u32;
+            let len = wire_len(HEADER_LEN + 16 + data.len());
             write_u32(out, len);
             write_u32(out, ty);
             write_u32(out, *entity);
             write_u32(out, *component_id);
             write_u32(out, *timestamp);
-            write_u32(out, data.len() as u32);
+            write_u32(out, wire_len(data.len()));
             out.extend_from_slice(data);
         }
         CrdtMessage::DeleteComponent {
@@ -236,14 +263,14 @@ pub fn encode_message(msg: &CrdtMessage, out: &mut Vec<u8>) {
             component_id,
             timestamp,
         } => {
-            write_u32(out, (HEADER_LEN + 12) as u32);
+            write_u32(out, wire_len(HEADER_LEN + 12));
             write_u32(out, msg_type::DELETE_COMPONENT);
             write_u32(out, *entity);
             write_u32(out, *component_id);
             write_u32(out, *timestamp);
         }
         CrdtMessage::DeleteEntity { entity } => {
-            write_u32(out, (HEADER_LEN + 4) as u32);
+            write_u32(out, wire_len(HEADER_LEN + 4));
             write_u32(out, msg_type::DELETE_ENTITY);
             write_u32(out, *entity);
         }
@@ -681,13 +708,19 @@ impl CrdtEngine {
     /// G-Set rule also removes every earlier generation.
     pub fn reclaim_range(&mut self, start: u32, size: u32) -> Vec<CrdtMessage> {
         let end = start.saturating_add(size);
-        let lo = start.min(MAX_ENTITY_NUMBERS as u32);
-        let hi = end.min(MAX_ENTITY_NUMBERS as u32);
+        let numbers = u32::from(u16::MAX) + 1;
+        let lo = start.min(numbers);
+        let hi = end.min(numbers);
         if lo >= hi {
             return Vec::new();
         }
-        let lo_key: CellKey = (lo as u16, 0, 0);
-        let hi_key: CellKey = ((hi - 1) as u16, u16::MAX, u32::MAX);
+        // lo < hi <= 2^16, so both bounds fit.
+        let lo_key: CellKey = (u16::try_from(lo).unwrap_or(u16::MAX), 0, 0);
+        let hi_key: CellKey = (
+            u16::try_from(hi - 1).unwrap_or(u16::MAX),
+            u16::MAX,
+            u32::MAX,
+        );
 
         let mut victims: BTreeMap<u16, u16> = BTreeMap::new();
         for (&(number, generation, _), _) in self.lww.range(lo_key..=hi_key) {
@@ -709,6 +742,11 @@ impl CrdtEngine {
     }
 }
 
+#[allow(clippy::indexing_slicing, clippy::expect_used, reason = "test support")]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,6 +970,28 @@ mod tests {
         let mut batch = encode_batch(&[put(1, 1, 1, b"ok")]);
         batch.extend_from_slice(&[0x05, 0x00]);
         assert_eq!(decode_batch(&batch), vec![put(1, 1, 1, b"ok")]);
+    }
+
+    #[test]
+    fn short_bodies_in_well_framed_records_are_ignored() {
+        for (ty, body_len) in [
+            (msg_type::PUT_COMPONENT, 12),
+            (msg_type::APPEND_VALUE, 12),
+            (msg_type::DELETE_COMPONENT, 8),
+            (msg_type::DELETE_ENTITY, 0),
+            (msg_type::PUT_COMPONENT, 15),
+            (msg_type::APPEND_VALUE, 15),
+            (msg_type::DELETE_COMPONENT, 11),
+            (msg_type::DELETE_ENTITY, 3),
+        ] {
+            let mut batch = Vec::new();
+            write_u32(&mut batch, (HEADER_LEN + body_len) as u32);
+            write_u32(&mut batch, ty);
+            batch.resize(HEADER_LEN + body_len, 0);
+            // The next record still decodes, so the short one is not a framing error.
+            encode_message(&put(1, 1, 1, b"ok"), &mut batch);
+            assert_eq!(decode_batch(&batch), vec![put(1, 1, 1, b"ok")], "type {ty}");
+        }
     }
 
     fn apply_all(ops: &[CrdtMessage]) -> Vec<u8> {

@@ -9,10 +9,10 @@
 //! mirror that can use one) and the counters are persisted in
 //! `shop.mirror_state` after every page, so a `kill -9`
 //! resumes at that page; a page shorter than 1,000 completes the pass and
-//! moves `last_complete_pass_at`, which every route over a mirror requires
-//! ([`require_ready`]) before it answers: a mirror without a complete pass
-//! answers the unavailable envelope, never an empty catalogue presented as
-//! the truth. Readiness reads the marker, not the job switch: a restored or
+//! moves `last_complete_pass_at`, which the catalogue gate
+//! ([`super::catalogue::begin`]) requires of every network the mirrors serve
+//! before a route answers: a mirror without a complete pass answers the
+//! unavailable envelope, never an empty catalogue presented as the truth. Readiness reads the marker, not the job switch: a restored or
 //! read-only replica whose tables hold a complete pass serves it with
 //! `MARKETPLACE_MIRRORS_ENABLED=false` (the way presence and price serve
 //! their archives with the writer off); the switch only attaches the jobs,
@@ -21,7 +21,7 @@
 //! cover. The tables are a copy, so a route over them answers it stamped
 //! with `as_of`, the oldest network's last complete pass ([`stamp_copies`]),
 //! and the price-bearing routes follow the money rule on top
-//! ([`require_priced`]): past [`price_max_age`] they answer the envelope,
+//! ([`price_verdict`]): past [`price_max_age`] they answer the envelope,
 //! not a price the chain may no longer charge. v2 has no squid database
 //! (README.md, "Data sources"); these two tables are
 //! the local coverage the catalog, items, contracts and collections routes
@@ -45,11 +45,13 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::Value;
 use sqlx::{PgPool, Row};
 
+use crate::chain_index::rpc::{Rpc, RpcError};
+use crate::http::jsonrpc::RpcError as HttpRpcError;
 use crate::jobs::{JobContext, Jobs, PeriodicCfg};
 use crate::shared::as_of;
 
 use super::graph::Network;
-use super::{MarketplaceState, Source, unavailable};
+use super::{MarketplaceState, Source};
 
 pub const DEFAULT_INTERVAL_SECS: u64 = 300;
 pub const DEFAULT_PAGES_PER_TICK: usize = 50;
@@ -61,6 +63,21 @@ pub const PAGE_SIZE: i64 = 1000;
 /// been pruned or orphaned, so the next tick starts a new verified pass.
 const MAX_PIN_AGE: chrono::Duration = chrono::Duration::days(1);
 const MAX_FAILED_PIN_AGE: chrono::Duration = chrono::Duration::hours(1);
+const PAGE_FETCH_FAILURE: &str = "page fetch failed: ";
+const PROOF_UNAVAILABLE: &str = "catalogue proof unavailable: ";
+const PROOF_REJECTED: &str = "catalogue proof rejected: ";
+/// graph-node's error for a `block: {hash}` constraint it has not indexed.
+const GRAPH_UNKNOWN_BLOCK_HASH: &str = "no block with that hash found";
+const MAINNET_PROOF_RETRY_WINDOW: chrono::Duration = chrono::Duration::minutes(10);
+const MAINNET_MIRROR_BACKOFF: Duration = Duration::from_secs(5 * 60);
+
+const PROOF_OUTCOMES: dcl_metrics::CounterFamily<3> = dcl_metrics::CounterFamily::new(
+    "catalyst_catalogue_mirror_proof_outcomes_total",
+    "Mainnet catalogue mirror proof failures and skips.",
+    Some(dcl_metrics::Unit::Count),
+    &["mirror", "network", "outcome"],
+);
+pub const FAMILIES: &[dcl_metrics::Descriptor] = &[PROOF_OUTCOMES.descriptor];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mirror {
@@ -214,54 +231,124 @@ pub async fn save(pool: &PgPool, c: &Cursor) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// Testnet NFT workers need the chain behind the collections graph, including
-/// when it returns no collections. Prove the block in the page against the
-/// same chain-checked RPC the NFT walk uses.
-fn verify_testnet(state: &MarketplaceState, net: super::chain_walk::ChainNet) -> bool {
-    state.settings.market.indexes.chain_id(net) != net.chain_id()
-        && state.catalogue_rpc_url(net).is_some()
+fn catalogue_proof_rpc(
+    state: &MarketplaceState,
+    net: super::chain_walk::ChainNet,
+) -> Option<String> {
+    state.catalogue_rpc_url(net).or_else(|| {
+        if net == super::chain_walk::ChainNet::Matic
+            && state.settings.market.indexes.serves_mainnet(net)
+        {
+            state.polygon_mainnet_rpc_url()
+        } else {
+            None
+        }
+    })
 }
 
-/// Pin the pass below the graph head on the configured chain. Persisting the
-/// hash with the keyset lets later ticks and replacement workers resume it.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum CatalogueProofError {
+    #[error("catalogue proof RPC unavailable")]
+    RpcUnavailable,
+    #[error("catalogue proof RPC returned status {0}")]
+    RpcStatus(u16),
+    #[error("{0}")]
+    Disagreement(String),
+    #[error("{0}")]
+    GraphUnavailable(String),
+}
+
+impl From<RpcError> for CatalogueProofError {
+    fn from(error: RpcError) -> Self {
+        match error {
+            RpcError::Provider(HttpRpcError::Status(status)) => Self::RpcStatus(status),
+            _ => Self::RpcUnavailable,
+        }
+    }
+}
+
+fn block_hash(value: &Value) -> Option<&str> {
+    value.as_str().filter(|hash| {
+        hash.len() == 66
+            && hash.starts_with("0x")
+            && hash[2..].bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// Pin the pass below the graph head on the configured chain. Mainnet also
+/// bounds the pin by the RPC head because the two providers can lag independently.
+/// Persisting the hash with the keyset lets later ticks resume without RPC.
 pub(super) async fn catalogue_pass_hash(
     state: &MarketplaceState,
     net: super::chain_walk::ChainNet,
     url: &str,
-) -> Result<String, String> {
-    use super::chain_walk::LogSource;
+) -> Result<String, CatalogueProofError> {
+    use super::chain_walk::{LogSource, RpcSource, WrongChain};
+    use CatalogueProofError::{Disagreement, GraphUnavailable, RpcUnavailable};
     use serde_json::json;
-    let head =
-        super::readers::query(state, url, "{ _meta { block { number } } }", json!({})).await?;
-    let number = head["_meta"]["block"]["number"]
-        .as_u64()
-        .ok_or("collections graph has no block number")?
-        .saturating_sub(net.confirmations());
-    let data = super::readers::query(state, url,
-        "query CatalogueBlock($number: Int!) { _meta(block: {number: $number}) { block { number hash } } }",
-        json!({"number":number})).await?;
-    let block = &data["_meta"]["block"];
-    if block["number"].as_u64() != Some(number) {
-        return Err(format!("collections graph did not return block {number}"));
-    }
-    let hash = block["hash"]
-        .as_str()
-        .ok_or("collections graph has no block hash")?;
-    let endpoint = state
-        .catalogue_rpc_url(net)
-        .ok_or("no RPC for the configured catalogue chain")?;
-    let source =
-        super::chain_walk::RpcSource::new(crate::chain_index::rpc::Rpc::at(&state.http, &endpoint));
-    super::ensure_chain(&source, state.settings.market.indexes.chain_id(net))
+    let head = super::readers::query(state, url, "{ _meta { block { number } } }", json!({}))
         .await
-        .map_err(|e| e.to_string())?;
-    let header = source.header(number).await.map_err(|e| e.to_string())?;
-    if header.value.number != number || !header.value.hash.eq_ignore_ascii_case(hash) {
-        return Err(format!(
+        .map_err(GraphUnavailable)?;
+    let graph_head = head["_meta"]["block"]["number"]
+        .as_u64()
+        .ok_or_else(|| GraphUnavailable("collections graph has no block number".into()))?;
+    let endpoint = catalogue_proof_rpc(state, net).ok_or(RpcUnavailable)?;
+    let source = RpcSource::new(Rpc::at(&state.http, &endpoint).with_strict_status());
+    let indexes = &state.settings.market.indexes;
+    super::ensure_chain(&source, indexes.chain_id(net))
+        .await
+        .map_err(|error| {
+            if error.is::<WrongChain>() {
+                Disagreement(error.to_string())
+            } else {
+                error
+                    .downcast::<RpcError>()
+                    .map_or(RpcUnavailable, CatalogueProofError::from)
+            }
+        })?;
+    let head = if indexes.serves_mainnet(net) {
+        graph_head.min(source.head().await?.value)
+    } else {
+        graph_head
+    };
+    let number = head.saturating_sub(net.confirmations());
+    // graph-node answers `hash: null` to a `_meta` pinned by block number, so
+    // the graph is asked for the configured chain's block at that height by
+    // hash: a graph on another chain has no such block, or places it elsewhere.
+    let header = source.header(number).await?.value;
+    let data = match super::readers::query(state, url,
+        "query CatalogueBlock($hash: Bytes!) { _meta(block: {hash: $hash}) { block { number hash } } }",
+        json!({"hash":header.hash})).await
+    {
+        Ok(data) => data,
+        Err(error) if error.contains(GRAPH_UNKNOWN_BLOCK_HASH) => {
+            return Err(Disagreement(format!(
+                "collections graph block {number} differs from the configured chain"
+            )));
+        }
+        Err(error) => return Err(GraphUnavailable(error)),
+    };
+    let block = &data["_meta"]["block"];
+    let hash = block_hash(&block["hash"]).ok_or_else(|| {
+        GraphUnavailable("collections graph has no block hash or returned an invalid hash".into())
+    })?;
+    let disagreement = || {
+        Disagreement(format!(
             "collections graph block {number} differs from the configured chain"
-        ));
+        ))
+    };
+    // A valid hash that contradicts the RPC rejects whatever height comes with it.
+    if !header.hash.eq_ignore_ascii_case(hash) {
+        return Err(disagreement());
     }
-    Ok(header.value.hash)
+    // A missing height is incomplete graph data; only a different one disagrees.
+    let height = block["number"]
+        .as_u64()
+        .ok_or_else(|| GraphUnavailable("collections graph has no block number".into()))?;
+    if height != number {
+        return Err(disagreement());
+    }
+    Ok(header.hash)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -296,65 +383,149 @@ pub(super) async fn read_catalogue_page(
     Ok(data)
 }
 
-/// The cursor a pass starts from: the persisted row for this source, a fresh
-/// one when the source changed (the old keyset means nothing against a
-/// different subgraph) or there is none.
+/// A keyset resumes only for its source and binding. A legacy unbound
+/// mainnet copy keeps its publication. A testnet pin without a chain ID
+/// belongs to the first verified pass, which binds the row on completion.
 pub(super) async fn cursor_for(
     pool: &PgPool,
     mirror: Mirror,
     network: Network,
     url: &str,
     chain_id: Option<i64>,
+    pin: bool,
 ) -> anyhow::Result<Cursor> {
-    Ok(match load(pool, mirror, network).await? {
-        Some(c) if chain_id.is_none() && (c.chain_id.is_some() || c.pass_block_hash.is_some()) => {
-            anyhow::bail!("a verified catalogue mirror requires its chain RPC to continue");
+    let net = super::chain_walk::ChainNet::from(network);
+    let mainnet = chain_id == Some(net.chain_id());
+    let fresh = || Cursor {
+        chain_id: chain_id.filter(|_| mainnet),
+        ..Cursor::fresh(mirror, network, url)
+    };
+    let Some(mut c) = load(pool, mirror, network).await? else {
+        return Ok(fresh());
+    };
+    if (chain_id.is_none() && c.chain_id.is_some())
+        || (!mainnet && !pin && c.in_progress() && c.pass_block_hash.is_some())
+    {
+        anyhow::bail!("a verified catalogue mirror requires its chain RPC to continue");
+    }
+    if c.chain_id
+        .zip(chain_id)
+        .is_some_and(|(old, new)| old != new)
+    {
+        anyhow::bail!("catalogue mirror is already bound to a different chain");
+    }
+    if c.chain_id.is_none()
+        && c.pass_block_hash.is_some()
+        && chain_id != Some(net.testnet_chain_id())
+    {
+        anyhow::bail!("an unbound pinned catalogue pass requires its testnet chain");
+    }
+    if c.source_url != url {
+        tracing::warn!(mirror = mirror.name(), network = network.db_name(), old = %c.source_url, "mirror source changed; the cursor restarts");
+        return Ok(fresh());
+    }
+    let resume_mainnet = mainnet
+        && c.chain_id == chain_id
+        && c.in_progress()
+        && (c.pages_fetched > 0
+            || c.last_error.as_deref().is_some_and(|error| {
+                error.starts_with(PROOF_UNAVAILABLE) || error.starts_with(PROOF_REJECTED)
+            }));
+    if mainnet {
+        c.chain_id = chain_id;
+    }
+    if pin && c.pass_block_hash.is_none() && !resume_mainnet {
+        // A new proof must start at page one. Descriptive readers can still
+        // serve the previous complete copy until the replacement publishes.
+        c.restart_pagination();
+    }
+    Ok(c)
+}
+
+async fn pin_new_pass(
+    state: &MarketplaceState,
+    c: &mut Cursor,
+    net: super::chain_walk::ChainNet,
+) -> anyhow::Result<()> {
+    let error = match catalogue_pass_hash(state, net, &c.source_url).await {
+        Ok(hash) => {
+            c.pass_block_hash = Some(hash);
+            c.last_error = None;
+            save(&state.pool, c).await?;
+            return Ok(());
         }
-        Some(c)
-            if c.chain_id.is_none()
-                && c.pass_block_hash.is_some()
-                && chain_id
-                    != Some(super::chain_walk::ChainNet::from(network).testnet_chain_id()) =>
-        {
-            anyhow::bail!("an unbound pinned catalogue pass requires its testnet chain");
+        Err(error) => error,
+    };
+    let previous = c.last_error.as_deref().unwrap_or_default();
+    if state.settings.market.indexes.serves_mainnet(net) {
+        if let CatalogueProofError::RpcStatus(status @ (401 | 403)) = &error {
+            tracing::error!(
+                mirror = c.mirror.name(),
+                network = net.db_name(),
+                status,
+                "catalogue proof RPC authentication failed"
+            );
+            PROOF_OUTCOMES
+                .handle([c.mirror.name(), net.db_name(), "rpc_auth_failed"])
+                .increment(1);
         }
-        Some(c)
-            if c.source_url == url
-                && (c.chain_id == chain_id
-                    || (c.chain_id.is_none() && c.pass_block_hash.is_some())) =>
-        {
-            c
-        }
-        Some(c)
-            if c.source_url == url
-                && c.chain_id.is_none()
-                && chain_id == Some(super::chain_walk::ChainNet::from(network).chain_id()) =>
-        {
-            // The old writer stamped every row with this network's mainnet ID.
-            Cursor { chain_id, ..c }
-        }
-        Some(c)
-            if c.chain_id
-                .zip(chain_id)
-                .is_some_and(|(old, new)| old != new) =>
-        {
-            anyhow::bail!("catalogue mirror is already bound to a different chain");
-        }
-        Some(c) if c.source_url == url && c.chain_id.is_none() => {
-            // Descriptive readers can continue serving the old copy. The
-            // NFT gate needs a completed pass with a proven chain ID.
-            Cursor {
-                last_complete_pass_at: c.last_complete_pass_at,
-                last_complete_pass_rows: c.last_complete_pass_rows,
-                ..Cursor::fresh(mirror, network, url)
+        match &error {
+            CatalogueProofError::RpcUnavailable | CatalogueProofError::RpcStatus(_)
+                if !previous.starts_with(PROOF_REJECTED) =>
+            {
+                let now = now_utc();
+                let retrying = previous.starts_with(PROOF_UNAVAILABLE);
+                if retrying
+                    && c.pass_started_at
+                        .is_some_and(|start| now - start >= MAINNET_PROOF_RETRY_WINDOW)
+                {
+                    tracing::warn!(mirror = c.mirror.name(), network = net.db_name(), %error,
+                        "catalogue proof skipped: rpc unavailable");
+                    PROOF_OUTCOMES
+                        .handle([
+                            c.mirror.name(),
+                            net.db_name(),
+                            "proof_skipped_rpc_unavailable",
+                        ])
+                        .increment(1);
+                    return Ok(());
+                }
+                if !retrying {
+                    c.pass_started_at = Some(now);
+                }
+                c.last_error = Some(format!("{PROOF_UNAVAILABLE}{error}"));
+                save(&state.pool, c).await?;
+            }
+            CatalogueProofError::RpcUnavailable | CatalogueProofError::RpcStatus(_) => {
+                // A transport failure cannot supersede prior conflicting evidence.
+            }
+            CatalogueProofError::Disagreement(_) => {
+                tracing::error!(mirror = c.mirror.name(), network = net.db_name(), %error,
+                    "catalogue proof rejected");
+                PROOF_OUTCOMES
+                    .handle([c.mirror.name(), net.db_name(), "proof_rejected"])
+                    .increment(1);
+                c.last_error = Some(format!("{PROOF_REJECTED}{error}"));
+                save(&state.pool, c).await?;
+            }
+            CatalogueProofError::GraphUnavailable(_) => {
+                tracing::warn!(mirror = c.mirror.name(), network = net.db_name(), %error,
+                    "catalogue proof graph unavailable");
+                PROOF_OUTCOMES
+                    .handle([c.mirror.name(), net.db_name(), "graph_unavailable"])
+                    .increment(1);
+                if !previous.starts_with(PROOF_REJECTED) && !previous.starts_with(PROOF_UNAVAILABLE)
+                {
+                    c.last_error = Some(error.to_string());
+                    save(&state.pool, c).await?;
+                }
             }
         }
-        Some(c) => {
-            tracing::warn!(mirror = mirror.name(), network = network.db_name(), old = %c.source_url, "mirror source or chain changed; the cursor restarts");
-            Cursor::fresh(mirror, network, url)
-        }
-        None => Cursor::fresh(mirror, network, url),
-    })
+    } else {
+        c.last_error = Some(error.to_string());
+        save(&state.pool, c).await?;
+    }
+    Err(error.into())
 }
 
 /// What one page of a walk yields: the rows and the keyset after them.
@@ -390,13 +561,13 @@ where
 {
     let pool = &state.pool;
     let net = super::chain_walk::ChainNet::from(network);
-    let configured = state.settings.market.indexes.chain_id(net);
-    let verified = verify_testnet(state, net);
-    let binding = (configured == net.chain_id() || verified).then_some(configured);
-    let mut c = cursor_for(pool, mirror, network, url, binding).await?;
-    if configured == net.chain_id() {
-        c.chain_id = binding;
-    }
+    let indexes = &state.settings.market.indexes;
+    let configured = indexes.chain_id(net);
+    let configured_i32 = crate::market::casts::to_i32(configured)?;
+    let pin = catalogue_proof_rpc(state, net).is_some();
+    let mainnet = indexes.serves_mainnet(net);
+    let binding = (mainnet || pin).then_some(configured);
+    let mut c = cursor_for(pool, mirror, network, url, binding, pin).await?;
     if c.in_progress()
         && c.pass_block_hash.is_some()
         && c.pass_started_at
@@ -428,17 +599,15 @@ where
     } else {
         tracing::info!(mirror = mirror.name(), network = network.db_name(), cursor = ?c.cursor_id, "mirror pass resumes at the persisted cursor");
     }
-    if verified && c.pass_block_hash.is_none() {
-        match catalogue_pass_hash(state, net, url).await {
-            Ok(hash) => c.pass_block_hash = Some(hash),
-            Err(error) => {
-                c.last_error = Some(error.clone());
-                save(pool, &c).await?;
-                anyhow::bail!("{error}");
-            }
-        }
-        save(pool, &c).await?;
+    if pin && c.pass_block_hash.is_none() && c.pages_fetched == 0 {
+        pin_new_pass(state, &mut c, net).await?;
     }
+    // Keep the elapsed outage window if the first unpinned page also fails.
+    let unpinned_retry = if pin && c.pass_block_hash.is_none() && c.pages_fetched == 0 {
+        PROOF_UNAVAILABLE
+    } else {
+        ""
+    };
     let budget = state.settings.market.mirror_pages_per_tick.max(1);
     for _ in 0..budget {
         if ctx.is_cancelled() {
@@ -458,11 +627,21 @@ where
         {
             Ok(p) => p,
             Err(e) => {
-                c.last_error = Some(e.to_string());
+                let repeated_failure = c
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|previous| previous.starts_with(PAGE_FETCH_FAILURE));
+                c.last_error = Some(match &e {
+                    PageReadError::Fetch(error) => {
+                        format!("{unpinned_retry}{PAGE_FETCH_FAILURE}{error}")
+                    }
+                    _ => e.to_string(),
+                });
                 if c.pass_block_hash.is_some()
                     && (matches!(e, PageReadError::MissingHash | PageReadError::HashMismatch)
-                        || c.pass_started_at
-                            .is_some_and(|start| now_utc() - start >= MAX_FAILED_PIN_AGE))
+                        || (repeated_failure
+                            && c.pass_started_at
+                                .is_some_and(|start| now_utc() - start >= MAX_FAILED_PIN_AGE)))
                 {
                     tracing::warn!(
                         mirror = mirror.name(),
@@ -480,12 +659,12 @@ where
                 );
             }
         };
-        let fetched = page.rows.len() as i64;
+        let fetched = crate::market::casts::len_i64(page.rows.len());
         let short = fetched < PAGE_SIZE;
-        let upserted = match upsert(page.rows, configured as i32, verified).await {
+        let upserted = match upsert(page.rows, configured_i32, pin && !mainnet).await {
             Ok(n) => n,
             Err(e) => {
-                c.last_error = Some(format!("upsert failed: {e}"));
+                c.last_error = Some(format!("{unpinned_retry}upsert failed: {e}"));
                 save(pool, &c).await?;
                 return Err(anyhow::Error::new(e).context(format!(
                     "{} mirror ({}): upsert",
@@ -586,6 +765,26 @@ pub async fn run_tick(
     }
 }
 
+fn periodic_config(state: &MarketplaceState, mirror: Mirror) -> PeriodicCfg {
+    let proven_mainnet = state
+        .settings
+        .collection_networks()
+        .into_iter()
+        .any(|network| {
+            let net = super::chain_walk::ChainNet::from(network);
+            state.settings.market.indexes.serves_mainnet(net)
+                && catalogue_proof_rpc(state, net).is_some()
+        });
+    let backoff = if proven_mainnet {
+        MAINNET_MIRROR_BACKOFF
+    } else {
+        Duration::from_secs(3600)
+    };
+    PeriodicCfg::every(state.settings.market.mirror_interval * mirror.interval_multiplier())
+        .with_jitter(Duration::from_secs(30))
+        .with_error_backoff(backoff)
+}
+
 pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs) {
     if !state.settings.market.mirrors_enabled {
         tracing::info!(
@@ -603,11 +802,7 @@ pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs) {
         let st = state.clone();
         jobs.spawn_periodic_leased(
             format!("{}-mirror", mirror.name()),
-            PeriodicCfg::every(
-                state.settings.market.mirror_interval * mirror.interval_multiplier(),
-            )
-            .with_jitter(Duration::from_secs(30))
-            .with_error_backoff(Duration::from_secs(3600)),
+            periodic_config(state, mirror),
             move |ctx| {
                 let st = st.clone();
                 async move { run_tick(&st, mirror, &ctx).await }
@@ -616,139 +811,58 @@ pub fn spawn_jobs(state: &Arc<MarketplaceState>, jobs: &Jobs) {
     }
 }
 
-/// The copy `mirror` serves: the oldest last complete pass over the
-/// configured networks, whichever process wrote it; `None` while a network
-/// has none, or when no subgraph is configured (nothing says which networks
-/// a pass must cover). Cached 10 s.
-pub async fn ready(
-    state: &MarketplaceState,
-    mirror: Mirror,
-) -> Result<Option<NaiveDateTime>, sqlx::Error> {
-    let networks = state.settings.collection_networks();
-    if networks.is_empty() {
-        return Ok(None);
-    }
-    copy_for_chain(state, mirror, &networks).await
-}
-
-/// Includes every stored publication in the chain check because a route may
-/// query rows from both networks even when only one graph URL is configured.
-/// An unbound legacy copy remains available to descriptive graph readers.
-async fn copy_for_chain(
-    state: &MarketplaceState,
-    mirror: Mirror,
-    networks: &[Network],
-) -> Result<Option<NaiveDateTime>, sqlx::Error> {
+/// Whether every pass in a mirror's `rows` that names its chain names the
+/// one this node serves for that network (an unbound legacy pass counts).
+pub(crate) fn bound(state: &MarketplaceState, rows: &[PassRow]) -> bool {
     let pair = crate::land_authz::land_network(&state.settings.eth_network)
         .map(super::nft_index::Catalogue::from_land);
-    state
-        .mirror_ready
-        .get_or_fetch(mirror, || async move {
-            let rows: Vec<(String, Option<NaiveDateTime>, Option<i64>)> = sqlx::query_as(
-            "SELECT network, last_complete_pass_at, chain_id FROM shop.mirror_state WHERE mirror=$1"
-        ).bind(mirror.name()).fetch_all(&state.pool).await?;
-            let mut done = Vec::new();
-            for (network, at, chain) in rows {
-                if let Some(id) = chain {
-                    let expected = super::chain_walk::ChainNet::parse(&network)
-                        .and_then(|net| pair.map(|pair| pair.chain_id(net)));
-                    if Some(id) != expected {
-                        return Ok(None);
-                    }
-                }
-                if let Some(at) = at {
-                    done.push((network, at));
-                }
-            }
-            Ok(if networks.is_empty() {
-                done.iter().map(|(_, at)| *at).min()
-            } else {
-                oldest_pass(networks, &done)
-            })
+    rows.iter().all(|(network, _, chain)| {
+        chain.is_none_or(|id| {
+            super::chain_walk::ChainNet::parse(network)
+                .and_then(|net| pair.map(|pair| pair.chain_id(net)))
+                == Some(id)
         })
-        .await
+    })
 }
 
-fn oldest_pass(networks: &[Network], done: &[(String, NaiveDateTime)]) -> Option<NaiveDateTime> {
-    networks
-        .iter()
-        .map(|n| {
-            done.iter()
-                .find(|(d, _)| d == n.db_name())
-                .map(|(_, at)| *at)
-        })
-        .collect::<Option<Vec<_>>>()?
-        .into_iter()
-        .min()
-}
+/// One network's row of a mirror's `shop.mirror_state`: its last complete
+/// pass and the chain the pass was proven on.
+pub(crate) type PassRow = (String, Option<NaiveDateTime>, Option<i64>);
 
-/// The gate a mirror-served route passes first: `Ok` to read the table
-/// (and the answer is stamped with the copy's `as_of`), `Err` the envelope
-/// to answer instead. A descriptive read serves any copy the tables hold:
-/// with no subgraph configured, the networks `shop.mirror_state` records
-/// ([`copy_for_chain`]).
-pub async fn require_ready(state: &MarketplaceState, mirror: Mirror) -> Result<(), Response> {
-    ready_at(state, mirror, Accept::Recorded).await.map(|_| ())
-}
-
-/// Which copy a gate accepts when no collections subgraph is configured.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Accept {
-    /// None: prices need the configured networks' pass.
-    Configured,
-    /// The copy of the networks the tables record.
-    Recorded,
-}
-
-async fn ready_at(
+/// The source and message a mirror without the pass a read needs answers:
+/// none configured (`configured` false: nothing says which networks a pass
+/// must cover), the job off on this node, or a configured network without a
+/// complete pass.
+pub(crate) fn not_ready_reason(
     state: &MarketplaceState,
     mirror: Mirror,
-    accept: Accept,
-) -> Result<NaiveDateTime, Response> {
-    if state.settings.collection_networks().is_empty() {
-        let recorded = match accept {
-            Accept::Configured => None,
-            Accept::Recorded => copy_for_chain(state, mirror, &[]).await.map_err(|e| {
-                tracing::error!(error = %e, "mirror_state read failed");
-                super::internal_server_error()
-            })?,
-        };
-        if let Some(at) = recorded {
-            note_copy(state, mirror, at);
-            return Ok(at);
-        }
-        return Err(unavailable(
+    configured: bool,
+) -> (Source, String) {
+    if !configured {
+        return (
             Source::CollectionsSubgraph(Network::Matic),
-            &format!(
+            format!(
                 "no collections subgraph is configured, so the {} mirror has nothing to walk",
                 mirror.name()
             ),
-        ));
+        );
     }
-    match ready(state, mirror).await {
-        Ok(Some(at)) => {
-            note_copy(state, mirror, at);
-            Ok(at)
-        }
-        Ok(None) if !state.settings.market.mirrors_enabled => Err(unavailable(
+    if !state.settings.market.mirrors_enabled {
+        return (
             mirror.source(),
-            &format!(
+            format!(
                 "the {} mirror has no complete pass in this database and the mirror job is not enabled on this node",
                 mirror.name()
             ),
-        )),
-        Ok(None) => Err(unavailable(
-            mirror.source(),
-            &format!(
-                "the {} mirror has no complete pass yet for every configured network",
-                mirror.name()
-            ),
-        )),
-        Err(e) => {
-            tracing::error!(error = %e, "mirror_state read failed");
-            Err(super::internal_server_error())
-        }
+        );
     }
+    (
+        mirror.source(),
+        format!(
+            "the {} mirror has no complete pass yet for every configured network",
+            mirror.name()
+        ),
+    )
 }
 
 /// The money budget of the item prices the items copy carries: four items
@@ -770,24 +884,13 @@ pub fn price_verdict(
     budget: Duration,
 ) -> Result<(), String> {
     let age = (now.naive_utc() - oldest).num_seconds();
-    if age > budget.as_secs() as i64 {
+    if i64::try_from(budget.as_secs()).is_ok_and(|budget| age > budget) {
         return Err(format!(
             "the items mirror's last complete pass is {age} s old, past the {} s freshness budget of the prices it carries (the items-mirror job is off or failing)",
             budget.as_secs()
         ));
     }
     Ok(())
-}
-
-/// The gate of a route whose answer carries item prices (the minter
-/// `price` and `available`, a price sort or filter): the items mirror's
-/// pass over every configured network, within the money budget
-/// ([`price_verdict`]) whether or not this node runs the job: a frozen copy
-/// (a restored replica, a fixture) holds prices of its age all the same.
-pub async fn require_priced(state: &MarketplaceState) -> Result<(), Response> {
-    let oldest = ready_at(state, Mirror::Items, Accept::Configured).await?;
-    price_verdict(oldest, Utc::now(), price_max_age(&state.settings))
-        .map_err(|why| unavailable(Mirror::Items.source(), &why))
 }
 
 /// The copies a request's handler read ([`stamp_copies`]): the oldest
@@ -813,9 +916,28 @@ pub fn stale_after(settings: &super::Settings, mirror: Mirror) -> Duration {
     )
 }
 
-fn note_copy(state: &MarketplaceState, mirror: Mirror, at: NaiveDateTime) {
-    let budget = chrono::Duration::from_std(stale_after(&state.settings, mirror))
-        .unwrap_or(chrono::Duration::MAX);
+/// A mirror copy read by the catalogue gate ([`super::catalogue::begin`]),
+/// last completed at `at`.
+pub(crate) fn note_copy_at(state: &MarketplaceState, mirror: Mirror, at: NaiveDateTime) {
+    note_read(at, stale_after(&state.settings, mirror));
+}
+
+/// The collections index's published fold, read by the catalogue gate: it
+/// goes stale past [`super::chain_walk::READY_WINDOW`], when a price may no
+/// longer be read from it.
+pub(crate) fn note_index_copy(folded_at: NaiveDateTime) {
+    note_read(
+        folded_at,
+        super::chain_walk::READY_WINDOW
+            .to_std()
+            .unwrap_or(Duration::MAX),
+    );
+}
+
+/// Records, for [`stamp_copies`], a copy read at `at` that goes stale after
+/// `stale_after`.
+fn note_read(at: NaiveDateTime, stale_after: Duration) {
+    let budget = chrono::Duration::from_std(stale_after).unwrap_or(chrono::Duration::MAX);
     let stale_at = at.checked_add_signed(budget).unwrap_or(NaiveDateTime::MAX);
     let _ = COPY_AS_OF.try_with(|c| {
         c.set(Some(match c.get() {
@@ -831,8 +953,8 @@ fn note_copy(state: &MarketplaceState, mirror: Mirror, at: NaiveDateTime) {
     });
 }
 
-/// Router middleware: an answer whose handler read a mirror through
-/// [`require_ready`] carries that copy's `as_of` (the oldest, when it read
+/// Router middleware: an answer whose handler read a mirror or the index
+/// through the catalogue gate carries that copy's `as_of` (the oldest, when it read
 /// both) and `stale_after_secs`; every other answer passes as it came. A
 /// `/lambdas/*` answer carries them as the `x-as-of` and
 /// `x-stale-after-secs` headers only: its body is lamb2's, which has no such
@@ -899,17 +1021,24 @@ mod tests {
         assert_eq!(Mirror::Items.name(), "items");
     }
 
-    #[test]
-    fn the_copy_is_as_old_as_its_oldest_network_and_needs_every_one() {
-        let at = |s: i64| chrono::DateTime::from_timestamp(s, 0).unwrap().naive_utc();
-        let both = [Network::Ethereum, Network::Matic];
-        let done = vec![
-            ("ethereum".to_string(), at(200)),
-            ("matic".to_string(), at(100)),
-        ];
-        assert_eq!(oldest_pass(&both, &done), Some(at(100)));
-        assert_eq!(oldest_pass(&both, &done[..1]), None, "matic has no pass");
-        assert_eq!(oldest_pass(&[Network::Ethereum], &done), Some(at(200)));
+    #[tokio::test]
+    async fn mainnet_proof_retries_fit_within_the_default_price_budget() {
+        let mut state = crate::market::tests::support::state_without_db();
+        let settings = &mut Arc::get_mut(&mut state).unwrap().settings;
+        settings.polygon_rpc_url = Some("https://fixture.invalid".into());
+        settings.matic_collections_subgraph_url = Some("https://fixture.invalid".into());
+        let schedule = periodic_config(&state, Mirror::Items);
+        let cap = schedule.wait_after_failure(u32::MAX);
+        assert_eq!(cap, Duration::from_secs(300));
+        assert!(
+            schedule.interval + MAINNET_PROOF_RETRY_WINDOW.to_std().unwrap() + cap
+                < price_max_age(&state.settings)
+        );
+        Arc::get_mut(&mut state).unwrap().settings.polygon_rpc_url = None;
+        assert_eq!(
+            periodic_config(&state, Mirror::Items).wait_after_failure(u32::MAX),
+            Duration::from_secs(3600)
+        );
     }
 
     /// The money rule over the prices the items copy carries, on a fixed
@@ -932,54 +1061,46 @@ mod tests {
         );
     }
 
-    /// Prices need the configured networks' pass: with no subgraph there is
-    /// none, whatever the tables hold (a descriptive read serves their copy,
-    /// `tests::without_a_subgraph_descriptive_reads_serve_the_recorded_copy`).
-    #[tokio::test]
-    async fn an_unconfigured_mirror_never_prices() {
-        let state = crate::market::tests::support::state_without_db();
-        assert_eq!(ready(&state, Mirror::Items).await.unwrap(), None);
-        let err = require_priced(&state).await.unwrap_err();
-        assert_eq!(err.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
-    }
-
     /// The switch attaches the job; the marker decides the reads, so a
     /// replica with a complete pass in its tables serves with the job off.
     #[tokio::test]
     async fn a_complete_pass_serves_with_the_mirror_job_off() {
-        let settings = super::super::Settings {
-            matic_collections_subgraph_url: Some("https://subgraph.example/matic".into()),
-            ..super::super::Settings::for_tests()
-        };
-        let Some(state) = crate::market::tests::support::state_with_db(settings).await else {
+        use crate::market::catalogue::{self, Access, Purpose};
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
             return;
         };
-        let _mirror_rows = crate::market::tests::support::MIRROR_STATE_LOCK
-            .lock()
-            .await;
+        let state = super::super::MarketplaceState::new(
+            pool.clone(),
+            crate::http::Outbound::for_tests(),
+            super::super::Settings {
+                matic_collections_subgraph_url: Some("https://subgraph.example/matic".into()),
+                ..super::super::Settings::for_tests()
+            },
+        );
         assert!(!state.settings.market.mirrors_enabled);
-        let url = format!("https://subgraph.example/{}", uuid::Uuid::new_v4().simple());
-        sqlx::query("DELETE FROM shop.mirror_state WHERE mirror = 'items' AND network = 'matic'")
-            .execute(&state.pool)
-            .await
-            .unwrap();
-        let err = require_ready(&state, Mirror::Items).await.unwrap_err();
+        let read = || {
+            catalogue::begin(
+                &state,
+                Purpose::Describe,
+                &[Mirror::Items],
+                None,
+                Access::ReadOnly,
+            )
+        };
+        let err = read().await.err().unwrap();
         assert_eq!(
             err.status(),
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
             "no pass in the tables"
         );
-        let mut c = Cursor::fresh(Mirror::Items, Network::Matic, &url);
-        c.last_complete_pass_at = Some(now_utc());
-        save(&state.pool, &c).await.unwrap();
-        state.mirror_ready.clear();
-        assert!(
-            require_ready(&state, Mirror::Items).await.is_ok(),
-            "the marker, not the switch, decides"
+        let mut c = Cursor::fresh(
+            Mirror::Items,
+            Network::Matic,
+            "https://subgraph.example/matic",
         );
-        sqlx::query("DELETE FROM shop.mirror_state WHERE mirror = 'items' AND network = 'matic'")
-            .execute(&state.pool)
-            .await
-            .unwrap();
+        c.last_complete_pass_at = Some(now_utc());
+        save(&pool, &c).await.unwrap();
+        assert!(read().await.is_ok(), "the marker, not the switch, decides");
+        pool.close().await;
     }
 }

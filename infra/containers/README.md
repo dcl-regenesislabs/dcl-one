@@ -223,11 +223,100 @@ Testnet mirrors default to the Polygon registry subgraph. Once `catalyst index` 
 registry history, API replicas prefer the native index and can serve manager and slot details.
 The NFT worker supplies wallet holdings for open mappings.
 
+The marketplace historical holdings API serves the subgraph worker at
+`/v1/historical/*` on the marketplace gateway. Set `HISTORICAL_ADMIN_TOKEN_FILE`
+to the credential corresponding to the worker's `subgraph-historical-api-token`.
+The routes use the Ethereum and Polygon mainnet indexes. An existing
+database needs schema step 0094 and the registry review repair before the
+full Polygon history is available. Moving the marketplace API host to this
+gateway preserves the worker's request paths.
+
+The Wert card on-ramp (`POST /v1/wert/sign` under `/shop-api` and `/marketplace-api`)
+needs four settings:
+- `WERT_PRIVATE_KEY_FILE` and `WERT_PUBLICATION_FEES_PRIVATE_KEY_FILE`: Wert's 32-byte
+  Ed25519 partner keys in hex. The plain variables are refused.
+- `WERT_API_URL`: Wert's partner API, over https.
+- `WERT_API_KEY`, or `WERT_API_KEY_FILE`.
+
+Without them, the route answers 503 naming them. A partial set fails startup. The
+route writes nothing to the database, so it answers while `DATA_WRITES_ENABLED` is off.
+
+The startup allow-list uses the node's marketplace and CollectionStore addresses, the
+configured CreditsManager on `COLLECTIONS_CHAIN_ID`, and Builder's Polygon CollectionManager
+for `publicationFees`. `WERT_EXTRA_CONTRACTS` adds comma-separated `network:address:target`
+entries. Use `ethereum`, `polygon`, `amoy` or `sepolia` for the network and `default` or
+`publicationFees` for the target. An Amoy publication sandbox can add
+`amoy:0x5309ae874fc4eb21adcd63f8b6c3f766cc3b1849:publicationFees`. When Wert is enabled,
+a configured `CREDITS_MANAGER_CONTRACT` must be a 20-byte hex EVM address on Polygon or Amoy.
+
+`WERT_SIGN_REQUESTS_PER_MINUTE` is a positive integer, defaulting to 10. It sets the
+burst and the number of tokens refilled continuously over each 60-second window.
+One verified wallet shares its budget across both route mounts and every approved
+network, contract and signing target. The route checks both wallet fields and the
+allow-list before spending a token. An exhausted wallet receives 429 before partner
+signing or session creation. `Retry-After` is the wait for the next token in the charged
+bucket, rounded up to whole seconds with a minimum of one. With the default limit,
+a fully depleted bucket earns a token in six seconds. At limiter capacity, wallets
+assigned to the same overflow bucket share its quota. Each replica has its own
+in-memory budget, which starts fresh on restart.
+
+The Transak card on-ramp (`/v1/transak/widget-url`, `/v1/transak/orders/{id}` and
+`PUT /v1/transak/access-token`, under `/shop-api` and `/marketplace-api`) needs
+six settings:
+- `TRANSAK_API_URL` and `TRANSAK_API_GATEWAY_URL`, over https;
+- `TRANSAK_API_KEY` and `TRANSAK_API_SECRET`, plain or as `_FILE`;
+- `TRANSAK_REFRESH_ACCESS_TOKEN_AUTH`: the bearer of the forced refresh, at least
+  32 bytes;
+- `TRANSAK_REFERRER_DOMAIN`: the bare host Transak registered for the partner.
+
+Without them, the routes answer 503 naming them. A partial set fails startup.
+Run `catalyst schema migrate` before deploying: it creates
+`shop.transak_access_token`, the one access token the replicas share.
+
+**Never configure a node with the Transak partner key marketplace-server is
+serving with.** Transak invalidates the previous token on each refresh, and
+marketplace-server never refreshes on a 401. The node's first refresh would
+leave marketplace-server's Redis token dead, and production Transak with it,
+until that token expires (up to 7 days) or someone calls marketplace-server's
+`PUT /v1/transak/access-token`. Use separate partner credentials, or set the
+six `TRANSAK_*` only at the cutover, once marketplace-server has stopped
+serving Transak. No posture or default config sets them, so a node keeps the
+unavailable envelope until an operator does. When marketplace-server
+refreshes, the node itself recovers: its next 401 refreshes once, at most
+once per 30 s.
+
 Collections index upgrade: run `catalyst schema migrate` before deploying the updated index worker.
-Step `0063_shop_collections_index` admits the `collections` index in `shop.chain_cursor`. The index is off
-under every posture; `MARKETPLACE_COLLECTIONS_INDEX_ENABLED=true` with a Polygon RPC in `TRADE_RPC_URLS`
-(chain 137) starts its walk from block 15,202,000. Nothing reads it yet: the catalogue keeps serving the
-collections subgraph's copy.
+Step `0063_shop_collections_index` admits the `collections` index in `shop.chain_cursor`. The mirror
+posture enables `MARKETPLACE_COLLECTIONS_INDEX_ENABLED`. A Polygon RPC in `TRADE_RPC_URLS` (chain 137)
+lets it walk from block 15,202,000. Polygon accounts and creator rankings return HTTP 503
+until the collections and sales indexes publish their required history. Polygon accounts also require
+a fresh committee fold covering the published sales block. To warm the walks ahead of the API upgrade,
+enable the switches on the index worker and wait for the required publications before rolling out the sales readers.
+On a populated ledger, prebuild `collection_event_creatorship_position_idx` with
+`CREATE INDEX CONCURRENTLY` before running `catalyst schema migrate`. See the sales-read
+index procedure in `DATABASE.md`.
+The mainnet mirror posture gives the collections index ownership of both
+catalogues by default. Apply the [mainnet catalogue cutover runbook](../../DATABASE.md#mainnet-catalogue-cutover)
+when upgrading an existing writer. During warming, set
+`MARKETPLACE_COLLECTIONS_INDEX_OWNS=` on every writer and align the
+readers' ownership settings. Enable `MARKETPLACE_MIRRORS_ENABLED=true`
+on the mirror workers. The mirrors skip each network once its index
+publishes ownership. The runbook lists the direct reads that still
+use the collections subgraph URLs. A start or stop block override
+excludes the network from the default ownership list. Existing database
+ownership stays in place until hand-back. Sepolia and Amoy keep their
+collections mirrors.
+On Ethereum mainnet the same switch walks the 42 collections-v1 contracts over the `TRADE_RPC_URLS`
+entry for chain 1 (else `ETH_RPC_URL`), from block 8,828,687. Its first walk is a one-time catch-up:
+on an endpoint that takes 10,000 blocks per `eth_getLogs`, it measured 18 passes, about 7,100 RPC
+requests and 37 minutes back to back, plus the pause a job adds between passes (see `METRICS.md`).
+`CatalystIndexLagging` fires for `collections` on `ethereum` until the cursor catches up.
+For the standard two-network cutover, set `MARKETPLACE_COLLECTIONS_INDEX_OWNS=matic,ethereum`
+explicitly on every writer. Each network changes ownership on its own first projection commit.
+For an Ethereum-only setup, hand back any owned Polygon catalogue with the
+writers stopped before restarting them with `MARKETPLACE_COLLECTIONS_INDEX_OWNS=ethereum`.
+A Polygon walk left running with that list can publish a fold without projecting
+it, making the owned Polygon catalogue refuse even descriptive reads.
 
 Trade digest upgrade: run `catalyst schema migrate` before deploying. Step `0069_shop_trade_digest` adds
 `shop.trades.trade_digest` and `shop.trade_chain_state.digest_failed_at`, and needs no backfill: the next

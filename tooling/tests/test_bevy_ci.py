@@ -108,6 +108,10 @@ class WorkflowTest(unittest.TestCase):
                         (pin.get('git'), pin.get('rev')),
                         (expected.get('git'), expected.get('rev')),
                     )
+        # Cargo writes unused patches to the lockfile in an order that changes between runs, so a
+        # --locked build of the preview fails now and then: it repeats only the pins it uses.
+        lock = (ci.ROOT / 'rendering/avatar-preview/Cargo.lock').read_text()
+        self.assertNotIn('[[patch.unused]]', lock)
 
     @staticmethod
     def upstream_commit_cache(job):
@@ -123,6 +127,18 @@ class WorkflowTest(unittest.TestCase):
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(any(fnmatch.fnmatchcase(path.lstrip('/'), pattern) for pattern in ci.IMAGES_INPUTS))
+
+    def test_every_path_the_play_contract_reads_is_watched_by_image_selection(self):
+        # The Sites image carries the Explorer build play.nix verifies, the avatar preview among it: a change
+        # to any path that build is checked against has to rebuild the image, or the old build keeps serving.
+        contract = (ci.ROOT / 'infra/packages/play.nix').read_text()
+        listed = contract.split('lib.fileset.maybeMissing (root + p)) [', 1)[1].split(']', 1)[0]
+        paths = re.findall(r'(?<![\w.-])/([\w.-][\w./-]*)', listed)
+        self.assertIn('rendering/avatar-preview', paths)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue(any(fnmatch.fnmatchcase(candidate, pattern)
+                                    for candidate in (path, path + '/file') for pattern in ci.IMAGES_INPUTS))
 
     def test_workflow_filters_watch_the_in_tree_crates_and_only_this_workflow_watches_the_patch_tool(self):
         def watched(name, path):
@@ -511,10 +527,41 @@ class WorkflowTest(unittest.TestCase):
                       job)
         self.assertIn("verify-engine .cache/bevy-engine ${{ env.BEVY_WEB_OPT == 'optimized' && '--production' || '' }}\n",
                       job)
-        self.assertIn("build-web.py --engine-cache ../../../.cache/bevy-engine "
+        self.assertIn("build-web.py --engine-cache ../../../.cache/bevy-engine --preview-cache ../../../.cache/avatar-preview "
                       "${{ env.BEVY_WEB_OPT == 'unoptimized' && '--no-opt' || '' }} --shared-build\n", job)
         self.assertIn('          path: .cache/bevy-engine\n'
                       '          key: ${{ steps.engine-cache.outputs.cache-primary-key }}\n', job)
+
+    def test_the_avatar_preview_is_compiled_once_per_input_and_only_main_saves_its_target(self):
+        workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
+        job = workflow.split('\n  build-deploy-web:\n', 1)[1].split('\n  package-web:\n', 1)[0]
+        self.assertIn('          key=$(python3 tooling/play-artifact.py preview-inputs)\n', job)
+        # As the engine: a PR may take main's optimized preview, main never an unoptimized one.
+        self.assertIn('          key: avatar-preview-v1-${{ env.BEVY_WEB_OPT }}-${{ steps.preview-inputs.outputs.key }}\n'
+                      '          restore-keys: avatar-preview-v1-optimized-${{ steps.preview-inputs.outputs.key }}\n', job)
+        self.assertIn("verify-preview .cache/avatar-preview ${{ env.BEVY_WEB_OPT == 'optimized' && '--production' || '' }}\n",
+                      job)
+        # The compilers are set up when either the engine or the preview is compiled.
+        either = ("(steps.engine-cache.outputs.cache-matched-key == '' || "
+                  "steps.preview-cache.outputs.cache-matched-key == '')")
+        for step in ('Install the web build tools from the flake', 'Install the pinned WASM binding generator and optimizer',
+                     'Stamp rust-src with the toolchain date so cached build-std artifacts stay fresh'):
+            with self.subTest(step=step):
+                self.assertIn(f'      - name: {step}\n        if: {either}\n', job)
+        self.assertIn(f"      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16\n"
+                      f"        if: {either}\n", job)
+        restore = job.index('Restore the avatar preview target cache')
+        times = job.index("bevy-mtimes.py\" restore ../../avatar-preview/target")
+        build = job.index('      - name: Build and test the local web app')
+        record = job.index("bevy-mtimes.py\" record ../../avatar-preview/target")
+        save = job.index('      - name: Save the avatar preview target cache\n'
+                         "        if: github.ref == 'refs/heads/main' && ")
+        self.assertLess(restore, times)
+        self.assertLess(times, build)
+        self.assertLess(build, record)
+        self.assertLess(record, save)
+        self.assertIn('          path: .cache/avatar-preview\n'
+                      '          key: ${{ steps.preview-cache.outputs.cache-primary-key }}\n', job)
 
     def test_pr_web_builds_restore_the_unoptimised_target_that_main_saves(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
@@ -695,6 +742,7 @@ class SelectionTest(unittest.TestCase):
         for name in ('build.rs', 'crates/assets/build.rs', 'crates/dcl_component/build_quant.rs',
                      'local-harness/benchmark/src/main.rs', 'local-harness/web-driver/driver.mjs',
                      'crates/platform/src/native/deeplink/windows.rs', 'crates/platform/src/native/deeplink/macos.rs',
+                     'crates/platform/src/native.rs', 'crates/platform/src/native/dm_history.rs',
                      'deploy/macos/Info.plist'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
@@ -704,6 +752,8 @@ class SelectionTest(unittest.TestCase):
     def test_platform_neutral_source_and_protos_skip_only_the_native_matrix(self):
         for name in ('rendering/bevy-explorer/source/src/lib.rs', 'rendering/bevy-explorer/source/assets/image.png',
                      'rendering/bevy-explorer/source/crates/example/Cargo.toml',
+                     'rendering/bevy-explorer/source/crates/platform/src/wasm.rs',
+                     'rendering/bevy-explorer/source/crates/platform/src/native_util.rs',
                      'library/protocol/proto/decentraland/common/vectors.proto'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
@@ -756,8 +806,26 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {'web'})
 
+    def test_avatar_preview_changes_build_and_publish_it_with_the_web_app(self):
+        # The web lane compiles, packages and publishes the preview (play-artifact.py); the native
+        # lanes never build it. Its prose selects nothing.
+        for name in ('src/lib.rs', 'Cargo.lock', 'web/preview.js', 'web/index.html', 'tools/package.py'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write('rendering/avatar-preview/' + name, 'changed')
+                selected = ci.select(before, self.commit())
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
+                                  if selected[lane]}, {'web'})
+        before = self.git('rev-parse', 'HEAD')
+        self.write('rendering/avatar-preview/README.md', 'prose')
+        selected = ci.select(before, self.commit())
+        self.assertFalse(any(selected[lane] for lane in (*ci.LANES, 'native-matrix', 'scenes')))
+
     def test_shared_hud_sources_validate_web_only(self):
         for name in SHARED:
+            if name in ci.GATEWAY_HUD_INPUTS:
+                # the route contract also reads it (test_the_web_hud_gateway_resolvers_select_...)
+                continue
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
                 self.write(name, 'changed')
@@ -778,10 +846,9 @@ class SelectionTest(unittest.TestCase):
                 selected = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes') if selected[lane]}, lanes)
 
-    def test_library_ui_outside_the_hud_entries_selects_nothing(self):
-        for name in ('library/ui/figma/src/cli.ts', 'library/ui/index.ts', 'library/ui/index.tsx',
-                     'library/ui/components/NavBar/NavBar.tsx',
-                     'library/ui/components/NavBar/NavBar.module.css', 'library/ui/upstream.lock.json'):
+    def test_library_ui_files_outside_the_checked_graph_select_nothing(self):
+        for name in ('library/ui/figma/src/cli.ts', 'library/ui/figma/review/src/review.tsx',
+                     'library/ui/templates/component/Component.tsx', 'library/ui/upstream.lock.json'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
                 self.write(name, 'changed')
@@ -977,6 +1044,17 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {'test'})
 
+    def test_the_web_hud_gateway_resolvers_select_the_route_contract_and_the_web_lane(self):
+        for name in ('rendering/bevy-explorer/source/react-web/src/lib/baseDomain.ts',
+                     'rendering/bevy-explorer/source/react-web/src/lib/bootMode.ts',
+                     'library/explorer-core/lib/gateway.ts'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(name, 'changed')
+                selected = ci.plan('pull_request', before, self.commit(), '')
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes') if selected[lane]},
+                                 {'test', 'web'})
+
     def test_upstream_watch_and_manual_packaging_are_not_ci_build_inputs(self):
         for name in ('upstream', 'desktop', 'rollout-manual'):
             self.write(f'.github/workflows/bevy-explorer-{name}.yml', 'changed')
@@ -999,6 +1077,14 @@ class SelectionTest(unittest.TestCase):
             self.assertTrue(selected['headless'])
             self.assertFalse(selected['web'])
             self.assertFalse(selected['test'])
+
+    def test_avatar_preview_page_change_rebuilds_images(self):
+        # The page Sites serves at /avatar-preview/ comes from this tree: changing only it must still
+        # build the images, or dcl.dev keeps the previous page.
+        self.write('rendering/avatar-preview/web/index.html', 'changed')
+        head = self.commit()
+        self.assertTrue(ci.consumer_changed(self.base, head, 'images'))
+        self.assertTrue(ci.select(self.base, head)['web'])
 
     def test_image_only_change_selects_consumer_without_engine(self):
         self.write('apps/sites/server.ts', 'changed')

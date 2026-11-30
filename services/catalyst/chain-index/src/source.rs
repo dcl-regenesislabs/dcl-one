@@ -28,6 +28,13 @@ pub enum Source {
     LandAuthzIndex,
     /// `shop.nft*` after a published fold (`nft_index`).
     NftIndex,
+    /// Polygon collection factories and creatorship events.
+    CollectionsIndex,
+    /// Historical Polygon curation committee membership.
+    CommitteeIndex,
+    /// The sales walks' publications: the common marketplace accounting and
+    /// the bid book (`shop.sale_event` and `shop.nft_bid`, `sales_index`).
+    SalesIndex,
     /// `shop.trade_event` after a published fold (`trade_events`).
     TradeEventsIndex,
     /// `shop.rental_event` after a published fold (`rentals::index`).
@@ -36,6 +43,10 @@ pub enum Source {
     ThirdPartyRegistryIndex,
     /// The CouponManager state reader (`coupons`).
     CouponManager,
+    /// Wert's partner keys and API (`POST /v1/wert/sign`).
+    Wert,
+    /// Transak's partner API and gateway (`/v1/transak/*`).
+    Transak,
     /// A source v2 does not have yet; the label names the missing indexer.
     Deferred(&'static str),
 }
@@ -52,10 +63,15 @@ impl Source {
             Self::TradesMirror => "trades-mirror",
             Self::LandAuthzIndex => "land-authz-index",
             Self::NftIndex => "nft-index",
+            Self::SalesIndex => "sales-index",
+            Self::CollectionsIndex => "collections-index",
+            Self::CommitteeIndex => "committee-index",
             Self::TradeEventsIndex => "trade-events-index",
             Self::RentalsIndex => "rentals-index",
             Self::ThirdPartyRegistryIndex => "third-party-registry-index",
             Self::CouponManager => "coupon-manager",
+            Self::Wert => "wert",
+            Self::Transak => "transak",
             Self::Deferred(label) => label,
         }
     }
@@ -76,10 +92,19 @@ impl Source {
             Self::TradesMirror => Some("TRADES_SYNC_UPSTREAM_URL"),
             Self::LandAuthzIndex => Some("LAND_AUTHZ_INDEX_ENABLED"),
             Self::NftIndex => Some("MARKETPLACE_NFT_INDEX_ENABLED"),
+            Self::SalesIndex => Some("MARKETPLACE_SALES_INDEX_ENABLED"),
+            Self::CollectionsIndex => Some("MARKETPLACE_COLLECTIONS_INDEX_ENABLED"),
+            Self::CommitteeIndex => Some("MARKETPLACE_COMMITTEE_INDEX_ENABLED"),
             Self::TradeEventsIndex => Some("MARKETPLACE_TRADE_EVENTS_INDEX_ENABLED"),
             Self::RentalsIndex => Some("SHOP_RENTALS_INDEX_ENABLED"),
             Self::ThirdPartyRegistryIndex => Some("MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED"),
             Self::CouponManager => Some("TRADE_RPC_URLS"),
+            Self::Wert => Some(
+                "WERT_PRIVATE_KEY_FILE, WERT_PUBLICATION_FEES_PRIVATE_KEY_FILE, WERT_API_URL, WERT_API_KEY",
+            ),
+            Self::Transak => Some(
+                "TRANSAK_API_URL, TRANSAK_API_GATEWAY_URL, TRANSAK_API_KEY, TRANSAK_API_SECRET, TRANSAK_REFRESH_ACCESS_TOKEN_AUTH, TRANSAK_REFERRER_DOMAIN",
+            ),
             Self::Deferred(_) => None,
         }
     }

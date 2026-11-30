@@ -1,8 +1,8 @@
-//! Trees, bushes and stones from unity-explorer's baked layout, so they stand where Unity's do.
+//! Trees, bushes and stones, each instance where the baked layout (`layout`) places it.
 //!
-//! Only empty parcels carry them, as the realm's resolved pointers or, before those, Genesis City's
-//! published occupancy say: a parcel that is unknown, occupied or outside the terrain counts as
-//! occupied, and an instance whose footprint reaches such a parcel is hidden.
+//! Only empty parcels carry them, as the realm's resolved pointers say: a parcel that is unknown,
+//! occupied or outside the terrain counts as occupied, and an instance whose footprint reaches
+//! such a parcel is hidden.
 //! They stand within the Landscape Distance of the player, on the terrain, and draw their model,
 //! their baked impostor or nothing by their size on screen (`lod`).
 
@@ -209,6 +209,8 @@ pub(crate) struct LandscapeTreeAssets {
     pub scenes: [Handle<Scene>; 8],
     /// By prototype, for those with an impostor, at scale 1.
     pub impostors: [Option<Handle<Imposter>>; 8],
+    /// By prototype, the model's first mesh: the stones collide with it.
+    pub meshes: [Handle<Mesh>; 8],
 }
 
 /// The surfaces' materials, the models' own materials they replace, and the textures they use.
@@ -253,6 +255,16 @@ fn setup(
         .collect();
     let mut by_model_material = HashMap::new();
     let mut model_materials = Vec::new();
+    let model_meshes = std::array::from_fn(|index| {
+        let path = format!("{ASSET_DIR}/{}.glb", PROTOTYPES[index].asset);
+        asset_server.load(
+            GltfAssetLabel::Primitive {
+                mesh: 0,
+                primitive: 0,
+            }
+            .from_asset(path),
+        )
+    });
     let scenes = std::array::from_fn(|index| {
         let prototype = &PROTOTYPES[index];
         let path = format!("{ASSET_DIR}/{}.glb", prototype.asset);
@@ -298,6 +310,7 @@ fn setup(
         worlds: asset_server.load(format!("{LAYOUT}#{WORLDS_LABEL}")),
         scenes,
         impostors,
+        meshes: model_meshes,
     });
     commands.insert_resource(TreeMaterials {
         surfaces,
@@ -358,12 +371,8 @@ fn scale_impostors(
 fn add_texture_mips(
     mut events: EventReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
-    materials: Option<Res<TreeMaterials>>,
+    materials: Res<TreeMaterials>,
 ) {
-    let Some(materials) = materials else {
-        events.clear();
-        return;
-    };
     for event in events.read() {
         let AssetEvent::LoadedWithDependencies { id } = event else {
             continue;
@@ -392,12 +401,11 @@ type ModelMesh = (
 /// padded bounds are worked out once per mesh, not once per spawned instance.
 fn dress_trees(
     mut commands: Commands,
-    materials: Option<Res<TreeMaterials>>,
+    materials: Res<TreeMaterials>,
     meshes: Res<Assets<Mesh>>,
     added: Query<ModelMesh, Added<MeshMaterial3d<StandardMaterial>>>,
     mut padded: Local<HashMap<(AssetId<Mesh>, Surface), Aabb>>,
 ) {
-    let Some(materials) = materials else { return };
     for (entity, material, mesh) in &added {
         let Some((surface, surface_material)) = materials.by_model_material.get(&material.id())
         else {
@@ -454,10 +462,9 @@ fn tree_wind_command(mut cmd: ConsoleCommand<TreeWindCommand>, mut wind: ResMut<
 /// The wind in the surfaces' materials: their own, or none.
 fn apply_tree_wind(
     wind: Res<TreeWind>,
-    materials: Option<Res<TreeMaterials>>,
+    materials: Res<TreeMaterials>,
     mut assets: ResMut<Assets<TreeMaterial>>,
 ) {
-    let Some(materials) = materials else { return };
     if !wind.is_changed() {
         return;
     }
@@ -481,9 +488,9 @@ struct Landscape<'w> {
 }
 
 /// The most instances that start to draw in one frame (`lod::update_lods`). Filling the Landscape
-/// Distance at start, after a teleport or a larger distance spreads over frames, nearest first,
-/// instead of stalling one; a parcel resolving empty once that is done spawns its few instances
-/// in the frame it resolves.
+/// Distance at start or after a teleport spreads over frames, nearest first, instead of stalling
+/// one; a parcel resolving empty once that is done spawns its few instances in the frame it
+/// resolves.
 pub(crate) const SPAWN_BUDGET: usize = 200;
 
 #[derive(Default)]
@@ -588,29 +595,30 @@ fn update_trees(
     if let (true, Some(layout)) = (state.pending, layout) {
         state.centre = Some(centre);
         state.pending = false;
-        // unknown parcels stay clear until the realm or Genesis City's published occupancy says
-        // they are empty
+        // unknown parcels stay clear until the realm says they are empty
         let desired = desired_trees(layout, position, distance.0, |parcel| {
             surface.contains(parcel) && pointers.occupancy(parcel) == Occupancy::Empty
         });
         instances.replace(&mut commands, &surface, desired);
     }
 
-    // parcels whose values reach a tree's parcel through bilinear sampling
+    // only the heights move a tree: the layout, the step count and the parcels whose values
+    // reach a tree's parcel through bilinear sampling
+    if !changes.relayout && !changes.max_steps && changes.targets.is_none() {
+        return;
+    }
     let resnap = |parcel: IVec2| {
         changes.relayout
-            || changes.params
+            || changes.max_steps
             || changes.targets.is_some_and(|(min, max)| {
                 (min - 1).cmple(parcel).all() && (max + 1).cmpge(parcel).all()
             })
     };
-    if changes.relayout || changes.params || changes.targets.is_some() {
-        instances.resnap(&surface, resnap, |entity, y| {
-            if let Ok(mut transform) = trees.get_mut(entity) {
-                transform.translation.y = y;
-            }
-        });
-    }
+    instances.resnap(&surface, resnap, |entity, y| {
+        if let Ok(mut transform) = trees.get_mut(entity) {
+            transform.translation.y = y;
+        }
+    });
 }
 
 #[cfg(test)]

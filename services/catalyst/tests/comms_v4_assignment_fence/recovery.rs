@@ -1,4 +1,9 @@
 // from: catalyrst/crates/catalyrst-comms/tests/v4_assignment_fence/recovery.rs
+#![allow(
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    reason = "test fixtures and measurements use small values"
+)]
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -9,7 +14,7 @@ use catalyst::comms::gatekeeper::admission::cluster::sockets::{IslandDelivery, I
 use catalyst::comms::gatekeeper::admission::cluster::subscriber::{
     ClusterGateway, ClusterSubscriber, GatewayError, IslandOccupant,
 };
-use catalyst::comms::gatekeeper::bus::{InProcessBus, NatsBus, RequestError};
+use catalyst::comms::gatekeeper::bus::{InProcessBus, RequestError};
 use catalyst::comms::gatekeeper::livekit::Removal;
 use catalyst::comms::protocol::archipelago::archipelago::IslandChangedMessage;
 use catalyst::comms::protocol::pulse::decentraland::pulse::PeerClusterSnapshot;

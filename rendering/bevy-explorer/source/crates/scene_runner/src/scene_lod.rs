@@ -492,8 +492,9 @@ impl Visuals {
 }
 
 /// The root of a stand-in's colliders part: a hidden child of the stand-in's root, with the
-/// collider data its models' colliders join and a resource lookup of its own, so its meshes, held
-/// in main-world memory only, are never handed to a visual container.
+/// collider data its models' colliders join and a resource lookup of its own. Its meshes, held in
+/// main-world memory only, are never handed to a visual container, because the shared mesh cache
+/// keys them as not drawn.
 #[derive(Component)]
 pub struct StandInColliders;
 

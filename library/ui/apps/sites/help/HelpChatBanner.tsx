@@ -1,4 +1,4 @@
-import { Button } from '@dcl/one-ui'
+import { Button, CopyFeedback } from '@dcl/one-ui'
 import { useCallback, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import helpGirl from '../assets/help/help_girl.webp'
 import { AnimatedBackground } from '../../../components/AnimatedBackground/AnimatedBackground'
@@ -65,6 +65,19 @@ function HelpChatBanner({
           <Button ref={rememberChatFocus} size="lg" className={styles.action} onClick={onAction}>
             {actionLabel}
           </Button>
+        )}
+        {emailAction && (
+          <CopyFeedback
+            value={emailAction.address}
+            successAnnouncement="Support email copied."
+            errorAnnouncement="Could not copy the support email."
+          >
+            {(copy, state) => (
+              <Button size="lg" variant="outline" className={styles.copyAction} onClick={copy}>
+                {state === 'failed' ? 'Copy failed. Try again' : 'Copy email'}
+              </Button>
+            )}
+          </CopyFeedback>
         )}
       </div>
       {!emailAction && <img className={styles.image} src={helpGirl} alt="" aria-hidden="true" />}

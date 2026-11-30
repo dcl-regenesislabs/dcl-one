@@ -16533,11 +16533,11 @@
     },
     {
       "path": "library/ui/apps/sites/help/HelpChatBanner.module.css",
-      "sha256": "3dfdc339bb973d1c0d5016b614371d6dcb9d746df3e45742468a13974789c644"
+      "sha256": "e144d831636e5acd18fc1283d6b606f430c5d2d754d3e3ef3f14ecbd71b1a213"
     },
     {
       "path": "library/ui/apps/sites/help/HelpChatBanner.tsx",
-      "sha256": "9ed7d65524925c20545411fe14502c719820cfe892a79c307b1948b6e7e498fc"
+      "sha256": "8f2a2c0de79edcb1333ec9a1eedb4fe5e576d9a9d9f7da19178e1c3f3e24f3ba"
     },
     {
       "path": "library/ui/apps/sites/help/HelpPage.module.css",

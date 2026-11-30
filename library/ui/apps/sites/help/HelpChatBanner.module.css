@@ -50,6 +50,10 @@
   margin-top: var(--dcl-space-16);
 }
 
+.copyAction {
+  width: 100%;
+}
+
 .image {
   position: absolute;
   right: var(--dcl-space-16);

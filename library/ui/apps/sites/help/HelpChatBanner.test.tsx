@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HelpChatBanner } from './HelpChatBanner'
 
@@ -22,7 +23,7 @@ describe('HelpChatBanner', () => {
       )
     })
 
-    it('should offer only the support email action', () => {
+    it('should offer the support email link with no chat action', () => {
       expect(screen.getByRole('link', { name: EMAIL.label })).toHaveAttribute(
         'href',
         'mailto:support@example.com'
@@ -32,6 +33,34 @@ describe('HelpChatBanner', () => {
 
     it('should leave focus outside the banner', () => {
       expect(screen.getByRole('button', { name: 'Keep focus here' })).toHaveFocus()
+    })
+  })
+
+  describe('when the visitor copies the support address', () => {
+    let user: ReturnType<typeof userEvent.setup>
+    let writeText: ReturnType<typeof vi.spyOn<Clipboard, 'writeText'>>
+
+    beforeEach(() => {
+      user = userEvent.setup()
+      writeText = vi.spyOn(navigator.clipboard, 'writeText')
+      render(<HelpChatBanner {...COPY} emailAction={EMAIL} />)
+    })
+
+    afterEach(() => writeText.mockRestore())
+
+    it('should copy the address and show confirmation', async () => {
+      writeText.mockResolvedValueOnce(undefined)
+      await user.click(screen.getByRole('button', { name: 'Copy email' }))
+      expect(writeText).toHaveBeenCalledWith(EMAIL.address)
+      await waitFor(() => expect(screen.getByText('Copied')).toBeVisible())
+    })
+
+    it('should allow a retry if clipboard access fails', async () => {
+      writeText.mockRejectedValueOnce(new Error('Clipboard access denied'))
+      writeText.mockResolvedValueOnce(undefined)
+      await user.click(screen.getByRole('button', { name: 'Copy email' }))
+      await user.click(await screen.findByRole('button', { name: 'Copy failed. Try again' }))
+      await waitFor(() => expect(screen.getByText('Copied')).toBeVisible())
     })
   })
 

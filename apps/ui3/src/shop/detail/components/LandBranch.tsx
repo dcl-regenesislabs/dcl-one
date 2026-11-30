@@ -18,7 +18,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import { landTokenId } from "../../../data/catalyst/landListing";
 import { EstateUpgradeWarning } from "../../land/LandSections";
-import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } from "../../land/api";
+import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } from "@shop/land/api";
 import { landChainId } from "../../land/chain";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { isEstateListingAffectedByUpgrade } from "../../land/estate";
@@ -65,7 +65,7 @@ export default function LandBranch({ contractAddress: rawContract, tokenId, view
   const contractAddress = rawContract.toLowerCase();
   const wallet = useShopWallet();
   const account = viewer === undefined ? wallet.account : viewer;
-  const nft = useShopQuery(["land-token", contractAddress, tokenId], (signal) => fetchNftResult(contractAddress, tokenId, { signal }), { staleMs: 0 });
+  const nft = useShopQuery(["land-token", contractAddress, tokenId], (signal) => fetchNftResult(contractAddress, tokenId, { client: shopClient(), signal }), { staleMs: 0 });
   const listing = useShopQuery(
     nft.data && !nft.data.order ? ["land-token-order", contractAddress, tokenId, nft.data.nft.owner] : null,
     (signal) =>

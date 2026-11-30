@@ -10,6 +10,7 @@ import { useNavigate, useSearchParams } from "react-router";
 
 import { Button, EmptyState, ShopManaMark } from "@dcl/one-ui";
 import type { ShopClient } from "@shop/api/shop";
+import { shopClient } from "../api/host";
 import { chainLabel, gasTokenSymbol } from "@shop/model/chain";
 import { reasonText } from "@shop/payment/copy";
 import { useShopWallet } from "../wallet/context";
@@ -27,7 +28,7 @@ import {
   type LandCategoryFilter,
   type LandFilters,
   type LandStatusFilter,
-} from "./api";
+} from "@shop/land/api";
 import { landChainId } from "./chain";
 import LandCard from "./LandCard";
 import LandMap from "./LandMap";
@@ -263,10 +264,10 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
   };
 
   const tiles = useResource<TilesResult>(isMap ? (signal) => (loadTiles ? loadTiles(signal) : fetchTiles({ signal })) : null, [isMap]);
-  const owned = useResource(account && isMap ? (signal) => fetchOwnedLand(account, { client, signal }) : null, [account, client, isMap]);
+  const owned = useResource(account && isMap ? (signal) => fetchOwnedLand(account, { client: client ?? shopClient(), signal }) : null, [account, client, isMap]);
   const listKey = landsListKey(filters, showOwned ? account : null);
   const listing = useResource(
-    !isMap ? (signal) => fetchLandNfts(landsListingFilters(filters, showOwned ? account : null), { client, signal }) : null,
+    !isMap ? (signal) => fetchLandNfts(landsListingFilters(filters, showOwned ? account : null), { client: client ?? shopClient(), signal }) : null,
     [isMap, listKey, client],
     isMap ? undefined : peekShopQuery<Awaited<ReturnType<typeof fetchLandNfts>>>(landsListingKey(listKey)),
   );
@@ -280,7 +281,7 @@ export default function LandsPage({ client, loadTiles }: LandsPageProps) {
     const ctrl = new AbortController();
     loadMoreRef.current = ctrl;
     setMore({ ...moreNow, loading: true, failed: false });
-    fetchLandNfts(landsListingFilters(filters, showOwned ? account : null, page), { client, signal: ctrl.signal }).then(
+    fetchLandNfts(landsListingFilters(filters, showOwned ? account : null, page), { client: client ?? shopClient(), signal: ctrl.signal }).then(
       (r) => {
         if (!ctrl.signal.aborted) setMore((m) => (m.key === listKey ? { key: listKey, pages: [...m.pages, r.results], loading: false, failed: false } : m));
       },

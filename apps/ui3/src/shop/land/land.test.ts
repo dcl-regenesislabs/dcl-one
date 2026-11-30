@@ -13,7 +13,7 @@ import {
   landNftsQuery,
   landParcels,
   landSortsFor,
-} from "./api";
+} from "@shop/land/api";
 import { landChainId } from "./chain";
 import { landCategoryOf, landNetwork, LAND_NETWORKS } from "@shop/land/contracts";
 import { computeEstateFingerprint, isEstateListingAffectedByUpgrade, ESTATE_V2_FINGERPRINT_LISTING_CUTOFF } from "./estate";

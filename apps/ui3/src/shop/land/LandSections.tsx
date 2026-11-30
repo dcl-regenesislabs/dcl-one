@@ -10,7 +10,7 @@ import type { NftResult } from "@catalyst-api/market/NftResult";
 import { shortAddress } from "@shop/model/address";
 import type { ShopClient } from "@shop/api/shop";
 import { nodeMapImage } from "../../data/thumbnail";
-import { landData, landParcels } from "./api";
+import { landData, landParcels } from "@shop/land/api";
 import { isEstateListingAffectedByUpgrade } from "./estate";
 import { dateText, epochMs, Mana } from "./format";
 import LandMap from "./LandMap";

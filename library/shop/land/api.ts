@@ -7,9 +7,8 @@
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import type { NftsResponseBody } from "@catalyst-api/market/NftsResponseBody";
-import { isShopApiError } from "@shop/api/client";
-import { type ShopClient } from "@shop/api/shop";
-import { shopClient } from "../api/host";
+import { isShopApiError } from "../api/client";
+import { type ShopClient } from "../api/shop";
 
 export type { NftResult };
 
@@ -180,10 +179,9 @@ export function indexOutage(e: unknown): IndexOutage | null {
 
 export async function fetchLandNfts(
   f: LandFilters,
-  opts: { client?: ShopClient; signal?: AbortSignal } = {},
+  { client, signal }: { client: ShopClient; signal?: AbortSignal },
 ): Promise<{ results: NftResult[]; total: number }> {
-  const client = opts.client ?? shopClient();
-  const body = await client.market.nfts<NftsResponseBody>(landNftsQuery(f), { signal: opts.signal });
+  const body = await client.market.nfts<NftsResponseBody>(landNftsQuery(f), { signal });
   return { results: body?.data ?? [], total: body?.total ?? 0 };
 }
 
@@ -191,17 +189,15 @@ export async function fetchLandNfts(
 export async function fetchNftResult(
   contractAddress: string,
   tokenId: string,
-  opts: { client?: ShopClient; signal?: AbortSignal } = {},
+  { client, signal }: { client: ShopClient; signal?: AbortSignal },
 ): Promise<NftResult | null> {
-  const client = opts.client ?? shopClient();
-  const body = await client.market.nfts<NftsResponseBody>({ contractAddress: contractAddress.toLowerCase(), tokenId, first: 1 }, { signal: opts.signal });
+  const body = await client.market.nfts<NftsResponseBody>({ contractAddress: contractAddress.toLowerCase(), tokenId, first: 1 }, { signal });
   return body?.data?.[0] ?? null;
 }
 
 /** The account's own LAND, parcels and estates, for the map's "Owned by me" layer. */
-export async function fetchOwnedLand(owner: string, opts: { client?: ShopClient; signal?: AbortSignal } = {}): Promise<NftResult[]> {
-  const client = opts.client ?? shopClient();
-  const body = await client.market.nfts<NftsResponseBody>({ owner: owner.toLowerCase(), isLand: true, first: 1000, skip: 0 }, { signal: opts.signal });
+export async function fetchOwnedLand(owner: string, { client, signal }: { client: ShopClient; signal?: AbortSignal }): Promise<NftResult[]> {
+  const body = await client.market.nfts<NftsResponseBody>({ owner: owner.toLowerCase(), isLand: true, first: 1000, skip: 0 }, { signal });
   return body?.data ?? [];
 }
 

@@ -17295,7 +17295,7 @@
     },
     {
       "path": "library/ui/components/InputField/InputField.module.css",
-      "sha256": "8d1c720749464d4cbbe7fe77f5a6c7241c0845dc955017cc2c87b6c49b2ee2cd"
+      "sha256": "f1af69d1fd8a43c92209f3c493214dbd653b8fe41a008c2a64e4f71c45f521be"
     },
     {
       "path": "library/ui/components/InputField/InputField.module.css.d.ts",
@@ -17303,11 +17303,11 @@
     },
     {
       "path": "library/ui/components/InputField/InputField.tsx",
-      "sha256": "31438a4553b74e439bda1dae1992d641fe223afa3877dc30e06027d1b96b7c7c"
+      "sha256": "5fd77f8f4d20ed974bc950df59698b30304d3d83bcf6303ab30fc0e5eb001ff3"
     },
     {
       "path": "library/ui/components/InputField/InputFieldWebControls.tsx",
-      "sha256": "abf00238bda521af391e0313e26f499bab8055105d6513ce6c480d3378144e27"
+      "sha256": "da6b4a678db86d14bbe71ff2f57e3d982d003ab16f8dc0a1049dbff9392fe507"
     },
     {
       "path": "library/ui/components/InputWebCreatorTools/InputWebCreatorTools.tsx",
@@ -64912,6 +64912,21 @@
     {
       "from": "library/ui/components/InputField/InputFieldWebControls.tsx",
       "to": "library/ui/components/InputField/InputField.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/InputField/InputFieldWebControls.tsx",
+      "to": "library/ui/components/InputField/InputField.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/InputField/InputFieldWebControls.tsx",
+      "to": "library/ui/components/InputField/InputField.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/InputField/InputFieldWebControls.tsx",
+      "to": "library/ui/components/InputField/InputField.tsx",
       "kind": "test:runtime"
     },
     {

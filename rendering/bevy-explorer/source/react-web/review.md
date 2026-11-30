@@ -590,6 +590,19 @@ HUD's `library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx` shows it
   the toast's content, gating, Settings and Dismiss, expiry and replacement); the end-to-end
   `apps/bevy-explorer/e2e/specs/auto-graphics.test.ts`. The relay has no test of its own.
 
+## Rewards
+
+A reward's two notifications, on every host. Expectations:
+
+- **`reward_in_progress`** opens the reward popup as it arrives (`features/rewards/RewardPopup.tsx`); its row
+  and its toast lead nowhere else.
+- **`reward_assignment`** (the reward reached the account): its row in the notifications panel, by click or
+  Enter, and its toast open the Backpack on Wearables (`notifications/summary.ts` `rewardTarget`). The toast
+  does not open the notifications panel. The Backpack is opened through `features/backpack/backpackOpener.ts`,
+  which the app sets once and the gift-received popup's GO TO BACKPACK uses too.
+- Tests: `library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx`, `notifications.toast.test.tsx`,
+  `rewardPopup*.test.tsx`. `?mock=1` delivers one of each a few seconds after the notifications are first read.
+
 ## Gallery (camera reel)
 
 The Gallery page and the passport's Photos tab (`library/ui/apps/hud/features/gallery`, bridge `domains/gallery.ts`).
@@ -674,7 +687,8 @@ web shell; null here, so this HUD shows no Donate). The shared HUD names a place
 
 - **Where it shows:** the minimap's header for the scene the player stands in (the session's
   `minimap.donatePlace`: a Genesis City parcel or a World, none in a preview or a local realm), and the
-  map's place panel. Only when the host says the session may tip and the place has a creator; hidden while
+  map's place panel (a World by its name, any other place by the parcel it is based at, none for a parcel
+  with no place). Only when the host says the session may tip and the place has a creator; hidden while
   the first answer is pending. Whether the session may tip is asked once per sign-in. The minimap's place
   changes with the scene, not with each parcel crossed (none on a parcel with no scene), and its last answer
   stays while the next scene is asked about; on the map a newly picked place hides it until answered.
@@ -691,6 +705,7 @@ web shell; null here, so this HUD shows no Donate). The shared HUD names a place
   the shell only logs that outcome, and the tip itself stays sent.
 - Tests: `library/ui/apps/hud/test/donate.test.tsx` (gating, open, emote, notification),
   `library/ui/apps/hud/test/hosted/donateSend.test.tsx` (SEND TIP's wait),
+  `library/ui/apps/hud/test/hosted/map.page.test.tsx` (the map's place panel, a World and a city place),
   `library/explorer-core/test/donatePlace.test.ts`, `library/explorer-core/test/donateTip.test.ts` (the forward's
   retries and stops); the shell's side in `apps/ui3/src/play/test/donateShell.test.ts`
   and `donateGuard.test.ts`. No visual baseline: the panel is drawn by the `/play` shell, not by `?mock=1`.

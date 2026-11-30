@@ -57,8 +57,6 @@ const EXIT_SANDBOX_UNAVAILABLE: i32 = 78;
 const RETIRE_POLL: Duration = Duration::from_millis(250);
 // how often the resident memory of per-scene hosts is sampled
 const MEMORY_SAMPLE_PERIOD: Duration = Duration::from_secs(2);
-// V8's worker pool in a per-scene host, which runs one isolate
-const PER_SCENE_V8_THREADS: u32 = 2;
 /// The environment a per-scene host is started with: what the scene host and the libraries it
 /// links read (logging, the scene log budget, temporary files, TLS roots, HTTP proxies, the time
 /// zone and locale).
@@ -317,12 +315,6 @@ impl HostCommand {
         let mut args = vec![endpoint.into()];
         if sandbox != SandboxMode::Off {
             args.extend(["--sandbox".into(), sandbox.as_str().into()]);
-        }
-        if placement == Placement::PerScene {
-            args.extend([
-                "--v8-threads".into(),
-                PER_SCENE_V8_THREADS.to_string().into(),
-            ]);
         }
         // a sandboxed host, shared or not, can still open outbound connections, so it gets none
         // of the engine's own settings

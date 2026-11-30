@@ -616,7 +616,7 @@ async fn per_scene_hosts_start_with_a_filtered_environment() {
     assert!(!env
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("PATH")));
-    assert_eq!(per_scene_host.command.args[1..], ["--v8-threads", "2"]);
+    assert_eq!(per_scene_host.command.args.len(), 1);
 }
 
 #[test]
@@ -792,10 +792,7 @@ async fn a_host_meeting_the_required_sandbox_gets_its_scene() {
 
     let (started, host) = next_host(&mut launched).await;
     assert_eq!(started, scene_id(1));
-    assert_eq!(
-        host.command.args[1..],
-        ["--sandbox", "require", "--v8-threads", "2"]
-    );
+    assert_eq!(host.command.args[1..], ["--sandbox", "require"]);
     eventually(|| {
         pool.hosts()
             .first()

@@ -42,13 +42,9 @@ pub fn terminate_scene(scene_id: SceneId) {
 }
 
 /// must be called from main thread on linux before any isolates are created.
-/// `v8_threads` fixes the size of V8's worker pool; without it deno_core sizes the pool.
-pub fn init_runtime(v8_threads: Option<u32>) {
-    // must stay the protected platform: the unprotected one gives up V8's thread-isolated
-    // allocations
-    let platform =
-        v8_threads.map(|threads| deno_core::v8::new_default_platform(threads, false).make_shared());
-    deno_core::JsRuntime::init_platform(platform);
+pub fn init_runtime() {
+    // Deno's platform routes foreground work to the isolate's event loop.
+    deno_core::JsRuntime::init_platform(None);
 }
 
 /// The test harness runs each test on its own thread. V8's default platform lets an isolate run

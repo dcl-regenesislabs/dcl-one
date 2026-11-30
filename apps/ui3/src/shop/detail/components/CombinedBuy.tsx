@@ -72,7 +72,7 @@ import { useShopServices } from "../../checkout/services";
 import type { CartAddInput } from "../../cart/store";
 import { parseAssetKey } from "@shop/model/asset";
 import { Link } from "react-router";
-import { itemRoute, tokenRoute } from "../../discovery/lib/routes";
+import { itemRoute, tokenRoute } from "@shop/discovery/lib/routes";
 import { formatMana } from "@shop/model/money";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
 import type { MixedPayment } from "@shop/payment/present";

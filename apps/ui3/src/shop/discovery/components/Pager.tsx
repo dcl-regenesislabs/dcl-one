@@ -3,7 +3,7 @@
 // control, an ellipsis for each skipped run. Always the same number of slots (pageWindow), so stepping
 // through pages never moves the arrows.
 
-import { pageWindow } from "../lib/pageWindow";
+import { pageWindow } from "@shop/discovery/lib/pageWindow";
 import { t } from "@shop/discovery/intl";
 import Icon from "./Icon";
 import styles from "./Pager.module.css";

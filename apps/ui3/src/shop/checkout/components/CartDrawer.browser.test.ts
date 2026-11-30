@@ -7,8 +7,8 @@ import { browserPage } from "../../../test/browser/harness";
 const page = browserPage("/src/test/browser/cartDrawer.tsx", {
   // library/ has no node_modules: viem resolves to ui3's copy.
   aliases: true,
-  dedupe: ["viem"],
-  prebundle: ["react/jsx-runtime", "react-router", "viem"],
+  dedupe: ["viem", "zod"],
+  prebundle: ["react/jsx-runtime", "react-router", "viem", "zod"],
 });
 const { evaluate, until, center, press } = page;
 beforeAll(page.open, 120_000);

@@ -2,10 +2,11 @@ use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
 use common::{
     dynamics::landed,
-    structs::{AvatarDynamicState, PrimaryCamera, PrimaryUser},
+    structs::{AvatarDynamicState, PrimaryCamera, PrimaryUser, StartupScenes},
 };
 use console::{AddDebugSection, DebugInput, DebugInputKind, DebugSection, DoAddConsoleCommand};
 use dcl_component::proto_components::common::Vector3;
+use scene_runner::renderer_context::RendererSceneContext;
 use serde_json::json;
 
 use crate::{
@@ -77,6 +78,11 @@ impl Plugin for InputDebugPanelPlugin {
                     ("External velocity (X / Y / Z)", "external"),
                     ("On the ground", "grounded"),
                     ("Height over the ground (m)", "groundHeight"),
+                    ("Movement scene", "controller.scene.title"),
+                    (
+                        "Startup scenes that failed to load",
+                        "controller.startupFailed",
+                    ),
                 ],
                 inputs: &[],
                 actions: &[],
@@ -178,8 +184,8 @@ fn camera_state(
     );
 }
 
-/// Read the active SDK movement settings, the last movement step and the player's height over the
-/// ground.
+/// Read the active SDK movement settings, the last movement step, the player's height over the
+/// ground and the scene that drives the player's movement.
 #[derive(clap::Parser, ConsoleCommand)]
 #[command(name = "/movement_state")]
 struct MovementState;
@@ -189,6 +195,8 @@ fn movement_state(
     active: Query<&ActivePlayerComponent<AvatarLocomotionSettings>, With<PrimaryUser>>,
     player: Query<(&ActivePlayerComponent<AvatarMovement>, &AvatarDynamicState), With<PrimaryUser>>,
     step: Res<LastMovementStep>,
+    scenes: Query<&RendererSceneContext>,
+    startup: Option<Res<StartupScenes>>,
 ) {
     let Some(Ok(_)) = cmd.take() else { return };
     let ground_height = player
@@ -207,6 +215,16 @@ fn movement_state(
             .filter(|(_, dynamics)| dynamics.velocity == Vec3::ZERO)
             .map(|(_, dynamics)| Vector3::world_vec_from_vec3(&dynamics.velocity))
     });
+    // without one the player stands still: the engine has no walking of its own
+    let controller = player
+        .and_then(|(movement, _)| scenes.get(movement.scene()).ok())
+        .map(|ctx| json!({ "title": ctx.title, "hash": ctx.hash }));
+    let startup_failed: Vec<&str> = startup
+        .iter()
+        .flat_map(|startup| startup.scenes.iter())
+        .filter(|scene| scene.failed)
+        .map(|scene| scene.source.as_str())
+        .collect();
     let setting_reason = if loc.is_some() {
         "The active locomotion settings do not specify this value."
     } else {
@@ -220,6 +238,7 @@ fn movement_state(
         "external":step.external_velocity.map(vector),
         "grounded":ground_height.map(landed),
         "groundHeight":ground_height,
+        "controller":{ "scene":controller, "startupFailed":startup_failed },
         "unavailable":{
             "grounded":"No player movement state.",
             "groundHeight":"No player movement state.",
@@ -228,6 +247,7 @@ fn movement_state(
             "requested":"No active player movement controller.",
             "actual":"No completed player movement step.",
             "external":"No SDK force or impulse in the last movement step.",
+            "controller.scene":"No scene drives the player's movement: the player stands still.",
         },
     }).to_string());
 }
@@ -264,6 +284,53 @@ mod tests {
         assert_eq!(report["requested"], json!([0.0, 0.0, 0.0]));
         assert_eq!(report["actual"], json!([0.0, 0.0, 0.0]));
         assert!(report["external"].is_null());
+        // standing still for want of a movement scene reads apart from standing still in one
+        assert_eq!(
+            report["controller"],
+            json!({ "scene": null, "startupFailed": [] })
+        );
+    }
+
+    #[test]
+    fn the_controller_names_the_startup_scenes_that_failed_to_load() {
+        use common::structs::{StartupScene, StartupScenes};
+
+        let mut app = App::new();
+        app.add_event::<ConsoleCommandEntered>()
+            .add_event::<PrintConsoleLine>()
+            .init_resource::<LastMovementStep>()
+            .insert_resource(StartupScenes {
+                scenes: ["movecontroller.dcl.eth", "other.dcl.eth"]
+                    .into_iter()
+                    .map(|source| StartupScene {
+                        source: source.to_owned(),
+                        super_user: false,
+                        preview: false,
+                        hot_reload: None,
+                        hash: None,
+                        failed: source == "movecontroller.dcl.eth",
+                    })
+                    .collect(),
+            })
+            .add_systems(Update, movement_state);
+        app.world_mut().spawn((
+            PrimaryUser::default(),
+            ActivePlayerComponent::<AvatarMovement>::from_config(&default()),
+            AvatarDynamicState::default(),
+        ));
+        let (tx, rx) = mpsc::channel();
+        app.world_mut().send_event(ConsoleCommandEntered {
+            command_name: "/movement_state".into(),
+            args: vec![],
+            responder: Some(Arc::new(move |result| tx.send(result).unwrap())),
+        });
+        app.update();
+        let report: serde_json::Value =
+            serde_json::from_str(&rx.try_recv().unwrap().unwrap()).unwrap();
+        assert_eq!(
+            report["controller"],
+            json!({ "scene": null, "startupFailed": ["movecontroller.dcl.eth"] })
+        );
     }
 
     #[test]

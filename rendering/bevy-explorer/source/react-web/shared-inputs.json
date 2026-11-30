@@ -3543,6 +3543,10 @@
           "kind": "regular"
         },
         {
+          "name": "backpackOpener.ts",
+          "kind": "regular"
+        },
+        {
           "name": "categoryIcons.tsx",
           "kind": "regular"
         }
@@ -10875,7 +10879,7 @@
     },
     {
       "path": "library/explorer-core/engine/mockBridge.ts",
-      "sha256": "95a5e2f8b0c9eeec370305ccaae5df070662271da717d0c0954e961c2f325593"
+      "sha256": "f89e357143f04f23320046337cc5efb680176a23c3f08d379aec71188358360f"
     },
     {
       "path": "library/explorer-core/engine/mockEvents.ts",
@@ -11535,7 +11539,7 @@
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
-      "sha256": "7b117ccc54e27bbf9be1a2ccef1f4e4e878aea622da2ee53d3385a6e5871f314"
+      "sha256": "0edcd398480fc3f86290c17670cd46e38b1db6742c1ef45de6f6e3cf29e03646"
     },
     {
       "path": "library/ui/apps/hud/assets/backpack/add-gradient.webp",
@@ -13274,6 +13278,10 @@
       "sha256": "4cc196f48ab9a3ba6a8ec409b3832f4002472acb017cab4692e049c30c4ec79b"
     },
     {
+      "path": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "sha256": "903ea14dced15347461527bae0cc08aa26e606448951a29d230aded2d21a9661"
+    },
+    {
       "path": "library/ui/apps/hud/features/backpack/categoryIcons.tsx",
       "sha256": "b1c085db8d94e45a761a24d4b339a0776473d181fe6e465ff44468b7e06127cf"
     },
@@ -13823,7 +13831,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
-      "sha256": "f9ebf4f304f848b5404b656152f0593cf54bfb75f566b57ee711635076a6178f"
+      "sha256": "31348401255b1e4f2d29774b04239ac5999be2993f922df34c59abdc16c392b0"
     },
     {
       "path": "library/ui/apps/hud/features/gifting/GiftTransferPanel.module.css",
@@ -14091,7 +14099,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/notifications/NotificationToast.tsx",
-      "sha256": "c9f9ece8fd05c8abc8db8731b50f6ca3ace7e6d95fac218a2141faf739a89a63"
+      "sha256": "48b8ef856916599ac01457475b9d88426138b0c552ce9ce959192af69d1f5204"
     },
     {
       "path": "library/ui/apps/hud/features/notifications/NotificationsPanel.module.css",
@@ -14099,11 +14107,11 @@
     },
     {
       "path": "library/ui/apps/hud/features/notifications/NotificationsPanel.tsx",
-      "sha256": "4d42bd3daf39d74e7bc8e82f1e02ac94ff3efebc24872d9d6bf7946242d980ba"
+      "sha256": "6bced509473ed218075e0adc9634963fe1fc33234f9b4b94253ebb45877f387a"
     },
     {
       "path": "library/ui/apps/hud/features/notifications/summary.ts",
-      "sha256": "977736722a962006cf6fce4d5e74d750142268669848ca753e18e5b0e2875c25"
+      "sha256": "38e16b9c682e86156495e05c3f31ec369ae262850a7417a46ad8e57932060fa8"
     },
     {
       "path": "library/ui/apps/hud/features/permissions/PermissionDialog.module.css",
@@ -14887,7 +14895,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/giftReceived.test.tsx",
-      "sha256": "07ed92d3d009dcf6616fa57098ea4431bcd03928e1c55f329a5ea69fa0b42fad"
+      "sha256": "65970c09b6fc8012072f610cec4082886b010cae310f2c79f51b999d940e6709"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/giftTransferPanel.test.tsx",
@@ -14995,7 +15003,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx",
-      "sha256": "05c67bf72b68c0b4eeffe1562ff73f7ef3bd31bad32800f6da0c161ceff928a2"
+      "sha256": "477b3085f43912a830bc9fca2f996ca596df4b9168185e5df820c73b52561f94"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/notifications.render.test.tsx",
@@ -15007,7 +15015,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/notifications.toast.test.tsx",
-      "sha256": "808ed34ecca30eb41500bf5904ea6f982323b8e03bca7fba02c900a02c11a890"
+      "sha256": "a9fa03a91686ffd16a329c0f5e69b8511d071efa2fbecd48878f9a525bc6d1fb"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/passport.container.test.tsx",
@@ -20872,6 +20880,21 @@
     },
     {
       "from": "library/ui/apps/hud/App.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/App.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/App.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/App.tsx",
       "to": "library/ui/apps/hud/features/chat/Chat.tsx",
       "kind": "native:runtime"
     },
@@ -21277,21 +21300,6 @@
     },
     {
       "from": "library/ui/apps/hud/App.tsx",
-      "to": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/ui/apps/hud/App.tsx",
-      "to": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/ui/apps/hud/App.tsx",
-      "to": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
-      "kind": "test:runtime"
-    },
-    {
-      "from": "library/ui/apps/hud/App.tsx",
       "to": "library/ui/apps/hud/features/lobby/LobbyHome.tsx",
       "kind": "native:runtime"
     },
@@ -31462,6 +31470,21 @@
     },
     {
       "from": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
       "to": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.module.css",
       "kind": "native:runtime"
     },
@@ -37428,6 +37451,21 @@
     {
       "from": "library/ui/apps/hud/features/notifications/summary.ts",
       "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/notifications/summary.ts",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/notifications/summary.ts",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/notifications/summary.ts",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
       "kind": "test:runtime"
     },
     {
@@ -48592,6 +48630,21 @@
     },
     {
       "from": "library/ui/apps/hud/test/hosted/giftReceived.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/giftReceived.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/giftReceived.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/giftReceived.test.tsx",
       "to": "library/ui/apps/hud/features/gifting/GiftReceivedPopup.tsx",
       "kind": "native:runtime"
     },
@@ -50227,6 +50280,21 @@
     },
     {
       "from": "library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx",
       "to": "library/ui/apps/hud/features/notifications/NotificationsPanel.tsx",
       "kind": "native:runtime"
     },
@@ -50283,6 +50351,21 @@
     {
       "from": "library/ui/apps/hud/test/hosted/notifications.test.tsx",
       "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/notifications.toast.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/notifications.toast.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/notifications.toast.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
       "kind": "test:runtime"
     },
     {
@@ -69263,6 +69346,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
       "kind": "type"
     },
     {

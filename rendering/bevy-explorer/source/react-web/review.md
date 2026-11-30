@@ -569,6 +569,19 @@ preview socket; the engine relays it (`textureOptimization`, from `getTextureOpt
   through the session),
   `src/test/bridgeTextureOptimization.test.ts` (the relay).
 
+## Rewards
+
+A reward's two notifications, on every host. Expectations:
+
+- **`reward_in_progress`** opens the reward popup as it arrives (`features/rewards/RewardPopup.tsx`); its row
+  and its toast lead nowhere else.
+- **`reward_assignment`** (the reward reached the account): its row in the notifications panel, by click or
+  Enter, and its toast open the Backpack on Wearables (`notifications/summary.ts` `rewardTarget`). The toast
+  does not open the notifications panel. The Backpack is opened through `features/backpack/backpackOpener.ts`,
+  which the app sets once and the gift-received popup's GO TO BACKPACK uses too.
+- Tests: `library/ui/apps/hud/test/hosted/notifications.clicks.test.tsx`, `notifications.toast.test.tsx`,
+  `rewardPopup*.test.tsx`. `?mock=1` delivers one of each a few seconds after the notifications are first read.
+
 ## Gallery (camera reel)
 
 The Gallery page and the passport's Photos tab (`library/ui/apps/hud/features/gallery`, bridge `domains/gallery.ts`).

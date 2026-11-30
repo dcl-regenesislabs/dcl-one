@@ -1,5 +1,5 @@
 //! The orchestrator's side of the Pulse scene-listener grant: the control events an engine emits
-//! for it. Contract: `services/catalyst/docs/comms/multiplayer-hosting-channels.md`, "Pulse grant
+//! for it. Contract: `services/catalyst/docs/comms/multiplayer-channels.md`, "Pulse grant
 //! renewal".
 
 use comms::pulse::grant::{GrantEvent, PulseListenerGrants};

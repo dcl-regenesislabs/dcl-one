@@ -1,6 +1,6 @@
 //! The scene-listener grant: the realm and parcels a scene listener may observe, signed by the
 //! authoritative key for one session address. Contract:
-//! `docs/comms/multiplayer-hosting-channels.md`, "Pulse scene-listener grant".
+//! `docs/comms/multiplayer-channels.md`, "Pulse scene-listener grant".
 
 use std::collections::{BTreeSet, HashSet};
 

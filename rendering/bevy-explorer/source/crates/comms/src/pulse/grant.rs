@@ -1,6 +1,6 @@
 //! The scene-listener grant an orchestrated listener carries in its Pulse handshake: when it may
 //! dial, when to ask for a new one, and what a refusal means. Pure state, no Bevy systems.
-//! Contract: `services/catalyst/docs/comms/multiplayer-hosting-channels.md`, "Pulse grant
+//! Contract: `services/catalyst/docs/comms/multiplayer-channels.md`, "Pulse grant
 //! renewal" and "Pulse scene-listener grant".
 
 use std::collections::BTreeMap;

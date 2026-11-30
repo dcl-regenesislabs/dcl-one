@@ -21,7 +21,9 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use catalyst_comms::protocol::bus::room_events::{RoomEvent, RoomEventKind, RoomType};
-use catalyst_multiplayer_hosting::assignment::{self, ANNOTATION_ROOM_EMPTY_SINCE};
+use catalyst_multiplayer_hosting::assignment::{
+    self, ANNOTATION_ROOM_EMPTY_SINCE, GenesisRoomRealm,
+};
 use catalyst_multiplayer_hosting::config::Cli;
 use catalyst_multiplayer_hosting::content::ContentClient;
 use catalyst_multiplayer_hosting::controller::{Controller, Start, Target};
@@ -67,6 +69,9 @@ struct World {
     world_parcels: HashMap<String, Vec<String>>,
     /// realm location -> `/about` realmName
     realm_names: HashMap<String, String>,
+    /// The node's `REALM_NAME`: its `/about` realmName, which the gatekeeper names Genesis
+    /// City's rooms with.
+    node_realm: GenesisRoomRealm,
     /// entity id -> the parcels the server holds it at (Genesis `pointers`, a world entry's
     /// `parcels`), when not the default
     footprints: HashMap<String, Vec<String>>,
@@ -294,7 +299,7 @@ async fn scene_roster(
     if w.roster_missing {
         return status(404, "NotFound");
     }
-    let Some(target) = Target::of(&realm, &scene) else {
+    let Some(target) = Target::of(&realm, &scene, &w.node_realm) else {
         return status(400, "Not a scene room");
     };
     let participants = room_key(&w, &realm, &scene)
@@ -325,15 +330,15 @@ async fn occupied_rooms(State(w): State<Shared>) -> Response {
                 .is_some_and(|r| !r.is_empty())
         })
         .filter_map(|(realm, id)| {
-            let target = Target::of(&realm, &id)?;
+            let target = Target::of(&realm, &id, &w.node_realm)?;
             Some(json!({"room": target.room, "realm": realm, "sceneId": id, "numParticipants": 2}))
         })
         .collect();
     Json(json!({"rooms": rooms})).into_response()
 }
 
-async fn genesis_about() -> Response {
-    Json(json!({"configurations": {"realmName": "main"}})).into_response()
+async fn genesis_about(State(w): State<Shared>) -> Response {
+    Json(json!({"configurations": {"realmName": w.lock().node_realm.as_str()}})).into_response()
 }
 
 async fn world_about(State(w): State<Shared>, Path(name): Path<String>) -> Response {
@@ -366,11 +371,18 @@ struct Harness {
     /// The other replica, on the same cluster.
     second: Controller,
     minter: Arc<Minter>,
+    client: kube::Client,
 }
 
 async fn harness() -> Harness {
+    harness_on("main").await
+}
+
+/// A harness on a node whose `REALM_NAME` is `node_realm`, read from its `/about` as at startup.
+async fn harness_on(node_realm: &str) -> Harness {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let world: Shared = Arc::default();
+    world.lock().node_realm = GenesisRoomRealm::new(node_realm).unwrap();
     let app = axum::Router::new()
         .route(
             "/api/v1/namespaces/{ns}/pods",
@@ -437,6 +449,8 @@ async fn harness() -> Harness {
     let key = Arc::new(dcl_auth::Wallet::from_hex(KEY).unwrap());
     let content = ContentClient::new(&cli.content_url, &cli.worlds_content_url).unwrap();
     let gatekeeper = Gatekeeper::new(&cli.gatekeeper_url, key.clone()).unwrap();
+    let genesis = content.genesis_room_realm(1, Duration::ZERO).await.unwrap();
+    assert_eq!(genesis.as_str(), node_realm);
     let replica = || {
         Controller::new(
             Pods::new(client.clone(), NS),
@@ -452,20 +466,24 @@ async fn harness() -> Harness {
             ),
             cli.empty_grace(),
         )
+        .with_genesis_room_realm(genesis.clone())
     };
     let controller = replica();
     let second = replica();
-    let minter = Arc::new(Minter::new(
-        client,
-        catalyst_multiplayer_hosting::guards::Realms::new(&cli.allowed_realms, ""),
-        NS,
-        "scene-pod",
-        content,
-        gatekeeper,
-        key,
-        Duration::from_secs(3600),
-        Duration::from_secs(900),
-    ));
+    let minter = Arc::new(
+        Minter::new(
+            client.clone(),
+            catalyst_multiplayer_hosting::guards::Realms::new(&cli.allowed_realms, ""),
+            NS,
+            "scene-pod",
+            content,
+            gatekeeper,
+            key,
+            Duration::from_secs(3600),
+            Duration::from_secs(900),
+        )
+        .with_genesis_room_realm(genesis),
+    );
     {
         let mut w = world.lock();
         for (id, base) in [(SCENE_A, "1,2"), (SCENE_B, "5,5")] {
@@ -483,6 +501,7 @@ async fn harness() -> Harness {
         controller,
         second,
         minter,
+        client,
     }
 }
 
@@ -588,12 +607,12 @@ async fn a_join_starts_one_pod_with_the_contract_metadata() {
     );
 
     // The other replica (or a second join) creating it again is success, and makes no second pod.
-    let again = Target::of("main", SCENE_A).unwrap();
+    let again = Target::of("main", SCENE_A, &GenesisRoomRealm::default()).unwrap();
     assert_eq!(h.controller.ensure(&again, false).await, Start::Exists);
     assert_eq!(h.world.lock().pods.len(), 1);
 
     // A scene that is not multiplayer gets no pod, and the verdict is cached.
-    let plain = Target::of("main", "bafkreiplain").unwrap();
+    let plain = Target::of("main", "bafkreiplain", &GenesisRoomRealm::default()).unwrap();
     assert!(matches!(
         h.controller.ensure(&plain, false).await,
         Start::Refused(_)
@@ -797,7 +816,7 @@ async fn an_emptied_room_s_pod_stops_after_the_grace_period() {
     h.controller.reconcile().await.unwrap();
     // Kept, stamped, for the cooldown: its name holds any start off.
     assert!(failed_at(&h, SCENE_B).is_string());
-    let target = Target::of("main", SCENE_B).unwrap();
+    let target = Target::of("main", SCENE_B, &GenesisRoomRealm::default()).unwrap();
     assert_eq!(h.controller.ensure(&target, false).await, Start::Exists);
 }
 
@@ -891,7 +910,7 @@ async fn a_scene_over_the_parcel_cap_gets_no_pod() {
     .with_max_parcels(1);
     h.controller.handle_event(&join(SCENE_A)).await;
     assert!(h.pod(SCENE_A).is_none());
-    let target = Target::of("main", SCENE_A).unwrap();
+    let target = Target::of("main", SCENE_A, &GenesisRoomRealm::default()).unwrap();
     assert_eq!(
         h.controller.ensure(&target, false).await,
         Start::Refused(catalyst_multiplayer_hosting::guards::Refusal::TooManyParcels)
@@ -1074,6 +1093,7 @@ fn harness_controller(h: &Harness) -> Controller {
         guards(6, Duration::from_secs(60), Duration::from_secs(60)),
         Duration::from_secs(60),
     )
+    .with_genesis_room_realm(h.second.genesis.clone())
 }
 
 fn add_scene(h: &Harness, id: &str, base: &str) {
@@ -1180,7 +1200,7 @@ async fn the_other_replica_and_a_restart_wait_out_the_cooldown_too() {
     fail(&h, SCENE_A, "fatal");
     h.controller.reconcile().await.unwrap();
     // A join during the cooldown, the other replica's pass: the stamped pod holds both off.
-    let target = Target::of("main", SCENE_A).unwrap();
+    let target = Target::of("main", SCENE_A, &GenesisRoomRealm::default()).unwrap();
     assert_eq!(h.second.ensure(&target, false).await, Start::Exists);
     h.second.handle_event(&join(SCENE_A)).await;
     h.second.reconcile().await.unwrap();
@@ -1608,7 +1628,12 @@ async fn a_scene_whose_grant_would_not_fit_gets_no_pod() {
     };
     h.controller.handle_event(&event).await;
     assert!(h.world.lock().pods.is_empty());
-    let target = Target::of("boedo.dcl.eth", "bafkreiboard").unwrap();
+    let target = Target::of(
+        "boedo.dcl.eth",
+        "bafkreiboard",
+        &GenesisRoomRealm::default(),
+    )
+    .unwrap();
     assert_eq!(
         h.controller.ensure(&target, false).await,
         Start::Refused(catalyst_multiplayer_hosting::guards::Refusal::GrantTooLarge)
@@ -1733,4 +1758,139 @@ async fn a_scene_lives_on_the_parcels_the_server_holds_it_at() {
     assert!(h.pod(SCENE_A).is_none(), "stopped with players in the room");
     h.controller.handle_event(&join(SCENE_A)).await;
     assert!(h.pod(SCENE_A).is_none());
+}
+
+/// On a node whose `REALM_NAME` is `other`, Genesis City's rooms are `scene:other:<hash>`: those
+/// are hosted, and the pod's adapter is for that room, while `main` stays Genesis City's id in
+/// storage. A player in `scene:main:<hash>` there named a realm of their own: no pod.
+#[tokio::test]
+async fn a_node_named_otherwise_hosts_its_own_genesis_rooms_only() {
+    let h = harness_on("other").await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    assert!(h.world.lock().pods.is_empty(), "scene:main is not hosted");
+
+    let mut joined = join(SCENE_A);
+    joined.room = format!("scene:other:{SCENE_A}");
+    joined.realm_name = "other".into();
+    h.controller.handle_event(&joined).await;
+    let name = assignment::pod_name(&format!("scene:other:{SCENE_A}"), SCENE_A);
+    let pod = h.world.lock().pods.get(&name).cloned().expect("the pod");
+    let annotations = &pod["metadata"]["annotations"];
+    assert_eq!(
+        annotations["hosting.decentraland.org/room"],
+        "scene:other:bafkreiscenea"
+    );
+    assert_eq!(annotations["hosting.decentraland.org/realm"], "other");
+    assert_eq!(
+        annotations["hosting.decentraland.org/scene-key"],
+        "genesis:1,2"
+    );
+
+    let token = "token-other".to_owned();
+    h.world.lock().tokens.insert(
+        token.clone(),
+        (
+            name.clone(),
+            pod["metadata"]["uid"].as_str().unwrap().into(),
+        ),
+    );
+    let (status, body) = h.mint(&token, everything(0)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["roomAdapter"],
+        "livekit:wss://livekit.example.org?access_token=scene:other:bafkreiscenea"
+    );
+    let grant = body["pulseGrant"]["payload"].as_str().unwrap();
+    assert!(grant.contains("\nRealm: other\n"), "{grant}");
+    let storage = base64::engine::general_purpose::STANDARD
+        .decode(body["storageDelegation"].as_str().unwrap())
+        .unwrap();
+    let storage = String::from_utf8_lossy(&storage);
+    assert!(storage.contains("World: main"), "{storage}");
+
+    // The occupied list names B's room as `main`; the pass starts `scene:other:<B>` only.
+    h.controller.reconcile().await.unwrap();
+    let b = assignment::pod_name(&format!("scene:other:{SCENE_B}"), SCENE_B);
+    let main_b = assignment::pod_name(&format!("scene:main:{SCENE_B}"), SCENE_B);
+    let w = h.world.lock();
+    assert!(w.pods.contains_key(&b));
+    assert!(!w.pods.contains_key(&main_b));
+    assert_eq!(w.pods.len(), 2);
+}
+
+/// A pod whose Genesis room carries a realm name the node no longer has is stopped, and its
+/// token mints nothing.
+#[tokio::test]
+async fn a_pod_named_for_another_node_realm_is_stopped() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    let renamed = GenesisRoomRealm::new("other").unwrap();
+    let minter = Minter::new(
+        h.client.clone(),
+        h.minter.realms.clone(),
+        NS,
+        "scene-pod",
+        h.minter.content.clone(),
+        h.minter.gatekeeper.clone(),
+        h.minter.key.clone(),
+        Duration::from_secs(3600),
+        Duration::from_secs(900),
+    )
+    .with_genesis_room_realm(renamed.clone());
+    let request = axum::http::Request::post(PATH)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(everything(0).to_string()))
+        .unwrap();
+    let response = Arc::new(minter).router().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let controller = harness_controller(&h).with_genesis_room_realm(renamed);
+    controller.reconcile().await.unwrap();
+    assert!(h.pod(SCENE_A).is_none(), "the stale pod was stopped");
+    assert!(
+        h.world.lock().pods.is_empty(),
+        "nothing started for scene:main rooms"
+    );
+}
+
+/// The node's realm name is read from its `/about` at startup; one no Genesis room can carry
+/// stops the controller.
+#[tokio::test]
+async fn a_node_realm_that_cannot_name_a_room_is_refused_at_startup() {
+    let h = harness().await;
+    let content = h.controller.content.clone();
+    for bad in ["boedo.dcl.eth", "a:b", " main"] {
+        let raw = Arc::new(Mutex::new(bad.to_owned()));
+        let app = axum::Router::new().route(
+            "/about",
+            get(move || {
+                let raw = raw.clone();
+                async move { Json(json!({"configurations": {"realmName": *raw.lock()}})) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/about", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let error = content
+            .clone()
+            .with_genesis_about(&url)
+            .genesis_room_realm(1, Duration::ZERO)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("cannot name"), "{bad}: {error}");
+    }
+    // An about naming no realm is never read as `main`.
+    let app = axum::Router::new().route("/about", get(|| async { Json(json!({})) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/about", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    assert!(
+        content
+            .with_genesis_about(&url)
+            .genesis_room_realm(2, Duration::ZERO)
+            .await
+            .is_err()
+    );
 }

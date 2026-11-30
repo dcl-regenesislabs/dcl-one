@@ -6,7 +6,8 @@
 //! - `multiplayer_hosting_starts_total{outcome}`: `created`, `exists`, `terminating`, `error`,
 //!   and each guard's refusal;
 //! - `multiplayer_hosting_stops_total{reason}`: `empty`, `superseded`, `completed`, `failed`
-//!   (a failed or stuck pod deleted after its cooldown), `malformed`;
+//!   (a failed or stuck pod deleted after its cooldown), `malformed`, `stale_room` (a Genesis
+//!   room named with a realm name the node no longer has), `misplaced`, and each realm refusal;
 //! - `multiplayer_hosting_mints_total{kind,outcome}`: one per kind asked, `ok` or `fail`;
 //! - `multiplayer_hosting_mint_refusals_total{error}`: the contract's error codes;
 //! - `multiplayer_hosting_reconcile_total{outcome}`: `ok` or `error`;

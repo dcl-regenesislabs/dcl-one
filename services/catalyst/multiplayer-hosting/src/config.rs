@@ -25,7 +25,10 @@ pub struct Cli {
     #[arg(long, env = "MULTIPLAYER_HOSTING_CONTENT_URL")]
     pub content_url: String,
 
-    /// The node's `/about`, which names Genesis City's realm; unset: the content URL's node.
+    /// The node's `/about`; unset: the content URL's node. Its `configurations.realmName`
+    /// (the node's `REALM_NAME`) names Genesis City's rooms, `scene:<realmName>:<hash>`, and is
+    /// what Genesis scene pods announce. Read at startup until it answers (5 min at most); a name
+    /// no room can carry stops the controller. A changed `REALM_NAME` needs a restart.
     #[arg(long, env = "MULTIPLAYER_HOSTING_GENESIS_ABOUT_URL")]
     pub genesis_about_url: Option<String>,
 

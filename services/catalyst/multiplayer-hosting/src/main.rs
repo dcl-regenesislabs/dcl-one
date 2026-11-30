@@ -67,18 +67,29 @@ async fn main() -> anyhow::Result<()> {
         content = content.with_genesis_about(url);
     }
     let gatekeeper = Gatekeeper::new(&cli.gatekeeper_url, key.clone())?;
+    // Players sign the node's realm: Genesis City's rooms carry it, never an assumed `main`.
+    let genesis = content
+        .genesis_room_realm(GENESIS_ABOUT_ATTEMPTS, Duration::from_secs(5))
+        .await?;
+    tracing::info!(
+        realm = genesis.as_str(),
+        "Genesis City's rooms are named with the node's realm"
+    );
 
-    let minter = Arc::new(Minter::new(
-        client.clone(),
-        Realms::new(&cli.allowed_realms, &cli.denied_world_names),
-        &cli.namespace,
-        &cli.scene_service_account,
-        content.clone(),
-        gatekeeper.clone(),
-        key,
-        Duration::from_secs(cli.storage_delegation_ttl_minutes * 60),
-        Duration::from_secs(cli.credits_delegation_ttl_minutes * 60),
-    ));
+    let minter = Arc::new(
+        Minter::new(
+            client.clone(),
+            Realms::new(&cli.allowed_realms, &cli.denied_world_names),
+            &cli.namespace,
+            &cli.scene_service_account,
+            content.clone(),
+            gatekeeper.clone(),
+            key,
+            Duration::from_secs(cli.storage_delegation_ttl_minutes * 60),
+            Duration::from_secs(cli.credits_delegation_ttl_minutes * 60),
+        )
+        .with_genesis_room_realm(genesis.clone()),
+    );
     let listener = tokio::net::TcpListener::bind(cli.mint_bind)
         .await
         .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_HOSTING_MINT_BIND: {e}"))?;
@@ -117,6 +128,7 @@ async fn main() -> anyhow::Result<()> {
             .with_max_pods(cli.max_scene_pods as usize),
             cli.empty_grace(),
         )
+        .with_genesis_room_realm(genesis)
         .with_tuning(Tuning {
             concurrency: cli.reconcile_concurrency as usize,
             stuck_after: chrono::Duration::seconds(
@@ -169,6 +181,9 @@ async fn main() -> anyhow::Result<()> {
     }
     outcome
 }
+
+/// Reads of the node's `/about` at startup, 5 s apart, before the controller gives up.
+const GENESIS_ABOUT_ATTEMPTS: u32 = 60;
 
 /// How long a shutdown waits for mints in flight: under the pod's termination grace period.
 const MINT_DRAIN: Duration = Duration::from_secs(10);

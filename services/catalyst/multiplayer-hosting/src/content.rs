@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::assignment::{GENESIS_REALM, Parcel};
+use crate::assignment::{GENESIS_REALM, GenesisRoomRealm, Parcel};
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -80,7 +80,8 @@ impl ContentClient {
 
     /// The realm name players read from the realm's `/about` (`configurations.realmName`) and
     /// announce to Pulse: a world's `<worlds>/world/{name}/about`, Genesis City's node
-    /// `/about`. Genesis City without one is `main`; a world without one is an error.
+    /// `/about` (read once, at startup: it also names Genesis City's rooms). An about without
+    /// one is an error, never a guess.
     pub async fn realm_name(&self, location: &str) -> Result<String, Unavailable> {
         let genesis = location == GENESIS_REALM;
         let url = if genesis {
@@ -102,8 +103,31 @@ impl ContentClient {
             .filter(|n| is_realm_name(n))
         {
             Some(name) => Ok(name.to_owned()),
-            None if genesis => Ok(GENESIS_REALM.to_owned()),
-            None => Err(Unavailable("the world's about names no realm".into())),
+            None => Err(Unavailable("the realm's about names no realm".into())),
+        }
+    }
+
+    /// The node's realm name, which names Genesis City's rooms and which its scene pods
+    /// announce: the node `/about`'s, asked up to `attempts` times `wait` apart while it cannot
+    /// be read. A name no Genesis room can carry is refused at once.
+    pub async fn genesis_room_realm(
+        &self,
+        attempts: u32,
+        wait: Duration,
+    ) -> anyhow::Result<GenesisRoomRealm> {
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match self.realm_name(GENESIS_REALM).await {
+                Ok(name) => return Ok(GenesisRoomRealm::new(&name)?),
+                Err(error) if attempt >= attempts => {
+                    anyhow::bail!("reading the node's realm name from its /about: {error}")
+                }
+                Err(error) => {
+                    tracing::warn!(%error, attempt, "reading the node's realm name; retrying");
+                    tokio::time::sleep(wait).await;
+                }
+            }
         }
     }
 

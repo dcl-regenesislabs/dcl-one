@@ -33,8 +33,46 @@ pub const ANNOTATION_SUPERVISOR_IMAGE: &str = "hosting.decentraland.org/supervis
 /// failure cooldown ends. Added once, never changed.
 pub const ANNOTATION_FAILED_AT: &str = "hosting.decentraland.org/failed-at";
 
-/// The realm of a Genesis City scene.
+/// Genesis City's id: its realm on the gatekeeper routes, in the allow list, in storage and in
+/// the scene key. Its rooms are named with the node's realm instead ([`GenesisRoomRealm`]).
 pub const GENESIS_REALM: &str = "main";
+
+/// The realm Genesis City's scene rooms are named with, `scene:<realm>:<hash>`: the node's
+/// `REALM_NAME`, which players read from its `/about` and sign. The only shared realm hosted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenesisRoomRealm(String);
+
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "the node's realm name {0:?} cannot name a Genesis City scene room (empty, a world name, a `:`, or not as parsed)"
+)]
+pub struct InvalidRoomRealm(pub String);
+
+impl GenesisRoomRealm {
+    /// Refuses a name the gatekeeper would not name a Genesis room with: empty, world-shaped
+    /// (`*.eth`), with a `:`, or changed by parsing (whitespace, `/`, control characters).
+    pub fn new(name: &str) -> Result<Self, InvalidRoomRealm> {
+        use crate::comms::world_identity::{WorldName, is_world_realm_name};
+        let usable = WorldName::parse(name).is_ok_and(|n| n.display() == name)
+            && !name.contains(':')
+            && !is_world_realm_name(name);
+        if usable {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(InvalidRoomRealm(name.chars().take(64).collect()))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for GenesisRoomRealm {
+    fn default() -> Self {
+        Self(GENESIS_REALM.to_owned())
+    }
+}
 
 /// The selector of every pod this controller manages.
 pub fn selector() -> String {

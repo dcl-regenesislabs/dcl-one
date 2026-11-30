@@ -18,7 +18,7 @@ use std::time::Instant;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 
-use crate::assignment::{Assignment, GENESIS_REALM, is_entity_hash};
+use crate::assignment::{Assignment, GENESIS_REALM, GenesisRoomRealm, is_entity_hash};
 use crate::comms::protocol::bus::room_events::{RoomEvent, RoomEventKind, RoomType};
 use crate::comms::protocol::bus::wallet_token;
 use crate::comms::rooms::{gatekeeper_scene_room, worlds_service_scene_room};
@@ -102,13 +102,14 @@ impl Target {
         crate::assignment::pod_name(&self.room, &self.entity_hash)
     }
 
-    /// The canonical room of `hash` in `realm`, as the gatekeeper names it for the host.
-    pub fn of(realm: &str, hash: &str) -> Option<Self> {
+    /// The canonical room of `hash` in `realm` (a world name or `main`), as the gatekeeper names
+    /// it for the host: a Genesis City room carries the node's realm, `genesis`.
+    pub fn of(realm: &str, hash: &str, genesis: &GenesisRoomRealm) -> Option<Self> {
         if !is_entity_hash(hash) {
             return None;
         }
         let room = if realm == GENESIS_REALM {
-            gatekeeper_scene_room(GENESIS_REALM, hash)
+            gatekeeper_scene_room(genesis.as_str(), hash)
         } else {
             let world = WorldName::parse(realm).ok()?;
             if world.key() != realm {
@@ -126,8 +127,9 @@ impl Target {
 }
 
 /// The scene room a join or leave is for: a wallet in the canonical room of a scene of a world
-/// or of Genesis City (`main`). Lobbies, other realms and non-wallet identities are not.
-pub fn target_of(event: &RoomEvent) -> Option<(RoomEventKind, Target)> {
+/// or of Genesis City (named with `genesis`, the node's realm). Lobbies, other realms (`main`
+/// on a node named otherwise included) and non-wallet identities are not.
+pub fn target_of(event: &RoomEvent, genesis: &GenesisRoomRealm) -> Option<(RoomEventKind, Target)> {
     let kind = event.kind();
     if !matches!(kind, RoomEventKind::Joined | RoomEventKind::Left) {
         return None;
@@ -135,10 +137,10 @@ pub fn target_of(event: &RoomEvent) -> Option<(RoomEventKind, Target)> {
     wallet_token(&event.identity)?;
     let realm = match event.room_type() {
         RoomType::World => event.realm_name.to_lowercase(),
-        RoomType::Scene if event.realm_name == GENESIS_REALM => GENESIS_REALM.to_owned(),
+        RoomType::Scene if event.realm_name == genesis.as_str() => GENESIS_REALM.to_owned(),
         _ => return None,
     };
-    let target = Target::of(&realm, &event.scene_id)?;
+    let target = Target::of(&realm, &event.scene_id, genesis)?;
     (target.room == event.room).then_some((kind, target))
 }
 
@@ -189,6 +191,7 @@ pub struct Controller {
     pub guards: Guards,
     pub grace: chrono::Duration,
     pub tuning: Tuning,
+    pub genesis: GenesisRoomRealm,
     starting: Mutex<HashSet<String>>,
     /// Rooms with players and no pod, retried every pass until started or read empty.
     pending: Mutex<HashSet<Target>>,
@@ -226,6 +229,7 @@ impl Controller {
             guards,
             grace: chrono::Duration::from_std(grace).unwrap_or(chrono::Duration::MAX),
             tuning: Tuning::default(),
+            genesis: GenesisRoomRealm::default(),
             starting: Mutex::default(),
             pending: Mutex::default(),
             crash_looping: Mutex::default(),
@@ -239,6 +243,12 @@ impl Controller {
         self
     }
 
+    /// The node's realm, which names Genesis City's rooms; `main` unless set.
+    pub fn with_genesis_room_realm(mut self, genesis: GenesisRoomRealm) -> Self {
+        self.genesis = genesis;
+        self
+    }
+
     async fn roster(&self, target: &Target) -> Result<Vec<String>, GatekeeperError> {
         self.gatekeeper
             .roster(&target.realm, &target.entity_hash, &target.room)
@@ -246,7 +256,7 @@ impl Controller {
     }
 
     pub async fn handle_event(&self, event: &RoomEvent) {
-        let Some((kind, target)) = target_of(event) else {
+        let Some((kind, target)) = target_of(event, &self.genesis) else {
             metrics::event("ignored");
             return;
         };
@@ -457,11 +467,16 @@ impl Controller {
                 return Start::Error;
             }
         }
-        let realm = match self.content.realm_name(&target.realm).await {
-            Ok(realm) => realm,
-            Err(error) => {
-                tracing::warn!(%error, realm = target.realm, "reading the realm's name");
-                return Start::Error;
+        // Genesis City's realm name is the node's, read once at startup.
+        let realm = if target.realm == GENESIS_REALM {
+            self.genesis.as_str().to_owned()
+        } else {
+            match self.content.realm_name(&target.realm).await {
+                Ok(realm) => realm,
+                Err(error) => {
+                    tracing::warn!(%error, realm = target.realm, "reading the realm's name");
+                    return Start::Error;
+                }
             }
         };
         // Pulse refuses a grant over its payload limit; the realm name is part of it.
@@ -660,7 +675,18 @@ impl Controller {
             Ok(rooms) => due.extend(
                 rooms
                     .into_iter()
-                    .filter_map(|r| Target::of(&r.realm, &r.scene_id).filter(|t| t.room == r.room))
+                    .filter_map(|r| {
+                        let target = Target::of(&r.realm, &r.scene_id, &self.genesis)?;
+                        if target.room != r.room {
+                            tracing::warn!(
+                                room = r.room,
+                                expected = target.room,
+                                "the gatekeeper names this scene's room otherwise: do the node's realm names agree?"
+                            );
+                            return None;
+                        }
+                        Some(target)
+                    })
                     .filter(|t| !live.contains_key(&t.pod_name()))
                     .filter(|t| self.cheap_refusal(t).is_none()),
             ),
@@ -743,6 +769,15 @@ impl Controller {
                 reason: refusal.label(),
             };
         }
+        // A room named with another realm name (the node's changed) is no room players are in,
+        // and its roster would never read.
+        if Target::of(&target.realm, &target.entity_hash, &self.genesis).map(|t| t.room)
+            != Some(target.room.clone())
+        {
+            return Decision::Stop {
+                reason: "stale_room",
+            };
+        }
         // Once stamped, the stamp decides: the kubelet restarts the supervisor and a later exit
         // hides the 78.
         if let Some(at) = pods::failed_at(pod) {
@@ -794,7 +829,7 @@ impl Controller {
             Ok(Activity::Superseded { current }) => {
                 // Drain: no new client joins a superseded scene's room. Start its replacement
                 // when players are already in the new one.
-                if let Some(next) = Target::of(&assignment.location(), &current) {
+                if let Some(next) = Target::of(&assignment.location(), &current, &self.genesis) {
                     self.ensure(&next, true).await;
                 }
                 Decision::Empty {
@@ -863,7 +898,7 @@ impl Controller {
             let Ok(permit) = slots.clone().try_acquire_owned() else {
                 metrics::event("dropped");
                 // A dropped join is retried by the next pass while its room has players.
-                if let Some((RoomEventKind::Joined, target)) = target_of(&event) {
+                if let Some((RoomEventKind::Joined, target)) = target_of(&event, &self.genesis) {
                     self.remember(target);
                 }
                 continue;
@@ -899,12 +934,16 @@ mod tests {
     fn only_canonical_scene_rooms_of_wallets_are_targets() {
         let world = WorldName::parse("boedo.dcl.eth").unwrap();
         let room = worlds_service_scene_room(&world, &SceneId::parse("bafkreiscene").unwrap());
-        let (kind, target) = target_of(&event(
-            RoomEventKind::Joined,
-            RoomType::World,
-            &room,
-            "boedo.dcl.eth",
-        ))
+        let main = GenesisRoomRealm::default();
+        let (kind, target) = target_of(
+            &event(
+                RoomEventKind::Joined,
+                RoomType::World,
+                &room,
+                "boedo.dcl.eth",
+            ),
+            &main,
+        )
         .unwrap();
         assert_eq!(kind, RoomEventKind::Joined);
         assert_eq!(target.realm, "boedo.dcl.eth");
@@ -916,29 +955,92 @@ mod tests {
             "scene:main:bafkreiscene",
             "main",
         );
-        assert_eq!(target_of(&genesis).unwrap().1.realm, "main");
+        assert_eq!(target_of(&genesis, &main).unwrap().1.realm, "main");
 
         // Another realm's Genesis room, a lobby, a room that is not the scene's, the host
         // itself and an event without a scene are not targets.
         let mut other = genesis.clone();
         other.realm_name = "preview".into();
         other.room = "scene:preview:bafkreiscene".into();
-        assert_eq!(target_of(&other), None);
+        assert_eq!(target_of(&other, &main), None);
         let lobby = event(
             RoomEventKind::Joined,
             RoomType::World,
             "world-boedo.dcl.eth",
             "boedo.dcl.eth",
         );
-        assert_eq!(target_of(&lobby), None);
+        assert_eq!(target_of(&lobby, &main), None);
         let mut host = genesis.clone();
         host.identity = "authoritative-server".into();
-        assert_eq!(target_of(&host), None);
+        assert_eq!(target_of(&host, &main), None);
         let mut sceneless = genesis.clone();
         sceneless.scene_id.clear();
-        assert_eq!(target_of(&sceneless), None);
+        assert_eq!(target_of(&sceneless, &main), None);
         let mut unspecified = genesis;
         unspecified.kind = RoomEventKind::Unspecified as i32;
-        assert_eq!(target_of(&unspecified), None);
+        assert_eq!(target_of(&unspecified, &main), None);
+    }
+
+    /// On a node named `other`, Genesis City's rooms are `scene:other:<hash>`; `scene:main:<hash>`
+    /// there is just a realm a player named.
+    #[test]
+    fn genesis_rooms_carry_the_node_realm() {
+        let node = GenesisRoomRealm::new("other").unwrap();
+        let joined = event(
+            RoomEventKind::Joined,
+            RoomType::Scene,
+            "scene:other:bafkreiscene",
+            "other",
+        );
+        let (_, target) = target_of(&joined, &node).unwrap();
+        assert_eq!(target.realm, "main");
+        assert_eq!(target.room, "scene:other:bafkreiscene");
+        assert_eq!(
+            Target::of("main", "bafkreiscene", &node).unwrap().room,
+            "scene:other:bafkreiscene"
+        );
+        let main = event(
+            RoomEventKind::Joined,
+            RoomType::Scene,
+            "scene:main:bafkreiscene",
+            "main",
+        );
+        assert_eq!(target_of(&main, &node), None);
+        assert_eq!(target_of(&joined, &GenesisRoomRealm::default()), None);
+        let invented = event(
+            RoomEventKind::Joined,
+            RoomType::Scene,
+            "scene:any-realm-a-player-signs:bafkreiscene",
+            "any-realm-a-player-signs",
+        );
+        assert_eq!(target_of(&invented, &node), None);
+        // The pod name follows the room: unchanged for `main`, stable per node realm.
+        assert_ne!(
+            Target::of("main", "bafkreiscene", &node)
+                .unwrap()
+                .pod_name(),
+            Target::of("main", "bafkreiscene", &GenesisRoomRealm::default())
+                .unwrap()
+                .pod_name()
+        );
+    }
+
+    #[test]
+    fn a_realm_name_that_cannot_name_a_genesis_room_is_refused() {
+        for name in [
+            "",
+            " main",
+            "main ",
+            "boedo.dcl.eth",
+            "foo.ETH",
+            "a:b",
+            "a/b",
+            "a b",
+        ] {
+            assert!(GenesisRoomRealm::new(name).is_err(), "{name:?}");
+        }
+        for name in ["main", "e2e-node", "Isla-Ñandú"] {
+            assert_eq!(GenesisRoomRealm::new(name).unwrap().as_str(), name);
+        }
     }
 }

@@ -49,9 +49,10 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::assignment::{Assignment, LABEL_MANAGED_BY, MANAGED_BY};
+use crate::assignment::{Assignment, GenesisRoomRealm, LABEL_MANAGED_BY, MANAGED_BY};
 use crate::config::pinned_image;
 use crate::content::{Activity, ContentClient};
+use crate::controller::Target;
 use crate::gatekeeper::Gatekeeper;
 use crate::guards::Realms;
 use crate::metrics;
@@ -192,6 +193,8 @@ pub struct Minter {
     pub key: Arc<dcl_auth::Wallet>,
     pub storage_ttl: Duration,
     pub credits_ttl: Duration,
+    /// The node's realm, which names Genesis City's rooms.
+    pub genesis: GenesisRoomRealm,
     bucket: RateLimiter,
     minted: Mutex<HashMap<(String, Kind), Minted>>,
     review_slots: tokio::sync::Semaphore,
@@ -242,12 +245,27 @@ impl Minter {
             key,
             storage_ttl,
             credits_ttl,
+            genesis: GenesisRoomRealm::default(),
             bucket: RateLimiter::new(BUCKET, REFILL * BUCKET),
             minted: Mutex::default(),
             review_slots: tokio::sync::Semaphore::new(REVIEW_CONCURRENCY),
             peer_reviews: RateLimiter::new(PEER_REVIEWS, PEER_REVIEW_WINDOW),
             reviewed: Mutex::default(),
         }
+    }
+
+    /// The node's realm, which names Genesis City's rooms; `main` unless set.
+    pub fn with_genesis_room_realm(mut self, genesis: GenesisRoomRealm) -> Self {
+        self.genesis = genesis;
+        self
+    }
+
+    /// The realm the adapter fetch signs, which the gatekeeper names the room with: a world's
+    /// name, or for Genesis City the node's realm.
+    fn adapter_realm(&self, assignment: &Assignment) -> String {
+        assignment
+            .world()
+            .unwrap_or_else(|| self.genesis.as_str().to_owned())
     }
 
     /// A token's pod, from the cache or a TokenReview: at most [`PEER_REVIEWS`] reviews per
@@ -363,6 +381,16 @@ impl Minter {
         }
         let assignment = pods::assignment_of(pod).ok_or(Refusal::NotAssigned)?;
         if self.realms.check(&assignment.location()).is_err() {
+            return Err(Refusal::NotAssigned);
+        }
+        // A room named with a realm name the node no longer has: the controller stops the pod.
+        let canonical = Target::of(
+            &assignment.location(),
+            &assignment.entity_hash,
+            &self.genesis,
+        )
+        .map(|t| t.room);
+        if canonical.as_deref() != Some(assignment.room.as_str()) {
             return Err(Refusal::NotAssigned);
         }
         if pod.metadata.deletion_timestamp.is_some() || pods::failed_at(pod).is_some() {
@@ -533,7 +561,7 @@ impl Minter {
             Kind::RoomAdapter => {
                 let adapter = self
                     .gatekeeper
-                    .server_adapter(&assignment.location(), &assignment.entity_hash)
+                    .server_adapter(&self.adapter_realm(assignment), &assignment.entity_hash)
                     .await
                     .map_err(|error| {
                         tracing::warn!(%error, "minting the room adapter");

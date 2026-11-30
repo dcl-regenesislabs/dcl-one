@@ -7,7 +7,7 @@ import { useMemo } from "react";
 
 import { type ShopSigner } from "@shop/api/signer";
 import { useShopWallet } from "../wallet/context";
-import { fetchFavoriteStats } from "../market/lib/favorites";
+import { fetchFavoriteStats } from "../market/lib/favoriteStats";
 import { fetchPublishableItems } from "./lib/builder";
 import { fetchCollectionSaleState, type CollectionSaleState } from "./lib/collections";
 import { fetchCreatorSales } from "./lib/coupons";

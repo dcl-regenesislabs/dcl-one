@@ -11,7 +11,7 @@ import { pdpText } from "../../detail/copy";
 import { useShopQuery } from "../../discovery/query";
 import { useShopWallet } from "../../wallet/context";
 import { fetchCatalogByIds } from "../lib/catalog";
-import { fetchFavoriteStats } from "../lib/favorites";
+import { fetchFavoriteStats } from "../lib/favoriteStats";
 import { shopFavorites, useFavorites } from "../store/favorites";
 import SavedBy from "./SavedBy";
 

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { BOOK } from "@shop/payment/fixtures";
 import { LISTS, list, MANA } from "../fixtures";
-import { DEFAULT_LIST_ID } from "../lib/favorites";
+import { DEFAULT_LIST_ID } from "@shop/market/lib/favorites";
 import { createFavoritesStore } from "../store/favorites";
 import { fakeWallet, type FakeRoute } from "../testing";
 import { mountShop } from "../testHarness";

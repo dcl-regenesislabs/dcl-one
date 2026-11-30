@@ -11,7 +11,7 @@ import type { NftResult } from "@catalyst-api/market/NftResult";
 import type { Sale } from "@catalyst-api/market/Sale";
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { DEFAULT_LIST_ID } from "./lib/favorites";
+import { DEFAULT_LIST_ID } from "@shop/market/lib/favorites";
 import type { CollectorRank, CreatorRank, ItemRank, VolumeData } from "./lib/api";
 
 export const MANA = (whole: number | string) => (BigInt(Math.round(Number(whole) * 1000)) * 10n ** 15n).toString();

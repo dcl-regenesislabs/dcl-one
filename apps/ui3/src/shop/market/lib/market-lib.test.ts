@@ -5,6 +5,7 @@ import { BOOK } from "@shop/payment/fixtures";
 import { LISTS, MANA, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS, MADE_BIDS, SALES, list } from "../fixtures";
 import { fakeShop } from "../testing";
 import { dataUnavailable, fetchBidsByAddress, fetchMyAssets, fetchOwnedToken, fetchUserSales, fetchVolume, fetchRankings } from "./api";
+import { fetchFavoriteStats } from "./favoriteStats";
 import {
   bulkPick,
   canEditList,
@@ -14,12 +15,11 @@ import {
   deleteList,
   favoriteKey,
   fetchFavoriteIds,
-  fetchFavoriteStats,
   fetchListPicks,
   getList,
   ListNotAvailableError,
   validateListDraft,
-} from "./favorites";
+} from "@shop/market/lib/favorites";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -46,10 +46,10 @@ describe("list privacy: a private list is never rendered to another account", ()
       { method: "GET", path: /^\/v1\/lists\/list-private$/, reply: () => ({ body: { ok: true, data: privateList } }) },
       { method: "GET", path: /^\/v1\/lists\/list-private\/picks$/, reply: () => ({ body: { ok: true, data: { results: [{ itemId: "x", createdAt: 1 }], total: 1 } } }) },
     ]);
-    await expect(getList("list-private", BOOK.reseller, shop.client)).rejects.toBeInstanceOf(ListNotAvailableError);
-    await expect(fetchListPicks(privateList, BOOK.reseller, {}, shop.client)).rejects.toBeInstanceOf(ListNotAvailableError);
+    await expect(getList(shop.client, "list-private", BOOK.reseller)).rejects.toBeInstanceOf(ListNotAvailableError);
+    await expect(fetchListPicks(shop.client, privateList, BOOK.reseller, {})).rejects.toBeInstanceOf(ListNotAvailableError);
     expect(shop.requests.some((r) => r.url.pathname.endsWith("/picks"))).toBe(false);
-    expect(await getList("list-private", BOOK.buyer, shop.client)).toEqual(privateList);
+    expect(await getList(shop.client, "list-private", BOOK.buyer)).toEqual(privateList);
   });
 
   it("without the single-list route (v2 today) the owner still gets their own list, from their signed lists", async () => {
@@ -57,9 +57,9 @@ describe("list privacy: a private list is never rendered to another account", ()
       { method: "GET", path: /^\/v1\/lists\/list-private$/, reply: () => ({ status: 404, body: { error: "Not Found" } }) },
       { method: "GET", path: /^\/v1\/lists$/, reply: () => ({ body: { ok: true, data: { results: LISTS, total: 3 } } }) },
     ]);
-    expect(await getList("list-private", BOOK.buyer, shop.client)).toEqual(LISTS[1]);
-    await expect(getList("list-private", BOOK.reseller, shop.client)).rejects.toBeInstanceOf(ListNotAvailableError);
-    await expect(getList("list-private", null, shop.client)).rejects.toBeInstanceOf(ListNotAvailableError);
+    expect(await getList(shop.client, "list-private", BOOK.buyer)).toEqual(LISTS[1]);
+    await expect(getList(shop.client, "list-private", BOOK.reseller)).rejects.toBeInstanceOf(ListNotAvailableError);
+    await expect(getList(shop.client, "list-private", null)).rejects.toBeInstanceOf(ListNotAvailableError);
   });
 
   it("a 403 and a 404 give the same answer, so a probe cannot tell a private list from none", async () => {
@@ -67,8 +67,8 @@ describe("list privacy: a private list is never rendered to another account", ()
       { method: "GET", path: /^\/v1\/lists\/forbidden$/, reply: () => ({ status: 403, body: { ok: false, message: "forbidden" } }) },
       { method: "GET", path: /^\/v1\/lists\/missing$/, reply: () => ({ status: 404, body: { ok: false, message: "not found" } }) },
     ]);
-    const a = await getList("forbidden", BOOK.reseller, shop.client).catch((e: Error) => e);
-    const b = await getList("missing", BOOK.reseller, shop.client).catch((e: Error) => e);
+    const a = await getList(shop.client, "forbidden", BOOK.reseller).catch((e: Error) => e);
+    const b = await getList(shop.client, "missing", BOOK.reseller).catch((e: Error) => e);
     expect(a).toBeInstanceOf(ListNotAvailableError);
     expect(b).toBeInstanceOf(ListNotAvailableError);
     expect((a as Error).message).toBe((b as Error).message);
@@ -104,11 +104,11 @@ describe("favorites and lists over /shop-api", () => {
       { method: "POST", path: /^\/v1\/picks\//, reply: () => ({ body: { ok: true, data: { pickedByUser: true } } }) },
       { method: "POST", path: /^\/v1\/lists$/, reply: ({ body }) => ({ body: { ok: true, data: list({ id: "new", name: (body as { name: string }).name }) } }) },
     ]);
-    await bulkPick("0xabc-7", ["list-a"], [], shop.client);
+    await bulkPick(shop.client, "0xabc-7", ["list-a"], []);
     expect(shop.requests[0]!.body).toEqual({ pickedFor: ["list-a"] });
-    await createList({ name: "  Summer  ", isPrivate: false, description: "hi" }, shop.client);
+    await createList(shop.client, { name: "  Summer  ", isPrivate: false, description: "hi" });
     expect(shop.requests[1]!.body).toEqual({ name: "Summer", private: false, description: "hi" });
-    await expect(deleteList(DEFAULT_LIST_ID, shop.client)).rejects.toThrow(/default/);
+    await expect(deleteList(shop.client, DEFAULT_LIST_ID)).rejects.toThrow(/default/);
     expect(validateListDraft({ name: " ", isPrivate: true })).toBe("nameRequired");
     expect(validateListDraft({ name: "x".repeat(33), isPrivate: true })).toBe("nameTooLong");
     expect(validateListDraft({ name: "ok", description: "y".repeat(101), isPrivate: true })).toBe("descriptionTooLong");

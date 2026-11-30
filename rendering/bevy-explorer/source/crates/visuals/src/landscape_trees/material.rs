@@ -1,6 +1,5 @@
 //! The surfaces of the trees, bushes and stones: their authored values on bevy's lit material, the
-//! leaves swaying in the wind, the stones taking the ground's colour and moss, and the mip chains
-//! their textures need.
+//! leaves swaying in the wind, and the stones taking the ground's colour and moss.
 
 use bevy::{
     image::{
@@ -13,7 +12,6 @@ use bevy::{
         mesh::MeshVertexBufferLayoutRef,
         render_resource::{
             AsBindGroup, Face, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
-            TextureFormat,
         },
     },
 };
@@ -381,83 +379,4 @@ fn lit_material(
         ..default()
     };
     (material, textures)
-}
-
-/// Appends a box-filtered mip chain to a square, power-of-two RGBA8 image, averaging in linear
-/// light when its texels are sRGB. Returns false, leaving the image as it is, for any other image.
-pub(crate) fn add_mips(image: &mut Image) -> bool {
-    let size = image.texture_descriptor.size;
-    let srgb = match image.texture_descriptor.format {
-        TextureFormat::Rgba8UnormSrgb => true,
-        TextureFormat::Rgba8Unorm => false,
-        _ => return false,
-    };
-    let side = size.width as usize;
-    if size.height != size.width
-        || !side.is_power_of_two()
-        || size.depth_or_array_layers != 1
-        || image.texture_descriptor.mip_level_count != 1
-    {
-        return false;
-    }
-    let Some(data) = image.data.as_mut() else {
-        return false;
-    };
-    if data.len() != side * side * 4 {
-        return false;
-    }
-
-    let decode: [f32; 256] = std::array::from_fn(|byte| {
-        let value = byte as f32 / 255.0;
-        if srgb {
-            if value <= 0.04045 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        } else {
-            value
-        }
-    });
-    let encode = |value: f32| {
-        let value = value.clamp(0.0, 1.0);
-        let value = if !srgb {
-            value
-        } else if value <= 0.0031308 {
-            value * 12.92
-        } else {
-            1.055 * value.powf(1.0 / 2.4) - 0.055
-        };
-        (value * 255.0).round() as u8
-    };
-
-    let mut level_start = 0;
-    let mut level_side = side;
-    let mut levels = 1;
-    while level_side > 1 {
-        let next_side = level_side / 2;
-        let mut next = Vec::with_capacity(next_side * next_side * 4);
-        for y in 0..next_side {
-            for x in 0..next_side {
-                for channel in 0..4 {
-                    let texel = |dx: usize, dy: usize| {
-                        data[level_start + ((2 * y + dy) * level_side + 2 * x + dx) * 4 + channel]
-                    };
-                    let bytes = [texel(0, 0), texel(1, 0), texel(0, 1), texel(1, 1)];
-                    next.push(if channel == 3 {
-                        (bytes.iter().map(|&b| u32::from(b)).sum::<u32>() as f32 / 4.0).round()
-                            as u8
-                    } else {
-                        encode(bytes.iter().map(|&b| decode[usize::from(b)]).sum::<f32>() / 4.0)
-                    });
-                }
-            }
-        }
-        level_start = data.len();
-        data.extend_from_slice(&next);
-        level_side = next_side;
-        levels += 1;
-    }
-    image.texture_descriptor.mip_level_count = levels;
-    true
 }

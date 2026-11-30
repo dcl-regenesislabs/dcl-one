@@ -435,10 +435,6 @@
     "primitives": 2,
     "tokens": 0
   },
-  "apps/sites/src/features/social/submit-hangout/FormField.module.css": {
-    "primitives": 0,
-    "tokens": 2
-  },
   "apps/sites/src/features/social/submit-hangout/SubmitHangout.module.css": {
     "primitives": 0,
     "tokens": 43
@@ -457,10 +453,6 @@
   },
   "apps/ui3/src/explorer/pages/realmmap.css": {
     "primitives": 14,
-    "tokens": 0
-  },
-  "apps/ui3/src/explorer/pages/social.css": {
-    "primitives": 3,
     "tokens": 0
   },
   "apps/ui3/src/web/frames/accountmenu.css": {
@@ -497,7 +489,7 @@
   },
   "library/ui/apps/sites/CopyAddress.module.css": {
     "primitives": 0,
-    "tokens": 12
+    "tokens": 8
   },
   "library/ui/apps/sites/cast/CastProgress.module.css": {
     "primitives": 0,
@@ -575,10 +567,6 @@
     "primitives": 0,
     "tokens": 40
   },
-  "library/ui/apps/sites/social/CommunityCreate.module.css": {
-    "primitives": 0,
-    "tokens": 24
-  },
   "library/ui/apps/sites/social/CommunityDetail.module.css": {
     "primitives": 0,
     "tokens": 79
@@ -621,7 +609,7 @@
   },
   "library/ui/components/Button/Button.module.css": {
     "primitives": 0,
-    "tokens": 111
+    "tokens": 127
   },
   "library/ui/components/CardActionButton/CardActionButton.module.css": {
     "primitives": 0,
@@ -677,15 +665,15 @@
   },
   "library/ui/components/Dropdown/Dropdown.module.css": {
     "primitives": 2,
-    "tokens": 68
+    "tokens": 86
   },
   "library/ui/components/EmptyState/EmptyState.module.css": {
     "primitives": 0,
-    "tokens": 10
+    "tokens": 13
   },
   "library/ui/components/EquippedItemCard/EquippedItemCard.module.css": {
     "primitives": 0,
-    "tokens": 13
+    "tokens": 14
   },
   "library/ui/components/EventCard/EventCard.module.css": {
     "primitives": 0,
@@ -785,7 +773,7 @@
   },
   "library/ui/components/ProfilePic/ProfilePic.module.css": {
     "primitives": 0,
-    "tokens": 14
+    "tokens": 17
   },
   "library/ui/components/ProgressBar/ProgressBar.module.css": {
     "primitives": 0,
@@ -837,7 +825,7 @@
   },
   "library/ui/components/Tag/Tag.module.css": {
     "primitives": 0,
-    "tokens": 58
+    "tokens": 73
   },
   "library/ui/components/TitleBar/TitleBar.module.css": {
     "primitives": 0,

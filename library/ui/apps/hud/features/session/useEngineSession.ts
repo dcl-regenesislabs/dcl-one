@@ -1192,6 +1192,8 @@ function emitVoiceChatEvent(event: CommunityVoiceUpdateMessage): void {
 
 export interface EngineSession {
   phase: SessionPhase
+  /** Plays a UI sound through the engine, at its volume settings. */
+  playSound: (sound: UiSound) => void
   playerReady: boolean
   /** The engine has drawn the lobby stage and avatar, so the page's stand-in can fade out. */
   lobbyStageReady: boolean
@@ -5548,6 +5550,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
 
   return {
     phase,
+    playSound: playUiSound,
     playerReady,
     lobbyStageReady,
     signinStageReady,

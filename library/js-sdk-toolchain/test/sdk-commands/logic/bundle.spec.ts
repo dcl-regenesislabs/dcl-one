@@ -2,7 +2,7 @@ import esbuild from 'esbuild'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
-import { rebuildToDisk } from '../../../packages/@dcl/sdk-commands/src/logic/bundle'
+import { compilerWatchIgnored, rebuildToDisk } from '../../../packages/@dcl/sdk-commands/src/logic/bundle'
 
 describe('rebuildToDisk', () => {
   let directory: string
@@ -55,5 +55,31 @@ describe('rebuildToDisk', () => {
     writeFileSync(source, 'export const scene = "second"\n')
     await rebuildToDisk(context)
     expect(readFileSync(bundle, 'utf8')).toContain('"second"')
+  })
+})
+
+describe('compilerWatchIgnored', () => {
+  const root = path.resolve('/project')
+  const ignored = compilerWatchIgnored(root, path.join(root, 'bin', 'index.js'))
+
+  it('watches the scene sources', () => {
+    expect(ignored(path.join(root, 'src', 'index.ts'))).toBe(false)
+    expect(ignored(path.join(root, 'assets', 'scene', 'main.composite'))).toBe(false)
+    expect(ignored(root)).toBe(false)
+  })
+
+  it('skips dot-folders, such as the agent skills an AI assistant host links into the scene', () => {
+    expect(ignored(path.join(root, '.claude'))).toBe(true)
+    expect(ignored(path.join(root, '.claude', 'skills', 'sdk-scenes', 'example.ts'))).toBe(true)
+    expect(ignored(path.join(root, '.agents', 'skills'))).toBe(true)
+    expect(ignored(path.join(root, 'src', '.cache', 'x.ts'))).toBe(true)
+  })
+
+  it('skips dependencies, build output and generated files', () => {
+    expect(ignored(path.join(root, 'node_modules', 'x', 'index.js'))).toBe(true)
+    expect(ignored(path.join(root, 'dist', 'x.js'))).toBe(true)
+    expect(ignored(path.join(root, 'main.crdt'))).toBe(true)
+    expect(ignored(path.join(root, 'src', 'types.d.ts'))).toBe(true)
+    expect(ignored(path.join(root, 'bin', 'index.js'))).toBe(true)
   })
 })

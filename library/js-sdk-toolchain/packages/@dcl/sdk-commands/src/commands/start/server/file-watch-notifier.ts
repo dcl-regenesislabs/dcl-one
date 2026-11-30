@@ -30,7 +30,7 @@ export async function wireFileWatcherToWebSockets(
   const ig = ignore().add(await getDCLIgnorePatterns(components, projectRoot))
   const sceneId = b64HashingFunction(projectRoot)
 
-  chokidar
+  return chokidar
     .watch(root, {
       atomic: false,
       ignored: dclIgnored(root, ig),
@@ -49,6 +49,12 @@ export async function wireFileWatcherToWebSockets(
         __LEGACY__updateScene(projectRoot, sceneUpdateClients, projectKind)
       }, 800)
     )
+    .on('error', (err) => {
+      // Without a listener, chokidar's 'error' event is thrown as an uncaught exception
+      // and ends the preview server. Windows reports EBUSY or EPERM while another process
+      // holds a watched folder, for example while Creator Hub relinks `.claude/skills`.
+      components.logger.error(`The scene file watcher reported an error: ${String(err)}`)
+    })
 }
 
 /** The watcher's `ignored` test: true for a path in the project that `.dclignore` names. */

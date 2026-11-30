@@ -111,11 +111,6 @@ export function isTileInSelection(selection: ReadonlySet<string>, tiles: Tiles |
   return !!(center && tile && center.estateId && tile.estateId && center.estateId === tile.estateId && isEstate);
 }
 
-/** The parcels an estate NFT spans, as coordinates. */
-export function estateSelection(parcels: readonly { x: number | string; y: number | string }[]): Coord[] {
-  return parcels.map((p) => ({ x: Number(p.x), y: Number(p.y) }));
-}
-
 /** The middle of a selection, per axis (upstream `getCenter`). */
 export function selectionCenter(selection: readonly Coord[]): Coord {
   if (selection.length === 0) return { x: 0, y: 0 };

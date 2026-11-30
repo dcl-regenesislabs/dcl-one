@@ -36,7 +36,7 @@ import {
   rentalEndDate,
   sortPeriods,
   type RentalListing,
-} from "./rentals";
+} from "@shop/land/rentalTerms";
 import { fetchTiles, type TilesResult } from "./tiles";
 import { useLandWallet } from "./useLandWallet";
 import { useResource } from "./useResource";

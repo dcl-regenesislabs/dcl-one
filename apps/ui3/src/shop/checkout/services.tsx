@@ -6,7 +6,7 @@ import { createContext, useContext, useMemo, useState, type ReactNode } from "re
 
 import { type ShopClient } from "@shop/api/shop";
 import type { ShopSigner } from "@shop/api/signer";
-import { type OfferFetcher } from "../cart/revalidate";
+import { type OfferFetcher } from "@shop/cart/revalidate";
 import { shopCart, type CartStore } from "../cart/store";
 import { shopChainReader, type ChainReader } from "./chain/rpc";
 import { pageLocks } from "./lib/web-lock";

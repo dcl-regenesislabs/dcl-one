@@ -1,6 +1,6 @@
 // from: shop@94584a5c:app/src/lib/network.ts, app/src/hooks/useWalletChain.ts
 // The wallet's network: reading it, and changing it only when the buyer asked for that. Built on
-// ui3's EIP-1193 seam (data/auth/wallet) instead of an ethers Web3Provider. `requestChainSwitch` must
+// the shared EIP-1193 provider contract. `requestChainSwitch` must
 // run inside the buyer's own click: wallets refuse `wallet_*` requests they cannot attribute to a
 // gesture (-32006 / 4100), and a declined switch (4001) is an answer, not an error to retry around.
 

@@ -4,11 +4,12 @@
 // exactly one thing was bought; a basket invalidates them broadly.
 
 import type { QueryClient } from "@tanstack/react-query";
+import { MANA_BALANCE_QUERY_KEY } from "@shop/credits/mana-balance-query";
 import { CREDITS_BALANCE_QUERY_KEY } from "@shop/credits/balance-query";
 
 export const SHOP_QUERY_KEYS = {
   balance: CREDITS_BALANCE_QUERY_KEY,
-  manaBalance: "shop-mana-balance",
+  manaBalance: MANA_BALANCE_QUERY_KEY,
   purchases: "shop-purchases",
   creditOrders: "shop-credit-orders",
   activity: "shop-activity",

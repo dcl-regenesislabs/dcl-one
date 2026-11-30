@@ -9,7 +9,7 @@ import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import { SHOP_BASE } from "../../routes";
 import { fetchShopTopCreators } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
-import { railGeometry, railPageFromGeometry, scrollRailToPage } from "../lib/pagedRail";
+import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
 import { avatarBackgroundColor, selectTopCreators, type CreatorProfile, type TopCreator } from "../lib/topCreators";
 import { useShopQuery } from "../query";
 import carouselArrow from "../icons/carousel-arrow.svg?url";

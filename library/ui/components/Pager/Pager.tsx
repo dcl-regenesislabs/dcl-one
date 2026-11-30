@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { pageWindow as catalogueWindow } from './pageWindow'
+import { pageWindow as catalogueWindow } from '../../../shop/discovery/lib/pageWindow'
 import styles from './Pager.module.css'
 
 const WINDOW = 5

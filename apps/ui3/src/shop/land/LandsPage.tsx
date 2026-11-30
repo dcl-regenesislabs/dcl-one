@@ -34,7 +34,7 @@ import LandCard from "./LandCard";
 import LandMap from "./LandMap";
 import MapGridAge from "./MapGridAge";
 import LandPriceChart from "./LandPriceChart";
-import { daysByPeriod, PERIOD_LABEL, PERIOD_OPTIONS } from "./rentals";
+import { daysByPeriod, PERIOD_LABEL, PERIOD_OPTIONS } from "@shop/land/rentalTerms";
 import { nearestTile } from "@shop/land/tiles";
 import { fetchTiles, MapNotReadyError, type TilesResult } from "./tiles";
 import { peekShopQuery } from "../discovery/query";

@@ -8,20 +8,22 @@ import { LAND_NETWORKS } from "@shop/land/contracts";
 import { erc20Abi } from "./evm";
 import { estateRegistryAbi } from "./estate";
 import {
-  acceptRentalListing,
   canBeClaimed,
   canCreateANewRental,
-  claimAsset,
-  generateECDSASignatureWithValidV,
   isLandLocked,
   isOwnedBy,
-  listingPeriods,
   maxPriceOfPeriods,
   PeriodOption,
   pricePerRent,
+  rentalEndDate,
+} from "@shop/land/rentalTerms";
+import {
+  acceptRentalListing,
+  claimAsset,
+  generateECDSASignatureWithValidV,
+  listingPeriods,
   removeRental,
   RentalInputError,
-  rentalEndDate,
   rentalsAbi,
   rentalTypedData,
   upsertRental,

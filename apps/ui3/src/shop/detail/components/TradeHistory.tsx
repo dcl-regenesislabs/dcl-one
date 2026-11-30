@@ -12,7 +12,7 @@ import { Link } from "react-router";
 import { shortAddress } from "@shop/model/address";
 import { ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
-import { tokenRoute } from "../../discovery/lib/routes";
+import { tokenRoute } from "@shop/discovery/lib/routes";
 import { useShopQuery } from "../../discovery/query";
 import { useProfiles, type CreatorProfile } from "../../discovery/hooks";
 import { Pager } from "@dcl/one-ui";

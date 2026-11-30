@@ -9,7 +9,8 @@ import { Button } from "@dcl/one-ui";
 import type { ChainId } from "@shop/model/chain";
 import { useShopProvider, useWalletBlock, useWrite, WriteStatus } from "../../market/components/kit";
 import type { PublishableItem } from "@shop/market/collections";
-import { isIssueValid, isValidIssueAddress, issueTokens, totalToIssue, type IssueEntry } from "../lib/issue";
+import { isIssueValid, isValidIssueAddress, totalToIssue, type IssueEntry } from "@shop/market/issueBatch";
+import { issueTokens } from "../lib/issue";
 import { settlementChainId } from "../../checkout/chain/config";
 
 export function IssueForm({ item, chainId = settlementChainId(), onClose }: { item: PublishableItem; chainId?: ChainId; onClose: () => void }) {

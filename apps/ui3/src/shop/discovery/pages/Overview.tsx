@@ -28,7 +28,7 @@ import { t } from "@shop/discovery/intl";
 import { useShopQuery } from "../query";
 import "./overview.css";
 import { shopReads } from "../reads";
-import { RAIL_KEYS, readDeals, readListings, readTrending } from "./overviewRails";
+import { RAIL_KEYS, readDeals, readListings, readTrending } from "@shop/discovery/overviewRails";
 
 const MIN_DEALS = 3;
 

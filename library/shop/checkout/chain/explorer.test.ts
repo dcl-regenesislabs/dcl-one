@@ -19,6 +19,8 @@ describe("chain explorer links", () => {
   it("omits links for invalid values and unsupported chains", () => {
     expect(explorerAddressUrl(CHAIN.ETHEREUM, hash)).toBeNull();
     expect(explorerTxUrl(CHAIN.ETHEREUM, address)).toBeNull();
+    expect(explorerAddressUrl(CHAIN.POLYGON, address.slice(0, -1))).toBeNull();
+    expect(explorerTxUrl(CHAIN.POLYGON, hash + "00")).toBeNull();
     expect(explorerAddressUrl(999, address)).toBeNull();
     expect(explorerTxUrl(999, hash)).toBeNull();
   });

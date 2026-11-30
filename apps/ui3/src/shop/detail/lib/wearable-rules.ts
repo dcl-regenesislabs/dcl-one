@@ -4,40 +4,10 @@
 // whether the creator blocked VRM export. Fail-soft: no answer leaves the avatar alone and shows no
 // badge.
 
+import type { WearableRule } from "@shop/detail/lib/wearableRules";
 import { shopPeers } from "../../api/host";
 import { peerUrlFor } from "@shop/detail/lib/urn";
 import { fetchEntities, type Entity } from "../../../wearable-preview/outfit";
-
-export type WearableRule = { urn: string; category: string; hides: string[]; replaces: string[] };
-
-const SKIN_COVERS = ["upper_body", "lower_body", "feet", "hands", "hands_wear", "head", "hair", "facial_hair", "eyebrows", "eyes", "mouth"];
-
-export function hiddenBy(rule: WearableRule): Set<string> {
-  const out = new Set<string>([...rule.hides, ...rule.replaces]);
-  if (rule.category === "skin") for (const c of SKIN_COVERS) out.add(c);
-  return out;
-}
-
-/** The equipped URNs to keep while trying on `tryOnCategories`: a same-slot item or one that would hide it goes. */
-export function keepEquipped(equipped: WearableRule[], tryOnCategories: string[]): string[] {
-  const wanted = new Set(tryOnCategories.filter(Boolean));
-  if (wanted.size === 0) return equipped.map((r) => r.urn);
-  return equipped
-    .filter((rule) => {
-      if (wanted.has(rule.category)) return false;
-      const hidden = hiddenBy(rule);
-      for (const category of wanted) if (hidden.has(category)) return false;
-      return true;
-    })
-    .map((r) => r.urn);
-}
-
-const FACE_CATEGORIES = new Set(["eyes", "eyebrows", "mouth"]);
-
-/** The equipped URNs an outfit preview keeps: the shopper's face and nothing else. */
-export function faceOnly(equipped: WearableRule[]): string[] {
-  return equipped.filter((rule) => FACE_CATEGORIES.has(rule.category)).map((r) => r.urn);
-}
 
 /** The Catalyst the item's entities are read from: the item's network's peer, else the host's base. */
 export function entityBase(urns: string[]): string {

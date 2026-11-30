@@ -14,7 +14,8 @@ import { createPrimaryUsdPeggedListing, TRADE_ASSET, type Trade } from "../../ma
 import { fakeChain, fakeShop, fakeWallet, noWait } from "../../market/testing";
 import { fetchPublishableItems, isPublishable, RARITY_MAX_SUPPLY } from "@shop/market/publishableInventory";
 import { builderInventoryReads } from "./builder";
-import { fetchCreatorSaleState, sanitizeCollectionName } from "@shop/market/collections";
+import { fetchCreatorSaleState } from "@shop/market/collections";
+import { sanitizeCollectionName } from "@shop/discovery/api";
 import {
   collectionsRoot,
   couponTypes,
@@ -35,7 +36,8 @@ import { countConfirmations, fetchImportable, ImportRestrictedError, importListi
 import { patchManageCaches } from "./manage-cache";
 import { standardLeafHash, standardMerkleRoot } from "./merkle";
 import { fetchSellerSales } from "@shop/market/sales";
-import { buildStoreMetadata, draftFromStore, fetchStore, isValidLink, saveStore, storeUrn } from "./store";
+import { buildStoreMetadata, draftFromStore, isValidLink, storeUrn } from "@shop/market/creatorStore";
+import { fetchStore, saveStore } from "./store";
 
 const FIXTURES = join(__dirname, "../../../../../../services/catalyst/tests/fixtures/shop/offchain-marketplace-contract@87350c63e/derived");
 const eip712 = JSON.parse(readFileSync(join(FIXTURES, "eip712.json"), "utf8")) as { typeHashes: { constant: string; computed: string }[] };

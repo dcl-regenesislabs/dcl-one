@@ -1115,6 +1115,10 @@
         {
           "name": "lib",
           "kind": "directory"
+        },
+        {
+          "name": "overviewRails.ts",
+          "kind": "regular"
         }
       ]
     },
@@ -1138,6 +1142,18 @@
           "kind": "regular"
         },
         {
+          "name": "chip-links.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "chip-links.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "creatorView.ts",
+          "kind": "regular"
+        },
+        {
           "name": "highlight.test.ts",
           "kind": "regular"
         },
@@ -1158,11 +1174,35 @@
           "kind": "regular"
         },
         {
+          "name": "listingKey.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "listingKey.ts",
+          "kind": "regular"
+        },
+        {
           "name": "outfit.test.ts",
           "kind": "regular"
         },
         {
           "name": "outfit.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pageWindow.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pageWindow.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pagedRail.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pagedRail.ts",
           "kind": "regular"
         },
         {
@@ -1182,6 +1222,14 @@
           "kind": "regular"
         },
         {
+          "name": "pricing.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pricing.ts",
+          "kind": "regular"
+        },
+        {
           "name": "rarity.ts",
           "kind": "regular"
         },
@@ -1194,11 +1242,31 @@
           "kind": "regular"
         },
         {
+          "name": "routes.ts",
+          "kind": "regular"
+        },
+        {
           "name": "sale.test.ts",
           "kind": "regular"
         },
         {
           "name": "sale.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchClear.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchClear.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchFacets.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchFacets.ts",
           "kind": "regular"
         },
         {
@@ -9652,14 +9720,6 @@
         {
           "name": "Pager.tsx",
           "kind": "regular"
-        },
-        {
-          "name": "pageWindow.test.tsx",
-          "kind": "regular"
-        },
-        {
-          "name": "pageWindow.ts",
-          "kind": "regular"
         }
       ]
     },
@@ -10365,6 +10425,10 @@
       "path": "library/ui/hooks",
       "entries": [
         {
+          "name": "useMediaQuery.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "useMediaQuery.ts",
           "kind": "regular"
         }
@@ -10444,6 +10508,10 @@
         {
           "name": "notifications",
           "kind": "directory"
+        },
+        {
+          "name": "pagedRail.ts",
+          "kind": "regular"
         },
         {
           "name": "place-view.ts",
@@ -12065,6 +12133,10 @@
     {
       "path": "library/shop/discovery/lib/iconName.ts",
       "sha256": "84d2564adf9db52e65687d5f37183f5f175338648eb67b6e9994c32fb7349831"
+    },
+    {
+      "path": "library/shop/discovery/lib/pageWindow.ts",
+      "sha256": "d03754098ac71147f14c76947a56bbcfa34fc607964d7553eaf5f9e21a4321bf"
     },
     {
       "path": "library/shop/discovery/lib/price-slider.ts",
@@ -18116,11 +18188,7 @@
     },
     {
       "path": "library/ui/components/Pager/Pager.tsx",
-      "sha256": "729c117bf5682c98ccef47eedac3ba71e90a28c37a69e184c32266ad492cc14a"
-    },
-    {
-      "path": "library/ui/components/Pager/pageWindow.ts",
-      "sha256": "d03754098ac71147f14c76947a56bbcfa34fc607964d7553eaf5f9e21a4321bf"
+      "sha256": "f400079332ba369cc8033f8138b13aae094814170086c59e4ffe12f669f9084e"
     },
     {
       "path": "library/ui/components/PaginationDots/PaginationDots.module.css",
@@ -67811,32 +67879,32 @@
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/Pager.module.css",
+      "to": "library/shop/discovery/lib/pageWindow.ts",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/Pager.module.css",
+      "to": "library/shop/discovery/lib/pageWindow.ts",
       "kind": "production:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/Pager.module.css",
+      "to": "library/shop/discovery/lib/pageWindow.ts",
       "kind": "test:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/pageWindow.ts",
+      "to": "library/ui/components/Pager/Pager.module.css",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/pageWindow.ts",
+      "to": "library/ui/components/Pager/Pager.module.css",
       "kind": "production:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/pageWindow.ts",
+      "to": "library/ui/components/Pager/Pager.module.css",
       "kind": "test:runtime"
     },
     {
@@ -72036,6 +72104,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/discovery/lib/pageWindow.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/discovery/lib/price-slider.ts",
       "kind": "type"
     },
@@ -75347,11 +75420,6 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/components/Pager/Pager.tsx",
-      "kind": "type"
-    },
-    {
-      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/ui/components/Pager/pageWindow.ts",
       "kind": "type"
     },
     {

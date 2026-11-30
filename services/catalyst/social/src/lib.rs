@@ -48,6 +48,7 @@ use axum::Router;
 
 pub mod analytics;
 pub mod badges;
+mod casts;
 pub mod chat;
 pub mod comms_directory;
 pub mod communities;

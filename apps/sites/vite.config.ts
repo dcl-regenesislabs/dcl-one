@@ -149,6 +149,8 @@ function nodeProxy(): Record<string, ProxyOptions> {
     "/events-assets-099ac00": to(),
     "/opensea": to(),
     "/comms-gatekeeper": to(),
+    // The Admin Toolkit posts a Cast presentation here, and the slide pictures come back on the same prefix.
+    "/cast-presenter-service": to(),
     // A world's /about names its room sign-in at this origin's root, which the gateway's `location /` sends to the node.
     "^/worlds/[^/]+/(?:scenes/[^/]+/)?comms(?:[/?]|$)": to(),
     // Cast 2.0: the gateway's `^~ /cast/` alias to the gatekeeper, except the stream and watch

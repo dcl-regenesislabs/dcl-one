@@ -6,11 +6,12 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from "react-router";
 
-import { EmptyState, ShopMyItemsView, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, ShopOpenFilters, ShopCategoryFilter as CategoryFilter, ShopFilterSidebar, ShopInventoryFilters, ShopInventoryBids, ShopInventoryGrid, ShopInventorySearch, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink, type ShopCardLinkProps } from "@dcl/one-ui";
+import { EmptyState, ShopMyItemsView, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, ShopOpenFilters, ShopCategoryFilter as CategoryFilter, ShopFilterSidebar, ShopInventoryFilters, ShopInventoryBids, ShopInventoryGrid, ShopInventorySearch, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink } from "@dcl/one-ui";
 import type { SortOption } from "@shop/discovery/lib/itemsGrid";
 import { CATEGORIES, SUBCAT_MAP, subCategoryLabel } from "@shop/discovery/lib/categories";
 import itemsEmptyIllustration from "../../components/empty-art/items-empty.svg?url";
 import salesEmptyIllustration from "../../components/empty-art/sales-empty.svg?url";
+import { CardLink } from "../../discovery/components/CardLink";
 import { shopPath } from "../../routes";
 import { useShopWallet } from "../../wallet/context";
 import { useMyStoreAccess } from "../../seller/lib/featureFlags";
@@ -188,7 +189,6 @@ function OwnedGrid({
  </ShopInventoryGrid>
 }
 
-function InventoryLink({href,...props}:ShopCardLinkProps) { return <Link to={href} {...props}/>; }
 
 export function BidsSection({ address, bidId = null }: { address: string; bidId?: string | null }) {
   const [tab, setTab] = useState<"received" | "made">("received");
@@ -364,7 +364,7 @@ export function MyItemsView({
             <ShopCategoryButton key={s} selected={shown === s} label={SECTION_LABEL[s]} onClick={() => pick(s)}/>
           ))}
           {storeOn ? (
-            <ShopCategoryLink Link={InventoryLink} href={shopPath("myStore")}>
+            <ShopCategoryLink Link={CardLink} href={shopPath("myStore")}>
               My store
             </ShopCategoryLink>
           ) : null}

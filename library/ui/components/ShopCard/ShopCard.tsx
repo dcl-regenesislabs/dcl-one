@@ -359,7 +359,7 @@ export type ShopCardPriceProps =
  * network's glyph, or the reason there is none. The currency is named for assistive technology.
  */
 export function ShopCardPrice(props: ShopCardPriceProps) {
-  if (props.kind === 'none') return <span>{props.label}</span>
+  if (props.kind === 'none') return <span className={styles.unavailablePrice}>{props.label}</span>
   const Mark =
     props.kind === 'credits'
       ? ShopCredits

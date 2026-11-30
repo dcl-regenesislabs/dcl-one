@@ -15,8 +15,12 @@
   inset: 0;
   z-index: 0;
   background: var(--modal-grad, linear-gradient(135deg, #3a0653, #175e52));
-  background-size: cover;
-  background-position: center;
+}
+.cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .cover::after {
   content: '';

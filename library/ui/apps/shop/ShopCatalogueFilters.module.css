@@ -356,6 +356,9 @@
   }
   .filter_info {
     display: inline-flex;
+    padding: 0;
+    border: 0;
+    background: transparent;
     color: var(--dcl-text-secondary);
     cursor: help;
   }

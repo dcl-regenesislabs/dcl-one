@@ -21,7 +21,6 @@
     height: 14px;
     border-radius: 6px;
     vertical-align: middle;
-    background: var(--dcl-bg-hover);
   }
   .chips {
     order: 2;
@@ -30,26 +29,6 @@
     align-items: center;
     gap: 8px;
   }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 8px 6px 12px;
-    border: 0;
-    border-radius: 50px;
-    background: var(--dcl-bg-backdrop);
-    color: var(--dcl-text-primary);
-    font: inherit;
-    font-weight: 400;
-    font-size: 12px;
-    line-height: 1.43;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .chip:hover {
-    background: var(--dcl-bg-page);
-  }
-  .chip:focus-visible,
   .clear:focus-visible {
     outline: 2px solid var(--dcl-brand-purple);
     outline-offset: 2px;
@@ -102,9 +81,6 @@
       order: 4;
       flex-basis: 100%;
       gap: 4px;
-    }
-    .chip {
-      font-size: 10px;
     }
     .right {
       order: 2;

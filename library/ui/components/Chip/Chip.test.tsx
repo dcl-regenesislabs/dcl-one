@@ -39,6 +39,17 @@ describe('Chip', () => {
   })
 
   describe('when it has a clear action', () => {
+    it('exposes one action for a removable filter, including its label and glyph', () => {
+      const onClear = vi.fn()
+      render(<Chip label="Hats" clearOnly onClear={onClear} clearLabel="Remove Hats" />)
+      const [clear] = screen.getAllByRole('button')
+      expect(screen.getAllByRole('button')).toHaveLength(1)
+      expect(clear).toHaveAccessibleName('Remove Hats')
+      expect(clear).not.toHaveAttribute('aria-pressed')
+      fireEvent.click(screen.getByText('Hats'))
+      expect(onClear).toHaveBeenCalledOnce()
+    })
+
     it('adds a second button with the default name and a cross', () => {
       render(<Chip label="Hats" selected onClear={() => {}} />)
       const clear = screen.getByRole('button', { name: 'Clear' })

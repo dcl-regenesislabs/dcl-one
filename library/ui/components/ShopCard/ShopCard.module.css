@@ -335,6 +335,11 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .unavailablePrice {
+    color: var(--dcl-neutrals-gray);
+    font-weight: 400;
+  }
+
   .price > span {
     display: inline-flex;
     align-items: center;

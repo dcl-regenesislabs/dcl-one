@@ -7,7 +7,9 @@ import { t } from '../../../shop/discovery/intl'
 
 import { Button } from '../../components/Button/Button'
 import { Dropdown } from '../../components/Dropdown/Dropdown'
-import { GeneralClose, GeneralFilters } from '../../foundations/icons/general'
+import { Chip } from '../../components/Chip/Chip'
+import { Skeleton } from '../../components/Skeleton/Skeleton'
+import { GeneralFilters } from '../../foundations/icons/general'
 import styles from './ShopFilterBar.module.css'
 
 export type ShopFilterChip = { key: string; label: string; onRemove: () => void }
@@ -46,7 +48,7 @@ export function ShopFilterBar({
         aria-live="polite"
       >
         {loading ? (
-          <span className={styles.shimmer} aria-hidden data-testid="browse-count-skeleton" />
+          <Skeleton className={styles.shimmer} tone="overlay" data-testid="browse-count-skeleton" />
         ) : (
           <>
             {total === null
@@ -59,16 +61,13 @@ export function ShopFilterBar({
       {chips && chips.length ? (
         <div className={styles.chips} data-testid="filter-chips">
           {chips.map((c) => (
-            <button
+            <Chip
               key={c.key}
-              type="button"
-              className={styles.chip}
-              onClick={c.onRemove}
-              aria-label={t('filterBar.removeFilter', { filter: c.label })}
-            >
-              <span>{c.label}</span>
-              <GeneralClose aria-hidden="true" size={14} />
-            </button>
+              clearOnly
+              label={c.label}
+              onClear={c.onRemove}
+              clearLabel={t('filterBar.removeFilter', { filter: c.label })}
+            />
           ))}
           {onClearChips ? (
             <button type="button" className={styles.clear} onClick={onClearChips}>

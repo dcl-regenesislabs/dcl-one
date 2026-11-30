@@ -6,7 +6,7 @@
 import type { ReactNode } from "react";
 import { CardLink } from "../../discovery/components/CardLink";
 
-import { ShopCard } from "@dcl/one-ui";
+import { ShopCard, ShopCardPrice } from "@dcl/one-ui";
 import { shopPath } from "../../routes";
 import type { MyAsset } from "@shop/market/lib/api";
 import { ManaAmount, manaNetworkOf } from "./kit";
@@ -38,7 +38,9 @@ export default function AssetTile({ asset, actions }: { asset: MyAsset; actions?
       rarity={asset.rarity ?? asset.category}
       price={asset.isOnSale ? (
         <span data-testid="shop-asset-price">{listingLabel(asset)}</span>
-      ) : asset.openRentalId ? "Listed for rent" : "Not for sale"}
+      ) : (
+        <ShopCardPrice kind="none" label={asset.openRentalId ? "Listed for rent" : "Not for sale"} />
+      )}
       footer={actions ? <div className="mk-tile__actions">{actions}</div> : undefined}
     />
   );

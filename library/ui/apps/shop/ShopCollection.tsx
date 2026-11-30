@@ -2,6 +2,7 @@
 //       shop@94584a5c:app/src/components/CollectionCreatorCard/CollectionCreatorCard.tsx, app/src/components/CreatorBadge/CreatorBadge.tsx
 
 import { useState, type ReactNode } from 'react'
+import { imageSource } from '../../link.helpers'
 import { Skeleton } from '../../components/Skeleton/Skeleton'
 import { t } from '../../../shop/discovery/intl'
 import { rarityMedia } from '../../../shop/discovery/lib/rarity'
@@ -10,13 +11,12 @@ import styles from './ShopCollection.module.css'
 import detail from './ShopDetailBadges.module.css'
 
 export function ShopCollectionHero({ name, cover }: { name: string; cover?: string | null }) {
+  const source = imageSource(cover)
   return (
     <section className={styles.hero} data-testid="collection-hero" aria-label={name}>
-      <div
-        className={styles.cover}
-        style={cover ? { backgroundImage: `url("${cover}")` } : undefined}
-        aria-hidden
-      />
+      <div className={styles.cover} aria-hidden>
+        {source && <img src={source} alt="" />}
+      </div>
       <h1 className={styles.title} data-testid="collection-hero-title">
         {name}
       </h1>
@@ -51,7 +51,8 @@ export function ShopCreatorBadge({
 }: CreatorBadgeProps) {
   const Anchor = linkComponent ?? 'a'
   const [failedPicture, setFailedPicture] = useState<string | null>(null)
-  const showPicture = picture && picture !== failedPicture
+  const source = imageSource(picture)
+  const showPicture = source && source !== failedPicture
   const avatarClass = size ? detail.ava : styles.avatar
   const rootClass = [size ? detail.root : styles.badge, className].filter(Boolean).join(' ')
   const body = (
@@ -59,12 +60,12 @@ export function ShopCreatorBadge({
       {showPicture ? (
         <img
           className={avatarClass}
-          src={picture}
+          src={source}
           alt=""
           loading="lazy"
           data-creator-avatar
           data-testid={size ? 'creator-ava' : undefined}
-          onError={() => setFailedPicture(picture)}
+          onError={() => setFailedPicture(source)}
         />
       ) : (
         <span

@@ -4,7 +4,7 @@
 // grid, and a right-hand detail panel. Wearables + Emotes tabs. Data via the bridge relay
 // of fetchWearablesPage; equipping goes back through setAvatar.
 
-import { Button, EmptyState, KeyCap, MaskIcon, Skeleton, Spinner } from '@dcl/one-ui'
+import { Button, EmptyState, KeyCap, MaskIcon, Skeleton } from '@dcl/one-ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chip, ColorPicker, HintsButton, OptionMenu, Pager, SearchField, Tabs, WearableCard, showConfirm, rarityPanel, rarityTile, type Rarity, type TabItem, NameSeal } from '../../design'
 import allIcon from '../../assets/category-icons/all.png'
@@ -12,16 +12,7 @@ import arrowLeftIcon from '../../assets/backpack/icon-arrow-left.webp'
 import emptySearchArt from '../../assets/backpack/empty-search.webp'
 import emptyCategoryArt from '../../assets/backpack/empty-category.webp'
 import emotesDeck from '../../assets/backpack/emotes-deck.webp'
-import outfitEmptyArt from '../../assets/backpack/outfit-empty.webp'
-import outfitArt from '../../assets/backpack/outfit-container.webp'
-import addGradient from '../../assets/backpack/add-gradient.webp'
 import nameBannerArt from '../../assets/backpack/outfits-name-banner.webp'
-import deleteIcon from '../../assets/backpack/icon-delete.webp'
-import silhouette1 from '../../assets/backpack/silhouette-1.webp'
-import silhouette2 from '../../assets/backpack/silhouette-2.webp'
-import silhouette3 from '../../assets/backpack/silhouette-3.webp'
-import silhouette4 from '../../assets/backpack/silhouette-4.webp'
-import silhouette5 from '../../assets/backpack/silhouette-5.webp'
 
 import closeIcon from '../../assets/backpack/icon-close.webp'
 import wearablesIcon from '../../assets/backpack/icon-wearables.webp'
@@ -49,13 +40,13 @@ import { AvatarDragSurface } from '../engine/AvatarDragSurface'
 import { EngineViewport } from '../engine/EngineViewport'
 import { MainMenuShell } from '../menu/MainMenuShell'
 import { BackpackModal } from './BackpackModal'
+import { OutfitSlotCard } from './OutfitSlotCard'
 import type { AvatarColorTarget, EngineViewportRegion, Emote, Outfit, Wearable } from '@explorer-core/engine/protocol'
 import type { BackpackState, EmotesState, OutfitHistory, ProfileState } from '../session/useEngineSession'
 import styles from './BackpackPage.module.css'
 import { withUtm } from '@explorer-core/lib/utm'
 import { siteUrl } from '@hud-host'
 
-const SILHOUETTES = [silhouette1, silhouette2, silhouette3, silhouette4, silhouette5]
 const NAMES_URL = siteUrl('/marketplace/names/claim')
 
 type BackpackTab = 'wearables' | 'emotes'
@@ -258,104 +249,6 @@ function DetailPanel({ item }: { item: Wearable | Emote | null }): React.JSX.Ele
         )}
       </div>
     </aside>
-  )
-}
-
-// One Saved-Outfits slot: an empty slot (silhouette; the first one invites saving), or a saved
-// outfit with a hover EQUIP button and a delete button. A click shows the outfit on the avatar
-// without equipping it. A slot is a skeleton until the saved outfits arrive and a spinner while its
-// outfit is saved or deleted; while the avatar loads an outfit, shown or equipped, the spinner is in
-// that slot's EQUIP button and no slot answers.
-function OutfitSlotCard({
-  index,
-  outfit,
-  thumbnail,
-  firstEmpty,
-  equipped,
-  loading,
-  busy,
-  equipping,
-  inert,
-  onSave,
-  onPreview,
-  onEquip,
-  onDelete
-}: {
-  index: number
-  outfit: Outfit | null
-  thumbnail?: string
-  firstEmpty: boolean
-  equipped: boolean
-  loading: boolean
-  busy: 'save' | 'delete' | null
-  /** The avatar is loading this slot's outfit, shown or equipped. */
-  equipping: boolean
-  /** Another slot's outfit is being saved, deleted or put on: this one answers nothing. */
-  inert: boolean
-  onSave: () => void
-  onPreview: () => void
-  onEquip: () => void
-  onDelete: () => void
-}): React.JSX.Element {
-  if (loading) {
-    return (
-      <div className={`${styles.outfitSlot} ${styles.outfitLocked}`}>
-        <Skeleton tone="sweep" className={styles.outfitSkeleton} />
-      </div>
-    )
-  }
-  if (busy != null) {
-    return (
-      <div
-        className={`${styles.outfitSlot} ${styles.outfitBusy}`}
-        style={{ backgroundImage: `url(${outfit ? outfitArt : outfitEmptyArt})` }}
-        role="group"
-        aria-label={`${busy === 'save' ? 'Saving' : 'Deleting'} outfit ${index + 1}`}
-        aria-busy="true"
-      >
-        <Spinner variant="thin" size={50} />
-      </div>
-    )
-  }
-  if (!outfit) {
-    return (
-      <button
-        type="button"
-        className={`${styles.outfitSlot} ${styles.outfitEmpty} ${firstEmpty && !inert ? styles.outfitFirstEmpty : ''} ${inert ? styles.outfitLocked : ''}`.trim()}
-        style={{ backgroundImage: `url(${outfitEmptyArt})` }}
-        disabled={inert}
-        onClick={onSave}
-        aria-label={`Save outfit in slot ${index + 1}`}
-      >
-        <span className={styles.outfitSilhouette} style={{ maskImage: `url(${SILHOUETTES[index % 5]})`, WebkitMaskImage: `url(${SILHOUETTES[index % 5]})` }} aria-hidden="true" />
-        <span className={styles.outfitEmptyLabel}>Empty<br />Slot</span>
-        <span className={styles.outfitSave}>
-          <img src={addGradient} alt="" width={52} height={52} />
-          SAVE OUTFIT
-        </span>
-      </button>
-    )
-  }
-  return (
-    <div className={`${styles.outfitSlot} ${styles.outfitFull} ${equipped ? styles.outfitEquipped : ''} ${equipping ? styles.outfitEquipping : ''} ${inert ? styles.outfitLocked : ''}`.trim()}>
-      <span className={styles.outfitHover} aria-hidden="true" />
-      <span className={styles.outfitArt} style={{ backgroundImage: `url(${outfitArt})` }} aria-hidden="true">
-        {thumbnail != null ? (
-          <img className={styles.outfitPicture} src={thumbnail} alt="" />
-        ) : (
-          <span className={styles.outfitNoPicture} style={{ maskImage: `url(${silhouette1})`, WebkitMaskImage: `url(${silhouette1})` }} />
-        )}
-      </span>
-      {/* the card's own button starts under the delete button's strip: the two never share an area */}
-      <button type="button" className={styles.outfitThumbs} disabled={equipping || inert} onClick={onPreview} aria-label={`Outfit ${index + 1}`} />
-      <span className={styles.outfitRing} aria-hidden="true" />
-      <button type="button" className={styles.outfitDelete} disabled={equipping || inert} onClick={onDelete} aria-label={`Delete Outfit ${index + 1}`}>
-        <MaskIcon src={deleteIcon} size={24} />
-      </button>
-      <button type="button" className={styles.outfitEquipBtn} disabled={equipping || inert} aria-busy={equipping} aria-label="EQUIP" onClick={onEquip}>
-        {equipping ? <Spinner variant="thin" size={20} style={{ '--spinner-arc': 'var(--text)' } as React.CSSProperties} /> : 'EQUIP'}
-      </button>
-    </div>
   )
 }
 

@@ -2890,6 +2890,120 @@ mod tests {
         }
     }
 
+    /// The listing rank never runs with a concrete contract, item or price
+    /// filter: those pages keep the scoped full query. (`live` would carry
+    /// the contract and price predicates into the rank's fenced scan; only
+    /// `listing_rank_sort` keeps them out.)
+    #[test]
+    fn the_listing_rank_runs_only_without_contract_item_or_price_filters() {
+        let shallow = || CatalogFilters {
+            sort_by: Some(CatalogSortBy::RecentlyListed),
+            is_on_sale: Some(true),
+            first: Some(24),
+            ..Default::default()
+        };
+        assert_eq!(
+            shallow().listing_rank_sort(),
+            Some(CatalogSortBy::RecentlyListed)
+        );
+        let contract = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        for (filter, f) in [
+            (
+                "contract_addresses",
+                CatalogFilters {
+                    contract_addresses: vec![contract.to_string()],
+                    ..shallow()
+                },
+            ),
+            (
+                "ids",
+                CatalogFilters {
+                    ids: vec![format!("{contract}-1")],
+                    ..shallow()
+                },
+            ),
+            (
+                "item_id",
+                CatalogFilters {
+                    item_id: Some("1".to_string()),
+                    ..shallow()
+                },
+            ),
+            (
+                "min_price",
+                CatalogFilters {
+                    min_price: Some("1".to_string()),
+                    ..shallow()
+                },
+            ),
+            (
+                "max_price",
+                CatalogFilters {
+                    max_price: Some("1".to_string()),
+                    ..shallow()
+                },
+            ),
+        ] {
+            assert_eq!(f.listing_rank_sort(), None, "{filter}");
+        }
+    }
+
+    /// Every Polygon listing rank reads the live orders once, behind the
+    /// `OFFSET 0` fence, and joins the candidates on the item ID that
+    /// subquery computes. Without the fence the planner may rescan a
+    /// contract's open book per candidate (#2896). The live predicates (open,
+    /// unexpired, in a Polygon mainnet collection) stay inside the fence: out
+    /// of it, the scan would read the whole book, or rank filled and expired
+    /// orders.
+    #[test]
+    fn the_listing_rank_joins_candidates_to_one_fenced_scan_of_the_live_orders() {
+        let fenced = "div(o.token_id, $SHIFT::numeric) AS item_id \
+             FROM shop.legacy_order o \
+             JOIN shop.collections c ON c.network = o.network AND c.contract_address = o.contract_address \
+             WHERE o.network = 'matic' AND"
+            .replace("$SHIFT", ITEM_ID_SHIFT);
+        let joined = "OFFSET 0 ) o JOIN listing_rank_items ranked ON ranked.network = 'matic' \
+             AND ranked.contract_address = o.contract_address AND ranked.item_id = o.item_id";
+        for nets in [ChainNet::ALL.to_vec(), vec![ChainNet::Matic]] {
+            let mut scope = CatalogScope::new(Catalogue::Mainnet, nets.clone());
+            scope.reads_book = true;
+            for sort in [
+                CatalogSortBy::RecentlyListed,
+                CatalogSortBy::Cheapest,
+                CatalogSortBy::RecentlySold,
+            ] {
+                let f = CatalogFilters {
+                    sort_by: Some(sort),
+                    is_on_sale: Some(true),
+                    first: Some(24),
+                    ..Default::default()
+                };
+                assert_eq!(f.listing_rank_sort(), Some(sort));
+                let sql = build_catalog_listing_rank(&f, &scope, 0, sort)
+                    .sql
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert!(sql.contains(&fenced), "{nets:?} {sort:?}: {sql}");
+                assert!(sql.contains(joined), "{nets:?} {sort:?}: {sql}");
+                let start = sql.find("AS item_id FROM shop.legacy_order o").unwrap();
+                let end = start + sql[start..].find(joined).unwrap();
+                let inside = &sql[start..end];
+                for predicate in [
+                    "o.network = 'matic'",
+                    "c.chain_id = 137",
+                    "o.status = 'open'",
+                    "o.expires_at >",
+                ] {
+                    assert!(
+                        inside.contains(predicate),
+                        "{nets:?} {sort:?}: {predicate} left the fence: {sql}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn catalog_page_serializes_byte_identical_to_data_total() {
         let stats = PickStats {

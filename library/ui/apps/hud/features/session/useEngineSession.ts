@@ -11,7 +11,7 @@ import { type GotoTarget, randomParcel, worldOfRealm } from '@explorer-core/feat
 import { answerItemPurchase, type PurchaseSceneItem } from '../itemPurchase/answer'
 import type { PlatformBanNotice, PortableInfo, PortableState, SatelliteView, WorldAccessVerdict } from '@explorer-core/engine/generated'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
-import { PLATFORM_BANNED_REFUSAL, type UiSound, type EngineViewportRegion, type GiftingPageMessage, type GiftingQueryRequest, type PhotoModeSnapshot, type PhotoModeSource, type PreviewFocus, type PreviewStageFraming, type SituationalReaction } from '@explorer-core/engine/protocol'
+import { PLATFORM_BANNED_REFUSAL, type UiSound, type EngineViewportRegion, type GiftingPageMessage, type GiftingQueryRequest, type PassportPreviewMessage, type PhotoModeSnapshot, type PhotoModeSource, type PreviewFocus, type PreviewStageFraming, type SituationalReaction } from '@explorer-core/engine/protocol'
 import { clickButton, screenViewed, sessionId, track } from '@explorer-core/lib/analytics'
 import { useStoredProfile } from '../login/useStoredProfile'
 import { inShell, postToShell } from '@explorer-core/lib/shell'
@@ -234,8 +234,12 @@ export interface BackpackState {
   total: number
   /** True while a catalog page is in flight. */
   loading: boolean
+  /** The newest page could not be read, so its empty list says nothing about the inventory. */
+  failed: boolean
   /** Request a catalog page (page + filters); the newest response wins (stale ones are dropped). */
   query: (q: CatalogQuery) => void
+  /** Ask again for the page last requested. */
+  retry: () => void
   equipped: Wearable[]
   open: boolean
   toggle: () => void
@@ -585,6 +589,8 @@ export interface ShopState {
 export interface SkyboxState {
   open: boolean
   toggle: () => void
+  /** Close the menu alone, leaving the chat and the other panels as they are (an outside press). */
+  close: () => void
   /** Hour of day shown on the slider, 0–24. */
   hours: number
   /** The sky follows the engine's day cycle; the slider is locked while on. */
@@ -1188,6 +1194,8 @@ function emitVoiceChatEvent(event: CommunityVoiceUpdateMessage): void {
 
 export interface EngineSession {
   phase: SessionPhase
+  /** Plays a UI sound through the engine, at its volume settings. */
+  playSound: (sound: UiSound) => void
   playerReady: boolean
   /** The engine has drawn the lobby stage and avatar, so the page's stand-in can fade out. */
   lobbyStageReady: boolean
@@ -1205,6 +1213,12 @@ export interface EngineSession {
   /** The engine has drawn the Backpack's avatar in its preview, so the page can open its hole onto it
    *  (or the wait for it ran out). False while the preview is closed. */
   avatarPreviewReady: boolean
+  /** The passport's avatar, which the scene draws (see PassportPreviewRequest): `send` passes its messages
+   *  on, and `state` is the scene's latest word on the avatar it was asked for. */
+  passportPreview: {
+    send: (msg: PassportPreviewMessage) => void
+    state: { id: number; state: 'ready' | 'failed' } | null
+  }
   /** The persisted home destination the lobby's landing card shows (null before the engine knows). */
   homeScene: () => { realm: string | null; parcel: string; pinned: boolean } | null
   /** Post-jump-in Places picker: choose where to spawn (or null to skip → Genesis Plaza). False
@@ -1675,7 +1689,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const [catalogItems, setCatalogItems] = useState<Wearable[]>([])
   const [catalogTotal, setCatalogTotal] = useState(0)
   const [catalogLoading, setCatalogLoading] = useState(false)
+  const [catalogFailed, setCatalogFailed] = useState(false)
   const catalogReqId = useRef(0)
+  const lastCatalogQuery = useRef<CatalogQuery | null>(null)
   const [equippedWearables, setEquippedWearables] = useState<Wearable[]>([])
   const [bodyShape, setBodyShape] = useState<string | undefined>(undefined)
   const [forceRender, setForceRenderState] = useState<string[]>([])
@@ -2383,6 +2399,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           if (msg.catalog === 'wearables' && msg.requestId === catalogReqId.current) {
             setCatalogItems(msg.items)
             setCatalogTotal(msg.total)
+            setCatalogFailed(msg.failed)
             setCatalogLoading(false)
           }
           break
@@ -2697,6 +2714,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           break
         case 'signinStageReady':
           setSigninStageReady(true)
+          break
+        case 'passportPreviewState':
+          setPassportPreviewState({ id: msg.id, state: msg.state })
           break
         case 'avatarPreviewReady':
           previewReadyFallback.clear()
@@ -3545,6 +3565,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       .catch((e: unknown) => console.warn('[hud] /time failed:', e))
   }, [])
   const toggleSkybox = useCallback(() => exclusive(setSkyboxOpen), [exclusive])
+  const closeSkybox = useCallback(() => setSkyboxOpen(false), [])
   const setSkyboxHours = useCallback(
     (hours: number) => {
       setSkyboxHoursState(hours)
@@ -4251,6 +4272,11 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const rotatePreview = useCallback((degrees: number) => {
     driverRef.current?.send({ kind: 'previewRotate', degrees })
   }, [])
+  const [passportPreviewState, setPassportPreviewState] = useState<{ id: number; state: 'ready' | 'failed' } | null>(null)
+  const sendPassportPreview = useCallback((msg: PassportPreviewMessage) => {
+    driverRef.current?.send(msg)
+  }, [])
+  const passportPreview = useMemo(() => ({ send: sendPassportPreview, state: passportPreviewState }), [sendPassportPreview, passportPreviewState])
   const turnLobbyAvatar = useCallback((degrees: number) => {
     driverRef.current?.send({ kind: 'previewRotate', degrees, stage: 'lobby' })
   }, [])
@@ -4263,9 +4289,13 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [])
   const queryCatalog = useCallback((q: CatalogQuery) => {
     catalogReqId.current += 1
+    lastCatalogQuery.current = q
     setCatalogLoading(true)
     driverRef.current?.send({ kind: 'catalogQuery', catalog: 'wearables', requestId: catalogReqId.current, ...q })
   }, [])
+  const retryCatalog = useCallback(() => {
+    if (lastCatalogQuery.current != null) queryCatalog(lastCatalogQuery.current)
+  }, [queryCatalog])
   // A page the bridge never answers (or no engine) reads as a failed one.
   const queryGifting = useCallback(
     async (q: GiftingQuery): Promise<GiftingPageMessage> =>
@@ -5510,6 +5540,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
 
   return {
     phase,
+    playSound: playUiSound,
     playerReady,
     lobbyStageReady,
     signinStageReady,
@@ -5519,6 +5550,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     homeScene,
     avatarPreviewRect,
     avatarPreviewReady,
+    passportPreview,
     pickDestination,
     welcome: {
       terms: welcome?.terms ?? false,
@@ -5615,6 +5647,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     skybox: {
       open: skyboxOpen,
       toggle: toggleSkybox,
+      close: closeSkybox,
       hours: skyboxHours,
       progressing: skyboxProgressing,
       sceneLocked: skyboxSceneLocked,
@@ -5631,7 +5664,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     emotes: { list: emotes, open: emotesOpen, toggle: toggleEmotes, play: playEmote, equip: equipEmote },
     queryGifting,
     backpack: {
-      list: catalogItems, total: catalogTotal, loading: catalogLoading, query: queryCatalog,
+      list: catalogItems, total: catalogTotal, loading: catalogLoading, failed: catalogFailed, query: queryCatalog, retry: retryCatalog,
       equipped: equippedWearables, open: backpackOpen, toggle: toggleBackpack, bodyShape, colors: avatarColors, setColor: setAvatarColor, equip: equipWearables, saveError, retrySave, revertSave, preview: previewWearables, focus: focusPreview, stage: stagePreview, emote: emotePreview, rotate: rotatePreview, zoom: zoomPreview, forceRender, setForceRender,
       outfits: outfits.outfits, outfitSlots: extraOutfitSlots ? 10 : 5, outfitsLoaded, outfitOperation, outfitEquipping, warnAboutClearingExtraOutfits,
       saveOutfit, deleteOutfit, outfitError, dismissOutfitError, equipOutfit, previewOutfit, restoreOutfitPreview,

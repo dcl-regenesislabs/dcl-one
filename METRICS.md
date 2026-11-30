@@ -190,16 +190,18 @@ On 2026-11-27, a release build timed
 `ChainIndex::publish` hook and catalogue writes. PostgreSQL 17.6 ran on an
 Apple M5 Pro with 48 GiB RAM, `fsync=on`, 128 MiB shared buffers, 4 MiB
 `work_mem` and the application's 60-second statement timeout.
-[Measured revision](https://github.com/decentraland/dcl-one/pull/2603/commits/88f590015d899d3401f6951a4d6bdd27cdd4c027)
+The measured source was `88f590015d899d3401f6951a4d6bdd27cdd4c027`.
+The cutover landed in [#2603](https://github.com/decentraland/dcl-one/pull/2603)
+as squash commit `0e2775bce098799db4a596a24845da51f191b417`.
 
 The synthetic event log used the public collections subgraphs' fixed-block
 catalogue captures on Polygon at 98,002,177 and Ethereum at 26,499,473. It
 preserved contract and item counts, the mint-count distribution per item,
 metadata, and current roles. Event positions and historical changes were
-generated. Polygon had 6,196 collections, 11,986 items, 5,281,272 Issue rows
+generated. Polygon had 6,196 collections, 11,986 items, 5,281,272 `issue` rows
 and 62,188 other events, including grants for all 182 observed item minter
-pairs. Ethereum had 42 collections, 438 AddWearable rows, 73,506 Issue rows
-and 52 ownership events. The shared event table and indexes occupied about
+pairs. Ethereum had 42 collections, 438 `add_item` rows, 73,506 `issue` rows
+and 52 `ownership_transferred` rows. The shared event table and indexes occupied about
 1.5 GiB. Each successful publication produced the expected row counts and
 total supplies with zero pending collections.
 
@@ -211,10 +213,12 @@ total supplies with zero pending collections.
 | Ethereum, replace a mirror-sized copy, three runs | 22.4–25.0 ms | 18.4–21.2 ms | 18.3–21.1 ms |
 | Polygon, larger edit and minter history, three runs | 2.180–3.261 s | 2.175–3.257 s | 2.175–3.257 s |
 
-The heavier Polygon fixture kept the same mint and output counts. It added
-20 metadata edits per item and 500 former finite item minters, bringing it
-to 302,908 non-Issue events. The allowance replay matched 451,844 more
-of the existing Issue rows. In the ordinary Polygon replacement runs, the observed
+The heavier Polygon fixture kept the same 5,281,272 `issue` rows and the
+same output counts. It added 20 metadata edits per item and grants and
+revocations for 500 former finite item minters, bringing the number of
+events other than `issue` to 302,908. The finite-minter replay joined
+451,844 additional rows from the existing mint history. In the ordinary
+Polygon replacement runs, the observed
 `RowExclusiveLock` holds on `shop.collections` and `shop.items` were
 0.39–0.57 s and 0.40–0.57 s. For Ethereum they were 7–8 ms and 8–11 ms.
 `pg_locks` was sampled every 2 ms plus query time. Competing same-row and
@@ -440,6 +444,39 @@ These single-execution SQL timings reflect the local cache state.
 Primary, secondary, and mixed rails returned byte-identical pairs of
 15 rows in both plan modes, including listing counts and prices.
 
+## Legacy catalogue listing sorts
+
+The reconstructed two-network fixture held 12,432 items, 5.50M NFTs,
+1.17M legacy orders and 70,648 live orders. The Rust builders ran on it
+in read-only snapshots at a fixed clock. Each request compared the
+previous full query with the per-item rank and the page details. Rows and
+exact totals matched for all 60 combinations: six filter sets, offsets
+0, 24, 37, 500 and 20,000, and both networks or Polygon alone.
+
+The full query checks NFT ownership for every live order. The rank checks
+each item's orders in sort order until one passes, and the details check
+every order of the 24 selected items:
+
+| Wearable or emote page, both networks | NFT lookups before | NFT lookups after |
+| --- | ---: | ---: |
+| Wearables, recently listed, on sale | 70,648 | 20,053 |
+| Wearables, recently sold, on sale | 70,648 | 936 |
+| Emotes, recently listed, on sale | 70,648 | 5,262 |
+
+| First page, both networks | Warm median before | Warm median after |
+| --- | ---: | ---: |
+| Wearables, recently listed, on sale | 231 ms | 212 ms |
+| Wearables, cheapest, on sale | 231 ms | 215 ms |
+| Wearables, recently sold, on sale | 226 ms | 97 ms |
+| Wearables, recently listed | 233 ms | 206 ms |
+| Emotes, recently listed, on sale | 212 ms | 106 ms |
+
+Each median uses four alternating executions per variant. Without the
+fence on the live Polygon orders, the emote rank reached orders per
+candidate through the contract index and filtered 575,718 rows. That
+page took 473 ms against 267 ms before. With the fence, every rank reads
+the 69,712 live Polygon orders once and joins them by hash.
+
 ## Unscoped legacy catalogue price ranking
 
 The two-network fixture added 438 Ethereum items, 217,358 NFTs, and
@@ -478,6 +515,23 @@ to zero. The initial custom EXPLAIN took 6.66 s for the full query and
 Each p95 uses 20 warmed, alternating executions per variant. Under both
 plan modes, the rows and totals matched at offsets 0, 37, 500, and 15,000.
 The first two offsets used a proved price prefix.
+
+## Unified catalogue primary item page
+
+The synthetic two-network catalogue held 5.50M NFTs, 69,712 live resale
+trades, 9,131 live primary trades, and an equal number of expired trades.
+The grouped primary page with 12 items sorted by newest used to verify
+69,712 NFT owners before rejecting the resale rows. Applying the listing
+kind to the open-trade read eliminated those lookups. The initial custom
+EXPLAIN took 7.42 s with both trade kinds and 0.95 s with primaries alone.
+
+| Prepared primary page | Warm median before | Warm median after |
+| --- | ---: | ---: |
+| Custom plan | 5.07 s | 0.62 s |
+| Generic plan | 4.67 s | 0.63 s |
+
+Each median uses six alternating executions per variant. The full rows
+and totals matched at offsets 0, 12, 480, and 20,000 in both plan modes.
 
 ## Latest sale per token
 

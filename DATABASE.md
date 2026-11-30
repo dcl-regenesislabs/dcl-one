@@ -2700,6 +2700,13 @@ A wallet-filtered sale with an unresolved seller withholds a response only when 
 
 The published sales readers use a 10-second PostgreSQL statement timeout. Recent unfiltered pages select asset keys in timestamp order and obtain the count from published daily rollups. Wallet lookups use indexes on the buyer, seller, payment beneficiary and collection item before enrichment. Filtered sales and proceeds pages cap the returned total at 5,000 or 25,000 for the requested page window. Sorting proceeds and checking unresolved seller evidence may still scan the seller's history. Seller summaries and store totals include the entire published history in scope.
 
+**The trending signal.** `/v1/trendings`, `/v3/catalog/trending`, `/v3/catalog/creators`, the trending floor of `/v3/catalog/suggested` and the collection tiebreak of `/v3/catalog/suggest` rank on recent sales. On a node that serves the mainnet sales index (`MARKETPLACE_SALES_INDEX_ENABLED` on a mainnet node) they read them from the published history (`market::trending_sales`), on the route's own catalogue snapshot, as below. Elsewhere (a testnet, or the index off) they keep the collections subgraphs' `sales`: both readers required, 10-minute memo, the same window, cap and order, read with no connection held before the page's read. So a mainnet node with every subgraph URL unset reads only the native index, and a testnet node is unchanged.
+- Both networks' sales publications must be valid and fresh. Otherwise the route answers `503 sales-index`. It checks the publications' deadline again when it answers, after the page read on the signal (a memoized ranking included), and answers the same once one has expired. The suggest tiebreak only drops.
+- Per network, Ethereum first, the read takes the newest 1,000 sales after midnight UTC `days` ago, within the published block, latest log first within a block.
+- A sale counts when it sold a catalogue item (no LAND, estate or NAME) at a positive price in the network's MANA, through the CollectionStore, a legacy order or a bid. An Ethereum v1 resale has a token ID, not an item ID, in the ledger: its item is the chain-1 catalogue item named by the token's latest `Issue` at or before the sale (the collection's URN and the Issue's wearable ID), as the historical holdings read it.
+
+These are the rows the collections subgraphs' `sales` held, read their way. The off-chain marketplace's trades and NAME registration fees are left out. These reads run on the catalogue read, under its statement bound, not the 10-second bound above. Each network's read walks `sale_execution_read_time` newest first, which leads with the time and so passes the other network's executions too, and stops at the cap. A network with fewer qualifying sales than the cap reads its whole window. On a production-shaped year (20,000 Polygon executions, trades included, and 6,000 Ethereum ones, mostly LAND and NAME), a read took 6 to 10 ms on Polygon and 1 to 17 ms on Ethereum, the widest being Ethereum over 365 days. On a node with the native signal, the search suggest's tiebreak reads sales only when the query matches a collection, and then reads them on the request's own snapshot every time. Nothing is memoized, so the counts are exactly what that snapshot's sales publications and catalogue hold: 6 to 17 ms per network, as measured above. It checks the sales publications first, so a withdrawn or stale publication drops the tiebreak. The window's start is taken once per request and bounds the read. A dropped tiebreak is logged unless the history is merely unavailable (`503 sales-index`) or the fault was already logged (a 500). The creators ranking is memoized under each network's published height and generation as well as the catalogue copy, so neither an advance nor a replaced history serves a ranking of sales outside the request's snapshot; a warm ranking still checks the publications. The suggest tiebreak reads under a savepoint, so a failed read leaves the snapshot usable.
+
 `/v1/owners/top` ranks a creator's current holders using the NFT folds and current item and collection metadata. Both mainnet sales publications must be ready. The same snapshot supplies MANA spend from the published sales of the creator's items. Ethereum v1 Issue logs identify an item within its collection and Polygon v2 token IDs encode the item ID. The query aggregates and ranks holders before paging, within a five-second statement timeout. The 30-second page cache is keyed by both NFT publications, the sales generations and heights, and the metadata proofs, including native catalogue projection generations and heights. Every request rechecks the publications on its snapshot. One cold owner-ranking request can run concurrently on its own permit. `/v1/items` reads distinct pickers for the returned item IDs using `picks_item_idx`. Picks by the same wallet on multiple lists count once.
 
 Accounts, rankings and volume cache successful answers for 30 seconds across append-only advances. Each request checks the current publication and auxiliary sources in one snapshot. A rewind, replaced source identity, backfilled history or correction to a published sale changes the cache key. A withdrawn or expired required publication returns HTTP 503 even for a cached query. Warm hits bypass the query limits. Cold accounts and other analytics have separate limits of one and two concurrent reads. Sales pages have four. Seller summary, store stats, proceeds and the sales leg of activity share four slots. A request waits up to 250 milliseconds for a seller slot before opening the read transaction. Excess read requests receive HTTP 503. Activity logs when the wait expires and returns its available legs. The accounts address selector accepts up to 50 distinct wallets. Creator rankings check the items and Polygon collections catalogue copies and the Polygon collection log in the published sales snapshot. Each mirror's freshness budget and the index publication deadlines bound cached answers.
@@ -3766,6 +3773,27 @@ means there are no matching providers. The index exposes on-chain slot
 availability as the maximum less consumed slots. Publish reservations and
 submission state still belong to the service that processes the submission.
 
+`GET /lambdas/third-party-integrations` lists approved providers.
+`GET /lambdas/third-party-integrations/providers/{id}` reads one
+provider and includes its decimal slot counters, including for an unapproved
+provider. Both routes use the API reader's served chain from `ETH_NETWORK`
+to select the native Polygon registry on chain 137. Without a configured
+registry subgraph, a disabled index, unavailable publication or database
+query error returns `503 third-party-registry-index` with `Retry-After: 60`.
+A configured `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` can serve either read
+when native data is unavailable. The by-ID route asks the subgraph for the
+requested ID and calculates available slots from its two unsigned decimal
+counters. A failed read or invalid counter from the subgraph returns 502.
+The native response reports the registry's approval flag. The fallback
+reports the subgraph's `isApproved` field, which is false on provider
+creation while the root is empty.
+[Subgraph provider mapping](https://github.com/decentraland/tpr-graph/blob/53b3e068b02a9f26031c904c8b5821c80b8684e7/src/modules/ThirdParty/index.ts).
+
+A current registry with no approved providers returns `200 {"data":[]}` on
+the list. A registry with no matching ID returns 404 on the by-ID route.
+Sepolia/Amoy uses the same empty and missing responses when no registry
+subgraph is configured.
+
 ## Collections index
 
 The Polygon `collections` walk (`MARKETPLACE_COLLECTIONS_INDEX_ENABLED`, enabled
@@ -3957,35 +3985,41 @@ publication, an event-free one included, restores it. It is absent only
 until then. It never holds the publication. On mainnet every one of the
 438 items has a representation.
 
-A publication projects Ethereum when an event was walked past the block its
-rows stand at, or none stand. It then rebuilds the network's rows, about 480,
-from the whole log; otherwise it writes nothing. Each process or lease
-rebuilds them at every publication, whatever was walked, until one that
-rebuilt them has committed (`ChainIndex::published`, which
-`chain_walk::close` calls after the commit). A change to the fold or a
-re-pinned vendored file therefore reaches the rows, and a publication rolled
-back (a failed close included) leaves the next one to rebuild. A rebuild
-also publishes the v1 royalty catalogue (`shop.v1_royalty_collection`,
-`shop.v1_royalty_item`) from the rows it wrote, through
-`shop.publish_v1_royalty_catalogue`, as a completed Ethereum mirror pass
-does. While the index owns Ethereum and its projection stands, the sales
-summary's v1 royalty attribution reads that copy in place of the mirror's
-pass markers.
+An Ethereum walk starts with its `rebuilt` flag false. While the flag is
+false, every publishing attempt rebuilds the catalogue from the whole
+log, even on an event-free pass. Only the post-commit
+`ChainIndex::published` callback sets the flag. A new process or lease
+starts a fresh walk instance, as does an interrupted or panicked
+attempt whose state is discarded. A failed pass or mid-walk divergence
+withdrawal clears the flag through `abandon()`. A rewind also invalidates
+the stored projection height. A publication rebuilds when that height
+is absent or an event was walked past it. Otherwise, once the flag is
+set, an event-free publication leaves the rows in place.
 
-**Projection.** A network the operator hands the index
-(`MARKETPLACE_COLLECTIONS_INDEX_OWNS`: `matic`, `ethereum` or empty,
-independent of `MARKETPLACE_MIRRORS_ENABLED`) is projected. When a pass
-publishes its fold, the projection writes the network's catalogue rows from
-the log (and, on Polygon, the creation reads) in the transaction that
-publishes it (`chain_walk::mark_folded`, through
-`ChainIndex::publish`), fenced by the walk's owner. A reader's snapshot
-therefore sees the rows, the block they stand at and the publication
-together, and a pass that does not publish projects nothing. Without that
-setting the walk keeps its log alone, whatever the mirror switch says. `shop.collection_projection`
-holds one row per network:
-- `owned_at` is set in the transaction of the first projection. From then
-  the projection is the only writer of the network's rows in both tables. A
-  hand-back clears it.
+A rebuild also publishes the v1 royalty catalogue
+(`shop.v1_royalty_collection`, `shop.v1_royalty_item`) from the rows it
+wrote, through `shop.publish_v1_royalty_catalogue`, as a completed
+Ethereum mirror pass does. While the index owns Ethereum and its
+projection stands, the sales summary uses that proof for v1 royalties.
+
+**Projection.** A native writer projects the networks in its effective
+`MARKETPLACE_COLLECTIONS_INDEX_OWNS` list, independently of
+`MARKETPLACE_MIRRORS_ENABLED`. The list can include both networks, one
+network, or be explicitly empty. The mainnet mirror posture supplies the
+default. The projection writes the network's catalogue rows from the
+log and the Polygon creation reads in the transaction that publishes
+the fold (`chain_walk::mark_folded` and `ChainIndex::publish`). The
+walk's owner fences the transaction. Readers see the rows, their
+projection height and the publication together. A walk outside the
+ownership list keeps logging events without projecting them.
+`shop.collection_projection` holds one row per network:
+- `owned_at` is set in the transaction of the first projection, even when
+  Polygon still has unresolved collection creations and commits with
+  `pending > 0`. The mirrors then skip that network and the catalogue
+  gate refuses reads that need it until a publication clears the pending
+  count. The NFT and sales address loads can use a standing projection
+  in the meantime. The projection's address set omits new contracts
+  still waiting for their creation reads. A hand-back clears ownership.
 - `projected_through` is the block the rows stand at.
 - `pending` counts the walked collections without a row at that block,
   waiting for their creation read. The catalogue is complete only at 0.
@@ -4117,6 +4151,18 @@ eligible items. The reader then loads all listing details for the selected
 item keys on the same snapshot. If the prefix cannot prove the page,
 the reader uses the full query. The `catalog price prefix evaluated`
 debug event records whether the proof covered the page on a cache miss.
+
+For the v1 `recently_listed` sort and the on-sale `cheapest` and
+`recently_sold` sorts, eligible shallow pages that include Polygon
+select the filtered catalogue keys first. The reader groups live Polygon
+orders by contract and the item ID encoded in the folded NFT token ID.
+For each item it checks orders in rank order until one passes the same
+ownership and published-fold predicates as the full book. That order
+establishes the newest listing, cheapest listing or resale existence,
+respectively. The item rank and count use that evidence with the existing
+mint rules. Ethereum uses its full legacy order leg. The selected page
+gets complete listing fields in the same snapshot.
+
 V2 combines the legacy counts and prices with backed v3 resales. A v3
 resale needs published NFT ownership even when the legacy book is withheld.
 Polygon mainnet uses the folded item ID without the collection publication.
@@ -4139,14 +4185,16 @@ The transaction holds a pooled connection, so a reader never waits on
 anything else while it holds it:
 - pool work that reads no catalogue row runs before the transaction opens or
   after it is released; what does read the catalogue reuses the transaction;
-- a route with an external call (the sales reader's subgraph query, the
-  EIP-1654 signer check) first opens a short read for the gate and its page
-  memo, so a refusal or a warm page answers at once. On a miss it releases
-  the read for the call, then opens it again, checking readiness again, and
-  reads the whole page on that read (the suggested feed rebuilds its personal
-  rows there too) and files it under the copy that read saw. The answer's
-  `as_of` comes only from the reads that supplied its rows: the short read on
-  a warm page, the final read on a miss;
+- a route with an external call (the EIP-1654 signer check, or, without the
+  mainnet sales index, the trending readers' subgraph query) first opens a
+  short read for the gate, so a refusal answers at once. It then releases
+  the read for the call, opens it again, checking readiness again, and reads
+  the whole page on that read. The answer's `as_of` comes only from the read
+  that supplied its rows;
+- with the mainnet sales index, the trending readers read their sales signal
+  on the catalogue read itself (see "The trending signal"). The creators ranking checks its gate, the
+  sales publications and its memo on one read, and ranks on that read on a
+  miss;
 - a request never waits on another's memo fetch while it holds the
   connection.
 
@@ -4298,72 +4346,146 @@ they predate the live window.
 
 ### Mainnet catalogue cutover
 
-On the mainnet mirror posture the collections index takes `matic,ethereum`
-by default. The collections and items jobs mirror each network until the
-index publishes its ownership. A start or stop block override excludes
-that network from default ownership. An explicit list can keep either
-network mirrored. Both collections subgraph URLs also serve direct readers
-such as `/v1/trendings`, and `/v1/owners` on a node that does not walk the
-NFT index. They stay configured after the
-projection takes over. Sepolia and Amoy keep both mirrors. Island and
-journey leave ownership empty and their mirrors off.
+The mainnet mirror posture defaults to `matic,ethereum` with the
+collections index enabled for the mainnet chain pair. A start or stop
+block override in the environment excludes its network from the default
+list. Sepolia and Amoy keep both
+mirrors. Island and journey leave ownership empty and their mirrors off.
 
-Until a configured native network first publishes, a scoped or combined
-read needs the mirror proof for that network. A read without its required
-mirror copy returns `503 collections-index`. A priced read also needs the
-items pass within its money budget.
+Once `shop.collection_projection.owned_at` is set, bounding or disabling
+the walk or removing the network from `MARKETPLACE_COLLECTIONS_INDEX_OWNS`
+leaves database ownership in place. Until hand-back, keep the network
+in every running writer's ownership list or stop its collections walk
+on every writer. A walk that keeps publishing outside the ownership
+list advances `folded_block` while `projected_through` stays behind.
+The mismatch makes the catalogue gate refuse the network for every
+purpose, including descriptive reads. The mirrors continue to skip
+the network while ownership stands.
+
+When the walk is stopped, descriptive reads can serve a standing fold
+at any age. Priced and authorizing reads require freshness, and a
+rewind can withdraw readiness for every purpose.
+
+A separate API reader uses the committed database ownership of each
+network. While a network is unowned, the reader uses its own effective
+collections settings to decide whether that network is awaiting takeover.
+A reader that still expects native ownership can refuse a request with
+`503 collections-index` for a missing takeover proof even while the
+writer is warming with an empty ownership list, or after hand-back.
+A configured native network can use an existing complete mirror pass
+bound to the served chain before its first projection. Each requested
+mirror needs that proof, including an empty copy. Priced reads also
+need a fresh items pass. Once ownership commits, catalogue reads that
+need that network follow the native publication.
+
+The lambdas catalogue can read a configured collections subgraph when
+the local mirror gate refuses and the snapshot has no owned networks
+and the reader expects no native takeover in the request's scope. A
+reader whose ownership settings differ from the writer's can therefore
+lose this fallback before takeover or after hand-back. A failed database
+snapshot also prevents fallback.
+
+On processes serving the direct subgraph reads, configure both
+`ETH_COLLECTIONS_SUBGRAPH_URL` and `MATIC_COLLECTIONS_SUBGRAPH_URL`
+even after catalogue ownership commits. Both URLs supply the `/v1/owners`
+path on a node without the native NFT reader, and the trending readers'
+sales signal (`/v1/trendings`, `/v3/catalog/trending`, `/v3/catalog/creators`,
+the suggested floor and the suggest tiebreak) on a node without the mainnet
+sales index. These calls can require the URLs with
+`MARKETPLACE_MIRRORS_ENABLED=false`. A missing URL can return a named
+503 at request time even when local catalogue reads work. The mirror
+posture validates each network separately. Subject to its bounded
+replay check, it allows a blank collections URL for a network configured
+to project natively or when mirror jobs are disabled.
+
+For a startup check on direct reads, prefer a warning when the effective
+configuration has no source. The route's named 503 leaves the local
+catalogue and unrelated routes available. Reserve startup refusal for
+invalid writer posture, such as a required mirror with no URL.
 
 **Before switching an existing database**
 
 1. Run the owner-aware NFT and sales walkers on the database before handing
    over the catalogue. To warm the collections walks with the mirror still
-   serving, explicitly set `MARKETPLACE_COLLECTIONS_INDEX_OWNS=` and
-   `MARKETPLACE_MIRRORS_ENABLED=true`. Preserve the two previous subgraph
-   URLs if the deployment overrides them.
+   serving, explicitly set `MARKETPLACE_COLLECTIONS_INDEX_OWNS=` on
+   every writer, including standby writers, and enable
+   `MARKETPLACE_MIRRORS_ENABLED=true` on the mirror workers. Keep the
+   subgraph URLs that supply those mirrors. Align the API readers'
+   effective ownership lists with the warming settings.
 2. Verify `shop.chain_cursor` rows for `indexer='collections'` and the
    networks being handed over. Polygon is chain 137 from block 15,202,000.
    Ethereum is chain 1 from block 8,828,687. Each cursor needs full history,
    a published `folded_block` and `folded_at`, and no quarantine or detected
-   divergence. Ethereum's first walk takes about 37 minutes of back-to-back
-   passes. See [the measured replay](METRICS.md#ethereum-collections-v1-first-walk).
+   divergence. Check that each required `shop.mirror_state` pass on the
+   warmed catalogue has a non-null `last_complete_pass_at` and the right
+   `chain_id`. A legacy pass with a null chain ID needs a new complete
+   pass before it can serve during takeover. If the mirrors stop
+   refreshing during the switch, a stored items pass can age out for
+   priced reads before the first publication. Ethereum's first walk
+   takes about 37 minutes of back-to-back passes.
+   See [the measured replay](METRICS.md#ethereum-collections-v1-first-walk).
 3. Pause automatic releases of the catalogue writers for the cutover
-   window. Stop the catalogue writers sharing the database and use the
-   same ownership list on each replacement writer. Set
-   `MARKETPLACE_COLLECTIONS_INDEX_OWNS=matic,ethereum`, or let the
-   mainnet mirror posture choose it. Keep both collections subgraph URLs
-   for direct reads. Keep the replacement writers running through the
-   first publication on every network being handed over.
+   window. Stop the catalogue writers sharing the database. Set the same
+   explicit `MARKETPLACE_COLLECTIONS_INDEX_OWNS` list on every writer
+   and standby that could publish, including processes with mirrors
+   disabled. For a two-network takeover, set it to `matic,ethereum`.
+   Align readers that expect native ownership before resuming traffic
+   through them. Keep the URLs required by any direct reads still in use.
+   Keep the replacement writers running through the first publication on
+   every network being handed over.
 4. Check ownership and publication for every network being handed over.
    Edit the `VALUES` list to match the cutover scope. A network still
    appears if its cursor or projection row is missing.
 
    ```sql
-   SELECT selected.network, c.chain_id, p.owned_at, p.projected_through,
-          c.folded_block, c.folded_at, c.full_history,
-          c.quarantined_at, c.diverged_at, p.pending, p.generation
-   FROM (VALUES ('ethereum'), ('matic')) AS selected(network)
+   SELECT selected.network, selected.expected_chain_id, c.chain_id,
+          p.owned_at, p.projected_through, c.folded_block,
+          c.folded_at AS folded_at_utc,
+          now() - (c.folded_at AT TIME ZONE 'UTC') AS publication_age,
+          c.full_history, c.quarantined_at, c.diverged_at, p.pending, p.generation,
+          c.last_block,
+          CASE WHEN c.folded_block IS NOT NULL THEN EXISTS (
+              SELECT FROM shop.collection_event e
+              WHERE e.network = selected.network
+                AND e.block_number > c.folded_block AND e.block_number <= c.last_block
+          ) END AS walked_past
+   FROM (VALUES ('ethereum', 1), ('matic', 137)) AS selected(network, expected_chain_id)
    LEFT JOIN shop.collection_projection p ON p.network = selected.network
    LEFT JOIN shop.chain_cursor c ON c.network = selected.network AND c.indexer = 'collections'
    ORDER BY selected.network;
    ```
 
-   Resume automatic releases once each handed-over network has
-   `owned_at` set, `chain_id` 137 on Polygon or 1 on Ethereum, full
-   history, and no quarantine or divergence. Check that `folded_at` is
-   within the last 30 minutes, `projected_through = folded_block`, and
-   `pending = 0`. Compare the chain-bound collection
-   counts at a common height, check catalogue and royalty reads, and
-   confirm the NFT and Polygon sales cursors advance. Check that badge
-   sales runs and the mirrors skip the owned networks.
+   Before resuming automatic releases, check that each handed-over
+   network has `owned_at` set, the expected chain ID, full history, and
+   no quarantine or divergence. Require `projected_through = folded_block`
+   and `pending = 0`. PostgreSQL stores `folded_at` as a timestamp without
+   time zone in UTC. Priced and authorizing reads allow a publication
+   age up to 30 minutes and up to 10 minutes of clock skew ahead.
+
+   Exercise a valid signed check on `POST /shop-api/v1/import-checks`.
+   While `walked_past` is true, expect a catalogue readiness refusal.
+   Retry once the outstanding events publish. A higher `last_block`
+   on its own is fine when there are no intervening catalogue events.
+
+   In one `REPEATABLE READ, READ ONLY` transaction, record the projection
+   height and count rows in `shop.collections` and `shop.items` for its
+   `network` and `chain_id`. Compare the counts with the warmed
+   catalogue at the same chain and block. Use a warmed mirror capture
+   pinned at that height or obtain a fixed-block capture of its upstream
+   for the recorded height. A mirror pass's wall-clock time gives no
+   common height for a count comparison. Check catalogue and royalty
+   reads, confirm the NFT and Polygon sales cursors advance, and check
+   that badge sales runs and the mirrors skip the owned networks. Resume
+   automatic releases after those checks pass.
 
 **While the first projection runs**
 
 The publishing transaction locks the collections cursor row and takes
-the network's exclusive catalogue advisory lock. On Ethereum, the first
-publication after a process starts, a lease changes or a pass fails locks
-any existing projection row to invalidate it before taking the advisory
-lock. The replacement rows, ownership and publication commit together
-with Ethereum's v1 royalties.
+the network's exclusive catalogue advisory lock. On Ethereum, a
+publishing attempt with `rebuilt` false locks any existing projection
+row to invalidate it before taking the advisory lock. The replacement
+rows, ownership and publication commit together with Ethereum's v1
+royalty catalogue.
 A mirror-sized fixture took 1.270–1.314 s on Polygon (6,196 collections
 and 11,986 items) and 22–25 ms on Ethereum (42 collections and 438 items).
 Both probes waited about 1.27–1.31 s on Polygon and 18–21 ms on
@@ -4387,11 +4509,37 @@ the projection again from that log. The heavier Polygon retry took
 2.167 s.
 
 If publication is still running after two minutes, leave automatic releases
-paused. Find the publisher's transaction in `pg_stat_activity` and inspect
-its blockers with `pg_blocking_pids(pid)`. If aborting the switch, stop all
-catalogue writers sharing the database and confirm their transactions have
-ended before running the query in step 4. Use the committed `owned_at`
-value separately for each selected network.
+paused. From a database session with access to the writers' activity,
+look for the publishing backend. This query shows transactions using the
+catalogue lock, including waiters, and transactions whose current or last
+statement touches the cursor or projection. Edit the chain IDs to
+match the cutover. Use the writer's application name or logs to confirm
+which candidate is publishing.
+
+```sql
+SELECT a.pid, a.application_name, a.xact_start, a.state,
+       a.wait_event_type, a.wait_event, l.objid AS chain_id,
+       l.mode, l.granted, pg_blocking_pids(a.pid) AS blockers, a.query
+FROM pg_stat_activity a
+LEFT JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'advisory'
+    AND l.classid = 1668246636 AND l.objid IN (1, 137) AND l.objsubid = 2
+WHERE a.datname = current_database() AND a.pid <> pg_backend_pid()
+  AND a.xact_start IS NOT NULL
+  AND (l.pid IS NOT NULL OR a.query ILIKE '%UPDATE shop.chain_cursor%'
+                         OR a.query ILIKE '%shop.collection_projection%')
+ORDER BY a.xact_start, a.pid;
+```
+
+Use the publisher's `blockers` array to find the sessions delaying it.
+A mirror page with an ungranted `ShareLock` on the same catalogue key
+and the publisher in its own `blockers` array is queued behind the
+publication. A mirror page holding a granted share lock and listed in
+the publisher's array can delay the publisher.
+
+If aborting the switch, stop all catalogue writers sharing the database
+and confirm their transactions have ended before running the query in
+step 4. Use the committed `owned_at` value separately for each selected
+network.
 
 - If `owned_at` is null, restore that network's pre-cutover mirror settings
   and leave it out of the explicit `MARKETPLACE_COLLECTIONS_INDEX_OWNS`
@@ -4411,13 +4559,17 @@ the opposite order when invalidating the row. Run hand-back only after
 ownership has committed and all catalogue writers have stopped and their
 transactions have ended.
 
-1. Stop the catalogue writers and wait for their transactions to end.
-   On each writer, explicitly set `MARKETPLACE_COLLECTIONS_INDEX_OWNS`
-   to the networks that stay owned,
-   or to an empty value if neither stays owned. Enable
-   `MARKETPLACE_MIRRORS_ENABLED=true` and restore the handed-back network's
-   subgraph URL. Unsetting an explicitly blank URL restores the default
-   under the mirror posture.
+1. Stop every catalogue writer, including standby writers that could
+   acquire a lease, and wait for their transactions to end. On each
+   writer set the same explicit `MARKETPLACE_COLLECTIONS_INDEX_OWNS`
+   list of networks that stay owned, or an empty value if neither
+   stays owned. A writer left on the mainnet posture default can reclaim
+   a handed-back network on its next publication, even with mirrors
+   disabled. On the mirror workers, enable
+   `MARKETPLACE_MIRRORS_ENABLED=true` and set the handed-back network's
+   collections subgraph URL explicitly. Align the readers' effective
+   ownership lists too, so they apply the mirror rule after hand-back.
+   Keep the URLs required by direct subgraph reads on those readers.
 2. Before restarting, run this transaction. It takes the exclusive
    catalogue lock and removes the network's rows, pass markers and ownership
    together. For Ethereum, replace `'matic'` with `'ethereum'` and use `1`
@@ -4455,8 +4607,10 @@ transactions have ended.
 3. Restart the writers with the updated settings. The mirror's first
    complete collections pass admits the NFT and sales address loads again.
    Catalogue reads wait for their required collections and items passes.
-   On Ethereum, the hand-back clears the v1 royalty catalogue and the
-   mirror passes publish it again.
+   On Ethereum, the same transaction deletes `shop.v1_royalty_collection`
+   and `shop.v1_royalty_item`, removing the completed catalogue proof
+   used for Ethereum v1 royalty attribution in sales summaries. The
+   mirror passes publish that proof again.
 
 ## Auth API relay state workload
 

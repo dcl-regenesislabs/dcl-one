@@ -85,6 +85,7 @@ import {
 import { withUtm } from '@explorer-core/lib/utm'
 import { trustedCreditsManager, type TrustedManager } from './config'
 import { createLedger, STORAGE_REFUSED, type OperationRecord } from './ledger'
+import { readShellBalance, signedInBuyer } from './balance'
 import { createManaFlow, MANA_BALANCE_TIMEOUT_MS } from './manaFlow'
 import { seesMana, seesSplit } from './manaGate'
 import { splitEnvelope, splitExecution, type SplitSale } from '../../../shop/checkout/purchase/splitEvidence'
@@ -790,11 +791,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     move(op, state)
   }
 
-  const signedIn = (): { login: StoredLogin; buyer: string } | null => {
-    const login = deps.login()
-    if (!login || login.guest || loginExpired(login) || !login.identity.ephemeralIdentity.privateKey) return null
-    return { login, buyer: rootAddress(login.identity).toLowerCase() }
-  }
+  const signedIn = (): { login: StoredLogin; buyer: string } | null => signedInBuyer(deps.login())
   /** Requests signed by the current login, while it is `buyer`'s (or any, without one): never as another account. */
   const client = (buyer?: string | null): ShopClient =>
     svc.client(() => {
@@ -2460,12 +2457,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       flagsRead = null
     }))
 
-  const balance = async (): Promise<ShopBalance | null> => {
-    const who = signedIn()
-    if (!who) return null
-    const b = await svc.balance(who.buyer, client(who.buyer))
-    return { v: SHOP_PROTOCOL, credits: b.credits }
-  }
+  const balance = (): Promise<ShopBalance | null> => readShellBalance(deps.login, { client: svc.client, balance: svc.balance })
 
   /** One operation by id; with no id, the signed-in buyer's, newest first. */
   const status = async (params: unknown): Promise<ShopOperation | ShopOperation[] | null> => {

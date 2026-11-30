@@ -595,7 +595,7 @@ pub fn build_unified_listings_sql(
     clock: FeedClock,
 ) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, named_contracts(f), None);
+    let now_p = with_trades(&mut b, clock, named_contracts(f), f.base.listing_type);
     let inner = unified_inner(&mut b, f, rate, &now_p);
     let (where_clause, order, limit_p, offset_p) = outer_page_clauses(
         &mut b,
@@ -642,7 +642,7 @@ pub fn build_unified_items_sql(
     clock: FeedClock,
 ) -> Builder {
     let mut b = Builder::new();
-    let now_p = with_trades(&mut b, clock, named_contracts(f), None);
+    let now_p = with_trades(&mut b, clock, named_contracts(f), f.base.listing_type);
     let core = item_unified_core(&mut b, f, rate, &now_p);
     let (where_clause, order, limit_p, offset_p) =
         outer_page_clauses(&mut b, "d", &f.base, vec!["d.usd_wei > 0".to_string()]);
@@ -749,13 +749,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn related_limits_trade_proofs_to_the_requested_listing_type() {
+    fn feeds_limit_trade_proofs_to_the_requested_listing_type() {
         for (listing_type, predicate) in [
             (Some(ShopListingType::Primary), "= 'public_item_order'"),
             (Some(ShopListingType::Secondary), "= 'public_nft_order'"),
             (None, "IN ('public_item_order', 'public_nft_order')"),
         ] {
-            let query = build_related_items_sql(
+            let rate = ManaUsdRate::parse_usd_per_mana("0.02").unwrap();
+            let clock = FeedClock::unbounded();
+            let unified = UnifiedCatalogFilters {
+                base: ShopCatalogFilters {
+                    listing_type,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let related = build_related_items_sql(
                 "0xabc",
                 "1",
                 "wearable",
@@ -766,14 +775,20 @@ mod tests {
                     listing_type,
                     ..Default::default()
                 },
-                ManaUsdRate::parse_usd_per_mana("0.02").unwrap(),
-                FeedClock::unbounded(),
+                rate,
+                clock,
             );
-            let (_, listing_filter) = query.sql.split_once("WHERE t.type ").unwrap();
-            assert!(
-                listing_filter.starts_with(&format!("{predicate} AND t.expires_at")),
-                "{listing_type:?}: {listing_filter}"
-            );
+            for query in [
+                related,
+                build_unified_items_sql(&unified, rate, clock),
+                build_unified_listings_sql(&unified, rate, clock),
+            ] {
+                let (_, listing_filter) = query.sql.split_once("WHERE t.type ").unwrap();
+                assert!(
+                    listing_filter.starts_with(&format!("{predicate} AND t.expires_at")),
+                    "{listing_type:?}: {listing_filter}"
+                );
+            }
         }
     }
 

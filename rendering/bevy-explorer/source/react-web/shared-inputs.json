@@ -1067,6 +1067,14 @@
           "kind": "regular"
         },
         {
+          "name": "highlight.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "highlight.ts",
+          "kind": "regular"
+        },
+        {
           "name": "iconName.ts",
           "kind": "regular"
         },
@@ -1084,6 +1092,14 @@
         },
         {
           "name": "outfit.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "popularSearches.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "popularSearches.ts",
           "kind": "regular"
         },
         {
@@ -1112,6 +1128,38 @@
         },
         {
           "name": "sale.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchHistory.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "searchHistory.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionEvents.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionEvents.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionSeeds.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestionSeeds.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestions.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "suggestions.ts",
           "kind": "regular"
         },
         {

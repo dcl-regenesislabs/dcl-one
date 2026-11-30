@@ -1,0 +1,7 @@
+@layer dcl.components {
+  .root {
+    display: flex;
+    justify-content: center;
+    padding: 28px 0 8px;
+  }
+}

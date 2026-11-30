@@ -90,22 +90,36 @@
     text-align: start;
   }
 
-  .root[data-layout='drawer'][open] {
+  .root[data-layout='sheet'] {
+    inset: auto 0 0;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    max-height: 85dvh;
+    margin: 0;
+    padding: var(--dcl-space-16);
+    overflow-y: auto;
+    border-radius: var(--dcl-radius-lg) var(--dcl-radius-lg) 0 0;
+    background: var(--dcl-bg-surface);
+    text-align: start;
+  }
+
+  .root:is([data-layout='drawer'], [data-layout='sheet'])[open] {
     align-items: stretch;
     gap: 0;
   }
 
-  .root[data-layout='drawer'] > .close {
+  .root:is([data-layout='drawer'], [data-layout='sheet']) > .close {
     top: var(--dcl-space-24);
     right: var(--dcl-space-24);
   }
 
-  .root[data-layout='drawer'] > .body {
+  .root:is([data-layout='drawer'], [data-layout='sheet']) > .body {
     gap: var(--dcl-space-24);
   }
 
   /* The title's row is the close button's height; its end stays clear of the button. */
-  .root[data-layout='drawer'] .title:not([data-hidden]) {
+  .root:is([data-layout='drawer'], [data-layout='sheet']) .title:not([data-hidden]) {
     display: flex;
     align-items: center;
     min-height: var(--dcl-space-32);

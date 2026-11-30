@@ -39,7 +39,7 @@
   font-weight: 700;
 }
 
-.shop-summary__value .shop-amount {
+.shop-summary__value .shop-summary__mana {
   gap: 8px;
   font-size: inherit;
   font-weight: inherit;

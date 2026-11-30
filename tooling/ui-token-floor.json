@@ -757,7 +757,7 @@
   },
   "library/ui/components/Pager/Pager.module.css": {
     "primitives": 0,
-    "tokens": 9
+    "tokens": 21
   },
   "library/ui/components/PaginationDots/PaginationDots.module.css": {
     "primitives": 0,

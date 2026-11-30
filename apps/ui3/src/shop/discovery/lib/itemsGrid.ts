@@ -1,6 +1,6 @@
 import { t } from "@shop/discovery/intl";
 import { EMOTE_FILTER_DEFAULTS, emoteAttributes, type EmoteFilterState } from "@shop/discovery/lib/itemsGrid";
-import type { FilterChip } from "../components/FilterBar";
+import type { ShopFilterChip as FilterChip } from "@dcl/one-ui";
 
 export {
   dealsRequestedIn,

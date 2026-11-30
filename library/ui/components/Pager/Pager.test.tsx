@@ -80,14 +80,18 @@ describe('Pager', () => {
 
     it('draws a chevron in both arrows by default', () => {
       render(<Pager page={0} count={3} onChange={() => {}} />)
-      expect(screen.getByRole('button', { name: 'Previous page' }).querySelector('svg')).not.toBeNull()
+      expect(
+        screen.getByRole('button', { name: 'Previous page' }).querySelector('svg')
+      ).not.toBeNull()
       expect(screen.getByRole('button', { name: 'Next page' }).querySelector('svg')).not.toBeNull()
     })
 
     it('marks no page current when the current page is outside the pages', () => {
       render(<Pager page={12} count={9} onChange={() => {}} />)
       expect(screen.getByRole('button', { name: '9' })).not.toHaveAttribute('aria-current')
-      expect(screen.getAllByRole('button').filter((b) => b.hasAttribute('aria-current'))).toHaveLength(0)
+      expect(
+        screen.getAllByRole('button').filter((b) => b.hasAttribute('aria-current'))
+      ).toHaveLength(0)
     })
 
     it('names the landmark and the arrows as the caller says', () => {
@@ -123,5 +127,21 @@ describe('Pager', () => {
       render(<Pager variant="shop" page={8} count={9} onChange={() => {}} />)
       expect(screen.queryByText('...')).toBeNull()
     })
+  })
+})
+
+describe('the web catalogue pager', () => {
+  it('disables the outward arrow and keeps the first and last pages reachable', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <Pager variant="catalogue" page={0} count={40} onChange={onChange} />
+    )
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '40' }))
+    expect(onChange).toHaveBeenLastCalledWith(39)
+    rerender(<Pager variant="catalogue" page={39} count={40} onChange={onChange} />)
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    expect(onChange).toHaveBeenLastCalledWith(0)
   })
 })

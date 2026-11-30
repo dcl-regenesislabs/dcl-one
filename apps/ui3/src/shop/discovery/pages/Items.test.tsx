@@ -164,7 +164,7 @@ describe("the collectibles grid", () => {
     await screen.findAllByTestId("card");
     expect(lastUrl(client).searchParams.get("rarity")).toBe("epic");
     expect(lastUrl(client).searchParams.get("isSmart")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Sort by" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort by" }));
     fireEvent.click(within(screen.getByTestId("sort-select")).getByRole("option", { name: /cheapest/i }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("sort=price-asc"));
     await waitFor(() => expect(lastUrl(client).searchParams.get("sortBy")).toBe("cheapest"));
@@ -220,7 +220,7 @@ describe("the collectibles grid", () => {
     const before = (await screen.findAllByTestId("card")).length;
     expect(before).toBeGreaterThan(1);
     hold = true;
-    fireEvent.click(screen.getByRole("button", { name: "Sort by" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort by" }));
     fireEvent.click(within(screen.getByTestId("sort-select")).getByRole("option", { name: /cheapest/i }));
     await waitFor(() => expect(screen.getAllByTestId("skeleton-card")).toHaveLength(before));
   });
@@ -287,7 +287,7 @@ describe("the collectibles grid", () => {
     items("/shop/items", { client, marketplace: true });
     await screen.findAllByTestId("card");
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Sale type" })).getByRole("radio", { name: "From the creator" }));
-    fireEvent.click(screen.getByRole("button", { name: "Sort by" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort by" }));
     fireEvent.click(within(screen.getByTestId("sort-select")).getByRole("option", { name: /cheapest/i }));
     await waitFor(() => expect(lastUrl(client).searchParams.get("sortBy")).toBe("cheapest"));
     expect(lastUrl(client).searchParams.get("listingType")).toBe("primary");

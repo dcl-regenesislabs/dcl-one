@@ -4,10 +4,13 @@
   flex-direction: column;
   gap: 2px;
 }
-.shop-myitems__cats a.shop-cats__cat {
-  text-decoration: none;
-}
+
 .shop-myitems__radio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  cursor: pointer;
   width: 100%;
   border: 0;
   background: none;

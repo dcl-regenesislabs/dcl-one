@@ -5,8 +5,8 @@
 
 import { useState } from "react";
 
-import { Button } from "@dcl/one-ui";
-import Modal from "../../../components/Modal";
+import { Button, Modal } from "@dcl/one-ui";
+import { createPortal } from "react-dom";
 import { shortAddress } from "@shop/model/address";
 import { chainLabel } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
@@ -68,17 +68,28 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
     }
   }
 
-  return (
-    <Modal onClose={busy ? undefined : onCancel} ariaLabel="Approve MANA spending" portal={portal} width={440}>
-      <div className="shop-authorize" data-testid="authorize-step">
-        <div className="shop-authorize__head">
-          <h2>Approve MANA spending</h2>
-          {step && step.total > 1 ? (
-            <span className="shop-authorize__count" data-testid="authorize-step-count">
-              {step.index} of {step.total}
-            </span>
-          ) : null}
-        </div>
+  const dialog = (
+    <Modal
+      title="Approve MANA spending"
+      onClose={onCancel}
+      dismissible={!busy}
+      closeButton={!busy}
+      data-testid="authorize-step"
+      actions={
+        <>
+          <Button size="md" variant="outline" onClick={onCancel} disabled={busy}>Cancel</Button>
+          <Button size="md" onClick={() => void authorize()} disabled={busy} data-testid="authorize-step-action">
+            {busy ? "Confirm in your wallet…" : "Approve"}
+          </Button>
+        </>
+      }
+    >
+      <div className="shop-authorize">
+        {step && step.total > 1 ? (
+          <span className="shop-authorize__count" data-testid="authorize-step-count">
+            {step.index} of {step.total}
+          </span>
+        ) : null}
         <p>
           To buy with MANA, let <b>{spenderName}</b> on {chainLabel(auth.chainId)} move MANA from your wallet
           {requiredWei ? (
@@ -95,15 +106,9 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
             {error}
           </p>
         ) : null}
-        <div className="shop-authorize__actions">
-          <Button size="md" variant="outline" onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
-          <Button size="md" onClick={() => void authorize()} disabled={busy} data-testid="authorize-step-action">
-            {busy ? "Confirm in your wallet…" : "Approve"}
-          </Button>
-        </div>
       </div>
     </Modal>
   );
+  if (portal === false) return dialog;
+  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }

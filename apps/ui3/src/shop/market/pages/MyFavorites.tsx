@@ -5,10 +5,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from "react-router";
 
-import { Button, ShopSkeletonCards } from "@dcl/one-ui";
-import LoadMore from "../../discovery/components/LoadMore";
+import { Button, EmptyState, ShopSkeletonCards, ShopLoadMore as LoadMore } from "@dcl/one-ui";
 import SuggestedForYouRow from "../../discovery/components/SuggestedForYouRow";
 import { useSeo } from "../../discovery/hooks";
 import { shopPath } from "../../routes";
@@ -19,7 +18,6 @@ import { useMarketplace } from "../access";
 import ItemCard from "../components/ItemCard";
 import { ListEditor } from "../components/ListEditor";
 import SaveToLists from "../components/SaveToLists";
-import { EmptyPanel } from "../../components/EmptyPanel";
 import { EnsureQueryClient, LoadFailure } from "../components/kit";
 import emptyIllustration from "./favorites-empty.svg?url";
 import "../../discovery/components/browselayout.css";
@@ -43,6 +41,9 @@ function CountHead({ count }: { count: number | null }) {
 
 export function SavedItems({ head }: { head?: ReactNode }) {
   const { items, status, error, account } = useFavorites();
+  const itemsPath = shopPath("items");
+  const itemsHref = useHref(itemsPath);
+  const openItems = useLinkClickHandler<HTMLAnchorElement>(itemsPath);
   // Lists are the old Marketplace's (market/access.tsx); the old shop's favorites are one saved grid.
   const lists = useMarketplace() && !!account;
   const [visible, setVisible] = useState(PAGE_SIZE);
@@ -57,12 +58,19 @@ export function SavedItems({ head }: { head?: ReactNode }) {
       <>
         {head}
         <div className="shop-fav__emptywrap">
-          <EmptyPanel
-            testId="shop-empty"
-            icon={emptyIllustration}
+          <EmptyState
+            appearance="shop"
+            variant="card"
+            titleAs="h2"
+            data-testid="shop-empty"
+            icon={<img src={emptyIllustration} alt="" />}
             title="Nothing here... yet!"
-            body="Start exploring and save the items you love to keep them close for later."
-            cta={{ label: "Start exploring", to: shopPath("items") }}
+            subtitle="Start exploring and save the items you love to keep them close for later."
+            actions={
+              <Button href={itemsHref} onClick={openItems} variant="secondary" size="md">
+                Start exploring
+              </Button>
+            }
           />
           <div className="shop-fav__suggested">
             <SuggestedForYouRow title={SUGGESTED_TITLE} />
@@ -130,7 +138,15 @@ export function ListsOverview({ account }: { account: string }) {
       ) : lists.isError ? (
         <LoadFailure error={lists.error} what="Your lists" onRetry={() => void lists.refetch()} />
       ) : own.length === 0 ? (
-        <EmptyPanel testId="shop-empty" icon={emptyIllustration} title="No lists yet" body="Group items into lists; keep them private or share them with a link." />
+        <EmptyState
+          appearance="shop"
+          variant="card"
+          titleAs="h2"
+          data-testid="shop-empty"
+          icon={<img src={emptyIllustration} alt="" />}
+          title="No lists yet"
+          subtitle="Group items into lists; keep them private or share them with a link."
+        />
       ) : (
         own.map((list: FavoriteList) => (
           <div key={list.id} className="shop-fav__listrow" data-testid="shop-list-row">

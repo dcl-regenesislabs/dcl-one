@@ -110,3 +110,5 @@
     height: 110px;
   }
 }
+
+.shop-items .shop-page__error { margin-bottom: var(--dcl-space-16); }

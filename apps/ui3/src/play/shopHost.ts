@@ -5,7 +5,7 @@
 import type { ShopHostContract } from '@dcl/one-ui/apps/shop/hostContract'
 import type { ShopWalletKind } from '@dcl/one-ui/apps/shop/shopProtocol'
 import { shopClient as webShopClient } from '../shop/api/host'
-import WebCreditMark from '../shop/credits/components/CreditMark'
+import { ShopCreditMark } from '@dcl/one-ui'
 import { shopReads as webShopReads } from '../shop/discovery/reads'
 import { hostOr as webHostOr } from '../shop/discovery/flags'
 import { primeRemoteFlags as webPrimeRemoteFlags, readRemoteFlags as webReadRemoteFlags } from '../shop/discovery/lib/remoteFlags'
@@ -24,7 +24,7 @@ const shopHost: ShopHostContract = {
   landChainId: webLandChainId,
   rpcReader: (chainId) => webRpcReader(chainId),
   readBannedNames: webReadBannedNames,
-  CreditMark: WebCreditMark
+  CreditMark: ShopCreditMark
 }
 
 // What the in-world Shop imports: the contract's members, typed as the contract types them, so it compiles

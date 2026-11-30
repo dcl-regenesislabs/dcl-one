@@ -103,10 +103,12 @@ afterEach(() => undoSplit());
 describe("buying with Credits and MANA", () => {
   it("approves the Credits manager exactly the MANA shown, authorizes one credit at the whole price for the credits leg, and relays one useCredits", async () => {
     const { demo, mixed } = setup();
+    expect(screen.getByRole("dialog", { name: "Buy Rainbow Hat" })).toHaveProperty("tagName", "DIALOG");
     expect(mixed).toMatchObject({ priceCents: 115, credits: 5, creditsCents: 50 });
     expect(screen.getByTestId("combined-credits")).toHaveTextContent("5 Credits");
     expect(screen.getByTestId("combined-mana")).toHaveTextContent("1.3 MANA");
     await act(async () => fireEvent.click(screen.getByTestId("combined-confirm")));
+    expect(await screen.findByRole("dialog", { name: "Approve MANA spending" })).toHaveProperty("tagName", "DIALOG");
     expect(demo.shop.log.some((r) => r.name === "authorizeCredit")).toBe(false);
     await act(async () => fireEvent.click(await screen.findByTestId("authorize-step-action")));
     expect(await screen.findByText(/Purchase complete/, {}, { timeout: 5000 })).toBeTruthy();

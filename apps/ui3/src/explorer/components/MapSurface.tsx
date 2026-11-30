@@ -1,4 +1,6 @@
 import { useRef, useState, useSyncExternalStore } from "react";
+import { ParcelAtlasImage, ParcelMapGrid } from "@dcl/one-ui";
+import { GRID_PARCELS } from "@shop/land/atlas";
 import { serviceHref } from "../../data/catalyst/client";
 import "./mapsurface.css";
 
@@ -11,8 +13,7 @@ import "./mapsurface.css";
 
 export type MapView = "map" | "satellite";
 export const MAP_VIEW_STORAGE = "dcl.map.view";
-/** Parcels across the square: -170..169 on both axes. */
-export const GRID_PARCELS = 340;
+
 
 let fallbackView: MapView = "satellite";
 const viewListeners = new Set<() => void>();
@@ -54,7 +55,7 @@ const SAT_TILE = (z: number, x: number, y: number) => `${SAT_BASE}/${z}/${x}/${y
     (1020, 1020) of a 2040px image, so with center=-1,0 the image covers -170..169 on both axes,
     half a parcel right of and below parcelRectPercent's grid; mapsurface.css shifts it back
     (measured against /v2/tiles, 2026-09-23). */
-const ATLAS_SRC = `${serviceHref("map")}/v1/map.png?width=2040&height=2040&size=6&center=-1,0&on-sale=true`;
+const MAP_BASE = serviceHref("map");
 
 export type SlippyView = { w: number; h: number; square: number; panX: number; panY: number };
 export type Tile = { key: string; src: string; left: number; top: number; size: number };
@@ -141,9 +142,9 @@ export default function MapSurface({ view, zoom, viewport }: Props) {
   shownRef.current = tiles;
   return (
     <>
-      <div className="map__grid" />
+      <ParcelMapGrid />
       {view === "satellite" && <div className="map__roads" />}
-      {view === "map" && <img className="map__atlas" src={ATLAS_SRC} alt="" draggable={false} decoding="async" />}
+      {view === "map" && <ParcelAtlasImage className="map__atlas" mapBase={MAP_BASE} onSale />}
       {tiles.map((t) => (
         <img
           key={t.key}

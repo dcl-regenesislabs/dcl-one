@@ -1,4 +1,4 @@
-.shop-amount {
+.root {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -6,11 +6,11 @@
   white-space: nowrap;
 }
 
-.shop-amount__value {
+.value {
   font-weight: 600;
 }
 
-.shop-amount__unit {
-  color: var(--ink-6);
+.unit {
+  color: var(--dcl-text-secondary);
   font-size: 0.86em;
 }

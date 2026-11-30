@@ -1,0 +1,53 @@
+@layer dcl.components {
+  .root {
+    display: grid;
+    grid-template-columns: 265px minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    position: sticky;
+    top: 16px;
+  }
+
+  @media (min-width: 901px) {
+    .col {
+      top: calc(var(--site-header-h, 92px) + 66px);
+      max-height: calc(100vh - var(--site-header-h, 92px) - 66px - 24px);
+    }
+    .sidebar {
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+    }
+    .sidebar::-webkit-scrollbar {
+      width: 0;
+      display: none;
+    }
+  }
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    min-width: 0;
+  }
+  @media (max-width: 900px) {
+    .root {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 0;
+    }
+    .col {
+      position: static;
+    }
+    .sidebar {
+      display: none;
+    }
+  }
+  .showItems {
+    width: 100%;
+  }
+}

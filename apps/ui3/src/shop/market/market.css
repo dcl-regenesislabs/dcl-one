@@ -119,69 +119,15 @@
   gap: 14px;
 }
 
-.mk-tile {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  overflow: hidden;
-  border: 1px solid var(--fill-4);
-  border-radius: var(--r-card);
-  background: var(--fill-1);
-}
-
-.mk-tile__media {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1;
-  background: var(--fill-2);
-}
-
-.mk-tile__media[data-rarity="uncommon"] { background: color-mix(in srgb, var(--rar-uncommon, #ff8362) 22%, transparent); }
-.mk-tile__media[data-rarity="rare"] { background: color-mix(in srgb, var(--rar-rare, #34ce76) 22%, transparent); }
-.mk-tile__media[data-rarity="epic"] { background: color-mix(in srgb, var(--rar-epic, #599cff) 22%, transparent); }
-.mk-tile__media[data-rarity="legendary"] { background: color-mix(in srgb, var(--rar-legendary, #b262ff) 22%, transparent); }
-.mk-tile__media[data-rarity="mythic"],
-.mk-tile__media[data-rarity="exotic"],
-.mk-tile__media[data-rarity="unique"] { background: color-mix(in srgb, var(--rar-mythic, #ff63e1) 22%, transparent); }
-
-.mk-tile__media img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
 .mk-tile__glyph {
   font-size: var(--fs-34);
   font-weight: 700;
   color: var(--ink-6);
 }
 
-.mk-tile__body {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px 12px;
-}
-
-.mk-tile__name {
-  color: var(--text);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.mk-tile__issued,
-.mk-tile__muted {
-  color: var(--ink-45);
-  font-weight: 400;
-}
-
-.mk-tile__meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: center;
-  font-size: var(--fs-12);
-}
-
 .mk-tile__actions {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;

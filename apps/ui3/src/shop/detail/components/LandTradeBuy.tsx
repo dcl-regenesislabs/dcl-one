@@ -5,8 +5,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { Button } from "@dcl/one-ui";
-import Modal from "../../../components/Modal";
+import { Button, Modal } from "@dcl/one-ui";
+import { createPortal } from "react-dom";
 import { chainLabel, type ChainId } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { purchaseFailure, type PurchaseFailure } from "../../market/lib/tx";
@@ -110,10 +110,9 @@ export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, o
     }
   }
 
-  return (
-    <Modal onClose={busy ? undefined : onClose} closeOnBackdrop={!busy} closeOnEsc={!busy} showClose={!busy} width={460} ariaLabel={title}>
-      <div className="shop-orderbuy" data-testid="land-trade-buy">
-        <h2>{title}</h2>
+  const dialog = (
+    <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="land-trade-buy">
+      <div className="shop-orderbuy">
         {phase.kind === "success" ? (
           <>
             <p role="status">Purchase complete. {name} is on its way to your wallet.</p>
@@ -181,4 +180,5 @@ export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, o
       </div>
     </Modal>
   );
+  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }

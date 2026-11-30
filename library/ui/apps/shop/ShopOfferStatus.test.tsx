@@ -1,0 +1,37 @@
+import { act, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { ShopOfferStock, ShopSaleTimer } from './ShopOfferStatus'
+
+describe('ShopOfferStock', () => {
+  it.each([[3, 3], [13, 10], [-2, 0]])('shows the available share for %s claims', (claimed, taken) => {
+    render(<ShopOfferStock claimed={claimed} total={10} />)
+    const bar = screen.getByRole('progressbar', { name: `${taken} of 10 claimed` })
+    expect(bar).toHaveAttribute('aria-valuenow', String(taken))
+    expect(bar).toHaveAttribute('aria-valuemax', '10')
+  })
+
+  it.each([[0, 0], [3, Infinity], [NaN, 10]])('hides an unmeasurable offer (%s, %s)', (claimed, total) => {
+    render(<ShopOfferStock claimed={claimed} total={total} />)
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+})
+
+describe('ShopSaleTimer', () => {
+  it('updates the countdown and removes it when the offer expires', () => {
+    vi.useFakeTimers()
+    try {
+      const { rerender } = render(<ShopSaleTimer />)
+      expect(screen.queryByText('Ends in')).toBeNull()
+      rerender(<ShopSaleTimer until={Date.now() + 2000} />)
+      expect(screen.getByText('Ends in')).toBeVisible()
+      expect(screen.getByText('2s')).toBeVisible()
+      act(() => vi.advanceTimersByTime(1000))
+      expect(screen.getByText('1s')).toBeVisible()
+      act(() => vi.advanceTimersByTime(1000))
+      expect(screen.queryByText('Ends in')).toBeNull()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

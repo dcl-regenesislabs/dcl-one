@@ -196,6 +196,21 @@ describe("the NAME buy dialog", () => {
     expect(radios[0]).toBeChecked();
   });
 
+  it("Escape returns focus to Claim without sending a NAME purchase", async () => {
+    const { wallet } = setup({ session: "web3" });
+    type("Nacho");
+    await screen.findByText("Nacho is available!");
+    const claim = screen.getByRole("button", { name: /^Claim/ });
+    claim.focus();
+    fireEvent.click(claim);
+    const dialog = await screen.findByRole("dialog", { name: "Buy Nacho.dcl.eth" });
+    expect(dialog.tagName).toBe("DIALOG");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(dialog).not.toBeInTheDocument();
+    expect(claim).toHaveFocus();
+    expect(wallet.sent).toHaveLength(0);
+  });
+
   it("offers a web2 account credits only, straight to the confirmation", async () => {
     setup({ session: "web2" });
     const dialog = await open();

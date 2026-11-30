@@ -6,12 +6,12 @@
 // voting table and lists every account that saved the item, the same set its counter counts.
 
 import type { RefObject } from "react";
-import { Modal } from "@dcl/one-ui";
+import { Modal, ShopLoadMore as LoadMore } from "@dcl/one-ui";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 
 import { pdpText } from "../../detail/copy";
-import LoadMore from "../../discovery/components/LoadMore";
+
 import { useProfiles } from "../../discovery/hooks";
 import { shortAddress } from "@shop/model/address";
 import { shopPath } from "../../routes";

@@ -4,17 +4,13 @@
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from "react-router";
 
-import { Button, EmptyState, ShopMyItemsView } from "@dcl/one-ui";
-import BrowseLayout from "../../discovery/components/BrowseLayout";
-import FilterBar, { type SortOption } from "../../discovery/components/FilterBar";
-import { CategoryFilter, subCategoryLabel } from "../../discovery/components/Filters";
+import { Button, EmptyState, ShopMyItemsView, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, ShopOpenFilters, ShopCategoryFilter as CategoryFilter, ShopFilterSidebar, ShopFilterSection, ShopRarityFilter, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink, type ShopCardLinkProps } from "@dcl/one-ui";
+import type { SortOption } from "@shop/discovery/lib/itemsGrid";
 import Icon from "../../discovery/components/Icon";
-import "../../discovery/components/filters.css";
-import "../../discovery/components/filterbar.css";
-import { CATEGORIES, SUBCAT_MAP } from "@shop/discovery/lib/categories";
-import { RARITIES, rarityColor } from "@shop/discovery/lib/rarity";
+import { CATEGORIES, SUBCAT_MAP, subCategoryLabel } from "@shop/discovery/lib/categories";
+import { RARITIES } from "@shop/discovery/lib/rarity";
 import itemsEmptyIllustration from "../../components/empty-art/items-empty.svg?url";
 import salesEmptyIllustration from "../../components/empty-art/sales-empty.svg?url";
 import { shopPath } from "../../routes";
@@ -25,7 +21,6 @@ import { fetchBidsByAddress, fetchMyAssets, type Bid, type MyAsset, type MyAsset
 import { useArchivedBids } from "../store/archivedBids";
 import { useMarketplace, useMarketplaceAccess } from "../access";
 import AssetTile from "../components/AssetTile";
-import { EmptyPanel } from "../../components/EmptyPanel";
 import BidRow from "../components/BidRow";
 import { EnsureQueryClient, LoadFailure, Loading } from "../components/kit";
 // From shop@2d3bf62:app/src/assets/empty/signin-empty.svg (Apache-2.0, Metaverse Holdings Ltd.).
@@ -182,6 +177,9 @@ function OwnedGrid({
   onClear: () => void;
 }) {
   const { query, items } = owned;
+  const itemsPath = shopPath("items");
+  const itemsHref = useHref(itemsPath);
+  const openItems = useLinkClickHandler<HTMLAnchorElement>(itemsPath);
   const marketplace = useMarketplace();
   const what = SECTION_LABEL[section].toLowerCase();
   if (query.isPending) return <Loading label={`Loading your ${what}…`} />;
@@ -189,9 +187,38 @@ function OwnedGrid({
   if (items.length === 0) {
     // As upstream's owned-empty: a "nothing on sale" grid is a listings state, not an empty backpack.
     const icon = onSale ? salesEmptyIllustration : itemsEmptyIllustration;
-    if (filtered) return <EmptyPanel testId="owned-empty" icon={icon} title="Nothing matches these filters" body="Try other filters, or clear them to see everything you own." cta={{ label: "Clear all", onClick: onClear }} />;
-    if (section === "names") return <EmptyPanel testId="owned-empty" icon={itemsEmptyIllustration} title="No NAMEs yet" body="Claim a unique NAME to stand out in Decentraland — it’ll appear here once it’s yours." />;
-    return <EmptyPanel testId="owned-empty" icon={icon} title="Nothing here... yet!" body="Explore the Shop and find something awesome to make it yours." cta={{ label: "Explore Shop", to: shopPath("items") }} />;
+    let title = "Nothing here... yet!";
+    let subtitle = "Explore the Shop and find something awesome to make it yours.";
+    let action: ReactNode = (
+      <Button href={itemsHref} onClick={openItems} variant="secondary" size="md">
+        Explore Shop
+      </Button>
+    );
+    if (filtered) {
+      title = "Nothing matches these filters";
+      subtitle = "Try other filters, or clear them to see everything you own.";
+      action = (
+        <Button variant="secondary" size="md" onClick={onClear}>
+          Clear all
+        </Button>
+      );
+    } else if (section === "names") {
+      title = "No NAMEs yet";
+      subtitle = "Claim a unique NAME to stand out in Decentraland — it’ll appear here once it’s yours.";
+      action = null;
+    }
+    return (
+      <EmptyState
+        appearance="shop"
+        variant="card"
+        titleAs="h2"
+        data-testid="owned-empty"
+        icon={<img src={icon} alt="" />}
+        title={title}
+        subtitle={subtitle}
+        actions={action}
+      />
+    );
   }
   return (
     <>
@@ -211,20 +238,11 @@ function OwnedGrid({
   );
 }
 
+function InventoryLink({href,...props}:ShopCardLinkProps) { return <Link to={href} {...props}/>; }
+
 function FilterGroup({ title, summary, defaultOpen = true, children }: { title: string; summary?: string; defaultOpen?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
-  return (
-    <section className="shop-filters__section">
-      <button type="button" className="shop-filters__head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span className="shop-filters__title">{title}</span>
-        <Icon name="chevron-down" size={20} className={open ? "shop-cats__chev shop-cats__chev--open" : "shop-cats__chev"} />
-      </button>
-      {!open && summary ? <p className="shop-filters__summary">{summary}</p> : null}
-      <div hidden={!open} className="shop-filters__content">
-        {children}
-      </div>
-    </section>
-  );
+  return <ShopFilterSection title={title} open={open} onToggle={() => setOpen(o=>!o)} summary={summary}>{children}</ShopFilterSection>;
 }
 
 /** from: shop@3a322cf9:app/src/pages/MyAssets.styles.ts (SearchBar): the page's own search, in the toolbar beside Sort By. */
@@ -352,25 +370,13 @@ function OwnedMain({
     <>
       {showRarity ? (
         <FilterGroup title="Rarity" defaultOpen={false} summary={RARITIES.filter((r) => rarities.includes(r)).join(", ")}>
-          <div className="shop-filters__rarities" role="group" aria-label="Rarity" data-testid="rarity-filter">
-            {RARITIES.map((r) => {
-              const on = rarities.includes(r);
-              return (
-                <button key={r} type="button" className="shop-filters__rarity" data-rarity={r} aria-pressed={on} onClick={() => toggleRarity(r)}>
-                  <span className="shop-filters__swatch" style={{ background: rarityColor(r) }}>
-                    {on ? <Icon name="check" size={12} /> : null}
-                  </span>
-                  <span className="shop-myitems__rarityname">{r}</span>
-                </button>
-              );
-            })}
-          </div>
+          <ShopRarityFilter rarities={rarities} onToggle={toggleRarity} />
         </FilterGroup>
       ) : null}
       <FilterGroup title="Status" summary={status === "all" ? "" : STATUS_LABEL[status]}>
         <div role="group" aria-label="Status">
           {(["all", "on_sale", "not_for_sale"] as Status[]).map((s) => (
-            <button key={s} type="button" className="shop-filters__radio shop-myitems__radio" aria-pressed={status === s} onClick={() => setStatus(s)}>
+            <button key={s} type="button" className="shop-myitems__radio" aria-pressed={status === s} onClick={() => setStatus(s)}>
               <span className="shop-myitems__dot" aria-hidden />
               <span>{STATUS_LABEL[s]}</span>
             </button>
@@ -441,7 +447,7 @@ export function MyItemsView({
   // "Shop All" and with "My Creations" as its extra entry while the store dashboard is off. dcl-one's own
   // sections (LAND, Bids, My store) follow it.
   const renderSidebar = (extra: ReactNode) => (
-    <div className="shop-filters" data-testid="my-items-sidebar">
+    <ShopFilterSidebar testId="my-items-sidebar">
       <nav className="shop-myitems__nav" aria-label="My items sections">
         <CategoryFilter
           title="Items"
@@ -460,21 +466,19 @@ export function MyItemsView({
           extraLabel="My Creations"
           hideAll
         />
-        <div className="shop-cats shop-myitems__cats">
+        <ShopCategoryActions>
           {(marketplace ? (["land", "bids"] as const) : []).map((s) => (
-            <button key={s} type="button" className="shop-cats__cat" data-selected={shown === s || undefined} aria-pressed={shown === s} onClick={() => pick(s)}>
-              <span>{SECTION_LABEL[s]}</span>
-            </button>
+            <ShopCategoryButton key={s} selected={shown === s} label={SECTION_LABEL[s]} onClick={() => pick(s)}/>
           ))}
           {storeOn ? (
-            <Link className="shop-cats__cat" to={shopPath("myStore")}>
-              <span>My store</span>
-            </Link>
+            <ShopCategoryLink Link={InventoryLink} href={shopPath("myStore")}>
+              My store
+            </ShopCategoryLink>
           ) : null}
-        </div>
+        </ShopCategoryActions>
       </nav>
       {extra}
-    </div>
+    </ShopFilterSidebar>
   );
 
   if (waiting) return <Loading label="Loading your items…" />;
@@ -482,14 +486,7 @@ export function MyItemsView({
     return (
       <BrowseLayout sidebar={renderSidebar(null)} open={filtersOpen} onClose={() => setFiltersOpen(false)} testId="my-items-browse">
         <ImportNudge address={address} />
-        <div className="shop-filterbar">
-          <div className="shop-filterbar__right">
-            <button type="button" className="shop-filterbar__pill" onClick={() => setFiltersOpen(true)}>
-              Filters
-              <Icon name="filter" size={16} />
-            </button>
-          </div>
-        </div>
+        <ShopOpenFilters onOpenFilters={() => setFiltersOpen(true)} />
         {shown === "creations" ? (
           <Suspense fallback={<Loading label="Loading your creations…" />}>
             <CreationsSection address={address} />

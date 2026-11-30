@@ -580,8 +580,10 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         def ui_paths(paths):
             return {path for path in paths if path.startswith('library/ui/')}
 
-        self.assertEqual(ui_paths(push_patterns), shared_filter)
-        for path in ['library/ui/components/Tooltip/Tooltip.tsx',
+        renderer_filter = shared_filter | {'library/ui/apps/creatorHub.ts', 'library/ui/components/ParcelAtlas/**'}
+        self.assertEqual(ui_paths(push_patterns), renderer_filter)
+        for path in ['library/ui/apps/creatorHub.ts', 'library/ui/components/ParcelAtlas/ParcelAtlas.tsx',
+                     'library/ui/components/Tooltip/Tooltip.tsx',
                      'library/ui/components/Tooltip/Tooltip.module.css', 'library/ui/package.json']:
             with self.subTest(path=path):
                 self.assertTrue(any(fnmatch.fnmatch(path, pattern) for pattern in push_patterns))
@@ -593,12 +595,12 @@ class DevelopmentWorkflowTest(unittest.TestCase):
         for workflow in ['build', 'e2e']:
             source = CREATOR_HUB.with_name(f'creator-hub-{workflow}.yml').read_text()
             cached = re.findall(r"'(library/ui/[^']+)'", source)
-            self.assertEqual(set(cached), shared_filter, workflow)
-        sources = {path.removesuffix('/**') for path in shared_filter}
+            self.assertEqual(set(cached), renderer_filter if workflow == 'build' else shared_filter, workflow)
         for workflow in ['inspector', 'desktop']:
             source = CREATOR_HUB.with_name(f'creator-hub-{workflow}.yml').read_text()
             version_paths = re.search(r'change_path: "([^"]+)"', source)[1].split()
-            self.assertEqual(ui_paths(version_paths), sources, workflow)
+            patterns = renderer_filter if workflow == 'desktop' else shared_filter
+            self.assertEqual(ui_paths(version_paths), {path.removesuffix('/**') for path in patterns}, workflow)
             if workflow == 'inspector':
                 note_paths = re.search(r"paths: '([^']+)'", source)[1].split(',')
                 sections = re.search(r"section_names: '([^']+)'", source)[1].split(',')

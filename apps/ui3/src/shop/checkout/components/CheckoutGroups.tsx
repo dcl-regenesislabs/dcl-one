@@ -5,11 +5,12 @@
 // confirmed, failed with the reason). Different chains cannot promise an atomic basket, so a group is
 // never reported as done because another one was.
 
+import { ShopCreditsAmount, ShopManaAmount } from "@dcl/one-ui";
 import type { CartGroup } from "@shop/cart/partition";
 import { chainLabel } from "@shop/model/chain";
 import { creditsFloor, formatUsd } from "@shop/model/money";
 import type { CartLine, GroupProgress } from "@shop/model/purchase";
-import { CreditsAmount, ManaAmount } from "../../credits/components/Amount";
+
 import { explorerTxUrl } from "../chain/config";
 import { contractAt } from "../chain/contracts";
 import type { GroupResult } from "../purchase/executor";
@@ -79,9 +80,9 @@ export default function CheckoutGroups({ groups, lines, progress, results, walle
               </span>
               {total ? (
                 total.method === "credits" ? (
-                  <CreditsAmount credits={creditsFloor(total.charged)} />
+                  <ShopCreditsAmount credits={creditsFloor(total.charged)} />
                 ) : (
-                  <ManaAmount wei={total.amount} chainId={group.key.chainId} />
+                  <ShopManaAmount wei={total.amount} chainId={group.key.chainId} />
                 )
               ) : null}
             </div>

@@ -4,7 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useParams, useSearchParams } from "react-router";
 
-import { Spinner } from "@dcl/one-ui";
+import { ShopBuyStatus, type ShopBuyStatusState as BuyStatus } from "@dcl/one-ui";
 import { CHAIN } from "@shop/model/chain";
 import { useShopWallet } from "../wallet/context";
 import { explorerTxUrl, settlementChainId } from "../checkout/chain/config";
@@ -15,17 +15,6 @@ import { EnsureQueryClient, useShopServices } from "../checkout/services";
 import { myItemsRouteFor } from "../discovery/lib/routes";
 import { fetchUserPurchases } from "@shop/credits/credits";
 import { useSettlement } from "./useSettlement";
-import "./buystatus.css";
-
-type BuyStatus = "pending" | "complete" | "failed" | "cancelled" | "unknown";
-
-const COPY: Record<BuyStatus, { title: string; body: string }> = {
-  pending: { title: "Your item is on its way!", body: "The transaction can take up to 3 minutes to be processed." },
-  complete: { title: "All done!", body: "You can find your item in" },
-  failed: { title: "Something went wrong", body: "The purchase could not be completed and nothing was delivered. Credits it reserved come back to your balance. You can try again from" },
-  cancelled: { title: "Purchase cancelled", body: "This purchase was cancelled before it went out. You can try again from" },
-  unknown: { title: "", body: "" },
-};
 
 function useStatus(contractAddress: string, ids: { tokenId?: string; itemId?: string }): { status: BuyStatus; txUrl: string | null; loading: boolean } {
   const [params] = useSearchParams();
@@ -89,50 +78,17 @@ function BuyStatusScreen() {
   const section = category.data === "emote" ? "emote" : "wearable";
   const browseHref = `/shop/items?category=${section}`;
   const myItemsHref = myItemsRouteFor([section]);
-  const copy = COPY[status];
-  const selfCustody = showsWalletConfirmations(wallet.host?.walletKind ?? null);
   return (
-    <main className="shop-buystatus" aria-labelledby="shop-buystatus-title">
-      <section className="shop-buystatus__card" data-status={status} data-testid="buy-status" role={status === "failed" ? "alert" : "status"}>
-        <div className="shop-buystatus__img" aria-hidden="true">
-          <div className="shop-buystatus__frame">{display.data?.thumbnail ? <img src={display.data.thumbnail} alt="" /> : null}</div>
-        </div>
-        <h1 id="shop-buystatus-title" className="shop-buystatus__title">
-          {loading ? "Checking your purchase…" : copy.title}
-        </h1>
-        {status === "pending" || loading ? (
-          <div className="shop-buystatus__status" role="status">
-            <Spinner variant="light" size={20} aria-hidden />
-            <p>Processing Transaction</p>
-          </div>
-        ) : null}
-        {!loading ? (
-          <p className="shop-buystatus__desc">
-            {status === "complete" ? (
-              <>
-                {copy.body} <Link to={myItemsHref}>My Items</Link>.
-              </>
-            ) : status === "failed" || status === "cancelled" ? (
-              <>
-                {copy.body} <Link to={itemHref}>the item's page</Link>.
-              </>
-            ) : (
-              copy.body
-            )}
-          </p>
-        ) : null}
-        {txUrl && selfCustody ? (
-          <a className="shop-buystatus__tx" href={txUrl} target="_blank" rel="noopener noreferrer">
-            View transaction
-          </a>
-        ) : null}
-        {status === "complete" ? (
-          <Link className="shop-buystatus__cta" to={browseHref}>
-            Explore more collectibles
-          </Link>
-        ) : null}
-      </section>
-    </main>
+    <ShopBuyStatus
+      status={status}
+      loading={loading}
+      txUrl={showsWalletConfirmations(wallet.host?.walletKind ?? null) ? txUrl : null}
+      thumbnail={display.data?.thumbnail}
+      myItemsHref={myItemsHref}
+      itemHref={itemHref}
+      browseHref={browseHref}
+      Link={Link}
+    />
   );
 }
 

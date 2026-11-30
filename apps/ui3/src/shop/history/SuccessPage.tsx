@@ -12,7 +12,7 @@ import { CreatorBadge } from "../discovery/components/Hero";
 import { myItemsRouteFor } from "../discovery/lib/routes";
 import { showsWalletConfirmations } from "../checkout/lib/wallet-kind";
 import { EnsureQueryClient } from "../checkout/services";
-import CreditMark from "../credits/components/CreditMark";
+import { ShopCreditMark } from "@dcl/one-ui";
 import { isIapMode } from "../credits/iap";
 import { backpackDeepLink, jumpUrl } from "../detail/lib/jump";
 import { isSuccessNavState, loadReceipt, type ReceiptTx, type SuccessNavState } from "./receipt";
@@ -125,7 +125,7 @@ function SuccessScreen({ state }: { state: SuccessNavState }) {
               <span className="shop-success__check" aria-hidden="true">
                 <CheckMark />
               </span>
-              <CreditMark size={30} />
+              <ShopCreditMark size={30} />
               <p className="shop-success__credits-text">
                 <span className="shop-success__credits-amount">{state.creditsAdded.toLocaleString("en-US")} Credits</span> <span>added</span>
               </p>
@@ -153,7 +153,7 @@ function SuccessScreen({ state }: { state: SuccessNavState }) {
                   ) : null}
                 </div>
                 <div className="shop-success__paid" data-price data-method={item.method}>
-                  {item.method === "credits" ? <CreditMark size={22} /> : null}
+                  {item.method === "credits" ? <ShopCreditMark size={22} /> : null}
                   {item.method === "credits" && typeof item.credits === "number" ? (
                     <span className="shop-success__amount" aria-label={`${item.credits} Credits`}>
                       {formatCredits(item.credits)}

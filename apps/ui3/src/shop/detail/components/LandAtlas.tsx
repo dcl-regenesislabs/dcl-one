@@ -6,8 +6,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate } from "react-router";
 
-import { GRID_PARCELS } from "../../../explorer/components/MapSurface";
-import { serviceHref } from "../../../data/catalyst/client";
+import { ParcelAtlasImage } from "@dcl/one-ui";
+import { GRID_PARCELS } from "@shop/land/atlas";
+import { serviceHref } from "@web-core/catalyst/client";
 import { shortAddress } from "@shop/model/address";
 import { tileHref } from "../../land/LandMap";
 import { Mana } from "../../land/format";
@@ -17,7 +18,7 @@ import "../../land/land.css";
 const GRID_MIN = -170;
 const GRID_MAX = GRID_MIN + GRID_PARCELS - 1;
 const PARCEL_PX = 7;
-const ATLAS_SRC = `${serviceHref("map")}/v1/map.png?width=2040&height=2040&size=6&center=-1,0&on-sale=false`;
+const MAP_BASE = serviceHref("map");
 
 const cellX = (x: number) => x - GRID_MIN;
 const cellY = (y: number) => GRID_MAX - y;
@@ -146,7 +147,7 @@ export default function LandAtlas({ tiles, selection, isEstate = false, withPopu
     >
       {size.w > 0 ? (
         <div className="shop-landatlas__stage" style={{ width: GRID_PARCELS * PARCEL_PX, height: GRID_PARCELS * PARCEL_PX, transform: `translate(${stageLeft}px, ${stageTop}px)` }}>
-          <img className="shop-landatlas__image" src={ATLAS_SRC} alt="" draggable={false} decoding="async" />
+          <ParcelAtlasImage className="shop-landatlas__image" mapBase={MAP_BASE} onSale={false} />
           <svg className="shop-landatlas__layer" viewBox={`0 0 ${GRID_PARCELS} ${GRID_PARCELS}`} preserveAspectRatio="none" aria-hidden="true">
             {picked.map((t) => (
               <rect key={`s${t.x},${t.y}`} className="shop-landatlas__stroke" x={cellX(t.x) - 0.2} y={cellY(t.y) - 0.2} width={1.4} height={1.4} />

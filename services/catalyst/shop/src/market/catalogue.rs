@@ -431,39 +431,17 @@ fn mirror_verdict(
 }
 
 /// Whether this process expects to publish the requested network natively.
-fn expects_projection(state: &MarketplaceState, net: ChainNet) -> bool {
+/// Until the index publishes such a network, every mirror pass a read of it
+/// takes must pass [`takeover_proof`]: the catalogue's own reads and the
+/// reads that name their items ([`super::owned_items::check`]) alike. Each
+/// read asks it of the state it runs on, so no caller hands the rule a
+/// network list of its own.
+pub(super) fn expects_projection(state: &MarketplaceState, net: ChainNet) -> bool {
     let indexes = &state.settings.market.indexes;
     indexes.collections_enabled
         && indexes.collections_owned.contains(&net)
         && indexes.serves_mainnet(net)
         && state.settings.catalogue_chain(net) == Some(net.chain_id())
-}
-
-/// The networks this process will project ([`expects_projection`]). Until
-/// the index publishes one of them, every mirror pass a read of it takes
-/// must pass [`takeover_proof`]: the catalogue's reads and the inventories
-/// that name their items alike.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Taking {
-    ethereum: bool,
-    matic: bool,
-}
-
-impl Taking {
-    /// The networks `state`'s configuration projects.
-    pub fn of(state: &MarketplaceState) -> Self {
-        Self {
-            ethereum: expects_projection(state, ChainNet::Ethereum),
-            matic: expects_projection(state, ChainNet::Matic),
-        }
-    }
-
-    pub fn contains(self, net: ChainNet) -> bool {
-        match net {
-            ChainNet::Ethereum => self.ethereum,
-            ChainNet::Matic => self.matic,
-        }
-    }
 }
 
 /// `Err` unless `mirror`'s pass of `net` (completed at `pass`, proven on
@@ -1478,6 +1456,51 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(source_of(refused).await, "collections-index");
+    }
+
+    /// The takeover proof without a database: only a complete pass proven on
+    /// the network's chain passes. No pass, a legacy pass that names no
+    /// chain, and another chain's pass each refuse with `collections-index`,
+    /// naming the network, the mirror and the case.
+    #[test]
+    fn the_takeover_proof_takes_only_a_pass_proven_on_the_networks_chain() {
+        let at = Some(Utc::now().naive_utc());
+        for (net, mirror) in [
+            (ChainNet::Matic, Mirror::Items),
+            (ChainNet::Ethereum, Mirror::Collections),
+        ] {
+            let chain = net.chain_id();
+            assert_eq!(takeover_proof(net, mirror, at, Some(chain)), Ok(()));
+            for (pass, pass_chain, case) in [
+                (None, Some(chain), "has no complete pass".to_string()),
+                (None, None, "has no complete pass".to_string()),
+                (
+                    at,
+                    None,
+                    format!(
+                        "holds only a legacy pass that names no chain; its next complete pass records chain {chain}"
+                    ),
+                ),
+                (
+                    at,
+                    Some(80_002),
+                    "holds a pass read from chain 80002".to_string(),
+                ),
+            ] {
+                assert_eq!(
+                    takeover_proof(net, mirror, pass, pass_chain),
+                    Err((
+                        Source::CollectionsIndex,
+                        format!(
+                            "the collections index has not published {net} yet and the {} mirror {case}: reads of {net} need a complete mirror pass on chain {chain} until the index publishes",
+                            mirror.name(),
+                            net = net.db_name(),
+                        )
+                    )),
+                    "{net:?} {mirror:?} {pass:?} {pass_chain:?}"
+                );
+            }
+        }
     }
 
     #[test]

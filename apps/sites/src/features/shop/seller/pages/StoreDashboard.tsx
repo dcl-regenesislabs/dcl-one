@@ -12,7 +12,7 @@ import { useProfile } from "@ui/shop/discovery/hooks";
 import CreatorSales from "../components/CreatorSales";
 import ImportListings from "../components/ImportListings";
 import { useCreatorSales, useStore, useStoreStats, type StorePeriod } from "../hooks";
-import { useShopCapabilities } from "@ui/shop/seller/lib/featureFlags";
+import { useShopCapabilities } from "@dcl/one-ui/apps/shop/capabilities";
 import type { Delta } from "@shop/market/storeMetrics";
 import type { StoreStats } from "@shop/market/storeStats";
 import { CollectionsTable, SalesHistory } from "./MyStore";

@@ -9,7 +9,7 @@ import { fetchCommunityProfiles } from "@web-core/catalyst/memberProfiles";
 import { shortAddress } from "@shop/model/address";
 import { readUrlFilters, type FilterValue } from "@shop/discovery/lib/urlFilters";
 import { readMirrorFreshness, type IndexFreshness } from "@shop/discovery/freshness";
-import { fetchCampaign, type Campaign } from "./lib/contentful";
+import { shopCampaignQuery, type Campaign } from "@web-core/shop-campaign";
 import { fetchCampaignContracts } from "./lib/campaign";
 import { isSaleActive, saleTimeLeft, type SaleInfo } from "@shop/discovery/lib/sale";
 import { useShopQuery } from "@dcl/one-ui";
@@ -169,7 +169,7 @@ export function useSeo({ title, description, noindex, image }: ShopSeoOptions): 
 }
 
 export function useCampaign(): { campaign: Campaign | null; isPending: boolean; error: unknown } {
-  const { data, isLoading, error } = useShopQuery(["campaign"], (signal) => fetchCampaign(signal), { staleMs: 5 * 60_000 });
+  const { data, isLoading, error } = useShopQuery(...shopCampaignQuery);
   return { campaign: data ?? null, isPending: isLoading, error };
 }
 

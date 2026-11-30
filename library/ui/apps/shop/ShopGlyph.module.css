@@ -4,11 +4,7 @@
   vertical-align: middle;
 }
 
-.mask {
-  width: 100%;
-  height: 100%;
-  background-color: currentColor;
-  mask-position: center;
-  mask-repeat: no-repeat;
-  mask-size: contain;
+:where(.glyph) {
+  width: 20px;
+  height: 20px;
 }

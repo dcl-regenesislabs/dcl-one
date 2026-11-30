@@ -1003,15 +1003,21 @@ describe("Inter on the sites reference", () => {
   it("moves inter.css's rules under the mount and keeps everything else they declare", () => {
     const css = readFileSync(INTER_CSS, "utf8");
     const faces = interFontFaces(css);
-    const rules = faces.split("\n");
+    const rules = faces.match(/@font-face\s*\{[^}]*\}/g) ?? [];
     assert.equal(rules.length, (css.match(/@font-face/g) ?? []).length);
     assert.ok(rules.length >= 3, "a rule per weight at least");
     for (const rule of rules) {
-      const url = rule.match(/url\("([^"]+)"\)/)?.[1];
+      const url = rule.match(/url\(['"]?([^'")]+)['"]?\)/)?.[1];
       assert.ok(url?.startsWith(FONTS_MOUNT), rule);
       assert.ok(existsSync(join(FONTS_DIR, url!.slice(FONTS_MOUNT.length))), `${url} is one of dcl-one's files`);
     }
-    assert.equal(faces.replaceAll(`url("${FONTS_MOUNT}`, `url("${FONTS_URL}`), (css.match(/@font-face\s*\{[^}]*\}/g) ?? []).join("\n"));
+    assert.equal(faces.replaceAll(FONTS_MOUNT, FONTS_URL), (css.match(/@font-face\s*\{[^}]*\}/g) ?? []).join("\n"));
+    for (const quote of ["'", '"', ""]) {
+      const local = `@font-face { src: url(${quote}${FONTS_URL}inter.woff2${quote}); }`;
+      assert.equal(interFontFaces(local), local.replace(FONTS_URL, FONTS_MOUNT));
+      const external = local.replace(FONTS_URL, "https://example.org/fonts/");
+      assert.equal(interFontFaces(external), external);
+    }
     assert.throws(() => interFontFaces("body { color: red }"), /no @font-face/);
   });
 

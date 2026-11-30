@@ -7,7 +7,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
-import { useMarketplace } from "@ui/shop/market/access";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { Button, useMediaQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { SHOP_BASE } from "@shop/route-aliases";
 import type { ShopClient } from "@shop/api/shop";

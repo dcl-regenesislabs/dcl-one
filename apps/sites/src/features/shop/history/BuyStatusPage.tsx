@@ -6,7 +6,7 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router";
 
 import { ShopBuyStatus, type ShopBuyStatusState as BuyStatus } from "@dcl/one-ui";
 import { CHAIN } from "@shop/model/chain";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { settlementChainId } from "@ui/shop/checkout/chain/config";
 import { SHOP_QUERY_KEYS } from "@ui/shop/checkout/lib/after-purchase";

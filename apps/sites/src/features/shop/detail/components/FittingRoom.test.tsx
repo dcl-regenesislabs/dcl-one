@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import FittingRoom from "./FittingRoom";
 
 const PREVIEW = "https://wearable-preview.decentraland.org";

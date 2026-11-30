@@ -439,16 +439,12 @@
     "primitives": 2,
     "tokens": 0
   },
-  "apps/sites/src/features/shop/land/LandMap.module.css": {
-    "primitives": 9,
-    "tokens": 0
-  },
   "apps/sites/src/features/shop/land/MapGridAge.module.css": {
     "primitives": 0,
     "tokens": 7
   },
   "apps/sites/src/features/shop/land/land.css": {
-    "primitives": 121,
+    "primitives": 104,
     "tokens": 2
   },
   "apps/sites/src/features/shop/market/components/SavedBy.module.css": {
@@ -810,6 +806,10 @@
   "library/ui/components/Panel/Panel.module.css": {
     "primitives": 0,
     "tokens": 1
+  },
+  "library/ui/components/ParcelAtlas/InteractiveParcelMap.module.css": {
+    "primitives": 26,
+    "tokens": 0
   },
   "library/ui/components/PlaceCard/PlaceCard.module.css": {
     "primitives": 0,

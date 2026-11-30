@@ -12,9 +12,9 @@ import { Link } from "react-router";
 import { Button, EmptyState } from "@dcl/one-ui";
 import { CENTS_PER_CREDIT, formatUsd, parseManaWei, usdCents } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { LoadFailure, Loading, ManaAmount, useShopProvider, useWalletBlock, writeFailureText } from "../../market/components/kit";
-import { useMarketplace } from "@ui/shop/market/access";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { useImportable } from "../hooks";
 import { countConfirmations, importListing, RelistFailedError, type ImportItem, type ImportPhase } from "../lib/import";
 

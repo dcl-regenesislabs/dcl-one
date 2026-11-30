@@ -18,6 +18,11 @@ describe('ShopGlyph', () => {
     }
   )
 
+  it('lets the host size an icon through its chip when no size is supplied', () => {
+    const html = renderToStaticMarkup(<ShopGlyph name="gender-male" />)
+    expect(html.split('>')[0]).not.toContain('width:')
+  })
+
   it('preserves the accessible name of a standalone icon', () => {
     const html = renderToStaticMarkup(<ShopGlyph name="heart" role="img" aria-label="Favorites" />)
     expect(html).toMatch(/<span role="img" aria-label="Favorites"/)

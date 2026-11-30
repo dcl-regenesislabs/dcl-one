@@ -29,12 +29,12 @@ import FlowBanner from "@ui/shop/checkout/components/FlowBanner";
 import PaymentCtas from "@ui/shop/checkout/components/PaymentCtas";
 import { cartRails } from "@ui/shop/checkout/lib/cart-rails";
 import { EnsureQueryClient, useShopServices } from "@ui/shop/checkout/services";
-import { useMarketplace } from "@ui/shop/market/access";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { PRIORITY_LINE_COUNT } from "@/features/shop/cart/pictures";
 import { CREDITS_SHORT, useCheckout, type CheckoutView } from "@ui/shop/checkout/useCheckout";
 import { useRailCheckout } from "@ui/shop/checkout/useRailCheckout";
 import cartEmptyIllustration from "@ui/shop/checkout/assets/cart-empty.svg?url";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 import "@ui/shop/checkout/cartpage.css";
 import { listingTypeFor } from "@shop/market/access-rule";
 

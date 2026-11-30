@@ -11,7 +11,7 @@ import { createPortal } from "react-dom";
 import { rarityMedia } from "@shop/discovery/lib/rarity";
 import { isPolygon } from "@shop/model/chain";
 import SignInGate from "../../land/SignInGate";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import "./tokenactions.css";
 
 export function TokenActionRoot({ children, rarity }: { children: ReactNode; rarity?: string | null }) {

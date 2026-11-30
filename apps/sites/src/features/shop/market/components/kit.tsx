@@ -10,7 +10,7 @@ import { Button, EmptyState, ShopManaMark, Spinner } from "@dcl/one-ui";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { chainLabel, isPolygon } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { isWrongNetworkError } from "@shop/checkout/chain/network";
 import { dataUnavailable } from "@shop/market/lib/api";
 import { declined, isTxPending, isTxReverted } from "@ui/shop/market/lib/tx";

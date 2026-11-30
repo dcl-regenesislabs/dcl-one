@@ -1,7 +1,7 @@
 // from: shop@2d3bf62:app/src/components/CampaignBanner/CampaignBanner.tsx, app/src/hooks/useCampaignHero.ts
 
 import { useCampaign } from "../hooks";
-import { assetUrl, localized, type ContentfulLocale } from "../lib/contentful";
+import { assetUrl, localized, type ContentfulLocale } from "@web-core/shop-campaign";
 import "./campaignbanner.css";
 
 export type CampaignHero = { title: string; desktopImage: string; mobileImage: string; cta: { label: string; href: string } | null; bannerId: string; campaignName: string | null };

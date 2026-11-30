@@ -11,7 +11,7 @@ import { COLLECTION_V2_ABI, ERC20_ABI, ERC721_ABI, latestOffChainMarketplace, MA
 import { createManaListing } from "@ui/shop/market/lib/trades";
 import { fakeChain, fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
 import { mountShop } from "./market-test-harness";
-import { setShopCapabilities } from "@ui/shop/seller/lib/featureFlags";
+import { setShopCapabilities } from "@dcl/one-ui/apps/shop/capabilities";
 
 const MARKET = latestOffChainMarketplace(CHAIN.POLYGON).address;
 let restoreChain: (() => void) | null = null;

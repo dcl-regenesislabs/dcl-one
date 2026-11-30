@@ -28,7 +28,7 @@ import CreatorCard from "@/features/shop/discovery/pages/collection/CreatorCard"
 import defaultCover from "@/features/shop/discovery/pages/collection/default-cover.jpeg";
 import "@/features/shop/discovery/components/browselayout.css";
 import "@/features/shop/discovery/pages/collection/collection.css";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 const PAGE_SIZE = 48;
 

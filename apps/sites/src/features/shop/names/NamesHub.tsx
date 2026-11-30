@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router";
 
 import type { ShopClient } from "@shop/api/shop";
 import { useSeo } from "@ui/shop/discovery/hooks";
-import { useMarketplaceAccess } from "@ui/shop/market/access";
+import { useMarketplaceAccess } from "@dcl/one-ui/apps/shop/capabilities";
 import NamesBrowse from "./NamesBrowse";
 import NamesPage, { type NamesPageProps } from "./NamesPage";
 import "./names.css";

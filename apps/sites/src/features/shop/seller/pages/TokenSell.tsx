@@ -11,7 +11,7 @@ import { ShopSellForm } from "@dcl/one-ui";
 import { isPolygon, type ChainId } from "@shop/model/chain";
 import { formatMana } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchLegacyOrders } from "@shop/market/lib/api";
 import { markListingCancelled } from "../../market/lib/dead-listings";

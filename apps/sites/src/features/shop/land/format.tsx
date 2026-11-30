@@ -2,7 +2,7 @@
 // (SHOP.md: a displayed conversion never changes a charge); these screens never print a credit price
 // for LAND, an estate, a rental or a resale.
 
-import ManaMark from "@ui/atoms/ManaMark";
+import { ShopManaMark as ManaMark } from "@dcl/one-ui";
 import { formatMana, manaWei, type ManaWei } from "@shop/model/money";
 import "./land.css";
 

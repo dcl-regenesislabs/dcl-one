@@ -13,8 +13,8 @@ import { fetchEmoteBase64 } from "@ui/shop/detail/lib/emoteBase64";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { assetKey } from "@shop/model/asset";
 import { SHOP_BASE } from "@shop/route-aliases";
-import { useMarketplace } from "@ui/shop/market/access";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardEligibility, cardPrice } from "@shop/discovery/cardPrice";
 import { assetOf, cartInputFor } from "@ui/shop/discovery/components/AssetCard";
@@ -31,7 +31,7 @@ import { detailRouteFor } from "@shop/discovery/lib/routes";
 import { classifyOutfitItem, fetchOutfit, isListingUnavailable, outfitItemKey, outfitRadialGradient, thumbnailUrl, type Outfit, type OutfitItemState } from "./outfits";
 import "./outfitdetail.css";
 import { listingTypeFor } from "@shop/market/access-rule";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 export { fetchOutfit, type Outfit } from "./outfits";
 

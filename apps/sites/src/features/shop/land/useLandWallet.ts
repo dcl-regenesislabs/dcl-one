@@ -5,7 +5,7 @@
 import { useMemo } from "react";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 
 export type LandWallet = ReturnType<typeof useShopWallet> & {
   provider: Eip1193Provider | null;

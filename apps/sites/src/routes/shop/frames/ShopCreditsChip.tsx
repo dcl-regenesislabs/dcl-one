@@ -11,7 +11,7 @@ import { EnsureQueryClient } from "@ui/shop/checkout/services";
 import HeldCredits from "@/features/shop/credits/components/HeldCredits";
 import { useBalance } from "@ui/shop/credits/hooks";
 import { SHOP_BASE } from "@shop/route-aliases";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { isIapMode } from "@dcl/one-ui/apps/shop/flags";
 
 

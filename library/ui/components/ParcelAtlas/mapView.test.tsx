@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
 import { describe, expect, it, vi } from "vitest";
 
 import { EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, GRID_MAX, GRID_MID, GRID_MIN, clampView, coordToPoint, cssColor, drawLayers, keepInView, kindLayer, markLayer, markLine, parcelPx, placePopup, pointToCoord, stagePan, viewportOf, zoomAt, type LayerCanvas, type MapLayer } from "./mapView";
-import type { LandTile, Tiles } from "@shop/land/tiles";
+import type { LandTile, Tiles } from "../../../shop/land/tiles";
 
 // A shell of 340 x 340 shows the square of 340 parcels at 1 px per parcel at zoom 1, 10 px at zoom 10.
 const SHELL = { w: 340, h: 340 };

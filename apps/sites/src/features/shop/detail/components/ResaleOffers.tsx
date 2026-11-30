@@ -14,7 +14,7 @@ import { tokenRoute } from "@shop/discovery/lib/routes";
 
 import { useListingsFreshness } from "@ui/shop/discovery/hooks";
 import { fetchResaleTokenInfos, type ClassicOrder } from "@shop/detail/api";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 import "./resaleoffers.css";
 
 const PAGE = 8;

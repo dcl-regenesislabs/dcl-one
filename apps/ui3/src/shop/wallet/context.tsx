@@ -1,38 +1,13 @@
 // from: shop@94584a5c:app/src/hooks/useAccountWatcher.ts, app/src/hooks/useWalletChain.ts, app/src/store/wallet.ts
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 
-import { useWalletAccount, useWalletChain, type WalletChain } from "@dcl/one-ui/apps/shop/wallet-account";
-import { sessionAccount, SIGNED_OUT, type Session } from "@shop/model/settlement";
+import { ShopWalletContext, useShopWallet, useWalletAccount, useWalletChain, type ShopWalletState, type WalletChain } from "@dcl/one-ui/apps/shop/wallet-account";
+import { sessionAccount } from "@shop/model/settlement";
 import { shopCart, type CartStore } from "../cart/store";
 import { applyWalletReturn } from "./returnTo";
 import { shopSession, type ShopWalletHost } from "./session";
 
-export { useWalletAccount, useWalletChain, type WalletChain };
-
-export type ShopWalletState = WalletChain & {
-  host: ShopWalletHost | null;
-  session: Session;
-  account: string | null;
-  walletAccount: string | null;
-  accountMismatch: boolean;
-  resolving: boolean;
-  revision: string;
-};
-
-const SIGNED_OUT_STATE: ShopWalletState = {
-  host: null,
-  session: SIGNED_OUT,
-  account: null,
-  walletAccount: null,
-  accountMismatch: false,
-  resolving: false,
-  chainId: null,
-  pendingChainId: null,
-  switchTo: async () => {},
-  revision: "out",
-};
-
-const ShopWalletContext = createContext<ShopWalletState>(SIGNED_OUT_STATE);
+export { useShopWallet, useWalletAccount, useWalletChain, type ShopWalletState, type WalletChain };
 
 export function ShopWalletProvider({
   host,
@@ -73,8 +48,4 @@ export function ShopWalletProvider({
     [chain, host, session, account, walletAccount, accountMismatch, resolving],
   );
   return <ShopWalletContext.Provider value={value}>{children}</ShopWalletContext.Provider>;
-}
-
-export function useShopWallet(): ShopWalletState {
-  return useContext(ShopWalletContext);
 }

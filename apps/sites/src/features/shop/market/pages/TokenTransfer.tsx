@@ -10,7 +10,7 @@ import { Link, useNavigate } from "react-router";
 import { isPolygon } from "@shop/model/chain";
 import { shopPath } from "@shop/route-pages";
 import { patchManageCaches } from "../../seller/lib/manage-cache";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { EnsureQueryClient, NetworkNotice, shortAddr, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";
 import { TokenFrame, useIsOwner, WithRouteToken, type TokenRecord } from "../components/TokenAction";
 import { transferItem, transferProblem, type TransferProblem } from "@ui/shop/market/purchase/transfer";

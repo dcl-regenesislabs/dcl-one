@@ -33,7 +33,7 @@ import {
   type CreatorSale,
 } from "./coupons";
 import { buildEntity, hashV1, signEntityId } from "./entity";
-import { DEFAULT_CAPABILITIES, myStoreAccess, myStoreAccessWith, parseAddressList, setShopCapabilities, shopCapabilities } from "@ui/shop/seller/lib/featureFlags";
+import { DEFAULT_CAPABILITIES, myStoreAccess, myStoreAccessWith, parseAddressList, setShopCapabilities, shopCapabilities } from "@dcl/one-ui/apps/shop/capabilities";
 import { countConfirmations, fetchImportable, ImportRestrictedError, importListing, postListingWithRetry, RelistFailedError, type ImportItem } from "./import";
 import { patchManageCaches } from "./manage-cache";
 import { standardLeafHash, standardMerkleRoot } from "./merkle";

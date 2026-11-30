@@ -13,7 +13,7 @@ import { t } from "@shop/discovery/intl";
 import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { loadTopCreators } from "@ui/shop/discovery/components/TopCreators";
 import styles from "./PickerFilters.module.css";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 export const PICKER_DEBOUNCE_MS = 300;
 

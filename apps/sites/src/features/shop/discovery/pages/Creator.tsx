@@ -28,7 +28,7 @@ import CreatorHero from "./creator/CreatorHero";
 import collectionsEmptyIllustration from "@/features/shop/discovery/pages/creator/collections-empty.svg?url";
 import itemsEmptyIllustration from "@/features/shop/components/empty-art/items-empty.svg?url";
 import searchEmptyIllustration from "@/features/shop/discovery/pages/creator/search-empty.svg?url";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 const PAGE_SIZE = 48;
 

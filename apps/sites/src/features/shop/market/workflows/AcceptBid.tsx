@@ -16,7 +16,7 @@ import { formatMana } from "@shop/model/money";
 import { isPolygon } from "@shop/model/chain";
 import { shopPath } from "@shop/route-pages";
 import { patchManageCaches } from "../../seller/lib/manage-cache";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchBidsByAsset, type Bid } from "@shop/market/lib/api";
 import { acceptBid, bidPrice, cancelBid, isBidExpired } from "@ui/shop/market/purchase/bids";

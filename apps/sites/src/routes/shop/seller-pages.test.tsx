@@ -17,9 +17,9 @@ import { ImportListingsView } from "@/features/shop/seller/components/ImportList
 import type { PublishableItem } from "@shop/market/collections";
 import type { ImportItem } from "@/features/shop/seller/lib/import";
 import type { SalesSummary } from "@shop/market/sales";
-import { setShopCapabilities } from "@ui/shop/seller/lib/featureFlags";
+import { setShopCapabilities } from "@dcl/one-ui/apps/shop/capabilities";
 import { marketplaceOn } from "@/features/shop/market/testing-flags";
-import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
 const MY_STORE_FLAG = "dapps-shop-my-store";
 

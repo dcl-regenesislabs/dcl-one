@@ -24,7 +24,9 @@ export const REFERENCE_MOUNTS: Partial<Record<ReferenceId, Record<string, string
 export function interFontFaces(css = readFileSync(INTER_CSS, "utf8")): string {
   const rules = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
   if (!rules.length) throw new Error(`${INTER_CSS} declares no @font-face rule`);
-  return rules.map((rule) => rule.replaceAll(`url("${FONTS_URL}`, `url("${FONTS_MOUNT}`)).join("\n");
+  return rules.map((rule) => rule.replace(/url\((['"]?)([^)'"]+)\1\)/g, (match, quote, url: string) =>
+    url.startsWith(FONTS_URL) ? `url(${quote}${FONTS_MOUNT}${url.slice(FONTS_URL.length)}${quote})` : match
+  )).join("\n");
 }
 
 /**

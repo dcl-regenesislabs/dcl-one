@@ -12,7 +12,7 @@ import { FIXTURE_NOW, LEGACY_BID_ROW, MADE_BIDS, MANA, nftRow, OWNED_NAMES, OWNE
 import { COLLECTION_V2_ABI, ERC20_ABI, ERC721_ABI, latestOffChainMarketplace, MARKETPLACE_ABI, manaToken } from "@shop/market/lib/contracts";
 import { fakeChain, fakeWallet, type FakeRoute } from "@ui/shop/market/testing";
 import { mountShop } from "./market-test-harness";
-import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
 const MARKET = latestOffChainMarketplace(CHAIN.POLYGON).address;
 const MANA_POLYGON = manaToken(CHAIN.POLYGON).address;
@@ -246,7 +246,7 @@ describe("My items", () => {
   });
 
   it("with the store dashboard off, creations stay reachable from My items (as upstream)", async () => {
-    const { setShopCapabilities } = await import("@ui/shop/seller/lib/featureFlags");
+    const { setShopCapabilities } = await import("@dcl/one-ui/apps/shop/capabilities");
     setShopCapabilities({ myStore: false });
     try {
       mountShop({ path: "/shop/my-items?section=creations", who: "web3", routes: [nfts(), importable(0)] });

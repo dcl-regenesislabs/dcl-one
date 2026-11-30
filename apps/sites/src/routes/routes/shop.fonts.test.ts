@@ -19,9 +19,17 @@ describe("the Shop's Inter", () => {
 
   it("declares every face it names from a file that ships, once per weight as Google Fonts does", () => {
     const css = readFileSync(INTER_CSS, "utf8");
-    const faces = [...css.matchAll(/@font-face \{ font-family: "Inter"; src: url\("([^"]+)"\)[^}]*font-weight: ([^;]+);/g)];
+    const faces = (css.match(/@font-face\s*\{[^}]+\}/g) ?? []).map((rule) => ({
+      family: rule.match(/font-family:\s*['"]?([^'";]+)['"]?;/)?.[1],
+      src: rule.match(/src:\s*url\(['"]?([^'")]+)['"]?\)/)?.[1],
+      weight: rule.match(/font-weight:\s*([^;]+);/)?.[1],
+    }));
     expect(faces.length).toBe(21);
-    for (const [, src] of faces) expect(existsSync(`${fonts}${src!.slice("/fonts/".length)}`)).toBe(true);
-    expect(new Set(faces.map(([, , weight]) => weight))).toEqual(new Set(["400", "600", "700"]));
+    for (const { family, src } of faces) {
+      expect(family).toBe("Inter");
+      expect(src).toMatch(/^\/fonts\//);
+      expect(existsSync(`${fonts}${src!.slice("/fonts/".length)}`)).toBe(true);
+    }
+    expect(new Set(faces.map(({ weight }) => weight))).toEqual(new Set(["400", "600", "700"]));
   });
 });

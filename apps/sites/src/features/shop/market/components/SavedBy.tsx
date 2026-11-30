@@ -15,7 +15,7 @@ import { pdpText } from "@ui/shop/detail/copy";
 import { useProfiles } from "@ui/shop/discovery/hooks";
 import { shortAddress } from "@shop/model/address";
 import { shopPath } from "@shop/route-pages";
-import { useMarketplace } from "@ui/shop/market/access";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchWhoPicked } from "@shop/market/lib/favorites";
 import { EnsureQueryClient, LoadFailure, Loading } from "./kit";

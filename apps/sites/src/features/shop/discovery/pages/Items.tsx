@@ -14,8 +14,8 @@ import { type FilterStatus } from "@shop/discovery/lib/itemsGrid";
 import { useCollectionName, useCreatorNames } from "../components/PickerFilters";
 
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
-import { useMarketplace } from "@ui/shop/market/access";
-import { useShopFlags } from "@ui/shop/discovery/flags";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
+import { useShopFlags } from "@dcl/one-ui/apps/shop/flags";
 import { useListingsFreshness, useScrollTopOnChange, useSeo, useUrlFilters } from "@ui/shop/discovery/hooks";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
@@ -27,7 +27,7 @@ import { NAMES_ROUTE } from "@shop/discovery/lib/routes";
 import searchEmpty from "./assets/search-empty.svg?url";
 import "../components/browselayout.css";
 import "@ui/shop/discovery/pages/items.css";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 const SEO_TITLE = "Browse Collectibles";
 const seoSearchTitle = (query: string) => `Search results for “${query}”`;

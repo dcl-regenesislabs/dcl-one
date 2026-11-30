@@ -20,7 +20,7 @@ import { RESUME_NAME_KEY } from "./resume";
 import type { EvmAddress } from "@shop/model/address";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import { nameRegistration } from "@shop/payment/fixtures";
-import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
 const MANA = 10n ** 18n;
 const BUYER = "0x0000000000000000000000000000000000000b0b";

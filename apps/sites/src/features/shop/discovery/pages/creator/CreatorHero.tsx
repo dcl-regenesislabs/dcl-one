@@ -7,7 +7,7 @@ import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { LINK_TYPES, type LinkType } from "@shop/market/creatorStore";
 import { fetchStore } from "../../../seller/lib/store";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { useProfile } from "@ui/shop/discovery/hooks";
 import { useShopQuery } from "@dcl/one-ui";
 import { getAvatarBackgroundColor, getDisplayName } from "@web-core/profile/avatarColor";

@@ -1324,6 +1324,51 @@
       ]
     },
     {
+      "path": "library/shop/land",
+      "entries": [
+        {
+          "name": "api.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "atlas.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "contracts.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "proximity.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "read.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "redirects.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "redirects.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "rentalListings.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "rentalTerms.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "tiles.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
       "path": "library/shop/model",
       "entries": [
         {
@@ -3514,10 +3559,6 @@
         },
         {
           "name": "Dropdown.tsx",
-          "kind": "regular"
-        },
-        {
-          "name": "Glyphs.module.css",
           "kind": "regular"
         },
         {
@@ -8926,6 +8967,10 @@
           "kind": "directory"
         },
         {
+          "name": "StarWalletIcon",
+          "kind": "directory"
+        },
+        {
           "name": "SubmitField",
           "kind": "directory"
         },
@@ -10088,6 +10133,14 @@
       "path": "library/ui/components/ParcelAtlas",
       "entries": [
         {
+          "name": "InteractiveParcelMap.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "InteractiveParcelMap.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ParcelAtlas.module.css",
           "kind": "regular"
         },
@@ -10097,6 +10150,14 @@
         },
         {
           "name": "ParcelAtlas.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "mapView.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "mapView.ts",
           "kind": "regular"
         }
       ]
@@ -10303,6 +10364,19 @@
         },
         {
           "name": "Spinner.tsx",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/ui/components/StarWalletIcon",
+      "entries": [
+        {
+          "name": "StarWalletIcon.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "StarWalletIcon.tsx",
           "kind": "regular"
         }
       ]
@@ -10855,6 +10929,14 @@
         {
           "name": "screens",
           "kind": "directory"
+        },
+        {
+          "name": "shop-campaign.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shop-campaign.ts",
+          "kind": "regular"
         },
         {
           "name": "shop-chain-env.ts",
@@ -12498,6 +12580,18 @@
       "sha256": "71ca989d367fdbe1694e10232665a810f66b8818b9b26bb9e1287e57424a7f26"
     },
     {
+      "path": "library/shop/land/atlas.ts",
+      "sha256": "2743134a66b324e67300d4827807cbfc3012d07cd2b7424cd7d70cec7e2d75c3"
+    },
+    {
+      "path": "library/shop/land/tiles.ts",
+      "sha256": "053acf28305bcb8202909291360f33591c5a99d89847ccd4ea03b04b5feea177"
+    },
+    {
+      "path": "library/shop/model/address.ts",
+      "sha256": "065ffd8249f16ce623d77c6e6793fdd5ccd7c90eca5b20ba2f078474b6abca51"
+    },
+    {
       "path": "library/shop/model/chain.ts",
       "sha256": "ee760324f036a8080bf5156a064db76f2d9382585b1d06b26c74e5f14ce42001"
     },
@@ -14122,12 +14216,8 @@
       "sha256": "29068b4d1444369e159b99c8510ce4714ff04df342d8c40db9b8491c48ef7390"
     },
     {
-      "path": "library/ui/apps/hud/design/Glyphs.module.css",
-      "sha256": "249d9a1879c4d0543078440336ae65cd47ed3cf87fec432ddf17b18fd67d8011"
-    },
-    {
       "path": "library/ui/apps/hud/design/Glyphs.tsx",
-      "sha256": "8ecee97c3280946387a57485295da933e598e565834044eff9f1341007a23c97"
+      "sha256": "65c007487751cbfe9a49efd78d01878dcde02899d708c60a13887a0e4cda6c76"
     },
     {
       "path": "library/ui/apps/hud/design/HeaderButton.tsx",
@@ -16403,11 +16493,11 @@
     },
     {
       "path": "library/ui/apps/shop/ShopGlyph.module.css",
-      "sha256": "ff80f1aaae228e3b908de531ab09e1ed2fa8139a4120562d3e24e58264c0387a"
+      "sha256": "1e0fb3b9d792e784de6fcfa44a40227be00fd94a7a3147235c04eb3efb057a7f"
     },
     {
       "path": "library/ui/apps/shop/ShopGlyph.tsx",
-      "sha256": "9d4daf6f17bc2f5ad9be90687de59c57066c6d3d5211f0aac265ad252d906676"
+      "sha256": "03d4e2681a7363dcec6af3eca69adb67ebeb577b9a3bae872f15b1897002dca7"
     },
     {
       "path": "library/ui/apps/shop/ShopHeldCredits.module.css",
@@ -18535,7 +18625,7 @@
     },
     {
       "path": "library/ui/components/MaskIcon/MaskIcon.tsx",
-      "sha256": "e0a6d5c1e61c0a198385e88b3687e74722f83003834f8ebc68f280984b2f439f"
+      "sha256": "885f07f0f5eb2336c5b1a19687d97b8eb88501982b83ea284e08cd7e0b8ca0ba"
     },
     {
       "path": "library/ui/components/MenuPanel/MenuPanel.module.css",
@@ -18658,12 +18748,24 @@
       "sha256": "99b92dc4131b7b7a06f6eab7166aa314f9a1354f52aec99ab65080876d5ebceb"
     },
     {
+      "path": "library/ui/components/ParcelAtlas/InteractiveParcelMap.module.css",
+      "sha256": "9bcc132edc2fec20d349360c4d6fe4505101176d9abb100eb981f0ee58cfd9c3"
+    },
+    {
+      "path": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "sha256": "8c8e0291b0a11be218e83b115f658e73af072fc6f3c050cd728f120ca93a843e"
+    },
+    {
       "path": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
       "sha256": "7eddbbdeaffa2f476ffe0b9d1500d6da9c080599dfb1e78d1bb58016290277ff"
     },
     {
       "path": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
       "sha256": "a496267094e7abb21f0e780b66f23d051400485db25990c2f792c81b554ce312"
+    },
+    {
+      "path": "library/ui/components/ParcelAtlas/mapView.ts",
+      "sha256": "30e9225e29768faf9e4f0f80ff4b01d9a6744f693cf3489d18d2efcf1ba4796f"
     },
     {
       "path": "library/ui/components/PlaceCard/PlaceCard.module.css",
@@ -18752,6 +18854,14 @@
     {
       "path": "library/ui/components/Spinner/Spinner.tsx",
       "sha256": "59e4d1f31715cea23ba9a58fe3e74dce2542516c273c528247be5b05142bd184"
+    },
+    {
+      "path": "library/ui/components/StarWalletIcon/StarWalletIcon.module.css",
+      "sha256": "249d9a1879c4d0543078440336ae65cd47ed3cf87fec432ddf17b18fd67d8011"
+    },
+    {
+      "path": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
+      "sha256": "687e28b3f183718af86ea90bcfbf01f61dc3846e7eec9011d5dfc66c5c36e0bb"
     },
     {
       "path": "library/ui/components/SubmitField/SubmitField.module.css",
@@ -18983,7 +19093,7 @@
     },
     {
       "path": "library/ui/index.ts",
-      "sha256": "21d20844e223ff77fe5feba25b8a7b3e01ed32de31645820ed24e8c159c71e66"
+      "sha256": "b0878cc0de38f975d83cf51584f2f63ed5d2d160e36f4516e5cd6febe2c31c62"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -23300,17 +23410,17 @@
     },
     {
       "from": "library/ui/apps/hud/design/Glyphs.tsx",
-      "to": "library/ui/apps/hud/design/Glyphs.module.css",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/apps/hud/design/Glyphs.tsx",
-      "to": "library/ui/apps/hud/design/Glyphs.module.css",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
       "kind": "production:runtime"
     },
     {
       "from": "library/ui/apps/hud/design/Glyphs.tsx",
-      "to": "library/ui/apps/hud/design/Glyphs.module.css",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
       "kind": "test:runtime"
     },
     {
@@ -56284,6 +56394,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/components/MaskIcon/MaskIcon.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/components/MaskIcon/MaskIcon.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopGlyph.tsx",
+      "to": "library/ui/components/MaskIcon/MaskIcon.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopHeldCredits.tsx",
       "to": "library/ui/apps/shop/ShopHeldCredits.module.css",
       "kind": "native:runtime"
@@ -69259,6 +69384,96 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/land/tiles.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/land/tiles.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/land/tiles.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/model/address.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/model/address.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/shop/model/address.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/InteractiveParcelMap.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/InteractiveParcelMap.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/InteractiveParcelMap.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/mapView.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/mapView.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "to": "library/ui/components/ParcelAtlas/mapView.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
       "to": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
       "kind": "native:runtime"
@@ -69271,6 +69486,21 @@
     {
       "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
       "to": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/mapView.ts",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/mapView.ts",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/ParcelAtlas/mapView.ts",
+      "to": "library/shop/land/atlas.ts",
       "kind": "test:runtime"
     },
     {
@@ -69556,6 +69786,21 @@
     {
       "from": "library/ui/components/Spinner/Spinner.tsx",
       "to": "library/ui/components/Spinner/Spinner.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.module.css",
       "kind": "test:runtime"
     },
     {
@@ -71240,6 +71485,21 @@
     },
     {
       "from": "library/ui/index.ts",
+      "to": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
       "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
       "kind": "native:runtime"
     },
@@ -71416,6 +71676,21 @@
     {
       "from": "library/ui/index.ts",
       "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
       "kind": "test:runtime"
     },
     {
@@ -73451,6 +73726,21 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/discovery/queryCache.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/land/atlas.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/land/tiles.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/model/address.ts",
       "kind": "type"
     },
     {
@@ -76805,7 +77095,17 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/components/ParcelAtlas/InteractiveParcelMap.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/components/ParcelAtlas/mapView.ts",
       "kind": "type"
     },
     {
@@ -76861,6 +77161,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/components/StarWalletIcon/StarWalletIcon.tsx",
       "kind": "type"
     },
     {

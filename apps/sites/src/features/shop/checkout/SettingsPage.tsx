@@ -15,9 +15,9 @@ import { Spinner } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
 import { explorerAddressUrl } from "@shop/checkout/chain/explorer";
 import { CHAIN, chainLabel, type ChainId } from "@shop/model/chain";
-import { useMarketplace } from "@ui/shop/market/access";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { MarketSignIn } from "../seller/pages/SellerSignIn";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { ethereumChainId, settlementChainId } from "@ui/shop/checkout/chain/config";
 import { chainContracts, replacedCreditsManager } from "@ui/shop/checkout/chain/contracts";
 import {

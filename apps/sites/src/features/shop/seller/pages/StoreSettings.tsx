@@ -9,7 +9,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 
 import { ShopGlyph as Icon } from "@dcl/one-ui";
 import { shopPath } from "@shop/route-pages";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { EnsureQueryClient, LoadFailure, Loading, useWrite, WriteStatus } from "../../market/components/kit";
 import { useStore } from "../hooks";
 import { ShopSignInPanel } from "./SellerSignIn";

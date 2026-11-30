@@ -12,7 +12,7 @@ import { Button, ShopSkeletonCards, ShopGlyph as Icon } from "@dcl/one-ui";
 import { useCreatorName, useSeo } from "@ui/shop/discovery/hooks";
 import { shopPath } from "@shop/route-pages";
 import { MarketSignIn } from "../../seller/pages/SellerSignIn";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { bulkPick, canEditList, fetchListPicks, getList, ListNotAvailableError, listPath, type FavoriteList as List } from "@shop/market/lib/favorites";

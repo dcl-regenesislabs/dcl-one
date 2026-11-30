@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 
 import { type ShopSigner } from "@shop/api/signer";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchFavoriteStats } from "@ui/shop/market/lib/favoriteStats";
 import { fetchPublishableItems } from "@shop/market/publishableInventory";
 import { builderInventoryReads } from "./lib/builder";

@@ -12,14 +12,14 @@ import { fetchCatalogItems } from "@shop/discovery/api";
 import AssetCard from "@ui/shop/discovery/components/AssetCard";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { parseEvmAddress, sameAddress } from "@shop/model/address";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { EnsureQueryClient, LoadFailure } from "../components/kit";
 import AccountBanner from "./account/AccountBanner";
 import AccountSidebar from "./account/AccountSidebar";
 import NftCard from "./account/NftCard";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchAccountNfts, isWearableSection, parseSection, sortOptions, wearableCategoriesOf, type AccountNft, type AssetType, type Section } from "@shop/market/lib/accountInventory";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 import "./account/account.css";
 
 const PAGE_SIZE = 24;

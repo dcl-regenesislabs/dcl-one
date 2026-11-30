@@ -6,7 +6,7 @@ import { SHOP_BASE } from "@shop/route-aliases";
 import type { CollectionSummary } from "@shop/discovery/api";
 import { useCreatorProfile } from "@ui/shop/discovery/hooks";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 import { collectionPreviewQuery } from "@shop/discovery/lib/collectionPreview";
 
 export default function CollectionCard({ collection, cover, itemCount }: { collection: CollectionSummary; cover?: string; itemCount?: number }) {

@@ -3,8 +3,8 @@
 //       marketplace@3bf3662f:webapp/src/components/SignInPage (decentraland-dapps SignInPage over decentraland-ui
 //       SignIn: "Get Started", the star wallet, the Connect button)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
-import StarWalletIcon from "@ui/atoms/StarWalletIcon";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { StarWalletIcon } from "@dcl/one-ui";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import signInIllustration from "./assets/signin-empty.svg?url";
 import "./sellerpages.css";
 

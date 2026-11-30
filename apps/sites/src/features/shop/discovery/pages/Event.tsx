@@ -11,7 +11,7 @@ import { SHOP_BASE } from "@shop/route-aliases";
 import CampaignBanner from "@ui/shop/discovery/components/CampaignBanner";
 import { useCampaign, useCampaignContracts } from "@ui/shop/discovery/hooks";
 import { t } from "@shop/discovery/intl";
-import { localized, toContentfulLocale } from "@ui/shop/discovery/lib/contentful";
+import { localized, toContentfulLocale } from "@web-core/shop-campaign";
 import Items from "./Items";
 
 const CAMPAIGN_BANNER_SLOT = "marketplaceCampaignCollectiblesBanner";

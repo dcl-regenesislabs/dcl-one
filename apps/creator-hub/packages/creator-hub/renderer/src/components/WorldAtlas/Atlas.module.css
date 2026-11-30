@@ -4,7 +4,7 @@
 }
 
 /* The Genesis City parcels keep the colours of the former Atlas. Two classes, so these win over the
-   kind colours of the ui3 map. The map has no colour of its own: the colour behind it shows between
+   kind colours of the shared map. The map has no colour of its own: the colour behind it shows between
    the parcels. */
 .map.map {
   --_taken: #3d3a46;

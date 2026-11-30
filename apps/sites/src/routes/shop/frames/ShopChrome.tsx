@@ -15,15 +15,15 @@ import { shopCartDrawer } from "@shop/cart/drawer";
 import { useCart } from "@ui/shop/cart/store";
 import CartDrawer from "@ui/shop/checkout/components/CartDrawer";
 import { SHOP_BASE } from "@shop/route-aliases";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import SearchDropdown from "../search/SearchDropdown";
 import { isIapMode } from "@dcl/one-ui/apps/shop/flags";
-import { useCampaign } from "@ui/shop/discovery/hooks";
+import { useShopQuery } from "@dcl/one-ui";
 import { t } from "@shop/discovery/intl";
-import { localized, toContentfulLocale } from "@ui/shop/discovery/lib/contentful";
+import { localized, shopCampaignQuery, toContentfulLocale } from "@web-core/shop-campaign";
 import { MarketAnnouncementBar, MarketFooter } from "./MarketChrome";
-import { useMarketplace } from "@ui/shop/market/access";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { ShopHeldCredits } from "./ShopCreditsChip";
 import ShopFooter from "./ShopFooter";
 import "./shoptheme.css";
@@ -151,7 +151,7 @@ export default function ShopChromeHost({ children, topbar, footer }: { children?
   const { pathname } = useLocation();
   const wallet = useShopWallet();
   const iap = isIapMode();
-  const { campaign } = useCampaign();
+  const { data: campaign } = useShopQuery(...shopCampaignQuery);
   const eventLabel = campaign?.mainTag ? (localized(campaign.tabName, toContentfulLocale("en"))?.trim() || campaign.name?.trim() || null) : null;
   // The Marketplace's tabs (LAND, ...) only for a visitor who has it (market/access.tsx): anyone else stays on the
   // Shop's, and its pages send them to the overview anyway.

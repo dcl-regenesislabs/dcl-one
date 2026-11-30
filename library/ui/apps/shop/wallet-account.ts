@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 
+import type { ShopWalletHost } from "./session";
+import { SIGNED_OUT, type Session } from "@shop/model/settlement";
 import type { Eip1193Provider } from "../../../web-core/auth/eip1193";
 import { isUserRejection, readChainId, requestChainSwitch } from "@shop/checkout/chain/network";
 import { subscribeWallet } from "../../../web-core/auth/wallet-events";
@@ -93,4 +95,33 @@ export function useWalletChain(provider: Eip1193Provider | null): WalletChain {
   );
 
   return { chainId, pendingChainId, switchTo };
+}
+
+export type ShopWalletState = WalletChain & {
+  host: ShopWalletHost | null;
+  session: Session;
+  account: string | null;
+  walletAccount: string | null;
+  accountMismatch: boolean;
+  resolving: boolean;
+  revision: string;
+};
+
+const SIGNED_OUT_STATE: ShopWalletState = {
+  host: null,
+  session: SIGNED_OUT,
+  account: null,
+  walletAccount: null,
+  accountMismatch: false,
+  resolving: false,
+  chainId: null,
+  pendingChainId: null,
+  switchTo: async () => {},
+  revision: "out",
+};
+
+export const ShopWalletContext = createContext<ShopWalletState>(SIGNED_OUT_STATE);
+
+export function useShopWallet(): ShopWalletState {
+  return useContext(ShopWalletContext);
 }

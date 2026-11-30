@@ -222,3 +222,5 @@ export async function fetchCampaign(signal?: AbortSignal): Promise<Campaign | nu
     assets,
   };
 }
+
+export const shopCampaignQuery = [["campaign"], fetchCampaign, { staleMs: 5 * 60_000 }] as const;

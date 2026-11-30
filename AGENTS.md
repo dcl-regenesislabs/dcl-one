@@ -114,7 +114,7 @@ Code that serves none of these deliverables is removed, not kept for reference:
 - Preserve external API paths and room names when code moves.
 - Shop absorbs every Marketplace feature (resales, bids, LAND, NAME resale, listing, owners and sales, lists), shown
   only to a web3 wallet session while the `dapps-shop-marketplace-features` rollout is on
-  (`apps/ui3/src/shop/market/access.tsx`); web2 sessions never see them. Web3 means a web3 sign-in sites recorded
+  (`library/shop/market/access-rule.ts`); web2 sessions never see them. Web3 means a web3 sign-in sites recorded
   (`apps/sites/src/data/lib/auth/signin-kind.ts`) with a wallet here to sign, never an installed extension alone. One
   exception: the in-world HUD outside the web shell (desktop, native) cannot buy or tell the wallet, so a signed-in
   player who is not a guest may browse resales there, and the web Shop decides again. New and migrated Shop code

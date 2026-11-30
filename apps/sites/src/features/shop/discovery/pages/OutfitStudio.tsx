@@ -12,7 +12,7 @@ import { BASE_FEMALE, BASE_MALE } from "@shop/detail/lib/bodyShape";
 import AvatarStage from "@ui/shop/detail/components/AvatarStage";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { SHOP_BASE } from "@shop/route-aliases";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardPrice } from "@shop/discovery/cardPrice";
 import PriceTag, { formatCreditsFull } from "@ui/shop/discovery/components/PriceTag";
@@ -46,7 +46,7 @@ import {
 } from "./outfits";
 import signInIllustration from "./outfit-assets/signin-empty.svg";
 import "./outfitstudio.css";
-import { shopReads } from "@ui/shop/discovery/reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 
 const COPY = {

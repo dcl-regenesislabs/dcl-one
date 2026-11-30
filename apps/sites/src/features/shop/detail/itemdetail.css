@@ -270,7 +270,7 @@
   color: #fff;
 }
 .shop-pdp .shop-detail__chip .shop-ico {
-  background-color: var(--pdp-soft);
+  color: var(--pdp-soft);
 }
 .shop-pdp a.shop-detail__chip {
   transition: background 0.15s ease;
@@ -289,7 +289,7 @@
   cursor: help;
 }
 .shop-pdp .shop-detail__chip[data-variant="blocked"] .shop-ico {
-  background-color: #ff7439;
+  color: #ff7439;
 }
 
 .shop-pdp .shop-detail__label {
@@ -717,7 +717,7 @@ button.shop-pdp__textlink {
   transition: opacity 0.2s ease;
 }
 .shop-reel__nav .shop-ico {
-  background-color: #fff;
+  color: #fff;
 }
 .shop-reel__nav[data-side="left"] {
   left: 16px;
@@ -783,10 +783,10 @@ button.shop-pdp__textlink {
     color: #161518;
   }
   .shop-pdp .shop-detail__preview .shop-fav .shop-ico {
-    background-color: #161518;
+    color: #161518;
   }
   .shop-pdp .shop-detail__preview .shop-fav[data-on] .shop-ico {
-    background-color: var(--pdp-red);
+    color: var(--pdp-red);
   }
   .shop-pdp__head .shop-fav-wrap {
     display: none;

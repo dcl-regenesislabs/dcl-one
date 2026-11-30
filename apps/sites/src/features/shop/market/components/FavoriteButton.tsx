@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 
 import { pdpText } from "@ui/shop/detail/copy";
 import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { fetchFavoriteStats } from "@ui/shop/market/lib/favoriteStats";

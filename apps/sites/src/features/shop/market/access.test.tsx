@@ -4,7 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { primeRemoteFlags, remoteFlagState, REMOTE_FLAG } from "@ui/shop/discovery/lib/remoteFlags";
+import { primeRemoteFlags, remoteFlagState, REMOTE_FLAG } from "@dcl/one-ui/apps/shop/remote-flags";
 import { evmAddress } from "@shop/model/address";
 import { SIGNED_OUT, type Session } from "@shop/model/settlement";
 import { ShopWalletProvider } from "@ui/shop/wallet/context";

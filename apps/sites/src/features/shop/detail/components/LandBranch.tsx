@@ -47,7 +47,7 @@ import { useProfile, useSeo } from "@ui/shop/discovery/hooks";
 
 import { useManaRate } from "@ui/shop/credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import LegacyOrderBuy from "@ui/shop/detail/components/LegacyOrderBuy";
 import LandAtlas from "./LandAtlas";
 import LandTradeBuy from "@ui/shop/detail/components/LandTradeBuy";

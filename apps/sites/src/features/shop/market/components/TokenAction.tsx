@@ -13,7 +13,7 @@ import { ShopThumbnailImage } from "@dcl/one-ui";
 import { parseEvmAddress, sameAddress } from "@shop/model/address";
 import { normalizeDecimal } from "@shop/model/decimal";
 import { shopPath } from "@shop/route-pages";
-import { useShopWallet } from "@ui/shop/wallet/context";
+import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import AssetActionLayout from "../frames/AssetActionLayout";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchToken, type MyAsset } from "@shop/market/lib/api";

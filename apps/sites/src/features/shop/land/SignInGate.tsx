@@ -1,7 +1,7 @@
 // from: marketplace@3bf3662f:webapp/src/components/SignInPage/SignInPage.{tsx,css}; decentraland-ui
 // src/components/SignIn/SignIn.{tsx,css}; decentraland-dapps en.json `sign_in` copy.
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace, decentraland-ui, decentraland-dapps), Apache-2.0.
-import StarWalletIcon from "@ui/atoms/StarWalletIcon";
+import { StarWalletIcon } from "@dcl/one-ui";
 import "./signingate.css";
 
 export default function SignInGate({ onSignIn, connecting = false }: { onSignIn?: () => void; connecting?: boolean }) {

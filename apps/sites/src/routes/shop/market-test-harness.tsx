@@ -7,7 +7,7 @@ import { onTestFinished } from "vitest";
 import type { AuthIdentity } from "@web-core/auth/identity";
 import { nativeShopPages } from "./native-pages";
 import { ShopWalletProvider } from "@ui/shop/wallet/context";
-import type { ShopWalletHost, WalletKind } from "@ui/shop/wallet/session";
+import type { ShopWalletHost, WalletKind } from "@dcl/one-ui/apps/shop/session";
 import { fakeShop, fakeWallet, type FakeRoute, type FakeShop, type FakeWallet } from "@ui/shop/market/testing";
 import { marketplaceOn } from "@/features/shop/market/testing-flags";
 import { setShopClient } from "@shop/api/document-client";

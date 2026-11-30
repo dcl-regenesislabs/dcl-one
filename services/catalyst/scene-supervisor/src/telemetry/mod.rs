@@ -4,8 +4,9 @@
 //!
 //! Logs are batched every second, in a queue bounded at 20,000 records whose last 1,000 slots
 //! are kept for drop notices; scene lines go through the per-scene budget ([`limiter`]) and a
-//! limited scene gets a WARN notice at most every 10 s. Stats are exported every 10 s, at most
-//! 2,000 pending snapshots. A failed batch is dropped and counted, never retried: retrying an
+//! limited scene gets a WARN notice at most every 10 s. Stats are exported every 10 s: one
+//! snapshot per [`MIN_SNAPSHOT_INTERVAL`] is kept (the engine sends one per 10 s), at most 360
+//! pending and 20 per export. A failed batch is dropped and counted, never retried: retrying an
 //! ambiguous insert could double a sum. The daily quota is the collector's.
 //!
 //! Records carry the scene labels from the pod's annotations; the collector overwrites them
@@ -33,8 +34,10 @@ use stats::Snapshot;
 const LOG_MAX_QUEUE: usize = 20_000;
 const NOTICE_RESERVE: usize = 1_000;
 const LOG_MAX_BATCH: usize = 2_000;
-const METRIC_MAX_PENDING: usize = 2_000;
-const METRIC_MAX_BATCH: usize = 500;
+const METRIC_MAX_PENDING: usize = 360;
+const METRIC_MAX_BATCH: usize = 20;
+/// Snapshots arriving faster are dropped (each carries up to 47 points).
+pub const MIN_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_BODY_UTF16: usize = 32 * 1024;
 const NOTICE_INTERVAL_MS: u64 = 10_000;
 const SHUTDOWN_MARGIN: Duration = Duration::from_millis(500);
@@ -77,6 +80,7 @@ struct State {
     snapshots: VecDeque<Snapshot>,
     pending_snapshots: usize,
     order: stats::Ordering,
+    last_snapshot: Option<Instant>,
     engine_start: Option<u64>,
     stopped: bool,
 }
@@ -153,6 +157,7 @@ impl Telemetry {
             snapshots: VecDeque::new(),
             pending_snapshots: 0,
             order: stats::Ordering::default(),
+            last_snapshot: None,
             engine_start: None,
             stopped: config.exporter.is_none(),
         };
@@ -369,6 +374,7 @@ impl TelemetrySink for Telemetry {
     fn new_incarnation(&self, engine_start: u64) {
         let mut state = self.state();
         state.order = stats::Ordering::default();
+        state.last_snapshot = None;
         state.engine_start = Some(engine_start);
     }
 
@@ -415,10 +421,19 @@ impl TelemetrySink for Telemetry {
             return;
         };
         snapshot.engine_start = state.engine_start;
+        let now = Instant::now();
+        if state
+            .last_snapshot
+            .is_some_and(|at| now.duration_since(at) < MIN_SNAPSHOT_INTERVAL)
+        {
+            metrics::metric_snapshots_dropped("rate_limit", 1);
+            return;
+        }
         if state.pending_snapshots >= METRIC_MAX_PENDING {
             metrics::metric_snapshots_dropped("queue_full", 1);
             return;
         }
+        state.last_snapshot = Some(now);
         state.pending_snapshots += 1;
         state.snapshots.push_back(snapshot);
     }
@@ -524,6 +539,37 @@ mod tests {
             text.contains(r#"telemetry_logs_dropped_total{reason="export_failed"} 1"#),
             "{text}"
         );
+    }
+
+    #[test]
+    fn snapshots_faster_than_the_engine_cadence_are_dropped() {
+        let endpoint = "http://127.0.0.1:9".parse().unwrap();
+        let telemetry = Telemetry::new(
+            &SceneMeta::parse(&sample_file("bafkreiscene")).unwrap(),
+            Config {
+                exporter: Some(
+                    Exporter::new(&endpoint, "t".into(), Duration::from_secs(1)).unwrap(),
+                ),
+                limits: Limits::default(),
+                timings: Timings::default(),
+                service_name: "s".into(),
+                instance_id: "i".into(),
+                environment: "dev".into(),
+            },
+        );
+        let snapshot = |seq: i64| {
+            serde_json::json!({"scene": "bafkreiscene", "window_s": 10.0, "sample_seq": seq,
+                "observed_at_ms": wall_ms(), "execution": "1", "cpu": {"run_ms": 1.0}})
+            .to_string()
+        };
+        for seq in 1..=50 {
+            telemetry.scene_stats(&snapshot(seq));
+        }
+        assert_eq!(telemetry.state().pending_snapshots, 1);
+        // a new engine run starts its own cadence
+        telemetry.new_incarnation(1);
+        telemetry.scene_stats(&snapshot(1));
+        assert_eq!(telemetry.state().pending_snapshots, 2);
     }
 
     #[test]

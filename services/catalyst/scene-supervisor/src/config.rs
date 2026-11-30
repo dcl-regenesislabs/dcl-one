@@ -76,20 +76,21 @@ pub struct Cli {
     #[arg(long, env = "ENV", default_value = "")]
     pub environment: String,
 
+    // Bounded so a full queue and its export body fit the sidecar's 64 MiB.
     #[arg(long, env = "SCENE_LOG_RATE_LINES_PER_SECOND", default_value_t = 50,
-          value_parser = clap::value_parser!(u64).range(1..=100_000))]
+          value_parser = clap::value_parser!(u64).range(1..=1_000))]
     pub log_lines_per_second: u64,
 
     #[arg(long, env = "SCENE_LOG_BURST_LINES", default_value_t = 500,
-          value_parser = clap::value_parser!(u64).range(1..=1_000_000))]
+          value_parser = clap::value_parser!(u64).range(1..=5_000))]
     pub log_burst_lines: u64,
 
     #[arg(long, env = "SCENE_LOG_RATE_BYTES_PER_SECOND", default_value_t = 65_536,
-          value_parser = clap::value_parser!(u64).range(1024..=104_857_600))]
+          value_parser = clap::value_parser!(u64).range(1024..=524_288))]
     pub log_bytes_per_second: u64,
 
     #[arg(long, env = "SCENE_LOG_BURST_BYTES", default_value_t = 524_288,
-          value_parser = clap::value_parser!(u64).range(1024..=1_073_741_824))]
+          value_parser = clap::value_parser!(u64).range(1024..=4_194_304))]
     pub log_burst_bytes: u64,
 }
 
@@ -158,6 +159,10 @@ mod tests {
                 "0"
             ])
             .is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["s", "--mint-url", "http://x/", "--log-burst-lines", "5001"])
+                .is_err()
         );
         let ftp = Cli::try_parse_from(["s", "--mint-url", "ftp://x/"]).unwrap();
         assert!(ftp.check().is_err());

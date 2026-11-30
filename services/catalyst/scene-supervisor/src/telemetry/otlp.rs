@@ -1,11 +1,15 @@
 //! OTLP/HTTP with the protobuf JSON encoding (`/v1/logs`, `/v1/metrics`): 64-bit integers as
 //! strings, enums as numbers, lowerCamelCase field names. The record shape is the legacy
 //! exporter's, so the collector's ClickHouse tables and the insights queries read it as before.
+//!
+//! Bodies are serialized straight from borrowed structs: the scene attributes are shared by
+//! every record and point, never copied per record into a JSON tree.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde::ser::SerializeSeq;
 
 use super::stats::{MetricKind, Snapshot, lookup};
 use crate::metrics;
@@ -52,24 +56,72 @@ pub struct LogRecord {
     pub engine_start: Option<u64>,
 }
 
-fn string_attr(key: &str, value: &str) -> Value {
-    json!({"key": key, "value": {"stringValue": value}})
+#[derive(Serialize)]
+enum AnyValue<'a> {
+    #[serde(rename = "stringValue")]
+    String(&'a str),
+    #[serde(rename = "intValue")]
+    Int(String),
+    #[serde(rename = "doubleValue")]
+    Double(f64),
 }
 
-fn number_attr(key: &str, value: f64) -> Value {
+#[derive(Serialize)]
+struct KeyValue<'a> {
+    key: &'a str,
+    value: AnyValue<'a>,
+}
+
+fn string_attr<'a>(key: &'a str, value: &'a str) -> KeyValue<'a> {
+    KeyValue {
+        key,
+        value: AnyValue::String(value),
+    }
+}
+
+fn number_attr(key: &str, value: f64) -> KeyValue<'_> {
     #[allow(
         clippy::cast_possible_truncation,
         reason = "only whole values within i64 take this path"
     )]
     let whole = (value.fract() == 0.0 && value.abs() < 9.0e15).then_some(value as i64);
-    match whole {
-        Some(int) => json!({"key": key, "value": {"intValue": int.to_string()}}),
-        None => json!({"key": key, "value": {"doubleValue": value}}),
+    KeyValue {
+        key,
+        value: match whole {
+            Some(int) => AnyValue::Int(int.to_string()),
+            None => AnyValue::Double(value),
+        },
     }
 }
 
-fn attrs(pairs: &[(String, String)]) -> Vec<Value> {
+fn pairs(pairs: &[(String, String)]) -> Vec<KeyValue<'_>> {
     pairs.iter().map(|(k, v)| string_attr(k, v)).collect()
+}
+
+/// The shared attributes, then the record's own, as one array.
+struct Attributes<'a> {
+    shared: &'a [KeyValue<'a>],
+    own: &'a [KeyValue<'a>],
+}
+
+impl Serialize for Attributes<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.shared.len() + self.own.len()))?;
+        for attribute in self.shared.iter().chain(self.own) {
+            seq.serialize_element(attribute)?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct Resource<'a> {
+    attributes: &'a [KeyValue<'a>],
+}
+
+#[derive(Serialize)]
+struct Scope {
+    name: &'static str,
 }
 
 fn nanos(ms: i64) -> String {
@@ -84,35 +136,97 @@ fn window_ms(seconds: f64) -> i64 {
     (seconds * 1000.0).round() as i64
 }
 
+fn to_json(body: &impl Serialize) -> Vec<u8> {
+    // plain structs of strings and finite numbers always serialize
+    serde_json::to_vec(body).unwrap_or_default()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogsBody<'a> {
+    resource_logs: [ResourceLogs<'a>; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResourceLogs<'a> {
+    resource: Resource<'a>,
+    scope_logs: [ScopeLogs<'a>; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScopeLogs<'a> {
+    scope: Scope,
+    log_records: Vec<OtlpLog<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OtlpLog<'a> {
+    time_unix_nano: String,
+    observed_time_unix_nano: String,
+    severity_number: u8,
+    severity_text: &'static str,
+    body: AnyValue<'a>,
+    attributes: Attributes<'a>,
+}
+
+/// The `/v1/logs` body.
 pub fn logs_body(
     resource: &[(String, String)],
     scene: &[(String, String)],
     records: &[LogRecord],
-) -> Value {
-    let log_records: Vec<Value> = records
+) -> Vec<u8> {
+    let resource = pairs(resource);
+    let scene = pairs(scene);
+    let seqs: Vec<String> = records.iter().map(|r| r.seq.to_string()).collect();
+    let starts: Vec<Option<String>> = records
         .iter()
-        .map(|record| {
-            let mut attributes = attrs(scene);
-            attributes.push(string_attr("dcl.log.source", record.source));
-            attributes.push(string_attr("dcl.event.id", &record.event_id));
-            attributes.push(string_attr("dcl.event.seq", &record.seq.to_string()));
-            if let Some(start) = record.engine_start {
-                attributes.push(string_attr("dcl.engine.start", &start.to_string()));
+        .map(|r| r.engine_start.map(|s| s.to_string()))
+        .collect();
+    let own: Vec<Vec<KeyValue<'_>>> = records
+        .iter()
+        .zip(&seqs)
+        .zip(&starts)
+        .map(|((record, seq), start)| {
+            let mut own = vec![
+                string_attr("dcl.log.source", record.source),
+                string_attr("dcl.event.id", &record.event_id),
+                string_attr("dcl.event.seq", seq),
+            ];
+            if let Some(start) = start {
+                own.push(string_attr("dcl.engine.start", start));
             }
-            json!({
-                "timeUnixNano": nanos(record.at_ms),
-                "observedTimeUnixNano": nanos(record.at_ms),
-                "severityNumber": record.severity.number(),
-                "severityText": record.severity.text(),
-                "body": {"stringValue": record.body},
-                "attributes": attributes,
-            })
+            own
         })
         .collect();
-    json!({"resourceLogs": [{
-        "resource": {"attributes": attrs(resource)},
-        "scopeLogs": [{"scope": {"name": "scene-logs"}, "logRecords": log_records}],
-    }]})
+    let log_records = records
+        .iter()
+        .zip(&own)
+        .map(|(record, own)| OtlpLog {
+            time_unix_nano: nanos(record.at_ms),
+            observed_time_unix_nano: nanos(record.at_ms),
+            severity_number: record.severity.number(),
+            severity_text: record.severity.text(),
+            body: AnyValue::String(&record.body),
+            attributes: Attributes {
+                shared: &scene,
+                own,
+            },
+        })
+        .collect();
+    to_json(&LogsBody {
+        resource_logs: [ResourceLogs {
+            resource: Resource {
+                attributes: &resource,
+            },
+            scope_logs: [ScopeLogs {
+                scope: Scope { name: "scene-logs" },
+                log_records,
+            }],
+        }],
+    })
 }
 
 fn iso(ms: i64) -> String {
@@ -121,49 +235,153 @@ fn iso(ms: i64) -> String {
         .unwrap_or_default()
 }
 
-/// Every snapshot's points, merged per metric name. Fields outside the catalog, or negative,
-/// are dropped and counted; a snapshot with an unusable window is dropped whole.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MetricsBody<'a> {
+    resource_metrics: [ResourceMetrics<'a>; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResourceMetrics<'a> {
+    resource: Resource<'a>,
+    scope_metrics: [ScopeMetrics<'a>; 1],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScopeMetrics<'a> {
+    scope: Scope,
+    metrics: Vec<Metric<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Metric<'a> {
+    name: String,
+    description: &'static str,
+    unit: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gauge: Option<Gauge<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sum: Option<Sum<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Gauge<'a> {
+    data_points: Vec<Point<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Sum<'a> {
+    data_points: Vec<Point<'a>>,
+    aggregation_temporality: u8,
+    is_monotonic: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Point<'a> {
+    start_time_unix_nano: &'a str,
+    time_unix_nano: &'a str,
+    as_double: f64,
+    attributes: Attributes<'a>,
+}
+
+/// What every point of one snapshot shares.
+struct Sample {
+    start: String,
+    end: String,
+    window: f64,
+    timing: &'static str,
+    received_at: String,
+    seq: Option<String>,
+    engine_start: Option<String>,
+}
+
+impl Sample {
+    fn attributes<'a>(&'a self, snapshot: &'a Snapshot) -> Vec<KeyValue<'a>> {
+        let mut own = vec![
+            string_attr("dcl.sample.timing", self.timing),
+            number_attr("dcl.sample.window_seconds", self.window),
+            string_attr("dcl.sample.received_at", &self.received_at),
+        ];
+        if let Some(seq) = &self.seq {
+            own.push(string_attr("dcl.sample.seq", seq));
+        }
+        if let Some(source) = &snapshot.source_execution {
+            own.push(KeyValue {
+                key: "dcl.sample.execution",
+                value: AnyValue::String(source),
+            });
+        }
+        if let Some(start) = &self.engine_start {
+            own.push(string_attr("dcl.engine.start", start));
+        }
+        own
+    }
+}
+
+/// The `/v1/metrics` body: every snapshot's points, merged per metric name; `None` when no
+/// point survives. Fields outside the catalog, or negative, are dropped and counted; a
+/// snapshot with an unusable window is dropped whole.
 pub fn metrics_body(
     resource: &[(String, String)],
     scene: &[(String, String)],
     snapshots: &[Snapshot],
-) -> Option<Value> {
+) -> Option<Vec<u8>> {
+    let resource = pairs(resource);
+    let scene = pairs(scene);
+    let samples: Vec<Option<Sample>> = snapshots
+        .iter()
+        .map(|snapshot| {
+            let end_ms = snapshot.observed_at_ms.unwrap_or(snapshot.received_at_ms);
+            let window = snapshot.window_seconds.unwrap_or(10.0);
+            if !window.is_finite()
+                || window <= 0.0
+                || window > 7.0 * 86_400.0
+                || end_ms < window_ms(window)
+            {
+                metrics::metric_snapshots_dropped("invalid_snapshot", 1);
+                return None;
+            }
+            Some(Sample {
+                start: nanos(end_ms - window_ms(window)),
+                end: nanos(end_ms),
+                window,
+                timing: if snapshot.observed_at_ms.is_some() {
+                    "source"
+                } else {
+                    "received"
+                },
+                received_at: iso(snapshot.received_at_ms),
+                seq: snapshot.sequence.map(|s| s.to_string()),
+                engine_start: snapshot.engine_start.map(|s| s.to_string()),
+            })
+        })
+        .collect();
+    let own: Vec<Vec<KeyValue<'_>>> = samples
+        .iter()
+        .zip(snapshots)
+        .map(|(sample, snapshot)| {
+            sample
+                .as_ref()
+                .map(|s| s.attributes(snapshot))
+                .unwrap_or_default()
+        })
+        .collect();
     // name -> (kind, unit, description, points), in first-seen order
-    let mut merged: Vec<(String, MetricKind, &str, &str, Vec<Value>)> = Vec::new();
-    for snapshot in snapshots {
-        let end_ms = snapshot.observed_at_ms.unwrap_or(snapshot.received_at_ms);
-        let window = snapshot.window_seconds.unwrap_or(10.0);
-        if !window.is_finite()
-            || window <= 0.0
-            || window > 7.0 * 86_400.0
-            || end_ms < window_ms(window)
-        {
-            metrics::metric_snapshots_dropped("invalid_snapshot", 1);
-            continue;
-        }
-        let mut point_attributes = attrs(scene);
-        point_attributes.push(string_attr(
-            "dcl.sample.timing",
-            if snapshot.observed_at_ms.is_some() {
-                "source"
-            } else {
-                "received"
-            },
-        ));
-        point_attributes.push(number_attr("dcl.sample.window_seconds", window));
-        point_attributes.push(string_attr(
-            "dcl.sample.received_at",
-            &iso(snapshot.received_at_ms),
-        ));
-        if let Some(seq) = snapshot.sequence {
-            point_attributes.push(string_attr("dcl.sample.seq", &seq.to_string()));
-        }
-        if let Some(source) = &snapshot.source_execution {
-            point_attributes.push(string_attr("dcl.sample.execution", source));
-        }
-        if let Some(start) = snapshot.engine_start {
-            point_attributes.push(string_attr("dcl.engine.start", &start.to_string()));
-        }
+    let mut merged: Vec<(
+        String,
+        MetricKind,
+        &'static str,
+        &'static str,
+        Vec<Point<'_>>,
+    )> = Vec::new();
+    for ((snapshot, sample), own) in snapshots.iter().zip(&samples).zip(&own) {
+        let Some(sample) = sample else { continue };
         for (group, fields) in &snapshot.groups {
             for (field, value) in fields {
                 let key = format!("{group}.{field}");
@@ -175,12 +393,15 @@ pub fn metrics_body(
                     metrics::metric_field_dropped("invalid_value");
                     continue;
                 }
-                let point = json!({
-                    "startTimeUnixNano": nanos(end_ms - window_ms(window)),
-                    "timeUnixNano": nanos(end_ms),
-                    "asDouble": value,
-                    "attributes": point_attributes,
-                });
+                let point = Point {
+                    start_time_unix_nano: &sample.start,
+                    time_unix_nano: &sample.end,
+                    as_double: *value,
+                    attributes: Attributes {
+                        shared: &scene,
+                        own,
+                    },
+                };
                 let name = format!("dcl.scene.{key}");
                 match merged.iter_mut().find(|m| m.0 == name) {
                     Some(entry) => entry.4.push(point),
@@ -192,24 +413,43 @@ pub fn metrics_body(
     if merged.is_empty() {
         return None;
     }
-    let metrics: Vec<Value> = merged
+    let metrics = merged
         .into_iter()
-        .map(|(name, kind, unit, description, points)| match kind {
-            MetricKind::Gauge => json!({
-                "name": name, "description": description, "unit": unit,
-                "gauge": {"dataPoints": points},
-            }),
-            // AGGREGATION_TEMPORALITY_DELTA
-            MetricKind::Sum => json!({
-                "name": name, "description": description, "unit": unit,
-                "sum": {"dataPoints": points, "aggregationTemporality": 1, "isMonotonic": true},
-            }),
+        .map(|(name, kind, unit, description, data_points)| {
+            let (gauge, sum) = match kind {
+                MetricKind::Gauge => (Some(Gauge { data_points }), None),
+                // AGGREGATION_TEMPORALITY_DELTA
+                MetricKind::Sum => (
+                    None,
+                    Some(Sum {
+                        data_points,
+                        aggregation_temporality: 1,
+                        is_monotonic: true,
+                    }),
+                ),
+            };
+            Metric {
+                name,
+                description,
+                unit,
+                gauge,
+                sum,
+            }
         })
         .collect();
-    Some(json!({"resourceMetrics": [{
-        "resource": {"attributes": attrs(resource)},
-        "scopeMetrics": [{"scope": {"name": "scene-stats"}, "metrics": metrics}],
-    }]}))
+    Some(to_json(&MetricsBody {
+        resource_metrics: [ResourceMetrics {
+            resource: Resource {
+                attributes: &resource,
+            },
+            scope_metrics: [ScopeMetrics {
+                scope: Scope {
+                    name: "scene-stats",
+                },
+                metrics,
+            }],
+        }],
+    }))
 }
 
 /// Posts batches to the collector with the telemetry token, re-read for every export.
@@ -242,7 +482,7 @@ impl Exporter {
     pub async fn export(
         &self,
         signal: &'static str,
-        body: &Value,
+        body: &[u8],
         until: Option<tokio::time::Instant>,
     ) -> bool {
         let retry = signal == "logs";
@@ -269,7 +509,7 @@ impl Exporter {
     async fn send(
         &self,
         signal: &'static str,
-        body: &Value,
+        body: &[u8],
         timeout: Duration,
     ) -> Result<(), Failure> {
         let fail = |reason: String, retryable: bool| Failure { reason, retryable };
@@ -282,7 +522,8 @@ impl Exporter {
             .http
             .post(format!("{}/v1/{signal}", self.endpoint))
             .bearer_auth(token.trim())
-            .json(body)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec())
             .timeout(timeout)
             .send()
             .await
@@ -330,7 +571,12 @@ mod tests {
             seq: 7,
             engine_start: Some(1),
         };
-        let body = logs_body(&[("service.name".into(), "s".into())], &scene(), &[record]);
+        let body: serde_json::Value = serde_json::from_slice(&logs_body(
+            &[("service.name".into(), "s".into())],
+            &scene(),
+            &[record],
+        ))
+        .unwrap();
         let log = &body["resourceLogs"][0]["scopeLogs"][0];
         assert_eq!(log["scope"]["name"], "scene-logs");
         let record = &log["logRecords"][0];
@@ -377,7 +623,10 @@ mod tests {
             groups,
             engine_start: Some(1),
         };
-        let body = metrics_body(&[], &scene(), &[snapshot.clone(), snapshot]).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(
+            &metrics_body(&[], &scene(), &[snapshot.clone(), snapshot]).unwrap(),
+        )
+        .unwrap();
         let scope = &body["resourceMetrics"][0]["scopeMetrics"][0];
         assert_eq!(scope["scope"]["name"], "scene-stats");
         let metrics = scope["metrics"].as_array().unwrap();
@@ -472,18 +721,18 @@ mod tests {
     async fn logs_are_retried_on_overload_and_metrics_are_not() {
         let (endpoint, seen) = collector(vec![503, 429, 502, 200, 503]).await;
         let exporter = Exporter::new(&endpoint, token(), Duration::from_secs(5)).unwrap();
-        assert!(exporter.export("logs", &json!({}), None).await);
+        assert!(exporter.export("logs", b"{}", None).await);
         assert_eq!(
             seen.lock().unwrap().len(),
             4,
             "three retries, then delivered"
         );
-        assert!(!exporter.export("metrics", &json!({}), None).await);
+        assert!(!exporter.export("metrics", b"{}", None).await);
         assert_eq!(seen.lock().unwrap().len(), 5, "a sum is never sent twice");
         // a refusal is final for logs too
         let (endpoint, seen) = collector(vec![400]).await;
         let exporter = Exporter::new(&endpoint, token(), Duration::from_secs(5)).unwrap();
-        assert!(!exporter.export("logs", &json!({}), None).await);
+        assert!(!exporter.export("logs", b"{}", None).await);
         assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
@@ -492,7 +741,7 @@ mod tests {
         let (endpoint, seen) = collector(vec![503; 100]).await;
         let exporter = Exporter::new(&endpoint, token(), Duration::from_millis(400)).unwrap();
         let started = std::time::Instant::now();
-        assert!(!exporter.export("logs", &json!({}), None).await);
+        assert!(!exporter.export("logs", b"{}", None).await);
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(seen.lock().unwrap().len() >= 2);
     }

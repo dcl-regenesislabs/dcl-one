@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import closeIcon from '../../assets/map/panel/close-thin.png'
+import creditsIcon from '../../assets/sidebar-shop/credits.svg?no-inline'
 import cursorRotate from '../../assets/lobby/cursor-rotate.png'
 import arrowLeft from '../../assets/map/panel/arrow-left.png'
 import editIcon from '../../assets/lobby/edit-icn.png'
@@ -36,6 +37,7 @@ import { modalHole } from '../backpack/BackpackModal'
 import { EngineViewport } from '../engine/EngineViewport'
 import { DEGREES_PER_PX } from '../engine/AvatarDragSurface'
 import { openCommunityModal } from '../communities/CommunityModal'
+import { openCreditsPage, useCredits, wholeCredits } from '../credits/useCredits'
 import { openEventDetail } from '../events/EventDetail'
 import { eventCalendarUrl, eventCopyLink, eventShareUrl } from '../events/eventFormat'
 import { lobbyEvents } from '../events/eventsStore'
@@ -204,6 +206,7 @@ export function LobbyHome({
   const startup = onClose == null
   const profile = session.profile.data
   const stored = useStoredProfile(session.login.account ?? undefined)
+  const credits = useCredits(true)
   const rootRef = useRef<HTMLDivElement>(null)
   const { canvas, toCanvas } = useCanvas(rootRef)
 
@@ -615,6 +618,12 @@ export function LobbyHome({
           <img src={eventsIcon} alt="" width={32} height={32} />
           <span className={styles.pillLabel}>Events</span>
         </BarButton>
+        {credits != null && (
+          <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={openCreditsPage}>
+            <img src={creditsIcon} alt="" width={32} height={32} draggable={false} />
+            <span className={styles.pillLabel}>{wholeCredits(credits)}</span>
+          </BarButton>
+        )}
         <BarButton
           shape="round"
           open={session.notifications.open}

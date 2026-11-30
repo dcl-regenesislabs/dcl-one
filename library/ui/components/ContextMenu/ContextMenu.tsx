@@ -132,7 +132,7 @@ export function ContextMenu({
                 <span className={styles.icon} aria-hidden="true">
                   {item.checked ? <GeneralCheck size={20} /> : null}
                 </span>
-                {item.icon != null && <span className={styles.icon}>{item.icon}</span>}
+                {item.icon != null && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
                 <span className={styles.label}>{item.label}</span>
               </button>
             )
@@ -160,7 +160,7 @@ export function ContextMenu({
               key={index}
               onClick={item.onClick}
             >
-              {item.icon != null && <span className={styles.icon}>{item.icon}</span>}
+              {item.icon != null && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
               <span className={styles.label}>{item.label}</span>
               {item.kind === 'submenu' && <Chevron />}
             </button>
@@ -203,7 +203,7 @@ function ToggleItem({ item }: { item: Extract<ContextMenuItem, { kind: 'toggle' 
         if (!label || !event.currentTarget.contains(label)) change(!on)
       }}
     >
-      {item.icon != null && <span className={styles.icon}>{item.icon}</span>}
+      {item.icon != null && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}
       <span className={styles.label}>{item.label}</span>
       {/* The Switch is a label of its own, so the row is not one: a click beside the switch toggles it. */}
       <Switch appearance="hud" checked={on} onCheckedChange={change} label={name ?? 'Toggle'} labelHidden />
@@ -239,7 +239,8 @@ function clipEdges(element: HTMLElement): { right: number; bottom: number } {
 
 /**
  * A menu row that opens a list beside it, on hover or click. A click from the keyboard also moves the focus to
- * the list's first item. The list opens to the right and down, and flips left or up where that side has no room.
+ * the list's first item; a pointer click leaves the focus on neither, so a later key press (in the Explorer HUD, the
+ * game's) rings nothing. The list opens to the right and down, and flips left or up where that side has no room.
  */
 export function Submenu({ label, icon, children, className, whileOpen }: SubmenuProps) {
   const inMenu = useContext(InMenu)
@@ -249,6 +250,8 @@ export function Submenu({ label, icon, children, className, whileOpen }: Submenu
   const [focusFirst, setFocusFirst] = useState(false)
   const flyout = useRef<HTMLDivElement>(null)
   const row = useRef<HTMLButtonElement>(null)
+  // Whether the keyboard opened the list: only then does closing it return the focus to the row.
+  const fromKeyboard = useRef(false)
   const listId = useId()
   const opened = useRef(whileOpen)
   useEffect(() => {
@@ -274,18 +277,21 @@ export function Submenu({ label, icon, children, className, whileOpen }: Submenu
       ?.focus()
     setFocusFirst(false)
   }, [flip, focusFirst])
-  // The host's close (Cancel) shuts the list first and returns the focus to the row.
+  // The host's close (Cancel) shuts the list first, and returns the focus to the row if the keyboard opened it.
   useEffect(() => {
     if (!open) return
     return opened.current?.(() => {
       setOpen(false)
-      row.current?.focus()
+      if (fromKeyboard.current) row.current?.focus()
     })
   }, [open])
   return (
     <div
       className={styles.subWrap}
-      onMouseEnter={() => setOpen(true)}
+      onMouseEnter={() => {
+        if (!open) fromKeyboard.current = false
+        setOpen(true)
+      }}
       onMouseLeave={() => setOpen(false)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)
@@ -299,13 +305,19 @@ export function Submenu({ label, icon, children, className, whileOpen }: Submenu
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        // A click from the keyboard (detail 0) also focuses the list.
+        // A click from the keyboard (detail 0) also focuses the list; a pointer click drops the row's focus.
         onClick={(event) => {
-          if (event.detail === 0) setFocusFirst(true)
+          fromKeyboard.current = event.detail === 0
+          if (fromKeyboard.current) setFocusFirst(true)
+          else event.currentTarget.blur()
           setOpen(true)
         }}
       >
-        {icon != null && <span className={inMenu ? styles.icon : styles.subIcon}>{icon}</span>}
+        {icon != null && (
+          <span className={inMenu ? styles.icon : styles.subIcon} aria-hidden="true">
+            {icon}
+          </span>
+        )}
         <span className={styles.label}>{label}</span>
         {inMenu ? (
           <Chevron />

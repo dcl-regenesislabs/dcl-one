@@ -270,3 +270,35 @@ fn system_scene_uses_the_host_cap_even_above_the_ordinary_per_scene_cap() {
     assert!(channels.open_with_priority(2, true, next..next + 1));
     assert!(!channels.is_ended(2));
 }
+
+#[tokio::test]
+async fn a_refused_credits_grant_charges_one_slot_and_never_publishes() {
+    use common::rpc::GrantCreditsRequest;
+
+    set_test_registry();
+    let scene = SceneId::DUMMY;
+    let (response, reply) = RpcResultSender::channel();
+    let call = encode_call(
+        scene.0.to_bits(),
+        false,
+        SceneToEngine::SceneResponse(
+            scene,
+            SceneResponse::ImmediateRpcCall(RpcCall::GrantCredits(GrantCreditsRequest {
+                program_id: "test-program".into(),
+                recipient: "test-recipient".into(),
+                outcome_id: "test-outcome".into(),
+                response,
+            })),
+        ),
+    )
+    .unwrap();
+    assert_eq!(call.channels.end - call.channels.start, 1);
+    let id = call.channels.start;
+    let (mut writer, mut reader) = tokio::io::duplex(1024);
+    settle_call(&mut writer, call, Ready::Refuse).await.unwrap();
+    assert_eq!(reply.recv_checked().await, Err(RpcOverloaded));
+    assert!(!SCENE_CHANNELS.with_borrow(|channels| channels.is_published(id)));
+    drop(writer);
+    assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
+    SCENE_IPC_CONTEXT.set(None);
+}

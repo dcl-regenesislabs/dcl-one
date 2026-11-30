@@ -473,7 +473,6 @@ fn engine_with_a_printing_host() {
             .launch(ipc_socket_name(), command)
             .await
             .is_err());
-        tokio::time::sleep(QUIET).await;
     });
 }
 

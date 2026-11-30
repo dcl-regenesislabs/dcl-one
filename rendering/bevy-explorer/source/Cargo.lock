@@ -4403,7 +4403,6 @@ dependencies = [
  "dcl_deno",
  "dcl_js",
  "dcl_types",
- "fastrand",
  "futures-util",
  "http 1.5.0",
  "interprocess",

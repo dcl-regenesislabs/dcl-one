@@ -34,6 +34,7 @@ use tokio::{
 const SPAWN_FAILURES_UNAVAILABLE: u32 = 3;
 // a host that neither connects nor exits by then has failed to start
 const HOST_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const HOST_LOG_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 // a host's output line is cut to this many bytes in the engine's log
 const HOST_LOG_LINE_BYTES: usize = 4096;
 // lines over this many per second of one host stream are dropped and counted
@@ -259,36 +260,44 @@ impl Launch for ProcessLauncher {
                 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
                 process.creation_flags(CREATE_NO_WINDOW);
             }
-            let mut child = process
+            let child = process
                 .spawn()
                 .with_context(|| format!("failed to spawn deno binary at {:?}", command.program))?;
-            let pid = child.id().unwrap_or_default();
-            if let Some(stdout) = child.stdout.take() {
-                tokio::spawn(log_host_output(stdout, pid));
-            }
-            if let Some(stderr) = child.stderr.take() {
-                tokio::spawn(log_host_output(stderr, pid));
-            }
+            let mut child = LoggedHostProcess::new(child);
 
             // only the child's own connection is taken: another process that reaches the endpoint
             // first is dropped
             let deadline = tokio::time::sleep(HOST_CONNECT_TIMEOUT);
             tokio::pin!(deadline);
-            let (inbound, outbound) = loop {
+            let connection = loop {
                 let stream = tokio::select! {
-                    stream = listener.accept() => stream?,
-                    status = child.wait() => {
-                        return Err(anyhow!("scene host exited before connecting: {}", status?));
+                    stream = listener.accept() => match stream {
+                        Ok(stream) => stream,
+                        Err(e) => break Err(e.into()),
+                    },
+                    status = child.child.wait() => {
+                        break Err(match status {
+                            Ok(status) => anyhow!("scene host exited before connecting: {status}"),
+                            Err(e) => e.into(),
+                        });
                     }
                     () = &mut deadline => {
-                        return Err(anyhow!("scene host did not connect within {HOST_CONNECT_TIMEOUT:?}"));
+                        break Err(anyhow!("scene host did not connect within {HOST_CONNECT_TIMEOUT:?}"));
                     }
                 };
                 let (peer, halves) = peer_pid(stream);
                 if peer.is_some() && peer == child.id() {
-                    break halves;
+                    break Ok(halves);
                 }
                 warn!("dropping a connection to a scene host's endpoint from process {peer:?}");
+            };
+            let (inbound, outbound) = match connection {
+                Ok(halves) => halves,
+                Err(e) => {
+                    child.start_kill();
+                    let _ = child.wait().await;
+                    return Err(e);
+                }
             };
             Ok(HostLink {
                 inbound: Box::pin(inbound),
@@ -424,18 +433,52 @@ impl LogBudget {
 
 static ALL_HOSTS_LOG_LINES: LogBudget = LogBudget(Mutex::new(None));
 
-impl HostProcess for tokio::process::Child {
+struct LoggedHostProcess {
+    child: tokio::process::Child,
+    logs: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl LoggedHostProcess {
+    fn new(mut child: tokio::process::Child) -> Self {
+        let pid = child.id().unwrap_or_default();
+        let mut logs = Vec::with_capacity(2);
+        if let Some(stdout) = child.stdout.take() {
+            logs.push(tokio::spawn(log_host_output(stdout, pid)));
+        }
+        if let Some(stderr) = child.stderr.take() {
+            logs.push(tokio::spawn(log_host_output(stderr, pid)));
+        }
+        Self { child, logs }
+    }
+}
+
+impl HostProcess for LoggedHostProcess {
     fn id(&self) -> Option<u32> {
-        tokio::process::Child::id(self)
+        self.child.id()
     }
 
     fn start_kill(&mut self) {
-        let _ = tokio::process::Child::start_kill(self);
+        let _ = self.child.start_kill();
     }
 
     fn wait(&mut self) -> BoxFuture<'_, std::io::Result<HostStatus>> {
         Box::pin(async move {
-            let status = tokio::process::Child::wait(self).await?;
+            let status = self.child.wait().await;
+            let drain = async {
+                for log in &mut self.logs {
+                    let _ = log.await;
+                }
+            };
+            if tokio::time::timeout(HOST_LOG_DRAIN_TIMEOUT, drain)
+                .await
+                .is_err()
+            {
+                for log in &self.logs {
+                    log.abort();
+                }
+            }
+            self.logs.clear();
+            let status = status?;
             #[cfg(unix)]
             let signal = std::os::unix::process::ExitStatusExt::signal(&status);
             #[cfg(not(unix))]

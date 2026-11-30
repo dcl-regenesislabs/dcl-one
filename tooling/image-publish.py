@@ -12,6 +12,9 @@ import tempfile
 PLATFORMS = {'apis': ('amd64', 'arm64'), 'sites': ('amd64', 'arm64'), 'gateway': ('amd64', 'arm64'),
              'bevy-explorer-web': ('amd64', 'arm64'), 'bevy-explorer-headless': ('amd64', 'arm64'),
              'sites-polygon-credits': ('amd64', 'arm64')}
+# Architectures published only when their tested archive is present: the Linux ARM64 headless
+# engine until its packaging lane has passed on main once.
+OPTIONAL_PLATFORMS = {'bevy-explorer-headless': ('arm64',)}
 # A component built for one deployment (image-sites-polygon-credits): published into its base
 # component's repository under its own tag suffix, never under the base's tags.
 VARIANTS = {'sites-polygon-credits': ('sites', 'polygon-credits')}
@@ -21,6 +24,12 @@ def archive_path(root, component, arch, sha):
     if component in ('apis', 'sites', *VARIANTS):
         return root / f'apis-sites-images-{arch}' / f'{component}.tar.gz'
     return root / f'{component}-image-linux-{arch}-{sha}' / 'image.tar.gz'
+
+
+def platforms(root, component, sha):
+    optional = OPTIONAL_PLATFORMS.get(component, ())
+    return tuple(arch for arch in PLATFORMS[component]
+                 if arch not in optional or archive_path(root, component, arch, sha).is_file())
 
 
 def run(*args, **kwargs):
@@ -78,9 +87,10 @@ def main():
     if not user or not token:
         raise ValueError('Configure the QUAY_USERNAME and QUAY_TOKEN GitHub secrets')
 
+    arches = {service: platforms(args.archives, service, sha) for service in repositories}
     # Validate every archive before the first registry mutation.
     for service in repositories:
-        for arch in PLATFORMS[service]:
+        for arch in arches[service]:
             archive = archive_path(args.archives, service, arch, sha)
             config = json.loads(run('skopeo', 'inspect', '--config', f'docker-archive:{archive}',
                                     capture_output=True).stdout)
@@ -103,7 +113,7 @@ def main():
         sources = {}
         for service, repo in repositories.items():
             sources[service] = []
-            for arch in PLATFORMS[service]:
+            for arch in arches[service]:
                 archive = archive_path(args.archives, service, arch, sha)
                 digestfile = Path(temporary) / f'{service}-{arch}.digest'
                 run('skopeo', 'copy', '--retry-times', '3', '--authfile', str(authfile),
@@ -119,10 +129,10 @@ def main():
             run('docker', 'buildx', 'imagetools', 'create', *tag_args, *sources[service], env=env)
             manifest = json.loads(run('docker', 'buildx', 'imagetools', 'inspect', '--raw',
                                      f'{repo}:{service_tags[0]}', env=env, capture_output=True).stdout)
-            platforms = {(m['platform']['os'], m['platform']['architecture']) for m in manifest['manifests']}
-            if platforms != {('linux', arch) for arch in PLATFORMS[service]}:
-                raise ValueError(f'Published index has unexpected platforms: {platforms}')
-            platform_names = ', '.join(f'linux/{arch}' for arch in PLATFORMS[service])
+            published = {(m['platform']['os'], m['platform']['architecture']) for m in manifest['manifests']}
+            if published != {('linux', arch) for arch in arches[service]}:
+                raise ValueError(f'Published index has unexpected platforms: {published}')
+            platform_names = ', '.join(f'linux/{arch}' for arch in arches[service])
             print(f'Published {repo}:{service_tags[0]} ({platform_names})')
             summary = os.environ.get('GITHUB_STEP_SUMMARY')
             if summary:

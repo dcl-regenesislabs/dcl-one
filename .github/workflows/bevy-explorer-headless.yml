@@ -4,7 +4,7 @@ name: Bevy Explorer / Headless packages
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish npm packages and create a prerelease after all five platforms pass
+        description: Publish npm packages and create a prerelease after the four required platforms pass (Linux ARM64 when built)
         type: boolean
         default: false
   workflow_run:
@@ -80,7 +80,7 @@ jobs:
           pattern: bevy-headless-*-${{ needs.source.outputs.sha || github.sha }}
           path: rendering/bevy-explorer/source/deploy/headless/artifacts
           merge-multiple: true
-      - name: Validate all five platforms and pin the launcher to their version
+      - name: Validate the platform packages and pin the launcher to their version
         if: steps.current.outputs.publish == 'true'
         env:
           REVISION: ${{ needs.source.outputs.sha || github.sha }}

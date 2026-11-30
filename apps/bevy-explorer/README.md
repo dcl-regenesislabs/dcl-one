@@ -95,7 +95,7 @@ of the compiled engine's cache key, so that build recompiles the WASM.
 | `bevy-explorer-scenes.yml` | Graphical scene tests (main pushes, nightly 03:17 UTC, manual) | Verdict, logs, screenshots |
 | `bevy-explorer-desktop.yml` | Manual Linux/Windows AMD64 packaging | Desktop archives |
 | `bevy-explorer-headless-build.yml` | Reusable platform compilation; Windows, macOS and Linux ARM64 run beside Linux smoke | Engine + sidecar archives; platform npm tarballs |
-| `bevy-explorer-headless.yml` | Publish the five validated platform packages after CI; explicit manual builds include Linux | Headless npm packages; manual prerelease |
+| `bevy-explorer-headless.yml` | Publish the four required platform packages after CI, plus Linux ARM64 when it passed; explicit manual builds include Linux | Headless npm packages; manual prerelease |
 | `apis-sites-compile.yml` | Reusable compilation of the APIs and the Sites apps beside the web producer | Cache entries that the image builds restore |
 | `apis-sites-images.yml` | Reusable image builds after the web producer; publish after complete CI | Tested AMD64/ARM64 APIs and Sites images |
 | `bevy-explorer-images.yml` | Images from a successful main CI run | Web and headless (Linux AMD64/ARM64) |
@@ -167,8 +167,11 @@ so each completed run tests every earlier commit. A manual dispatch or re-run on
 and can replace a waiting push; to re-test main, push or dispatch rather than re-running an older
 run. A pull request push replaces that pull request's running run. Image and headless publishers
 run on successful main CI completion. They verify the source repository, workflow, SHA, attempt,
-complete platform matrix and artifacts before publishing. The launcher takes its version from all
-five platform packages, never the callback run ID. An APIs + Sites or headless release is
+complete platform matrix and artifacts before publishing. The launcher takes its version from the
+platform packages, never the callback run ID. The Linux ARM64 package lane is optional until it
+has passed on main once (`HEADLESS_OPTIONAL_JOBS` in `tooling/bevy-ci.py`, `continue-on-error` in
+`bevy-explorer-headless-build.yml`, `OPTIONAL` in `headless-packages.py`): when it fails, the four
+other packages and the AMD64 headless image still publish, without ARM64. Then make it required. An APIs + Sites or headless release is
 superseded only by a newer main run that changed that component and succeeded or was re-run (an
 earlier attempt may have published); a newer first attempt still waiting or failed does not. Any
 failed consumer build also fails the coordinated run and prevents automatic publication; graphical

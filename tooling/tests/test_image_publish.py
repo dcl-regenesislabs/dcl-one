@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -130,32 +131,46 @@ class PublicationTest(unittest.TestCase):
         env = {'GITHUB_SHA': 'b' * 40, 'GITHUB_REF': 'refs/heads/dev',
                'QUAY_BEVY_EXPLORER_HEADLESS_REPOSITORY': 'quay.io/example/bevy-headless',
                'QUAY_USERNAME': 'example+test', 'QUAY_TOKEN': 'test-only'}
+        # ARM64 is optional for headless: published when its tested archive exists, never awaited
+        for arches in (('amd64', 'arm64'), ('amd64',)):
+            with self.subTest(arches=arches), tempfile.TemporaryDirectory() as root:
+                for arch in arches:
+                    archive = Path(root) / f'bevy-explorer-headless-image-linux-{arch}-{sha}' / 'image.tar.gz'
+                    archive.parent.mkdir()
+                    archive.write_bytes(b'')
 
-        def command(*args, **kwargs):
-            output = ''
-            if args[:2] == ('skopeo', 'inspect'):
-                arch = 'arm64' if '-linux-arm64-' in args[-1] else 'amd64'
-                output = json.dumps({'architecture': arch, 'os': 'linux', 'config': {'Labels': {
-                    'org.opencontainers.image.revision': sha}}})
-            elif args[:2] == ('skopeo', 'copy'):
-                Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '1' * 64)
-            elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
-                output = json.dumps({'manifests': [{'platform': {'os': 'linux', 'architecture': arch}}
-                                                   for arch in ('amd64', 'arm64')]})
-            return subprocess.CompletedProcess(args, 0, stdout=output)
+                def command(*args, **kwargs):
+                    output = ''
+                    if args[:2] == ('skopeo', 'inspect'):
+                        arch = 'arm64' if '-linux-arm64-' in args[-1] else 'amd64'
+                        output = json.dumps({'architecture': arch, 'os': 'linux', 'config': {'Labels': {
+                            'org.opencontainers.image.revision': sha}}})
+                    elif args[:2] == ('skopeo', 'copy'):
+                        Path(args[args.index('--digestfile') + 1]).write_text('sha256:' + '1' * 64)
+                    elif args[:4] == ('docker', 'buildx', 'imagetools', 'inspect'):
+                        output = json.dumps({'manifests': [{'platform': {'os': 'linux', 'architecture': arch}}
+                                                           for arch in arches]})
+                    return subprocess.CompletedProcess(args, 0, stdout=output)
 
-        with patch.dict(publish.os.environ, env, clear=True), patch('sys.argv',
-                ['image-publish.py', '/archives', '--component', 'bevy-explorer-headless',
-                 '--revision', sha, '--ref', 'refs/heads/main']), \
-                patch.object(publish, 'run', side_effect=command) as commands, patch('sys.stdout', new_callable=io.StringIO):
-            publish.main()
-        copies = [call.args for call in commands.call_args_list if call.args[:2] == ('skopeo', 'copy')]
-        self.assertEqual([copy[-1] for copy in copies],
-                         [f'docker://quay.io/example/bevy-headless:sha-{sha}-{arch}' for arch in ('amd64', 'arm64')])
-        indexes = [call.args for call in commands.call_args_list
-                   if call.args[:4] == ('docker', 'buildx', 'imagetools', 'create')]
-        self.assertIn(f'quay.io/example/bevy-headless:main', indexes[0])
-        self.assertIn(f'quay.io/example/bevy-headless:sha-{sha}', indexes[0])
+                with patch.dict(publish.os.environ, env, clear=True), patch('sys.argv',
+                        ['image-publish.py', root, '--component', 'bevy-explorer-headless',
+                         '--revision', sha, '--ref', 'refs/heads/main']), \
+                        patch.object(publish, 'run', side_effect=command) as commands, \
+                        patch('sys.stdout', new_callable=io.StringIO):
+                    publish.main()
+                copies = [call.args for call in commands.call_args_list if call.args[:2] == ('skopeo', 'copy')]
+                self.assertEqual([copy[-1] for copy in copies],
+                                 [f'docker://quay.io/example/bevy-headless:sha-{sha}-{arch}' for arch in arches])
+                indexes = [call.args for call in commands.call_args_list
+                           if call.args[:4] == ('docker', 'buildx', 'imagetools', 'create')]
+                self.assertIn('quay.io/example/bevy-headless:main', indexes[0])
+                self.assertIn(f'quay.io/example/bevy-headless:sha-{sha}', indexes[0])
+
+    def test_only_headless_arm64_is_optional(self):
+        self.assertEqual(publish.OPTIONAL_PLATFORMS, {'bevy-explorer-headless': ('arm64',)})
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(publish.platforms(Path(root), 'bevy-explorer-web', 'a' * 40), ('amd64', 'arm64'))
+            self.assertEqual(publish.platforms(Path(root), 'bevy-explorer-headless', 'a' * 40), ('amd64',))
 
     def test_the_polygon_credits_variant_settles_through_the_manager_the_server_guards(self):
         # One address in two languages: the Sites variant's build input (infra/containers/images.nix)

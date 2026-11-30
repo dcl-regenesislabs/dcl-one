@@ -40,7 +40,7 @@ class ConsumerTests(unittest.TestCase):
         self.assertFalse(ci.consumer_ready([job(name, 'skipped') for name in ci.IMAGES_JOBS], 'images'))
         self.assertFalse(ci.consumer_ready([job('Headless packages', 'skipped')], 'headless'))
 
-    def test_headless_requires_four_platforms_and_the_tested_linux_producer(self):
+    def test_headless_requires_three_platforms_and_the_tested_linux_producer(self):
         jobs = [job(name) for name in ci.HEADLESS_JOBS]
         with self.assertRaises(ValueError):
             ci.consumer_ready(jobs, 'headless')
@@ -49,6 +49,16 @@ class ConsumerTests(unittest.TestCase):
         jobs[-1]['conclusion'] = 'failure'
         with self.assertRaises(ValueError):
             ci.consumer_ready(jobs, 'headless')
+
+    def test_the_optional_arm64_lane_never_decides_headless_publication(self):
+        required = [job(name) for name in ci.HEADLESS_JOBS] + [job(ci.PRODUCERS['headless'])]
+        for outcome in ('success', 'failure', 'cancelled'):
+            with self.subTest(outcome=outcome):
+                self.assertTrue(ci.consumer_ready(required + [job(ci.HEADLESS_ARM64_JOB, outcome)], 'headless'))
+        with self.assertRaises(ValueError):
+            ci.consumer_ready(required + [job(ci.HEADLESS_ARM64_JOB)] * 2, 'headless')
+        with self.assertRaises(ValueError):
+            ci.consumer_ready(required[1:] + [job(ci.HEADLESS_ARM64_JOB)], 'headless')
 
     def test_callback_requires_all_expected_nonexpired_artifacts(self):
         run = {'id': 42, 'head_sha': 'a' * 40, 'run_attempt': 1}
@@ -63,6 +73,21 @@ class ConsumerTests(unittest.TestCase):
                     ci.consumer_source(run, 'example/repo', 'images')
             with patch.object(ci, 'api', return_value={'total_count': 4, 'artifacts': artifacts}):
                 self.assertTrue(ci.consumer_source(run, 'example/repo', 'images')['build'])
+
+    def test_headless_artifacts_need_the_required_platforms_and_take_arm64_when_built(self):
+        run = {'id': 42, 'head_sha': 'a' * 40, 'run_attempt': 1}
+        artifact = lambda platform: {'name': f'bevy-headless-{platform}-{"a" * 40}', 'expired': False}
+        required = [artifact(p) for p in ('linux-x64', 'darwin-x64', 'darwin-arm64', 'win32-x64')]
+        jobs = [job(name) for name in ci.HEADLESS_JOBS] + [job(ci.PRODUCERS['headless'])]
+        with patch.object(ci, 'run_jobs', return_value=jobs):
+            for good in (required, required + [artifact('linux-arm64')]):
+                with self.subTest(artifacts=good), patch.object(ci, 'api', return_value={
+                        'total_count': len(good), 'artifacts': good}):
+                    self.assertTrue(ci.consumer_source(run, 'example/repo', 'headless')['build'])
+            for bad in (required[1:] + [artifact('linux-arm64')], required + [artifact('linux-arm64')] * 2):
+                with self.subTest(artifacts=bad), patch.object(ci, 'api', return_value={
+                        'total_count': len(bad), 'artifacts': bad}), self.assertRaises(ValueError):
+                    ci.consumer_source(run, 'example/repo', 'headless')
 
 
 class PlatformPackageTests(unittest.TestCase):
@@ -97,6 +122,15 @@ class PlatformPackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             packages.pin_launcher(self.root, self.launcher, 'b' * 40)
         self.assertEqual(self.launcher.read_text(), before)
+
+    def test_a_missing_arm64_package_is_left_out_of_the_launcher(self):
+        arm64 = self.package['name'] + '-linux-arm64'
+        for name in self.names:
+            if name != arm64:
+                self.archive(name)
+        packages.pin_launcher(self.root, self.launcher, "a" * 40)
+        result = json.loads(self.launcher.read_text())
+        self.assertEqual(set(result['optionalDependencies']), set(self.names) - {arm64})
 
     def test_partial_mixed_or_duplicate_archives_never_modify_launcher(self):
         original = self.launcher.read_text()

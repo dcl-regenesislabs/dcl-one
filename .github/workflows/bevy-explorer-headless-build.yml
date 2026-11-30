@@ -29,6 +29,9 @@ jobs:
       || matrix.runner == 'ubuntu-22.04' && (vars.RUNNER_LINUX_X86_UBUNTU_22_04 || 'ubuntu-22.04')
       || matrix.runner == 'ubuntu-26.04-arm' && (vars.RUNNER_LINUX_ARM || 'ubuntu-26.04-arm')
       || matrix.runner }}
+    # Linux ARM64 is not required until it has passed on main once (tooling/bevy-ci.py,
+    # HEADLESS_OPTIONAL_JOBS): its failure does not fail the run.
+    continue-on-error: ${{ matrix.platform == 'linux-arm64' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -150,4 +153,5 @@ jobs:
       run:
         working-directory: rendering/bevy-explorer/source
         shell: bash
-    timeout-minutes: 100
+    # a cold Linux ARM64 build runs on a 4-core runner
+    timeout-minutes: ${{ matrix.platform == 'linux-arm64' && 150 || 100 }}

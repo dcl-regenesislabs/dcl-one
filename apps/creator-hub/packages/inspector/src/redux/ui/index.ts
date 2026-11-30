@@ -18,6 +18,10 @@ export interface UiState {
   uiDesignerTool: UIDesignerTool;
   uiDesignerSnapEnabled: boolean;
   sceneRunIntent: boolean;
+  /** True from Run until Stop: a frozen scene that has started is paused, not stopped. */
+  scenePreviewStarted: boolean;
+  /** Runs started from the stopped state in this editor session. */
+  scenePreviewRuns: number;
   assetExplorerActive: boolean;
 }
 
@@ -35,6 +39,8 @@ export const initialState: UiState = {
   uiDesignerTool: UIDesignerTool.FREE,
   uiDesignerSnapEnabled: true,
   sceneRunIntent: false,
+  scenePreviewStarted: false,
+  scenePreviewRuns: 0,
   assetExplorerActive: false,
 };
 
@@ -95,6 +101,14 @@ export const appState = createSlice({
     },
     setSceneRunIntent: (state, { payload }: PayloadAction<{ running: boolean }>) => {
       state.sceneRunIntent = payload.running;
+      if (payload.running && !state.scenePreviewStarted) {
+        state.scenePreviewStarted = true;
+        state.scenePreviewRuns += 1;
+      }
+    },
+    stopScenePreview: state => {
+      state.sceneRunIntent = false;
+      state.scenePreviewStarted = false;
     },
     setAssetExplorerActive: (state, { payload }: PayloadAction<{ active: boolean }>) => {
       state.assetExplorerActive = payload.active;
@@ -117,6 +131,7 @@ export const {
   setUIDesignerTool,
   setUIDesignerSnap,
   setSceneRunIntent,
+  stopScenePreview,
   setAssetExplorerActive,
 } = appState.actions;
 
@@ -139,6 +154,8 @@ export const getUIDesignerTool = (state: RootState): UIDesignerTool => state.ui.
 export const getUIDesignerSnapEnabled = (state: RootState): boolean =>
   state.ui.uiDesignerSnapEnabled;
 export const getSceneRunIntent = (state: RootState): boolean => state.ui.sceneRunIntent;
+export const isScenePreviewStarted = (state: RootState): boolean => state.ui.scenePreviewStarted;
+export const getScenePreviewRuns = (state: RootState): number => state.ui.scenePreviewRuns;
 export const isAssetExplorerActive = (state: RootState): boolean => state.ui.assetExplorerActive;
 
 // Reducer

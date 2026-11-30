@@ -1,22 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  BiUndo,
-  BiRedo,
-  BiSave,
-  BiBadgeCheck,
-  BiVideo,
-  BiChevronDown,
-  BiPlay,
-  BiPause,
-  BiStop,
-  BiJoystick,
-  BiVolumeFull,
-  BiVolumeMute,
-} from 'react-icons/bi';
-import { FaPencilAlt } from 'react-icons/fa';
-import { AiOutlineInfoCircle as InfoIcon } from 'react-icons/ai';
-import { IoCheckmark as CheckIcon } from 'react-icons/io5';
-import { cx } from '../../lib/utils/cx';
 
 import { withSdk } from '../../hoc/withSdk';
 import {
@@ -26,10 +8,12 @@ import {
   selectCanRedo,
   selectCanUndo,
   selectSceneInfo,
+  setInspectorPreferences,
 } from '../../redux/data-layer';
-import { selectCanSave, selectInspectorPreferences } from '../../redux/app';
-import { setSceneRunIntent } from '../../redux/ui';
+import { selectInspectorPreferences } from '../../redux/app';
+import { setSceneRunIntent, stopScenePreview } from '../../redux/ui';
 import { useInspectorUIState } from '../../hooks/sdk/useInspectorUIState';
+import { useScenePreview } from '../../hooks/useScenePreview';
 import { useAppSelector, useAppDispatch } from '../../redux/hooks';
 import { analytics, Event, type HistorySource } from '../../lib/logic/analytics';
 import {
@@ -45,17 +29,17 @@ import {
   useHotkey,
 } from '../../hooks/useHotkey';
 import type { EditorCameraMode } from '../../lib/renderer/types';
-import { Dropdown } from '../ui';
 import { Gizmos } from './Gizmos';
-import { Preferences } from './Preferences';
-import { ToolbarButton } from './ToolbarButton';
+import { PreviewControls } from './PreviewControls';
+import { ToolButton } from './ToolButton';
+import { ViewportMenu } from './ViewportMenu';
+import type { ViewportMenuOption } from './ViewportMenu';
 
 import './Toolbar.css';
+import './ViewportToolbar.css';
 
 const Toolbar = withSdk(({ sdk }) => {
-  const canSave = useAppSelector(selectCanSave);
   const preferences = useAppSelector(selectInspectorPreferences);
-  const isAutosaveEnabled = preferences?.autosaveEnabled ?? true;
   const canUndo = useAppSelector(selectCanUndo);
   const canRedo = useAppSelector(selectCanRedo);
   const sceneInfoContent = useAppSelector(selectSceneInfo).content;
@@ -65,10 +49,10 @@ const Toolbar = withSdk(({ sdk }) => {
   const showSceneInfoButton = !!sceneInfoContent;
   const isSceneInfoPanelOpen = !!uiState?.sceneInfoPanelVisible;
 
-  // Editor camera toggle — only for renderers whose native camera isn't already a
-  // free editor camera (Bevy exposes `editorCamera`; Babylon omits it). Tracks the
-  // mode so the button reflects on/off, and stays in sync if the mode changes
-  // elsewhere.
+  // Editor camera — only for renderers whose native camera isn't already a free
+  // editor camera (Bevy exposes `editorCamera`; Babylon omits it). Tracks the mode
+  // so the viewport menu shows the current choice, also when Run, Stop or Shift+C
+  // change it.
   const editorCamera = sdk.renderer.editorCamera;
   const [cameraMode, setCameraMode] = useState<EditorCameraMode>(
     editorCamera?.getMode() ?? 'avatar',
@@ -91,44 +75,29 @@ const Toolbar = withSdk(({ sdk }) => {
     [editorCamera],
   );
 
-  // Scene run/freeze toggle — only for renderers that execute the scene's SDK7
-  // code (Bevy exposes `sceneRun`; Babylon omits it). The editor default is
-  // frozen (static); this runs it live so the user can test it.
+  // Run / Pause / Stop — only for renderers that execute the scene's SDK7 code
+  // (Bevy exposes `sceneRun`; Babylon omits it). The editor default is stopped
+  // (frozen at its initial state). The camera and the viewport outline follow the
+  // preview state in `Renderer/PreviewStatus`.
   const sceneRun = sdk.renderer.sceneRun;
-  const [sceneRunning, setSceneRunning] = useState<boolean>(sceneRun?.isRunning() ?? false);
-  useEffect(() => {
+  const previewState = useScenePreview();
+  const handleRunScene = useCallback(() => {
     if (!sceneRun) return;
-    setSceneRunning(sceneRun.isRunning());
-    return sceneRun.onRunChange(setSceneRunning);
-  }, [sceneRun]);
-  const handleToggleSceneRun = useCallback(() => {
-    if (!sceneRun) return;
-    const next = !sceneRun.isRunning();
-    dispatch(setSceneRunIntent({ running: next }));
-    sceneRun.setRunning(next);
+    dispatch(setSceneRunIntent({ running: true }));
+    sceneRun.setRunning(true);
   }, [dispatch, sceneRun]);
-  const handleResetScene = useCallback(() => {
+  const handlePauseScene = useCallback(() => {
+    if (!sceneRun) return;
     dispatch(setSceneRunIntent({ running: false }));
+    sceneRun.setRunning(false);
+  }, [dispatch, sceneRun]);
+  const handleStopScene = useCallback(() => {
+    dispatch(stopScenePreview());
     void sceneRun?.reset();
   }, [dispatch, sceneRun]);
-
-  // "Interact" toggle — only for renderers whose viewport editing is a scene-side
-  // interception that can be turned off (Bevy exposes `interaction`; Babylon omits
-  // it). OFF (default) = clicks edit (select/move); ON = clicks reach the running
-  // scene so mechanics can be tested (#1458).
-  const interaction = sdk.renderer.interaction;
-  const [editingEnabled, setEditingEnabled] = useState<boolean>(
-    interaction?.isEditingEnabled() ?? true,
-  );
-  useEffect(() => {
-    if (!interaction) return;
-    setEditingEnabled(interaction.isEditingEnabled());
-    return interaction.onEditingChange(setEditingEnabled);
-  }, [interaction]);
-  const handleToggleInteract = useCallback(() => {
-    if (!interaction) return;
-    interaction.setEditingEnabled(!interaction.isEditingEnabled());
-  }, [interaction]);
+  const handleReloadScene = useCallback(() => {
+    void sceneRun?.reset();
+  }, [sceneRun]);
 
   // "Mute" toggle — only for renderers that play the scene's audio (Bevy exposes
   // `audio`; Babylon omits it). Silences a looping sound while editing (#1569).
@@ -175,131 +144,87 @@ const Toolbar = withSdk(({ sdk }) => {
     await sdk.operations.dispatch();
   }, [sdk]);
 
+  // The ⋮ menu holds what the old Preferences panel and Scene Info button did;
+  // autosave is always on (`useAutosaveAlwaysOn`). Invert rotation only applies
+  // to Babylon's camera; Bevy's has its own menu section.
+  const invertRotation = !!preferences?.freeCameraInvertRotation;
+  const menuOptions: ViewportMenuOption[] = [];
+  if (!editorCamera) {
+    menuOptions.push({
+      label: 'Invert camera rotation',
+      checked: invertRotation,
+      onToggle: () => {
+        dispatch(setInspectorPreferences({ freeCameraInvertRotation: !invertRotation }));
+        sdk.renderer.camera.setInvertRotation(!invertRotation);
+      },
+    });
+  }
+  if (showSceneInfoButton) {
+    menuOptions.push({
+      label: 'Scene info',
+      checked: isSceneInfoPanelOpen,
+      onToggle: handleToggleSceneInfo,
+    });
+  }
+
   return (
-    <div className="Toolbar">
-      {!isAutosaveEnabled && (
-        <ToolbarButton
-          className="save"
-          onClick={canSave ? handleSaveClick : undefined}
-          title={canSave ? 'Save changes' : 'All changes saved'}
-        >
-          {canSave ? <BiSave /> : <BiBadgeCheck />}
-        </ToolbarButton>
-      )}
-      <ToolbarButton
-        className="undo"
-        title="Undo"
-        disabled={!canUndo}
-        onClick={canUndo ? handleUndoClick : undefined}
-      >
-        <BiUndo />
-      </ToolbarButton>
-      <ToolbarButton
-        className="redo"
-        title="Redo"
-        disabled={!canRedo}
-        onClick={canRedo ? handleRedoClick : undefined}
-      >
-        <BiRedo />
-      </ToolbarButton>
-      <Gizmos />
-      {editorCamera && (
-        <div className="CameraModeWrap">
-          {/* CSS-only tooltip (a hover React-state tooltip would remount the
-              dropdown and eat its click). Matches the design's title + hint. */}
-          <div className="CameraModeTooltip">
-            <strong>Camera Toggle</strong>
-            <span>Select if you prefer to move the camera freely or through the player.</span>
-          </div>
-          <Dropdown
-            className="camera-mode"
-            value={cameraMode}
-            trigger={
-              <>
-                <BiVideo />
-                <span className="CameraModeLabel">{cameraMode === 'free' ? 'Free' : 'Player'}</span>
-                <BiChevronDown className="CameraModeChevron" />
-              </>
-            }
-            options={[
-              {
-                value: 'free',
-                label: 'Free',
-                // A custom trigger suppresses the Dropdown's built-in selected
-                // checkmark, so surface it via leftIcon (a spacer keeps the labels
-                // aligned when the option isn't the active one).
-                leftIcon: cameraMode === 'free' ? <CheckIcon /> : <span className="CheckSpacer" />,
-                onClick: () => handleSetCameraMode('free'),
-              },
-              {
-                value: 'avatar',
-                label: 'Player',
-                leftIcon:
-                  cameraMode === 'avatar' ? <CheckIcon /> : <span className="CheckSpacer" />,
-                onClick: () => handleSetCameraMode('avatar'),
-              },
-            ]}
+    <div
+      className="Toolbar viewport-toolbar"
+      role="toolbar"
+      aria-label="Viewport"
+    >
+      <div className="ToolbarLeft">
+        <div className="ToolGroup">
+          <ToolButton
+            icon="undo"
+            label="Undo"
+            disabled={!canUndo}
+            onClick={handleUndoClick}
+          />
+          <ToolButton
+            icon="redo"
+            label="Redo"
+            disabled={!canRedo}
+            onClick={handleRedoClick}
           />
         </div>
-      )}
-      {sceneRun && (
-        <>
-          <ToolbarButton
-            className={cx('scene-run', { active: sceneRunning })}
-            onClick={handleToggleSceneRun}
-            title={sceneRunning ? 'Pause scene' : 'Run scene'}
-          >
-            {sceneRunning ? <BiPause /> : <BiPlay />}
-          </ToolbarButton>
-          <ToolbarButton
-            className="scene-reset"
-            onClick={handleResetScene}
-            title="Stop and reset scene to its initial state"
-          >
-            <BiStop />
-          </ToolbarButton>
-        </>
-      )}
-      {interaction && (
-        <ToolbarButton
-          className={cx('interact', { active: !editingEnabled })}
-          onClick={handleToggleInteract}
-          title={
-            editingEnabled
-              ? 'Interact with the scene — turn off editing so clicks reach the running scene'
-              : 'Interacting with the scene — click to re-enable editing'
-          }
-        >
-          <BiJoystick />
-        </ToolbarButton>
-      )}
-      {audio && (
-        <ToolbarButton
-          className={cx('mute', { active: muted })}
-          onClick={handleToggleMute}
-          title={muted ? 'Unmute scene audio' : 'Mute scene audio'}
-        >
-          {muted ? <BiVolumeMute /> : <BiVolumeFull />}
-        </ToolbarButton>
-      )}
-      <Preferences />
-      <div className="RightContent">
-        <ToolbarButton
-          className="edit-scene"
-          onClick={handleEditScene}
-          title="Edit Scene"
-        >
-          <FaPencilAlt />
-        </ToolbarButton>
-        {showSceneInfoButton && (
-          <ToolbarButton
-            className={cx('scene-info', { active: isSceneInfoPanelOpen })}
-            onClick={handleToggleSceneInfo}
-            title="Scene Info"
-          >
-            <InfoIcon />
-          </ToolbarButton>
+        <Gizmos />
+        {audio && (
+          <div className="ToolFrame">
+            <ToolButton
+              icon={muted ? 'audio-off' : 'audio-on'}
+              label={muted ? 'Turn scene sound on' : 'Turn scene sound off'}
+              onClick={handleToggleMute}
+            />
+          </div>
         )}
+      </div>
+      {previewState && (
+        <PreviewControls
+          state={previewState}
+          onRun={handleRunScene}
+          onPause={handlePauseScene}
+          onStop={handleStopScene}
+          onReload={handleReloadScene}
+        />
+      )}
+      <div className="ToolbarRight">
+        <div className="ToolGroup">
+          <ToolButton
+            icon="edit"
+            label="Edit scene settings"
+            onClick={handleEditScene}
+          />
+        </div>
+        <div
+          className="ToolbarDivider"
+          role="separator"
+          aria-orientation="vertical"
+        />
+        <ViewportMenu
+          camera={editorCamera ? { mode: cameraMode, onSelect: handleSetCameraMode } : undefined}
+          options={menuOptions}
+        />
       </div>
     </div>
   );

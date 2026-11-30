@@ -568,6 +568,9 @@ export function registerBevyRenderer(): void {
       });
 
       bevy.setSceneRunPoster(running => {
+        // Run is pressed in the toolbar, which keeps the keyboard focus on the
+        // host page; the player walks only with keys the engine frame receives.
+        if (running) engine.iframe.focus();
         // A Script edit landed in the bundle while the scene was frozen (see
         // build-reload-bridge): Play must run THAT bundle, not resume the instance
         // built before the edit. reset() reloads and lands frozen; the re-requested

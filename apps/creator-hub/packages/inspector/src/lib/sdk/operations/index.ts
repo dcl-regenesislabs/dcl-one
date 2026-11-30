@@ -6,7 +6,10 @@ import { refreshUndoRedoState } from '../../../redux/data-layer';
 import removeEntity from './remove-entity';
 import updateValue from './update-value';
 import addChild from './add-child';
-import updateSelectedEntity from './update-selected-entity';
+import updateSelectedEntity, {
+  getPreferredGizmo,
+  setPreferredGizmo,
+} from './update-selected-entity';
 import setParent from './set-parent';
 import { reorder } from './reorder';
 import removeSelectedEntities from './remove-selected-entities';
@@ -36,6 +39,8 @@ export function createOperations(engine: IEngine) {
     addComponent: addComponent(engine),
     removeComponent: removeComponent(engine),
     updateSelectedEntity: updateSelectedEntity(engine),
+    getPreferredGizmo: getPreferredGizmo(engine),
+    setPreferredGizmo: setPreferredGizmo(engine),
     removeSelectedEntities: removeSelectedEntities(engine),
     duplicateEntity: duplicateEntity(engine),
     createCustomAsset: createCustomAsset(engine),

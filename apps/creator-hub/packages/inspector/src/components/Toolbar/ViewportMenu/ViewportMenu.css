@@ -1,0 +1,83 @@
+.ViewportMenu {
+  position: relative;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+}
+
+/* Figma "viewport-menu (camera)": 150px wide, right-aligned under the trigger. */
+.ViewportMenu .viewport-menu-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: -4px;
+  z-index: 20;
+  box-sizing: border-box;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid rgb(255 255 255 / 5%);
+  border-radius: 12px;
+  background-color: var(--palette-neutral-onyxDark1);
+  box-shadow: 0 4px 8px rgb(0 0 0 / 50%);
+  backdrop-filter: blur(12.5px);
+}
+
+.ViewportMenu .viewport-menu-section {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 10px;
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--palette-neutral-gray3);
+}
+
+.ViewportMenu .viewport-menu-shortcut {
+  text-transform: none;
+}
+
+.ViewportMenu .viewport-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--palette-neutral-softWhite);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ViewportMenu .viewport-menu-item:hover,
+.ViewportMenu .viewport-menu-item:focus-visible {
+  background-color: rgb(255 255 255 / 10%);
+  outline: none;
+}
+
+.ViewportMenu .viewport-menu-check {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.ViewportMenu .viewport-menu-item.checked .viewport-menu-check {
+  background-image: url(../icons/check.svg);
+  background-size: 14px 14px;
+}
+
+.ViewportMenu .viewport-menu-divider {
+  flex: none;
+  height: 1px;
+  margin: 4px 0;
+  background-color: var(--palette-whiteTransparent-subtle);
+}

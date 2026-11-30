@@ -39,7 +39,7 @@ export const ARROW_RIGHT = 'right';
 export const EXTEND_UP = `${SHIFT}+up`;
 export const EXTEND_DOWN = `${SHIFT}+down`;
 export const FOCUS_SELECTED = 'f';
-export const TOGGLE_FREE_CAMERA = '`';
+export const TOGGLE_FREE_CAMERA = `${SHIFT}+c`;
 
 interface UseHotkeyOptions {
   /** Skip registration entirely while false (default true). */

@@ -25,10 +25,6 @@ pub const ANNOTATION_URN: &str = "hosting.decentraland.org/urn";
 pub const ANNOTATION_BASE_PARCEL: &str = "hosting.decentraland.org/base-parcel";
 pub const ANNOTATION_PARCELS: &str = "hosting.decentraland.org/parcels";
 pub const ANNOTATION_EXECUTION_ID: &str = "hosting.decentraland.org/execution-id";
-/// The network the scene comes from, stamped on its telemetry beside the scene key.
-pub const ANNOTATION_SOURCE: &str = "hosting.decentraland.org/source";
-/// Every scene this controller hosts comes from its own network.
-pub const SOURCE_DCL_ONE: &str = "dcl-one";
 pub const ANNOTATION_ROOM_EMPTY_SINCE: &str = "hosting.decentraland.org/room-empty-since";
 /// The images the pod was created with; the mint accepts a pod whose spec still names them.
 pub const ANNOTATION_ENGINE_IMAGE: &str = "hosting.decentraland.org/engine-image";
@@ -223,7 +219,6 @@ impl Assignment {
             (ANNOTATION_BASE_PARCEL.into(), self.base_parcel.to_string()),
             (ANNOTATION_PARCELS.into(), join_parcels(&self.parcels)),
             (ANNOTATION_EXECUTION_ID.into(), self.execution_id.clone()),
-            (ANNOTATION_SOURCE.into(), SOURCE_DCL_ONE.into()),
         ])
     }
 
@@ -307,7 +302,6 @@ pub(crate) mod tests {
             "urn:decentraland:entity:bafkreiscene?=&baseUrl=https://node.example.org/worlds-content-server/contents/"
         );
         assert_eq!(annotations[ANNOTATION_PARCELS], "0,0;0,1");
-        assert_eq!(annotations[ANNOTATION_SOURCE], "dcl-one");
         assert!(!annotations.contains_key(ANNOTATION_ROOM_EMPTY_SINCE));
         assert_eq!(
             Assignment::from_pod_metadata(&a.pod_name(), &labels, &annotations),

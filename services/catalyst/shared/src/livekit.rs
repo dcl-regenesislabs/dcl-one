@@ -857,8 +857,8 @@ impl<'a> RoomServiceClient<'a> {
         .await
     }
 
-    /// Every room with LiveKit's participant count (every identity, servers included); a room
-    /// without the count is a malformed answer, since LiveKit writes it even at zero.
+    /// Every room with LiveKit's participant count (every identity, servers included). An absent
+    /// count is proto3's zero: the list only finds rooms to start, never ones to stop.
     pub async fn room_counts(&self) -> Result<Vec<(String, u32)>, RoomServiceError> {
         let body = self.call("ListRooms", "", serde_json::json!({})).await?;
         required_array(&body, "rooms")?;
@@ -876,6 +876,7 @@ impl<'a> RoomServiceClient<'a> {
                     Some(serde_json::Value::String(s)) => {
                         s.parse().map_err(|_| RoomServiceError::InvalidResponse)?
                     }
+                    None | Some(serde_json::Value::Null) => 0,
                     _ => return Err(RoomServiceError::InvalidResponse),
                 };
                 Ok((name.to_owned(), count))
@@ -2104,11 +2105,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn room_counts_requires_the_list_and_every_count() {
+    async fn room_counts_requires_the_list_and_reads_an_absent_count_as_zero() {
         let http = reqwest::Client::new();
         let (host, rx) = capture_once(
             "200 OK",
-            r#"{"rooms":[{"name":"a","sid":"RM_1","num_participants":2},{"name":"b","sid":"RM_2","numParticipants":"0"}]}"#,
+            r#"{"rooms":[{"name":"a","sid":"RM_1","num_participants":2},{"name":"b","sid":"RM_2","numParticipants":"0"},{"name":"c","sid":"RM_3"}]}"#,
         )
         .await;
         assert_eq!(
@@ -2116,7 +2117,11 @@ mod tests {
                 .room_counts()
                 .await
                 .unwrap(),
-            vec![("a".to_string(), 2), ("b".to_string(), 0)]
+            vec![
+                ("a".to_string(), 2),
+                ("b".to_string(), 0),
+                ("c".to_string(), 0)
+            ]
         );
         let cap = rx.await.unwrap();
         assert_eq!(
@@ -2133,7 +2138,6 @@ mod tests {
         );
         for (status, body) in [
             ("200 OK", "{}"),
-            ("200 OK", r#"{"rooms":[{"name":"a","sid":"RM_1"}]}"#),
             (
                 "200 OK",
                 r#"{"rooms":[{"name":"a","sid":"RM_1","num_participants":-1}]}"#,

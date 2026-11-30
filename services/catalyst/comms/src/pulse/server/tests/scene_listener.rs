@@ -127,7 +127,7 @@ async fn scene_listeners_are_limited_to_the_configured_wallets() {
             assert!(matches!(
                 action,
                 Action::Reject {
-                    reason: DisconnectReason::SceneListenerGrantRejected,
+                    reason: DisconnectReason::AuthFailed,
                     ..
                 }
             ));
@@ -136,13 +136,14 @@ async fn scene_listeners_are_limited_to_the_configured_wallets() {
     }
 }
 
-/// The allow-list as startup builds it from the environment.
+/// The allow-list as startup builds it from the environment: the authoritative host only signs
+/// grants, so it never listens without one.
 #[tokio::test]
-async fn the_environment_allow_list_admits_the_authoritative_host_listener() {
+async fn the_environment_allow_list_never_admits_the_authoritative_host_listener() {
     let (base, wallet, now) = signed_handshake_request().await;
     let bytes = one_realm_msg(&base, "realm", vec![rect(0, 0, 0, 0)], 0);
     for (host, admitted) in [
-        (Some(wallet.clone()), true),
+        (Some(wallet.clone()), false),
         (
             Some("0x1111111111111111111111111111111111111111".to_string()),
             false,

@@ -63,7 +63,7 @@ pub const ENV_DOCS: &[(&str, &str)] = &[
     ),
     (
         "AUTHORITATIVE_SERVER_ADDRESS",
-        "the authoritative scene host's wallet, admitted as a scene listener (written by catalyst secrets init); a malformed value fails startup",
+        "the authoritative scene host's wallet, the only signer of scene-listener grants; never admitted as a listener itself (written by catalyst secrets init); a malformed value fails startup",
     ),
     (
         "PULSE_BANS_URL",
@@ -116,7 +116,7 @@ pub const ENV_DOCS: &[(&str, &str)] = &[
     ),
     (
         "PULSE_SCENE_LISTENER_WALLETS",
-        "development only: comma-separated wallets allowed to open an unscoped scene listener without a grant, in addition to AUTHORITATIVE_SERVER_ADDRESS, which also signs scene-listener grants; with neither set, no scene listener is admitted",
+        "development only: comma-separated wallets allowed to open an unscoped scene listener without a grant; unset, every listener needs a grant signed by AUTHORITATIVE_SERVER_ADDRESS",
     ),
     (
         "PULSE_IP_LIMITER_ENABLED",
@@ -543,9 +543,8 @@ fn limiter_options_from_lookup(
     })
 }
 
-/// The grantless scene-listener allow-list, `PULSE_SCENE_LISTENER_WALLETS` plus
-/// `AUTHORITATIVE_SERVER_ADDRESS`, and the grant signers, `AUTHORITATIVE_SERVER_ADDRESS` alone.
-/// Each variable is read once.
+/// The grantless scene-listener allow-list, `PULSE_SCENE_LISTENER_WALLETS`, and the grant
+/// signers, `AUTHORITATIVE_SERVER_ADDRESS`. Each variable is read once.
 fn scene_listener_wallets_from(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> anyhow::Result<(
@@ -564,8 +563,7 @@ fn scene_listener_wallets_from(
             "PULSE_SCENE_LISTENER_WALLETS and AUTHORITATIVE_SERVER_ADDRESS are unset; scene listeners are refused"
         );
     }
-    let allowed = development.union(&signers).cloned().collect();
-    Ok((allowed, signers))
+    Ok((development, signers))
 }
 
 fn wallets_from(
@@ -1268,7 +1266,7 @@ mod tests {
     }
 
     #[test]
-    fn scene_listener_wallets_join_the_authoritative_server_and_fail_closed() {
+    fn the_authoritative_server_signs_grants_but_never_listens_unscoped() {
         let host = "0xAbCdEf0123456789abcdef0123456789ABCDEF01";
         let extra = "0x1111111111111111111111111111111111111111";
         let lookup = |pairs: Vec<(&'static str, &'static str)>| {
@@ -1287,16 +1285,19 @@ mod tests {
         let (host_only, signers) =
             scene_listener_wallets_from(&lookup(vec![("AUTHORITATIVE_SERVER_ADDRESS", host)]))
                 .unwrap();
-        assert_eq!(host_only.len(), 1);
-        assert!(host_only.contains(&host.to_ascii_lowercase()));
-        assert_eq!(signers, host_only);
+        assert!(
+            host_only.is_empty(),
+            "the signer is not a grantless listener"
+        );
+        assert_eq!(signers.len(), 1);
+        assert!(signers.contains(&host.to_ascii_lowercase()));
         let (both, signers) = scene_listener_wallets_from(&lookup(vec![
             ("PULSE_SCENE_LISTENER_WALLETS", extra),
             ("AUTHORITATIVE_SERVER_ADDRESS", host),
         ]))
         .unwrap();
-        assert_eq!(both.len(), 2, "an extra listener never drops the host");
-        assert!(both.contains(extra) && both.contains(&host.to_ascii_lowercase()));
+        assert_eq!(both.len(), 1);
+        assert!(both.contains(extra) && !both.contains(&host.to_ascii_lowercase()));
         assert!(
             !signers.contains(extra),
             "a development wallet never signs grants"

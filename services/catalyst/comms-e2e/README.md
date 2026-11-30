@@ -99,7 +99,7 @@ pulse_enet = "127.0.0.1:5217"
 pulse_metrics = "http://127.0.0.1:5217/metrics"
 serve_metrics = "http://127.0.0.1:5211/metrics"
 moderator_token_env = "CE2E_MODERATOR_TOKEN"       # the name of a variable, never the token
-scene_listener_key_env = "CE2E_LISTENER_KEY"       # the wallet Pulse admits as a scene listener
+scene_listener_key_env = "CE2E_LISTENER_KEY"       # a wallet in Pulse's PULSE_SCENE_LISTENER_WALLETS
 restart_command = ["restart-the-api-process"]      # for stationary-credentials
 pulse_restart_command = ["restart-pulse"]          # for pulse-graceful-stop
 

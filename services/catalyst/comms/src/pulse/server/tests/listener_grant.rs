@@ -136,7 +136,10 @@ impl Fixture {
         state.wallet_id = Some(wallet);
         state.connection_state = PeerConnectionState::Authenticated;
         state.scene_listener = Some(listener);
-        state.scene_listener_scope = scope;
+        if let Some(scope) = &scope {
+            srv.track_listener_grant(peer, scope);
+        }
+        srv.peers.get_mut(&peer).unwrap().scene_listener_scope = scope;
     }
 
     /// Peer 1 admitted with a valid grant over the whole scene.
@@ -158,6 +161,16 @@ fn is_grant_rejection(action: &Action) -> bool {
         Action::Reject {
             reply: None,
             reason: DisconnectReason::SceneListenerGrantRejected,
+        }
+    )
+}
+
+fn is_auth_failure(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Reject {
+            reply: None,
+            reason: DisconnectReason::AuthFailed,
         }
     )
 }
@@ -593,10 +606,9 @@ async fn the_authoritative_address_signs_grants() {
     ));
 }
 
-/// Accepted: the authoritative address itself listens without a grant and unscoped, as the
-/// shared engines do, and its updates are not clipped.
+/// The authoritative address only signs grants; without one it is refused like any wallet.
 #[tokio::test]
-async fn the_authoritative_address_listens_unscoped_without_a_grant() {
+async fn the_authoritative_address_never_listens_without_a_grant() {
     let f = Fixture::new().await;
     let mut srv = PulseServer::new();
     let wallet = f.wallet.clone();
@@ -613,22 +625,11 @@ async fn the_authoritative_address_listens_unscoped_without_a_grant() {
         f.now_ms,
         0,
     );
-    assert!(
-        matches!(action, Action::AuthenticatedListener { scope: None, .. }),
-        "{action:?}"
-    );
-    Fixture::admit(&mut srv, 1, action);
-    let (action, _) = update(
-        &mut srv,
-        aoi("anywhere.dcl.eth", vec![rect(20, 20, 21, 21)]),
-        1_000,
-    );
-    assert_eq!(action, Action::Applied);
-    assert_eq!(observed(&srv).len(), 4, "not clipped");
+    assert!(is_auth_failure(&action), "{action:?}");
 }
 
 #[tokio::test]
-async fn a_wallet_with_neither_grant_nor_listing_is_refused_with_the_grant_reason() {
+async fn a_wallet_with_neither_grant_nor_listing_is_refused_as_auth_failed() {
     let f = Fixture::new().await;
     let mut srv = f.server();
     let action = srv.dispatch(
@@ -638,7 +639,7 @@ async fn a_wallet_with_neither_grant_nor_listing_is_refused_with_the_grant_reaso
         f.now_ms,
         0,
     );
-    assert!(is_grant_rejection(&action), "{action:?}");
+    assert!(is_auth_failure(&action), "{action:?}");
 }
 
 /// A second granted connection of the same session takes the first over, like any listener.
@@ -809,13 +810,60 @@ async fn a_whitelisted_granted_listener_is_still_priced() {
 }
 
 #[tokio::test]
-async fn the_grant_stays_pinned_past_its_expiry() {
+async fn a_granted_session_ends_once_its_grant_is_past_the_skew() {
     let f = Fixture::new().await;
     let mut srv = f.admitted().await;
-    let past_expiry = u32::try_from(2 * HOUR_MS).unwrap();
-    let (action, _) = update(&mut srv, aoi(REALM, vec![rect(0, 0, 1, 1)]), past_expiry);
-    assert_eq!(action, Action::Applied);
-    assert_eq!(observed(&srv).len(), 4);
+    let expires_at_ms = srv.peers[&1]
+        .scene_listener_scope
+        .as_ref()
+        .unwrap()
+        .expires_at_ms;
+    assert!(
+        (f.now_ms + HOUR_MS - expires_at_ms) < 1_000,
+        "the grant's own expiry"
+    );
+    let deadline = expires_at_ms + GRANT_SKEW_MS;
+    assert!(
+        srv.expired_listener_grants(deadline).is_empty(),
+        "the skew still holds"
+    );
+    assert_eq!(
+        srv.peers[&1].connection_state,
+        PeerConnectionState::Authenticated
+    );
+    assert_eq!(srv.expired_listener_grants(deadline + 1), vec![1]);
+    assert_eq!(
+        srv.peers[&1].connection_state,
+        PeerConnectionState::PendingDisconnect
+    );
+    assert!(
+        srv.expired_listener_grants(deadline + 2).is_empty(),
+        "ended once"
+    );
+}
+
+#[tokio::test]
+async fn an_unscoped_listener_has_no_grant_to_expire() {
+    let f = Fixture::new().await;
+    let mut srv = f.server();
+    srv.scene_listener_wallets = Some(HashSet::from([f.wallet.clone()]));
+    let action = srv.dispatch(
+        1,
+        channel::RELIABLE,
+        &f.handshake(aoi("anywhere", vec![rect(0, 0, 1, 1)]), None),
+        f.now_ms,
+        0,
+    );
+    Fixture::admit(&mut srv, 1, action);
+    assert!(srv.expired_listener_grants(i64::MAX).is_empty());
+}
+
+#[tokio::test]
+async fn a_departed_listener_leaves_no_grant_deadline() {
+    let f = Fixture::new().await;
+    let mut srv = f.admitted().await;
+    srv.remove_peer_state(1);
+    assert!(srv.expired_listener_grants(i64::MAX).is_empty());
 }
 
 /// A granted handshake held for the replay journal keeps its scope, and the update the peer

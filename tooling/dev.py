@@ -539,7 +539,7 @@ def pulse_env(config, certificate, key):
             # Pulse polls the API's moderator ban snapshot with the token the API checks.
             'COMMS_MODERATOR_TOKEN': config['MODERATOR_TOKEN'],
             'PULSE_BANS_URL': f'http://127.0.0.1:{config["port"]}/comms-gatekeeper/bans',
-            # Scene listeners are admitted only from the stack's authoritative server, when it has one.
+            # The stack's authoritative server, when it has one, signs scene-listener grants.
             **({'AUTHORITATIVE_SERVER_ADDRESS': config['AUTHORITATIVE_SERVER_ADDRESS']}
                if config.get('AUTHORITATIVE_SERVER_ADDRESS') else {})}
 

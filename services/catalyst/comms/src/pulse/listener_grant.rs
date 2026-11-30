@@ -51,6 +51,8 @@ pub struct ListenerScope {
     pub realm: String,
     /// Inclusive, non-overlapping, sorted by `(min_x, min_z)`.
     pub rects: Vec<ParcelRect>,
+    /// The grant's `Expiration`, unix ms; the session ends `GRANT_SKEW_MS` after it.
+    pub expires_at_ms: i64,
 }
 
 /// Parcels in `r`, which must be ordered and on the map.
@@ -185,8 +187,9 @@ pub fn verify(
         return Err(GrantError::Signer);
     }
     let parsed = parse(&grant.payload, encoder, max_parcels).ok_or(GrantError::Malformed)?;
-    if now_ms > parsed.expires_at_ms.saturating_add(GRANT_SKEW_MS)
-        || parsed.expires_at_ms > now_ms.saturating_add(GRANT_MAX_LIFETIME_MS + GRANT_SKEW_MS)
+    let expires_at_ms = parsed.scope.expires_at_ms;
+    if now_ms > expires_at_ms.saturating_add(GRANT_SKEW_MS)
+        || expires_at_ms > now_ms.saturating_add(GRANT_MAX_LIFETIME_MS + GRANT_SKEW_MS)
     {
         return Err(GrantError::Expired);
     }
@@ -199,7 +202,6 @@ pub fn verify(
 struct Parsed {
     scope: ListenerScope,
     session: String,
-    expires_at_ms: i64,
 }
 
 fn parse(payload: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Option<Parsed> {
@@ -233,9 +235,12 @@ fn parse(payload: &str, encoder: &ParcelEncoder, max_parcels: usize) -> Option<P
         .timestamp_millis();
     let rects = parse_rects(&rects, encoder, max_parcels)?;
     Some(Parsed {
-        scope: ListenerScope { realm, rects },
+        scope: ListenerScope {
+            realm,
+            rects,
+            expires_at_ms,
+        },
         session,
-        expires_at_ms,
     })
 }
 
@@ -305,6 +310,7 @@ mod tests {
         ListenerScope {
             realm: "r".into(),
             rects: parse_rects(&line, &encoder, 4096).unwrap(),
+            expires_at_ms: 0,
         }
     }
 

@@ -39,7 +39,7 @@ pub enum DisconnectReason {
 
     InvalidSceneListenerField = 19,
 
-    /// A scene-listener grant was missing, malformed, expired, wrongly signed or bound, or the
+    /// A presented scene-listener grant was malformed, expired, wrongly signed or bound, or the
     /// handshake AoI fell outside it.
     SceneListenerGrantRejected = 20,
 }

@@ -403,7 +403,7 @@ async fn a_wallet_the_server_does_not_admit_gets_no_listener() {
             .await
             .unwrap(),
         HandshakeOutcome::Disconnected {
-            code: DisconnectReason::SceneListenerGrantRejected.code()
+            code: DisconnectReason::AuthFailed.code()
         }
     );
     let admitted = PulseBot::dial(&ctx, "allowed", Default::default())

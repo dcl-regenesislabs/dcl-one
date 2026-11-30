@@ -249,6 +249,9 @@ pub struct PulseServer {
     /// every grant.
     pub scene_listener_grant_signers: std::collections::HashSet<String>,
 
+    /// Granted listeners by peer, with the unix ms past which their grant no longer holds.
+    listener_grant_deadlines: HashMap<u32, i64>,
+
     /// Live connection limits and trusted source IPs. The whitelist also exempts an unscoped
     /// listener's parcel budget and is read on every listener announcement, including
     /// established sessions; a granted listener is always priced.
@@ -340,6 +343,7 @@ impl PulseServer {
             max_scene_listener_parcels: scene_listener_max_parcels_from_env(),
             scene_listener_wallets: None,
             scene_listener_grant_signers: std::collections::HashSet::new(),
+            listener_grant_deadlines: HashMap::new(),
             ip_limiter_options: IpLimiterOptions::default(),
             ip_limiter: IpLimiter::default(),
             flag_snapshots: None,
@@ -690,8 +694,7 @@ impl PulseServer {
                         !allowed.contains(&admitted.wallet.to_ascii_lowercase())
                     }) {
                         crate::pulse::metrics::handshake("legacy", "listener_not_allowed");
-                        return self
-                            .reject_gameplay(peer, DisconnectReason::SceneListenerGrantRejected);
+                        return self.reject_gameplay(peer, DisconnectReason::AuthFailed);
                     }
                     None
                 }
@@ -1211,6 +1214,9 @@ impl PulseServer {
                     realms = ?listener.parcels_by_realm.keys().collect::<Vec<_>>(),
                     "scene listener observes"
                 );
+                if let Some(scope) = &scope {
+                    self.track_listener_grant(peer, scope);
+                }
                 if let Some(s) = self.peers.get_mut(&peer) {
                     s.wallet_id = Some(wallet.clone());
                     s.connection_state = PeerConnectionState::Authenticated;
@@ -1528,6 +1534,7 @@ impl PulseServer {
                     self.deliver_application(&mut transports, expired, vec![]).await?;
                     let now = elapsed_tick(started);
                     self.run_tick(&mut transports, now).await?;
+                    self.end_expired_listener_grants(&mut transports, chrono::Utc::now().timestamp_millis()).await?;
                     crate::pulse::metrics::simulation_tick(
                         tick_started.saturating_duration_since(scheduled),
                         tick_started.elapsed(),
@@ -1790,6 +1797,54 @@ impl PulseServer {
         Ok(())
     }
 
+    /// Holds `peer` to its grant's expiry, plus the skew, for the life of its session.
+    pub(crate) fn track_listener_grant(
+        &mut self,
+        peer: u32,
+        scope: &crate::pulse::listener_grant::ListenerScope,
+    ) {
+        let deadline = scope
+            .expires_at_ms
+            .saturating_add(crate::pulse::listener_grant::GRANT_SKEW_MS);
+        self.listener_grant_deadlines.insert(peer, deadline);
+    }
+
+    /// Granted listeners whose grant has run out at `now_ms`, marked for disconnect.
+    pub(crate) fn expired_listener_grants(&mut self, now_ms: i64) -> Vec<u32> {
+        let mut expired: Vec<u32> = self
+            .listener_grant_deadlines
+            .iter()
+            .filter(|&(_, &deadline)| now_ms > deadline)
+            .map(|(&peer, _)| peer)
+            .collect();
+        expired.sort_unstable();
+        for peer in &expired {
+            self.listener_grant_deadlines.remove(peer);
+            if let Some(state) = self.peers.get_mut(peer) {
+                state.connection_state = PeerConnectionState::PendingDisconnect;
+            }
+        }
+        expired
+    }
+
+    /// Ends each granted listener past its grant with `AuthFailed`, which clients redial.
+    async fn end_expired_listener_grants(
+        &mut self,
+        transports: &mut Transports,
+        now_ms: i64,
+    ) -> anyhow::Result<()> {
+        for peer in self.expired_listener_grants(now_ms) {
+            crate::pulse::metrics::handshake("legacy", "grant_session_expired");
+            tracing::info!(peer, "scene listener grant expired; ending its session");
+            self.pre_auth.release_on_disconnect(peer);
+            transports
+                .disconnect(peer, DisconnectReason::AuthFailed.code())
+                .await?;
+            self.begin_disconnect(transports, peer).await?;
+        }
+        Ok(())
+    }
+
     async fn begin_disconnect(
         &mut self,
         transports: &mut Transports,
@@ -1830,6 +1885,7 @@ impl PulseServer {
 
     fn remove_peer_state(&mut self, peer: u32) -> Vec<u32> {
         self.held_handshakes.retain(|held| held.peer != peer);
+        self.listener_grant_deadlines.remove(&peer);
         let Some(state) = self.peers.remove(&peer) else {
             return Vec::new();
         };

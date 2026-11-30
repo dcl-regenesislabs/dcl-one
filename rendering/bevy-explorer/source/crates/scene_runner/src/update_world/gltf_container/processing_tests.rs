@@ -27,6 +27,7 @@ fn app() -> App {
         .init_asset::<Mesh>()
         .init_resource::<AppConfig>()
         .init_resource::<GltfNameCache>()
+        .init_resource::<SharedMeshes>()
         .init_resource::<ProcessingDeadline>()
         .init_resource::<SlowestProcessing>()
         .register_type::<Transform>()
@@ -700,4 +701,123 @@ fn a_skinned_mesh_under_a_node_with_other_extras_gets_no_collider() {
     assert_eq!(processed_collider_mask::<CtCollider>(&mut app, root), None);
     // processed as a skinned mesh, which is what leaves it without a collider
     assert!(app.world().get::<NoFrustumCulling>(primitive).is_some());
+}
+
+/// A container in `root` whose node `primitive` draws a new triangle, ready to be processed.
+fn spawn_triangle(app: &mut App, root: Entity, primitive: &str) -> Handle<Mesh> {
+    spawn_container(app, root, &[&format!("top_{primitive}"), primitive]);
+    app.update();
+    let mesh = app.world().resource::<AssetServer>().add(triangle());
+    let node = node(app, primitive);
+    app.world_mut()
+        .entity_mut(node)
+        .insert(Mesh3d(mesh.clone()));
+    mesh
+}
+
+/// The mesh the node `primitive` draws.
+fn drawn_mesh(app: &mut App, primitive: &str) -> AssetId<Mesh> {
+    let node = node(app, primitive);
+    app.world().get::<Mesh3d>(node).expect("a mesh").id()
+}
+
+#[test]
+fn two_scenes_with_the_same_mesh_draw_one_copy() {
+    let mut app = app();
+    let roots = [scene_root(&mut app), scene_root(&mut app)];
+    let primitives = ["primitive_a", "primitive_b"];
+    for (root, primitive) in roots.into_iter().zip(primitives) {
+        spawn_triangle(&mut app, root, primitive);
+    }
+    for root in roots {
+        give_context(&mut app, root);
+    }
+    app.update();
+
+    let [a, b] = primitives.map(|primitive| drawn_mesh(&mut app, primitive));
+    assert_eq!(a, b);
+    assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 1);
+    for root in roots {
+        let lookup = app.world().get::<SceneResourceLookup>(root).unwrap();
+        assert_eq!(lookup.mesh_ids_by_hash.len(), 1);
+    }
+}
+
+#[test]
+fn without_a_salt_a_scene_takes_only_its_own_cached_mesh() {
+    let mut app = app();
+    // `getrandom` failing cannot be caused from a test
+    app.world_mut().resource_mut::<SharedMeshes>().hash_salt = None;
+    let [a, b] = [scene_root(&mut app), scene_root(&mut app)];
+
+    // scene A: two containers with the triangle
+    spawn_triangle(&mut app, a, "a_first");
+    spawn_triangle(&mut app, a, "a_second");
+    give_context(&mut app, a);
+    app.update();
+    let a_mesh = drawn_mesh(&mut app, "a_first");
+    assert_eq!(drawn_mesh(&mut app, "a_second"), a_mesh);
+
+    // scene B: one container with the same triangle
+    spawn_triangle(&mut app, b, "b_first");
+    give_context(&mut app, b);
+    app.update();
+    let b_mesh = drawn_mesh(&mut app, "b_first");
+    assert_ne!(b_mesh, a_mesh);
+
+    // a later container of A
+    let context = app
+        .world_mut()
+        .entity_mut(a)
+        .take::<RendererSceneContext>()
+        .expect("a context");
+    let a_later = spawn_triangle(&mut app, a, "a_later");
+    app.world_mut().entity_mut(a).insert(context);
+    app.update();
+    let lookup = app.world().get::<SceneResourceLookup>(a).unwrap();
+    assert!(lookup
+        .mesh_ids_by_hash
+        .values()
+        .any(|id| *id == a_later.id()));
+    assert_eq!(drawn_mesh(&mut app, "a_later"), a_later.id());
+}
+
+/// An app that keeps the shared meshes as the explorer does.
+fn sharing_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_resource::<SharedMeshes>()
+        .add_systems(Update, maintain_shared_meshes);
+    app
+}
+
+/// Frames enough for a dropped asset's removal to reach the cache.
+fn settle(app: &mut App) {
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
+#[test]
+fn a_removed_mesh_leaves_the_shared_meshes() {
+    let mut app = sharing_app();
+    let mesh = app.world().resource::<AssetServer>().add(triangle());
+    app.update();
+    let mut shared = app.world_mut().resource_mut::<SharedMeshes>();
+    shared.hash_by_id.insert(mesh.id(), 7);
+    shared.by_hash.insert(
+        (7, true),
+        CachedMeshData {
+            mesh_id: mesh.id(),
+            is_skinned: false,
+            shape: None,
+            maybe_collider: None,
+        },
+    );
+    assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 1);
+
+    drop(mesh);
+    settle(&mut app);
+    assert_eq!(app.world().resource::<SharedMeshes>().meshes(), 0);
 }

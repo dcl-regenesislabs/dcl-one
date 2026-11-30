@@ -1,6 +1,5 @@
 // TODO
 // - gltf collider flags
-// - clean up of cached colliders (when mesh is unloaded?)
 use std::{
     collections::BTreeMap,
     f32::consts::{PI, TAU},
@@ -226,7 +225,8 @@ impl Plugin for GltfDefinitionPlugin {
             ComponentPosition::EntityOnly,
         );
 
-        app.init_resource::<GltfNameCache>();
+        app.init_resource::<GltfNameCache>()
+            .init_resource::<SharedMeshes>();
         app.add_systems(Update, update_gltf.in_set(SceneSets::PostLoop));
         app.add_systems(
             Update,
@@ -234,7 +234,7 @@ impl Plugin for GltfDefinitionPlugin {
                 .in_set(SceneSets::PostLoop)
                 .before(update_gltf),
         );
-        app.add_systems(Update, maintain_gltf_name_cache);
+        app.add_systems(Update, (maintain_gltf_name_cache, maintain_shared_meshes));
         app.add_systems(SpawnScene, update_ready_gltfs.after(scene_spawner_system));
         app.add_systems(Update, check_gltfs_ready.in_set(SceneSets::PostInit));
         app.add_systems(
@@ -710,7 +710,7 @@ fn retry_repaired_gltfs(
 pub struct GltfMaterialName(String);
 
 #[derive(Clone)]
-pub struct CachedMeshData {
+pub(crate) struct CachedMeshData {
     pub mesh_id: AssetId<Mesh>,
     pub is_skinned: bool,
     /// the collision shape, which only colliders read: built for a part that may make colliders,
@@ -719,11 +719,74 @@ pub struct CachedMeshData {
     pub maybe_collider: Option<Handle<Mesh>>,
 }
 
+/// The meshes and materials a scene uses: its view of [`SharedMeshes`], and the scene materials
+/// made from its glTFs' materials, which clip to its bounds.
 #[derive(Component, Default)]
 pub struct SceneResourceLookup {
     pub materials: HashMap<Handle<StandardMaterial>, Handle<SceneMaterial>>,
-    pub meshes_by_hash: HashMap<u64, CachedMeshData>,
-    pub mesh_hashes_by_id: HashMap<AssetId<Mesh>, u64>,
+    /// the meshes it uses, by the hash of their data
+    pub mesh_ids_by_hash: HashMap<u64, AssetId<Mesh>>,
+}
+
+/// The converted meshes of every scene, with their collision shapes, by the salted hash of their
+/// data and whether they are drawn.
+#[derive(Resource)]
+pub(crate) struct SharedMeshes {
+    /// random for the process and hashed in first, so a scene cannot choose mesh data whose
+    /// hash equals another scene's mesh's. `None` when `getrandom` has no entropy source
+    hash_salt: Option<[u8; 16]>,
+    by_hash: HashMap<(u64, bool), CachedMeshData>,
+    /// a mesh asset's hash, taken before conversion changes the mesh
+    hash_by_id: HashMap<AssetId<Mesh>, u64>,
+}
+
+impl Default for SharedMeshes {
+    fn default() -> Self {
+        let mut salt = [0; 16];
+        let hash_salt = match getrandom::fill(&mut salt) {
+            Ok(()) => Some(salt),
+            Err(e) => {
+                error!("no random salt for mesh hashes, so scenes do not share meshes: {e}");
+                None
+            }
+        };
+        Self {
+            hash_salt,
+            by_hash: HashMap::default(),
+            hash_by_id: HashMap::default(),
+        }
+    }
+}
+
+impl SharedMeshes {
+    /// The number of converted meshes.
+    pub(crate) fn meshes(&self) -> usize {
+        self.by_hash.len()
+    }
+}
+
+/// Forgets the meshes whose asset is gone.
+fn maintain_shared_meshes(
+    mut events: EventReader<AssetEvent<Mesh>>,
+    mut shared: ResMut<SharedMeshes>,
+) {
+    for event in events.read() {
+        let AssetEvent::Removed { id } = event else {
+            continue;
+        };
+        let Some(hash) = shared.hash_by_id.remove(id) else {
+            continue;
+        };
+        for key in [(hash, true), (hash, false)] {
+            if shared
+                .by_hash
+                .get(&key)
+                .is_some_and(|data| data.mesh_id == *id)
+            {
+                shared.by_hash.remove(&key);
+            }
+        }
+    }
 }
 
 /// A loaded glTF container `update_ready_gltfs` has not finished processing.
@@ -761,6 +824,7 @@ pub(crate) struct NodeProcessing<'w, 's> {
     base_mats: Res<'w, Assets<StandardMaterial>>,
     bound_mats: ResMut<'w, Assets<SceneMaterial>>,
     meshes: ResMut<'w, Assets<Mesh>>,
+    shared_meshes: ResMut<'w, SharedMeshes>,
     asset_server: Res<'w, AssetServer>,
     config: Res<'w, AppConfig>,
 }
@@ -808,6 +872,7 @@ impl NodeProcessing<'_, '_> {
             base_mats,
             bound_mats,
             meshes,
+            shared_meshes,
             asset_server,
             config,
         } = self;
@@ -949,17 +1014,19 @@ impl NodeProcessing<'_, '_> {
             // get or create hash
             // note we must use the handle lookup rather than recomputing the hash as we may modify the mesh on first load,
             // then recalculating would yield a different hash result
+            let hash_salt = shared_meshes.hash_salt;
             let maybe_hash = if read_only_mesh_data.has_morph_targets() {
                 // we can't include morph targets in the hash, so just skip hashing for them
                 // TODO: this means we reprocess these meshes even if already loaded which is not optimal
                 None
             } else {
                 Some(
-                    *resource_lookup
-                        .mesh_hashes_by_id
+                    *shared_meshes
+                        .hash_by_id
                         .entry(h_gltf_mesh.id())
                         .or_insert_with(|| {
                             let hasher = &mut std::hash::DefaultHasher::new();
+                            hash_salt.hash(hasher);
 
                             for (attr, data) in read_only_mesh_data.attributes() {
                                 attr.id.hash(hasher);
@@ -979,7 +1046,10 @@ impl NodeProcessing<'_, '_> {
 
                             read_only_mesh_data.primitive_topology().hash(hasher);
 
-                            if let Some(indices) = read_only_mesh_data.indices() {
+                            // the count first, so no index list and an empty one differ
+                            let indices = read_only_mesh_data.indices();
+                            indices.map(|indices| indices.len()).hash(hasher);
+                            if let Some(indices) = indices {
                                 indices.iter().for_each(|index| index.hash(hasher));
                             }
 
@@ -988,9 +1058,15 @@ impl NodeProcessing<'_, '_> {
                 )
             };
 
-            // try and get existing mesh/collider data from hash
+            // try and get existing mesh/collider data from hash, converted for a part that draws
+            // as this one does: by any scene with a salt, and only this scene's own mesh without
             let existing_data = maybe_hash
-                .and_then(|hash| resource_lookup.meshes_by_hash.get(&hash))
+                .and_then(|hash| {
+                    shared_meshes.by_hash.get(&(hash, visuals)).filter(|data| {
+                        shared_meshes.hash_salt.is_some()
+                            || resource_lookup.mesh_ids_by_hash.get(&hash) == Some(&data.mesh_id)
+                    })
+                })
                 .and_then(|data| asset_server.get_id_handle(data.mesh_id).map(|h| (h, data)));
 
             let (h_mesh, data) = if let Some((h_mesh, cached_data)) = existing_data {
@@ -1071,28 +1147,38 @@ impl NodeProcessing<'_, '_> {
                     maybe_collider,
                 };
 
-                if let Some(hash) = maybe_hash {
+                match maybe_hash {
                     // and store it for next time
-                    resource_lookup.meshes_by_hash.insert(hash, data.clone());
+                    Some(hash) => {
+                        shared_meshes.by_hash.insert((hash, visuals), data.clone());
+                    }
+                    None => *tracker.0.entry("Unique Meshes").or_default() += 1,
                 }
-                *tracker.0.entry("Unique Meshes").or_default() += 1;
                 (h_gltf_mesh.0.clone(), data)
             };
 
-            // a lookup shared by a visuals part and a colliders part (none is today) can hold a
-            // mesh a visuals part cached without a shape: build it for a part that may make
+            // a mesh a visuals part cached has no shape: build it for a part that may make
             // colliders, once, and keep it in the cache
             let mut data = data;
             if colliders && data.shape.is_none() {
                 if let Some(mesh_data) = meshes.get(h_mesh.id()) {
                     data.shape = Some(collider_shape(mesh_data));
                     if let Some(cached) =
-                        maybe_hash.and_then(|hash| resource_lookup.meshes_by_hash.get_mut(&hash))
+                        maybe_hash.and_then(|hash| shared_meshes.by_hash.get_mut(&(hash, visuals)))
                     {
                         cached.shape = data.shape.clone();
                     }
                 } else {
                     warn!("mesh for colliders is gone from the assets; its colliders are dropped");
+                }
+            }
+            if let Some(hash) = maybe_hash {
+                if resource_lookup
+                    .mesh_ids_by_hash
+                    .insert(hash, data.mesh_id)
+                    .is_none()
+                {
+                    *tracker.0.entry("Unique Meshes").or_default() += 1;
                 }
             }
 
@@ -1552,9 +1638,9 @@ pub(crate) fn update_ready_gltfs(
                 )>();
             }
             *tracker.0.entry("Live Meshes").or_default() = resource_lookup
-                .meshes_by_hash
-                .iter()
-                .filter(|(_, data)| node_processing.meshes.get(data.mesh_id).is_some())
+                .mesh_ids_by_hash
+                .values()
+                .filter(|id| node_processing.meshes.get(**id).is_some())
                 .count();
         }
     }

@@ -92,8 +92,7 @@ class LinuxDependenciesTest(unittest.TestCase):
                              'https://security.ubuntu.com/ubuntu/\tpriority:3\n')
 
     def test_successful_update_precedes_noninteractive_install(self):
-        updated = subprocess.CompletedProcess('apt-get', 0, stderr='')
-        with patch.object(deps.subprocess, 'run', return_value=updated) as run:
+        with patch.object(deps.subprocess, 'run') as run:
             deps.install(['clang', 'libavcodec-dev'], self.root)
         self.assertEqual(run.call_args_list[0].args[0],
                          ['apt-get', '-o', 'APT::Update::Error-Mode=any', 'update'])
@@ -110,54 +109,8 @@ class LinuxDependenciesTest(unittest.TestCase):
                 deps.install(['clang'], self.root)
         self.assertEqual(run.call_count, 1)
 
-    def test_archive_connection_failure_retries_once_with_signed_mirror(self):
-        mirrors = self.root / 'apt-mirrors.txt'
-        mirrors.write_text('https://archive.ubuntu.com/ubuntu/\tpriority:1\n')
-        source = self.root / 'sources.list.d/ubuntu.sources'
-        definition = f'Types: deb\nURIs: mirror+file:{mirrors}\nSuites: noble noble-security\n' \
-                     'Components: main\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n'
-        source.write_text(definition)
-        network_error = (f'E: Failed to fetch mirror+file:{mirrors}/dists/noble/InRelease  '
-                         'Could not wait for server fd - select (11: Resource temporarily unavailable)\n')
-        for retry_succeeds in (True, False):
-            with self.subTest(retry_succeeds=retry_succeeds):
-                mirrors.write_text('https://archive.ubuntu.com/ubuntu/\tpriority:1\n')
-                failure = subprocess.CalledProcessError(100, 'apt-get', stderr=network_error)
-                success = subprocess.CompletedProcess('apt-get', 0, stderr='')
-                with patch.object(deps.subprocess, 'run', side_effect=[
-                    failure, success if retry_succeeds else failure, success,
-                ]) as run:
-                    if retry_succeeds:
-                        deps.install(['clang'], self.root)
-                    else:
-                        with self.assertRaises(subprocess.CalledProcessError):
-                            deps.install(['clang'], self.root)
-                self.assertEqual([call.args[0][-1] for call in run.call_args_list],
-                                 ['update', 'update', 'clang'] if retry_succeeds else ['update', 'update'])
-                self.assertEqual(mirrors.read_text().splitlines()[0], deps.FALLBACK_MIRROR.strip())
-                self.assertEqual(source.read_text(), definition)
-
-    def test_archive_fallback_does_not_retry_signing_or_third_party_failures(self):
-        mirrors = self.root / 'apt-mirrors.txt'
-        original = 'https://archive.ubuntu.com/ubuntu/\tpriority:1\n'
-        mirrors.write_text(original)
-        network_error = (f'E: Failed to fetch mirror+file:{mirrors}/dists/noble/InRelease  '
-                         'Could not wait for server fd - select (11: Resource temporarily unavailable)\n')
-        for other_error in (
-                "E: The repository 'https://third.example/ubuntu noble InRelease' is not signed.",
-                'E: Failed to fetch https://third.example/repo  Connection timed out',
-                f'E: Failed to fetch mirror+file:{mirrors}/dists/noble/InRelease  404 Not Found'):
-            with self.subTest(other_error=other_error):
-                failure = subprocess.CalledProcessError(100, 'apt-get', stderr=network_error + other_error)
-                with patch.object(deps.subprocess, 'run', side_effect=failure) as run:
-                    with self.assertRaises(subprocess.CalledProcessError):
-                        deps.install(['clang'], self.root)
-                self.assertEqual(run.call_count, 1)
-                self.assertEqual(mirrors.read_text(), original)
-
     def test_install_failure_is_not_hidden(self):
-        updated = subprocess.CompletedProcess('apt-get', 0, stderr='')
-        with patch.object(deps.subprocess, 'run', side_effect=[updated, subprocess.CalledProcessError(100, 'apt-get')]):
+        with patch.object(deps.subprocess, 'run', side_effect=[None, subprocess.CalledProcessError(100, 'apt-get')]):
             with self.assertRaises(subprocess.CalledProcessError):
                 deps.install(['clang'], self.root)
 

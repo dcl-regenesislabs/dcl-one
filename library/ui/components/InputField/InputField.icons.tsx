@@ -80,11 +80,18 @@ const errorViews = {
     dotStroke: '0.333333'
   }
 }
-export function InputErrorIcon({ surface }: { surface: 'explorer' | 'web' }) {
+export function InputErrorIcon({
+  surface,
+  className
+}: {
+  surface: 'explorer' | 'web'
+  className?: string
+}) {
   const id = useId().replace(/[^\w-]/g, '')
   const view = errorViews[surface]
   return (
     <svg
+      className={className}
       width={view.size}
       height={view.size}
       viewBox={`0 0 ${view.size} ${view.size}`}

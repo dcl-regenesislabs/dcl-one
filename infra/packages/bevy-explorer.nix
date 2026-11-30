@@ -28,6 +28,8 @@ let
     (root + /library/protocol/proto)
     (root + /library/vendor/rusty_enet)
     (root + "/${explorerDir}/vendor")
+    # a path crate of the workspace outside it: the rewrite of a deployed scene (dcl_wasmtime)
+    (root + "/${explorerDir}/scene-runtime/scene_rewrite")
     (root + /infra/gateway/tests/explorer_routes.py)
     (root + /.cargo/config.toml)
   ];

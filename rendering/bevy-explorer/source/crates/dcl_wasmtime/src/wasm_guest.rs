@@ -128,6 +128,7 @@ pub(crate) enum Code {
 /// A file of the scene runtime (`just scene-runtime` builds them into `assets/scene-runtime`),
 /// looked for where the client's other built assets are: under the working directory for a
 /// packaged run, the checkout for a `cargo run` from anywhere, and beside the executable.
+#[cfg(not(feature = "embed-scene-runtime"))]
 fn runtime_file(name: &str) -> Option<std::path::PathBuf> {
     let mut roots = vec![
         std::path::PathBuf::from("."),
@@ -148,24 +149,64 @@ fn runtime_file(name: &str) -> Option<std::path::PathBuf> {
         .find(|file| file.is_file())
 }
 
+/// What a file of the scene runtime holds, with a name for where it is from.
+type RuntimeFile = (String, std::io::Result<std::borrow::Cow<'static, [u8]>>);
+
+/// A file of the scene runtime, read from where it is found.
+#[cfg(not(feature = "embed-scene-runtime"))]
+fn runtime(name: &str) -> Option<RuntimeFile> {
+    let path = runtime_file(name)?;
+    Some((
+        format!("{path:?}"),
+        std::fs::read(&path).map(std::borrow::Cow::Owned),
+    ))
+}
+
+/// A file of the scene runtime as this executable carries it: the files that were in
+/// `assets/scene-runtime` when it was built. Nothing on disk is looked at, so a packaged
+/// client runs scenes in the guest it was built with wherever it is started from.
+#[cfg(feature = "embed-scene-runtime")]
+fn runtime(name: &str) -> Option<RuntimeFile> {
+    macro_rules! carried {
+        ($file:literal) => {
+            include_bytes!(concat!(
+                env!("DCL_ONE_ROOT"),
+                "/rendering/bevy-explorer/source/assets/scene-runtime/",
+                $file
+            ))
+            .as_slice()
+        };
+    }
+    let bytes: &'static [u8] = match name {
+        "js_guest.wasm" => carried!("js_guest.wasm"),
+        "tables.txt" => carried!("tables.txt"),
+        "library.js" => carried!("library.js"),
+        _ => return None,
+    };
+    Some((
+        format!("{name}, carried in this executable"),
+        Ok(std::borrow::Cow::Borrowed(bytes)),
+    ))
+}
+
 /// The guest javascript scenes run in: the scene runtime's `js_guest.wasm`, compiled once for
 /// the process.
 pub(crate) fn interpreter() -> Option<Module> {
     static INTERPRETER: Lazy<Option<Module>> = Lazy::new(|| {
-        let Some(path) = runtime_file("js_guest.wasm") else {
+        let Some((from, wasm)) = runtime("js_guest.wasm") else {
             error!("no interpreter guest (assets/scene-runtime/js_guest.wasm): build it with `just scene-runtime`");
             return None;
         };
-        let module = std::fs::read(&path)
+        let module = wasm
             .map_err(wasmtime::Error::from)
             .and_then(|wasm| Module::new(&ENGINE, wasm));
         match module {
             Ok(module) => {
-                info!("javascript scenes run in the interpreter guest {path:?}");
+                info!("javascript scenes run in the interpreter guest {from}");
                 Some(module)
             }
             Err(e) => {
-                error!("the interpreter guest {path:?} cannot be used: {e:?}");
+                error!("the interpreter guest {from} cannot be used: {e:?}");
                 None
             }
         }
@@ -179,19 +220,21 @@ pub(crate) fn interpreter() -> Option<Module> {
 /// process.
 fn rewriter() -> Option<&'static scene_rewrite::Rewriter> {
     static REWRITER: Lazy<Option<scene_rewrite::Rewriter>> = Lazy::new(|| {
-        let files = runtime_file("tables.txt").zip(runtime_file("library.js"));
-        let Some((tables, library)) = files else {
+        let files = runtime("tables.txt").zip(runtime("library.js"));
+        let Some(((tables, tables_read), (library, library_read))) = files else {
             info!("javascript scenes run as they are: there are no tables and library to rewrite them with (`just scene-runtime` builds them)");
             return None;
         };
-        let read = |file: &std::path::Path| {
-            std::fs::read_to_string(file).map_err(|error| format!("{file:?}: {error}"))
+        let text = |from: &str, read: std::io::Result<std::borrow::Cow<'static, [u8]>>| {
+            let bytes = read.map_err(|error| format!("{from}: {error}"))?;
+            String::from_utf8(bytes.into_owned()).map_err(|error| format!("{from}: {error}"))
         };
-        let opened =
-            read(&tables).and_then(|tables| scene_rewrite::Rewriter::of(&tables, &read(&library)?));
+        let opened = text(&tables, tables_read).and_then(|tables_text| {
+            scene_rewrite::Rewriter::of(&tables_text, &text(&library, library_read)?)
+        });
         match opened {
             Ok(rewriter) => {
-                info!("javascript scenes are rewritten onto the native core ({tables:?}, {library:?})");
+                info!("javascript scenes are rewritten onto the native core ({tables}, {library})");
                 Some(rewriter)
             }
             Err(e) => {
@@ -1597,6 +1640,28 @@ mod tests {
             ));
         }
         Ok(())
+    }
+
+    // The scene runtime a build finds is all there and is used: the guest compiles and the
+    // rewrite opens. A build that carries it reads it from the executable and nowhere else.
+    #[test]
+    #[cfg_attr(
+        not(feature = "embed-scene-runtime"),
+        ignore = "needs the scene runtime built: see scene-runtime/README.md"
+    )]
+    fn the_scene_runtime_is_found_and_used() {
+        for name in ["js_guest.wasm", "tables.txt", "library.js"] {
+            let (from, read) = runtime(name).expect(name);
+            assert_eq!(
+                from.ends_with("carried in this executable"),
+                cfg!(feature = "embed-scene-runtime"),
+                "{from}"
+            );
+            assert!(!read.unwrap().is_empty(), "{name}");
+        }
+        assert!(runtime("anything else").is_none());
+        assert!(interpreter().is_some());
+        assert!(rewriter().is_some());
     }
 
     // The same bundle has to drive the engine the same way in the guest as in V8.

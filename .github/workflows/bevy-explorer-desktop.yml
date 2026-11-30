@@ -21,9 +21,22 @@ jobs:
         run: python3 tooling/patched-sources.py pins
       - name: Prove each patch series against its upstream commit, tree and revision
         run: python3 tooling/patched-sources.py verify
+  scene-runtime:
+    # What scenes run in is wasm and text: built once on Linux, and each system's sidecar is
+    # compiled with it inside (.github/actions/bevy-explorer-scene-runtime).
+    name: Scene runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the scene runtime, or find it built
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          build: 'true'
+          place: --native
   build:
     name: Build ${{ matrix.build_name }}
-    needs: source
+    needs: [source, scene-runtime]
     strategy:
       fail-fast: false
       matrix:
@@ -156,15 +169,20 @@ jobs:
         if: runner.os == 'windows' && matrix.os == 'self-hosted-windows'
         run: Add-Content $env:GITHUB_ENV "FFMPEG_DIR=c:\ffmpeg-6.0`n"
         shell: pwsh
+      # The sidecar is compiled with the scene runtime inside (`embed-scene-runtime`).
+      - name: Take the scene runtime from its job
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          place: --native
       - name: Cargo build (windows)
         if: runner.os == 'windows'
-        run: cargo build --release --locked --package dcl_deno_ipc && cargo build --release --locked
+        run: cargo build --release --locked --package dcl_deno_ipc --features embed-scene-runtime && cargo build --release --locked
       - name: Cargo build (macos)
         if: runner.os == 'macos'
-        run: cargo build --release --locked --package dcl_deno_ipc && cargo build --release --locked
+        run: cargo build --release --locked --package dcl_deno_ipc --features embed-scene-runtime && cargo build --release --locked
       - name: Cargo build (linux)
         if: runner.os == 'linux'
-        run: cargo build --release --locked --package dcl_deno_ipc && cargo build --release --locked
+        run: cargo build --release --locked --package dcl_deno_ipc --features embed-scene-runtime && cargo build --release --locked
       - name: Record the path dependencies' file times for the cache
         run: python "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target
       - name: Package common

@@ -5,6 +5,12 @@ edition = "2021"
 
 [lib]
 
+[features]
+# The scene runtime (assets/scene-runtime: the interpreter guest, and the rewrite's tables and
+# library) carried in the executable, which then reads none of it from disk. A packaged client
+# is built with it, after apps/bevy-explorer/build-scene-runtime.py has put the files there.
+embed-scene-runtime = []
+
 [dependencies]
 common = { workspace = true }
 dcl_component = { workspace = true }

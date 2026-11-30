@@ -111,8 +111,15 @@ A distributable build takes them from `apps/bevy-explorer/build-scene-runtime.py
 the same four files and places them for a native client, for the web, or both. `build-web.py`
 runs it, and the web package is refused without them. In CI one job, `Scene runtime`, builds
 them and keeps them in the cache under a key of what they are built from
-(`SCENE_RUNTIME` in `tooling/play-artifact.py`); the web build and the headless smoke test take
-them from there (`.github/actions/bevy-explorer-scene-runtime`).
+(`SCENE_RUNTIME` in `tooling/play-artifact.py`); the jobs that carry or run them take them from
+there (`.github/actions/bevy-explorer-scene-runtime`).
+
+A packaged native client carries them in its scene sidecar: `dcl_deno_ipc` built with
+`--features embed-scene-runtime` holds the three files that were in `assets/scene-runtime` when
+it was compiled and reads none from disk, so it runs scenes in the guest it was built with
+wherever it is installed and started from. `build-headless.py` and the desktop workflow build
+it so. A build without the feature, a developer's and the scene tests', looks for the files
+under the working directory, in the checkout and beside the executable.
 
 ## Debugging a scene's JavaScript
 

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 APP = Path(__file__).resolve().parent
 ROOT = APP.parents[1]
@@ -15,9 +16,13 @@ def run(*args):
     subprocess.run(args, cwd=SOURCE, check=True)
 
 
-def headless(target=None):
+def headless(target=None, scene_runtime_cache=None):
     flags = ['--target', target] if target else []
-    run('cargo', 'build', '--release', '--locked', *flags, '-p', 'dcl_deno_ipc')
+    # The sidecar carries what scenes run in (assets/scene-runtime): built here, or taken from a
+    # build CI made for the same inputs. It is wasm and text, the same for every target.
+    run(sys.executable, str(APP / 'build-scene-runtime.py'), '--native', '--sdk',
+        *(['--cache', str(scene_runtime_cache), '--require-cache'] if scene_runtime_cache else []))
+    run('cargo', 'build', '--release', '--locked', *flags, '-p', 'dcl_deno_ipc', '--features', 'embed-scene-runtime')
     run('cargo', 'build', '--release', '--locked', *flags, '--bin', 'headless',
         '--no-default-features', '--features', 'headless,livekit')
     directory = SOURCE / 'target' / (target or '') / 'release'
@@ -33,8 +38,10 @@ def headless(target=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target', help='Rust target triple')
+    parser.add_argument('--scene-runtime-cache', type=Path,
+                        help='CI-only scene runtime (build-scene-runtime.py --cache), required to be for this tree')
     args = parser.parse_args()
-    headless(args.target)
+    headless(args.target, args.scene_runtime_cache.resolve() if args.scene_runtime_cache else None)
 
 
 if __name__ == '__main__':

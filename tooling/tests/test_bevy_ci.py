@@ -403,8 +403,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('run: python3 tooling/patched-sources.py pins\n', jobs['source'])
         self.assertIn('run: python3 tooling/patched-sources.py verify\n', jobs['source'])
         self.assertNotIn('secrets.', jobs['source'])
-        self.assertIn('    needs: source\n', jobs['build'])
+        self.assertIn('    needs: [source, scene-runtime]\n', jobs['build'])
         self.assertIn('cargo build --release --locked', jobs['build'])
+        # A packaged sidecar carries what scenes run in: every system's build takes it from the one
+        # job that builds it, before it compiles.
+        take = jobs['build'].index('uses: ./.github/actions/bevy-explorer-scene-runtime\n')
+        self.assertLess(take, jobs['build'].index('cargo build --release --locked'))
+        self.assertEqual(jobs['build'].count('--package dcl_deno_ipc --features embed-scene-runtime &&'), 3)
+        self.assertIn("          build: 'true'\n", jobs['scene-runtime'])
 
     def test_the_build_jobs_start_beside_the_guards_and_a_failed_check_stops_them(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
@@ -813,8 +819,8 @@ class SelectionTest(unittest.TestCase):
                                   if selected[lane]}, set())
 
     def test_what_scenes_run_in_selects_the_linux_lanes_that_build_or_run_it(self):
-        # The web package carries the scene runtime, the headless engine runs scenes in it and the
-        # Test Suite holds it to V8; it is wasm and text, so no other system and no scene run.
+        # The web package carries the scene runtime, the headless engine and the scene tests run
+        # scenes in it and the Test Suite holds it to V8; it is wasm and text, so no other system.
         for name in ('rendering/bevy-explorer/scene-runtime/js-guest/src/lib.rs',
                      'rendering/bevy-explorer/scene-runtime/scene_rewrite/tables/7.31.0/Engine',
                      'rendering/bevy-explorer/scene-runtime/scenes/ui-compare/src/index.ts',
@@ -826,7 +832,7 @@ class SelectionTest(unittest.TestCase):
                 self.write(name, 'changed')
                 selected = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
-                                  if selected[lane]}, {'test', 'headless', 'web'})
+                                  if selected[lane]}, {'test', 'headless', 'web', 'scenes'})
         # The SDK's other packages are no input of it.
         before = self.git('rev-parse', 'HEAD')
         self.write('library/js-sdk-toolchain/packages/@dcl/sdk-commands/src/index.ts', 'changed')

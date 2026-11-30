@@ -580,17 +580,17 @@ jobs:
           restore-keys: ${{ steps.target-cache-key.outputs.restore-keys }}
       - name: Restore the path dependencies' cached file times
         run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target
+      # The sidecar is compiled with the scene runtime inside, so it is taken before the build.
+      - name: Take the scene runtime from its job
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          place: --native
       - name: Build headless engine and sidecar
-        run: python3 ../../../apps/bevy-explorer/build-headless.py
+        run: python3 ../../../apps/bevy-explorer/build-headless.py --scene-runtime-cache ../../../.cache/scene-runtime
       - name: Record the path dependencies' file times for the cache
         run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target
       - name: Strip the Linux distribution before testing
         run: strip ../../../apps/bevy-explorer/dist/headless/native/headless ../../../apps/bevy-explorer/dist/headless/native/dcl_deno_ipc
-      # The sidecar runs scenes in the interpreter guest, which it reads from assets/scene-runtime.
-      - name: Place the scene runtime
-        uses: ./.github/actions/bevy-explorer-scene-runtime
-        with:
-          place: --native
       - name: Smoke test
         run: |
           set -o pipefail

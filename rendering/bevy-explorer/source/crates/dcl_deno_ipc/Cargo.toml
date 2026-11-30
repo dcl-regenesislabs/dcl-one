@@ -12,6 +12,8 @@ workspace = true
 # V8 beside the wasm container, for debugging a scene's javascript: a sidecar started with
 # `--v8` runs every scene in it, where a debugger can attach
 v8 = ["dep:dcl_deno", "dcl_deno/inspect"]
+# the scene runtime carried in this executable, as a packaged client has it
+embed-scene-runtime = ["dcl_wasmtime/embed-scene-runtime"]
 
 [dependencies]
 common = { workspace = true }

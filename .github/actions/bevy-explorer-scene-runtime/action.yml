@@ -19,7 +19,10 @@ runs:
   steps:
     - id: key
       shell: bash
-      run: echo "key=bevy-scene-runtime-$(python3 "$GITHUB_WORKSPACE/apps/bevy-explorer/build-scene-runtime.py" key)" >> "$GITHUB_OUTPUT"
+      # (a Windows runner has `python` and no `python3`; some Linux ones the other way round)
+      run: |
+        python=$(command -v python || command -v python3)
+        echo "key=bevy-scene-runtime-$("$python" "$GITHUB_WORKSPACE/apps/bevy-explorer/build-scene-runtime.py" key)" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -62,5 +65,6 @@ runs:
     - if: inputs.build != 'true' || steps.cache.outputs.cache-hit == 'true'
       shell: bash
       run: |
-        python3 "$GITHUB_WORKSPACE/apps/bevy-explorer/build-scene-runtime.py" \
+        python=$(command -v python || command -v python3)
+        "$python" "$GITHUB_WORKSPACE/apps/bevy-explorer/build-scene-runtime.py" \
           --cache "$GITHUB_WORKSPACE/.cache/scene-runtime" --require-cache ${{ inputs.place }}

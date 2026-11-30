@@ -1,6 +1,7 @@
 """Headless packaging keeps its compiler flags and complete per-target payload."""
 import importlib.util
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -29,7 +30,10 @@ class HeadlessBuildTests(unittest.TestCase):
                 commands = [list(call.args[0]) for call in cargo.call_args_list]
                 flags = ['--target', target] if target else []
                 self.assertEqual(commands, [
-                    ['cargo', 'build', '--release', '--locked', *flags, '-p', 'dcl_deno_ipc'],
+                    # what scenes run in, placed before the sidecar that carries it is compiled
+                    [sys.executable, str(app / 'build-scene-runtime.py'), '--native', '--sdk'],
+                    ['cargo', 'build', '--release', '--locked', *flags, '-p', 'dcl_deno_ipc',
+                     '--features', 'embed-scene-runtime'],
                     ['cargo', 'build', '--release', '--locked', *flags, '--bin', 'headless',
                      '--no-default-features', '--features', 'headless,livekit'],
                 ])
@@ -41,6 +45,22 @@ class HeadlessBuildTests(unittest.TestCase):
                 for name in ('headless', 'dcl_deno_ipc'):
                     self.assertEqual((output / (name + suffix)).read_bytes(), name.encode())
                 self.assertEqual((output / 'LICENSE').read_text(), 'license')
+
+    def test_a_scene_runtime_ci_built_is_required_to_be_for_this_tree(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, app = root / 'source', root / 'app'
+            release = source / 'target/release'
+            release.mkdir(parents=True)
+            for name in ('headless', 'dcl_deno_ipc'):
+                (release / name).write_bytes(name.encode())
+            (source / 'LICENSE').write_text('license')
+            with patch.object(build, 'SOURCE', source), patch.object(build, 'APP', app), \
+                    patch.object(build.subprocess, 'run') as cargo, patch.object(build.os, 'name', 'posix'):
+                build.headless(scene_runtime_cache=root / 'cache')
+            self.assertEqual(list(cargo.call_args_list[0].args[0]),
+                             [sys.executable, str(app / 'build-scene-runtime.py'), '--native', '--sdk',
+                              '--cache', str(root / 'cache'), '--require-cache'])
 
 
 if __name__ == '__main__':

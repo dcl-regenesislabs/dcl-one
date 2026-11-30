@@ -68,7 +68,9 @@ and the native transport. The sidecar keeps its name, `dcl_deno_ipc`.
 
 Nothing built is tracked. `just scene-runtime` builds the guest, the rewrite's packed tables
 and its library into `source/assets/scene-runtime`, and the web build copies them to where the
-page fetches them.
+page fetches them. A packaged native client's scene sidecar is compiled with them inside
+(`embed-scene-runtime`), so no package layout has files to keep beside it; CI builds them once
+for a set of inputs (`apps/bevy-explorer/build-scene-runtime.py`).
 
 ## Consequences
 
@@ -84,8 +86,8 @@ page fetches them.
 
 ## Follow-ups
 
-1. Build the scene runtime in CI, the web build, the desktop and headless packages and the
-   Nix package, which build none of it today.
+1. Build the scene runtime in the Nix package, whose sidecar is built without it and starts
+   no JavaScript scene unless the files are beside it.
 2. Run the comparison tests in CI: they need the guest and the test scenes built, so no job
    runs them today.
 3. A creator's own wasm module as a supported scene format: a stable interface and its

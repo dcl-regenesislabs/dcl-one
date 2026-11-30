@@ -7,6 +7,10 @@ on:
       - rust-toolchain*
       - rendering/bevy-explorer/**
       - library/protocol/proto/**
+      # what the scene runtime's library is built from
+      - library/js-sdk-toolchain/packages/@dcl/ecs/**
+      - library/js-sdk-toolchain/packages/@dcl/react-ecs/**
+      - .github/actions/bevy-explorer-scene-runtime/**
       - apps/bevy-explorer/**
       - library/vendor/rusty_enet/**
       - tooling/dev-regressions*
@@ -61,10 +65,27 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.before }}
         run: python3 tooling/bevy-ci.py scenes-plan
+  scene-runtime:
+    # The scenes under test run in the interpreter guest: built here, or found built, and the
+    # test job takes it from the cache (.github/actions/bevy-explorer-scene-runtime).
+    name: Scene runtime
+    needs:
+      - changes
+    if: ${{ needs.changes.outputs.scenes == 'true' && github.actor != 'dependabot[bot]' }}
+    runs-on: ${{ vars.RUNNER_LINUX_X86_UBUNTU_24_04 || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the scene runtime, or find it built
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          build: 'true'
+          place: --native
   hardcore-test:
     name: Test Scenes
     needs:
       - changes
+      - scene-runtime
     if: ${{ needs.changes.outputs.scenes == 'true' && github.actor != 'dependabot[bot]' }}
     runs-on: ${{ vars.RUNNER_LINUX_X86_UBUNTU_24_04 || 'ubuntu-24.04' }}
     steps:
@@ -121,6 +142,11 @@ jobs:
           echo "LD_LIBRARY_PATH=$HOME/.local/share/cef:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
       - name: install xvfb, llvmpipe and lavapipe
         run: sudo apt install -y xvfb libegl1 libgl1-mesa-dri libxcb-xfixes0-dev mesa-vulkan-drivers
+      # The sidecar reads the interpreter guest from assets/scene-runtime of this checkout.
+      - name: Take the scene runtime from its job
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          place: --native
       - name: Build the graphical test engine and scene runtime sidecar
         # Cargo unifies the engine and sidecar features here, including dcl_deno/inspect.
         # Desktop and Headless packaging build their sidecars in separate invocations.

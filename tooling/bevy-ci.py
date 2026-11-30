@@ -148,7 +148,7 @@ APP_INPUTS = {
     'build-web.py': ('web',),
     # What scenes run in: the web package carries it, the headless engine runs scenes in it and
     # the Test Suite holds it to V8.
-    'build-scene-runtime.py': ('test', 'headless', 'web'),
+    'build-scene-runtime.py': ('test', 'headless', 'web', 'scenes'),
     'install-web-tools.py': ('web',),
     'build-headless.py': ('headless',),
     'install-linux-deps.py': (*LANES, 'scenes'),
@@ -367,8 +367,8 @@ def select(base, head):
             affected = ('test',)
         elif path.startswith(SCENE_RUNTIME + '/') or path.startswith(SCENE_RUNTIME_INPUTS):
             # The scene runtime is wasm and text, the same on every system: Linux builds it once
-            # for the web package, the headless engine and the container's tests.
-            affected = ('test', 'headless', 'web')
+            # for the web package, the headless engine, the container's tests and the scene tests.
+            affected = ('test', 'headless', 'web', 'scenes')
         elif path in HARNESS_WEB_READS:
             # The web lane builds and tests these files; the Test Suite runs the harness tests,
             # which read them (the sender the benchmark runner's receiver must accept, the guest's

@@ -16,7 +16,21 @@ permissions:
   contents: read
   actions: read
 jobs:
+  scene-runtime:
+    # What scenes run in is wasm and text: built once on Linux, and every platform's sidecar is
+    # compiled with it inside (.github/actions/bevy-explorer-scene-runtime).
+    name: Scene runtime
+    runs-on: ${{ vars.RUNNER_LINUX_X86_UBUNTU_24_04 || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the scene runtime, or find it built
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          build: 'true'
+          place: --native
   build:
+    needs: scene-runtime
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.build-matrix) }}
@@ -70,8 +84,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
       - name: Restore the path dependencies' cached file times
         run: python "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target
+      - name: Take the scene runtime from its job
+        uses: ./.github/actions/bevy-explorer-scene-runtime
+        with:
+          place: --native
       - name: Build the local headless app
-        run: python ../../../apps/bevy-explorer/build-headless.py --target ${{ matrix.target }}
+        run: python ../../../apps/bevy-explorer/build-headless.py --target ${{ matrix.target }} --scene-runtime-cache ../../../.cache/scene-runtime
       - name: Record the path dependencies' file times for the cache
         run: python "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target
       - name: Stamp snapshot version

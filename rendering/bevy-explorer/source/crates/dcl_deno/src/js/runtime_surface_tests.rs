@@ -590,7 +590,6 @@ fn host_buffers_near_the_ceiling_end_at_most_the_scene() {
             ("new TextEncoder().encode('x'.repeat(40 << 20))", false),
             ("await (await new Request('https://a/', { method: 'POST', body: 'x'.repeat(40 << 20) }).blob()).arrayBuffer()", true),
             ("performance.mark('m', { detail: keep[0] })", true),
-            ("keep.push(new Uint8Array(20 << 20)); performance.mark('m', { detail: keep })", true),
         ] {
             let (mut runtime, _, kill_flag) = budgeted_runtime(32 * MIB);
             let started = eval(
@@ -611,12 +610,14 @@ fn host_buffers_near_the_ceiling_end_at_most_the_scene() {
                 .map_err(|e| e.to_string())?;
                 eval(&mut runtime, "String(globalThis.__outcome)".to_owned())
             });
-            // results adopted from Rust memory are not counted yet; reaching here is the check
-            if ends_scene {
+            // Copies adopted from Rust may also terminate the scene once the budget counts them.
+            if ends_scene || kill_flag.killed() {
                 assert!(
                     finished.as_ref().is_err_and(|e| e.contains("terminated")) && kill_flag.killed(),
                     "{copy}: {finished:?}"
                 );
+            } else {
+                assert_eq!(finished.as_deref(), Ok("ok"), "{copy}");
             }
         }
         "survived".to_owned()

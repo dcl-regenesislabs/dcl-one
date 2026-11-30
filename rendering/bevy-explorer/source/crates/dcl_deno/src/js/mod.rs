@@ -327,7 +327,7 @@ fn create_runtime_with_limits(
     // unwinds the current js, and the heap stays rooted by the scene globals while the scene
     // loop keeps ticking through uncaught errors, so the kill flag makes the loop exit, which
     // drops the runtime and actually releases the memory.
-    let terminate_scene = {
+    let end_over_limit = {
         let terminate_handle = runtime.v8_isolate().thread_safe_handle();
         let kill_flag = kill_flag.clone();
         move |logged: &std::sync::atomic::AtomicBool, reason: &dyn std::fmt::Display| {
@@ -340,11 +340,11 @@ fn create_runtime_with_limits(
     };
 
     {
-        let terminate_scene = terminate_scene.clone();
+        let end_over_limit = end_over_limit.clone();
         let logged = std::sync::atomic::AtomicBool::new(false);
         let limit = limits.array_buffers;
         array_buffers.on_over(move || {
-            terminate_scene(&logged, &format_args!("{limit}-byte ArrayBuffer budget"))
+            end_over_limit(&logged, &format_args!("{limit}-byte ArrayBuffer budget"))
         });
     }
 
@@ -353,7 +353,7 @@ fn create_runtime_with_limits(
     {
         let logged = std::sync::atomic::AtomicBool::new(false);
         runtime.add_near_heap_limit_callback(move |current, _initial| {
-            terminate_scene(&logged, &format_args!("{max_heap}-byte heap cap"));
+            end_over_limit(&logged, &format_args!("{max_heap}-byte heap cap"));
             // V8 aborts the process if an allocation in flight still does not fit, and the
             // termination only runs once it does, so every trip grants a margin. The ceiling
             // bounds what a scene that keeps allocating through termination can reach.

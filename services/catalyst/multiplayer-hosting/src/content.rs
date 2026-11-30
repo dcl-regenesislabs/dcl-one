@@ -45,6 +45,25 @@ pub enum Activity {
     Misplaced,
 }
 
+/// The node's `/about` by default: the content URL's node (`<node>/content` → `<node>/about`).
+pub fn default_genesis_about(content_url: &str) -> String {
+    format!(
+        "{}/about",
+        content_url
+            .trim_end_matches('/')
+            .trim_end_matches("/content")
+    )
+}
+
+/// The realm an `/about` URL answers for, `<realm>/about` → `<realm>`; `None` for a URL that
+/// does not end in `/about`, since the engine appends it itself.
+pub fn realm_of_about(about_url: &str) -> Option<&str> {
+    about_url
+        .trim_end_matches('/')
+        .strip_suffix("/about")
+        .filter(|realm| !realm.is_empty())
+}
+
 #[derive(Clone)]
 pub struct ContentClient {
     http: reqwest::Client,
@@ -62,12 +81,7 @@ impl ContentClient {
                 .build()?,
             content_url: content_url.trim_end_matches('/').to_owned(),
             worlds_url: worlds_url.trim_end_matches('/').to_owned(),
-            genesis_about_url: format!(
-                "{}/about",
-                content_url
-                    .trim_end_matches('/')
-                    .trim_end_matches("/content")
-            ),
+            genesis_about_url: default_genesis_about(content_url),
         })
     }
 
@@ -365,6 +379,19 @@ pub fn scene_entity(entity: &Value, footprint: &[Parcel]) -> Option<SceneEntity>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_genesis_about_is_the_content_urls_node_and_names_its_realm() {
+        let about = default_genesis_about("https://node.example.org/content/");
+        assert_eq!(about, "https://node.example.org/about");
+        assert_eq!(realm_of_about(&about), Some("https://node.example.org"));
+        assert_eq!(
+            realm_of_about("https://node.example.org/about/"),
+            Some("https://node.example.org")
+        );
+        assert_eq!(realm_of_about("https://node.example.org/realm"), None);
+        assert_eq!(realm_of_about("/about"), None);
+    }
 
     #[test]
     fn reads_the_flag_base_and_world_over_the_footprint() {

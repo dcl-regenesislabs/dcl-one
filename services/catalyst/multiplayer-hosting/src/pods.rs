@@ -24,6 +24,7 @@ use crate::assignment::{
     ANNOTATION_SUPERVISOR_IMAGE, Assignment,
 };
 use crate::config::Cli;
+use crate::content::{default_genesis_about, realm_of_about};
 
 pub const ENGINE: &str = "engine";
 pub const SUPERVISOR: &str = "supervisor";
@@ -101,6 +102,23 @@ impl PodTemplate {
             "--scene-threads".to_owned(),
             cli.scene_threads.to_string(),
         ];
+        // Genesis City's realm, the node the controller reads `/about` from: content and signed
+        // fetches name it, never the engine's `localhost:8000` default. It lists no scenes, and
+        // an orchestrated engine loads none by distance.
+        let about = cli
+            .genesis_about_url
+            .clone()
+            .unwrap_or_else(|| default_genesis_about(&cli.content_url));
+        match realm_of_about(&about) {
+            Some(realm) => {
+                engine_args.push("--realm".to_owned());
+                engine_args.push(realm.to_owned());
+            }
+            None => tracing::warn!(
+                about,
+                "MULTIPLAYER_HOSTING_GENESIS_ABOUT_URL does not end in /about; scene engines get no realm"
+            ),
+        }
         for (service, url) in &cli.engine_service_urls.0 {
             engine_args.push(format!("--{service}"));
             engine_args.push(url.clone());
@@ -721,6 +739,8 @@ mod tests {
                 "--require-pulse-grant",
                 "--scene-threads",
                 "2",
+                "--realm",
+                "http://127.0.0.1:5000",
                 "--catalyst",
                 "https://node.example.org"
             ]
@@ -740,6 +760,26 @@ mod tests {
                 ("DCL_SCENE_LOG_MAX_LINES", "1000"),
                 ("DCL_SCENE_LOG_MAX_LINE_BYTES", "8192"),
             ]
+        );
+    }
+
+    fn realm_arg(args: &[&str]) -> Option<String> {
+        let template = PodTemplate::from_cli(&crate::config::tests::parse(args).unwrap());
+        let at = template.engine_args.iter().position(|a| a == "--realm")?;
+        template.engine_args.get(at + 1).cloned()
+    }
+
+    #[test]
+    fn the_engine_realm_is_the_node_the_genesis_about_names() {
+        assert_eq!(realm_arg(&[]).as_deref(), Some("http://127.0.0.1:5000"));
+        assert_eq!(
+            realm_arg(&["--genesis-about-url", "https://node.example.org/about/"]).as_deref(),
+            Some("https://node.example.org")
+        );
+        // the engine appends `/about` itself: a URL it cannot be cut from gives no realm
+        assert_eq!(
+            realm_arg(&["--genesis-about-url", "https://node.example.org/status"]),
+            None
         );
     }
 

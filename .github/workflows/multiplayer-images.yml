@@ -1,4 +1,4 @@
-name: Multiplayer Hosting / Images
+name: Multiplayer / Images
 on:
   push:
     branches: [main]
@@ -22,10 +22,10 @@ on:
       - 'infra/packages/default.nix'
       - 'infra/packages/catalyst.nix'
       - 'infra/packages/patched-source.nix'
-      - 'infra/packages/multiplayer-hosting.nix'
+      - 'infra/packages/multiplayer.nix'
       - 'tooling/image-publish.py'
       - 'tooling/tests/test_image_publish.py'
-      - '.github/workflows/multiplayer-hosting-images.yml'
+      - '.github/workflows/multiplayer-images.yml'
   pull_request:
     paths:
       - 'flake.*'
@@ -45,20 +45,20 @@ on:
       - 'infra/packages/default.nix'
       - 'infra/packages/catalyst.nix'
       - 'infra/packages/patched-source.nix'
-      - 'infra/packages/multiplayer-hosting.nix'
+      - 'infra/packages/multiplayer.nix'
       - 'tooling/image-publish.py'
       - 'tooling/tests/test_image_publish.py'
-      - '.github/workflows/multiplayer-hosting-images.yml'
+      - '.github/workflows/multiplayer-images.yml'
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the tested multiplayer hosting image to Quay
+        description: Publish the tested multiplayer image to Quay
         type: boolean
         default: false
 permissions:
   contents: read
 concurrency:
-  group: multiplayer-hosting-images-${{ github.ref }}
+  group: multiplayer-images-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   arches:
@@ -79,7 +79,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
               'flake.*' 'rust-toolchain*' .cargo infra/packages infra/containers/images.nix \
               'services/catalyst/rust-toolchain*' 'services/catalyst/Cargo.*' 'services/catalyst/**/Cargo.toml' \
-              'library/**/Cargo.toml' 'tooling/image-*' .github/workflows/multiplayer-hosting-images.yml; then
+              'library/**/Cargo.toml' 'tooling/image-*' .github/workflows/multiplayer-images.yml; then
             matrix='[{"arch":"amd64","runner":"ubuntu-26.04"}]'
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
@@ -109,22 +109,22 @@ jobs:
         run: python3 -m unittest discover -s tooling/tests -p test_image_publish.py -v
       - name: Build the controller image
         run: |
-          mkdir -p .cache/multiplayer-hosting-image
-          nix build .#image-multiplayer-hosting --out-link .cache/multiplayer-hosting-image/result -L
-          cp -L .cache/multiplayer-hosting-image/result .cache/multiplayer-hosting-image/image.tar.gz
-          docker load --input .cache/multiplayer-hosting-image/image.tar.gz
+          mkdir -p .cache/multiplayer-image
+          nix build .#image-multiplayer --out-link .cache/multiplayer-image/result -L
+          cp -L .cache/multiplayer-image/result .cache/multiplayer-image/image.tar.gz
+          docker load --input .cache/multiplayer-image/image.tar.gz
       - name: Smoke test the exact image
         env:
           ARCH: ${{ matrix.arch }}
         run: |
-          image=foundation-multiplayer-hosting:nix
+          image=foundation-multiplayer:nix
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$GITHUB_SHA"
-          docker run --rm --read-only --network none "$image" --help | grep -q MULTIPLAYER_HOSTING_ENGINE_IMAGE
+          docker run --rm --read-only --network none "$image" --help | grep -q MULTIPLAYER_ENGINE_IMAGE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: multiplayer-hosting-image-linux-${{ matrix.arch }}-${{ github.sha }}
-          path: .cache/multiplayer-hosting-image/image.tar.gz
+          name: multiplayer-image-linux-${{ matrix.arch }}-${{ github.sha }}
+          path: .cache/multiplayer-image/image.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -133,27 +133,27 @@ jobs:
     if: >-
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
-      ((github.event_name == 'push' && vars.QUAY_MULTIPLAYER_HOSTING_REPOSITORY != '') ||
+      ((github.event_name == 'push' && vars.QUAY_MULTIPLAYER_REPOSITORY != '') ||
        (github.event_name == 'workflow_dispatch' && inputs.publish))
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
-      QUAY_MULTIPLAYER_HOSTING_REPOSITORY: ${{ vars.QUAY_MULTIPLAYER_HOSTING_REPOSITORY }}
+      QUAY_MULTIPLAYER_REPOSITORY: ${{ vars.QUAY_MULTIPLAYER_REPOSITORY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: multiplayer-hosting-image-linux-amd64-${{ github.sha }}
-          path: .cache/multiplayer-hosting-publish/multiplayer-hosting-image-linux-amd64-${{ github.sha }}
+          name: multiplayer-image-linux-amd64-${{ github.sha }}
+          path: .cache/multiplayer-publish/multiplayer-image-linux-amd64-${{ github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: multiplayer-hosting-image-linux-arm64-${{ github.sha }}
-          path: .cache/multiplayer-hosting-publish/multiplayer-hosting-image-linux-arm64-${{ github.sha }}
+          name: multiplayer-image-linux-arm64-${{ github.sha }}
+          path: .cache/multiplayer-publish/multiplayer-image-linux-arm64-${{ github.sha }}
       - name: Install the image transfer tool
         run: sudo apt-get update && sudo apt-get install -y skopeo
       - name: Publish the tested archives and verify both architectures
         env:
           QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
           QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
-        run: python3 tooling/image-publish.py .cache/multiplayer-hosting-publish --component multiplayer-hosting
+        run: python3 tooling/image-publish.py .cache/multiplayer-publish --component multiplayer

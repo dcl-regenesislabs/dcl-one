@@ -206,11 +206,11 @@ def pre_push_steps(changed):
                                   'python3 infra/gateway/smoke.py --revision "$(git rev-parse HEAD)" '
                                   f'--arch {arch}', tools=('docker',)))
     # Its full build runs in CI; locally the image's own inputs are checked to evaluate.
-    if touches(changed, 'infra/packages/multiplayer-hosting.nix', 'infra/packages/default.nix',
-               'infra/containers/images.nix', '.github/workflows/multiplayer-hosting-images.yml'):
+    if touches(changed, 'infra/packages/multiplayer.nix', 'infra/packages/default.nix',
+               'infra/containers/images.nix', '.github/workflows/multiplayer-images.yml'):
         system = image_system()
-        steps.append(Step('multiplayer-hosting image', None if system is None else
-                          f'nix eval --raw .#packages.{system}.image-multiplayer-hosting.drvPath',
+        steps.append(Step('multiplayer image', None if system is None else
+                          f'nix eval --raw .#packages.{system}.image-multiplayer.drvPath',
                           tools=('nix',)))
     bevy = triggered('bevy-explorer-ci.yml', changed, event='push')
     if bevy:

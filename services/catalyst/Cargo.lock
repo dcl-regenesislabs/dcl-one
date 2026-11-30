@@ -2156,7 +2156,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "catalyst-multiplayer-hosting"
+name = "catalyst-multiplayer"
 version = "0.1.0"
 dependencies = [
  "anyhow",

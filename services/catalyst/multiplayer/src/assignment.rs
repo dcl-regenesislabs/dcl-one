@@ -8,30 +8,30 @@ use std::fmt;
 use sha2::{Digest, Sha256};
 
 pub const NAME_PREFIX: &str = "scene-";
-pub const MANAGED_BY: &str = "multiplayer-hosting";
+pub const MANAGED_BY: &str = "multiplayer";
 pub const APP_NAME: &str = "scene-pod";
 pub const SCHEMA: &str = "1";
 
 pub const LABEL_NAME: &str = "app.kubernetes.io/name";
 pub const LABEL_MANAGED_BY: &str = "app.kubernetes.io/managed-by";
-pub const LABEL_ENTITY_HASH: &str = "hosting.decentraland.org/entity-hash";
-pub const LABEL_SCHEMA: &str = "hosting.decentraland.org/schema";
+pub const LABEL_ENTITY_HASH: &str = "multiplayer.decentraland.org/entity-hash";
+pub const LABEL_SCHEMA: &str = "multiplayer.decentraland.org/schema";
 
-pub const ANNOTATION_ROOM: &str = "hosting.decentraland.org/room";
-pub const ANNOTATION_REALM: &str = "hosting.decentraland.org/realm";
-pub const ANNOTATION_SCENE_KEY: &str = "hosting.decentraland.org/scene-key";
-pub const ANNOTATION_ENTITY_HASH: &str = "hosting.decentraland.org/entity-hash";
-pub const ANNOTATION_URN: &str = "hosting.decentraland.org/urn";
-pub const ANNOTATION_BASE_PARCEL: &str = "hosting.decentraland.org/base-parcel";
-pub const ANNOTATION_PARCELS: &str = "hosting.decentraland.org/parcels";
-pub const ANNOTATION_EXECUTION_ID: &str = "hosting.decentraland.org/execution-id";
-pub const ANNOTATION_ROOM_EMPTY_SINCE: &str = "hosting.decentraland.org/room-empty-since";
+pub const ANNOTATION_ROOM: &str = "multiplayer.decentraland.org/room";
+pub const ANNOTATION_REALM: &str = "multiplayer.decentraland.org/realm";
+pub const ANNOTATION_SCENE_KEY: &str = "multiplayer.decentraland.org/scene-key";
+pub const ANNOTATION_ENTITY_HASH: &str = "multiplayer.decentraland.org/entity-hash";
+pub const ANNOTATION_URN: &str = "multiplayer.decentraland.org/urn";
+pub const ANNOTATION_BASE_PARCEL: &str = "multiplayer.decentraland.org/base-parcel";
+pub const ANNOTATION_PARCELS: &str = "multiplayer.decentraland.org/parcels";
+pub const ANNOTATION_EXECUTION_ID: &str = "multiplayer.decentraland.org/execution-id";
+pub const ANNOTATION_ROOM_EMPTY_SINCE: &str = "multiplayer.decentraland.org/room-empty-since";
 /// The images the pod was created with; the mint accepts a pod whose spec still names them.
-pub const ANNOTATION_ENGINE_IMAGE: &str = "hosting.decentraland.org/engine-image";
-pub const ANNOTATION_SUPERVISOR_IMAGE: &str = "hosting.decentraland.org/supervisor-image";
+pub const ANNOTATION_ENGINE_IMAGE: &str = "multiplayer.decentraland.org/engine-image";
+pub const ANNOTATION_SUPERVISOR_IMAGE: &str = "multiplayer.decentraland.org/supervisor-image";
 /// When the controller found the pod failed; the pod is kept, and minting refused, until the
 /// failure cooldown ends. Added once, never changed.
-pub const ANNOTATION_FAILED_AT: &str = "hosting.decentraland.org/failed-at";
+pub const ANNOTATION_FAILED_AT: &str = "multiplayer.decentraland.org/failed-at";
 
 /// Genesis City's id: its realm on the gatekeeper routes, in the allow list, in storage and in
 /// the scene key. Its rooms are named with the node's realm instead ([`GenesisRoomRealm`]).
@@ -301,7 +301,7 @@ pub(crate) mod tests {
         let labels = a.labels();
         let annotations = a.annotations();
         assert_eq!(labels[LABEL_NAME], "scene-pod");
-        assert_eq!(labels[LABEL_MANAGED_BY], "multiplayer-hosting");
+        assert_eq!(labels[LABEL_MANAGED_BY], "multiplayer");
         assert_eq!(labels[LABEL_SCHEMA], "1");
         assert_eq!(annotations[ANNOTATION_SCENE_KEY], "world:boedo.dcl.eth:0,0");
         assert_eq!(

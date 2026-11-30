@@ -17,8 +17,8 @@ class PublicationTest(unittest.TestCase):
     def test_gateway_uses_its_own_artifacts_and_publishes_both_architectures(self):
         self.check_own_component('gateway')
 
-    def test_multiplayer_hosting_uses_its_own_artifacts_and_publishes_both_architectures(self):
-        self.check_own_component('multiplayer-hosting')
+    def test_multiplayer_uses_its_own_artifacts_and_publishes_both_architectures(self):
+        self.check_own_component('multiplayer')
 
     def check_own_component(self, component):
         sha = 'a' * 40

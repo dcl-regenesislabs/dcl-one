@@ -1,7 +1,7 @@
-//! `catalyst-multiplayer-hosting`: the controller's process (crate docs in `lib.rs`). It takes
+//! `catalyst-multiplayer`: the controller's process (crate docs in `lib.rs`). It takes
 //! room events from NATS, reconciles scene pods on a timer, serves the mint endpoint on
-//! `MULTIPLAYER_HOSTING_MINT_BIND` and `/metrics` and `/health/*` on
-//! `MULTIPLAYER_HOSTING_METRICS_BIND`, until SIGINT or SIGTERM.
+//! `MULTIPLAYER_MINT_BIND` and `/metrics` and `/health/*` on
+//! `MULTIPLAYER_METRICS_BIND`, until SIGINT or SIGTERM.
 
 #![deny(
     clippy::cast_possible_truncation,
@@ -15,21 +15,20 @@ use std::time::Duration;
 
 use clap::Parser;
 
-use catalyst_multiplayer_hosting::ROOM_EVENTS_SUBJECT;
-use catalyst_multiplayer_hosting::config::{Cli, key_from_env};
-use catalyst_multiplayer_hosting::content::ContentClient;
-use catalyst_multiplayer_hosting::controller::{Controller, Tuning};
-use catalyst_multiplayer_hosting::gatekeeper::Gatekeeper;
-use catalyst_multiplayer_hosting::guards::{Guards, Realms};
-use catalyst_multiplayer_hosting::metrics::{self, Readiness};
-use catalyst_multiplayer_hosting::mint::Minter;
-use catalyst_multiplayer_hosting::pods::{PodTemplate, Pods};
+use catalyst_multiplayer::ROOM_EVENTS_SUBJECT;
+use catalyst_multiplayer::config::{Cli, key_from_env};
+use catalyst_multiplayer::content::ContentClient;
+use catalyst_multiplayer::controller::{Controller, Tuning};
+use catalyst_multiplayer::gatekeeper::Gatekeeper;
+use catalyst_multiplayer::guards::{Guards, Realms};
+use catalyst_multiplayer::metrics::{self, Readiness};
+use catalyst_multiplayer::mint::Minter;
+use catalyst_multiplayer::pods::{PodTemplate, Pods};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new("catalyst_multiplayer_hosting=info")
-    });
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("catalyst_multiplayer=info"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(false)
@@ -42,7 +41,7 @@ async fn main() -> anyhow::Result<()> {
     if !fallbacks.is_empty() {
         tracing::warn!(
             services = fallbacks.join(","),
-            "no base-domain in MULTIPLAYER_HOSTING_ENGINE_SERVICE_URLS: scene engines reach these services on decentraland.org"
+            "no base-domain in MULTIPLAYER_ENGINE_SERVICE_URLS: scene engines reach these services on decentraland.org"
         );
     }
     let key = Arc::new(key_from_env()?);
@@ -92,7 +91,7 @@ async fn main() -> anyhow::Result<()> {
     );
     let listener = tokio::net::TcpListener::bind(cli.mint_bind)
         .await
-        .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_HOSTING_MINT_BIND: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_MINT_BIND: {e}"))?;
     tracing::info!(bind = %cli.mint_bind, "mint endpoint listening");
     let (stopping, mut stop_minting) = tokio::sync::watch::channel(false);
     let mint_server = tokio::spawn(async move {

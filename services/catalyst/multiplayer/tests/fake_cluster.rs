@@ -21,16 +21,14 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use catalyst_comms::protocol::bus::room_events::{RoomEvent, RoomEventKind, RoomType};
-use catalyst_multiplayer_hosting::assignment::{
-    self, ANNOTATION_ROOM_EMPTY_SINCE, GenesisRoomRealm,
-};
-use catalyst_multiplayer_hosting::config::Cli;
-use catalyst_multiplayer_hosting::content::ContentClient;
-use catalyst_multiplayer_hosting::controller::{Controller, Start, Target};
-use catalyst_multiplayer_hosting::gatekeeper::Gatekeeper;
-use catalyst_multiplayer_hosting::guards::Guards;
-use catalyst_multiplayer_hosting::mint::{Minter, PATH};
-use catalyst_multiplayer_hosting::pods::{PodTemplate, Pods};
+use catalyst_multiplayer::assignment::{self, ANNOTATION_ROOM_EMPTY_SINCE, GenesisRoomRealm};
+use catalyst_multiplayer::config::Cli;
+use catalyst_multiplayer::content::ContentClient;
+use catalyst_multiplayer::controller::{Controller, Start, Target};
+use catalyst_multiplayer::gatekeeper::Gatekeeper;
+use catalyst_multiplayer::guards::Guards;
+use catalyst_multiplayer::mint::{Minter, PATH};
+use catalyst_multiplayer::pods::{PodTemplate, Pods};
 
 const KEY: &str = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const ENGINE: &str = "registry.example.org/engine@sha256:1111111111111111111111111111111111111111111111111111111111111111";
@@ -193,14 +191,14 @@ async fn patch_pod(
 
 async fn token_review(State(w): State<Shared>, Json(review): Json<Value>) -> Response {
     let token = review["spec"]["token"].as_str().unwrap_or_default();
-    let audience_ok = review["spec"]["audiences"] == json!(["multiplayer-hosting-mint"]);
+    let audience_ok = review["spec"]["audiences"] == json!(["multiplayer-mint"]);
     if let Some(status) = w.lock().review_overrides.get(token) {
         return Json(json!({"apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview", "metadata": {}, "spec": review["spec"], "status": status})).into_response();
     }
     let status = match w.lock().tokens.get(token) {
         Some((name, uid)) if audience_ok => json!({
             "authenticated": true,
-            "audiences": ["multiplayer-hosting-mint"],
+            "audiences": ["multiplayer-mint"],
             "user": {
                 "username": format!("system:serviceaccount:{NS}:scene-pod"),
                 "extra": {
@@ -441,7 +439,7 @@ async fn harness_on(node_realm: &str) -> Harness {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let cli = Cli::try_parse_from([
-        "catalyst-multiplayer-hosting",
+        "catalyst-multiplayer",
         "--nats-url",
         "nats://127.0.0.1:4222",
         "--gatekeeper-url",
@@ -457,7 +455,7 @@ async fn harness_on(node_realm: &str) -> Harness {
         "--supervisor-image",
         SUPERVISOR,
         "--mint-url",
-        "http://controller.example/internal/multiplayer-hosting/v1/credentials",
+        "http://controller.example/internal/multiplayer/v1/credentials",
         "--allowed-realms",
         "main,boedo.dcl.eth",
     ])
@@ -492,7 +490,7 @@ async fn harness_on(node_realm: &str) -> Harness {
     let minter = Arc::new(
         Minter::new(
             client.clone(),
-            catalyst_multiplayer_hosting::guards::Realms::new(&cli.allowed_realms, ""),
+            catalyst_multiplayer::guards::Realms::new(&cli.allowed_realms, ""),
             NS,
             "scene-pod",
             content,
@@ -598,30 +596,39 @@ async fn a_join_starts_one_pod_with_the_contract_metadata() {
     let pod = h.pod(SCENE_A).expect("the join created the scene's pod");
     let annotations = &pod["metadata"]["annotations"];
     assert_eq!(
-        annotations["hosting.decentraland.org/room"],
+        annotations["multiplayer.decentraland.org/room"],
         "scene:main:bafkreiscenea"
     );
-    assert_eq!(annotations["hosting.decentraland.org/realm"], "main");
+    assert_eq!(annotations["multiplayer.decentraland.org/realm"], "main");
     assert_eq!(
-        annotations["hosting.decentraland.org/scene-key"],
+        annotations["multiplayer.decentraland.org/scene-key"],
         "genesis:1,2"
     );
-    assert_eq!(annotations["hosting.decentraland.org/base-parcel"], "1,2");
-    assert_eq!(annotations["hosting.decentraland.org/parcels"], "1,2;9,9");
+    assert_eq!(
+        annotations["multiplayer.decentraland.org/base-parcel"],
+        "1,2"
+    );
+    assert_eq!(
+        annotations["multiplayer.decentraland.org/parcels"],
+        "1,2;9,9"
+    );
     assert!(
-        annotations["hosting.decentraland.org/urn"]
+        annotations["multiplayer.decentraland.org/urn"]
             .as_str()
             .unwrap()
             .starts_with("urn:decentraland:entity:bafkreiscenea?=&baseUrl=http://")
     );
     assert_eq!(
-        pod["metadata"]["labels"]["hosting.decentraland.org/entity-hash"],
+        pod["metadata"]["labels"]["multiplayer.decentraland.org/entity-hash"],
         SCENE_A
     );
     assert_eq!(pod["spec"]["automountServiceAccountToken"], false);
-    assert_eq!(annotations["hosting.decentraland.org/engine-image"], ENGINE);
     assert_eq!(
-        annotations["hosting.decentraland.org/supervisor-image"],
+        annotations["multiplayer.decentraland.org/engine-image"],
+        ENGINE
+    );
+    assert_eq!(
+        annotations["multiplayer.decentraland.org/supervisor-image"],
         SUPERVISOR
     );
 
@@ -664,7 +671,7 @@ async fn a_pod_mints_only_for_its_own_scene() {
         "{claim}"
     );
     let execution =
-        h.pod(SCENE_A).unwrap()["metadata"]["annotations"]["hosting.decentraland.org/execution-id"]
+        h.pod(SCENE_A).unwrap()["metadata"]["annotations"]["multiplayer.decentraland.org/execution-id"]
             .clone();
     assert_eq!(
         body["creditsDelegation"]["assignment"],
@@ -741,7 +748,7 @@ async fn unpinned_terminating_and_superseded_pods_are_refused() {
         "not-assigned"
     );
     h.edit_pod(SCENE_A, |pod| {
-        pod["metadata"]["labels"]["app.kubernetes.io/managed-by"] = json!("multiplayer-hosting");
+        pod["metadata"]["labels"]["app.kubernetes.io/managed-by"] = json!("multiplayer");
         pod["metadata"]["deletionTimestamp"] = json!("2026-11-28T12:00:00Z");
     });
     assert_eq!(
@@ -883,15 +890,15 @@ async fn a_world_scene_starts_only_for_its_own_world() {
     let annotations = &pod["metadata"]["annotations"];
     // The realm exactly as the world's /about names it.
     assert_eq!(
-        annotations["hosting.decentraland.org/realm"],
+        annotations["multiplayer.decentraland.org/realm"],
         "Boedo.dcl.eth"
     );
     assert_eq!(
-        annotations["hosting.decentraland.org/scene-key"],
+        annotations["multiplayer.decentraland.org/scene-key"],
         "world:boedo.dcl.eth:0,0"
     );
     assert!(
-        annotations["hosting.decentraland.org/room"]
+        annotations["multiplayer.decentraland.org/room"]
             .as_str()
             .unwrap()
             .starts_with("w1:")
@@ -935,7 +942,7 @@ async fn a_scene_over_the_parcel_cap_gets_no_pod() {
     let target = Target::of("main", SCENE_A, &GenesisRoomRealm::default()).unwrap();
     assert_eq!(
         h.controller.ensure(&target, false).await,
-        Start::Refused(catalyst_multiplayer_hosting::guards::Refusal::TooManyParcels)
+        Start::Refused(catalyst_multiplayer::guards::Refusal::TooManyParcels)
     );
     assert!(h.controller.guards.known_too_large(SCENE_A));
 }
@@ -1102,7 +1109,8 @@ async fn a_crash_looping_pod_with_players_is_left_to_the_kubelet() {
 }
 
 fn failed_at(h: &Harness, scene: &str) -> Value {
-    h.pod(scene).unwrap()["metadata"]["annotations"]["hosting.decentraland.org/failed-at"].clone()
+    h.pod(scene).unwrap()["metadata"]["annotations"]["multiplayer.decentraland.org/failed-at"]
+        .clone()
 }
 
 /// Another controller on the same cluster, as after a restart.
@@ -1374,7 +1382,7 @@ async fn a_pod_keeps_minting_on_its_own_images_through_any_rotation() {
     let b = h.pod(SCENE_B).unwrap();
     assert_eq!(b["spec"]["containers"][0]["image"], ENGINE_3);
     assert_eq!(
-        b["metadata"]["annotations"]["hosting.decentraland.org/supervisor-image"],
+        b["metadata"]["annotations"]["multiplayer.decentraland.org/supervisor-image"],
         SUPERVISOR_3
     );
 
@@ -1391,7 +1399,7 @@ async fn a_pod_keeps_minting_on_its_own_images_through_any_rotation() {
         pod["metadata"]["annotations"]
             .as_object_mut()
             .unwrap()
-            .remove("hosting.decentraland.org/engine-image");
+            .remove("multiplayer.decentraland.org/engine-image");
     });
     assert_eq!(
         h.mint(&token, want.clone()).await.1["error"],
@@ -1399,7 +1407,7 @@ async fn a_pod_keeps_minting_on_its_own_images_through_any_rotation() {
     );
     // A record that is not pinned by digest is refused even when the spec matches it.
     h.edit_pod(SCENE_A, |pod| {
-        pod["metadata"]["annotations"]["hosting.decentraland.org/engine-image"] =
+        pod["metadata"]["annotations"]["multiplayer.decentraland.org/engine-image"] =
             json!("registry.example.org/engine:latest");
         pod["spec"]["containers"][0]["image"] = json!("registry.example.org/engine:latest");
     });
@@ -1520,7 +1528,7 @@ async fn tokens_that_do_not_resolve_to_a_scene_pod_are_unauthenticated() {
     let user = |username: &str, extra: Value| {
         json!({
             "authenticated": true,
-            "audiences": ["multiplayer-hosting-mint"],
+            "audiences": ["multiplayer-mint"],
             "user": {"username": username, "extra": extra}
         })
     };
@@ -1658,7 +1666,7 @@ async fn a_scene_whose_grant_would_not_fit_gets_no_pod() {
     .unwrap();
     assert_eq!(
         h.controller.ensure(&target, false).await,
-        Start::Refused(catalyst_multiplayer_hosting::guards::Refusal::GrantTooLarge)
+        Start::Refused(catalyst_multiplayer::guards::Refusal::GrantTooLarge)
     );
     assert!(h.controller.guards.known_grant_too_large("bafkreiboard"));
 }
@@ -1686,7 +1694,7 @@ async fn a_realm_no_longer_allowed_stops_its_pods_and_mints_nothing() {
     assert_eq!(h.mint(&token, want.clone()).await.0, StatusCode::OK);
 
     Arc::get_mut(&mut h.minter).unwrap().realms =
-        catalyst_multiplayer_hosting::guards::Realms::new("boedo.dcl.eth", "");
+        catalyst_multiplayer::guards::Realms::new("boedo.dcl.eth", "");
     let (status, body) = h.mint(&token, want).await;
     assert_eq!(
         (status, &body["error"]),
@@ -1723,7 +1731,7 @@ async fn one_address_s_junk_tokens_cannot_hold_the_token_reviews() {
             minter.router().oneshot(request).await.unwrap().status()
         }
     };
-    for _ in 0..catalyst_multiplayer_hosting::mint::PEER_REVIEWS {
+    for _ in 0..catalyst_multiplayer::mint::PEER_REVIEWS {
         assert_eq!(call("junk", [10, 0, 0, 9]).await, StatusCode::UNAUTHORIZED);
     }
     assert_eq!(
@@ -1748,7 +1756,7 @@ async fn a_scene_lives_on_the_parcels_the_server_holds_it_at() {
     h.controller.handle_event(&join(SCENE_B)).await;
     let pod = h.pod(SCENE_B).unwrap();
     assert_eq!(
-        pod["metadata"]["annotations"]["hosting.decentraland.org/parcels"],
+        pod["metadata"]["annotations"]["multiplayer.decentraland.org/parcels"],
         "5,5;5,6"
     );
 
@@ -1799,12 +1807,12 @@ async fn a_node_named_otherwise_hosts_its_own_genesis_rooms_only() {
     let pod = h.world.lock().pods.get(&name).cloned().expect("the pod");
     let annotations = &pod["metadata"]["annotations"];
     assert_eq!(
-        annotations["hosting.decentraland.org/room"],
+        annotations["multiplayer.decentraland.org/room"],
         "scene:other:bafkreiscenea"
     );
-    assert_eq!(annotations["hosting.decentraland.org/realm"], "other");
+    assert_eq!(annotations["multiplayer.decentraland.org/realm"], "other");
     assert_eq!(
-        annotations["hosting.decentraland.org/scene-key"],
+        annotations["multiplayer.decentraland.org/scene-key"],
         "genesis:1,2"
     );
 
@@ -2013,11 +2021,11 @@ async fn a_pod_of_another_schema_is_left_alone() {
     let h = harness().await;
     h.controller.handle_event(&join(SCENE_A)).await;
     h.edit_pod(SCENE_A, |pod| {
-        pod["metadata"]["labels"]["hosting.decentraland.org/schema"] = json!("2");
+        pod["metadata"]["labels"]["multiplayer.decentraland.org/schema"] = json!("2");
         pod["metadata"]["annotations"]
             .as_object_mut()
             .unwrap()
-            .remove("hosting.decentraland.org/urn");
+            .remove("multiplayer.decentraland.org/urn");
     });
     h.controller.reconcile().await.unwrap();
     assert!(h.pod(SCENE_A).is_some());

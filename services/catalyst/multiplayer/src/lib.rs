@@ -1,9 +1,9 @@
-//! The `multiplayer-hosting` controller: one headless engine pod per `authoritativeMultiplayer`
+//! The `multiplayer` controller: one headless engine pod per `authoritativeMultiplayer`
 //! scene, created and deleted from room joins and leaves, and the mint endpoint that hands a
 //! scene pod its room adapter, delegations and Pulse grant. It holds the authoritative key and no
 //! state of its own: every fact about a hosted scene is on its pod. Design:
-//! `docs/adr/2026-11-28-multiplayer-hosting-pod-per-scene.md`; contracts:
-//! `docs/comms/multiplayer-hosting-channels.md`.
+//! `docs/adr/2026-11-28-multiplayer-pod-per-scene.md`; contracts:
+//! `docs/comms/multiplayer-channels.md`.
 //!
 //! - [`assignment`]: the scene a pod hosts, its deterministic name, labels and annotations;
 //! - [`content`]: the entity and whether it is still active, from the content servers;
@@ -13,7 +13,7 @@
 //!   and denied realms, the verdict cache;
 //! - [`pods`]: the pod spec and the cluster calls;
 //! - [`controller`]: room events and reconciliation;
-//! - [`mint`]: `POST /internal/multiplayer-hosting/v1/credentials`;
+//! - [`mint`]: `POST /internal/multiplayer/v1/credentials`;
 //! - [`grant`]: the Pulse scene-listener grant;
 //! - [`config`], [`metrics`].
 

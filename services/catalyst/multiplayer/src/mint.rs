@@ -1,4 +1,4 @@
-//! `POST /internal/multiplayer-hosting/v1/credentials` (channels contract "Mint endpoint"). The caller
+//! `POST /internal/multiplayer/v1/credentials` (channels contract "Mint endpoint"). The caller
 //! names no scene: its projected service account token is resolved by a TokenReview to a pod,
 //! and the controller mints only for the scene written on that pod, after checking the pod is
 //! one it created, not terminating, still specified with the digest-pinned images recorded on it
@@ -13,7 +13,7 @@
 //! manifests, beside the RBAC and network policies that let only scene pods reach the mint port):
 //! it lets only the controller's service account create or change pods, admits only images from
 //! the allowed repositories pinned by digest and recorded in the image annotations, refuses on
-//! UPDATE any change of an image or a `hosting.decentraland.org/` annotation other than
+//! UPDATE any change of an image or a `multiplayer.decentraland.org/` annotation other than
 //! `room-empty-since` and the one-time `failed-at`, and refuses ephemeral containers. So a pod
 //! whose spec holds exactly the `engine` container and the `supervisor` sidecar on the
 //! digest-pinned images recorded on it is one the controller created as it is; any other shape
@@ -66,7 +66,7 @@ use crate::shared::authoritative_delegation::{
 };
 use crate::shared::limits::{RateLimitDenial, RateLimiter};
 
-pub const PATH: &str = "/internal/multiplayer-hosting/v1/credentials";
+pub const PATH: &str = "/internal/multiplayer/v1/credentials";
 pub const MAX_REQUEST_BYTES: usize = 4 * 1024;
 pub const POD_NAME_KEY: &str = "authentication.kubernetes.io/pod-name";
 pub const POD_UID_KEY: &str = "authentication.kubernetes.io/pod-uid";

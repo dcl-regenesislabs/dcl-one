@@ -32,8 +32,8 @@ social = 10
 builder = 11
 camera_reel = 12
 shop = 13
-# the multiplayer hosting controller: its own process over comms' bus, room and identity vocabulary
-multiplayer_hosting = 14
+# the multiplayer controller: its own process over comms' bus, room and identity vocabulary
+multiplayer = 14
 presence = 15
 ops = 16
 # end-to-end scenarios against a running comms stack: a tool above every module, so the

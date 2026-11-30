@@ -80,7 +80,7 @@
 # comms
 /services/catalyst/comms/ @decentraland/apis
 /services/catalyst/message-router/ @decentraland/apis
-/services/catalyst/multiplayer-hosting/ @decentraland/apis
+/services/catalyst/multiplayer/ @decentraland/apis
 /services/catalyst/cast-bot/ @decentraland/apis
 /.github/workflows/cast-presenter.yml @decentraland/apis
 /library/vendor/rusty_enet/ @decentraland/apis

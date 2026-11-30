@@ -1,17 +1,17 @@
 [package]
-name = "catalyst-multiplayer-hosting"
+name = "catalyst-multiplayer"
 version.workspace = true
 edition = "2024"
-description = "Multiplayer hosting controller: one engine pod per authoritativeMultiplayer scene, and the mint endpoint for scene pods"
+description = "Multiplayer controller: one engine pod per authoritativeMultiplayer scene, and the mint endpoint for scene pods"
 publish = false
 
 [lib]
-name = "catalyst_multiplayer_hosting"
+name = "catalyst_multiplayer"
 path = "src/lib.rs"
 
 # Its own deployment, never linked into `catalyst`.
 [[bin]]
-name = "catalyst-multiplayer-hosting"
+name = "catalyst-multiplayer"
 path = "src/main.rs"
 
 [dependencies]

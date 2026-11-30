@@ -9,7 +9,7 @@ are external. Explorer images: pipeline.
 | `image-sites` (`foundation-sites:nix`) | `sites-server` | `/data` |
 | `image-sites-polygon-credits` (`foundation-sites-polygon-credits:nix`) | `sites-server`, its Shop settling credits on Polygon through dcl-one's own CreditsManager | `/data` |
 | `image-gateway` (`foundation-gateway:nix`) | `gateway` (8080) | `/tmp` |
-| `image-multiplayer-hosting` (`foundation-multiplayer-hosting:nix`) | `catalyst-multiplayer-hosting`: the scene pod controller and its mint endpoint (5213, `/metrics` on 5009) | none |
+| `image-multiplayer` (`foundation-multiplayer:nix`) | `catalyst-multiplayer`: the scene pod controller and its mint endpoint (5213, `/metrics` on 5009) | none |
 
 - Probe each API replica at `GET /health` for readiness. HTTP 503 means a required replica check failed. The JSON body also reports shared dependencies for alerting. See [Catalyst API readiness](../../docs/adr/2026-11-24-serve-readiness.md).
 - Run API, indexer, Pulse and migrations from one `apis` digest; domain crates are not separate services.
@@ -28,13 +28,13 @@ are external. Explorer images: pipeline.
   `MESSAGE_ROUTER_IDENTITY_PREFIX=message-router-prd` on decentraland.org, `message-router-dev`
   elsewhere, the identities the Explorer trusts. The image smoke test runs its `--help`
   ([message router](../../services/catalyst/docs/comms/comms-crate.md#message-router)).
-- `image-multiplayer-hosting` is built and published by `multiplayer-hosting-images.yml` for linux/amd64 and
-  linux/arm64 to `QUAY_MULTIPLAYER_HOSTING_REPOSITORY`; its smoke test runs `--help`. Its configuration is the
-  `MULTIPLAYER_HOSTING_*` environment (`services/catalyst/multiplayer-hosting/src/config.rs`) and
-  `AUTHORITATIVE_SERVER_PRIVATE_KEY` or `_FILE`; set `MULTIPLAYER_HOSTING_METRICS_BIND=0.0.0.0:5009` for an outside
+- `image-multiplayer` is built and published by `multiplayer-images.yml` for linux/amd64 and
+  linux/arm64 to `QUAY_MULTIPLAYER_REPOSITORY`; its smoke test runs `--help`. Its configuration is the
+  `MULTIPLAYER_*` environment (`services/catalyst/multiplayer/src/config.rs`) and
+  `AUTHORITATIVE_SERVER_PRIVATE_KEY` or `_FILE`; set `MULTIPLAYER_METRICS_BIND=0.0.0.0:5009` for an outside
   probe of `/health/ready`, which fails once no reconciliation pass has completed for three intervals plus
   5 minutes. Rollout order: the gatekeeper with the strict scene room routes (`GET /v1/scene-rooms`) and a
-  `MULTIPLAYER_HOSTING_ENGINE_IMAGE` digest built with `--require-pulse-grant` must be live first. Against a
+  `MULTIPLAYER_ENGINE_IMAGE` digest built with `--require-pulse-grant` must be live first. Against a
   gatekeeper without those routes no pod ever stops (every roster is unreadable); an engine without the flag
   exits on its arguments and its pod crash-loops while its room has players. The scene namespace's admission
   policy, RBAC and network policies are prerequisites of the mint endpoint (`mint.rs` module docs).

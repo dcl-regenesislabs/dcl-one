@@ -1,5 +1,5 @@
-//! What `catalyst-multiplayer-hosting` reads from its environment, under the
-//! `MULTIPLAYER_HOSTING_` prefix. The authoritative key (`AUTHORITATIVE_SERVER_PRIVATE_KEY`, or
+//! What `catalyst-multiplayer` reads from its environment, under the
+//! `MULTIPLAYER_` prefix. The authoritative key (`AUTHORITATIVE_SERVER_PRIVATE_KEY`, or
 //! `_FILE`) is read apart from the flags, never from the command line.
 
 use std::collections::BTreeMap;
@@ -8,42 +8,42 @@ use std::time::Duration;
 
 #[derive(clap::Parser, Debug, Clone)]
 #[command(
-    name = "catalyst-multiplayer-hosting",
+    name = "catalyst-multiplayer",
     about = "Starts one engine pod per authoritativeMultiplayer scene and mints its credentials"
 )]
 pub struct Cli {
     /// The broker `serve` publishes `comms.room_events.v1` on.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_NATS_URL", hide_env_values = true)]
+    #[arg(long, env = "MULTIPLAYER_NATS_URL", hide_env_values = true)]
     pub nats_url: String,
 
     /// The gatekeeper's base, e.g. `<serve>/comms-gatekeeper`: `POST /get-server-scene-adapter`
     /// and the signed `GET /v1/scene-rooms` routes are under it.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_GATEKEEPER_URL")]
+    #[arg(long, env = "MULTIPLAYER_GATEKEEPER_URL")]
     pub gatekeeper_url: String,
 
     /// The Genesis City content server, e.g. `<serve>/content`.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_CONTENT_URL")]
+    #[arg(long, env = "MULTIPLAYER_CONTENT_URL")]
     pub content_url: String,
 
     /// The node's `/about`; unset: the content URL's node. Its `configurations.realmName`
     /// (the node's `REALM_NAME`) names Genesis City's rooms, `scene:<realmName>:<hash>`, and is
     /// what Genesis scene pods announce. Read at startup until it answers (5 min at most); a name
     /// no room can carry stops the controller. A changed `REALM_NAME` needs a restart.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_GENESIS_ABOUT_URL")]
+    #[arg(long, env = "MULTIPLAYER_GENESIS_ABOUT_URL")]
     pub genesis_about_url: Option<String>,
 
     /// The worlds content server, e.g. `<serve>/worlds-content-server`.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_WORLDS_CONTENT_URL")]
+    #[arg(long, env = "MULTIPLAYER_WORLDS_CONTENT_URL")]
     pub worlds_content_url: String,
 
     /// The namespace scene pods run in; the controller creates pods nowhere else.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_NAMESPACE", default_value = "scenes")]
+    #[arg(long, env = "MULTIPLAYER_NAMESPACE", default_value = "scenes")]
     pub namespace: String,
 
     /// The service account scene pods run as; a mint token from any other is refused.
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_SCENE_SERVICE_ACCOUNT",
+        env = "MULTIPLAYER_SCENE_SERVICE_ACCOUNT",
         default_value = "scene-pod"
     )]
     pub scene_service_account: String,
@@ -51,11 +51,11 @@ pub struct Cli {
     /// The headless engine image, pinned by digest (`…@sha256:<64 hex>`). New pods get the
     /// current pair; a running pod keeps the pair recorded on it until it stops, and keeps
     /// minting.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_IMAGE", value_parser = pinned_image)]
+    #[arg(long, env = "MULTIPLAYER_ENGINE_IMAGE", value_parser = pinned_image)]
     pub engine_image: String,
 
     /// The supervisor image, pinned by digest.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_SUPERVISOR_IMAGE", value_parser = pinned_image)]
+    #[arg(long, env = "MULTIPLAYER_SUPERVISOR_IMAGE", value_parser = pinned_image)]
     pub supervisor_image: String,
 
     /// The engine's per-service overrides, `service=value` joined by commas; each becomes
@@ -63,26 +63,26 @@ pub struct Cli {
     /// `<sub>.<domain>`; `pulse-server` is `host[:port]`, `ethereum-rpc` and `social-rpc` are
     /// ws(s) URLs, the rest http(s) URLs. Without `base-domain`, a service not listed is a
     /// `decentraland.org` host, which the controller warns about at startup.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_SERVICE_URLS", default_value = "", value_parser = service_urls)]
+    #[arg(long, env = "MULTIPLAYER_ENGINE_SERVICE_URLS", default_value = "", value_parser = service_urls)]
     pub engine_service_urls: ServiceUrls,
 
     /// The engine's `--scene-threads`: one scene per pod needs few.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_SCENE_THREADS", default_value_t = 2, value_parser = clap::value_parser!(u16).range(1..=16))]
+    #[arg(long, env = "MULTIPLAYER_SCENE_THREADS", default_value_t = 2, value_parser = clap::value_parser!(u16).range(1..=16))]
     pub scene_threads: u16,
 
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_MEMORY_REQUEST", value_parser = quantity,
+        env = "MULTIPLAYER_MEMORY_REQUEST", value_parser = quantity,
         default_value = "384Mi"
     )]
     pub memory_request: String,
 
-    #[arg(long, env = "MULTIPLAYER_HOSTING_CPU_REQUEST", value_parser = quantity, default_value = "250m")]
+    #[arg(long, env = "MULTIPLAYER_CPU_REQUEST", value_parser = quantity, default_value = "250m")]
     pub cpu_request: String,
 
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_MEMORY_LIMIT", value_parser = quantity,
+        env = "MULTIPLAYER_MEMORY_LIMIT", value_parser = quantity,
         default_value = "512Mi"
     )]
     pub memory_limit: String,
@@ -91,48 +91,44 @@ pub struct Cli {
     /// asset cache. Past it the kubelet evicts the pod, which is then replaced.
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_ENGINE_HOME_SIZE", value_parser = quantity,
+        env = "MULTIPLAYER_ENGINE_HOME_SIZE", value_parser = quantity,
         default_value = "1Gi"
     )]
     pub engine_home_size: String,
 
     /// Unset: no CPU limit.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_CPU_LIMIT", value_parser = quantity)]
+    #[arg(long, env = "MULTIPLAYER_CPU_LIMIT", value_parser = quantity)]
     pub cpu_limit: Option<String>,
 
     /// The scene node pool's labels, `key=value` joined by commas.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_NODE_SELECTOR", default_value = "", value_parser = pairs)]
+    #[arg(long, env = "MULTIPLAYER_NODE_SELECTOR", default_value = "", value_parser = pairs)]
     pub node_selector: Pairs,
 
     /// The scene node pool's taints to tolerate, `key=value:Effect` (or `key:Effect`) joined by
     /// commas.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_TOLERATIONS", default_value = "", value_parser = tolerations)]
+    #[arg(long, env = "MULTIPLAYER_TOLERATIONS", default_value = "", value_parser = tolerations)]
     pub tolerations: Tolerations,
 
     /// The mint endpoint as scene pods reach it, handed to the supervisor.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_MINT_URL")]
+    #[arg(long, env = "MULTIPLAYER_MINT_URL")]
     pub mint_url: String,
 
     /// The telemetry collector's OTLP endpoint, handed to the supervisor when set.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_TELEMETRY_URL")]
+    #[arg(long, env = "MULTIPLAYER_TELEMETRY_URL")]
     pub telemetry_url: Option<String>,
 
     /// The deployment's `ENV`, handed to the supervisor when set.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_ENV")]
+    #[arg(long, env = "MULTIPLAYER_ENV")]
     pub env: Option<String>,
 
     /// The in-cluster mint listener.
-    #[arg(
-        long,
-        env = "MULTIPLAYER_HOSTING_MINT_BIND",
-        default_value = "0.0.0.0:5213"
-    )]
+    #[arg(long, env = "MULTIPLAYER_MINT_BIND", default_value = "0.0.0.0:5213")]
     pub mint_bind: SocketAddr,
 
     /// Where `/metrics`, `/health/live` and `/health/ready` listen.
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_METRICS_BIND",
+        env = "MULTIPLAYER_METRICS_BIND",
         default_value = "127.0.0.1:5009"
     )]
     pub metrics_bind: SocketAddr,
@@ -140,39 +136,39 @@ pub struct Cli {
     /// How long a room stays empty before its pod is stopped.
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_EMPTY_GRACE_SECS",
+        env = "MULTIPLAYER_EMPTY_GRACE_SECS",
         default_value_t = 60,
         value_parser = clap::value_parser!(u64).range(0..=DAY_SECS)
     )]
     pub empty_grace_secs: u64,
 
     /// How often occupancy, activity and pod health are reconciled.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_RECONCILE_INTERVAL_SECS", default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..=3600))]
+    #[arg(long, env = "MULTIPLAYER_RECONCILE_INTERVAL_SECS", default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub reconcile_interval_secs: u64,
 
     /// Pod starts per window in this replica (the legacy 6 per 60 s). A scene whose pod failed
     /// since its room last emptied takes at most half the cap, and fresh starts leave it the
     /// last slot until one retry has started in the window, so neither starves the other.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_START_CAP", default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, env = "MULTIPLAYER_START_CAP", default_value_t = 6, value_parser = clap::value_parser!(u32).range(1..))]
     pub start_cap: u32,
 
-    #[arg(long, env = "MULTIPLAYER_HOSTING_START_WINDOW_SECS", default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=DAY_SECS))]
+    #[arg(long, env = "MULTIPLAYER_START_WINDOW_SECS", default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=DAY_SECS))]
     pub start_window_secs: u64,
 
     /// Scene pods running at once, a cost guard (the legacy `MAX_CONCURRENT_SCENE_WORKERS`):
     /// counted from the last pass's pod list and this replica's starts since, so two replicas
     /// can overshoot it by a few starts.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_MAX_SCENE_PODS", default_value_t = 200, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, env = "MULTIPLAYER_MAX_SCENE_PODS", default_value_t = 200, value_parser = clap::value_parser!(u32).range(1..))]
     pub max_scene_pods: u32,
 
     /// How long a failed pod (phase `Failed`, evicted, supervisor exit 78, or stuck) is kept,
-    /// stamped `hosting.decentraland.org/failed-at` and refused minting, before it is deleted
+    /// stamped `multiplayer.decentraland.org/failed-at` and refused minting, before it is deleted
     /// and its room started again if the roster reads players. Held in the cluster, so both
     /// replicas and a controller restart honour it. Container restarts never fail a pod: the
     /// kubelet backs them off, up to 5 minutes.
     #[arg(
         long,
-        env = "MULTIPLAYER_HOSTING_FAILURE_COOLDOWN_SECS",
+        env = "MULTIPLAYER_FAILURE_COOLDOWN_SECS",
         default_value_t = 60,
         value_parser = clap::value_parser!(u64).range(0..=DAY_SECS)
     )]
@@ -180,51 +176,47 @@ pub struct Cli {
 
     /// The realms hosted: world names, `main` for Genesis City, or `*` for every one. Empty
     /// hosts nothing.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_ALLOWED_REALMS", default_value = "")]
+    #[arg(long, env = "MULTIPLAYER_ALLOWED_REALMS", default_value = "")]
     pub allowed_realms: String,
 
     /// Worlds never started from room events (with or without `.dcl.eth`).
-    #[arg(
-        long,
-        env = "MULTIPLAYER_HOSTING_DENIED_WORLD_NAMES",
-        default_value = ""
-    )]
+    #[arg(long, env = "MULTIPLAYER_DENIED_WORLD_NAMES", default_value = "")]
     pub denied_world_names: String,
 
     /// Not revoked on a stop: the default leaves margin under the 60-minute ceiling.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_STORAGE_DELEGATION_TTL_MINUTES", default_value_t = 45, value_parser = clap::value_parser!(u64).range(10..=60))]
+    #[arg(long, env = "MULTIPLAYER_STORAGE_DELEGATION_TTL_MINUTES", default_value_t = 45, value_parser = clap::value_parser!(u64).range(10..=60))]
     pub storage_delegation_ttl_minutes: u64,
 
     /// credits-server refuses a claim expiring more than 16 minutes ahead.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_CREDITS_DELEGATION_TTL_MINUTES", default_value_t = 15, value_parser = clap::value_parser!(u64).range(6..=15))]
+    #[arg(long, env = "MULTIPLAYER_CREDITS_DELEGATION_TTL_MINUTES", default_value_t = 15, value_parser = clap::value_parser!(u64).range(6..=15))]
     pub credits_delegation_ttl_minutes: u64,
 
     /// Pulse's `PULSE_SCENE_LISTENER_MAX_PARCELS`. Pulse charges a listener's realm 4 parcels
     /// of it, so a scene of more than this minus 4 parcels gets no pod.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_MAX_SCENE_PARCELS", default_value_t = 4096, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, env = "MULTIPLAYER_MAX_SCENE_PARCELS", default_value_t = 4096, value_parser = clap::value_parser!(u32).range(1..))]
     pub max_scene_parcels: u32,
 
     /// Room events handled at once; past it a join is queued for the reconciliation pass's
     /// retry and a leave is dropped (the pass reads the roster).
-    #[arg(long, env = "MULTIPLAYER_HOSTING_EVENT_CONCURRENCY", default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, env = "MULTIPLAYER_EVENT_CONCURRENCY", default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
     pub event_concurrency: u32,
 
     /// Pods reconciled at once in a pass.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_RECONCILE_CONCURRENCY", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=64))]
+    #[arg(long, env = "MULTIPLAYER_RECONCILE_CONCURRENCY", default_value_t = 8, value_parser = clap::value_parser!(u32).range(1..=64))]
     pub reconcile_concurrency: u32,
 
     /// How long a scene pod may stay `Pending` (unschedulable, or its supervisor never started)
     /// or wait on its image or container creation before it counts as failed and is replaced
     /// after the cooldown.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_STUCK_AFTER_SECS", default_value_t = 300, value_parser = clap::value_parser!(u64).range(30..=DAY_SECS))]
+    #[arg(long, env = "MULTIPLAYER_STUCK_AFTER_SECS", default_value_t = 300, value_parser = clap::value_parser!(u64).range(30..=DAY_SECS))]
     pub stuck_after_secs: u64,
 
     /// The engine's `DCL_SCENE_LOG_MAX_LINES` (per scene, per tick); an invalid value is not set.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINES", default_value = crate::pods::DEFAULT_LOG_MAX_LINES)]
+    #[arg(long, env = "MULTIPLAYER_ENGINE_LOG_MAX_LINES", default_value = crate::pods::DEFAULT_LOG_MAX_LINES)]
     pub engine_log_max_lines: String,
 
     /// The engine's `DCL_SCENE_LOG_MAX_LINE_BYTES`; an invalid value is not set.
-    #[arg(long, env = "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINE_BYTES", default_value = crate::pods::DEFAULT_LOG_MAX_LINE_BYTES)]
+    #[arg(long, env = "MULTIPLAYER_ENGINE_LOG_MAX_LINE_BYTES", default_value = crate::pods::DEFAULT_LOG_MAX_LINE_BYTES)]
     pub engine_log_max_line_bytes: String,
 }
 
@@ -503,7 +495,7 @@ pub(crate) mod tests {
 
     pub(crate) fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         let mut argv = vec![
-            "catalyst-multiplayer-hosting",
+            "catalyst-multiplayer",
             "--nats-url",
             "nats://127.0.0.1:4222",
             "--gatekeeper-url",
@@ -519,7 +511,7 @@ pub(crate) mod tests {
             "--supervisor-image",
             SUPERVISOR,
             "--mint-url",
-            "http://multiplayer-hosting.hosting:5213/internal/multiplayer-hosting/v1/credentials",
+            "http://multiplayer.multiplayer:5213/internal/multiplayer/v1/credentials",
         ];
         argv.extend_from_slice(args);
         Cli::try_parse_from(argv)

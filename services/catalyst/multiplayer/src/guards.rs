@@ -36,7 +36,7 @@ pub enum Refusal {
     /// The scene's Pulse grant would be over Pulse's payload limit.
     GrantTooLarge,
     StartCap,
-    /// The scene pods running reached `MULTIPLAYER_HOSTING_MAX_SCENE_PODS`.
+    /// The scene pods running reached `MULTIPLAYER_MAX_SCENE_PODS`.
     PodCap,
 }
 

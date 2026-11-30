@@ -1,25 +1,25 @@
 //! The controller's series, recorded through `dcl-metrics`:
 //!
-//! - `multiplayer_hosting_room_events_total{outcome}`: `handled`, `ignored`, `refused` (a scene
+//! - `multiplayer_room_events_total{outcome}`: `handled`, `ignored`, `refused` (a scene
 //!   not hosted, without a cluster read), `malformed`, `dropped` (every handler busy), `pending_full` (a room not queued; the occupied list
 //!   retries it);
-//! - `multiplayer_hosting_starts_total{outcome}`: `created`, `exists`, `terminating`, `error`,
+//! - `multiplayer_starts_total{outcome}`: `created`, `exists`, `terminating`, `error`,
 //!   and each guard's refusal;
-//! - `multiplayer_hosting_stops_total{reason}`: `empty`, `superseded`, `completed`, `failed`
+//! - `multiplayer_stops_total{reason}`: `empty`, `superseded`, `completed`, `failed`
 //!   (a failed or stuck pod deleted after its cooldown), `malformed`, `stale_room` (a Genesis
 //!   room named with a realm name the node no longer has), `misplaced`, and each realm refusal;
-//! - `multiplayer_hosting_mints_total{kind,outcome}`: one per kind asked, `ok` or `fail`;
-//! - `multiplayer_hosting_mint_refusals_total{error}`: the contract's error codes;
-//! - `multiplayer_hosting_reconcile_total{outcome}`: `ok` or `error`;
-//! - `multiplayer_hosting_token_reviews_total{source}`: mint tokens resolved by `review` or
+//! - `multiplayer_mints_total{kind,outcome}`: one per kind asked, `ok` or `fail`;
+//! - `multiplayer_mint_refusals_total{error}`: the contract's error codes;
+//! - `multiplayer_reconcile_total{outcome}`: `ok` or `error`;
+//! - `multiplayer_token_reviews_total{source}`: mint tokens resolved by `review` or
 //!   `cache`;
-//! - `multiplayer_hosting_upstream_failures_total{kind}`: reads that failed: `roster`, `content`,
+//! - `multiplayer_upstream_failures_total{kind}`: reads that failed: `roster`, `content`,
 //!   `occupied`, `adapter`, `adapter_refused`; a steady rate is a pod that cannot stop or join;
-//! - `multiplayer_hosting_scene_pods`: the managed pods seen by the last pass;
-//! - `multiplayer_hosting_occupied_failures_total`: pods found failed or stuck while their room
+//! - `multiplayer_scene_pods`: the managed pods seen by the last pass;
+//! - `multiplayer_occupied_failures_total`: pods found failed or stuck while their room
 //!   had players (or its roster could not be read), counted by the replica that stamped
 //!   `failed-at`; each is replaced after the cooldown;
-//! - `multiplayer_hosting_failing_occupied_scenes`: scenes with players whose pod is in
+//! - `multiplayer_failing_occupied_scenes`: scenes with players whose pod is in
 //!   `CrashLoopBackOff` or is stamped `failed-at` and cooling down, as of the last pass. It drops
 //!   while a replacement or a restarted container briefly runs, so alert on
 //!   `max_over_time(...[15m]) > 0`, or on the failure counter's `increase`.
@@ -36,68 +36,68 @@ use dcl_metrics::{
 };
 
 const EVENTS: CounterFamily<1> = CounterFamily::new(
-    "multiplayer_hosting_room_events_total",
+    "multiplayer_room_events_total",
     "Room events by outcome.",
     Some(Unit::Count),
     &["outcome"],
 );
 const STARTS: CounterFamily<1> = CounterFamily::new(
-    "multiplayer_hosting_starts_total",
+    "multiplayer_starts_total",
     "Scene pod start attempts by outcome.",
     Some(Unit::Count),
     &["outcome"],
 );
 const STOPS: CounterFamily<1> = CounterFamily::new(
-    "multiplayer_hosting_stops_total",
+    "multiplayer_stops_total",
     "Scene pods stopped by reason.",
     Some(Unit::Count),
     &["reason"],
 );
 const MINTS: CounterFamily<2> = CounterFamily::new(
-    "multiplayer_hosting_mints_total",
+    "multiplayer_mints_total",
     "Credentials minted for scene pods by kind and outcome.",
     Some(Unit::Count),
     &["kind", "outcome"],
 );
 const REFUSALS: CounterFamily<1> = CounterFamily::new(
-    "multiplayer_hosting_mint_refusals_total",
+    "multiplayer_mint_refusals_total",
     "Mint requests refused by error code.",
     Some(Unit::Count),
     &["error"],
 );
 const RECONCILE: CounterFamily<1> = CounterFamily::new(
-    "multiplayer_hosting_reconcile_total",
+    "multiplayer_reconcile_total",
     "Reconciliation passes by outcome.",
     Some(Unit::Count),
     &["outcome"],
 );
 const TOKEN_REVIEWS: CounterFamily<1> = CounterFamily::new(
-    "multiplayer_hosting_token_reviews_total",
+    "multiplayer_token_reviews_total",
     "Mint tokens resolved, by source: `review` (a TokenReview) or `cache`.",
     Some(Unit::Count),
     &["source"],
 );
 const UPSTREAM_FAILURES: CounterFamily<1> = CounterFamily::new(
-    "multiplayer_hosting_upstream_failures_total",
+    "multiplayer_upstream_failures_total",
     "Gatekeeper and content reads that failed, by kind.",
     Some(Unit::Count),
     &["kind"],
 );
 const PODS: GaugeFamily<0> = GaugeFamily::new(
-    "multiplayer_hosting_scene_pods",
+    "multiplayer_scene_pods",
     "Managed scene pods seen by the last pass.",
     None,
     &[],
 );
 
 const OCCUPIED_FAILURES: CounterFamily<0> = CounterFamily::new(
-    "multiplayer_hosting_occupied_failures_total",
+    "multiplayer_occupied_failures_total",
     "Scene pods that failed while their room had players.",
     Some(Unit::Count),
     &[],
 );
 const FAILING: GaugeFamily<0> = GaugeFamily::new(
-    "multiplayer_hosting_failing_occupied_scenes",
+    "multiplayer_failing_occupied_scenes",
     "Scenes with players whose pod is crash looping or awaits replacement after a failure.",
     None,
     &[],
@@ -245,8 +245,8 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(bind)
         .await
-        .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_HOSTING_METRICS_BIND {bind}: {e}"))?;
-    tracing::info!(%bind, "multiplayer hosting /metrics and /health listening");
+        .map_err(|e| anyhow::anyhow!("binding MULTIPLAYER_METRICS_BIND {bind}: {e}"))?;
+    tracing::info!(%bind, "multiplayer /metrics and /health listening");
     tokio::spawn(dcl_metrics::upkeep(handle.clone()));
     axum::serve(listener, router(handle, ready)).await?;
     Ok(())
@@ -285,15 +285,15 @@ mod tests {
         )
         .unwrap();
         assert!(
-            text.contains(r#"multiplayer_hosting_starts_total{outcome="created"} 1"#),
+            text.contains(r#"multiplayer_starts_total{outcome="created"} 1"#),
             "{text}"
         );
-        assert!(text.contains(
-            r#"multiplayer_hosting_mints_total{kind="storage-delegation",outcome="ok"} 1"#
-        ));
-        assert!(text.contains("multiplayer_hosting_scene_pods 3"));
-        assert!(text.contains("multiplayer_hosting_failing_occupied_scenes 2"));
-        assert!(text.contains("multiplayer_hosting_occupied_failures_total 1"));
+        assert!(
+            text.contains(r#"multiplayer_mints_total{kind="storage-delegation",outcome="ok"} 1"#)
+        );
+        assert!(text.contains("multiplayer_scene_pods 3"));
+        assert!(text.contains("multiplayer_failing_occupied_scenes 2"));
+        assert!(text.contains("multiplayer_occupied_failures_total 1"));
         let status = |r: axum::response::Response| r.status();
         assert_eq!(
             status(app.clone().oneshot(get("/health/ready")).await.unwrap()),

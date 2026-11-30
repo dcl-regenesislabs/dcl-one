@@ -72,7 +72,7 @@ members = [
     "jobs",
     "land-authz",
     "message-router",
-    "multiplayer-hosting",
+    "multiplayer",
     "price",
     "shared",
     "shop",

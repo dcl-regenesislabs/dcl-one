@@ -3,7 +3,7 @@
 //! base64 JSON `{v: 1, ephemeral: {privateKey, publicKey, address}, scope: {payload, signature}}`.
 //!
 //! - Storage: `Decentraland Authoritative Storage Delegation`, the claim world-storage verifies
-//!   (`worlds::storage::delegation`), minted by `worlds::scene_state` and `multiplayer-hosting`.
+//!   (`worlds::storage::delegation`), minted by `worlds::scene_state` and `multiplayer`.
 //! - Credits: `Decentraland Authoritative Delegation` with `Audience: credits`, the claim
 //!   credits-server verifies (sdk-multiplayer-server `src/logic/authoritative-delegation.ts`).
 //!   The prefixes differ, so neither claim parses as the other.

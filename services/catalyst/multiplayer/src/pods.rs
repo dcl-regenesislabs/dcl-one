@@ -28,7 +28,7 @@ use crate::content::{default_genesis_about, realm_of_about};
 
 pub const ENGINE: &str = "engine";
 pub const SUPERVISOR: &str = "supervisor";
-pub const MINT_AUDIENCE: &str = "multiplayer-hosting-mint";
+pub const MINT_AUDIENCE: &str = "multiplayer-mint";
 pub const TELEMETRY_AUDIENCE: &str = "scene-telemetry";
 pub const TOKEN_EXPIRATION_SECS: i64 = 600;
 /// The supervisor's defaults (`scene-supervisor` `config.rs`), set explicitly.
@@ -138,11 +138,11 @@ impl PodTemplate {
             telemetry_url: cli.telemetry_url.clone(),
             env: cli.env.clone(),
             log_max_lines: log_budget(
-                "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINES",
+                "MULTIPLAYER_ENGINE_LOG_MAX_LINES",
                 &cli.engine_log_max_lines,
             ),
             log_max_line_bytes: log_budget(
-                "MULTIPLAYER_HOSTING_ENGINE_LOG_MAX_LINE_BYTES",
+                "MULTIPLAYER_ENGINE_LOG_MAX_LINE_BYTES",
                 &cli.engine_log_max_line_bytes,
             ),
         })
@@ -822,7 +822,7 @@ mod tests {
             .collect();
         assert_eq!(
             env["MINT_TOKEN_PATH"],
-            "/var/run/secrets/tokens/multiplayer-hosting-mint"
+            "/var/run/secrets/tokens/multiplayer-mint"
         );
         assert_eq!(
             env["TELEMETRY_TOKEN_PATH"],
@@ -835,7 +835,7 @@ mod tests {
             "/run/scene-supervisor/engine-starts"
         );
         assert_eq!(env["SCENE_SUPERVISOR_BIND"], "0.0.0.0:9090");
-        assert!(env["MINT_URL"].ends_with("/internal/multiplayer-hosting/v1/credentials"));
+        assert!(env["MINT_URL"].ends_with("/internal/multiplayer/v1/credentials"));
         assert!(!env.contains_key("OTEL_EXPORTER_OTLP_ENDPOINT"));
         let started = supervisor
             .startup_probe

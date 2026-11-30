@@ -4,9 +4,10 @@ Status: Proposed
 
 ## Context
 
-Multiplayer scene pods export logs and metrics to a telemetry collector, which writes them to a
-ClickHouse store under the scene key the hosting controller writes on each pod
-(`hosting.decentraland.org/scene-key`). Creators read that data with
+Multiplayer scene pods ([Multiplayer runs one pod per scene](2026-11-28-multiplayer-pod-per-scene.md))
+export logs and metrics to a telemetry collector, which writes them to a ClickHouse store under
+the scene key the multiplayer controller writes on each pod
+(`multiplayer.decentraland.org/scene-key`). Creators read that data with
 `sdk-commands scene-insights` (`logs`, `tail`, `executions`, `metrics`). The public docs page
 `docs/creator/sdk7/debugging/scene-insights` sets the permission rules, the 7-day retention, the
 60 s permission cache, the 5-minute tail recheck and the 12-hour session.
@@ -18,7 +19,7 @@ API is shaped as resources under the scene instead, and the CLI follows (see "CL
 ## Decision
 
 `catalyst-scene-insights` (`services/catalyst/scene-insights`) is its own binary, image and
-horizontally scaled deployment. `serve` never links it. It holds the store's reader password and
+horizontally scaled deployment. The Catalyst node never links it. It holds the store's reader password and
 no database or LiveKit credentials.
 
 - **Routes.** All are `GET` under `/v1/realms/{realm}/scenes/{parcel}`:
@@ -46,7 +47,7 @@ no database or LiveKit credentials.
   must be signed raw: the gateway forwards a normalized path, so `%2C` matches neither. Contract
   wallets are checked over `SCENE_INSIGHTS_ETH_RPC_URL`, behind the node's per-source budget.
 - **Scene.** The path resolves to the deployed entity holding that parcel, and the scene key is
-  built from that entity's base parcel, as the controller builds it:
+  built from that entity's base parcel, as the multiplayer controller builds it:
   `world:<lowercase world>:<base>` or `genesis:<base>`.
 - **Permission and reach.** Access is granted by any of:
   - the World's current owner, or the owner of the Genesis City base parcel: they read every row

@@ -1,6 +1,7 @@
 //! The scene a request targets, read only from its signed path
-//! (`/v1/realms/{realm}/scenes/{parcel}/...`), and the deployed scene it resolves to. The scene key is the telemetry scope the hosting controller
-//! writes on each scene pod (`hosting.decentraland.org/scene-key`) and the collector stamps on
+//! (`/v1/realms/{realm}/scenes/{parcel}/...`), and the deployed scene it resolves to. The scene
+//! key is the telemetry scope the multiplayer controller writes on each scene pod
+//! (`multiplayer.decentraland.org/scene-key`) and the collector stamps on
 //! every record (`dcl.scene.key`): `world:<lowercase world>:<base parcel>` or
 //! `genesis:<base parcel>`, the base parcel of the deployed entity, never the parcel asked for.
 
@@ -17,7 +18,7 @@ pub const GENESIS_REALM: &str = "main";
 const MAX_WORLD_NAME: usize = 255;
 
 /// A parcel, `x,y`, read as deployers write it (spaces around the numbers, leading zeros) and
-/// written canonically, as the hosting controller does.
+/// written canonically, as the multiplayer controller does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Parcel {
     pub x: i64,
@@ -115,7 +116,7 @@ impl Scene {
     /// The entity's base and `logsPermissions` over `footprint`, the parcels the server holds
     /// it at (Genesis City: its `pointers`; a World: its scene entry's `parcels`), never the
     /// metadata's own list. The base is `scene.base`, else the first metadata parcel, as the
-    /// hosting controller reads it; a base outside the footprint, or no footprint, reads as
+    /// multiplayer controller reads it; a base outside the footprint, or no footprint, reads as
     /// nothing, so a scene can never name another scene's key.
     pub fn from_entity(world: Option<&str>, entity: &Value, footprint: &[Parcel]) -> Option<Self> {
         let metadata = entity.get("metadata")?;

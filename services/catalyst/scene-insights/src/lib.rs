@@ -1,6 +1,6 @@
 //! Scene insights: the creator read API over the multiplayer scene telemetry store
 //! ([decision](../../../../docs/adr/2026-11-29-scene-insights-server.md)). Its own deployment,
-//! never linked by `serve`, holding only the store's reader password.
+//! never linked by the Catalyst node, holding only the store's reader password.
 //!
 //! - [`api`]: the signed routes under `/v1/realms/{realm}/scenes/{parcel}` (`logs` as a page or
 //!   an event stream, `executions`, `metrics`, `metrics/{metric}/series`), answering errors as

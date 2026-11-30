@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest'
 import type { Ctx } from '../../bridge-scene/src/bridge'
-import type { SceneToPage } from '../engine/protocol'
-import type { AutoGraphicsNotice } from '../engine/generated'
+import type { SceneToPage } from '@explorer-core/engine/protocol'
+import type { AutoGraphicsNotice } from '@explorer-core/engine/generated'
 
 vi.mock('../../bridge-scene/node_modules/@dcl/sdk/ecs.js', () => ({
   engine: { addSystem: () => undefined, removeSystem: () => undefined }

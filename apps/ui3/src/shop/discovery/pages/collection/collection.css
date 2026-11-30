@@ -40,17 +40,17 @@
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
 }
 
-.shop-collection .shop-browse {
+.shop-collection [data-shop-browse="root"] {
   grid-template-columns: 265px minmax(0, 1fr);
   gap: 24px 32px;
 }
-.shop-collection .shop-browse__main {
+.shop-collection [data-shop-browse="main"] {
   gap: 0;
 }
-.shop-collection .shop-browse__main > .shop-page__error {
+.shop-collection [data-shop-browse="main"] > .shop-page__error {
   margin-bottom: 16px;
 }
-.shop-collection .shop-browse__col {
+.shop-collection [data-shop-browse="sidebar-column"] {
   position: static;
   /* Not pinned here, so not capped to the screen either: every filter section stays reachable on the page. */
   max-height: none;
@@ -162,7 +162,7 @@
 }
 
 @media (max-width: 900px) {
-  .shop-collection .shop-browse {
+  .shop-collection [data-shop-browse="root"] {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }

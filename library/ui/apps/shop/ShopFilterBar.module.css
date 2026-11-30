@@ -1,0 +1,122 @@
+@layer dcl.components {
+  .root {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .count {
+    order: 1;
+    margin: 0;
+    color: var(--dcl-text-primary);
+    font-weight: 400;
+    font-size: 14px;
+    line-height: 1.43;
+    white-space: nowrap;
+  }
+  .shimmer {
+    display: inline-block;
+    width: 72px;
+    height: 14px;
+    border-radius: 6px;
+    vertical-align: middle;
+    background: var(--dcl-bg-hover);
+  }
+  .chips {
+    order: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px 6px 12px;
+    border: 0;
+    border-radius: 50px;
+    background: var(--dcl-bg-backdrop);
+    color: var(--dcl-text-primary);
+    font: inherit;
+    font-weight: 400;
+    font-size: 12px;
+    line-height: 1.43;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .chip:hover {
+    background: var(--dcl-bg-page);
+  }
+  .chip:focus-visible,
+  .clear:focus-visible {
+    outline: 2px solid var(--dcl-brand-purple);
+    outline-offset: 2px;
+  }
+  .clear {
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    color: var(--dcl-text-secondary);
+    font: inherit;
+    font-weight: 500;
+    font-size: 12px;
+    line-height: 1.43;
+    text-decoration: underline;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .clear:hover {
+    color: var(--dcl-text-primary);
+  }
+  .right {
+    order: 4;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+  }
+
+  .search {
+    flex: 0 1 405px;
+    min-width: 200px;
+  }
+
+  @media (max-width: 900px) {
+    .count {
+      flex: 0 0 auto;
+      font-size: 12px;
+      line-height: 1;
+      color: var(--dcl-text-secondary);
+    }
+    .chips {
+      order: 4;
+      flex-basis: 100%;
+      gap: 4px;
+    }
+    .chip {
+      font-size: 10px;
+    }
+    .right {
+      order: 2;
+      flex: 1 1 auto;
+      min-width: 0;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+    .search {
+      flex: 1 1 auto;
+      min-width: 130px;
+      margin-right: 16px;
+    }
+    .mobileFilter {
+      display: block;
+    }
+  }
+  @media (min-width: 901px) {
+    .mobileFilter {
+      display: none;
+    }
+  }
+}

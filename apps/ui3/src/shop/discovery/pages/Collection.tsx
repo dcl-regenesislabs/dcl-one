@@ -7,23 +7,22 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 
-import { Button, EmptyState, ShopSkeletonCards } from "@dcl/one-ui";
+import { Button, EmptyState, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "../../routes";
 import { fetchCatalogItems, fetchCollection } from "@shop/discovery/api";
 import AssetCard from "../components/AssetCard";
-import BrowseLayout from "../components/BrowseLayout";
-import FilterBar, { RARITIES, SORTS, type FilterChip } from "../components/FilterBar";
+import { SORTS } from "@shop/discovery/lib/itemsGrid";
 import Filters, { STATUSES, type FilterStatus } from "../components/Filters";
 import { CollectionHero } from "../components/Hero";
-import IndexNotice from "../components/IndexNotice";
-import LoadMore from "../components/LoadMore";
+
+
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useProfile, useScrollTopOnChange, useSeo, useUrlFilters } from "../hooks";
 import { t } from "@shop/discovery/intl";
 import { SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { rarityLabel } from "@shop/discovery/lib/rarity";
+import { RARITIES, rarityLabel } from "@shop/discovery/lib/rarity";
 import { routeSegment } from "../lib/routes";
 import { EMOTE_FILTER_DEFAULTS, emoteFilterBindings } from "../lib/itemsGrid";
 import { useInfiniteShopQuery, useShopQuery } from "../query";
@@ -130,7 +129,7 @@ export default function Collection() {
           />
         }
       >
-        <FilterBar sort={sort} onSort={(v) => setFilters({ sort: v })} total={grid.total} loading={grid.isLoading || grid.isPlaceholder} onOpenFilters={() => setFiltersOpen(true)} chips={chips} onClearChips={clearFilters} />
+        <FilterBar sort={sort} sortOptions={SORTS} onSort={(v) => setFilters({ sort: v })} total={grid.total} loading={grid.isLoading || grid.isPlaceholder} onOpenFilters={() => setFiltersOpen(true)} chips={chips} onClearChips={clearFilters} />
         {unavailable ? <IndexNotice freshness={unavailable} what={title} onRetry={grid.refetch} /> : <IndexNotice freshness={grid.meta?.freshness} what={title} />}
         {grid.error && !unavailable ? (
           <div className="shop-page__error" role="alert" data-testid="collection-error">

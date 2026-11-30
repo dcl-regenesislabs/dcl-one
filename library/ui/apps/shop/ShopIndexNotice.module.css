@@ -1,0 +1,28 @@
+@layer dcl.components {
+  .index_notice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: var(--dcl-radius-md);
+    border: 1px solid var(--dcl-border-strong);
+    background: var(--dcl-bg-hover);
+    color: var(--dcl-text-primary);
+    font-size: 13px;
+  }
+  .index_notice p {
+    margin: 0;
+    flex: 1;
+  }
+  .asof {
+    color: var(--dcl-text-secondary);
+  }
+  .index_notice[data-kind='unavailable'] {
+    border-color: var(--dcl-feedback-warning);
+  }
+  .index_stamp {
+    margin: 0;
+    font-size: 12px;
+    color: var(--dcl-text-secondary);
+  }
+}

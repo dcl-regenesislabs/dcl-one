@@ -1,6 +1,7 @@
 // from: shop@2d3bf62:app/src/pages/OutfitDetail.tsx, app/src/pages/OutfitDetail.styles.ts,
 //       app/src/hooks/useOutfits.ts (useOutfitItems, useOutfitCart), app/src/lib/outfits.ts (classifyOutfitItem)
 
+import { ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 
@@ -18,7 +19,7 @@ import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardEligibility, cardPrice } from "@shop/discovery/cardPrice";
 import { assetOf, cartInputFor } from "../components/AssetCard";
 import Icon from "../components/Icon";
-import IndexNotice from "../components/IndexNotice";
+
 import PriceTag, { formatCreditsFull } from "../components/PriceTag";
 import { indexUnavailable } from "@shop/discovery/freshness";
 import { useCreatorName, useSeo } from "../hooks";

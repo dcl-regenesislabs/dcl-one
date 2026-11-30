@@ -6,16 +6,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 
-import { Button, ShopSkeletonCards } from "@dcl/one-ui";
+import { Button, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
 import { SHOP_BASE } from "../../routes";
 import AssetCard from "../components/AssetCard";
-import BrowseLayout from "../components/BrowseLayout";
-import FilterBar, { RARITIES, type FilterChip } from "../components/FilterBar";
 import Filters, { type FilterStatus } from "../components/Filters";
-import IndexNotice from "../components/IndexNotice";
+
 import Pager from "../components/Pager";
 import { useCollectionName, useCreatorNames } from "../components/PickerFilters";
-import LoadMore from "../components/LoadMore";
+
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useMarketplace } from "../../market/access";
 import { useShopFlags } from "../flags";
@@ -25,7 +23,7 @@ import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { dealsRequestedIn, defaultSortFor, emoteFilterBindings, ITEMS_PAGE_SIZE, itemsFilterDefaults, itemsGrid, itemsQuery } from "../lib/itemsGrid";
 import { itemsPageIndex, itemsPageRequest, type ItemsFilterState } from "@shop/discovery/lib/itemsGrid";
 import { listingKey } from "../lib/listingKey";
-import { rarityLabel } from "@shop/discovery/lib/rarity";
+import { RARITIES, rarityLabel } from "@shop/discovery/lib/rarity";
 import { NAMES_ROUTE } from "../lib/routes";
 import { useInfiniteShopQuery, useShopQuery } from "../query";
 import searchEmpty from "./assets/search-empty.svg?url";

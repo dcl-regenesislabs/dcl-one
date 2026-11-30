@@ -6,13 +6,12 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
-import { Button, EmptyState, ShopMyItemsView } from "@dcl/one-ui";
-import BrowseLayout from "../../discovery/components/BrowseLayout";
-import FilterBar, { type SortOption } from "../../discovery/components/FilterBar";
+import { Button, EmptyState, ShopMyItemsView, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, ShopOpenFilters } from "@dcl/one-ui";
+import "../../discovery/components/browselayout.css";
+import type { SortOption } from "@shop/discovery/lib/itemsGrid";
 import { CategoryFilter, subCategoryLabel } from "../../discovery/components/Filters";
 import Icon from "../../discovery/components/Icon";
 import "../../discovery/components/filters.css";
-import "../../discovery/components/filterbar.css";
 import { CATEGORIES, SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import { RARITIES, rarityColor } from "@shop/discovery/lib/rarity";
 import itemsEmptyIllustration from "../../components/empty-art/items-empty.svg?url";
@@ -482,14 +481,7 @@ export function MyItemsView({
     return (
       <BrowseLayout sidebar={renderSidebar(null)} open={filtersOpen} onClose={() => setFiltersOpen(false)} testId="my-items-browse">
         <ImportNudge address={address} />
-        <div className="shop-filterbar">
-          <div className="shop-filterbar__right">
-            <button type="button" className="shop-filterbar__pill" onClick={() => setFiltersOpen(true)}>
-              Filters
-              <Icon name="filter" size={16} />
-            </button>
-          </div>
-        </div>
+        <ShopOpenFilters onOpenFilters={() => setFiltersOpen(true)} />
         {shown === "creations" ? (
           <Suspense fallback={<Loading label="Loading your creations…" />}>
             <CreationsSection address={address} />

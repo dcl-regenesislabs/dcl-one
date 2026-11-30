@@ -7,8 +7,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
-import { Button, ShopSkeletonCards } from "@dcl/one-ui";
-import LoadMore from "../../discovery/components/LoadMore";
+import { Button, ShopSkeletonCards, ShopLoadMore as LoadMore } from "@dcl/one-ui";
+
 import SuggestedForYouRow from "../../discovery/components/SuggestedForYouRow";
 import { useSeo } from "../../discovery/hooks";
 import { shopPath } from "../../routes";

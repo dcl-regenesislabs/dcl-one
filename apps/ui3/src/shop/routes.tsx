@@ -102,6 +102,7 @@ export const SHOP_PAGES: readonly ShopPage[] = [
 ];
 
 export type ShopRouteOptions = {
+  pages?: Partial<Record<ShopPageId, ComponentType>>;
   contracts?: { land: string; estate: string };
   iapMode?: () => boolean;
   fallback?: ReactNode;
@@ -173,7 +174,7 @@ export function shopRouteObjects(opts: ShopRouteOptions = {}, modules?: Record<s
     routes.push(alias.from === "" ? { index: true, element } : { path: alias.from, element });
   }
   for (const p of SHOP_PAGES) {
-    const Page = shopPageComponent(p, modules);
+    const Page = opts.pages?.[p.id] ?? shopPageComponent(p, modules);
     let element: ReactNode = (
       <Suspense fallback={fallback}>
         <Page />
@@ -190,7 +191,7 @@ function IapGate({ iapMode, children }: { iapMode: () => boolean; children: Reac
 }
 
 export function ShopRoutes(props: ShopRouteOptions) {
-  const { contracts, iapMode, fallback } = props;
-  const routes = useMemo(() => shopRouteObjects({ contracts, iapMode, fallback }), [contracts, iapMode, fallback]);
+  const { contracts, iapMode, fallback, pages } = props;
+  const routes = useMemo(() => shopRouteObjects({ contracts, iapMode, fallback, pages }), [contracts, iapMode, fallback, pages]);
   return useRoutes(routes);
 }

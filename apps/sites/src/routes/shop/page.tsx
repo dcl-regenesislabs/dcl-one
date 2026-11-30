@@ -5,7 +5,7 @@
 
 import { useState, type ReactNode } from "react";
 
-import { SHOP_DEFAULT_TITLE, shopDocumentTitle } from "@ui/shop/discovery/hooks";
+import { SHOP_DEFAULT_TITLE, shopDocumentTitle } from "@web-core/shop-document";
 import { primeShopQuery, resetShopQueries } from "@ui/shop/discovery/query";
 import type { ShopPageId } from "@ui/shop/routes";
 

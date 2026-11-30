@@ -72,7 +72,8 @@ describe("the /shop routes are ui3's route table", () => {
       const source = fs.readFileSync(path.join(ROUTES_DIR, path.basename(hit!.file)), "utf8");
       const module = page.module.replace(/^\.\//, "").replace(/\.tsx$/, "");
       const onDisk = fs.existsSync(path.resolve(ROUTES_DIR, "../../../../ui3/src/shop", page.module));
-      if (onDisk) expect(source, `${page.id} renders @ui/shop/${module}`).toContain(`from "@ui/shop/${module}"`);
+      if (page.id === "notFound") expect(source).toContain('from "../shop/ShopNotFound"');
+      else if (onDisk) expect(source, `${page.id} renders @ui/shop/${module}`).toContain(`from "@ui/shop/${module}"`);
       else expect(source, `${page.id} renders the table's placeholder until ${page.module} exists`).toContain(`p.id === "${page.id}"`);
     }
     const expected = new Set([...SHOP_PAGES.map((p) => (p.id === "notFound" ? "/shop/*" : `/shop/${p.path}`)), "/shop"]);

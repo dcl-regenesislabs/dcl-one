@@ -1,6 +1,6 @@
 import { redirect } from "react-router";
 
-import NotFound from "@ui/shop/pages/NotFound";
+import NotFound from "../shop/ShopNotFound";
 import { resolveShopAlias } from "@shop/route-aliases";
 
 import { landAliasOptions } from "@/core/lib/shop/land-redirects";

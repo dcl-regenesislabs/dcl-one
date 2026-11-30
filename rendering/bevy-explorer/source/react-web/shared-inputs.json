@@ -5943,6 +5943,14 @@
           "kind": "regular"
         },
         {
+          "name": "ShopNotFoundView.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopNotFoundView.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopSearch.module.css",
           "kind": "regular"
         },
@@ -6048,6 +6056,51 @@
         },
         {
           "name": "wallet-account.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/ui/apps/shop/assets",
+      "entries": [
+        {
+          "name": "all.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "cart",
+          "kind": "directory"
+        },
+        {
+          "name": "cart.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "credits-icon",
+          "kind": "directory"
+        },
+        {
+          "name": "external.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "modal",
+          "kind": "directory"
+        },
+        {
+          "name": "names",
+          "kind": "directory"
+        },
+        {
+          "name": "sound-on.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "stage.jpg",
+          "kind": "regular"
+        },
+        {
+          "name": "stop.svg",
           "kind": "regular"
         }
       ]
@@ -10068,6 +10121,10 @@
         },
         {
           "name": "shop-chain-env.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "shop-document.ts",
           "kind": "regular"
         },
         {
@@ -15455,6 +15512,14 @@
       "sha256": "61270141e9f44573fa6e4a57ee188e61f7a73dfdbf03ee05e93a717e3bb5c470"
     },
     {
+      "path": "library/ui/apps/shop/ShopNotFoundView.module.css",
+      "sha256": "3a459635ba84800311edbe575885d386089f6c385e1d23f7a657bac96fe7ec73"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "sha256": "07ad36aa0e79655f641090751b13e67dc0bcac7f9ee0f7d7b6e7fcf5b0b78c3f"
+    },
+    {
       "path": "library/ui/apps/shop/ShopSearch.module.css",
       "sha256": "33d378fd988c41d72800902b55ff5f33b3416a4b6454628ff349d4b3afa87745"
     },
@@ -15467,8 +15532,12 @@
       "sha256": "c5b923eab580adc715a2792e88a3b6a94a6d7013d3dcd8c7eb9bf3cbfede7bb4"
     },
     {
+      "path": "library/ui/apps/shop/assets/cart.svg",
+      "sha256": "f63b8135b9b2aba7e722c860bd13aecc41bd58dc2f9b702cdce87d75506b6c96"
+    },
+    {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "093a99b0b729dcc66e1ff4d09ca1c6c824c9f45ae92f436d8426579e1fbfe901"
+      "sha256": "a6cbea76437021eaa18ee9d4923e723711941f3eb5a618df19933d7e2d7608ad"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -17324,7 +17393,7 @@
     },
     {
       "path": "library/ui/components/EmptyState/EmptyState.tsx",
-      "sha256": "ca96f51fc9c7ab360216d418a073d76a07a4d76e5263409b3a4b96777871ac2f"
+      "sha256": "4b05104093fa1fc7f32a66de07e7ca6c87e31eeaacb951034086e58fa58cce78"
     },
     {
       "path": "library/ui/components/EquippedItemCard/EquippedItemCard.module.css",
@@ -54268,6 +54337,81 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/apps/shop/ShopNotFoundView.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/apps/shop/ShopNotFoundView.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/apps/shop/ShopNotFoundView.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/apps/shop/assets/cart.svg",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/apps/shop/assets/cart.svg",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/apps/shop/assets/cart.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/components/EmptyState/EmptyState.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/components/EmptyState/EmptyState.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "to": "library/ui/components/EmptyState/EmptyState.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopSearch.tsx",
       "to": "library/shop/discovery/intl.ts",
       "kind": "native:runtime"
@@ -54415,6 +54559,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopMyItemsView.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopNotFoundView.tsx",
       "kind": "test:runtime"
     },
     {
@@ -72264,6 +72423,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopNotFoundView.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopSearch.tsx",
       "kind": "type"
     },
@@ -79440,6 +79604,21 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
       "to": "library/ui/apps/hud/test/browser/saved-outfits.tsx",
+      "kind": "test:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/cart.svg",
+      "kind": "native:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/cart.svg",
+      "kind": "production:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/cart.svg",
       "kind": "test:asset"
     },
     {

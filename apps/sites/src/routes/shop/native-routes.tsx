@@ -21,6 +21,7 @@ import { useAuth } from "@/data/lib/auth/context";
 import ChromeNavBridge from "@/features/components/chrome/ChromeNavBridge";
 
 import { ShopProviders } from "./host";
+import ShopNotFound from "./ShopNotFound";
 
 // The native Shop's route table (native.client.tsx mounts it): ui3's /shop route table inside the Shop
 // frame, on the identity and wallet the Explorer hands over, with /shop's index and the old
@@ -98,7 +99,7 @@ function NativeLayout({ host }: { host: ShopHost }) {
 
 /** The routes the native Shop serves: /shop (its index resolving v2's ?tab=) and the old /marketplace paths. */
 export function nativeShopRoutes(host: ShopHost): RouteObject[] {
-  const pages = shopRouteObjects(landAliasOptions()).filter((route) => !route.index);
+  const pages = shopRouteObjects({ ...landAliasOptions(), pages: { notFound: ShopNotFound } }).filter((route) => !route.index);
   return [
     {
       id: "root",

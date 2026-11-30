@@ -6,6 +6,7 @@ import { CHAIN } from "@shop/model/chain";
 
 import type { ShopHost } from "@ui/shop/native-contract";
 
+import ShopNotFound from "./ShopNotFound";
 import { nativeShopRoutes } from "./native-routes";
 
 const routeOptions: unknown[] = [];
@@ -51,7 +52,7 @@ describe("the Explorer's native Shop routes", () => {
 
       nativeShopRoutes(host);
 
-      expect(routeOptions.at(-1)).toEqual({ contracts: { land, estate } });
+      expect(routeOptions.at(-1)).toEqual({ contracts: { land, estate }, pages: { notFound: ShopNotFound } });
     });
   });
 

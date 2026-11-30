@@ -2350,6 +2350,11 @@ impl SceneImposterBake {
 #[derive(Resource, Default)]
 pub struct CursorLocks(pub HashSet<&'static str>);
 
+/// Present on a window whose display server is Wayland.
+/// Wayland compositors refuse unlocked cursor warps and exclusive fullscreen modes.
+#[derive(Component, Default, Debug)]
+pub struct WaylandWindow;
+
 /// The `CursorLocks` entry held while the pointer turns the camera.
 pub const CAMERA_CURSOR_LOCK: &str = "camera";
 

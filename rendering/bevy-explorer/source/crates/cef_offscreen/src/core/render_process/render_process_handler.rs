@@ -65,6 +65,10 @@ impl ImplRenderProcessHandler for RenderProcessHandlerBuilder {
     ) {
         if let Some(g) = context.and_then(|c| c.global())
             && let Some(frame) = frame
+            // Only the page's main frame speaks to or listens from the host: `LISTEN_EVENTS` is
+            // shared across the render process by event id, so a child frame must not get
+            // `window.cef` or register listeners such as `paste`.
+            && frame.is_main() != 0
             && let Some(mut cef) = v8_value_create_object(
                 Some(&mut V8DefaultAccessorBuilder::build()),
                 Some(&mut V8DefaultInterceptorBuilder::build()),

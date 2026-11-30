@@ -19,6 +19,196 @@ function cefApi(): CefApi | null {
   return cef
 }
 
+let clipboardGoesToEngine = false
+// Kept slightly above the engine's PASTE_TIME_LIMIT (2000ms in
+// rendering/bevy-explorer/source/src/wayland_clipboard.rs) so the engine emits `paste` or
+// `pasteEnd` before this fallback clears a pending gesture record.
+const PASTE_FIELD_MS = 2500
+const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number'])
+
+// A window on Wayland (rendering/bevy-explorer/source/src/wayland_clipboard.rs): this webview
+// draws offscreen, and there a client with no focused surface can neither set nor read the
+// session's clipboard. The engine can. Every copy goes to it. A paste is the engine's to start,
+// from the paste keys of the window: no message of this page makes it read the clipboard. The
+// engine correlates each read with a monotonic id (`pasteStart`, `paste`, `pasteEnd`) so a late
+// reply or end notice from an earlier gesture can never insert into or cancel a later one. Once
+// per document.
+function routeClipboardToEngine(cef: CefApi): void {
+  if (clipboardGoesToEngine) return
+  clipboardGoesToEngine = true
+  const copy = (text: string): void => cef.emit({ to: 'engine', kind: 'copyToClipboard', text })
+  const clipboard: Clipboard | undefined = navigator.clipboard
+  if (clipboard != null) {
+    clipboard.writeText = (text) => {
+      copy(text)
+      return Promise.resolve()
+    }
+  }
+  for (const type of ['copy', 'cut']) {
+    document.addEventListener(type, () => {
+      const text = document.getSelection()?.toString() ?? ''
+      if (text !== '') copy(text)
+    })
+  }
+  const isEditableElement = (el: Element | null): boolean => {
+    if (el == null || !el.isConnected) return false
+    if (el instanceof HTMLInputElement) {
+      return !el.disabled && !el.readOnly && TEXT_INPUT_TYPES.has(el.type.toLowerCase())
+    }
+    if (el instanceof HTMLTextAreaElement) return !el.disabled && !el.readOnly
+    if (el instanceof HTMLElement) {
+      if (el.isContentEditable) return true
+      const attr = el.getAttribute('contenteditable')
+      return attr === '' || attr?.toLowerCase() === 'true' || attr?.toLowerCase() === 'plaintext-only'
+    }
+    return false
+  }
+  const editableActiveElement = (): Element | null => {
+    const active = document.activeElement
+    return isEditableElement(active) ? active : null
+  }
+  const PASTE_DOM_WAIT_MS = 50
+
+  // Engine `pasteStart(id)` is the sole gesture anchor: DOM `paste` never creates an unbound
+  // blocker or leaks pre-start state across gestures. If `paste({ id, text })` arrives before
+  // Blink dispatches DOM `paste` (or if DOM `paste` fired before `pasteStart`), hold the text for
+  // up to PASTE_DOM_WAIT_MS so a page `onPaste` calling `e.preventDefault()` still cancels it,
+  // then flush on uncanceled DOM `paste` or when the wait expires while the field keeps focus.
+  let activePaste: {
+    id: number
+    field: Element
+    domSeen: boolean
+    cancelled: boolean
+    pendingText?: string
+  } | null = null
+  let activePasteTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingFlushTimer: ReturnType<typeof setTimeout> | null = null
+  const clearPendingFlush = (): void => {
+    if (pendingFlushTimer != null) {
+      clearTimeout(pendingFlushTimer)
+      pendingFlushTimer = null
+    }
+  }
+  const clearActivePaste = (): void => {
+    activePaste = null
+    if (activePasteTimer != null) {
+      clearTimeout(activePasteTimer)
+      activePasteTimer = null
+    }
+    clearPendingFlush()
+  }
+
+  const insertIfFocused = (field: Element, text: string): void => {
+    if (field === document.activeElement && isEditableElement(field)) {
+      document.execCommand('insertText', false, text)
+    }
+  }
+
+  document.addEventListener('focusout', (e) => {
+    const next = (e as FocusEvent).relatedTarget
+    if (activePaste != null && !(next instanceof Node && activePaste.field.contains(next))) {
+      clearActivePaste()
+    }
+  })
+
+  document.addEventListener('paste', (e) => {
+    const target = editableActiveElement()
+    const matchesActive =
+      activePaste != null &&
+      (activePaste.field === target ||
+        (e.target instanceof Node && activePaste.field.contains(e.target)))
+    if (e.defaultPrevented) {
+      if (matchesActive && activePaste != null) {
+        if (activePaste.pendingText !== undefined) {
+          // Fast reply had already arrived: drop it and finish this gesture now.
+          clearActivePaste()
+        } else {
+          // Keep the canceled activePaste slot until its engine reply arrives so an overlapping
+          // uncanceled DOM paste cannot re-arm insertion for this read.
+          activePaste.domSeen = true
+          activePaste.cancelled = true
+          clearPendingFlush()
+        }
+      }
+      return
+    }
+    e.preventDefault()
+    if (matchesActive && activePaste != null && !activePaste.domSeen) {
+      activePaste.domSeen = true
+      if (!activePaste.cancelled && activePaste.pendingText !== undefined) {
+        const { field, pendingText } = activePaste
+        clearActivePaste()
+        insertIfFocused(field, pendingText)
+      }
+    }
+  })
+  cef.listen('pasteStart', (payload) => {
+    const id = Number(payload)
+    if (!Number.isInteger(id) || id <= 0) return
+    // Engine runs at most one paste at a time, so a new `pasteStart` supersedes any stale record.
+    clearActivePaste()
+    const field = editableActiveElement()
+    if (field == null) return
+    activePaste = { id, field, domSeen: false, cancelled: false }
+    activePasteTimer = setTimeout(clearActivePaste, PASTE_FIELD_MS)
+  })
+  cef.listen('pasteEnd', (payload) => {
+    const id = Number(payload)
+    if (!Number.isInteger(id) || id <= 0) return
+    if (activePaste?.id === id) clearActivePaste()
+  })
+  cef.listen('paste', (payload) => {
+    let id: number
+    let text: string
+    try {
+      const parsed = (typeof payload === 'string' ? JSON.parse(payload) : payload) as {
+        id?: unknown
+        text?: unknown
+      }
+      if (
+        typeof parsed?.id !== 'number' ||
+        !Number.isInteger(parsed.id) ||
+        parsed.id <= 0 ||
+        typeof parsed.text !== 'string'
+      ) {
+        return
+      }
+      id = parsed.id
+      text = parsed.text
+    } catch {
+      return
+    }
+    if (activePaste == null || activePaste.id !== id) return
+    if (activePaste.cancelled) {
+      clearActivePaste()
+      return
+    }
+    if (activePaste.domSeen) {
+      const { field } = activePaste
+      clearActivePaste()
+      insertIfFocused(field, text)
+      return
+    }
+    // Reply arrived before Blink dispatched DOM `paste`: buffer briefly so a page `onPaste`
+    // handler calling `e.preventDefault()` can still cancel it, and flush otherwise.
+    activePaste.pendingText = text
+    clearPendingFlush()
+    pendingFlushTimer = setTimeout(() => {
+      if (
+        activePaste == null ||
+        activePaste.id !== id ||
+        activePaste.cancelled ||
+        activePaste.pendingText === undefined
+      ) {
+        return
+      }
+      const { field, pendingText } = activePaste
+      clearActivePaste()
+      insertIfFocused(field, pendingText)
+    }, PASTE_DOM_WAIT_MS)
+  })
+}
+
 export function installCefNativeBridge(): void {
   const cef = cefApi()
   if (cef == null) return
@@ -39,7 +229,11 @@ export function installCefNativeBridge(): void {
   })
   // (HUD focus — including text focus — now flows through the bridge scene as a 'uiFocus'
   // message on every platform; see useEngineSession. The only engine-addressed messages are the
-  // console command below and the stored values further down.)
+  // clipboard and the console command below, and the stored values further down.)
+  // The engine of a window on Wayland answers this, once per load of the page: on X11, macOS and
+  // Windows the webview keeps its own clipboard.
+  cef.listen('engineClipboard', () => routeClipboardToEngine(cef))
+  cef.emit({ to: 'engine', kind: 'engineClipboard' })
   // Engine fps for the perf overlay (see useFps). HUD geometry does NOT come through here:
   // --ui-scale and the engine cutout rects are keyed off the scene's canvas report on every
   // platform (see lib/uiCanvasStore.ts).

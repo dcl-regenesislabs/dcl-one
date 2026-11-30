@@ -160,7 +160,7 @@ fn hide_hud_for_photo_capture(
 }
 
 #[derive(Resource)]
-struct ReactHudCef {
+pub(crate) struct ReactHudCef {
     hud: Entity,
     image: Handle<Image>,
     // Cursor currently over an opaque HUD pixel (engine world input gated off via Interaction on
@@ -183,6 +183,30 @@ struct ReactHudCef {
     // When the super-user bridge-scene is driving (the bundled default), this is its page->scene
     // stream; the relay becomes a pure Envelope pipe and the per-domain fallback is bypassed.
     bridge_sender: Option<RpcStreamSender<String>>,
+}
+
+#[cfg(target_os = "linux")]
+impl ReactHudCef {
+    pub(crate) fn hud(&self) -> Entity {
+        self.hud
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(hud: Entity) -> Self {
+        Self {
+            hud,
+            image: Handle::default(),
+            over_ui: false,
+            pending_prev: Vec::new(),
+            pending_login: Vec::new(),
+            pending_code: Vec::new(),
+            pending_console: Vec::new(),
+            prefs: BTreeMap::new(),
+            player_ready_sent: false,
+            page_seen: false,
+            bridge_sender: None,
+        }
+    }
 }
 
 fn react_hud_url() -> Option<String> {
@@ -620,36 +644,54 @@ fn pump_bridge(
     }
 }
 
-// page -> engine: console commands, the bridge-scene pipe, and the fallback login rpcs.
+// page -> engine: console commands, prefs, clipboard (Wayland), the bridge-scene pipe, and the
+// fallback login rpcs.
+#[allow(clippy::too_many_arguments)]
 fn on_page_envelope(
     trigger: Trigger<PageEnvelope>,
     state: Option<ResMut<ReactHudCef>>,
     mut sys: EventWriter<SystemApi>,
     bridge: Res<SystemBridge>,
+    #[cfg(target_os = "linux")] wayland_windows: Query<(), With<common::structs::WaylandWindow>>,
+    #[cfg(target_os = "linux")] routed_pages: Query<
+        (),
+        With<crate::wayland_clipboard::ClipboardThroughEngine>,
+    >,
     mut commands: Commands,
 ) {
     let Some(mut state) = state else { return };
-    state.page_seen = true;
-    let env = &trigger.event().0;
-    debug!("[react-hud-cef] page -> engine: {env}");
-    // `window.engine_console_command(line)` (the shim's native stand-in for web.rs's wasm export):
-    // dispatched through the SystemBridge channel like on web, answered by pump_streams.
-    if env.get("to").and_then(|t| t.as_str()) == Some("engine")
-        && env.get("kind").and_then(|k| k.as_str()) == Some("consoleCommand")
-    {
-        let id = env.get("id").and_then(|i| i.as_u64()).unwrap_or_default();
-        let line = env.get("line").and_then(|l| l.as_str()).unwrap_or("");
-        let (sx, rx) = RpcResultSender::channel();
-        let _ = bridge
-            .sender
-            .send(SystemApi::ConsoleLine(line.to_owned(), sx));
-        state.pending_console.push((id, rx));
+    if trigger.target() != state.hud {
         return;
     }
-    // The page's stored values (react-web lib/prefs): read once before it renders, then written
-    // through one at a time.
-    if env.get("to").and_then(|t| t.as_str()) == Some("engine") {
-        match env.get("kind").and_then(|k| k.as_str()) {
+    state.page_seen = true;
+    let env = &trigger.event().0;
+    let is_engine = env.get("to").and_then(|t| t.as_str()) == Some("engine");
+    let engine_kind = is_engine
+        .then(|| env.get("kind").and_then(|k| k.as_str()))
+        .flatten();
+    // Never log clipboard bodies into the session log.
+    if engine_kind == Some("copyToClipboard") {
+        let len = env.get("text").and_then(|t| t.as_str()).map_or(0, str::len);
+        debug!("[react-hud-cef] page -> engine: copyToClipboard ({len} bytes)");
+    } else {
+        debug!("[react-hud-cef] page -> engine: {env}");
+    }
+    if is_engine {
+        match engine_kind {
+            // `window.engine_console_command(line)` (the shim's native stand-in for web.rs's wasm
+            // export): dispatched through the SystemBridge channel like on web, answered by
+            // pump_streams.
+            Some("consoleCommand") => {
+                let id = env.get("id").and_then(|i| i.as_u64()).unwrap_or_default();
+                let line = env.get("line").and_then(|l| l.as_str()).unwrap_or("");
+                let (sx, rx) = RpcResultSender::channel();
+                let _ = bridge
+                    .sender
+                    .send(SystemApi::ConsoleLine(line.to_owned(), sx));
+                state.pending_console.push((id, rx));
+            }
+            // The page's stored values (react-web lib/prefs): read once before it renders, then
+            // written through one at a time.
             Some("prefsLoad") => match serde_json::to_string(&state.prefs) {
                 Ok(payload) => {
                     commands.trigger_targets(
@@ -677,6 +719,23 @@ fn on_page_envelope(
                     if let Err(e) = opener::open(&dir) {
                         warn!("[react-hud-cef] could not open {}: {e}", dir.display());
                     }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Some("engineClipboard") => {
+                crate::wayland_clipboard::handle_engine_clipboard(
+                    state.hud,
+                    !wayland_windows.is_empty(),
+                    routed_pages.contains(state.hud),
+                    &mut commands,
+                );
+            }
+            #[cfg(target_os = "linux")]
+            Some("copyToClipboard")
+                if !wayland_windows.is_empty() && routed_pages.contains(state.hud) =>
+            {
+                if let Some(text) = env.get("text").and_then(|t| t.as_str()) {
+                    crate::wayland_clipboard::copy_to_clipboard(text);
                 }
             }
             _ => {}
@@ -1046,5 +1105,135 @@ mod hit_tests {
         );
         assert_eq!(hud_alpha_at(&image, Vec2::splat(0.75)), 255);
         assert_eq!(hud_alpha_at(&image, Vec2::splat(0.25)), 0);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod wayland_clipboard_tests {
+    use super::*;
+    use bevy::winit::RawWinitWindowEvent;
+    use common::structs::CursorLocks;
+    use input_manager::InputPriorities;
+    use system_bridge::SystemBridgePlugin;
+
+    #[derive(Resource, Default)]
+    struct Answers(Vec<String>);
+
+    fn test_app(on_wayland: bool) -> (App, Entity) {
+        let mut bridge_holder = App::new();
+        bridge_holder.add_plugins(SystemBridgePlugin { bare: true });
+        let bridge = bridge_holder
+            .world_mut()
+            .remove_resource::<SystemBridge>()
+            .unwrap();
+
+        let mut app = App::new();
+        app.add_plugins(crate::wayland_clipboard::WaylandClipboardPlugin)
+            .add_event::<SystemApi>()
+            .add_event::<RawWinitWindowEvent>()
+            .init_resource::<InputPriorities>()
+            .init_resource::<CursorLocks>()
+            .init_resource::<Answers>()
+            .insert_resource(bridge)
+            .add_observer(on_page_envelope)
+            .add_observer(
+                |answer: Trigger<HostEmitEvent>, mut answers: ResMut<Answers>| {
+                    answers.0.push(answer.event().id.clone());
+                },
+            );
+        if on_wayland {
+            app.world_mut().spawn(common::structs::WaylandWindow);
+        }
+        let page = app.world_mut().spawn_empty().id();
+        app.insert_resource(ReactHudCef::for_test(page));
+        (app, page)
+    }
+
+    fn page_asks(app: &mut App, target: Entity) {
+        for kind in ["engineClipboard", "paste"] {
+            app.world_mut().trigger_targets(
+                PageEnvelope(serde_json::json!({ "to": "engine", "kind": kind })),
+                target,
+            );
+        }
+        app.update();
+    }
+
+    #[test]
+    fn a_window_that_is_not_on_wayland_hears_no_clipboard_message() {
+        let (mut app, page) = test_app(false);
+        page_asks(&mut app, page);
+        assert!(app.world().resource::<Answers>().0.is_empty());
+        assert!(app
+            .world()
+            .get::<crate::wayland_clipboard::ClipboardThroughEngine>(page)
+            .is_none());
+    }
+
+    #[test]
+    fn a_non_hud_entity_cannot_claim_clipboard_routing() {
+        let (mut app, _hud) = test_app(true);
+        let other = app.world_mut().spawn_empty().id();
+        page_asks(&mut app, other);
+        assert!(app.world().resource::<Answers>().0.is_empty());
+        assert!(app
+            .world()
+            .get::<crate::wayland_clipboard::ClipboardThroughEngine>(other)
+            .is_none());
+    }
+
+    #[test]
+    fn an_early_handshake_before_wayland_registration_is_answered_once_wayland_activates() {
+        let (mut app, page) = test_app(false);
+        page_asks(&mut app, page);
+        assert!(app.world().resource::<Answers>().0.is_empty());
+        assert!(app
+            .world()
+            .get::<crate::wayland_clipboard::ClipboardOfferPending>(page)
+            .is_some());
+
+        app.world_mut().spawn(common::structs::WaylandWindow);
+        app.update();
+        assert_eq!(app.world().resource::<Answers>().0, ["engineClipboard"]);
+        assert!(app
+            .world()
+            .get::<crate::wayland_clipboard::ClipboardThroughEngine>(page)
+            .is_some());
+        assert!(app
+            .world()
+            .get::<crate::wayland_clipboard::ClipboardOfferPending>(page)
+            .is_none());
+    }
+
+    #[test]
+    fn duplicate_engine_clipboard_handshake_preserves_in_flight_paste() {
+        let (mut app, page) = test_app(true);
+        let (_tx, rx) = RpcResultSender::<String>::channel();
+        app.world_mut().entity_mut(page).insert(
+            crate::wayland_clipboard::ClipboardThroughEngine::with_pending_paste_for_test(1, rx),
+        );
+        app.world_mut().trigger_targets(
+            PageEnvelope(serde_json::json!({ "to": "engine", "kind": "engineClipboard" })),
+            page,
+        );
+        app.update();
+        assert_eq!(app.world().resource::<Answers>().0, ["engineClipboard"]);
+        let routed = app
+            .world()
+            .get::<crate::wayland_clipboard::ClipboardThroughEngine>(page)
+            .unwrap();
+        assert!(routed.has_pending_paste_for_test());
+    }
+
+    #[test]
+    fn a_page_gets_the_route_and_never_the_text_by_asking() {
+        let (mut app, page) = test_app(true);
+        page_asks(&mut app, page);
+        assert_eq!(app.world().resource::<Answers>().0, ["engineClipboard"]);
+        let routed = app
+            .world()
+            .get::<crate::wayland_clipboard::ClipboardThroughEngine>(page)
+            .unwrap();
+        assert!(!routed.has_pending_paste_for_test());
     }
 }

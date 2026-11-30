@@ -25,7 +25,7 @@ use common::{
         SystemActionEvent, FIXED_BINDINGS, POINTER_SET, SCROLL_SET,
     },
     rpc::{RpcResultSender, RpcStreamSender},
-    structs::{AppConfig, CursorLocks, PlayerModifiers},
+    structs::{AppConfig, CursorLocks, PlayerModifiers, WaylandWindow},
 };
 use system_bridge::SystemApi;
 
@@ -90,6 +90,12 @@ impl InputPriorities {
             .and_then(|set| set.iter().next_back())
             .copied()
             .unwrap_or(InputPriority::None)
+    }
+
+    pub fn has(&self, ty: InputType, level: InputPriority) -> bool {
+        self.reserved
+            .get(&ty)
+            .is_some_and(|set| set.contains(&level))
     }
 
     /// true while any consumer holds the keyboard at TextEntry level or above (e.g. a
@@ -673,20 +679,20 @@ fn update_deltas(
 fn handle_pointer_motion(
     locks: Res<CursorLocks>,
     mut input_manager: InputManager,
-    mut window: Query<&mut Window, With<PrimaryWindow>>,
+    mut window: Query<(&mut Window, Has<WaylandWindow>), With<PrimaryWindow>>,
     mut mouse_events: EventReader<MouseMotion>,
     mut last_position: Local<Vec2>,
 ) {
     input_manager.axis_data.raw_mouse = Vec2::ZERO;
     let motion = input_manager.get_analog(POINTER_SET, InputPriority::BindInput);
 
-    if let Ok(mut window) = window.single_mut() {
+    if let Ok((mut window, wayland_window)) = window.single_mut() {
         let position = window.cursor_position().unwrap_or(*last_position);
         if window.cursor_position().is_some() {
             *last_position = position + motion;
         }
 
-        if locks.0.is_empty() && motion != Vec2::ZERO {
+        if locks.0.is_empty() && motion != Vec2::ZERO && !wayland_window {
             window.set_cursor_position(Some(position + motion));
         }
     }
@@ -1137,5 +1143,35 @@ mod tests {
             edges(&mut receiver),
             [(SystemAction::Emote, true), (SystemAction::Emote, false)]
         );
+    }
+
+    #[test]
+    fn pointer_motion_skips_cursor_warp_when_unsupported() {
+        fn run_with_warp(wayland_window: bool) -> Option<Vec2> {
+            let (mut world, _) = world();
+            world.init_resource::<CursorLocks>();
+            world.init_resource::<Events<MouseMotion>>();
+            world
+                .resource_mut::<CumulativeAxisData>()
+                .current
+                .insert(AxisIdentifier::GamepadRight, Vec2::new(10.0, 0.0));
+            let mut win = Window::default();
+            win.set_cursor_position(Some(Vec2::new(100.0, 100.0)));
+            let mut entity = world.spawn((win, PrimaryWindow));
+            if wayland_window {
+                entity.insert(WaylandWindow);
+            }
+            let win_entity = entity.id();
+            let sys = world.register_system(handle_pointer_motion);
+            world.run_system(sys).unwrap();
+            world.get::<Window>(win_entity).unwrap().cursor_position()
+        }
+
+        let moved = run_with_warp(false).unwrap();
+        assert!(
+            moved.x > 100.0,
+            "expected pointer warp to move cursor: {moved:?}"
+        );
+        assert_eq!(run_with_warp(true), Some(Vec2::new(100.0, 100.0)));
     }
 }

@@ -1,13 +1,16 @@
 use bevy::{
-    ecs::system::{
-        lifetimeless::{SQuery, Write},
-        SystemParamItem,
+    ecs::{
+        query::Has,
+        system::{
+            lifetimeless::{SQuery, Write},
+            SystemParamItem,
+        },
     },
     platform::collections::HashSet,
     prelude::*,
     window::PrimaryWindow,
 };
-use common::structs::{AppConfig, WindowSetting};
+use common::structs::{AppConfig, WaylandWindow, WindowSetting};
 
 use super::{AppSetting, EnumAppSetting};
 
@@ -33,7 +36,7 @@ impl EnumAppSetting for WindowSetting {
 }
 
 impl AppSetting for WindowSetting {
-    type Param = SQuery<Write<Window>, With<PrimaryWindow>>;
+    type Param = SQuery<(Write<Window>, Has<WaylandWindow>), With<PrimaryWindow>>;
 
     fn title() -> String {
         "Window mode".to_owned()
@@ -67,8 +70,14 @@ impl AppSetting for WindowSetting {
             clippy::unwrap_used,
             reason = "the settings bridge runs only with a PrimaryWindow; a missing window is an engine bug"
         )]
-        let mut window = window.single_mut().unwrap();
+        let (mut window, on_wayland) = window.single_mut().unwrap();
+        #[cfg(target_arch = "wasm32")]
+        let _ = on_wayland;
         window.mode = match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            WindowSetting::Fullscreen if on_wayland => {
+                bevy::window::WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+            }
             #[cfg(not(target_arch = "wasm32"))]
             WindowSetting::Fullscreen => bevy::window::WindowMode::Fullscreen(
                 MonitorSelection::Current,
@@ -79,6 +88,49 @@ impl AppSetting for WindowSetting {
                 bevy::window::WindowMode::BorderlessFullscreen(MonitorSelection::Current)
             }
         };
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use bevy::{ecs::system::SystemState, window::WindowMode};
+
+    fn apply_setting(setting: WindowSetting, on_wayland: bool) -> WindowMode {
+        let mut world = World::new();
+        let mut entity = world.spawn((Window::default(), PrimaryWindow));
+        if on_wayland {
+            entity.insert(WaylandWindow);
+        }
+        let win_entity = entity.id();
+        let mut state: SystemState<(<WindowSetting as AppSetting>::Param, Commands)> =
+            SystemState::new(&mut world);
+        {
+            let (param, commands) = state.get_mut(&mut world);
+            setting.apply(param, commands, &HashSet::default());
+        }
+        state.apply(&mut world);
+        world.get::<Window>(win_entity).unwrap().mode
+    }
+
+    #[test]
+    fn fullscreen_uses_borderless_on_wayland_and_exclusive_elsewhere() {
+        assert_eq!(
+            apply_setting(WindowSetting::Fullscreen, false),
+            WindowMode::Fullscreen(MonitorSelection::Current, VideoModeSelection::Current)
+        );
+        assert_eq!(
+            apply_setting(WindowSetting::Fullscreen, true),
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+        );
+        assert_eq!(
+            apply_setting(WindowSetting::Windowed, true),
+            WindowMode::Windowed
+        );
+        assert_eq!(
+            apply_setting(WindowSetting::Borderless, true),
+            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+        );
     }
 }
 

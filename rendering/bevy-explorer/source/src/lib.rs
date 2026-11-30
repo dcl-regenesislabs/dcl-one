@@ -12,6 +12,8 @@ mod memory;
 #[cfg(test)]
 mod memory_tests;
 pub mod perf;
+#[cfg(target_os = "linux")]
+mod wayland_clipboard;
 #[cfg(target_arch = "wasm32")]
 mod web;
 pub mod world_state;
@@ -842,6 +844,11 @@ impl DecentralandApp {
         app.configure_sets(Startup, SetupSets::Init.before(SetupSets::Main));
         app.add_systems(Startup, setup.in_set(SetupSets::Init));
         app.add_systems(Startup, save_fresh_user_id);
+        #[cfg(target_os = "linux")]
+        app.add_plugins((
+            WaylandWindowPlugin,
+            wayland_clipboard::WaylandClipboardPlugin,
+        ));
 
         // Commands
         app.add_console_command::<ChangeLocationCommand, _>(change_location);
@@ -1157,4 +1164,46 @@ pub fn version() -> String {
 
     #[cfg(debug_assertions)]
     "debug".to_string()
+}
+
+#[cfg(target_os = "linux")]
+struct WaylandWindowPlugin;
+
+#[cfg(target_os = "linux")]
+impl Plugin for WaylandWindowPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(PreUpdate, mark_wayland_window);
+    }
+}
+
+/// Marks the primary window with [`common::structs::WaylandWindow`] when winit created it on
+/// Wayland, and downgrades exclusive fullscreen to borderless fullscreen because Wayland has no
+/// exclusive fullscreen mode. Runs in [`PreUpdate`] so settings and input systems in [`Update`]
+/// see the marker on the first frame.
+#[cfg(target_os = "linux")]
+fn mark_wayland_window(
+    mut commands: Commands,
+    mut windows: Query<
+        (Entity, &mut Window, &bevy::window::RawHandleWrapper),
+        (
+            With<bevy::window::PrimaryWindow>,
+            Added<bevy::window::RawHandleWrapper>,
+        ),
+    >,
+) {
+    for (entity, mut window, handle) in &mut windows {
+        if matches!(
+            handle.get_display_handle(),
+            winit::raw_window_handle::RawDisplayHandle::Wayland(_)
+        ) {
+            commands
+                .entity(entity)
+                .insert(common::structs::WaylandWindow);
+            if matches!(window.mode, bevy::window::WindowMode::Fullscreen(..)) {
+                window.mode = bevy::window::WindowMode::BorderlessFullscreen(
+                    bevy::window::MonitorSelection::Current,
+                );
+            }
+        }
+    }
 }

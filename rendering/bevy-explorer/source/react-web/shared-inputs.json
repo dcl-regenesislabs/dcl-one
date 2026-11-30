@@ -824,6 +824,10 @@
           "kind": "regular"
         },
         {
+          "name": "cefNativeBridge.test.ts",
+          "kind": "regular"
+        },
+        {
           "name": "console.ts",
           "kind": "regular"
         },
@@ -11397,7 +11401,7 @@
     },
     {
       "path": "library/explorer-core/lib/cefNativeBridge.ts",
-      "sha256": "e70b6a5c87803a9c91c027f7a67a45d8abc0fe62e41e50bdb193f17ece39b7a0"
+      "sha256": "6a2f14af78ce5bb1eb8da77881c15c8c06939533823bb2a5d200db323c4f7f15"
     },
     {
       "path": "library/explorer-core/lib/coiServiceWorker.ts",
@@ -11552,6 +11556,10 @@
       "sha256": "f4c584203d049e36917180a532aaaef6501d80dfe6a82d70224045239564d7d0"
     },
     {
+      "path": "library/explorer-core/test/cefNativeBridge.test.ts",
+      "sha256": "697529eccd49c818dcdd062de58730d3427f12392274fb446327d6b3ec5ace67"
+    },
+    {
       "path": "library/explorer-core/test/console.ts",
       "sha256": "1fde69a9041ff8bb7c2557b73cd60879a3f6e248da2886bf74dc74e343163f25"
     },
@@ -11613,7 +11621,7 @@
     },
     {
       "path": "library/explorer-core/test/hudAutomation.test.ts",
-      "sha256": "563915913305a645de635883a24b1fb59e9ddc4200c082ffd1dc9d7010f5204f"
+      "sha256": "773c348181ec1a049f827e805ebb4a82cc016dc1b00a3cef9af73fbaab65a637"
     },
     {
       "path": "library/explorer-core/test/hudScale.test.ts",
@@ -19850,6 +19858,21 @@
       "from": "library/explorer-core/test/bridgeClient.test.ts",
       "to": "library/explorer-core/engine/bridge.ts",
       "kind": "test:runtime"
+    },
+    {
+      "from": "library/explorer-core/test/cefNativeBridge.test.ts",
+      "to": "library/explorer-core/lib/cefNativeBridge.ts",
+      "kind": "native:dynamic"
+    },
+    {
+      "from": "library/explorer-core/test/cefNativeBridge.test.ts",
+      "to": "library/explorer-core/lib/cefNativeBridge.ts",
+      "kind": "production:dynamic"
+    },
+    {
+      "from": "library/explorer-core/test/cefNativeBridge.test.ts",
+      "to": "library/explorer-core/lib/cefNativeBridge.ts",
+      "kind": "test:dynamic"
     },
     {
       "from": "library/explorer-core/test/donatePlace.test.ts",
@@ -70579,6 +70602,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/explorer-core/test/bridgeClient.test.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/explorer-core/test/cefNativeBridge.test.ts",
       "kind": "type"
     },
     {

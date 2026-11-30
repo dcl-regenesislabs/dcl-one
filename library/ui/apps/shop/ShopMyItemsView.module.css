@@ -41,3 +41,35 @@
     min-height: 0;
   }
 }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 14px;
+}
+@media (max-width: 720px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.more {
+  display: flex;
+  justify-content: center;
+}
+.bids {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.bidControls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.bidHint {
+  margin: 0;
+  color: var(--dcl-neutrals-gray);
+  font-size: 13px;
+}

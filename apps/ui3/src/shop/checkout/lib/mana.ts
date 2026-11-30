@@ -12,8 +12,6 @@ import { readManaBalanceWei as readBalance } from "@shop/credits/mana-balance-qu
 import { shopChainReader, type ChainReader } from "../chain/rpc";
 import { ASSET_TYPE, type SignedTrade } from "../purchase/encoding";
 
-export { formatMana, manaWeiToNumber } from "@shop/checkout/lib/mana-format";
-
 const PPM = 1_000_000n;
 
 /** An address's MANA in wei on one chain (the settlement chain by default). */

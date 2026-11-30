@@ -126,16 +126,14 @@ describe("identityBindingFor", () => {
 });
 
 describe("authApiUrlFor", () => {
-  it("targets the auth-api fanout host, keeps the same-origin prefix on dev origins and lets AUTH_API_URL override", () => {
-    expect(authApiUrlFor("example.org")).toBe("https://auth-api.example.org");
-    expect(authApiUrlFor("Example.COM")).toBe("https://auth-api.example.com");
-    for (const host of ["localhost", "localhost:5173", "dev.example.org:5173", ""]) {
+  it("reaches the relay on the site's own /auth-api on every host, and lets AUTH_API_URL override", () => {
+    for (const host of ["dcl.dev", "decentraland.org", "Example.COM", "localhost", "localhost:5173", "dev.example.org:5173", ""]) {
       expect(authApiUrlFor(host), host).toBe("/auth-api");
     }
     expect(resolveAuthApiUrl("https://auth.example.com/", "app.example.com")).toBe(
       "https://auth.example.com",
     );
-    expect(resolveAuthApiUrl("  ", "example.org")).toBe("https://auth-api.example.org");
+    expect(resolveAuthApiUrl("  ", "example.org")).toBe("/auth-api");
     expect(resolveAuthApiUrl(undefined, "localhost:5173")).toBe("/auth-api");
   });
 });

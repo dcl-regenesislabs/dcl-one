@@ -99,7 +99,7 @@ describe("My items", () => {
     expect(document.body.textContent).not.toMatch(/credit/i);
     expect(listed.getByRole("link", { name: "Update price" })).toHaveAttribute("href", `/shop/token/${BOOK.collection}/105312/sell`);
     expect(listed.getByRole("link", { name: "Remove from sale" })).toHaveAttribute("href", `/shop/token/${BOOK.collection}/105312/cancel`);
-    fireEvent.click(screen.getByRole("button", { name: "On sale" }));
+    fireEvent.click(screen.getByRole("radio", { name: "On Sale" }));
     await waitFor(() => expect(m.shop.requests.some((r) => r.url.searchParams.get("isOnSale") === "true")).toBe(true));
   });
 
@@ -183,7 +183,7 @@ describe("My items", () => {
     const m = mountShop({ path: "/shop/my-items", who: "web3", routes: [nfts(), importable(0)] });
     const last = () => m.shop.requests.filter((r) => r.url.pathname.endsWith("/v1/nfts")).at(-1)!.url.searchParams;
     await screen.findAllByTestId("shop-asset-tile");
-    fireEvent.click(screen.getByRole("button", { name: "Not for sale" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Not for Sale" }));
     await waitFor(() => expect(last().get("isOnSale")).toBe("false"));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search your items" }), { target: { value: "hat" } });
     await waitFor(() => expect(last().get("search")).toBe("hat"));
@@ -213,7 +213,7 @@ describe("My items", () => {
     const m = mountShop({ path: "/shop/my-items?section=names", who: "web3", routes: [none, importable(0)] });
     expect(await screen.findByTestId("owned-empty")).toHaveTextContent("No NAMEs yet");
     // A status with no match is no match, not "no NAMEs".
-    fireEvent.click(screen.getByRole("button", { name: "On sale" }));
+    fireEvent.click(screen.getByRole("radio", { name: "On Sale" }));
     await waitFor(() => expect(screen.getByTestId("owned-empty")).toHaveTextContent("Nothing matches these filters"));
     expect(screen.getByTestId("owned-empty").querySelector("img")!.getAttribute("src")).toBe(salesEmptyArt);
     fireEvent.click(within(screen.getByTestId("owned-empty")).getByRole("button", { name: "Clear all" }));

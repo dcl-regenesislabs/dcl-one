@@ -359,7 +359,7 @@ describe("CLAIM_ASSET and REMOVE_RENTAL", () => {
 
 describe("the rentals API through the one Shop client", () => {
   it("reads listings and the price histogram from the signatures envelopes", async () => {
-    const { fetchRentalListings, fetchRentalListingPrices } = await import("./rentals");
+    const { fetchRentalListings, fetchRentalListingPrices } = await import("@shop/land/rentalListings");
     const client = stubClient({
       "GET /shop-api/v1/rentals-listings": { body: { ok: true, data: { results: [listing()], total: 1, page: 0, pages: 1, limit: 100 } } },
       "GET /shop-api/v1/rental-listings/prices": { body: { ok: true, data: { "1000000000000000000": 3 } } },

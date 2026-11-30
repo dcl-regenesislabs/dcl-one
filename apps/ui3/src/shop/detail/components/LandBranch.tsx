@@ -34,7 +34,7 @@ import {
   rentalEndDate,
   type RentalListing,
 } from "@shop/land/rentalTerms";
-import { fetchRentalListings } from "../../land/rentals";
+import { fetchRentalListings } from "@shop/land/rentalListings";
 import { fetchBidsByAsset } from "@shop/market/lib/api";
 import type { Bid, Sale } from "@shop/market/lib/api";
 import type { Tiles } from "@shop/land/tiles";
@@ -760,7 +760,7 @@ function RentalHistory({ contractAddress, tokenId }: { contractAddress: string; 
     (signal) =>
       fetchRentalListings(
         { contractAddresses: [contractAddress], tokenId, status: ["executed", "claimed"], limit: RENTALS_PER_PAGE, page: (page - 1) * RENTALS_PER_PAGE },
-        { signal },
+        { client: shopClient(), signal },
       ),
     { keepPrevious: true },
   );

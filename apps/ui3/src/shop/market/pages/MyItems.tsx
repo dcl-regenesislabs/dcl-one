@@ -6,11 +6,9 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from "react-router";
 
-import { Button, EmptyState, ShopMyItemsView, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, ShopOpenFilters, ShopCategoryFilter as CategoryFilter, ShopFilterSidebar, ShopFilterSection, ShopRarityFilter, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink, type ShopCardLinkProps } from "@dcl/one-ui";
+import { EmptyState, ShopMyItemsView, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, ShopOpenFilters, ShopCategoryFilter as CategoryFilter, ShopFilterSidebar, ShopInventoryFilters, ShopInventoryBids, ShopInventoryGrid, ShopInventorySearch, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink, type ShopCardLinkProps } from "@dcl/one-ui";
 import type { SortOption } from "@shop/discovery/lib/itemsGrid";
-import Icon from "../../discovery/components/Icon";
 import { CATEGORIES, SUBCAT_MAP, subCategoryLabel } from "@shop/discovery/lib/categories";
-import { RARITIES } from "@shop/discovery/lib/rarity";
 import itemsEmptyIllustration from "../../components/empty-art/items-empty.svg?url";
 import salesEmptyIllustration from "../../components/empty-art/sales-empty.svg?url";
 import { shopPath } from "@shop/route-pages";
@@ -185,81 +183,12 @@ function OwnedGrid({
   const what = SECTION_LABEL[section].toLowerCase();
   if (query.isPending) return <Loading label={`Loading your ${what}…`} />;
   if (query.isError) return <LoadFailure error={query.error} what={`Your ${what}`} onRetry={() => void query.refetch()} />;
-  if (items.length === 0) {
-    // As upstream's owned-empty: a "nothing on sale" grid is a listings state, not an empty backpack.
-    const icon = onSale ? salesEmptyIllustration : itemsEmptyIllustration;
-    let title = "Nothing here... yet!";
-    let subtitle = "Explore the Shop and find something awesome to make it yours.";
-    let action: ReactNode = (
-      <Button href={itemsHref} onClick={openItems} variant="secondary" size="md">
-        Explore Shop
-      </Button>
-    );
-    if (filtered) {
-      title = "Nothing matches these filters";
-      subtitle = "Try other filters, or clear them to see everything you own.";
-      action = (
-        <Button variant="secondary" size="md" onClick={onClear}>
-          Clear all
-        </Button>
-      );
-    } else if (section === "names") {
-      title = "No NAMEs yet";
-      subtitle = "Claim a unique NAME to stand out in Decentraland — it’ll appear here once it’s yours.";
-      action = null;
-    }
-    return (
-      <EmptyState
-        appearance="shop"
-        variant="card"
-        titleAs="h2"
-        data-testid="owned-empty"
-        icon={<img src={icon} alt="" />}
-        title={title}
-        subtitle={subtitle}
-        actions={action}
-      />
-    );
-  }
-  return (
-    <>
-      <div className="shop-grid mk-grid" data-testid="grid">
-        {items.map((asset) => (
-          <AssetTile key={asset.id} asset={asset} actions={marketplace ? <OwnedActions asset={asset} /> : undefined} />
-        ))}
-      </div>
-      {query.hasNextPage ? (
-        <div className="mk-more">
-          <Button size="md" variant="secondary" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
-            {query.isFetchingNextPage ? "Loading…" : "Load more"}
-          </Button>
-        </div>
-      ) : null}
-    </>
-  );
+  return <ShopInventoryGrid empty={items.length===0} emptyArt={onSale ? salesEmptyIllustration : itemsEmptyIllustration} names={section==="names"} filtered={filtered} onClear={onClear} itemsHref={itemsHref} openItems={openItems} hasMore={query.hasNextPage} loadingMore={query.isFetchingNextPage} onLoadMore={()=>void query.fetchNextPage()}>
+ {items.map(asset=><AssetTile key={asset.id} asset={asset} actions={marketplace ? <OwnedActions asset={asset}/> : undefined}/>)}
+ </ShopInventoryGrid>
 }
 
 function InventoryLink({href,...props}:ShopCardLinkProps) { return <Link to={href} {...props}/>; }
-
-function FilterGroup({ title, summary, defaultOpen = true, children }: { title: string; summary?: string; defaultOpen?: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(defaultOpen);
-  return <ShopFilterSection title={title} open={open} onToggle={() => setOpen(o=>!o)} summary={summary}>{children}</ShopFilterSection>;
-}
-
-/** from: shop@3a322cf9:app/src/pages/MyAssets.styles.ts (SearchBar): the page's own search, in the toolbar beside Sort By. */
-function MySearch({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="shop-myitems__search">
-      <Icon name="search" size={18} />
-      <input type="search" value={value} placeholder="Search your items" aria-label="Search your items" onChange={(e) => onChange(e.target.value)} />
-      {value ? (
-        <button type="button" aria-label="Clear search" onClick={() => onChange("")}>
-          <Icon name="close" size={12} />
-        </button>
-      ) : null}
-    </div>
-  );
-}
 
 export function BidsSection({ address, bidId = null }: { address: string; bidId?: string | null }) {
   const [tab, setTab] = useState<"received" | "made">("received");
@@ -280,25 +209,7 @@ export function BidsSection({ address, bidId = null }: { address: string; bidId?
   }, [query.data, tab, archived, showArchived]);
 
   return (
-    <div className="mk-section" aria-label="Bids">
-      <div className="mk-tabs" role="tablist" aria-label="Bids">
-        {(["received", "made"] as const).map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} className="mk-tab" onClick={() => setTab(t)}>
-            {t === "received" ? "Received" : "Made"}
-          </button>
-        ))}
-        {tab === "received" ? (
-          <label className="mk-inline-check">
-            <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> Show archived
-          </label>
-        ) : null}
-      </div>
-      <p className="mk-hint">Bids are paid in MANA. Accepting one sends your item to the bidder and the MANA to you.</p>
-      {bidId && query.data && !linked ? (
-        <p className="mk-note" role="status" data-testid="shop-bid-from-link">
-          The bid from your link is no longer open.
-        </p>
-      ) : null}
+    <ShopInventoryBids tab={tab} onTab={setTab} archived={showArchived} onArchived={setShowArchived} missingBid={!!bidId && !!query.data && !linked}>
       {query.isPending ? (
         <Loading label="Loading bids…" />
       ) : query.isError ? (
@@ -312,7 +223,7 @@ export function BidsSection({ address, bidId = null }: { address: string; bidId?
           ))}
         </ul>
       )}
-    </div>
+    </ShopInventoryBids>
   );
 }
 
@@ -367,26 +278,7 @@ function OwnedMain({
     ...(showRarity && subCategory ? [{ key: "sub", label: subCategoryLabel(subCategory), onRemove: () => onSubCategory(null) }] : []),
   ];
 
-  const filters = (
-    <>
-      {showRarity ? (
-        <FilterGroup title="Rarity" defaultOpen={false} summary={RARITIES.filter((r) => rarities.includes(r)).join(", ")}>
-          <ShopRarityFilter rarities={rarities} onToggle={toggleRarity} />
-        </FilterGroup>
-      ) : null}
-      <FilterGroup title="Status" summary={status === "all" ? "" : STATUS_LABEL[status]}>
-        <div role="group" aria-label="Status">
-          {(["all", "on_sale", "not_for_sale"] as Status[]).map((s) => (
-            <button key={s} type="button" className="shop-myitems__radio" aria-pressed={status === s} onClick={() => setStatus(s)}>
-              <span className="shop-myitems__dot" aria-hidden />
-              <span>{STATUS_LABEL[s]}</span>
-            </button>
-          ))}
-        </div>
-      </FilterGroup>
-    </>
-  );
-
+  const filters=<ShopInventoryFilters rarities={rarities} showRarity={showRarity} onRarity={toggleRarity} status={status} onStatus={setStatus} statusLabel={STATUS_LABEL[status]}/>;
   return (
     <BrowseLayout sidebar={renderSidebar(filters)} open={filtersOpen} onClose={() => setFiltersOpen(false)} testId="my-items-browse">
       <ImportNudge address={address} />
@@ -401,7 +293,7 @@ function OwnedMain({
         onOpenFilters={() => setFiltersOpen(true)}
         chips={chips}
         onClearChips={clearChips}
-        search={<MySearch value={searchInput} onChange={setSearchInput} />}
+        search={<ShopInventorySearch value={searchInput} onChange={setSearchInput} />}
       />
       <OwnedGrid section={section} owned={owned} onSale={status === "on_sale"} filtered={filtered} onClear={clearAll} />
     </BrowseLayout>

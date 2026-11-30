@@ -39,3 +39,9 @@ export {
 } from './ShopCollection'
 export { ShopFavoriteLists, ShopFavoritesView, ShopSavedItems } from './ShopFavorites'
 export { ShopCategoryGlyph } from './ShopCategoryGlyph'
+export {
+  ShopInventoryBids,
+  ShopInventoryFilters,
+  ShopInventoryGrid,
+  ShopInventorySearch
+} from './ShopInventory'

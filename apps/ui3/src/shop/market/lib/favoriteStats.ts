@@ -2,7 +2,6 @@
 //       webapp/src/modules/favorites/sagas.ts
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
-import type { ShopClient } from "@shop/api/shop";
 import { readFavoriteStats, type FavoriteStats } from "@shop/market/lib/favorites";
 import { shopClient } from "../../api/host";
 
@@ -11,14 +10,12 @@ const STATS_BATCH_SIZE = 50;
 type StatsWaiter = { resolve: (stats: FavoriteStats) => void; reject: (error: unknown) => void };
 const statsPending = new Map<string, Map<string, StatsWaiter[]>>();
 let statsFlush: ReturnType<typeof setTimeout> | null = null;
-let statsClient: ShopClient | undefined;
 
 /**
  * Upstream `fetchFavoriteStats`: how many accounts saved an item and whether `address` did. Asks made in
  * one short window leave as one `GET /v1/picks/stats` per 50 keys; a missing row means zero saves.
  */
-export function fetchFavoriteStats(itemKey: string, address?: string | null, c?: ShopClient): Promise<FavoriteStats> {
-  statsClient = c ?? statsClient;
+export function fetchFavoriteStats(itemKey: string, address?: string | null): Promise<FavoriteStats> {
   const group = address?.toLowerCase() ?? "";
   return new Promise<FavoriteStats>((resolve, reject) => {
     let keys = statsPending.get(group);
@@ -37,8 +34,6 @@ async function flushFavoriteStats(): Promise<void> {
   statsFlush = null;
   const groups = [...statsPending];
   statsPending.clear();
-  const c = statsClient;
-  statsClient = undefined;
   await Promise.all(
     groups.flatMap(([address, keys]) => {
       const all = [...keys.keys()];
@@ -46,7 +41,7 @@ async function flushFavoriteStats(): Promise<void> {
       for (let i = 0; i < all.length; i += STATS_BATCH_SIZE) chunks.push(all.slice(i, i + STATS_BATCH_SIZE));
       return chunks.map(async (chunk) => {
         try {
-          const byId = await readFavoriteStats(c ?? shopClient(), chunk, address);
+          const byId = await readFavoriteStats(shopClient(), chunk, address);
           for (const key of chunk) keys.get(key)?.forEach((w) => w.resolve(byId.get(key) ?? { count: 0, pickedByUser: false }));
         } catch (error) {
           for (const key of chunk) keys.get(key)?.forEach((w) => w.reject(error));

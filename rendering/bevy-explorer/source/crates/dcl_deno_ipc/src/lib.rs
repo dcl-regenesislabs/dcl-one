@@ -35,8 +35,9 @@ const MAX_FRAME_BYTES: u64 = 1024 * 1024 * 1024;
 const FRAME_PREALLOCATION_BYTES: u64 = 1024 * 1024;
 // reply channels one scene host may hold open at once, across all its scenes
 const MAX_HOST_IPC_CHANNELS: usize = 65536;
-/// Reply channels one scene may hold open at once. The scene host ends a scene over it, so that
-/// sixteen scenes at their limit fill a host's.
+// Leave room for HUD requests when scenes share the host with the system scene.
+const RESERVED_SYSTEM_IPC_CHANNELS: usize = 4096;
+/// Reply channels one scene may hold open at once.
 pub const MAX_SCENE_IPC_CHANNELS: usize = 4096;
 // decoding recurses on the engine's stack, and scene RPC parameters are arbitrary JSON
 const MAX_DECODE_DEPTH: usize = 32;
@@ -63,29 +64,43 @@ static REJECTED_HOST_MESSAGES: AtomicU64 = AtomicU64::new(0);
 /// [`MAX_SCENE_IPC_CHANNELS`] ends alone instead of taking its host over the engine's limit.
 #[derive(Default)]
 pub struct SceneChannels {
-    owners: std::collections::HashMap<u64, u64>,
+    owners: std::collections::HashMap<u64, Option<u64>>,
     open: std::collections::HashMap<u64, usize>,
     ended: std::collections::HashSet<u64>,
 }
 
 impl SceneChannels {
     /// Records the channels a response of `scene` opened. False, recording nothing, when that
-    /// would take the scene over its limit.
+    /// would take the scene or its host over the limit for scene responses.
     pub fn open(&mut self, scene: u64, ids: std::ops::Range<u64>) -> bool {
         let open = self.open.get(&scene).copied().unwrap_or(0);
         let opened = ids.end.saturating_sub(ids.start) as usize;
-        if open + opened > MAX_SCENE_IPC_CHANNELS {
+        if opened == 0 {
+            return true;
+        }
+        if open + opened > MAX_SCENE_IPC_CHANNELS
+            || self.owners.len() + opened > MAX_HOST_IPC_CHANNELS - RESERVED_SYSTEM_IPC_CHANNELS
+        {
             return false;
         }
-        if opened > 0 {
-            self.open.insert(scene, open + opened);
-            self.owners.extend(ids.map(|id| (id, scene)));
-        }
+        self.open.insert(scene, open + opened);
+        self.owners.extend(ids.map(|id| (id, Some(scene))));
         true
     }
 
+    /// Records reply channels for a system API message within the host's total limit.
+    pub fn open_system(&mut self, ids: std::ops::Range<u64>) -> bool {
+        let opened = ids.end.saturating_sub(ids.start) as usize;
+        if self.owners.len() + opened > MAX_HOST_IPC_CHANNELS {
+            return false;
+        }
+        self.owners.extend(ids.map(|id| (id, None)));
+        true
+    }
+
+    /// Releases capacity after the engine acknowledges dropping its sender.
     pub fn close(&mut self, id: u64) {
-        let Some(scene) = self.owners.remove(&id) else {
+        let Some(Some(scene)) = self.owners.remove(&id) else {
             return;
         };
         if let Some(open) = self.open.get_mut(&scene) {
@@ -96,20 +111,13 @@ impl SceneChannels {
         }
     }
 
-    /// Marks the scene ended and returns the channels it still holds, which the caller closes.
+    /// Marks the scene ended and returns the channels the caller should ask the engine to close.
     pub fn end(&mut self, scene: u64) -> Vec<u64> {
         self.ended.insert(scene);
-        self.open.remove(&scene);
-        let held: Vec<u64> = self
-            .owners
+        self.owners
             .iter()
-            .filter(|(_, owner)| **owner == scene)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in &held {
-            self.owners.remove(id);
-        }
-        held
+            .filter_map(|(&id, &owner)| (owner == Some(scene)).then_some(id))
+            .collect()
     }
 
     pub fn is_ended(&self, scene: u64) -> bool {

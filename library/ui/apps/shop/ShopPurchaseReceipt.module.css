@@ -262,7 +262,7 @@
   font-weight: 600;
 }
 
-.creator :global(.shop-badge) {
+.creator [data-creator-badge] {
   position: relative;
   z-index: 1;
   display: inline-flex;
@@ -271,11 +271,11 @@
   text-decoration: none;
 }
 
-.creator :global(.shop-badge__avatar) {
+.creator [data-creator-avatar] {
   display: none;
 }
 
-.creator :global(.shop-badge__name) {
+.creator [data-creator-name] {
   color: inherit;
   font-size: 13px;
 }

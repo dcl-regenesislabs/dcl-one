@@ -1,6 +1,6 @@
 /* from: shop@2d3bf62:app/src/components/CollectionHero/CollectionHero.styles.ts;
    shop@94584a5c:app/src/components/CreatorBadge/badge.styles.ts */
-.shop-hero {
+.hero {
   position: relative;
   display: flex;
   align-items: center;
@@ -10,7 +10,7 @@
   border-radius: 12px;
   overflow: hidden;
 }
-.shop-hero__cover {
+.cover {
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -18,19 +18,19 @@
   background-size: cover;
   background-position: center;
 }
-.shop-hero__cover::after {
-  content: "";
+.cover::after {
+  content: '';
   position: absolute;
   inset: 0;
   background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0.55) 100%);
 }
-.shop-hero__title {
+.title {
   position: relative;
   z-index: 1;
   margin: 0;
   padding: 32px 24px;
   text-align: center;
-  color: #fff;
+  color: var(--dcl-neutrals-white);
   font-size: 40px;
   font-weight: 800;
   line-height: 1.2;
@@ -39,36 +39,41 @@
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
 }
 @media (max-width: 768px) {
-  .shop-hero { min-height: 140px; }
-  .shop-hero__title { padding: 24px 16px; font-size: 26px; }
+  .hero {
+    min-height: 140px;
+  }
+  .title {
+    padding: 24px 16px;
+    font-size: 26px;
+  }
 }
-.shop-badge__avatar img {
+.avatar img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.shop-badge {
+.badge {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--ui-text);
+  color: var(--dcl-neutrals-snow);
   text-decoration: none;
   font-weight: 600;
   min-width: 0;
 }
-.shop-badge__avatar {
+.avatar {
   width: 28px;
   height: 28px;
   flex: none;
   border-radius: 50%;
   overflow: hidden;
-  background: var(--ui-raised);
+  background: var(--dcl-neutrals-onix);
 }
-.shop-badge__name {
+.name {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-a.shop-badge:hover .shop-badge__name {
+a.badge:hover .name {
   text-decoration: underline;
 }

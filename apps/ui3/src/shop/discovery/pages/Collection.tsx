@@ -7,16 +7,13 @@
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 
-import { Button, EmptyState, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
+import { Button, EmptyState, ShopCollectionHero, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "../../routes";
 import { fetchCatalogItems, fetchCollection } from "@shop/discovery/api";
 import AssetCard from "../components/AssetCard";
 import Filters from "../components/Filters";
 import { SORTS, STATUSES, type FilterStatus } from "@shop/discovery/lib/itemsGrid";
-import { CollectionHero } from "../components/Hero";
-
-
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useProfile, useScrollTopOnChange, useSeo, useUrlFilters } from "../hooks";
 import { t } from "@shop/discovery/intl";
@@ -102,7 +99,7 @@ export default function Collection() {
         <span aria-hidden>/</span>
         <span aria-current="page">{title}</span>
       </nav>
-      <CollectionHero name={title} cover={store.data?.cover || defaultCover} />
+      <ShopCollectionHero name={title} cover={store.data?.cover || defaultCover} />
       <BrowseLayout
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}

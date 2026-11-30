@@ -489,7 +489,7 @@ describe("a LAND legacy order, bought from its token page", () => {
           <ItemDetailRoute />
         </ShopHarness>,
       );
-      const buy = await screen.findByTestId("cta-buy");
+      const buy = await within(await screen.findByTestId("land-sale-box")).findByRole("button", { name: /buy/i });
       await waitFor(() => expect(buy).toBeEnabled());
       fireEvent.click(buy);
       const dialog = await screen.findByTestId("legacy-order-buy");
@@ -528,7 +528,7 @@ describe("a LAND legacy order, bought from its token page", () => {
           <ItemDetailRoute />
         </ShopHarness>,
       );
-      const buy = await screen.findByTestId("cta-buy");
+      const buy = await within(await screen.findByTestId("land-sale-box")).findByRole("button", { name: /buy/i });
       await waitFor(() => expect(buy).toBeEnabled());
       fireEvent.click(buy);
       const dialog = await screen.findByTestId("legacy-order-buy");

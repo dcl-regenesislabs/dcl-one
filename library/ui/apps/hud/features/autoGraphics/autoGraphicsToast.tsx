@@ -10,11 +10,11 @@ import { dismissToast, showToast } from '../../design'
 
 export const AUTO_GRAPHICS_TOAST_KEY = 'autoGraphics'
 export const AUTO_GRAPHICS_TITLE = 'Graphics lowered to keep things smooth'
-export const AUTO_GRAPHICS_REASSURANCE = "Your saved settings haven't changed. You can turn off Auto Graphics in Settings."
+const AUTO_GRAPHICS_REASSURANCE = "Your saved settings haven't changed. You can turn off Auto Graphics in Settings."
 /** How long the toast stays when the player does nothing. */
 export const AUTO_GRAPHICS_TOAST_MS = 15_000
 /** The Settings tab that holds the Auto Graphics setting. */
-export const AUTO_GRAPHICS_SETTINGS_TAB = 'Performance'
+const AUTO_GRAPHICS_SETTINGS_TAB = 'Performance'
 
 /** What changed, such as "Shadows off · Resolution 70% · Bloom off": only the parts that apply. */
 export function autoGraphicsSummary(notice: AutoGraphicsNotice): string {
@@ -26,7 +26,7 @@ export function autoGraphicsSummary(notice: AutoGraphicsNotice): string {
 }
 
 /** Show the toast for a notice; `openSettings` opens Settings on the Performance tab. */
-export function showAutoGraphicsToast(notice: AutoGraphicsNotice, openSettings: () => void): void {
+function showAutoGraphicsToast(notice: AutoGraphicsNotice, openSettings: () => void): void {
   const summary = autoGraphicsSummary(notice)
   showToast(
     <>

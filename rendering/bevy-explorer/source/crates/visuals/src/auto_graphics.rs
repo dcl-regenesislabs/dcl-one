@@ -120,6 +120,8 @@ struct Controller {
     /// The frame time the display is taken to hold frames to, learned where its refresh is not
     /// known; 0 until then.
     display_ms: f32,
+    /// The spread of the reading a lowering trial started from.
+    trial_spread: f32,
 }
 
 impl Controller {
@@ -137,6 +139,7 @@ impl Controller {
             higher_hold_until: 0.0,
             higher_hold_seconds: FIRST_HOLD_SECONDS,
             display_ms: 0.0,
+            trial_spread: 0.0,
         }
     }
 
@@ -184,7 +187,7 @@ impl Controller {
 
     fn decide(&mut self, now: f64, frame_ms: f32, cpu_ms: f32, spread: f32, limits: Limits) {
         if !limits.refresh_known {
-            self.learn_display_rate(frame_ms, spread, limits.target_ms);
+            self.clear_display_rate(frame_ms);
         }
         // a target the display cannot reach is not one to lower graphics for
         let limits = Limits {
@@ -201,6 +204,7 @@ impl Controller {
                         from_steps: self.steps,
                         from_ms: frame_ms,
                     };
+                    self.trial_spread = spread;
                     self.set_steps(self.steps - 1, now);
                 } else if self.steps < limits.ceiling_steps && now >= self.higher_hold_until {
                     self.phase = Phase::TryingHigher { from_ms: frame_ms };
@@ -216,8 +220,8 @@ impl Controller {
                         from_steps,
                         from_ms,
                     };
-                } else {
-                    self.lower_further(now, from_steps, from_ms);
+                } else if self.lower_further(now, from_steps, from_ms) && !limits.refresh_known {
+                    self.learn_display_rate(from_ms, limits.target_ms);
                 }
             }
             Phase::Confirming {
@@ -233,8 +237,8 @@ impl Controller {
                         self.higher_hold_seconds
                     };
                     self.higher_hold_until = now + hold;
-                } else {
-                    self.lower_further(now, from_steps, from_ms);
+                } else if self.lower_further(now, from_steps, from_ms) && !limits.refresh_known {
+                    self.learn_display_rate(from_ms, limits.target_ms);
                 }
             }
             Phase::TryingHigher { from_ms } => {
@@ -254,42 +258,47 @@ impl Controller {
         }
     }
 
-    /// Where the display's refresh is not known: a steady frame pinned at a common refresh
-    /// period and over the target is taken as the display's rate, which lowering graphics cannot
-    /// beat. A later frame clearly shorter than that period shows the display is faster.
-    fn learn_display_rate(&mut self, frame_ms: f32, spread: f32, target_ms: f32) {
-        if self.display_ms > 0.0 {
-            if frame_ms < self.display_ms * (1.0 - REFRESH_TOLERANCE) {
-                self.display_ms = 0.0;
-            }
-            return;
-        }
+    /// Where the display's refresh is not known: a frame pinned at a common refresh period and
+    /// over the target, that a full descent of the ladder did not shorten, is taken as the
+    /// display's rate, which lowering graphics cannot beat. (A frame on every second refresh of a
+    /// faster display looks the same until a lower rung moves it, so the descent comes first.)
+    fn learn_display_rate(&mut self, frame_ms: f32, target_ms: f32) {
         let pinned = REFRESH_PERIODS_HZ
             .iter()
             .any(|hz| (frame_ms * hz / 1000.0 - 1.0).abs() <= REFRESH_TOLERANCE);
-        if self.phase == Phase::Steady
+        if self.display_ms == 0.0
             && frame_ms > target_ms * OVER_TARGET
             && pinned
-            && spread <= PINNED_SPREAD
+            && self.trial_spread <= PINNED_SPREAD
         {
             self.display_ms = frame_ms;
         }
     }
 
+    /// A later frame clearly shorter than the learned period shows the display is faster.
+    fn clear_display_rate(&mut self, frame_ms: f32) {
+        if self.display_ms > 0.0 && frame_ms < self.display_ms * (1.0 - REFRESH_TOLERANCE) {
+            self.display_ms = 0.0;
+        }
+    }
+
     /// The rung on trial did not help: the next lower one, or back to where the trial started
-    /// at the bottom of the ladder, with a hold before the next trial.
-    fn lower_further(&mut self, now: f64, from_steps: i32, from_ms: f32) {
+    /// at the bottom of the ladder, with a hold before the next trial. Returns whether the trial
+    /// went back, having tried every rung.
+    fn lower_further(&mut self, now: f64, from_steps: i32, from_ms: f32) -> bool {
         if self.steps > 0 {
             self.phase = Phase::TryingLower {
                 from_steps,
                 from_ms,
             };
             self.set_steps(self.steps - 1, now);
+            false
         } else {
             self.phase = Phase::Steady;
             self.set_steps(from_steps, now);
             self.lower_hold_until = now + self.lower_hold_seconds;
             self.lower_hold_seconds = (self.lower_hold_seconds * 2.0).min(LONGEST_HOLD_SECONDS);
+            true
         }
     }
 
@@ -415,6 +424,29 @@ fn target_frame_ms(
     1000.0 / fps.max(1) as f32
 }
 
+/// Whether to tell the player of a lower rung, and the lowest rung announced afterwards. The
+/// message is raised once the controller has stayed on a rung below the last announced one for
+/// [`ANNOUNCE_AFTER_SECONDS`]. A kept climb to the top rung starts over (the player's own
+/// settings are back in effect); the trial of the top rung does not, since a failed one only
+/// returns to a rung that was already announced.
+fn announce_rule(
+    announced: i32,
+    steps: i32,
+    ceiling_steps: i32,
+    phase: Phase,
+    settled_seconds: Option<f64>,
+) -> (bool, i32) {
+    if steps == ceiling_steps && phase == Phase::Steady {
+        return (false, steps);
+    }
+    if steps < announced && settled_seconds.is_some_and(|seconds| seconds >= ANNOUNCE_AFTER_SECONDS)
+    {
+        (true, steps)
+    } else {
+        (false, announced)
+    }
+}
+
 /// Feeds the controller the previous frame and writes its rung into `SessionGraphics::auto`. The
 /// setting being off, or a host's session render scale, stops it and gives the player's settings
 /// back; it starts again from the top of the ladder.
@@ -483,15 +515,14 @@ fn auto_adjust_graphics(
     } else if running.settled.is_none_or(|(_, rung)| rung != steps) {
         running.settled = Some((now, steps));
     }
-    if steps == limits.ceiling_steps {
-        running.announced = steps;
-    }
-    let announce = running.settled.is_some_and(|(since, _)| {
-        now - since >= ANNOUNCE_AFTER_SECONDS && steps < running.announced
-    });
-    if announce {
-        running.announced = steps;
-    }
+    let (announce, announced) = announce_rule(
+        running.announced,
+        steps,
+        limits.ceiling_steps,
+        running.controller.phase(),
+        running.settled.map(|(since, _)| now - since),
+    );
+    running.announced = announced;
     if announce {
         notices.write(AutoGraphicsRaised(rung));
     }
@@ -667,8 +698,9 @@ mod tests {
     }
 
     #[test]
-    fn frames_pinned_at_an_unknown_display_rate_are_at_target() {
-        // a 60 Hz display behind a target of 144 fps, refresh not known: nothing to lower for
+    fn frames_pinned_at_an_unknown_display_rate_are_at_target_after_a_descent_that_did_not_help() {
+        // a 60 Hz display behind a target of 144 fps, refresh not known: every rung is tried
+        // once, none shortens the frame, and nothing is tried again after
         let web = Limits {
             target_ms: 1000.0 / 144.0,
             refresh_known: false,
@@ -676,13 +708,74 @@ mod tests {
         };
         let mut controller = Controller::new(10);
         let mut now = 0.0;
+        let mut lowest = 10;
         while now < 60.0 {
             now += 1.0 / 60.0;
-            controller.frame(now, 16.67, 8.0, web);
+            lowest = lowest.min(controller.frame(now, 16.67, 8.0, web));
         }
+        assert_eq!(lowest, 0);
         assert_eq!(
             (controller.steps(), controller.phase()),
             (10, Phase::Steady)
+        );
+        while now < 300.0 {
+            now += 1.0 / 60.0;
+            assert_eq!(controller.frame(now, 16.67, 8.0, web), 10, "at {now:.1} s");
+            assert_eq!(controller.phase(), Phase::Steady);
+        }
+    }
+
+    #[test]
+    fn a_frame_on_every_second_refresh_of_a_faster_display_is_lowered_for() {
+        // 33.3 ms on a 120 Hz display falls to 16.67 ms once the scale is low enough
+        let web = Limits {
+            target_ms: 1000.0 / 120.0,
+            refresh_known: false,
+            ..LIMITS
+        };
+        let mut controller = Controller::new(10);
+        let mut now = 0.0;
+        while now < 40.0 {
+            let frame_ms = if controller.steps() > 5 { 16.67 } else { 8.33 };
+            now += f64::from(frame_ms) / 1000.0;
+            controller.frame(now, frame_ms, 4.0, web);
+        }
+        assert_eq!((controller.steps(), controller.phase()), (5, Phase::Steady));
+    }
+
+    #[test]
+    fn a_failed_trial_of_the_top_rung_raises_no_second_notice() {
+        let top = 5;
+        let steady = Phase::Steady;
+        let trying = Phase::TryingHigher { from_ms: 20.0 };
+        // settled on the rung below the top: announced once
+        assert_eq!(
+            announce_rule(top, 4, top, steady, Some(ANNOUNCE_AFTER_SECONDS)),
+            (true, 4)
+        );
+        // the trial of the top rung, which fails and returns to the rung announced already
+        assert_eq!(announce_rule(4, top, top, trying, None), (false, 4));
+        assert_eq!(
+            announce_rule(4, 4, top, steady, Some(ANNOUNCE_AFTER_SECONDS)),
+            (false, 4)
+        );
+    }
+
+    #[test]
+    fn a_kept_climb_to_the_top_rung_and_a_later_drop_raise_a_notice() {
+        let top = 5;
+        assert_eq!(
+            announce_rule(4, top, top, Phase::Steady, Some(30.0)),
+            (false, top)
+        );
+        assert_eq!(
+            announce_rule(top, 4, top, Phase::Steady, Some(ANNOUNCE_AFTER_SECONDS)),
+            (true, 4)
+        );
+        // not before the rung has held
+        assert_eq!(
+            announce_rule(top, 4, top, Phase::Steady, Some(1.0)),
+            (false, top)
         );
     }
 

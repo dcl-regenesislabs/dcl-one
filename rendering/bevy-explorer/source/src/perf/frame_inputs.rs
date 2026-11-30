@@ -73,7 +73,6 @@ impl FrameInputs {
                 world_held: false,
                 realm_connected: false,
                 out_of_world: None,
-                focus_paused: None,
             },
             hud_main_thread_cost_window: None,
             last_hud_main_thread_cost_window: None,
@@ -92,9 +91,6 @@ pub struct SessionSignals {
     pub realm_connected: bool,
     /// The primary user's `OutOfWorld`; `None` without a primary user.
     pub out_of_world: Option<bool>,
-    /// `ViewportInactive` while the web viewport is inactive, else `WindowUnfocused` while the
-    /// client window lacks focus; `None` otherwise.
-    pub focus_paused: Option<SamplingPausedReason>,
 }
 
 /// Fills [`FrameInputs`] from every source. Runs after `TimeSystem` and after the client window
@@ -155,7 +151,6 @@ pub(crate) fn collect_frame_inputs_system(
         world_held: world_hold.is_some(),
         realm_connected: realm.as_ref().is_some_and(|realm| realm.connected),
         out_of_world: player.single().ok(),
-        focus_paused,
     };
     inputs.hud_main_thread_cost_window = hud_main_thread_cost_window;
     if hud_main_thread_cost_window.is_some() {

@@ -13370,7 +13370,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/autoGraphics/autoGraphicsToast.tsx",
-      "sha256": "f972513ee5739cc99dbafc1b1dd6b1f1e67cfa9272992a7b0b9084a4bc7d643c"
+      "sha256": "6571ed902f65cae98c6a58f960e76202b066b6dc49d4bd4a124476eb8e6870a0"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackModal.module.css",
@@ -14450,7 +14450,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/settings/SettingsPanel.tsx",
-      "sha256": "db29824d7f3cbd4a453f144644030dd8e04fbcc42a16a402022fe5ccc2114140"
+      "sha256": "12e4bbffe2a61071a49c1f41ea01d3a615e824158606365df5844fdb10105073"
     },
     {
       "path": "library/ui/apps/hud/features/settings/askBeforeLeaving.ts",
@@ -14458,7 +14458,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/settings/settingsTab.ts",
-      "sha256": "366e4a00a3c3112fbb99f877abc2d1ac2dc821d617e10a99c7a299526eb16124"
+      "sha256": "c29ac24ed51848c65929d4ae1f9254ea2b969d47c57aed8e5f53d16f42d374db"
     },
     {
       "path": "library/ui/apps/hud/features/shop/ShopPage.module.css",
@@ -14810,7 +14810,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/autoGraphics.test.tsx",
-      "sha256": "9aafb70965538466c6d64518e2d754319bf7f0d7f388cef9c3436182719c9be0"
+      "sha256": "9811ad09614b5fa8fb8e391f13012ef758d0141bcc83c71f983274f49142570c"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/avatarPreview.test.tsx",
@@ -15230,7 +15230,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/settings.clicks.test.tsx",
-      "sha256": "47c802de5a22d781004eeafc2fd824931865f1a39012ff26e64e4a694a136645"
+      "sha256": "ebff01bc8942e32ebcc643e9c0a5dd1890c72409bd272ebdc053874669647e20"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/settings.test.tsx",
@@ -52278,6 +52278,21 @@
     {
       "from": "library/ui/apps/hud/test/hosted/settings.clicks.test.tsx",
       "to": "library/ui/apps/hud/features/settings/SettingsPanel.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/settings.clicks.test.tsx",
+      "to": "library/ui/apps/hud/features/settings/settingsTab.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/settings.clicks.test.tsx",
+      "to": "library/ui/apps/hud/features/settings/settingsTab.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/settings.clicks.test.tsx",
+      "to": "library/ui/apps/hud/features/settings/settingsTab.ts",
       "kind": "test:runtime"
     },
     {

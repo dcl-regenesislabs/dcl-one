@@ -317,6 +317,8 @@ impl Plugin for SettingBridgePlugin {
                 // the session's lowered settings (Auto Graphics) apply like the player's own
                 apply_settings
                     .run_if(resource_changed::<AppConfig>.or(resource_changed::<SessionGraphics>)),
+                // only the player's settings are saved, not the session's lowered ones
+                save_config.run_if(resource_changed::<AppConfig>),
                 refresh_settings.run_if(resource_changed::<AppConfig>),
                 apply_session_grass,
             )
@@ -646,8 +648,10 @@ fn apply_settings(world: &mut World) {
             schedule.0.run(world);
         },
     );
+}
 
-    platform::write_config_file(world.resource::<AppConfig>());
+fn save_config(config: Res<AppConfig>) {
+    platform::write_config_file(&*config);
 }
 
 #[derive(Resource, Default)]

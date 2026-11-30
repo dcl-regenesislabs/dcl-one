@@ -17,6 +17,7 @@ const scenario = spec(import.meta.url)
 
 const TOAST_SETTINGS: Selector = { name: 'Open graphics settings', role: 'button' }
 const PERFORMANCE_TAB: Selector = { name: 'Performance', role: 'tab' }
+const GRAPHICS_TAB: Selector = { name: 'Graphics', role: 'tab' }
 const AUTO_GRAPHICS: Selector = { name: 'Auto Graphics', role: 'switch' }
 const TIMEOUT_MS = 20_000
 /** How long one sample message is given to reach the toast before it is raised again: the relay
@@ -36,6 +37,15 @@ async function setAutoGraphics(explorer: Explorer, on: boolean): Promise<void> {
   const control = await explorer.hud.waitActionable(AUTO_GRAPHICS, TIMEOUT_MS)
   if (control.checked !== on) await explorer.hud.click(AUTO_GRAPHICS)
   await until(() => enabled(explorer), (now) => now === on, { timeoutMs: TIMEOUT_MS, what: `Auto Graphics to be ${on ? 'on' : 'off'}` })
+  // leave another tab as the last one used, so the toast has to switch the page to Performance itself
+  await explorer.hud.click(GRAPHICS_TAB)
+  await closePage(explorer, 'settings')
+}
+
+/** Open the Settings page on the Graphics tab and close it, so Graphics is the last tab used. */
+async function leaveGraphicsTab(explorer: Explorer): Promise<void> {
+  await openWithKey(explorer, 'settings')
+  await explorer.hud.click(GRAPHICS_TAB)
   await closePage(explorer, 'settings')
 }
 
@@ -46,6 +56,7 @@ scenario('the message offers Settings, which opens the Performance tab', async (
     if (wasOn && !(await enabled(explorer))) await setAutoGraphics(explorer, true)
   })
   if (wasOn) await setAutoGraphics(explorer, false)
+  else await leaveGraphicsTab(explorer)
   // a message from before the switch goes by itself, within the toast's 15 s
   await explorer.hud.waitHidden(TOAST_SETTINGS, TIMEOUT_MS)
 

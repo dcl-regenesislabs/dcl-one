@@ -3,7 +3,7 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { renderSession, enterAsGuest } from '../harness'
 import { ToastHost, dismissToast } from '../../design'
-import { getSettingsTab, setSettingsTab } from '../../features/settings/settingsTab'
+import { getSettingsTab, setSettingsTab, subscribeSettingsTab } from '../../features/settings/settingsTab'
 import {
   AUTO_GRAPHICS_TITLE,
   AUTO_GRAPHICS_TOAST_KEY,
@@ -58,6 +58,21 @@ describe('auto graphics domain', () => {
     act(() => h.session().settings.openOn('Audio'))
     expect(h.session().settings.open).toBe(true)
     expect(getSettingsTab()).toBe('Audio')
+  })
+})
+
+describe('the settings tab store', () => {
+  it('tells subscribers about a change, once, until they stop listening', () => {
+    const listener = vi.fn()
+    const stop = subscribeSettingsTab(listener)
+    setSettingsTab('Performance')
+    setSettingsTab('Performance')
+    expect(listener).toHaveBeenCalledTimes(1)
+    setSettingsTab(null)
+    expect(listener).toHaveBeenCalledTimes(2)
+    stop()
+    setSettingsTab('Audio')
+    expect(listener).toHaveBeenCalledTimes(2)
   })
 })
 

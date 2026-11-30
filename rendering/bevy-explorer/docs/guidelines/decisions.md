@@ -229,9 +229,11 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   a known blind band: the CPU side counts as most of the frame from 85% of it, and on the web the
   scene loop expands to fill about one target frame when scenes are busy, so frames between roughly
   1.10 and 1.18 times the target can read as CPU-bound and are not acted on. Where the
-  display's refresh is unknown (the web), a steady frame pinned at a common refresh period and
-  over the target is taken as the display's rate and becomes the effective target, so a target
-  above the display's is not chased; a frame clearly shorter than that period clears it. The
+  display's refresh is unknown (the web), a frame pinned at a common refresh period and over the
+  target, which a full descent of the ladder did not shorten, is taken as the display's rate and
+  becomes the effective target, so a target above the display's is not chased; a frame clearly
+  shorter than that period clears it. The descent comes first because a frame on every second
+  refresh of a faster display looks the same until a lower rung moves it. The
   controller pauses, and drops its reading, while the viewport is inactive or the window is
   unfocused. A kept lower rung with the frame well under its target is left again after 5 seconds
   instead of 30.

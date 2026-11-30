@@ -4,9 +4,9 @@
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace sources). Licensed under the Apache License, Version 2.0.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { createPortal } from "react-dom";
 
-import { Button } from "@dcl/one-ui";
-import Modal from "../../components/Modal";
+import { Button, Modal } from "@dcl/one-ui";
 import type { UnityCreditPack } from "@catalyst-api/credits/UnityCreditPack";
 import { isShopApiError } from "@shop/api/client";
 import { type ShopClient } from "@shop/api/shop";
@@ -237,10 +237,9 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
     </div>
   );
 
-  return (
-    <Modal onClose={busy ? undefined : onClose} closeOnBackdrop={!busy} closeOnEsc={!busy} showClose={!busy} width={500} portal={portal} ariaLabel={title}>
+  const dialog = (
+    <Modal title={title} dismissible={!busy} closeButton={!busy} onClose={onClose}>
       <div className="shop-namebuy">
-        <h2>{title}</h2>
         {wallet.account && phase !== "success" && phase !== "pending" ? (
           <p className="shop-namebuy__balance">
             My Credits balance: {credits.status === "ready" ? `${creditsFloor(credits.data).toLocaleString("en-US")} Credits` : credits.status === "error" ? "unavailable" : "…"}
@@ -424,6 +423,8 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
       </div>
     </Modal>
   );
+  if (portal === false) return dialog;
+  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }
 
 type NotesProps = {

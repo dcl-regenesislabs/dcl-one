@@ -4,18 +4,23 @@ import type { AuthIdentity } from "@/data/lib/auth/types";
 
 import {
   authApiUrlFor,
-  completeDeepLinkSignIn,
+  deepLinkLoginPath,
+  deepLinkSessionStep,
   getAuthRequestId,
   getDeepLinkTarget,
   getExplorerDeeplink,
   getSigninDeeplink,
+  handOffIdentity,
   identityBindingFor,
   isBridgeOnlyEnabled,
   isDeepLinkFlowEnabled,
+  isSameHandoff,
+  isSessionMismatch,
   isValidUuidV4,
+  MIN_HANDOFF_LIFETIME_MS,
+  normalizeLoginMethod,
   resolveAuthApiUrl,
   startsRequestRecovery,
-  type DeepLinkSignInDeps,
 } from "./auth-deeplink";
 
 const REQUEST_ID = "123e4567-e89b-42d3-a456-426614174000";
@@ -150,75 +155,136 @@ function identityFor(signer: string): AuthIdentity {
   };
 }
 
-function deps(overrides: Partial<DeepLinkSignInDeps> = {}): DeepLinkSignInDeps {
-  return {
-    connect: vi.fn(async () => SENDER),
-    cachedIdentity: () => null,
-    createIdentity: vi.fn(async (who: string) => identityFor(who)),
-    postIdentity: vi.fn(async () => ({ identityId: IDENTITY_ID })),
-    isUserRejection: (err: unknown) => (err as { code?: number })?.code === 4001,
-    ...overrides,
-  };
-}
+describe("normalizeLoginMethod", () => {
+  it("names an app's method as the sign-in page's option", () => {
+    expect(normalizeLoginMethod("METAMASK")).toBe("metamask");
+    expect(normalizeLoginMethod(" Google ")).toBe("google");
+    expect(normalizeLoginMethod("walletconnect")).toBe("wallet-connect");
+    expect(normalizeLoginMethod("WALLET_CONNECT")).toBe("wallet-connect");
+    expect(normalizeLoginMethod("twitter")).toBe("x");
+    expect(normalizeLoginMethod("")).toBe("");
+  });
+});
 
-describe("completeDeepLinkSignIn", () => {
-  it("re-posts the identity already minted for this handoff, otherwise mints and posts a fresh one", async () => {
-    const cached = identityFor(SENDER);
-    const reused = deps({ cachedIdentity: () => cached });
-    expect((await completeDeepLinkSignIn(reused)).kind).toBe("ok");
-    expect(reused.createIdentity).not.toHaveBeenCalled();
-    expect(reused.postIdentity).toHaveBeenCalledWith(cached);
-
-    const fresh = deps();
-    const outcome = await completeDeepLinkSignIn(fresh);
-    expect(outcome.kind).toBe("ok");
-    if (outcome.kind !== "ok") return;
-    expect(outcome.identityId).toBe(IDENTITY_ID);
-    expect(fresh.createIdentity).toHaveBeenCalledWith(SENDER);
-    expect(fresh.postIdentity).toHaveBeenCalledWith(outcome.identity);
+describe("isSessionMismatch", () => {
+  it("flags a managed session asked for a wallet, and a wallet session asked for email or a social provider", () => {
+    for (const method of ["METAMASK", "coinbase", "rabby", "walletconnect", "wallet-connect", "fortmatic"]) {
+      expect(isSessionMismatch("managed", method)).toBe(true);
+      expect(isSessionMismatch("web3", method)).toBe(false);
+    }
+    for (const method of ["email", "GOOGLE", "apple", "discord", "x", "twitter"]) {
+      expect(isSessionMismatch("web3", method)).toBe(true);
+      expect(isSessionMismatch("managed", method)).toBe(false);
+    }
   });
 
-  it("maps a wallet rejection at connect or at the ephemeral signature to the denied outcome", async () => {
-    const rejection = { code: 4001, message: "User rejected the request" };
-    const atConnect = deps({
-      connect: async () => {
-        throw rejection;
-      },
-    });
-    expect(await completeDeepLinkSignIn(atConnect)).toEqual({ kind: "denied" });
-    expect(atConnect.postIdentity).not.toHaveBeenCalled();
+  it("never flags a session whose kind wasn't recorded, no method, or a method it doesn't know", () => {
+    expect(isSessionMismatch(null, "metamask")).toBe(false);
+    expect(isSessionMismatch(null, "google")).toBe(false);
+    expect(isSessionMismatch("web3", "")).toBe(false);
+    expect(isSessionMismatch("managed", "")).toBe(false);
+    expect(isSessionMismatch("web3", "something-new")).toBe(false);
+  });
+});
 
-    const atSignature = deps({
-      createIdentity: vi.fn(async () => {
-        throw rejection;
-      }),
-    });
-    expect(await completeDeepLinkSignIn(atSignature)).toEqual({ kind: "denied" });
-    expect(atSignature.postIdentity).not.toHaveBeenCalled();
+describe("deepLinkSessionStep", () => {
+  const NOW = Date.parse("2026-11-30T12:00:00Z");
+  const at = (offset: number) => ({ ...identityFor(SENDER), expiration: new Date(NOW + offset).toISOString() });
+  const live = at(7 * 24 * 60 * 60 * 1000);
+
+  it("offers a live session for the visitor to hand over, whatever it signed in with", () => {
+    const offer = { kind: "continue", identity: live, requestedMethod: null };
+    expect(deepLinkSessionStep(live, "managed", "", NOW)).toEqual(offer);
+    expect(deepLinkSessionStep(live, "web3", "METAMASK", NOW)).toEqual(offer);
+    expect(deepLinkSessionStep(live, "managed", "google", NOW)).toEqual(offer);
+    expect(deepLinkSessionStep(live, null, "metamask", NOW)).toEqual(offer);
   });
 
-  it("reports other wallet failures as wallet errors", async () => {
-    const d = deps({
-      connect: async () => {
-        throw new Error("No browser wallet found.");
-      },
+  it("names the app's method when the session was signed in another way, and still leaves the choice to the visitor", () => {
+    expect(deepLinkSessionStep(live, "managed", "METAMASK", NOW)).toEqual({
+      kind: "continue",
+      identity: live,
+      requestedMethod: "metamask",
     });
-    expect(await completeDeepLinkSignIn(d)).toEqual({
-      kind: "wallet_error",
-      message: "No browser wallet found.",
+    expect(deepLinkSessionStep(live, "web3", "twitter", NOW)).toEqual({
+      kind: "continue",
+      identity: live,
+      requestedMethod: "x",
     });
   });
 
-  it("keeps the minted identity when the post fails so a retry can re-post it", async () => {
-    const d = deps({
-      postIdentity: vi.fn(async () => {
+  it("sends only a visitor without a live session to sign in", () => {
+    expect(deepLinkSessionStep(null, null, "", NOW)).toEqual({ kind: "sign_in" });
+    expect(deepLinkSessionStep(at(-1), "web3", "metamask", NOW)).toEqual({ kind: "sign_in" });
+    expect(deepLinkSessionStep(at(0), "managed", "", NOW)).toEqual({ kind: "sign_in" });
+  });
+
+  it("never offers a session with a day or less left: the visitor is asked to sign in again", () => {
+    const edge = at(MIN_HANDOFF_LIFETIME_MS);
+    expect(deepLinkSessionStep(edge, "managed", "", NOW)).toEqual({ kind: "renew", identity: edge });
+    const minute = at(60_000);
+    expect(deepLinkSessionStep(minute, null, "metamask", NOW)).toEqual({ kind: "renew", identity: minute });
+    const justOverADay = at(MIN_HANDOFF_LIFETIME_MS + 60_000);
+    expect(deepLinkSessionStep(justOverADay, "managed", "", NOW).kind).toBe("continue");
+    // The same session, a couple of minutes later, has crossed the line.
+    expect(deepLinkSessionStep(justOverADay, "managed", "", NOW + 120_000)).toEqual({
+      kind: "renew",
+      identity: justOverADay,
+    });
+  });
+});
+
+describe("isSameHandoff", () => {
+  it("is the same account, delegated key and expiration, whatever the case of the addresses", () => {
+    const a = identityFor(SENDER);
+    expect(isSameHandoff(a, { ...a })).toBe(true);
+    expect(isSameHandoff(a, { ...a, signer: SENDER.toUpperCase().replace("0X", "0x") })).toBe(true);
+    expect(isSameHandoff(a, { ...a, signer: "0xabc0000000000000000000000000000000000002" })).toBe(false);
+    expect(
+      isSameHandoff(a, { ...a, ephemeral: { ...a.ephemeral, address: "0x3333333333333333333333333333333333333333" } }),
+    ).toBe(false);
+    expect(isSameHandoff(a, { ...a, expiration: new Date(Date.parse(a.expiration) + 1000).toISOString() })).toBe(false);
+  });
+});
+
+describe("deepLinkLoginPath", () => {
+  it("comes back to the request and starts the app's method, named as the sign-in page names it", () => {
+    const returnTo = `/auth/requests/${REQUEST_ID}?targetConfigId=alternative&flow=deeplink&bridgeOnly`;
+    expect(deepLinkLoginPath(returnTo, "")).toBe(`/auth/login?redirectTo=${encodeURIComponent(returnTo)}`);
+    expect(deepLinkLoginPath(returnTo, "METAMASK")).toBe(
+      `/auth/login?redirectTo=${encodeURIComponent(returnTo)}&loginMethod=metamask`,
+    );
+    expect(deepLinkLoginPath(returnTo, "walletconnect")).toBe(
+      `/auth/login?redirectTo=${encodeURIComponent(returnTo)}&loginMethod=wallet-connect`,
+    );
+    expect(deepLinkLoginPath(returnTo, "twitter")).toBe(
+      `/auth/login?redirectTo=${encodeURIComponent(returnTo)}&loginMethod=x`,
+    );
+    expect(deepLinkLoginPath(returnTo, "a&b=c")).toBe(
+      `/auth/login?redirectTo=${encodeURIComponent(returnTo)}&loginMethod=a%26b%3Dc`,
+    );
+  });
+});
+
+describe("handOffIdentity", () => {
+  it("posts the session's identity and returns the id the app picks it up by", async () => {
+    const identity = identityFor(SENDER);
+    const postIdentity = vi.fn(async () => ({ identityId: IDENTITY_ID }));
+    expect(await handOffIdentity(identity, postIdentity)).toEqual({ kind: "ok", identityId: IDENTITY_ID });
+    expect(postIdentity).toHaveBeenCalledWith(identity);
+  });
+
+  it("reports a failed post with its message, or a generic one", async () => {
+    const identity = identityFor(SENDER);
+    expect(
+      await handOffIdentity(identity, async () => {
         throw new Error("Failed to create identity");
       }),
-    });
-    const outcome = await completeDeepLinkSignIn(d);
-    expect(outcome.kind).toBe("post_error");
-    if (outcome.kind !== "post_error") return;
-    expect(outcome.message).toBe("Failed to create identity");
-    expect(outcome.identity.signer).toBe(SENDER);
+    ).toEqual({ kind: "post_error", message: "Failed to create identity" });
+    expect(
+      await handOffIdentity(identity, async () => {
+        throw {};
+      }),
+    ).toEqual({ kind: "post_error", message: "Unknown error" });
   });
 });

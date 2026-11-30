@@ -20,7 +20,7 @@ import {
   validationRequirement,
   withDeadline,
 } from "../lib/auth-api-client";
-import { completeDeepLinkSignIn } from "../lib/auth-deeplink";
+import { handOffIdentity } from "../lib/auth-deeplink";
 import {
   buildWalletRequest,
   unverifiableReason,
@@ -32,7 +32,9 @@ import { SIGNED_BY_DAPPS } from "../lib/auth-typed-data-fixtures";
 
 import AuthRequestRoute, {
   ApprovalCard,
+  DeepLinkContinueCard,
   describeRequest,
+  headers,
   loader,
 } from "./auth.requests.$id";
 
@@ -95,7 +97,7 @@ describe("loader and first paint", () => {
     expect(data.loginMethod).toBe("Metamask");
     expect(data.authApiUrl).toBe("https://auth-api.example.org");
     expect(html).toContain("Sign in to Decentraland");
-    expect(html).toContain("Sign in with wallet");
+    expect(html).toContain("Checking your sign-in");
     expect(html).not.toContain("Loading the sign-in request");
 
     const explicit = await firstPaint(`/auth/requests/${REQUEST_ID}?flow=deeplink&authRequestId=req-7`);
@@ -108,7 +110,7 @@ describe("loader and first paint", () => {
     expect(malformed.data.deepLinkIdValid).toBe(false);
     expect(malformed.html).toContain("The sign-in link is invalid.");
     expect(malformed.html).toContain("Try again");
-    expect(malformed.html).not.toContain("Sign in with wallet");
+    expect(malformed.html).not.toContain("Checking your sign-in");
 
     const polling = await firstPaint(`/auth/requests/${REQUEST_ID}?loginMethod=metamask`);
     expect(polling.data.isDeepLink).toBe(false);
@@ -117,6 +119,56 @@ describe("loader and first paint", () => {
     expect(polling.data.loginMethod).toBe("metamask");
     expect(polling.html).toContain("Loading the sign-in request");
     expect((await firstPaint("/auth/requests/nope")).html).toContain("This sign-in link isn");
+  });
+
+  it("asks before handing the signed-in account to the app, and offers another one", () => {
+    const props = {
+      appName: "Decentraland",
+      host: "example.org",
+      account: SENDER,
+      renew: false,
+      requestedMethod: null,
+      error: null,
+      onContinue: () => {},
+      onSignInAgain: () => {},
+    };
+    const html = renderToString(<DeepLinkContinueCard {...props} isSigningIn={false} />);
+    expect(html).toContain("Sign in to Decentraland");
+    expect(html).toContain("example.org");
+    expect(html).toContain(SENDER);
+    expect(html).toContain("sharing this browser&#x27;s session");
+    expect(html).toContain(">Continue</button>");
+    expect(html).toContain("Use another account");
+    expect(html).not.toContain('disabled=""');
+
+    const signing = renderToString(
+      <DeepLinkContinueCard {...props} isSigningIn error="Failed to create identity" />,
+    );
+    expect(signing).toContain("Signing you in");
+    expect(signing).toContain("Failed to create identity");
+    expect(signing.match(/disabled=""/g)).toHaveLength(2);
+
+    const otherMethod = renderToString(
+      <DeepLinkContinueCard {...props} requestedMethod="MetaMask" isSigningIn={false} />,
+    );
+    expect(otherMethod).toContain("Decentraland asked you to sign in with MetaMask.");
+    expect(otherMethod).toContain(">Continue</button>");
+    expect(otherMethod).toContain(">Sign in with MetaMask</button>");
+
+    const renew = renderToString(<DeepLinkContinueCard {...props} renew isSigningIn={false} />);
+    expect(renew).toContain("ends in less than a day");
+    expect(renew).toContain(">Sign in again</button>");
+    expect(renew).not.toContain(">Continue</button>");
+  });
+});
+
+describe("document headers", () => {
+  it("refuses every frame and is never cached", () => {
+    expect(headers()).toEqual({
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "frame-ancestors 'none'",
+      "X-Frame-Options": "DENY",
+    });
   });
 });
 
@@ -545,7 +597,7 @@ describe("every auth-api read the review waits on is bounded", () => {
     expect(approveDisabled(ticked)).toBe(false);
   });
 
-  it("carries the deadline into the deep-link handoff and keeps the identity for a retry", async () => {
+  it("carries the deadline into the deep-link handoff and reports a timeout as a failed post", async () => {
     let seen: AbortSignal | undefined;
     const result = await handoffWithDeadline(async (opts) => {
       seen = opts.signal;
@@ -554,21 +606,12 @@ describe("every auth-api read the review waits on is bounded", () => {
     expect(seen).toBeInstanceOf(AbortSignal);
     expect(result.identityId).toBe("9b2c1a1e-4c3d-4f5e-8a6b-7c8d9e0f1a2b");
 
-    const outcome = await completeDeepLinkSignIn({
-      connect: async () => SENDER,
-      cachedIdentity: () => IDENTITY,
-      createIdentity: async () => IDENTITY,
-      postIdentity: () =>
-        handoffWithDeadline(async () => {
-          throw timedOut();
-        }),
-      isUserRejection: () => false,
-    });
-    expect(outcome).toEqual({
-      kind: "post_error",
-      message: "Couldn't reach the sign-in server.",
-      identity: IDENTITY,
-    });
+    const outcome = await handOffIdentity(IDENTITY, () =>
+      handoffWithDeadline(async () => {
+        throw timedOut();
+      }),
+    );
+    expect(outcome).toEqual({ kind: "post_error", message: "Couldn't reach the sign-in server." });
 
     await expect(
       handoffWithDeadline(async () => {

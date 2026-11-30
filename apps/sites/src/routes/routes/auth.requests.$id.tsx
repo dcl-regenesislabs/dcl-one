@@ -10,8 +10,10 @@ import {
 } from "react";
 import { data, useLoaderData } from "react-router";
 
+import { useAuth } from "@/data/lib/auth/context";
 import { isIdentityExpired } from "@/data/lib/auth/expiry";
-import type { AuthIdentity } from "@/data/lib/auth/types";
+import { getIdentity } from "@/data/lib/auth/session";
+import { signInKindFor } from "@/data/lib/auth/signin-kind";
 import { formatUntrustedLabel } from "@/data/lib/auth/untrusted-label";
 import {
   connectWallet,
@@ -28,20 +30,25 @@ import {
   withDeadline,
 } from "../lib/auth-api-client";
 import {
-  completeDeepLinkSignIn,
+  deepLinkLoginPath,
+  deepLinkSessionStep,
   getAuthRequestId,
   getDeepLinkTarget,
-  getExplorerDeeplink,
   getSigninDeeplink,
+  handOffIdentity,
   identityBindingFor,
   isBridgeOnlyEnabled,
   isDeepLinkFlowEnabled,
+  isSameHandoff,
   isValidUuidV4,
   launchDeepLink,
   resolveAuthApiUrl,
   startsRequestRecovery,
+  type DeepLinkSessionStep,
   type DeepLinkTarget,
 } from "../lib/auth-deeplink";
+import { isFramed, NO_FRAMES } from "../lib/auth-framing";
+import { OPTION_TITLES, requestedOption } from "@/features/auth/login/options";
 import {
   acknowledgmentBlocked,
   gatesOnPayloadReading,
@@ -78,6 +85,10 @@ import type { Route } from "./+types/auth.requests.$id";
 
 export function meta(_args: Route.MetaArgs) {
   return [{ title: "Approve sign-in request \u{2014} Decentraland" }];
+}
+
+export function headers(): Record<string, string> {
+  return { "Cache-Control": "no-store", ...NO_FRAMES };
 }
 
 const ID_RE = /^[0-9a-fA-F-]{30,80}$/;
@@ -117,6 +128,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 }
 
 const INVALID_DEEP_LINK_ID_MESSAGE = "The sign-in link is invalid.";
+const SIGN_OUT_FAILED_MESSAGE =
+  "This browser couldn't sign out of its current account. Sign out, then start the sign-in again from the app.";
 
 const RDNS_BY_METHOD: Record<string, string> = {
   metamask: "io.metamask",
@@ -224,6 +237,8 @@ type Phase =
   | "done"
   | "denied"
   | "error"
+  | "deeplink_checking"
+  | "deeplink_redirecting"
   | "deeplink_ready"
   | "deeplink_signing"
   | "continue_in_app"
@@ -335,7 +350,7 @@ export default function AuthRequestRoute() {
 function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   const [phase, setPhase] = useState<Phase>(() => {
     if (loaded.isDeepLink) {
-      return loaded.deepLinkIdValid ? "deeplink_ready" : "client_login_error";
+      return loaded.deepLinkIdValid ? "deeplink_checking" : "client_login_error";
     }
     return loaded.valid ? "loading" : "invalid";
   });
@@ -353,12 +368,18 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   const [walletName, setWalletName] = useState<string | null>(null);
   const [identityId, setIdentityId] = useState<string | null>(null);
   const startedRef = useRef(false);
-  const deepLinkIdentityRef = useRef<AuthIdentity | null>(null);
+  // The session the deep-link card offers, as last checked: to hand over, or to renew.
+  const [sessionStep, setSessionStep] = useState<Exclude<DeepLinkSessionStep, { kind: "sign_in" }> | null>(null);
+  // Whether another page frames this one (auth-framing.ts): known on the client only, and nothing is read or posted
+  // until it is known not to be.
+  const [framed, setFramed] = useState<boolean | null>(null);
   const isApprovingRef = useRef(false);
   const isDenyingRef = useRef(false);
   const isDeepLinkSigningRef = useRef(false);
+  const isLeavingRef = useRef(false);
   const isReviewedRef = useRef(true);
   const authApi = useMemo(() => authApiClient(loaded.authApiUrl), [loaded.authApiUrl]);
+  const { disconnect } = useAuth();
 
   useEffect(() => {
     isReviewedRef.current = true;
@@ -368,7 +389,11 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   }, []);
 
   useEffect(() => {
-    if (!startsRequestRecovery(loaded) || startedRef.current) return;
+    setFramed(isFramed());
+  }, []);
+
+  useEffect(() => {
+    if (framed !== false || !startsRequestRecovery(loaded) || startedRef.current) return;
     startedRef.current = true;
     let cancelled = false;
 
@@ -409,7 +434,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     return () => {
       cancelled = true;
     };
-  }, [loaded.id, loaded.valid, authApi]);
+  }, [framed, loaded.id, loaded.valid, authApi]);
 
   useEffect(() => {
     if (!request) return;
@@ -548,89 +573,112 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     });
   }, [request, loaded.id, authApi]);
 
-  const onDeepLinkSignIn = useCallback(async () => {
-    if (phase === "deeplink_signing") return;
+  // A deep-link sign-in hands the app this browser's own session, whatever it signed in with (a wallet, email or a
+  // social provider), as upstream's page posts the identity its login made. Only a visitor without a live session is
+  // sent to sign in on their own; a signed-in one decides on the card, so opening a link never signs anyone out.
+  const checkSession = useCallback(
+    () => {
+      const identity = getIdentity();
+      return deepLinkSessionStep(identity, identity ? signInKindFor(identity.signer) : null, loaded.loginMethod);
+    },
+    [loaded.loginMethod],
+  );
+
+  // Leaves for the sign-in page, which brings the visitor back here. `signOutFirst` only ever comes from a click on the
+  // card (another account, the app's method, a fresh session): the sign-in page sends a signed-in visitor straight back.
+  const goToSignIn = useCallback(
+    async (signOutFirst: boolean) => {
+      // Once per page: the check runs twice under StrictMode.
+      if (isLeavingRef.current) return;
+      isLeavingRef.current = true;
+      setPhase("deeplink_redirecting");
+      if (signOutFirst) {
+        await disconnect();
+        // A session this page cannot end (one the host owns) would come straight back from the sign-in page.
+        const left = getIdentity();
+        if (left && !isIdentityExpired(left)) {
+          isLeavingRef.current = false;
+          setSessionStep(null);
+          setError(SIGN_OUT_FAILED_MESSAGE);
+          setPhase("client_login_error");
+          return;
+        }
+      }
+      window.location.replace(
+        deepLinkLoginPath(window.location.pathname + window.location.search, loaded.loginMethod),
+      );
+    },
+    [disconnect, loaded.loginMethod],
+  );
+
+  useEffect(() => {
+    if (phase !== "deeplink_checking" || framed !== false) return;
+    const step = checkSession();
+    if (step.kind === "sign_in") {
+      void goToSignIn(false);
+      return;
+    }
+    setSessionStep(step);
+    setPhase("deeplink_ready");
+  }, [phase, framed, checkSession, goToSignIn]);
+
+  const onDeepLinkContinue = useCallback(async () => {
+    if (sessionStep?.kind !== "continue") return;
+    // The card may have been open for a while: the session this browser holds now, against the clock now, is the one
+    // handed over, and only the one the visitor confirmed. Anything else is shown again for a fresh decision.
+    const step = checkSession();
+    if (step.kind !== "continue" || !isSameHandoff(step.identity, sessionStep.identity)) {
+      setSessionStep(null);
+      setError(null);
+      setPhase("deeplink_checking");
+      return;
+    }
+    const current = step.identity;
 
     await runExclusive(isDeepLinkSigningRef, async () => {
       setError(null);
       setPhase("deeplink_signing");
 
-      const rdns = RDNS_BY_METHOD[loaded.loginMethod.toLowerCase()] ?? null;
-      const [{ createIdentityFor }, { postIdentityHandoff, DEEPLINK_IDENTITY_EXPIRATION_MS }] =
-        await Promise.all([
-          import("@/data/lib/auth/identity"),
-          import("@/data/lib/auth/deeplink-identity"),
-        ]);
-
-      const outcome = await completeDeepLinkSignIn({
-        connect: async () => {
-          selectWallet(rdns);
-          return (await getConnectedAddress()) ?? (await connectWallet());
-        },
-        cachedIdentity: (sender) => {
-          const candidate = deepLinkIdentityRef.current;
-          return candidate &&
-            candidate.signer.toLowerCase() === sender.toLowerCase() &&
-            !isIdentityExpired(candidate)
-            ? candidate
-            : null;
-        },
-        createIdentity: (sender) =>
-          createIdentityFor(sender, { expirationMs: DEEPLINK_IDENTITY_EXPIRATION_MS }),
-        postIdentity: (identity) =>
-          handoffWithDeadline((opts) =>
-            postIdentityHandoff(identity, loaded.authApiUrl, {
-              ...opts,
-              authRequestId: identityBindingFor(loaded),
-            }),
-          ),
-        isUserRejection,
+      // Loaded inside the post, so a chunk that fails to load ends on the error screen like a failed post.
+      const outcome = await handOffIdentity(current, async (identity) => {
+        const { postIdentityHandoff } = await import("@/data/lib/auth/deeplink-identity");
+        return handoffWithDeadline((opts) =>
+          postIdentityHandoff(identity, loaded.authApiUrl, {
+            ...opts,
+            authRequestId: identityBindingFor(loaded),
+          }),
+        );
       });
 
-      switch (outcome.kind) {
-        case "ok":
-          deepLinkIdentityRef.current = outcome.identity;
-          setIdentityId(outcome.identityId);
-          setPhase("continue_in_app");
-          return;
-        case "denied":
-          setPhase("denied");
-          return;
-        case "wallet_error":
-          setError(outcome.message);
-          setPhase("load_error");
-          return;
-        case "post_error":
-          deepLinkIdentityRef.current = outcome.identity;
-          setError(outcome.message);
-          setPhase("client_login_error");
-          return;
+      if (outcome.kind === "ok") {
+        setIdentityId(outcome.identityId);
+        setPhase("continue_in_app");
+      } else {
+        setError(outcome.message);
+        setPhase("client_login_error");
       }
     });
-  }, [
-    phase,
-    loaded.loginMethod,
-    loaded.authApiUrl,
-    loaded.deepLinkIdValid,
-    loaded.id,
-    loaded.target,
-  ]);
+  }, [sessionStep, checkSession, loaded]);
 
   const onRetryClientLogin = useCallback(() => {
-    if (loaded.deepLinkIdValid) {
-      void onDeepLinkSignIn();
+    if (sessionStep?.kind === "continue") {
+      void onDeepLinkContinue();
     } else {
       window.location.reload();
     }
-  }, [loaded.deepLinkIdValid, onDeepLinkSignIn]);
-
-  const onReturnToExplorer = useCallback(() => {
-    window.location.href = getExplorerDeeplink(loaded.target.deepLink, loaded.bridgeOnly, loaded.authRequestId);
-  }, [loaded.bridgeOnly, loaded.authRequestId]);
+  }, [sessionStep, onDeepLinkContinue]);
 
   useEffect(() => {
     setWalletName(hasWallet() ? "wallet" : null);
   }, []);
+
+  if (framed) {
+    return (
+      <Terminal title="Open this page in its own tab">
+        This page can&#x2019;t be used inside another page. Open the link in a new tab to continue.
+      </Terminal>
+    );
+  }
 
   if (phase === "loading") {
     return (
@@ -683,16 +731,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
 
   if (phase === "load_error") {
     return (
-      <Terminal
-        title="Couldn't load the request"
-        action={
-          loaded.isDeepLink ? (
-            <button style={button} onClick={onReturnToExplorer}>
-              Try again
-            </button>
-          ) : null
-        }
-      >
+      <Terminal title="Couldn't load the request">
         {error ?? "Something went wrong reaching the sign-in server."}
       </Terminal>
     );
@@ -735,41 +774,31 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     );
   }
 
-  if (phase === "deeplink_ready" || phase === "deeplink_signing") {
-    const isSigningIn = phase === "deeplink_signing";
+  if (phase === "deeplink_checking" || phase === "deeplink_redirecting") {
     return (
       <div style={card}>
         <h2 style={{ margin: "0 0 4px" }}>{`Sign in to ${loaded.target.appName}`}</h2>
         <p style={subtle}>
-          {`${loaded.target.appName} on this device is waiting for you to sign in with your wallet on `}
-          <strong>{loaded.host}</strong>.
-        </p>
-        <p style={{ ...subtle, fontSize: 14 }}>
-          Your wallet will ask you to sign a message that creates a session for the app. It costs
-          nothing and moves no funds.
-        </p>
-
-        {error ? (
-          <p style={{ ...subtle, color: "#ff5c77", marginTop: 12 }} role="alert">
-            {error}
-          </p>
-        ) : null}
-
-        <button style={button} onClick={onDeepLinkSignIn} disabled={isSigningIn}>
-          {isSigningIn ? "Waiting for your wallet\u{2026}" : "Sign in with wallet"}
-        </button>
-
-        {walletName === null ? (
-          <p style={{ ...subtle, fontSize: 13, marginTop: 12 }}>
-            No wallet detected in this browser. Signing in will prompt you to connect one.
-          </p>
-        ) : null}
-
-        <p style={brandFooter}>
-          This page signs you in to a Decentraland app on this device. Your wallet key never
-          leaves your wallet.
+          {phase === "deeplink_redirecting" ? "Taking you to sign in\u{2026}" : "Checking your sign-in\u{2026}"}
         </p>
       </div>
+    );
+  }
+
+  if ((phase === "deeplink_ready" || phase === "deeplink_signing") && sessionStep) {
+    const option = sessionStep.kind === "continue" ? requestedOption(sessionStep.requestedMethod) : null;
+    return (
+      <DeepLinkContinueCard
+        appName={loaded.target.appName}
+        host={loaded.host}
+        account={sessionStep.identity.signer}
+        renew={sessionStep.kind === "renew"}
+        requestedMethod={option ? OPTION_TITLES[option] : null}
+        isSigningIn={phase === "deeplink_signing"}
+        error={error}
+        onContinue={() => void onDeepLinkContinue()}
+        onSignInAgain={() => void goToSignIn(true)}
+      />
     );
   }
 
@@ -785,20 +814,14 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
 
   if (phase === "denied") {
     return (
-      <Terminal title="You declined the request">
-        {loaded.isDeepLink
-          ? "Nothing was signed. Return to the app on your device and start the sign-in again."
-          : "Nothing was signed or sent. You can close this tab."}
-      </Terminal>
+      <Terminal title="You declined the request">Nothing was signed or sent. You can close this tab.</Terminal>
     );
   }
 
   if (phase === "done") {
     return (
       <Terminal title="Approved">
-        {loaded.isDeepLink
-          ? "You're all set \u{2014} return to the app on your device. You can close this tab."
-          : "You're all set. Return to the app that asked for this. You can close this tab."}
+        {"You're all set. Return to the app that asked for this. You can close this tab."}
       </Terminal>
     );
   }
@@ -1034,6 +1057,88 @@ function Terminal({
       <h2>{title}</h2>
       <p style={subtle}>{children}</p>
       {action}
+    </div>
+  );
+}
+
+type DeepLinkContinueCardProps = {
+  appName: string;
+  host: string;
+  account: string;
+  /** The session ends within a day: it is not handed over, and the visitor signs in again instead. */
+  renew: boolean;
+  /** The app's method, named, when the session was signed in another way. */
+  requestedMethod: string | null;
+  isSigningIn: boolean;
+  error: string | null;
+  onContinue: () => void;
+  /** Signs out, then the sign-in page (with the app's method, if any), which comes back here. */
+  onSignInAgain: () => void;
+};
+
+/**
+ * A deep-link sign-in in a browser that is already signed in. The visitor hands that account to the app, or signs out
+ * and signs in again: with another account, with the method the app asked for, or for a fresh session when this one is
+ * about to end. The page is opened by a link, so nothing is handed over or signed out without a click here.
+ */
+export function DeepLinkContinueCard({
+  appName,
+  host,
+  account,
+  renew,
+  requestedMethod,
+  isSigningIn,
+  error,
+  onContinue,
+  onSignInAgain,
+}: DeepLinkContinueCardProps) {
+  return (
+    <div style={card}>
+      <h2 style={{ margin: "0 0 4px" }}>{`Sign in to ${appName}`}</h2>
+      <p style={subtle}>
+        {`${appName} on this device is waiting for you to sign in. You're signed in on `}
+        <strong>{host}</strong> as:
+        <br />
+        <span style={{ ...chip, wordBreak: "break-all" }}>{account}</span>
+      </p>
+      {renew ? (
+        <p style={{ ...subtle, fontSize: 14 }}>
+          This session ends in less than a day, so it can&#x2019;t be handed to the app. Sign in again to start a fresh
+          one.
+        </p>
+      ) : (
+        <>
+          {requestedMethod ? (
+            <p style={{ ...subtle, fontSize: 14 }}>{`${appName} asked you to sign in with ${requestedMethod}.`}</p>
+          ) : null}
+          <p style={{ ...subtle, fontSize: 14 }}>
+            {`Continue only if you started this sign-in in ${appName}: it signs the app in with this account, sharing this browser's session. It costs nothing and moves no funds.`}
+          </p>
+        </>
+      )}
+
+      {error ? (
+        <p style={{ ...subtle, color: "#ff5c77", marginTop: 12 }} role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      {renew ? (
+        <button style={button} onClick={onSignInAgain} disabled={isSigningIn}>
+          Sign in again
+        </button>
+      ) : (
+        <>
+          <button style={button} onClick={onContinue} disabled={isSigningIn}>
+            {isSigningIn ? "Signing you in\u{2026}" : "Continue"}
+          </button>
+          <button style={denyButton} onClick={onSignInAgain} disabled={isSigningIn}>
+            {requestedMethod ? `Sign in with ${requestedMethod}` : "Use another account"}
+          </button>
+        </>
+      )}
+
+      <p style={brandFooter}>This page signs you in to a Decentraland app on this device.</p>
     </div>
   );
 }

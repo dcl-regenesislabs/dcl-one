@@ -23,8 +23,10 @@ import {
   setSceneOffset,
   setEditingEnabled,
 } from './gizmo';
-import { getDefaultSpawnWorld, setSpawnAreas } from './spawn-areas';
-import { setBrokenAssets } from './broken-assets';
+import { getDefaultSpawnWorld, redrawSpawnAreas, setSpawnAreas } from './spawn-areas';
+import { redrawBrokenAssets, setBrokenAssets } from './broken-assets';
+import { resolveSceneOriginParcel, sceneOffsetOf } from './scene-origin';
+import type { ParcelCoords } from './scene-origin';
 import { createSceneUiVisibility, sceneUiVisibleAfter } from './scene-ui-visibility';
 
 /**
@@ -51,6 +53,30 @@ import { createSceneUiVisibility, sceneUiVisibleAfter } from './scene-ui-visibil
  * scope `reload <hash>` for Stop/reset so only the inspected scene restarts, not
  * the editor-agent portable. */
 let pinnedSceneHash: string | null = null;
+
+/** The pinned scene's parcels, as the engine lists them (set by pinInspectedScene). */
+let inspectedParcels: ParcelCoords[] = [];
+
+/** The inspected scene's base parcel, as the inspector sends it (`set-scene-base`).
+ * Null until it arrives. */
+let inspectedBase: ParcelCoords | null = null;
+
+/**
+ * Point the scene-local → engine-world offset at the inspected scene's origin
+ * parcel (see scene-origin.ts) and redraw the markers placed with the previous
+ * one. The base and the parcels arrive separately and in either order.
+ */
+function applySceneOrigin(): void {
+  const origin = resolveSceneOriginParcel(inspectedParcels, inspectedBase);
+  if (!origin) return;
+  const previous = getSceneOffset();
+  const offset = sceneOffsetOf(origin);
+  setSceneOffset(offset);
+  setCameraSceneOffset(offset);
+  if (previous.x === offset.x && previous.z === offset.z) return;
+  redrawSpawnAreas();
+  redrawBrokenAssets();
+}
 
 /** The inspected scene's UI: hidden while stopped, shown from Play on (a Pause
  * keeps it). Needs no pinned hash, so it can be applied before the scene is even
@@ -126,6 +152,12 @@ export function main(): void {
     // Show/hide the spawn-point move-handle at a scene-local position.
     if (msg.kind === 'set-spawn-gizmo') {
       setSpawnGizmo(msg.position);
+      return;
+    }
+    // The inspected scene's base parcel: the origin of every scene-local position.
+    if (msg.kind === 'set-scene-base') {
+      inspectedBase = { x: msg.base.x, y: msg.base.y };
+      applySceneOrigin();
       return;
     }
     // Draw the scene's spawn areas (translucent boxes; #1374).
@@ -591,23 +623,24 @@ async function pinInspectedScene(): Promise<{ x: number; y: number; z: number } 
       if (target) {
         pinnedSceneHash = target.hash;
         await api.consoleCommand('set_scene', [target.hash]);
-        // Base parcel = min corner of the scene's parcels; drives the
-        // scene-local → engine-world offset that BOTH the gizmo and the focus
-        // camera need to place things where the scene actually is.
+        // The parcels drive the scene-local → engine-world offset that the gizmo,
+        // the focus camera and the markers need to place things where the scene
+        // actually is (until the inspector's `set-scene-base` names the base).
         const ps = target.parcels ?? [];
         if (ps.length === 0) return null;
+        inspectedParcels = ps.map(p => ({ x: p.x, y: p.y }));
+        applySceneOrigin();
+        const origin = resolveSceneOriginParcel(inspectedParcels, inspectedBase)!;
         const xs = ps.map(p => p.x);
         const ys = ps.map(p => p.y);
-        const baseX = Math.min(...xs);
-        const baseY = Math.min(...ys);
-        setSceneOffset(baseX, baseY);
-        setCameraSceneOffset(baseX, baseY);
-        // Scene-LOCAL center: the parcel span's midpoint relative to the base,
-        // in metres (16m/parcel), centred within the parcel (+8). The offset is
-        // re-added by resetCamera, so this stays in the inspector's origin frame.
-        const spanX = (Math.max(...xs) - baseX) * 16 + 16;
-        const spanY = (Math.max(...ys) - baseY) * 16 + 16;
-        return { x: spanX / 2, y: 0, z: spanY / 2 };
+        // Scene-LOCAL center: the parcel span's midpoint relative to the origin
+        // parcel, in metres (16m/parcel). The offset is re-added by resetCamera, so
+        // this stays in the inspector's origin frame.
+        const minX = (Math.min(...xs) - origin.x) * 16;
+        const minY = (Math.min(...ys) - origin.y) * 16;
+        const maxX = (Math.max(...xs) - origin.x) * 16 + 16;
+        const maxY = (Math.max(...ys) - origin.y) * 16 + 16;
+        return { x: (minX + maxX) / 2, y: 0, z: (minY + maxY) / 2 };
       }
     } catch (e) {
       console.error('[bevy-agent] pin attempt failed:', e);

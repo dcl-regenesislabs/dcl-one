@@ -108,6 +108,19 @@ describe('createLayoutReloadBridge', () => {
     });
   });
 
+  describe('when only the base parcel changes (same parcels)', () => {
+    it('should issue a single reload, as the engine places the scene at its base on boot', async () => {
+      const parcels = [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+      ];
+      await loadBaseline(parcels);
+      await setScene({ ...baseScene(parcels), layout: { base: { x: 1, y: 0 }, parcels } });
+      await vi.advanceTimersByTimeAsync(DEBOUNCE + 1);
+      expect(reboots).toBe(1);
+    });
+  });
+
   describe('when parcels are reordered but the set is identical', () => {
     it('should NOT reload (order-independent)', async () => {
       await loadBaseline([

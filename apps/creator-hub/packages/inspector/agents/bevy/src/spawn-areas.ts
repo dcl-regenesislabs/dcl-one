@@ -75,9 +75,18 @@ function clear(): void {
   clearSpawnMarkers();
 }
 
+// The last set the inspector sent, redrawn when the scene offset changes.
+let lastAreas: SpawnArea[] = [];
+
+/** Redraw the current spawn visuals at the current scene offset. */
+export function redrawSpawnAreas(): void {
+  setSpawnAreas(lastAreas);
+}
+
 /** Replace the drawn spawn visuals with `areas` (empty clears them). */
 export function setSpawnAreas(areas: SpawnArea[]): void {
   clear();
+  lastAreas = areas;
   const offset = getSceneOffset();
   // Cache the default spawn's world position for Stop/reset teleport (#1423):
   // the area flagged default, else the first area, else none.

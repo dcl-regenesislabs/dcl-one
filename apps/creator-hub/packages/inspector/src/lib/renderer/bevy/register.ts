@@ -36,6 +36,7 @@ import { createPickBridge } from './pick-bridge';
 import type { HoverHint } from './hover-hint-bridge';
 import { createHoverHintBridge } from './hover-hint-bridge';
 import { createPreviewBridge } from './preview-bridge';
+import { createSceneBaseBridge } from './scene-base-bridge';
 import { createSceneRunBridge } from './scene-run-bridge';
 import { createSelectionBridge } from './selection-bridge';
 import { createSpawnAreasBridge } from './spawn-areas-bridge';
@@ -686,6 +687,11 @@ export function registerBevyRenderer(): void {
       // always visible) so the user sees where the avatar can spawn — including
       // ranges and multiple points. Watches the Scene metadata's spawnPoints and
       // posts the boxes to the agent, which renders them in the viewport.
+      // The scene's base parcel: the agent's scene-local → engine-world origin for
+      // the gizmo, the camera and every marker below. Without it the agent assumes
+      // the parcels' south-west corner, which is wrong when the base is elsewhere.
+      const disconnectSceneBase = createSceneBaseBridge({ context: bevy.context });
+
       const disconnectSpawnAreas = createSpawnAreasBridge({
         context: bevy.context,
         // Honor the tree's per-spawn-point eye toggle: a hidden spawn point's
@@ -738,6 +744,7 @@ export function registerBevyRenderer(): void {
           modifiers.disconnect();
           disconnectPreview();
           spawnGizmo.disconnect();
+          disconnectSceneBase();
           disconnectSpawnAreas();
           disconnectBrokenAssets();
           sceneRunBridge.disconnect();

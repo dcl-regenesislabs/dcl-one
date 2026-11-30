@@ -30,9 +30,18 @@ function clear(): void {
   markers = [];
 }
 
+// The last set the inspector sent, redrawn when the scene offset changes.
+let lastAssets: BrokenAsset[] = [];
+
+/** Redraw the current broken-asset markers at the current scene offset. */
+export function redrawBrokenAssets(): void {
+  setBrokenAssets(lastAssets);
+}
+
 /** Replace the drawn broken-asset markers with `assets` (empty clears them). */
 export function setBrokenAssets(assets: BrokenAsset[]): void {
   clear();
+  lastAssets = assets;
   const offset = getSceneOffset();
   for (const asset of assets) {
     const marker = engine.addEntity();

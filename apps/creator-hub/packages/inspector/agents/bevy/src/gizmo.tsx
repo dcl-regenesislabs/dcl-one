@@ -516,10 +516,16 @@ export function isGizmoDragging(): boolean {
   return drag !== null || grabPending;
 }
 
-/** Set the scene-local → engine-world offset from the inspected scene's base
- * parcel (x,y in parcels): world = local + (base.x*16, 0, base.y*16). */
-export function setSceneOffset(baseParcelX: number, baseParcelY: number): void {
-  sceneOffset = Vector3.create(baseParcelX * 16, 0, baseParcelY * 16);
+/** Set the scene-local → engine-world offset (see scene-origin.ts). The held
+ * selection was placed with the previous offset, so it moves with it: the
+ * inspector sends the scene base after the selection on boot. */
+export function setSceneOffset(offset: { x: number; y: number; z: number }): void {
+  const next = Vector3.create(offset.x, offset.y, offset.z);
+  const delta = Vector3.subtract(next, sceneOffset);
+  sceneOffset = next;
+  if (Vector3.equals(delta, Vector3.Zero())) return;
+  selectedEntities = selectedEntities.map(e => ({ ...e, pos: Vector3.add(e.pos, delta) }));
+  if (selectedPos !== null) selectedPos = Vector3.add(selectedPos, delta);
 }
 
 /** The current scene-local → engine-world offset (see setSceneOffset). Other

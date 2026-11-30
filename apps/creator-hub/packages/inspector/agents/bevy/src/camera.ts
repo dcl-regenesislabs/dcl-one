@@ -67,9 +67,9 @@ let flyInput: FlyInput = {
 // frame the entity where it actually is (mirrors the gizmo's setSceneOffset).
 let sceneOffset: Vector3 = Vector3.Zero();
 
-/** Set the scene-local → engine-world offset from the inspected scene's base parcel. */
-export function setCameraSceneOffset(baseParcelX: number, baseParcelY: number): void {
-  sceneOffset = Vector3.create(baseParcelX * 16, 0, baseParcelY * 16);
+/** Set the scene-local → engine-world offset (see scene-origin.ts). */
+export function setCameraSceneOffset(offset: { x: number; y: number; z: number }): void {
+  sceneOffset = Vector3.create(offset.x, offset.y, offset.z);
 }
 
 /** Set the fly-camera movement keys the host reports as held. */

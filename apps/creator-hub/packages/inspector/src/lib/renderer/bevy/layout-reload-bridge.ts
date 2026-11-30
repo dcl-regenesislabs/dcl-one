@@ -14,17 +14,23 @@ import type { BevySceneContext } from './BevySceneContext';
  * live: it reboots the engine iframe (`reboot`), which re-fetches the realm with
  * the new parcels.
  *
- * Only the parcel set matters here — the Scene editor component also carries the
- * name/description/thumbnail, which change far more often (every keystroke in the
- * settings form) and must NOT trigger a reboot. So we snapshot the parcel coords
- * and reboot only when THAT changes.
+ * The base parcel is read at boot too: the engine places the scene's root there,
+ * so a base-only edit leaves the loaded scene at the old origin while the editor
+ * agent already draws at the new one.
+ *
+ * Only the parcel set and the base matter here — the Scene editor component also
+ * carries the name/description/thumbnail, which change far more often (every
+ * keystroke in the settings form) and must NOT trigger a reboot. So we snapshot
+ * the parcel coords and the base and reboot only when THEY change.
  */
 
 /** Match the forward-edit bridge's load-burst window so both arm together. */
 const ARM_DELAY_MS = 3000;
 
+type Coords = { x: number; y: number };
+
 interface LayoutSceneComponent {
-  getOrNull(entity: Entity): { layout?: { parcels?: Array<{ x: number; y: number }> } } | null;
+  getOrNull(entity: Entity): { layout?: { base?: Coords; parcels?: Coords[] } } | null;
 }
 
 export interface LayoutReloadBridgeOptions {
@@ -53,12 +59,18 @@ export interface LayoutReloadBridgeOptions {
 }
 
 /** A stable, order-independent key for a parcel set (so [0,0][1,0] == [1,0][0,0]). */
-function parcelsKey(parcels: Array<{ x: number; y: number }> | undefined): string {
+function parcelsKey(parcels: Coords[] | undefined): string {
   if (!parcels || parcels.length === 0) return '';
   return parcels
     .map(p => `${p.x},${p.y}`)
     .sort()
     .join(' ');
+}
+
+/** The part of a layout the engine reads at boot: its parcel set and its base. */
+export function layoutKey(layout: { base?: Coords; parcels?: Coords[] } | undefined): string {
+  const base = layout?.base ? `${layout.base.x},${layout.base.y}` : '';
+  return `${parcelsKey(layout?.parcels)}|${base}`;
 }
 
 export function createLayoutReloadBridge(options: LayoutReloadBridgeOptions): () => void {
@@ -70,12 +82,12 @@ export function createLayoutReloadBridge(options: LayoutReloadBridgeOptions): ()
   };
   const RootEntity = context.engine.RootEntity;
 
-  const readParcelsKey = () => parcelsKey(Scene.getOrNull(RootEntity)?.layout?.parcels);
+  const readLayoutKey = () => layoutKey(Scene.getOrNull(RootEntity)?.layout);
 
   // Baseline = the layout the engine already loaded. A reload fires only when the
   // parcels differ from this, and the baseline advances on each reload — so a
   // Scene PUT that only touched name/description (same parcels) is a no-op.
-  let lastParcels = readParcelsKey();
+  let lastLayout = readLayoutKey();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   // The engine loads the scene (and its parcels) from the realm at boot, and that
@@ -88,7 +100,7 @@ export function createLayoutReloadBridge(options: LayoutReloadBridgeOptions): ()
     ? null
     : setTimeout(() => {
         armed = true;
-        lastParcels = readParcelsKey(); // snapshot the loaded layout as baseline
+        lastLayout = readLayoutKey(); // snapshot the loaded layout as baseline
       }, ARM_DELAY_MS);
   const shouldReload = options.shouldReload ?? (() => armed);
 
@@ -96,12 +108,12 @@ export function createLayoutReloadBridge(options: LayoutReloadBridgeOptions): ()
     timer = null;
     if (!shouldReload()) {
       // Still loading — treat as baseline, don't reboot.
-      lastParcels = readParcelsKey();
+      lastLayout = readLayoutKey();
       return;
     }
-    const current = readParcelsKey();
-    if (current === lastParcels) return; // parcels unchanged — nothing to reboot
-    lastParcels = current;
+    const current = readLayoutKey();
+    if (current === lastLayout) return; // parcels and base unchanged — nothing to reboot
+    lastLayout = current;
     void reboot()
       .then(() => options.onReloaded?.())
       .catch(error => {

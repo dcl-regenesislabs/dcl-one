@@ -273,6 +273,13 @@ export type PageToScene =
   // `spawn-gizmo-commit`. Spawn points are scene metadata, so this is a bare
   // move-handle, not tied to a scene entity.
   | { kind: 'set-spawn-gizmo'; position: BusVec3 | null }
+  // The inspected scene's base parcel (`scene.json` `scene.base`). Every
+  // scene-local position on the bus (entity Transforms, spawn points, camera
+  // targets) is relative to this parcel's south-west corner, as the engine places
+  // the scene. The engine's live scene info lists the parcels but not the base,
+  // so the agent needs this to turn scene-local positions into engine-world ones.
+  // Sent when the agent reports `editor-ready` and whenever the base changes.
+  | { kind: 'set-scene-base'; base: { x: number; y: number } }
   // Draw the scene's spawn AREAS (#1374): a translucent box per spawn point,
   // always visible, so the user sees where the avatar can spawn (incl. ranges and
   // multiple points). The inspector recomputes + resends the full set whenever the

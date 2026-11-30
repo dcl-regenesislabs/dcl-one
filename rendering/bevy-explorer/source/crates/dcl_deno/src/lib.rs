@@ -73,6 +73,7 @@ pub fn spawn_scene(
     scene_origin: bevy::prelude::Vec3,
 ) -> UnboundedSender<RendererResponse> {
     let id = scene_context.scene_id;
+    let native_rpc_liveness = renderer_sender.native_rpc_liveness().cloned();
     let (main_sx, thread_rx) = tokio::sync::mpsc::unbounded_channel::<RendererResponse>();
 
     std::thread::Builder::new()
@@ -94,6 +95,9 @@ pub fn spawn_scene(
                     scene_origin,
                 )
             }));
+            if let Some(live) = native_rpc_liveness {
+                live.store(false, std::sync::atomic::Ordering::Release);
+            }
 
             if let Err(e) = thread_result {
                 error!("[{id:?}] caught scene thread panic: {e:?}");

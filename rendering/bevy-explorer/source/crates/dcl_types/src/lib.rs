@@ -72,6 +72,9 @@ pub const MAX_RPC_CALLS_PER_TICK: usize = 1000;
 #[serde(transparent)]
 pub struct RpcCalls(Vec<RpcCall>);
 
+/// Scene runtime uses native IPC admission acknowledgements for subscriptions.
+pub struct NativeRpcAdmission;
+
 impl RpcCalls {
     /// Enqueue a call for the next flush. Over the per-tick ceiling it returns an error the op
     /// propagates to its caller (`push(..)?`), so a scene spamming RPCs sees its own call fail
@@ -144,11 +147,32 @@ pub use response_channel::*;
 pub struct SceneResponseSender {
     scene_id: SceneId,
     channel: TaggedSceneResponseSender,
+    native_rpc_liveness: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl SceneResponseSender {
     pub fn new(scene_id: SceneId, channel: TaggedSceneResponseSender) -> Self {
-        Self { scene_id, channel }
+        Self {
+            scene_id,
+            channel,
+            native_rpc_liveness: None,
+        }
+    }
+
+    pub fn for_native_ipc(
+        scene_id: SceneId,
+        channel: TaggedSceneResponseSender,
+        live: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self {
+            scene_id,
+            channel,
+            native_rpc_liveness: Some(live),
+        }
+    }
+
+    pub fn native_rpc_liveness(&self) -> Option<&std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        self.native_rpc_liveness.as_ref()
     }
 
     pub fn channel(&self) -> &TaggedSceneResponseSender {

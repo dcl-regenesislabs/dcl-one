@@ -4,7 +4,10 @@ use platform::AsyncRwLock;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use std::{
     future::Future,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     task::{Context, Poll},
 };
 use tokio_util::sync::{CancellationToken, DropGuard};
@@ -41,6 +44,7 @@ pub enum RpcResultSender<T> {
     Local {
         channel: Arc<AsyncRwLock<LocalChannel<T>>>,
         cancel: CancellationToken,
+        overloaded: Arc<AtomicBool>,
     },
     Remote {
         id: u64,
@@ -55,9 +59,36 @@ pub struct RpcResultReceiver<T> {
     #[pin]
     channel: tokio::sync::oneshot::Receiver<T>,
     cancel: CancellationToken,
+    overloaded: Arc<AtomicBool>,
 }
 
+#[derive(Debug)]
+pub enum RpcReceiveError {
+    Closed(tokio::sync::oneshot::error::RecvError),
+    Overloaded(RpcOverloaded),
+}
+
+impl std::fmt::Display for RpcReceiveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Closed(error) => error.fmt(f),
+            Self::Overloaded(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RpcReceiveError {}
+
 impl<T> RpcResultReceiver<T> {
+    /// Preserve APIs' existing fallback for a closed reply while reporting overload separately.
+    pub async fn recv_checked(self) -> Result<Option<T>, RpcOverloaded> {
+        match self.await {
+            Ok(result) => Ok(Some(result)),
+            Err(RpcReceiveError::Closed(_)) => Ok(None),
+            Err(RpcReceiveError::Overloaded(error)) => Err(error),
+        }
+    }
+
     pub fn try_recv(&mut self) -> Result<T, tokio::sync::oneshot::error::TryRecvError> {
         self.channel.try_recv()
     }
@@ -75,11 +106,19 @@ impl<T> RpcResultReceiver<T> {
 }
 
 impl<T> Future for RpcResultReceiver<T> {
-    type Output = Result<T, tokio::sync::oneshot::error::RecvError>;
+    type Output = Result<T, RpcReceiveError>;
 
     fn poll(self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.project();
-        this.channel.poll(cx)
+        this.channel.poll(cx).map(|result| {
+            result.map_err(|error| {
+                if this.overloaded.load(Ordering::Acquire) {
+                    RpcReceiveError::Overloaded(RpcOverloaded)
+                } else {
+                    RpcReceiveError::Closed(error)
+                }
+            })
+        })
     }
 }
 
@@ -103,6 +142,7 @@ impl<T: 'static> Default for RpcResultSender<T> {
         Self::Local {
             channel: Arc::new(AsyncRwLock::new(LocalChannel::Used)),
             cancel: CancellationToken::new(),
+            overloaded: Arc::default(),
         }
     }
 }
@@ -111,15 +151,18 @@ impl<T: Serialize + 'static> RpcResultSender<T> {
     pub fn channel() -> (Self, RpcResultReceiver<T>) {
         let (sx, rx) = tokio::sync::oneshot::channel();
         let cancel = CancellationToken::new();
+        let overloaded = Arc::new(AtomicBool::new(false));
 
         (
             Self::Local {
                 channel: Arc::new(AsyncRwLock::new(LocalChannel::Channel(sx))),
                 cancel: cancel.clone(),
+                overloaded: overloaded.clone(),
             },
             RpcResultReceiver {
                 channel: rx,
                 cancel,
+                overloaded,
             },
         )
     }
@@ -155,11 +198,21 @@ impl<T: Serialize + 'static> RpcResultSender<T> {
 
 struct IpcResultCallback<T: DeserializeOwned + Send + 'static> {
     sender: Option<tokio::sync::oneshot::Sender<T>>,
+    overloaded: Arc<AtomicBool>,
     // fires the close watcher once the endpoint leaves the registry, so it doesn't park forever
     _cancel_on_drop: DropGuard,
 }
 
 impl<T: DeserializeOwned + Send + 'static> IpcEndpoint for IpcResultCallback<T> {
+    fn caller_cancelled(&self) -> bool {
+        self.sender.as_ref().is_none_or(|sender| sender.is_closed())
+    }
+
+    fn reject_overload(&mut self) {
+        self.overloaded.store(true, Ordering::Release);
+        self.sender = None;
+    }
+
     fn send(&mut self, raw_bytes: Vec<u8>) {
         match rmp_serde::from_slice::<T>(&raw_bytes) {
             Ok(val) => {
@@ -181,7 +234,12 @@ impl<T: 'static + Serialize + DeserializeOwned + Send> Serialize for RpcResultSe
     where
         S: serde::Serializer,
     {
-        let RpcResultSender::Local { channel, cancel } = self else {
+        let RpcResultSender::Local {
+            channel,
+            cancel,
+            overloaded,
+        } = self
+        else {
             panic!();
         };
 
@@ -191,6 +249,7 @@ impl<T: 'static + Serialize + DeserializeOwned + Send> Serialize for RpcResultSe
             .serialize_with(|sender| {
                 let endpoint = IpcResultCallback {
                     sender: Some(sender),
+                    overloaded: overloaded.clone(),
                     _cancel_on_drop: cancel.clone().drop_guard(),
                 };
                 let (id, close_sender) = ipc_register(endpoint);

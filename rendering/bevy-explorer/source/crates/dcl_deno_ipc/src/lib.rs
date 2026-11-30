@@ -63,25 +63,70 @@ static REJECTED_HOST_MESSAGES: AtomicU64 = AtomicU64::new(0);
 
 /// The scene host's count of the reply channels each scene holds open, so that one scene over
 /// [`MAX_SCENE_IPC_CHANNELS`] ends alone instead of taking its host over the engine's limit.
-#[derive(Default)]
 pub struct SceneChannels {
     owners: std::collections::HashMap<u64, Option<u64>>,
     open: std::collections::HashMap<u64, usize>,
     ended: std::collections::HashSet<u64>,
+    host_limit: usize,
+    scene_share: usize,
+}
+
+impl Default for SceneChannels {
+    fn default() -> Self {
+        Self::with_host_limit(
+            MAX_HOST_IPC_CHANNELS,
+            MAX_HOST_IPC_CHANNELS - RESERVED_SYSTEM_IPC_CHANNELS,
+        )
+    }
 }
 
 impl SceneChannels {
+    pub fn with_host_limit(host_limit: usize, scene_share: usize) -> Self {
+        assert!(scene_share <= host_limit && host_limit <= MAX_HOST_IPC_CHANNELS);
+        Self {
+            owners: Default::default(),
+            open: Default::default(),
+            ended: Default::default(),
+            host_limit,
+            scene_share,
+        }
+    }
+
+    pub fn exceeds_scene_limit(&self, scene: u64, count: usize) -> bool {
+        self.open.get(&scene).copied().unwrap_or(0) + count > MAX_SCENE_IPC_CHANNELS
+    }
+
+    pub fn fits_host(&self, system: bool, count: usize) -> bool {
+        let limit = if system {
+            self.host_limit
+        } else {
+            self.scene_share
+        };
+        count == 0 || self.owners.len() + count <= limit
+    }
+
+    pub fn is_published(&self, id: u64) -> bool {
+        self.owners.contains_key(&id)
+    }
+
     /// Records the channels a response of `scene` opened. False, recording nothing, when that
     /// would take the scene or its host over the limit for scene responses.
     pub fn open(&mut self, scene: u64, ids: std::ops::Range<u64>) -> bool {
+        self.open_with_priority(scene, false, ids)
+    }
+
+    pub fn open_with_priority(
+        &mut self,
+        scene: u64,
+        system: bool,
+        ids: std::ops::Range<u64>,
+    ) -> bool {
         let open = self.open.get(&scene).copied().unwrap_or(0);
         let opened = ids.end.saturating_sub(ids.start) as usize;
         if opened == 0 {
             return true;
         }
-        if open + opened > MAX_SCENE_IPC_CHANNELS
-            || self.owners.len() + opened > MAX_HOST_IPC_CHANNELS - RESERVED_SYSTEM_IPC_CHANNELS
-        {
+        if self.exceeds_scene_limit(scene, opened) || !self.fits_host(system, opened) {
             return false;
         }
         self.open.insert(scene, open + opened);
@@ -92,7 +137,7 @@ impl SceneChannels {
     /// Records reply channels for a system API message within the host's total limit.
     pub fn open_system(&mut self, ids: std::ops::Range<u64>) -> bool {
         let opened = ids.end.saturating_sub(ids.start) as usize;
-        if self.owners.len() + opened > MAX_HOST_IPC_CHANNELS {
+        if !self.fits_host(true, opened) {
             return false;
         }
         self.owners.extend(ids.map(|id| (id, None)));
@@ -246,6 +291,12 @@ impl HostScenes {
             .get(&id)
             .filter(|scene| scene.is_tracked(now))
             .map(|scene| &scene.responses)
+    }
+
+    fn accepts_rpc(&self, id: u64) -> bool {
+        self.scenes
+            .get(&id)
+            .is_some_and(|scene| scene.killed_at.is_none())
     }
 
     // only while the system scene runs: unlike its responses, nothing it sent is still due
@@ -599,7 +650,12 @@ async fn renderer_ipc_in(
                             ),
                         );
                     }
-                    sender
+                    sender.filter(|_| {
+                        !matches!(
+                            &scene_response,
+                            SceneResponse::ImmediateRpcCall(_) | SceneResponse::CompareSnapshot(_)
+                        ) || scenes.accepts_rpc(id.0.to_bits())
+                    })
                 };
                 // Every host's responses share one bounded channel. Waiting for room stalls only
                 // this host's reader (each host has its own thread), and waiting senders are

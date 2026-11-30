@@ -32,7 +32,7 @@ module.exports.isServer = async function() {
  * This function subscribe to an event from the renderer
  */
 module.exports.subscribe = async function(message) {
-    op_subscribe(message.eventId);
+    await op_subscribe(message.eventId);
 }
 
 /**

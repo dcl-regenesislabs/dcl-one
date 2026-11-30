@@ -1,6 +1,7 @@
 //! Opaque positions: the search `cursor` and the tail's event id (`Last-Event-ID`). They carry
-//! only a position in the store's order, never a scene: every query binds the scene key from
-//! the authenticated metadata, so a forged cursor can move inside that scene and nowhere else.
+//! only a position in the store's order, never a source or a scene: every query binds the
+//! deployment's scene source and the scene key from the authenticated metadata, so a forged
+//! cursor can move inside that scene and nowhere else.
 //! Both are derived from stored columns, so any replica resumes from any other's.
 
 use base64::Engine;

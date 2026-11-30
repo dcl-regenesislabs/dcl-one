@@ -4,14 +4,17 @@
 //! `_PASSWORD` and `_DATABASE` (default `scene_telemetry`) name a user that may also insert.
 //! `_READER_USER` and `_READER_PASSWORD`, when set, run the queries as the deployment's reader
 //! (its `readonly = 2` profile and setting constraints) instead. Each run writes under fresh
-//! scene keys, so it can share a store with other runs.
+//! scene keys, so it can share a store with other runs. The scene's key is also written under
+//! another source, which no query may read.
 
 #![allow(clippy::unwrap_used, reason = "test support")]
 
 use std::time::Duration;
 
 use catalyst_scene_insights::cursor::TailPosition;
-use catalyst_scene_insights::queries::{self, LogFilters, LogRow, MetricKind, Order, Series};
+use catalyst_scene_insights::queries::{
+    self, LogFilters, LogRow, MetricKind, Order, SceneScope, Series,
+};
 use catalyst_scene_insights::range::Range;
 use catalyst_scene_insights::store::{Store, StoreConfig};
 
@@ -49,8 +52,12 @@ async fn exec(env: &Env, sql: String) {
     assert!(status.is_success(), "{}", response.text().await.unwrap());
 }
 
+/// The source the queries read; [`OTHER_SOURCE`] holds the same keys for another network.
+const SOURCE: &str = "dcl-one";
+const OTHER_SOURCE: &str = "org";
+
 fn log_values(
-    key: &str,
+    (source, key): (&str, &str),
     ts_ns: i64,
     seq: u64,
     severity: u8,
@@ -60,7 +67,7 @@ fn log_values(
 ) -> String {
     format!(
         "(fromUnixTimestamp64Nano(toInt64({ts_ns})), toDateTime(intDiv({ts_ns}, 1000000000)), {severity}, '', '{body}', \
-'{key}', 'bafyentity', '{execution}', toUUID('{}'), {seq}, 'scene-pod-a', 'scene')",
+'{source}', '{key}', 'bafyentity', '{execution}', toUUID('{}'), {seq}, 'scene-pod-a', 'scene')",
         uuid::Uuid::from_u128(id)
     )
 }
@@ -73,25 +80,37 @@ async fn every_query_runs_on_the_store_and_stays_in_its_scene() {
     let run = uuid::Uuid::new_v4().simple().to_string();
     let key = format!("world:test-{run}.dcl.eth:0,0");
     let other = format!("world:test-{run}.dcl.eth:9,9");
+    let scene = SceneScope {
+        source: SOURCE,
+        key: &key,
+    };
     let now_ms = chrono::Utc::now().timestamp_millis();
     let t0 = (now_ms - 120_000) * 1_000_000;
 
-    // Three lines of the scene (two in the same nanosecond, told apart by Seq) and one of another.
+    // Three lines of the scene (two in the same nanosecond, told apart by Seq), one of another
+    // scene and one of the same scene key under another source.
     exec(
         &env,
         format!(
-            "INSERT INTO scene_logs (Timestamp, TimestampTime, SeverityNumber, SeverityText, Body, SceneKey, \
-EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
-            log_values(&key, t0, 1, 9, "player joined", "exec-1", 1),
-            log_values(&key, t0 + 1_000_000_000, 2, 17, "boom 50% off", "exec-1", 2),
-            log_values(&key, t0 + 1_000_000_000, 3, 13, "careful", "exec-2", 3),
-            log_values(&other, t0 + 2_000_000_000, 1, 17, "boom elsewhere", "exec-9", 4),
+            "INSERT INTO scene_logs (Timestamp, TimestampTime, SeverityNumber, SeverityText, Body, SceneSource, SceneKey, \
+EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}, {}",
+            log_values((SOURCE, &key), t0, 1, 9, "player joined", "exec-1", 1),
+            log_values((SOURCE, &key), t0 + 1_000_000_000, 2, 17, "boom 50% off", "exec-1", 2),
+            log_values((SOURCE, &key), t0 + 1_000_000_000, 3, 13, "careful", "exec-2", 3),
+            log_values((SOURCE, &other), t0 + 2_000_000_000, 1, 17, "boom elsewhere", "exec-9", 4),
+            log_values((OTHER_SOURCE, &key), t0 + 2_000_000_000, 4, 17, "boom elsewhere", "exec-8", 7),
         ),
     )
     .await;
+    // The scene's own metrics carry no source: the store reads them as dcl-one's.
     let metric_attrs = |k: &str, exec: &str| {
         format!(
             "map('dcl.scene.key', '{k}', 'dcl.execution.id', '{exec}', 'dcl.scene.entity_id', 'bafyentity')"
+        )
+    };
+    let other_source_attrs = |k: &str, exec: &str| {
+        format!(
+            "map('dcl.scene.source', '{OTHER_SOURCE}', 'dcl.scene.key', '{k}', 'dcl.execution.id', '{exec}', 'dcl.scene.entity_id', 'bafyentity')"
         )
     };
     exec(
@@ -100,11 +119,13 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
             "INSERT INTO otel_metrics_gauge (ServiceName, MetricName, MetricUnit, Attributes, TimeUnix, Value) VALUES \
 ('svc', 'dcl.scene.mem.heap_used', 'bytes', {}, fromUnixTimestamp64Nano(toInt64({t0})), 10), \
 ('svc', 'dcl.scene.mem.heap_used', 'bytes', {}, fromUnixTimestamp64Nano(toInt64({})), 30), \
+('svc', 'dcl.scene.mem.heap_used', 'bytes', {}, fromUnixTimestamp64Nano(toInt64({t0})), 999), \
 ('svc', 'dcl.scene.mem.heap_used', 'bytes', {}, fromUnixTimestamp64Nano(toInt64({t0})), 999)",
             metric_attrs(&key, "exec-1"),
             metric_attrs(&key, "exec-1"),
             t0 + 1_000_000_000,
             metric_attrs(&other, "exec-9"),
+            other_source_attrs(&key, "exec-1"),
         ),
     )
     .await;
@@ -113,9 +134,13 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
         format!(
             "INSERT INTO otel_metrics_sum (ServiceName, MetricName, MetricUnit, Attributes, TimeUnix, Value, AggregationTemporality, IsMonotonic) VALUES \
 ('svc', 'dcl.scene.logs.lines', '1', {}, fromUnixTimestamp64Nano(toInt64({t0})), 20, 1, true), \
-('svc', 'not.a.scene.metric', '1', {}, fromUnixTimestamp64Nano(toInt64({t0})), 1, 1, true)",
+('svc', 'not.a.scene.metric', '1', {}, fromUnixTimestamp64Nano(toInt64({t0})), 1, 1, true), \
+('svc', 'dcl.scene.logs.lines', '1', {}, fromUnixTimestamp64Nano(toInt64({t0})), 500, 1, true), \
+('svc', 'dcl.scene.other.only', '1', {}, fromUnixTimestamp64Nano(toInt64({t0})), 1, 1, true)",
             metric_attrs(&key, "exec-2"),
             metric_attrs(&key, "exec-2"),
+            other_source_attrs(&key, "exec-2"),
+            other_source_attrs(&key, "exec-8"),
         ),
     )
     .await;
@@ -142,7 +167,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     // Newest first, two per page, then the rest after the cursor.
     let page: Vec<LogRow> = store
         .rows(&queries::search_logs(
-            &key,
+            scene,
             range,
             &LogFilters::default(),
             Order::Desc,
@@ -155,7 +180,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(page.iter().map(|r| r.seq).collect::<Vec<_>>(), [3, 2]);
     let rest: Vec<LogRow> = store
         .rows(&queries::search_logs(
-            &key,
+            scene,
             range,
             &LogFilters::default(),
             Order::Desc,
@@ -178,7 +203,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     };
     let hits: Vec<LogRow> = store
         .rows(&queries::search_logs(
-            &key,
+            scene,
             range,
             &filters,
             Order::Asc,
@@ -195,7 +220,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     );
 
     let executions: Vec<queries::ExecutionRow> = store
-        .rows(&queries::executions(&key, range, None, 100))
+        .rows(&queries::executions(scene, range, None, 100))
         .await
         .unwrap();
     let mut ids: Vec<_> = executions
@@ -206,12 +231,12 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(ids, [("exec-1", 2), ("exec-2", 1)]);
 
     // The tail: from a minute back, every line of the scene and none of the other.
-    let start: Vec<queries::StartRow> = store.rows(&queries::tail_start(&key, 0)).await.unwrap();
+    let start: Vec<queries::StartRow> = store.rows(&queries::tail_start(scene, 0)).await.unwrap();
     assert!((start[0].start_ms - chrono::Utc::now().timestamp_millis()).abs() < 60_000);
     let retention_s = (now_ms - 7 * 86_400_000) / 1000;
     let polled: Vec<LogRow> = store
         .rows(&queries::tail_poll(
-            &key,
+            scene,
             TailPosition::after_inserted(now_ms - 60_000),
             retention_s,
             0,
@@ -223,7 +248,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(polled.len(), 2);
     let after: Vec<LogRow> = store
         .rows(&queries::tail_poll(
-            &key,
+            scene,
             polled[1].tail_position(),
             retention_s,
             0,
@@ -241,7 +266,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     );
     let replay: Vec<LogRow> = store
         .rows(&queries::tail_replay(
-            &key,
+            scene,
             start[0].start_ms + 60_000,
             retention_s,
             2,
@@ -252,7 +277,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(replay.iter().map(|r| r.seq).collect::<Vec<_>>(), [3, 2]);
 
     let names: Vec<queries::MetricNameRow> = store
-        .rows(&queries::metric_names(&key, range, Some("svc"), 100))
+        .rows(&queries::metric_names(scene, range, Some("svc"), 100))
         .await
         .unwrap();
     assert_eq!(
@@ -276,7 +301,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     };
     let gauge: Vec<queries::BucketRow> = store
         .rows(&queries::metric_series(
-            &key,
+            scene,
             &series(MetricKind::Gauge, "dcl.scene.mem.heap_used", Some("exec-1")),
         ))
         .await
@@ -285,22 +310,30 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(total, 30.0, "the other scene's 999 is never read");
     let sum: Vec<queries::BucketRow> = store
         .rows(&queries::metric_series(
-            &key,
+            scene,
             &series(MetricKind::Sum, "dcl.scene.logs.lines", None),
         ))
         .await
         .unwrap();
-    assert_eq!(sum.iter().filter_map(|b| b.a).sum::<f64>(), 20.0);
+    assert_eq!(
+        sum.iter().filter_map(|b| b.a).sum::<f64>(),
+        20.0,
+        "the other source's 500 is never read"
+    );
 
     // Typed text arrives as written: a backslash, a tab, a quote and LIKE's own wildcards.
     let esc = format!("world:test-{run}.dcl.eth:3,3");
+    let esc_scene = SceneScope {
+        source: SOURCE,
+        key: &esc,
+    };
     exec(
         &env,
         format!(
-            "INSERT INTO scene_logs (Timestamp, TimestampTime, SeverityNumber, SeverityText, Body, SceneKey, \
+            "INSERT INTO scene_logs (Timestamp, TimestampTime, SeverityNumber, SeverityText, Body, SceneSource, SceneKey, \
 EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}",
-            log_values(&esc, t0, 1, 9, "C:\\\\temp it\\'s 100%_done\\tTAB", "exec-1", 5),
-            log_values(&esc, t0 + 1, 2, 9, "C:temp its 1000 done TAB", "exec-1", 6),
+            log_values((SOURCE, &esc), t0, 1, 9, "C:\\\\temp it\\'s 100%_done\\tTAB", "exec-1", 5),
+            log_values((SOURCE, &esc), t0 + 1, 2, 9, "C:temp its 1000 done TAB", "exec-1", 6),
         ),
     )
     .await;
@@ -311,7 +344,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}",
         };
         let hits: Vec<LogRow> = store
             .rows(&queries::search_logs(
-                &esc,
+                esc_scene,
                 range,
                 &filters,
                 Order::Asc,
@@ -331,6 +364,10 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}",
     // A page over the result cap: 600 lines of 8192 four-byte characters (about 19 MiB) fail
     // as too large at 1000 rows, and are read again as a shorter page.
     let big = format!("world:test-{run}.dcl.eth:4,4");
+    let big_scene = SceneScope {
+        source: SOURCE,
+        key: &big,
+    };
     exec(
         &env,
         format!(
@@ -342,7 +379,7 @@ repeat('\u{1F600}', 8192), '{big}', generateUUIDv4(), number, 'scene' FROM numbe
     .await;
     let page = |n: u32| {
         queries::search_logs(
-            &big,
+            big_scene,
             range,
             &LogFilters::default(),
             Order::Desc,

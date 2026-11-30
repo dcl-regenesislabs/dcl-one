@@ -65,6 +65,12 @@ pub struct Cli {
     #[arg(long, env = "SCENE_INSIGHTS_METRICS_SERVICE_NAME")]
     pub metrics_service_name: Option<String>,
 
+    /// The scene source this deployment serves (`dcl-one`, or `org` for decentraland.org
+    /// scenes): the network its access checks read. Every query binds it next to the scene key,
+    /// since a scene key is unique only within its source.
+    #[arg(long, env = "SCENE_INSIGHTS_SOURCE", default_value = "dcl-one")]
+    pub source: String,
+
     /// The node whose public routes the access check reads, e.g. `https://node.example`.
     #[arg(long, env = "SCENE_INSIGHTS_CATALYST_URL")]
     pub catalyst_url: String,
@@ -153,6 +159,15 @@ impl Cli {
             .collect()
     }
 
+    /// The scene source, refused when empty: it would match no stored row.
+    pub fn source(&self) -> anyhow::Result<String> {
+        let source = self.source.trim();
+        if source.is_empty() {
+            anyhow::bail!("SCENE_INSIGHTS_SOURCE must not be empty");
+        }
+        Ok(source.to_owned())
+    }
+
     pub fn query_timeout(&self) -> Duration {
         Duration::from_secs(self.query_timeout_secs.clamp(1, 60))
     }
@@ -200,5 +215,23 @@ mod tests {
         assert_eq!(cli.bind.port(), 5000);
         assert_eq!(cli.health_bind.port(), 5001);
         assert!(cli.trusted_proxies().unwrap().is_empty());
+        assert_eq!(cli.source().unwrap(), "dcl-one");
+    }
+
+    #[test]
+    fn an_empty_source_is_refused() {
+        let cli = Cli::try_parse_from([
+            "x",
+            "--clickhouse-url",
+            "http://clickhouse.example:8123",
+            "--clickhouse-user",
+            "reader",
+            "--catalyst-url",
+            "https://node.example",
+            "--source",
+            " ",
+        ])
+        .unwrap();
+        assert!(cli.source().is_err());
     }
 }

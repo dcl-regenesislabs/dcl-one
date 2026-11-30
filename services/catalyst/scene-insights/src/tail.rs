@@ -212,7 +212,10 @@ pub async fn tail(
         None => {
             let rows: Vec<StartRow> = state
                 .store
-                .rows(&queries::tail_start(&key, settings.commit_lag_ms))
+                .rows(&queries::tail_start(
+                    state.scope(&key),
+                    settings.commit_lag_ms,
+                ))
                 .await?;
             let start_ms = rows
                 .first()
@@ -221,7 +224,7 @@ pub async fn tail(
             let replay: Vec<LogRow> = if lines > 0 {
                 crate::api::log_page(&state.store, lines, |n| {
                     queries::tail_replay(
-                        &key,
+                        state.scope(&key),
                         start_ms,
                         retention_s,
                         n,
@@ -343,7 +346,7 @@ async fn follow(
         }
         let retention_s = retention_start_ms(now_ms()).div_euclid(1000);
         let query = queries::tail_poll(
-            &key,
+            state.scope(&key),
             position,
             retention_s,
             settings.commit_lag_ms,

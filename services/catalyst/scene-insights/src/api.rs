@@ -21,7 +21,7 @@ use crate::access::Access;
 use crate::auth::{Caller, Operation, Verifiers, verify};
 use crate::cursor::SearchCursor;
 use crate::error::ApiError;
-use crate::queries::{self, LogFilters, LogRow, MetricKind, Order, Series};
+use crate::queries::{self, LogFilters, LogRow, MetricKind, Order, SceneScope, Series};
 use crate::range::{self, Range, iso_ms};
 use crate::scene::Scene;
 use crate::store::{Store, StoreError};
@@ -49,11 +49,20 @@ const READY_TTL: Duration = Duration::from_secs(5);
 pub const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 pub const SOURCES: [&str; 3] = ["scene", "engine", "stderr"];
 
+/// What this deployment reads from the store.
+#[derive(Debug, Clone)]
+pub struct Telemetry {
+    /// The scene source served (`SCENE_INSIGHTS_SOURCE`): the network the access checks read.
+    pub source: String,
+    /// The `service.name` scene metrics are exported under, when known.
+    pub metrics_service: Option<String>,
+}
+
 pub struct AppState {
     pub verifiers: Verifiers,
     pub access: Access,
     pub store: Store,
-    pub metrics_service: Option<String>,
+    pub telemetry: Telemetry,
     pub tail: TailSettings,
     pub tails: Tails,
     limiter: RateLimiter,
@@ -65,7 +74,7 @@ impl AppState {
         verifiers: Verifiers,
         access: Access,
         store: Store,
-        metrics_service: Option<String>,
+        telemetry: Telemetry,
         tail: TailSettings,
         max_tails: usize,
         requests_per_minute: u32,
@@ -74,7 +83,7 @@ impl AppState {
             verifiers,
             access,
             store,
-            metrics_service,
+            telemetry,
             tail,
             tails: Tails::new(max_tails),
             limiter: RateLimiter::new(requests_per_minute.max(1), Duration::from_secs(60)),
@@ -109,7 +118,15 @@ impl AppState {
     }
 
     fn service(&self) -> Option<&str> {
-        self.metrics_service.as_deref()
+        self.telemetry.metrics_service.as_deref()
+    }
+
+    /// The store scope of an authorized scene key: this deployment's source and that key.
+    pub fn scope<'a>(&'a self, key: &'a str) -> SceneScope<'a> {
+        SceneScope {
+            source: &self.telemetry.source,
+            key,
+        }
     }
 }
 
@@ -269,7 +286,7 @@ async fn logs(
     let key = scene.key();
     let (limit, mut rows) = log_page(&state.store, limit, |n| {
         queries::search_logs(
-            &key,
+            state.scope(&key),
             range,
             &filters,
             order,
@@ -328,7 +345,7 @@ async fn executions(
     let rows: Vec<queries::ExecutionRow> = state
         .store
         .rows(&queries::executions(
-            &key,
+            state.scope(&key),
             range,
             state.service(),
             MAX_EXECUTIONS,
@@ -367,7 +384,7 @@ async fn metric_names(
     let rows: Vec<queries::MetricNameRow> = state
         .store
         .rows(&queries::metric_names(
-            &key,
+            state.scope(&key),
             range,
             state.service(),
             MAX_METRICS,
@@ -486,7 +503,7 @@ async fn metric_series(
         };
         let rows: Vec<queries::BucketRow> = state
             .store
-            .rows(&queries::metric_series(&key, &series))
+            .rows(&queries::metric_series(state.scope(&key), &series))
             .await?;
         if !rows.is_empty() {
             found = Some((kind, rows));

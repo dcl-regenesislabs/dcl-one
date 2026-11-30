@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use catalyst_scene_insights::access::Access;
-use catalyst_scene_insights::api::{AppState, health_router, router};
+use catalyst_scene_insights::api::{AppState, Telemetry, health_router, router};
 use catalyst_scene_insights::auth::Verifiers;
 use catalyst_scene_insights::cursor::TailPosition;
 use catalyst_scene_insights::store::{Store, StoreConfig};
@@ -31,6 +31,8 @@ use catalyst_scene_insights::tail::TailSettings;
 use catalyst_scene_insights::upstream::{Upstream, UpstreamUrls};
 
 const EVENT: &str = "6f1c2a7e-0000-4000-8000-000000000001";
+/// The scene source the harness serves: every query must bind it.
+const SOURCE: &str = "example-source";
 
 /// A recorded store query: its SQL and parameters.
 #[derive(Debug, Clone)]
@@ -241,7 +243,10 @@ async fn harness_with(settings: TailSettings, cache: Duration) -> Harness {
             query_timeout: Duration::from_secs(5),
         })
         .unwrap(),
-        None,
+        Telemetry {
+            source: SOURCE.into(),
+            metrics_service: None,
+        },
         settings,
         10,
         1000,
@@ -364,6 +369,7 @@ async fn logs_are_read_under_the_scene_key_of_the_deployed_base_parcel() {
 
     let q = h.store.lock().queries.last().cloned().unwrap();
     assert_eq!(q.params["param_scene_key"], "genesis:-12,80");
+    assert_eq!(q.params["param_scene_source"], SOURCE);
     assert_eq!(q.params["param_limit"], "2");
     assert_eq!(q.params["param_min_level"], "2");
     // Sent in the store's escaped form: `\%` arrives as the LIKE escape it is.
@@ -378,6 +384,7 @@ async fn logs_are_read_under_the_scene_key_of_the_deployed_base_parcel() {
     assert_eq!(status, StatusCode::OK);
     let q = h.store.lock().queries.last().cloned().unwrap();
     assert_eq!(q.params["param_scene_key"], "genesis:-12,80");
+    assert_eq!(q.params["param_scene_source"], SOURCE);
     assert_eq!(q.params["param_c_id"], EVENT);
     assert!(q.sql.contains(") > ({c_ts:Int64}"));
 
@@ -493,6 +500,7 @@ async fn world_access_follows_owner_and_collaborator_coverage() {
     }
     let q = h.store.lock().queries.last().cloned().unwrap();
     assert_eq!(q.params["param_scene_key"], "world:boedo.dcl.eth:1,1");
+    assert_eq!(q.params["param_scene_source"], SOURCE);
 
     // Covering every parcel of the scene is enough (after the decision cache).
     let h = harness_with(TailSettings::default(), Duration::from_millis(1)).await;
@@ -519,6 +527,7 @@ async fn world_access_follows_owner_and_collaborator_coverage() {
     assert_eq!(status, StatusCode::OK);
     let q = h.store.lock().queries.last().cloned().unwrap();
     assert_eq!(q.params["param_scene_key"], "world:boedo.dcl.eth:5,5");
+    assert_eq!(q.params["param_scene_source"], SOURCE);
 }
 
 #[tokio::test]
@@ -575,6 +584,7 @@ async fn metric_series_fill_every_bucket() {
     let q = h.store.lock().queries.last().cloned().unwrap();
     assert_eq!(q.params["param_metric"], "dcl.scene.logs.lines");
     assert_eq!(q.params["param_scene_key"], "genesis:-12,80");
+    assert_eq!(q.params["param_scene_source"], SOURCE);
 
     let (status, _, _) = call(
         &h.app,
@@ -766,7 +776,8 @@ async fn the_tail_replays_follows_resumes_and_ends_on_revocation() {
     assert!(
         polls
             .iter()
-            .all(|q| q.params["param_scene_key"] == "genesis:-12,80")
+            .all(|q| q.params["param_scene_key"] == "genesis:-12,80"
+                && q.params["param_scene_source"] == SOURCE)
     );
     assert!(
         polls

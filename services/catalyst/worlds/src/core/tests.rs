@@ -5196,20 +5196,31 @@ async fn local_publishes_are_forwarded_unchanged_and_replaced_ones_superseded() 
         404,
     )
     .await;
-    let page = expect(
-        &f.app,
-        Case::new("get", "/admin/forwarding?status=accepted&limit=1000").bearer(ADMIN_TOKEN),
-        200,
-    )
-    .await;
-    let listed: Vec<&Value> = page["forwards"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| &r["entityId"])
-        .collect();
-    assert!(listed.contains(&&json!(second.entity_id)));
-    assert!(listed.contains(&&json!(other.entity_id)));
+    // Paged from just past each row, the newest accepted record is that
+    // one, whatever other tests queue on the shared database meanwhile.
+    for entity_id in [&second.entity_id, &other.entity_id] {
+        let id: i64 =
+            sqlx::query_scalar("SELECT id FROM worlds.forward_outbox WHERE entity_id = $1")
+                .bind(entity_id)
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        let page = expect(
+            &f.app,
+            Case::new(
+                "get",
+                format!(
+                    "/admin/forwarding?status=accepted&before={}&limit=1",
+                    id + 1
+                ),
+            )
+            .bearer(ADMIN_TOKEN),
+            200,
+        )
+        .await;
+        assert_eq!(page["forwards"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["forwards"][0]["entityId"], json!(entity_id));
+    }
     expect(
         &f.app,
         Case::new("get", "/admin/forwarding?status=bogus").bearer(ADMIN_TOKEN),

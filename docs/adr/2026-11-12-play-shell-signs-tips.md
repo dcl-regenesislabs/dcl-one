@@ -61,8 +61,9 @@ the player owns.
 - Donate exists on `/play` only. The desktop Explorer still has no signing path for transfers.
 - The relay cannot tell a web3 sign-in from an in-app one, so restricting Donate to web3 sign-ins is the
   shell's check, not the relay's.
-- The recipient is the places service's `creator_address`, which dcl-one derives from the scene's deployer
-  (`services/catalyst/explore/src/places/derive.rs`).
+- The recipient is the places service's `creator_address`: for a Genesis City place dcl-one derives it from the
+  scene's deployer, and for a World it is the World's owner, one recipient for all of the World's scenes
+  (`services/catalyst/explore/src/places/derive.rs`, `mirror.rs`).
 - A player whose tip the relay refuses cannot tip from the wallet instead.
 - One tab at a time sends or watches an account's tip: a Web Lock per account (as the Shop takes one per purchase)
   is held from SEND until the tip settles. Another tab opening Donate meanwhile says a tip is in progress there and

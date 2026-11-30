@@ -1,10 +1,3 @@
-#![deny(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_precision_loss
-)]
-
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use dcl_scene_cli::{

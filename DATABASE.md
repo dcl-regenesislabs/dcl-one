@@ -3766,6 +3766,16 @@ means there are no matching providers. The index exposes on-chain slot
 availability as the maximum less consumed slots. Publish reservations and
 submission state still belong to the service that processes the submission.
 
+`GET /lambdas/third-party-integrations` reads approved providers from the
+native Polygon publication. Without a configured registry subgraph, a
+disabled index or an unavailable publication returns
+`503 third-party-registry-index` with `Retry-After: 60`. A configured
+`THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` can supply the list in either case.
+A current publication without approved providers returns `200 {"data":[]}`.
+The list uses the API reader's served chain from `ETH_NETWORK`.
+Sepolia/Amoy also returns that empty list when no registry subgraph is
+configured, since the native registry is on chain 137.
+
 ## Collections index
 
 The Polygon `collections` walk (`MARKETPLACE_COLLECTIONS_INDEX_ENABLED`, enabled

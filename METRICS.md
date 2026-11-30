@@ -8,6 +8,39 @@ A local Polygon refold fixture replayed 288 legacy sales in 288 distinct blocks 
 
 The index process increments `catalyst_index_sales_repair_failures_total` by indexer and network when a historical sales repair fails. The error log includes the starting block and requests spent. The cursor keeps its last verified boundary.
 
+## Marketplace legacy book publication
+
+Local PostgreSQL 17.6 held 1M synthetic Matic shadow rows and 1,000
+visible Ethereum rows. With the existing live indexes and projection
+write triggers, the cursor-locked full replacement baseline published
+an empty Matic book in 39.05 s and replaced 1M existing Matic rows in
+56.11 s. The replacement insert took 53.56 s. Each case ran once without
+a competing writer and preserved all 1,000 Ethereum rows.
+
+On the earlier single-transaction differential path, the same row counts took 40.71 s for
+initial publication and 4.79 s to publish a successor with 10,000 changed
+rows, including 1,000 replaced keys. PostgreSQL deleted 1,000 rows and
+inserted or updated 10,000. Each case ran once locally without a competing
+writer and kept the Ethereum rows. The transaction still scans the
+network's visible and shadow rows.
+
+A full local rebuild on PostgreSQL 17.6 replayed 1,792,300 synthetic
+Polygon order logs into an initially empty Polygon book while preserving
+142,000 Ethereum rows. The result held 1,000,000 Polygon orders, including
+69,700 unexpired open orders and 138,000 expired open orders. The fixed
+15 s transaction and 120 s pass budgets were active. From opening the
+rebuild to acknowledging the book took **120.03 s**. The shared legacy
+projection gate was pending for **52.40 s** of that time. Cleanup ended
+on pass two at **136.48 s** from opening. This was one local run with a
+five-second wait between passes and no competing writer, RPC or extra
+transfer history. Deployment timings also depend on the event history,
+I/O contention and when the next NFT publication can commit.
+
+The lane increments `catalyst_legacy_order_rebuild_step_timeouts_total`
+when a cursor-locked page exhausts its full time budget and
+`catalyst_legacy_order_rebuild_restarts_total` when it discards a build
+on a changed checkpoint. Both counters carry the network.
+
 ## Marketplace order book reads
 
 PostgreSQL 17.6 on Apple Silicon held one million legacy orders (700,000
@@ -149,6 +182,63 @@ and a maximum of 399 ms. These are local SQL timings.
 ## Ethereum collections-v1 first walk
 
 On 2026-11-26 the Ethereum `collections` walk (`shop::market::collections_v1`) ran its first history over `rpc.decentraland.org/mainnet`, which takes at most 10,000 blocks per `eth_getLogs`, with the default settings (10,000-block windows, a budget of 100 `eth_getLogs` per pass) and an empty scratch database. It walked from block 8,828,687 to the head, 17,671,095 blocks, in 18 passes run back to back, with 7,108 HTTP requests in all: `eth_getLogs` plus the headers of each window's bracket and of the blocks holding logs. That run recorded only the total. A two-pass rerun over the same start counted the requests by kind. Each pass spent its 100-request budget on `eth_getLogs`, about one per 10,000-block window: 989,704 and 1,000,000 blocks. Each pass also sent about 300 other requests, for the chain, the head, each window's bracket and the blocks holding logs: 299 and 302. So the full walk's `eth_getLogs` came to about 1,770, one per window, and the rest were headers. It took 2,198 s, plus the pause between passes a job adds (`MARKETPLACE_INDEX_INTERVAL_SECS`, 5 s, or 30 s under the mirror posture). It kept 438 `add_item`, 73,506 `issue` and 52 `ownership_transferred` rows. The 438 items and the 73,506 mints equal the collections subgraph's v1 items and their total supply at block 26,499,473. After the catch-up, each pass reads the same 42-address filter over the new blocks only. The command is in the `measure_the_first_walk` test, which prints each pass's `eth_getLogs` and other requests (`COLLECTIONS_V1_MEASURE_PASSES` stops it early).
+
+## Mainnet first catalogue projection
+
+On 2026-11-27, a release build timed
+`chain_walk::mark_folded` through commit, including the production
+`ChainIndex::publish` hook and catalogue writes. PostgreSQL 17.6 ran on an
+Apple M5 Pro with 48 GiB RAM, `fsync=on`, 128 MiB shared buffers, 4 MiB
+`work_mem` and the application's 60-second statement timeout.
+The measured source was `88f590015d899d3401f6951a4d6bdd27cdd4c027`.
+The cutover landed in [#2603](https://github.com/decentraland/dcl-one/pull/2603)
+as squash commit `0e2775bce098799db4a596a24845da51f191b417`.
+
+The synthetic event log used the public collections subgraphs' fixed-block
+catalogue captures on Polygon at 98,002,177 and Ethereum at 26,499,473. It
+preserved contract and item counts, the mint-count distribution per item,
+metadata, and current roles. Event positions and historical changes were
+generated. Polygon had 6,196 collections, 11,986 items, 5,281,272 `issue` rows
+and 62,188 other events, including grants for all 182 observed item minter
+pairs. Ethereum had 42 collections, 438 `add_item` rows, 73,506 `issue` rows
+and 52 `ownership_transferred` rows. The shared event table and indexes occupied about
+1.5 GiB. Each successful publication produced the expected row counts and
+total supplies with zero pending collections.
+
+| Network and starting copy | Publish wall time | Same cursor row probe waited | Shared catalogue lock probe waited |
+| --- | ---: | ---: | ---: |
+| Polygon, empty output tables for this network | 1.262 s | 1.259 s | 1.259 s |
+| Polygon, replace a mirror-sized copy, three runs | 1.270–1.314 s | 1.267–1.311 s | 1.267–1.310 s |
+| Ethereum, empty output tables for this network | 50.6 ms | 41.2 ms | 41.1 ms |
+| Ethereum, replace a mirror-sized copy, three runs | 22.4–25.0 ms | 18.4–21.2 ms | 18.3–21.1 ms |
+| Polygon, larger edit and minter history, three runs | 2.180–3.261 s | 2.175–3.257 s | 2.175–3.257 s |
+
+The heavier Polygon fixture kept the same 5,281,272 `issue` rows and the
+same output counts. It added 20 metadata edits per item and grants and
+revocations for 500 former finite item minters, bringing the number of
+events other than `issue` to 302,908. The finite-minter replay joined
+451,844 additional rows from the existing mint history. In the ordinary
+Polygon replacement runs, the observed
+`RowExclusiveLock` holds on `shop.collections` and `shop.items` were
+0.39–0.57 s and 0.40–0.57 s. For Ethereum they were 7–8 ms and 8–11 ms.
+`pg_locks` was sampled every 2 ms plus query time. Competing same-row and
+shared advisory lock probes started after the exclusive catalogue lock was
+observed. The writer already held the collection cursor row then.
+
+An independent `/v1/collections` request and the NFT and sales address
+readiness query finished while the publishing transaction was open. A
+proven mirror copy served 200 and admitted the walks. The cold copy served
+`503 collections-index` and the walks waited for a collections source.
+Both checks passed after publication. Terminating the heavier Polygon run
+after it had deleted old item rows rolled the transaction back. The old
+mirror copy and published cursor stayed visible, the committed log and
+`fold_through` survived, and a new owner projected again in 2.167 s. A
+fresh Ethereum publisher on an already-owned copy rebuilt it in 21.9 ms.
+
+These timings cover local publication with a committed log and resolved
+creation reads. Deployment contention, provider catch-up and the job's
+pass and retry intervals can extend the cutover. The historical RPC
+walk is measured separately in [Ethereum collections-v1 first walk](#ethereum-collections-v1-first-walk).
 
 ## Marketplace catalogue mirror proof
 
@@ -299,6 +389,100 @@ existing indexes and add no storage or write work.
 These measurements cover SQL on the local fixture. End-to-end latency
 after deployment has yet to be measured.
 
+## Polygon catalogue resale ranking (2026-11-27)
+
+A synthetic PostgreSQL 17.6 fixture held about 12,000 Polygon items,
+5.28M Polygon NFTs, and 1.02M Polygon legacy orders. About 69,700 orders
+were live and 138,400 were expired with a stored open status. Live orders
+covered about 2,100 items, with about 1,050 orders at the 99th percentile
+of items with a live order. The database used 128 MiB shared buffers and
+4 MiB work memory.
+
+The prior Polygon first page hit the 10-second statement timeout. An
+execution with a 30-second bound took 10.57 s. It made about 69,700
+NFT primary-key lookups and 55,800 individual checks for transfers above
+the published fold. PostgreSQL attributed 9.64 s of shared read time to
+those lookups. The expiry index filtered the expired orders before the
+ownership probes.
+
+The catalogue sorts live book rows by contract and token before making
+the NFT lookups. It reads at most 1,025 events above the published NFT
+fold in one range scan and checks the transfer keys from that read. If a
+1,025th event exists, the query uses its per-token check. The empty-tail
+plan used one event range scan and zero per-token event scans.
+
+| Prepared Polygon page | Plan | p95 before / after |
+| --- | --- | ---: |
+| Default, first 24 | Custom | 2.66 s / 1.94 s |
+| Default, first 24 | Generic | 3.50 s / 1.74 s |
+| On-sale wearables, first 24 | Custom | 3.49 s / 1.84 s |
+| On-sale wearables, first 24 | Generic | 3.81 s / 1.91 s |
+
+Each p95 uses 20 warmed, alternating prepared SQL executions per variant
+with one client. The paired result rows and totals matched. These are
+local SQL timings. Production latency depends on its cache and storage.
+
+## Primary related catalogue rail (2026-11-27)
+
+A local PostgreSQL 17.6 fixture held 69,712 live NFT resales, 9,131 live
+primary trades, and an equal number of expired trades. The generated
+query asked for 15 related primary listings over the synthetic Polygon
+catalogue. Its first execution hit the 10-second statement bound. With a
+30-second bound, the old query ran 69,712 NFT lookups and 69,712 post-fold
+transfer checks before discarding the resales.
+
+The related query applies the requested listing kind inside the shared
+trade CTE, ahead of the ownership and trade proofs. The primary rail's
+custom and generic plans each performed zero NFT and transfer probes.
+
+| Prepared primary rail | Before | After |
+| --- | ---: | ---: |
+| Custom plan | 8.09 s | 0.52 s |
+| Generic plan | 4.56 s | 0.51 s |
+
+These single-execution SQL timings reflect the local cache state.
+Primary, secondary, and mixed rails returned byte-identical pairs of
+15 rows in both plan modes, including listing counts and prices.
+
+## Unscoped legacy catalogue price ranking
+
+The two-network fixture added 438 Ethereum items, 217,358 NFTs, and
+142,024 legacy orders (936 live) to the Polygon fixture above. For
+`/v1/catalog?first=24`, the existing query checked 70,648 NFT owners
+across both books. The price-prefix query and page detail query together
+checked 21,190. The generic plan read 110,350 shared blocks before the
+change and 64,532 after it. Temporary blocks fell from 1,437 to zero.
+
+| Prepared two-network first page | p95 before | p95 after |
+| --- | ---: | ---: |
+| Custom plan | 532 ms | 295 ms |
+| Generic plan | 571 ms | 278 ms |
+
+Each p95 uses 20 warm, alternating executions per variant. The new
+timings include both SQL statements. At offsets 0, 37, 500, and 15,000,
+the rows and exact totals matched the original query in both plan
+modes. The first two offsets used the price prefix. At offset 500
+the prefix could not prove the page, so the reader used the full query.
+Deep offsets such as 15,000 go straight to the full query.
+
+## Scoped Polygon catalogue price ranking
+
+On the same synthetic catalogue, the Polygon-only cheapest page for 24
+items used 69,712 NFT lookups on the full query and 21,190 across the
+price prefix and detail queries. The generic plan's shared blocks read
+fell from 104,910 to 63,708 and temporary writes fell from 3,056 blocks
+to zero. The initial custom EXPLAIN took 6.66 s for the full query and
+0.63 s for the two statements together.
+
+| Prepared Polygon first page | p95 full query | p95 prefix and details |
+| --- | ---: | ---: |
+| Custom plan | 867 ms | 542 ms |
+| Generic plan | 804 ms | 472 ms |
+
+Each p95 uses 20 warmed, alternating executions per variant. Under both
+plan modes, the rows and totals matched at offsets 0, 37, 500, and 15,000.
+The first two offsets used a proved price prefix.
+
 ## Latest sale per token
 
 The fixtures below are synthetic, measured on a laptop with PostgreSQL 17.6 while other builds were running. Treat the ranges as an order of magnitude.
@@ -319,7 +503,67 @@ The 525,000 resulting rows took 518 MB, with the primary key and the two seconda
 | `category=wearable` | 3.6 to 5.4 s | 4.5 to 7.1 s | 173 to 319 ms |
 | no category (collections, names and LAND) | 4.1 to 4.8 s | 6.0 to 7.0 s | 442 to 604 ms |
 
-Both plans spend most of their time reading every held token: a parallel sequential scan of the 3M Polygon tokens, joined to their items and collections, then a top-N sort. With the latest sales, the Ethereum v1 source probes `nft_last_sale_pkey` once for each of its 200,000 tokens. Measured with `EXPLAIN ANALYZE` on this machine, one wearable page took 6.7 s with legacy orders only and 6.1 s with the latest sales, so the difference stayed within the noise of the shared machine. An index ordering the table by `sold_at` would serve a page only if the recently sold sort first walked the sold tokens. Today's sort does not use one, so the table has none.
+Both plans spend most of their time reading every held token: a parallel sequential scan of the 3M Polygon tokens, joined to their items and collections, then a top-N sort. With the latest sales, the Ethereum v1 source probes `nft_last_sale_pkey` once for each of its 200,000 tokens. Measured with `EXPLAIN ANALYZE` on this machine, one wearable page took 6.7 s with legacy orders only and 6.1 s with the latest sales, so the difference stayed within the noise of the shared machine. The recently sold sort now walks the sold tokens instead, through `nft_last_sale_recent_idx`; see [Recently sold](#recently-sold).
+
+## Recently sold
+
+`/v1/nfts?sortBy=recently_sold` walks each source's sold tokens newest first in two parts, then reads its unsold tokens by contract and token:
+- the latest sales, through `nft_last_sale_recent_idx`;
+- the legacy `OrderSuccessful` times, through `nft_sold_order_idx`, or for LAND from the registries' orders in `nft_event_successful_order`, aggregated per token.
+
+It walks when the page's capped total counts at least 400 candidates per row of the window (`first + skip`), or more than the cap with a window of at most 12,500, and when each sold part of a collection or NAME source fills the window within a budget of half the capped total in index rows. Otherwise, and for an owner's page, it sorts the candidates whole. The fixture is synthetic, measured on a laptop with PostgreSQL 17.6 while other builds and test suites ran, so treat the ranges as an order of magnitude.
+
+The seed is the one in [Latest sale per token](#latest-sale-per-token):
+- 3M Polygon tokens over 100,000 items of 5,000 collections;
+- 200,000 Ethereum v1 tokens, 300,000 names, 90,000 parcels and 2,000 estates;
+- a legacy sold time on 0.2% of the tokens (6,400 held), the 6,000 on Polygon all emotes;
+- 50,000 Ethereum `OrderSuccessful` events, 30,000 of them on LAND and estates;
+- latest sales on 20% of Polygon tokens (599,574), and 10% of v1 tokens, 5% of names and 2% of LAND (36,933 on Ethereum);
+- three items marked `unique`, with 90 tokens between them;
+- one more collection of 20,000 tokens, five of them sold, all five older than every other Polygon sale.
+
+Each page is `first=24`, the route's sources, both networks' latest sales admitted unless noted. Each read was timed in three runs after a warm-up, with the whole sort of the same page run between them, so the walk reads a cache the sort has churned. "Walk" is the walked page, one statement; when the walk misses its window, "Sorted after" is the whole sort that follows it. "Sorted whole" is the page read without walking. Both answered the same page in every case. The capped total, which both run first, is not in the times.
+
+| Page | Capped total | Walks | Sorted whole | Walk | Sorted after |
+| --- | ---: | --- | ---: | ---: | ---: |
+| `category=wearable` | 100,001 | yes | 2.1 to 2.2 s | 23 to 27 ms | |
+| no category (collections, names, LAND) | 100,001 | yes | 2.6 to 2.8 s | 137 to 143 ms | |
+| `category=wearable`, `skip=200` | 100,001 | yes | 2.3 to 2.4 s | 38 to 41 ms | |
+| `category=wearable`, `skip=1000` | 100,001 | yes | 2.7 s | 69 to 87 ms | |
+| `category=wearable`, `skip=10000` | 100,001 | yes | 3.1 to 3.4 s | 0.77 to 0.78 s | |
+| no category, `skip=10000` | 100,001 | yes | 3.2 to 3.7 s | 1.1 to 1.2 s | |
+| `category=wearable`, `skip=12000` | 100,001 | yes | 2.8 to 3.6 s | 0.78 to 0.84 s | |
+| `category=wearable`, no latest sales admitted | 100,001 | yes | 1.6 to 1.7 s | 17 to 18 ms | |
+| no category, no latest sales admitted | 100,001 | yes | 2.0 to 2.4 s | 88 to 126 ms | |
+| `category=wearable&isOnSale=false` | 100,001 | yes | 2.7 to 2.8 s | 60 to 71 ms | |
+| `category=emote` | 100,001 | yes | 0.53 to 0.63 s | 0.48 to 0.49 s | |
+| `category=emote`, `skip=1000` | 100,001 | yes | 0.51 to 0.58 s | 0.41 to 0.66 s | |
+| `category=emote`, `skip=10000` | 100,001 | misses | 0.58 to 0.67 s | 0.65 to 0.71 s | 0.62 to 0.75 s |
+| `category=emote`, `skip=20000` | 100,001 | no (window) | 0.61 to 0.69 s | | the same |
+| `category=wearable`, `skip=50000` | 100,001 | no (window) | 2.9 to 3.2 s | | the same |
+| `category=ens` | 100,001 | yes | 0.19 to 0.22 s | 2 ms | |
+| `isLand=true` | 90,000 | yes | 0.34 to 0.37 s | 142 to 160 ms | |
+| the collection of 20,000 tokens | 20,000 | misses | 55 to 62 ms | 5 ms | 53 to 56 ms |
+| its creator | 20,000 | misses | 86 to 88 ms | 34 to 36 ms | 86 to 93 ms |
+| `itemRarity=unique` | 90 | no | 79 to 82 ms | | the same |
+| one creator | 1,600 | no | 71 to 103 ms | | the same |
+| one collection | 600 | no | 6 to 9 ms | | the same |
+| `search` | 330 | no | 0.30 to 0.31 s | | the same |
+| an owner's 16 tokens | 16 | no (owner) | 0 to 3 ms | | the same |
+
+Four choices come from earlier runs of this benchmark. The emote miss at `skip=10000` costs more than it did when each part was bounded by a sale time (0.41 s then): it now reads its whole budget of rows before it gives up, which is what keeps the cost bounded whatever the ties.
+
+**The latest-sale part looks each sale's token up on its own** (a `LATERAL` lookup by primary key, `OFFSET 0`). Joined on `(network, contract_address, token_id)`, the planner multiplied the three columns' selectivities. It expected 419 Polygon tokens where 179,832 matched the wearable filter. At a window of 1,024 it read the window as most of the matches, so it hash-joined all 3M tokens to the 600,000 sales and sorted them (6.1 s of the part's 6.7 s). At a window of 24 it walked the index. Looked up one sale at a time, the estimate is one token per sale, and the walk holds at any depth: `skip=1000` took 3.3 to 5.1 s with the join and 123 to 169 ms with the lookup.
+
+**The walk needs enough candidates.** A walk reads about `window × held / candidates` rows of each part before it fills the window; a whole sort reads each candidate once. Walking the 90 `unique` tokens read every latest sale and every unsold token in key order: 13.6 to 14.8 s, against 0.27 s sorted whole. The two meet near `sqrt(window × held)` candidates. That is about 9,000 for 24 rows on 3.5M held tokens, hence 400 per row of the window.
+
+**The walk needs a budget.** The candidate count says nothing about how many of them sold. Walked without a bound, the collection of 20,000 tokens read every Polygon sale before giving up, as the `unique` tokens did. With the budget, a part that does not fill its window within half the capped total in index rows stops the walk, and the page is sorted whole. The deepest windows past the cap don't walk: the emotes are about a tenth of the sales, so at `skip=20000` they need more rows than the budget, and the walk would only add its cost to the sort's.
+
+**The budget is a count of index rows.** Each part reads its index's first rows under a `LIMIT`, a constant the planner can estimate, before any filter. An earlier version bounded each part by the time of its network's budget-th index row instead. Written as a subquery inside the page, that bound's value was unknown to the planner. For the Polygon legacy part (6,000 rows, none of them a wearable), it then chose a parallel scan of every item's tokens, 2.5 s, over the partial index, and `skip=10000` took 3.3 s. Read first as a literal, the time held the plan, but every row sharing that time passed the bound: 20,000 sales at the same second would all be read under a budget of 100.
+
+The indexes, built `CONCURRENTLY` on this seed:
+- `nft_last_sale_recent_idx` on `(network, sold_at DESC, contract_address, token_id)`: 73 MB over 636,507 rows (the table is 79 MB, its primary key 89 MB), 1.4 s;
+- `nft_sold_order_idx` on `shop.nft (network, sold_at DESC, contract_address, token_id)`, partial on held tokens with a legacy sold time: 768 kB over 6,400 rows, 1.2 s, against a 728 MB table.
 
 ## Credits metrics snapshot
 

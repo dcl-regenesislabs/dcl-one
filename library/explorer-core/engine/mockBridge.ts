@@ -1466,6 +1466,12 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       if (msg.region === 'avatarPreview' && msg.rect != null) reply({ kind: 'avatarPreviewReady' })
       return
     }
+    if (msg.kind === 'passportPreview') {
+      // No engine in mock mode: the passport keeps its picture of the avatar.
+      if (msg.open != null) reply({ kind: 'passportPreviewState', id: msg.open.id, state: 'failed' })
+      return
+    }
+    if (msg.kind === 'passportPreviewDrag' || msg.kind === 'passportPreviewEmote') return
     if (msg.kind === 'interactableArea') return
     if (msg.kind === 'minimapConfig') {
       // No engine in mock mode — the Camera style has nothing to render. The DOM styles
@@ -1882,7 +1888,9 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
             { id: 'n7', type: 'community_invite_received', read: false, timestamp: new Date().toISOString(), metadata: { communityName: 'Toxic Events', communityId: 'c5', thumbnailUrl: 'https://picsum.photos/seed/dcl/80/80' } },
             { id: 'n8', type: 'social_service_friendship_request', read: false, timestamp: new Date(Date.now() - 1000).toISOString(), metadata: { sender: { address: '0x6723dcb07f3ca735223cd1c0acfa62dd994a1bb4', name: 'Sharknado' } } },
             // Opens the reward popup as well as its toast.
-            { id: 'n9', type: 'reward_in_progress', read: false, timestamp: new Date(Date.now() - 2000).toISOString(), metadata: { title: 'New item unlocked', description: 'Your reward is being processed', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic', tokenCategory: 'hat' } }
+            { id: 'n9', type: 'reward_in_progress', read: false, timestamp: new Date(Date.now() - 2000).toISOString(), metadata: { title: 'New item unlocked', description: 'Your reward is being processed', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic', tokenCategory: 'hat' } },
+            // Its row and its toast open the Backpack.
+            { id: 'n10', type: 'reward_assignment', read: false, timestamp: new Date(Date.now() - 3000).toISOString(), metadata: { title: 'New item received', description: 'Mock Reward Hat is in your Backpack', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic' } }
           ]
           mockNotifications.unshift(...fresh)
           reply({ kind: 'notificationsNew', notifications: fresh })

@@ -17,6 +17,7 @@ import { useSession } from '../session/SessionContext'
 import { knownUserColor, useProfile } from '../session/profileStore'
 import { CategoryIcon } from '../backpack/categoryIcons'
 import { LoadMore } from '../communities/LoadMore'
+import { describeGift } from './giftTracking'
 import { usePendingGifts } from './useGifting'
 import styles from './GiftPicker.module.css'
 
@@ -103,6 +104,7 @@ export function GiftPicker({ recipient, onClose }: { recipient: GiftRecipient; o
       return
     }
     onClose()
+    describeGift(token.urn, { item: chosen.item.urn, receiver: recipient.address, kind: tab === 'emotes' ? 'emote' : 'wearable' })
     gifting
       .open({ recipient: recipient.address, urn: token.urn, tokenId: token.tokenId, transferredAt: token.transferredAt })
       .catch((e: unknown) => {

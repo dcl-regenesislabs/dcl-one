@@ -5,6 +5,9 @@ import {
   GeneralControls,
   GeneralFilters,
   GeneralGraphics,
+  MenusDelete,
+  MenusNotifications,
+  MenusTranslate,
   NavBar,
   NavCreditsBalance,
   NavMenuItem,
@@ -188,6 +191,27 @@ function PanelTabsDemo({ variant }: { variant: 'underline' | 'compact' | 'pill' 
           variant={variant}
           selected={selected === id}
           onClick={() => setSelected(id)}
+        />
+      ))}
+    </TabsBar>
+  )
+}
+
+function VerticalTabsDemo() {
+  const [selected, setSelected] = useState('faq')
+  return (
+    <TabsBar label="Vertical tabs" variant="pill" orientation="vertical">
+      {[
+        ['faq', 'FAQ'],
+        ['fund', 'Creator fund'],
+        ['updates', 'Support updates']
+      ].map(([id, label]) => (
+        <Tabs
+          key={id}
+          label={label!}
+          variant="pill"
+          selected={selected === id}
+          onClick={() => setSelected(id!)}
         />
       ))}
     </TabsBar>
@@ -498,6 +522,12 @@ export const navigationEntries: GalleryEntry[] = [
       { id: 'compact', title: 'Panel, compact', render: () => <PanelTabsDemo variant="compact" /> },
       { id: 'pill', title: 'Panel, pill', render: () => <PanelTabsDemo variant="pill" /> },
       {
+        id: 'vertical',
+        title: 'Panel, pill, vertical',
+        note: 'A column from 1024px, where Up and Down also move between the tabs; narrower, the tabs wrap onto rows that keep Left and Right only.',
+        render: () => <VerticalTabsDemo />
+      },
+      {
         id: 'navigation-create',
         title: 'Navigation, create page',
         note: 'The last route is hidden on narrow layouts.',
@@ -570,7 +600,8 @@ export const navigationEntries: GalleryEntry[] = [
   {
     name: 'ContextMenu',
     group: 'Navigation',
-    summary: 'A stacked menu of rows, with the forms that open it from a kebab button or a point.',
+    summary:
+      "The design system's context menu: a stacked menu of rows, with the forms that open it from a kebab button or a point.",
     components: ['ContextMenu', 'Submenu', 'KebabMenu', 'AnchoredMenu'],
     examples: [
       {
@@ -594,28 +625,52 @@ export const navigationEntries: GalleryEntry[] = [
         )
       },
       {
-        id: 'sheet',
-        title: 'The flat sheet, with taller rows',
+        id: 'chat',
+        title:
+          "A chat's conversation menu, 260px wide: point at Notification Ping to open its list",
         render: () => (
-          <ContextMenu
-            variant="sheet"
-            aria-label="Conversation options"
-            items={[
-              { label: 'View profile' },
-              { kind: 'toggle', label: 'Notifications', checked: false },
-              { kind: 'separator' },
-              { label: 'Delete chat history', danger: true }
-            ]}
-          />
+          <div style={{ minHeight: 150 }}>
+            <ContextMenu
+              aria-label="Conversation options"
+              width={260}
+              items={[
+                {
+                  kind: 'submenu',
+                  label: 'Notification Ping',
+                  icon: <MenusNotifications size={20} />,
+                  items: [
+                    { kind: 'option', label: 'All Messages', checked: true },
+                    { kind: 'option', label: 'Mentions Only', checked: false },
+                    { kind: 'option', label: 'None', checked: false }
+                  ]
+                },
+                {
+                  kind: 'toggle',
+                  label: 'Auto-Translate',
+                  icon: <MenusTranslate size={20} />,
+                  checked: true
+                },
+                { kind: 'separator' },
+                { label: 'Delete Chat History', icon: <MenusDelete size={20} />, danger: true }
+              ]}
+            />
+          </div>
         )
       },
       {
         id: 'submenu',
-        title: 'A row that opens a list beside it, on hover or press',
+        title: 'A row that opens a list beside it, on hover or press; a long name wraps',
         render: () => (
           <div style={{ width: 240, minHeight: 150 }}>
             <Submenu label="Invite to Community">
-              <ContextMenu items={[{ label: 'Pixel Builders' }, { label: 'Neon Club' }]} scroll />
+              <ContextMenu
+                items={[
+                  { label: 'Pixel Builders' },
+                  { label: 'Neon Club' },
+                  { label: 'The Northern District Builders and Friends of Genesis Plaza' }
+                ]}
+                scroll
+              />
             </Submenu>
           </div>
         )

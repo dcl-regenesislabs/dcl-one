@@ -32,6 +32,9 @@ pub fn latch(launch: &LaunchOptions) -> Result<(), String> {
     if let Some(domain) = &launch.base_domain {
         common::base_domain::set(domain)?;
     }
+    if let Some(gateway) = &launch.gateway {
+        common::base_domain::set_gateway(gateway)?;
+    }
     common::base_domain::set_services(launch.services.iter())
 }
 
@@ -48,6 +51,7 @@ pub fn apply(app: &mut App, launch: &LaunchOptions, config: &AppConfig, boot_ser
         portables: _,
         // latch
         base_domain: _,
+        gateway: _,
         services: _,
         preview,
         log_fps,
@@ -95,6 +99,10 @@ pub fn apply_client(
         // the app assembly (lib.rs) inserts `common::autopilot::Autopilot`: only it knows the
         // CSV destination, a native flag or a web page param
         autopilot: _,
+        // the app assembly (lib.rs) inserts `AutopilotWalk` and `AutopilotCrowd` with the autopilot,
+        // in a measured run only
+        autopilot_walk_to: _,
+        autopilot_avatars: _,
         ff,
     } = client;
 

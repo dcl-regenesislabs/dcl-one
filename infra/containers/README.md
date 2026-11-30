@@ -12,6 +12,14 @@ are external. Explorer images: pipeline.
 
 - Probe each API replica at `GET /health` for readiness. HTTP 503 means a required replica check failed. The JSON body also reports shared dependencies for alerting. See [Catalyst API readiness](../../docs/adr/2026-11-24-serve-readiness.md).
 - Run API, indexer, Pulse and migrations from one `apis` digest; domain crates are not separate services.
+- PostgreSQL connections from the `apis` image (the message router included) use TLS whenever the
+  server offers it, without checking its certificate, and fail if that handshake fails. This
+  default (`prefer`) only stops passive eavesdropping: an on-path attacker can refuse TLS.
+  `sslmode=require` (or `PGSSLMODE`) refuses plaintext but checks no certificate either; `disable`
+  and `allow` turn TLS off. Refused before connecting: `verify-ca`, a root certificate
+  (`sslrootcert`, `ssl-root-cert` or `ssl-ca` in the URL, or `PGSSLROOTCERT`) with `prefer` or
+  `require`, and an unrecognised `PGSSLMODE`. `catalyst serve` and `catalyst index` log the mode
+  they connect with.
 - The APIs image carries the community chat message router at `/bin/catalyst-message-router`
   (`.#message-router`, `infra/packages/message-router.nix`: the catalyst workspace member built
   with `--features livekit`, from the same patched SDK and libwebrtc as `cast-bot`, its notices
@@ -249,6 +257,17 @@ entries. Use `ethereum`, `polygon`, `amoy` or `sepolia` for the network and `def
 `amoy:0x5309ae874fc4eb21adcd63f8b6c3f766cc3b1849:publicationFees`. When Wert is enabled,
 a configured `CREDITS_MANAGER_CONTRACT` must be a 20-byte hex EVM address on Polygon or Amoy.
 
+`WERT_SIGN_REQUESTS_PER_MINUTE` is a positive integer, defaulting to 10. It sets the
+burst and the number of tokens refilled continuously over each 60-second window.
+One verified wallet shares its budget across both route mounts and every approved
+network, contract and signing target. The route checks both wallet fields and the
+allow-list before spending a token. An exhausted wallet receives 429 before partner
+signing or session creation. `Retry-After` is the wait for the next token in the charged
+bucket, rounded up to whole seconds with a minimum of one. With the default limit,
+a fully depleted bucket earns a token in six seconds. At limiter capacity, wallets
+assigned to the same overflow bucket share its quota. Each replica has its own
+in-memory budget, which starts fresh on restart.
+
 The Transak card on-ramp (`/v1/transak/widget-url`, `/v1/transak/orders/{id}` and
 `PUT /v1/transak/access-token`, under `/shop-api` and `/marketplace-api`) needs
 six settings:
@@ -286,20 +305,26 @@ On a populated ledger, prebuild `collection_event_creatorship_position_idx` with
 index procedure in `DATABASE.md`.
 The mainnet mirror posture gives the collections index ownership of both
 catalogues by default. Apply the [mainnet catalogue cutover runbook](../../DATABASE.md#mainnet-catalogue-cutover)
-when upgrading an existing writer. For the warming phase, explicitly keep
-`MARKETPLACE_COLLECTIONS_INDEX_OWNS=` empty and enable
-`MARKETPLACE_MIRRORS_ENABLED=true`. The mirrors skip each network once its
-index publishes ownership. Keep both subgraph URLs for direct readers such
-as the owner and trending pages. A start or stop block override keeps the
-affected network on its mirror by default. Sepolia and Amoy keep their
+when upgrading an existing writer. During warming, set
+`MARKETPLACE_COLLECTIONS_INDEX_OWNS=` on every writer and align the
+readers' ownership settings. Enable `MARKETPLACE_MIRRORS_ENABLED=true`
+on the mirror workers. The mirrors skip each network once its index
+publishes ownership. The runbook lists the direct reads that still
+use the collections subgraph URLs. A start or stop block override
+excludes the network from the default ownership list. Existing database
+ownership stays in place until hand-back. Sepolia and Amoy keep their
 collections mirrors.
 On Ethereum mainnet the same switch walks the 42 collections-v1 contracts over the `TRADE_RPC_URLS`
 entry for chain 1 (else `ETH_RPC_URL`), from block 8,828,687. Its first walk is a one-time catch-up:
 on an endpoint that takes 10,000 blocks per `eth_getLogs`, it measured 18 passes, about 7,100 RPC
 requests and 37 minutes back to back, plus the pause a job adds between passes (see `METRICS.md`).
-`CatalystIndexLagging` fires for `collections` on `ethereum` until the cursor catches up. Handing
-Ethereum to the index (`MARKETPLACE_COLLECTIONS_INDEX_OWNS=ethereum`) takes effect at its first
-publication after that.
+`CatalystIndexLagging` fires for `collections` on `ethereum` until the cursor catches up.
+For the standard two-network cutover, set `MARKETPLACE_COLLECTIONS_INDEX_OWNS=matic,ethereum`
+explicitly on every writer. Each network changes ownership on its own first projection commit.
+For an Ethereum-only setup, hand back any owned Polygon catalogue with the
+writers stopped before restarting them with `MARKETPLACE_COLLECTIONS_INDEX_OWNS=ethereum`.
+A Polygon walk left running with that list can publish a fold without projecting
+it, making the owned Polygon catalogue refuse even descriptive reads.
 
 Trade digest upgrade: run `catalyst schema migrate` before deploying. Step `0069_shop_trade_digest` adds
 `shop.trades.trade_digest` and `shop.trade_chain_state.digest_failed_at`, and needs no backfill: the next

@@ -25,9 +25,10 @@ either kind, which is the floor of an unlisted one.
 `--shared-imports` is a check over the whole tree: a script under apps/, library/
 (outside library/ui itself) or tooling/ that names a `@dcl/one-ui/<path>` module
 fails, because shared UI comes only from the `@dcl/one-ui` entry
-(docs/ui-standards.md, "Shared UI: library/ui"). Stylesheets (`.css`) keep their
-paths. In-world Shop and HUD modules that require host aliases can use their
-app subpaths. Web Shop views use the public entry.
+(docs/ui-standards.md, "Shared UI: library/ui"). Public stylesheets keep their paths. In-world Shop
+and HUD modules that require host aliases can use their app subpaths. Only the
+listed Shop adapters and AvatarStage test import the public web preview entry.
+Its internal modules and stylesheets are private, including for HUD consumers.
 A script under apps/ that imports a library/ui module by a relative path
 (`import`, `export ... from`, `import()`, `require()`, `vi.mock()`) fails the same
 way; stylesheets and the Node-only Figma review tooling listed in
@@ -35,12 +36,14 @@ SHARED_RELATIVE_TOOLING keep their paths.
 
 `--kit-ceiling` is a check: for every component kit under KIT_PATHS (app-owned
 kits whose consumers can already import library/ui/components) it fails when the
-number of tracked component files differs from what tooling/ui-kit-ceiling.json
-records, and when that file records a higher ceiling than the base revision's
-(`--base`, default: the merge base with origin/main). A kit may only shrink, and
-a smaller kit lowers its ceiling in the same change: `--write-kit-ceiling`
-records the current counts and refuses one above the recorded or the base
-ceiling (docs/adr/2026-11-24-library-ui-single-source.md).
+number of tracked component files is above what tooling/ui-kit-ceiling.json
+records or above the kit's count at the base revision (`--base`, default: the
+merge base with origin/main), and when that file records a higher ceiling than
+the base revision's. A kit may only shrink, whether or not a removal lowered the
+ceiling. After removing a component, `--write-kit-ceiling` records the current
+counts; it refuses one above the recorded or the base ceiling. A count below the
+ceiling passes, so two changes that lower the same ceiling cannot fail the
+default branch together (docs/adr/2026-11-24-library-ui-single-source.md).
 """
 import argparse
 import json
@@ -223,8 +226,10 @@ def added_lines(diff):
 
 
 def git(*args):
+    # Decode as UTF-8, not the locale encoding (cp1252 on Windows): Git writes paths as UTF-8. surrogateescape keeps
+    # the bytes of a path or source file that is not valid UTF-8, so the path still opens and the file is still checked.
     return subprocess.run(['git', '-c', 'core.quotePath=false', *args], cwd=ROOT, check=True,
-                          capture_output=True, text=True).stdout
+                          capture_output=True, encoding='utf-8', errors='surrogateescape').stdout
 
 
 def names(command, *args):
@@ -377,6 +382,7 @@ def check(base='HEAD', staged=False):
 
 SHARED_IMPORT_ROOTS = ('apps/', 'library/', 'tooling/')
 SHARED_IMPORT_EXTENSIONS = SCRIPT_EXTENSIONS + ('.mts', '.cts')
+SHOP_PREVIEW_ENTRY = '@dcl/one-ui/apps/shop/preview'
 SHARED_UI_DEEP = re.compile(r'^@dcl/one-ui/(?!apps/(?:shop|hud)/)(?!\S*\.css(?:\?\S*)?$)[\w.-]\S*$')
 # Preserve the isolated lazy chunk and mock the exact module that LivePromo loads.
 LAZY_ANIMATED_BACKGROUND = '@dcl/one-ui/components/AnimatedBackground/AnimatedBackground'
@@ -384,6 +390,10 @@ SHARED_IMPORT_KEPT = frozenset(
     (f'apps/ui3/src/shop/discovery/components/{name}', LAZY_ANIMATED_BACKGROUND)
     for name in ('LivePromo.tsx', 'LivePromo.test.tsx')
 ) | {
+    ('apps/ui3/src/shop/detail/components/ItemPreview.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/ui3/src/shop/detail/components/AvatarStage.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/ui3/src/shop/detail/components/AvatarStage.test.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/ui3/src/shop/discovery/components/LivePromo.tsx', SHOP_PREVIEW_ENTRY),
     ('apps/creator-hub/packages/inspector/src/components/ui/Tooltip.ts',
      '@dcl/one-ui/components/Tooltip/Tooltip'),
 }
@@ -430,7 +440,8 @@ def relative_shared_imports(name, text):
 
 def deep_shared_imports(text):
     """The @dcl/one-ui/<path> specifiers in source text that name shared code, comments excluded."""
-    return [value for kind, value in tokens(text) if kind == 'string' and SHARED_UI_DEEP.match(value)]
+    return [value for kind, value in tokens(text) if kind == 'string' and
+            (value == SHOP_PREVIEW_ENTRY or value.startswith(SHOP_PREVIEW_ENTRY + '/') or SHARED_UI_DEEP.match(value))]
 
 
 def shared_import_issues(paths, read):
@@ -449,7 +460,12 @@ def shared_import_issues(paths, read):
         for specifier in deep_shared_imports(text):
             if (name, specifier) in SHARED_IMPORT_KEPT:
                 continue
-            issues.append(f"{name}: import {specifier!r} from '@dcl/one-ui' instead")
+            if specifier.startswith(SHOP_PREVIEW_ENTRY + '/'):
+                issues.append(f'{name}: {specifier!r} is private to the Shop web preview')
+            elif specifier == SHOP_PREVIEW_ENTRY:
+                issues.append(f'{name}: {specifier!r} is restricted to the listed Shop web preview adapters')
+            else:
+                issues.append(f"{name}: import {specifier!r} from '@dcl/one-ui' instead")
     return issues
 
 
@@ -636,8 +652,9 @@ def base_kit_ceiling(base):
 
 
 def kit_issues(ceiling, current):
-    """Each kit that grew above its ceiling, each kit that shrank without lowering it, and each ceiling
-    entry that names no kit."""
+    """Each kit that grew above its ceiling and each ceiling entry that names no kit. A kit below its
+    ceiling passes: two changes that each remove a component from one kit record the same lower ceiling,
+    and the tree they leave together is below it."""
     issues = [f'{name}: the ceiling records a kit that is not in KIT_PATHS; run --write-kit-ceiling'
               for name in sorted(ceiling.keys() - current.keys())]
     for name, count in sorted(current.items()):
@@ -645,9 +662,6 @@ def kit_issues(ceiling, current):
         if count > recorded:
             issues.append(f'{name}: {count} component files, the ceiling is {recorded}; '
                           'add shared components to library/ui/components instead')
-        elif count < recorded:
-            issues.append(f'{name}: {count} component files, the ceiling is {recorded}; '
-                          'lower it with --write-kit-ceiling')
     return issues
 
 
@@ -655,6 +669,18 @@ def raised_ceilings(limits, values):
     """Each kit whose value is above the limit recorded for it. A kit without a limit is new and passes."""
     return [f'{name}: {value} is above the recorded ceiling of {limits[name]}; a ceiling is never raised'
             for name, value in sorted(values.items()) if name in limits and value > limits[name]]
+
+
+def base_kit_counts(base, paths=KIT_PATHS):
+    """The component files each kit holds at the base revision."""
+    return kit_counts(git('ls-tree', '-r', '--name-only', '-z', base, '--', *paths).split('\0'), paths)
+
+
+def grown_kits(earlier, before, current):
+    """Each kit the base revision already capped that now holds more component files than it did there,
+    so a kit cannot grow back into the room a removal left under its ceiling."""
+    return [f'{name}: {count} component files, the base revision has {before[name]}; a kit only shrinks'
+            for name, count in sorted(current.items()) if name in earlier and count > before.get(name, count)]
 
 
 def kit_ceiling(base, write=False):
@@ -674,7 +700,10 @@ def kit_ceiling(base, write=False):
         return issues
     if recorded is None:
         raise ValueError(f'{KIT_FILE} is missing')
-    return kit_issues(recorded, current) + raised_ceilings(earlier, recorded)
+    # A kit above its ceiling is reported once, by kit_issues.
+    within = {name: count for name, count in current.items() if count <= recorded.get(name, 0)}
+    grown = grown_kits(earlier, base_kit_counts(base), within) if earlier else []
+    return kit_issues(recorded, current) + raised_ceilings(earlier, recorded) + grown
 
 
 def main():

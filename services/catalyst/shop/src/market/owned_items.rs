@@ -277,16 +277,28 @@ static ITEMS_STATE_SQL: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// `Err(NotReady)` unless `nets` meet `rule` at `now` and, with `items`,
-/// each one's catalogue can name the items: the items mirror finished a pass
-/// on it, or the collections index owns it and answers a descriptive read
-/// (the inventories show the items' names, rarities and categories).
+/// What a read takes from the catalogue besides the nft index.
+#[derive(Clone, Copy, Debug)]
+pub enum Naming {
+    /// Nothing: ownership only.
+    Ownership,
+    /// The items' names, rarities and categories, on a node that takes the
+    /// networks in [`catalogue::Taking`] from the mirror.
+    Items(catalogue::Taking),
+}
+
+/// `Err(NotReady)` unless `nets` meet `rule` at `now` and, when the read
+/// names its items, each one's catalogue can name them: the collections
+/// index owns it and answers a descriptive read, or the items mirror
+/// finished a pass on it. On a network this process takes from the mirror,
+/// that pass must be proven on its chain until the index publishes it
+/// ([`catalogue::takeover_proof`]), as for the catalogue's own reads.
 pub async fn check(
     conn: &mut PgConnection,
     catalogue: Catalogue,
     nets: &[ChainNet],
     rule: Rule,
-    items: bool,
+    items: Naming,
     now: DateTime<Utc>,
 ) -> Result<(), ReadError> {
     for &net in nets {
@@ -300,7 +312,7 @@ pub async fn check(
                 ),
             ));
         }
-        if items {
+        if let Naming::Items(taking) = items {
             let row = sqlx::query(sqlx::AssertSqlSafe(ITEMS_STATE_SQL.as_str()))
                 .bind(net.db_name())
                 .fetch_one(&mut *conn)
@@ -310,6 +322,15 @@ pub async fn check(
             match state.owned_verdict(chain, Purpose::Describe, now) {
                 Some(verdict) => {
                     verdict.map_err(|why| ReadError::NotReady(Source::CollectionsIndex, why))?;
+                }
+                None if taking.contains(net) => {
+                    catalogue::takeover_proof(
+                        net,
+                        super::mirrors::Mirror::Items,
+                        state.items_pass,
+                        state.items_chain,
+                    )
+                    .map_err(|(source, why)| ReadError::NotReady(source, why))?;
                 }
                 None => {
                     let mainnet = catalogue == Catalogue::Mainnet;
@@ -339,7 +360,7 @@ pub async fn snapshot(
     catalogue: Catalogue,
     nets: &[ChainNet],
     rule: Rule,
-    items: bool,
+    items: Naming,
 ) -> Result<Transaction<'static, Postgres>, ReadError> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -383,7 +404,7 @@ pub async fn require_inventory(
             state.settings.catalogue(),
             category_networks(category),
             Rule::Fresh,
-            true,
+            Naming::Items(catalogue::Taking::of(state)),
         )
         .await?;
         let publications = Publications::read(&mut tx, catalogue)
@@ -725,7 +746,7 @@ pub async fn owned_tokens_observed(
     if r.v2.is_empty() && r.v1.is_empty() {
         return Ok((HashMap::new(), None));
     }
-    let mut tx = snapshot(pool, catalogue, &r.nets, rule, false).await?;
+    let mut tx = snapshot(pool, catalogue, &r.nets, rule, Naming::Ownership).await?;
     let publications = Publications::read(&mut tx, catalogue).await?;
     let owned = read_tokens(&mut tx, &r).await?;
     tx.rollback().await.ok();
@@ -766,7 +787,7 @@ pub async fn owned_tokens_and_names(
     if !nets.contains(&ChainNet::Ethereum) {
         nets.push(ChainNet::Ethereum);
     }
-    let mut tx = snapshot(pool, catalogue, &nets, rule, false).await?;
+    let mut tx = snapshot(pool, catalogue, &nets, rule, Naming::Ownership).await?;
     let publications = Publications::read(&mut tx, catalogue).await?;
     let owned = if r.v2.is_empty() && r.v1.is_empty() {
         HashMap::new()
@@ -1036,7 +1057,7 @@ mod tests {
                 Catalogue::Mainnet,
                 &nets,
                 Rule::Fresh,
-                true,
+                Naming::Items(catalogue::Taking::default()),
                 Utc::now(),
             )
             .await

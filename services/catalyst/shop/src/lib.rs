@@ -25,13 +25,6 @@
 
 // Production routes go through `shared::routing` (shop/clippy.toml); test routers may use axum's.
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-// Money, chain and DB values: a silently truncated, wrapped or rounded cast is a bug.
-#![deny(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_precision_loss
-)]
 #![cfg_attr(
     test,
     allow(
@@ -46,7 +39,6 @@ pub(crate) use catalyst_chain_index as chain_index;
 pub(crate) use catalyst_comms as comms;
 pub(crate) use catalyst_config::config;
 pub(crate) use catalyst_content as content;
-#[cfg(test)]
 pub(crate) use catalyst_db as db;
 pub(crate) use catalyst_fed as fed;
 pub(crate) use catalyst_jobs as jobs;

@@ -129,7 +129,7 @@ class CiLocalTest(unittest.TestCase):
         for path in ('library/ui/apps/shop/ShopChrome.tsx', 'library/ui/apps/hud/Panel.tsx',
                      'library/ui/components/AppChrome/SiteLayout.tsx', 'library/ui/apps/sites/chrome/SitesFooter.tsx',
                      'library/ui/components/NavBar/NavMenuItem.tsx', 'library/ui/components/Button/Button.tsx',
-                     'library/ui/apps/sites/shared/Button/Button.tsx', 'library/ui/apps/sites/events/MyEvents.tsx',
+                     'library/ui/apps/sites/shared/Carousel.tsx', 'library/ui/apps/sites/events/MyEvents.tsx',
                      'library/ui/foundations/icons/index.ts', 'library/ui/index.ts'):
             with self.subTest(path=path):
                 self.assertIn('ui3 unit tests', names({path}))
@@ -138,11 +138,11 @@ class CiLocalTest(unittest.TestCase):
 
     def test_every_library_ui_module_ui3_imports_selects_the_ui3_tests(self):
         root = Path(__file__).resolve().parents[2]
-        # The package specifier, or a relative path into library/ui (browser tests run outside `pnpm test`).
+        # The ui3 Vitest project excludes *.browser.test.ts; *.browser.test.tsx still runs with the unit tests.
         specifier = re.compile(r"""['"](?:@dcl/one-ui|(?:\.\./)+library/ui)(/[^'"?]*)?['"?]""")
         imported = set()
         for source in (root / 'apps/ui3/src').rglob('*'):
-            if source.suffix not in ('.ts', '.tsx') or 'node_modules' in source.parts or '.browser.test.' in source.name:
+            if source.suffix not in ('.ts', '.tsx') or 'node_modules' in source.parts or source.name.endswith('.browser.test.ts'):
                 continue
             for match in specifier.finditer(source.read_text(encoding='utf-8', errors='ignore')):
                 sub = (match.group(1) or '').strip('/')

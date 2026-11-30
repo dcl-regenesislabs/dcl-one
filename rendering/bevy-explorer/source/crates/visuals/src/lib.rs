@@ -4,16 +4,17 @@ mod coast;
 mod day_night;
 mod debug_panel;
 mod environment;
+mod grass;
+mod landscape_textures;
+mod landscape_trees;
 mod lens_flare;
-mod props;
-pub mod shell_texturing;
+mod mips;
 mod sky_envmap;
 pub use common::sky_preset;
 mod solids;
 mod stars;
 mod stylized_sky;
 pub mod terrain;
-mod trees;
 pub mod upscale;
 
 use bevy::{
@@ -51,15 +52,15 @@ use console::DoAddConsoleCommand;
 use crate::{
     coast::CoastPlugin,
     day_night::{day_fraction, DayNightPlugin},
-    props::PropsPlugin,
-    shell_texturing::ShellTexturingPlugin,
+    grass::GrassPlugin,
+    landscape_textures::LandscapeTexturesPlugin,
+    landscape_trees::LandscapeTreesPlugin,
     sky_envmap::{SkyAmbient, SkyEnvmapPlugin, SkyEnvmapSettings},
     sky_preset::{
         ambient_trilight, fog_color, fog_falloff_density, time_to_phase, FOG_DENSITY_PER_METRE,
     },
     solids::SolidsPlugin,
     terrain::TerrainPlugin,
-    trees::TreesPlugin,
 };
 
 pub struct VisualsPlugin {
@@ -77,10 +78,11 @@ impl Plugin for VisualsPlugin {
             .init_resource::<CloudCover>()
             .add_plugins(WireframePlugin::default())
             .add_plugins(DayNightPlugin)
-            .add_plugins(ShellTexturingPlugin)
+            .add_plugins(LandscapeTexturesPlugin)
             .add_plugins(TerrainPlugin)
+            .add_plugins(GrassPlugin)
             .add_plugins(CoastPlugin)
-            .add_plugins((TreesPlugin, PropsPlugin, SolidsPlugin))
+            .add_plugins((LandscapeTreesPlugin, SolidsPlugin))
             .add_systems(
                 Update,
                 apply_global_light

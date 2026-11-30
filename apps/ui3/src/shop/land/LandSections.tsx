@@ -17,7 +17,8 @@ import LandMap from "./LandMap";
 import MapGridAge from "./MapGridAge";
 import { distanceText, estateProximity, parcelProximity, proximityIndex, PROXIMITY_TITLE, type ProximityKind } from "@shop/land/proximity";
 import { isRentalExecuted, rentalEndDate, type RentalListing } from "@shop/land/rentalTerms";
-import { fetchRentalListings } from "./rentals";
+import { shopClient } from "../api/host";
+import { fetchRentalListings } from "@shop/land/rentalListings";
 import { selectionCenter, type Tiles } from "@shop/land/tiles";
 import { useResource } from "./useResource";
 import "./land.css";
@@ -155,7 +156,7 @@ const HISTORY_PAGE = 12;
 export function RentalHistory({ contractAddress, tokenId, client }: { contractAddress: string; tokenId: string; client?: ShopClient }) {
   const [page, setPage] = useState(1);
   const history = useResource(
-    (signal) => fetchRentalListings({ contractAddresses: [contractAddress], tokenId, status: ["executed", "claimed"], limit: HISTORY_PAGE, page: (page - 1) * HISTORY_PAGE }, { client, signal }),
+    (signal) => fetchRentalListings({ contractAddresses: [contractAddress], tokenId, status: ["executed", "claimed"], limit: HISTORY_PAGE, page: (page - 1) * HISTORY_PAGE }, { client: client ?? shopClient(), signal }),
     [contractAddress, tokenId, page, client],
   );
   const rows = history.data?.results ?? [];

@@ -108,15 +108,24 @@ impl PulseListenerGrants {
     /// Whether a listener session may open now. A grant expiring within [`RENEW_WITHIN_MS`]
     /// asks for a new one; an expired one waits for it.
     pub(crate) fn ready_to_dial(&mut self, now_ms: i64, now: f64) -> bool {
-        let Some((scene, grant)) = self.listened() else {
+        let Some((_, grant)) = self.listened() else {
             return !self.required;
         };
-        let scene = scene.to_owned();
+        let expires_at = expires_at_ms(grant).unwrap_or(i64::MIN);
+        self.renew_if_due(now_ms, now);
+        expires_at > now_ms
+    }
+
+    /// Asks for a new grant once the listened one expires within [`RENEW_WITHIN_MS`].
+    pub(crate) fn renew_if_due(&mut self, now_ms: i64, now: f64) {
+        let Some((scene, grant)) = self.listened() else {
+            return;
+        };
         let expires_at = expires_at_ms(grant).unwrap_or(i64::MIN);
         if expires_at.saturating_sub(now_ms) < RENEW_WITHIN_MS {
+            let scene = scene.to_owned();
             self.request(&scene, now, false);
         }
-        expires_at > now_ms
     }
 
     /// Keeps asking, every [`REQUEST_THROTTLE_SECS`], for the grant of a required scene whose

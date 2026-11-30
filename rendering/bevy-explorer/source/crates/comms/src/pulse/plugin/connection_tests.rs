@@ -1876,3 +1876,86 @@ fn a_grant_removed_while_connecting_closes_to_down() {
         "nothing was signed"
     );
 }
+
+/// An established listener asks for its next grant once the carried one is near expiry.
+#[test]
+fn an_established_listener_renews_its_grant_ahead_of_expiry() {
+    use crate::pulse::grant::{GrantEvent, PulseListenerGrants};
+    let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
+    let mut grants = PulseListenerGrants::required();
+    grants.set("scene", granted(60));
+    harness.world.insert_resource(grants);
+    harness.session_mut().state = Connection::Established;
+    harness.session_mut().grant_carried = Some(("scene".to_owned(), "0x00".to_owned()));
+
+    harness.pump_at(1.0);
+    harness.pump_at(2.0);
+
+    assert!(matches!(harness.session().state, Connection::Established));
+    assert_eq!(
+        harness
+            .world
+            .resource_mut::<PulseListenerGrants>()
+            .drain_events(),
+        [GrantEvent::Request("scene".to_owned())],
+        "asked once, throttled"
+    );
+}
+
+/// A grant far from expiry asks for nothing while the session lives.
+#[test]
+fn an_established_listener_with_a_fresh_grant_asks_nothing() {
+    use crate::pulse::grant::PulseListenerGrants;
+    let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
+    let mut grants = PulseListenerGrants::required();
+    grants.set("scene", granted(3600));
+    harness.world.insert_resource(grants);
+    harness.session_mut().state = Connection::Established;
+    harness.session_mut().grant_carried = Some(("scene".to_owned(), "0x00".to_owned()));
+
+    harness.pump_at(1.0);
+
+    assert!(matches!(harness.session().state, Connection::Established));
+    assert!(!harness.world.resource::<PulseListenerGrants>().has_events());
+}
+
+/// The renewed grant replaces the carried one before Pulse ends the session at expiry.
+#[test]
+fn a_renewed_grant_moves_the_listener_over_before_expiry() {
+    use crate::pulse::grant::PulseListenerGrants;
+    let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
+    let mut grants = PulseListenerGrants::required();
+    let mut renewal = granted(3600);
+    renewal.signature = "0x01".to_owned();
+    grants.set("scene", renewal);
+    harness.world.insert_resource(grants);
+    harness.session_mut().state = Connection::Established;
+    harness.session_mut().grant_carried = Some(("scene".to_owned(), "0x00".to_owned()));
+
+    harness.pump_at(5.0);
+
+    assert!(matches!(
+        harness.session().state,
+        Connection::Down { respawn_at } if respawn_at <= 5.0
+    ));
+    assert_eq!(harness.session().grant_carried, None);
+    assert!(!harness.world.resource::<PulseListenerGrants>().has_events());
+}
+
+/// Pulse ends a session whose grant ran out with `AuthFailed`: the listener redials.
+#[test]
+fn a_session_ended_at_grant_expiry_is_redialled() {
+    use crate::pulse::grant::PulseListenerGrants;
+    let (mut harness, _scenes) = Harness::listener([IVec2::ZERO]);
+    let mut grants = PulseListenerGrants::required();
+    grants.set("scene", granted(-60));
+    harness.world.insert_resource(grants);
+    harness.session_mut().state = Connection::Established;
+    harness.session_mut().accepted = true;
+    harness.session_mut().grant_carried = Some(("scene".to_owned(), "0x00".to_owned()));
+
+    harness.report(PulseStatus::Disconnected(PulseDisconnect::AuthFailed));
+    harness.pump_at(2.0);
+
+    assert!(matches!(harness.session().state, Connection::Down { .. }));
+}

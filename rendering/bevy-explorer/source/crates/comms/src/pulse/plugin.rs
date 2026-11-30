@@ -1015,7 +1015,7 @@ fn pump_pulse(
 
 /// A listener's grant against what Pulse did with it. A refused grant is discarded and the
 /// session waits in `Down` for its replacement rather than ending; a session whose grant no
-/// longer belongs to the listened scene is closed so the next one carries the right grant.
+/// longer belongs to the listened scene, or was renewed, is closed so the next one carries it.
 /// Whether a grant was discarded.
 fn follow_grant(
     session: &mut PulseSession,
@@ -1052,6 +1052,22 @@ fn follow_grant(
         info!("pulse: the listened scene changed — reconnecting with its grant");
         session.grant_carried = None;
         lost_connection(session, sinks, Failure::Unreached, now);
+        return false;
+    }
+    // Pulse ends a session at its grant's expiry: renew ahead and move over to the new grant.
+    if matches!(session.state, Connection::Established) && session.link.is_some() {
+        if let Some((scene, carried)) = session.grant_carried.clone() {
+            match grants.listened() {
+                Some((listened, grant)) if listened == scene && grant.signature != carried => {
+                    info!("pulse: listener grant renewed — reconnecting with it");
+                    session.grant_carried = None;
+                    lost_connection(session, sinks, Failure::Unreached, now);
+                    session.policy.reset();
+                    session.state = Connection::Down { respawn_at: now };
+                }
+                _ => grants.renew_if_due(unix_millis(), now),
+            }
+        }
     }
     false
 }

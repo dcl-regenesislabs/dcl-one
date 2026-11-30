@@ -180,3 +180,93 @@ async fn deferred_calls_leave_ticks_live_and_follow_engine_acknowledgement() {
     ENGINE_IPC_CONTEXT.set(None);
     ACTIVE_SCENES.with_borrow_mut(|scenes| scenes.clear());
 }
+
+#[tokio::test]
+async fn notification_pressure_serves_the_older_competing_scene_first() {
+    use common::rpc::{ResponseContext, ENGINE_IPC_CONTEXT};
+    let competing = SceneId(bevy::ecs::entity::Entity::from_raw(1));
+    let notifying = SceneId(bevy::ecs::entity::Entity::from_raw(2));
+    set_test_registry();
+    SCENE_CHANNELS.set(SceneChannels::with_host_limit(2, 1));
+    ACTIVE_SCENES.with_borrow_mut(|scenes| {
+        for id in [competing, notifying] {
+            scenes.insert(
+                id.0.to_bits(),
+                ActiveScene {
+                    system: false,
+                    live: Arc::new(AtomicBool::new(true)),
+                },
+            );
+        }
+    });
+    let mut pending = Deferred::default();
+    let op = |scene, response| {
+        SceneToEngine::SceneResponse(
+            scene,
+            SceneResponse::ImmediateRpcCall(RpcCall::GetPlayersInScene { response }),
+        )
+    };
+    let (sender, _competing_reply) = RpcResultSender::channel();
+    assert!(pending
+        .push(encode_call(competing.0.to_bits(), false, op(competing, sender)).unwrap())
+        .is_ok());
+    let mut replies = Vec::new();
+    for _ in 0..32 {
+        let (sender, reply) = RpcResultSender::channel();
+        replies.push(reply);
+        assert!(pending
+            .push(encode_call(notifying.0.to_bits(), false, op(notifying, sender)).unwrap())
+            .is_ok());
+    }
+    let (ipc_router, _from_engine) = tokio::sync::mpsc::unbounded_channel();
+    ENGINE_IPC_CONTEXT.set(Some(ResponseContext {
+        ipc_channel_registry: Default::default(),
+        ipc_router,
+        max_channels: Some(2),
+        parent_token: None,
+    }));
+    let (mut writer, mut reader) = tokio::io::duplex(1024);
+    submit_call(
+        &mut writer,
+        &mut pending,
+        notifying,
+        false,
+        SceneToEngine::SceneResponse(
+            notifying,
+            SceneResponse::ImmediateRpcCall(RpcCall::StopEmote),
+        ),
+    )
+    .await
+    .unwrap();
+    let written = tokio::time::timeout(Duration::from_secs(3), read_message(&mut reader))
+        .await
+        .unwrap();
+    assert!(matches!(written, SceneToEngine::SceneResponse(
+        id, SceneResponse::ImmediateRpcCall(RpcCall::GetPlayersInScene {..})
+    ) if id == competing));
+    // The original ordinary quota is still charged until the engine closes the sender.
+    assert!(!SCENE_CHANNELS.with_borrow(|channels| channels.fits_host(false, 1)));
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(3), replies.remove(0).recv_checked())
+            .await
+            .unwrap(),
+        Err(RpcOverloaded)
+    );
+    assert!(pending.contains(notifying.0.to_bits()));
+    SCENE_IPC_CONTEXT.set(None);
+    ENGINE_IPC_CONTEXT.set(None);
+    ACTIVE_SCENES.with_borrow_mut(|scenes| scenes.clear());
+}
+
+#[test]
+fn system_scene_uses_the_host_cap_even_above_the_ordinary_per_scene_cap() {
+    let scene_cap = MAX_SCENE_IPC_CHANNELS;
+    let mut channels = SceneChannels::with_host_limit(scene_cap + 2, 1);
+    assert!(channels.open_with_priority(1, false, 1..2));
+    assert!(channels.open_with_priority(2, true, 2..(scene_cap + 3) as u64));
+    let next = (scene_cap + 3) as u64;
+    assert!(!channels.open_with_priority(2, true, next..next + 1));
+    channels.close(2);
+    assert!(channels.open_with_priority(2, true, next..next + 1));
+    assert!(!channels.is_ended(2));
+}

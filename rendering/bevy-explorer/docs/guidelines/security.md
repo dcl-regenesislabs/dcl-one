@@ -47,8 +47,8 @@ signature.
 
 **The engine never panics or acts for another scene on what a scene host sends.** A frame over
 the size limit, cut short, read too slowly, nested too deep, or undecodable ends that host's
-connection, which the engine handles as a lost sidecar. Hosts wait for room in the engine's
-shared frame budget before reading the frame body. Opening more reply channels
+connection, which the engine handles as a lost sidecar. Hosts wait for room in the shared
+frame budget before reading the frame body. A waiting reservation leaves room for frames that fit. Opening more reply channels
 than a host may hold also ends the connection. A channel counts until the engine drops its sender, whatever the host
 says, so engine code that keeps senders drops the closed ones. The bundled host ends an ordinary scene
 that exceeds its own reply-channel limit. If the shared allowance is full, the host defers unseen RPCs

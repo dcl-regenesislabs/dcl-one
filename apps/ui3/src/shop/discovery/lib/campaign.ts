@@ -6,7 +6,7 @@
 // means the event selects nothing (never "no filter"); an unreachable Builder throws so an outage is
 // not mistaken for an empty event.
 
-import { catalystBase } from "../../../data/catalyst/client";
+import { catalystBase } from "@web-core/catalyst/client";
 
 export const MAX_CAMPAIGN_CONTRACTS = 120;
 

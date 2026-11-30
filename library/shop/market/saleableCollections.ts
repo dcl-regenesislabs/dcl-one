@@ -1,6 +1,5 @@
 // from: shop@94584a5c:app/src/lib/saleableCollections.ts
-import type { PublishableItem } from './builder'
-import type { CollectionSaleState } from './collections'
+import type { CollectionSaleState, PublishableItem } from './collections'
 
 /**
  * One of the collection's creations, as the review step needs it.

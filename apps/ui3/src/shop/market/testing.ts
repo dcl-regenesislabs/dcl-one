@@ -5,7 +5,7 @@
 import { decodeFunctionData, encodeFunctionResult, type Abi, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import type { ChainId } from "@shop/model/chain";
 import { setRpcTransport } from "./lib/rpc";

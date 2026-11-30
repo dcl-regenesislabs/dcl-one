@@ -4,7 +4,7 @@
 
 import { Button } from "@dcl/one-ui";
 import type { ChainId } from "@shop/model/chain";
-import { explorerTxUrl } from "../../checkout/chain/config";
+import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { APPROVAL_STILL_PENDING, SALE_STILL_PENDING, type PurchaseFailure } from "../../market/lib/tx";
 
 export type Confirming = Extract<PurchaseFailure, { kind: "pending" | "approval-pending" }>;

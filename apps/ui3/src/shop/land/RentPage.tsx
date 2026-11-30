@@ -8,6 +8,7 @@ import { Link, useLocation, useParams } from "react-router";
 
 import { Button } from "@dcl/one-ui";
 import type { ShopClient } from "@shop/api/shop";
+import { shopClient } from "../api/host";
 import { tokenAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";
 import { chainLabel } from "@shop/model/chain";
@@ -18,7 +19,7 @@ import { presentPayment, presentUnpriced } from "@shop/payment/present";
 import { optionStateText } from "@shop/payment/copy";
 import ManaGuidance, { type GuidanceRevalidation } from "../wallet/ManaGuidance";
 import { BackLink, LandTokenDetails, LandTokenHighlights, LandTokenMap } from "../detail/components/LandBranch";
-import { fetchNftResult, indexOutage, landData } from "./api";
+import { fetchNftResult, indexOutage, landData } from "@shop/land/api";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { erc20Abi, readContract, rpcReader, txHref, type ChainReader } from "./evm";
 import { Mana, shortDateText } from "./format";
@@ -84,7 +85,7 @@ export default function RentPage(props: RentPageProps) {
   const tokenId = props.tokenId ?? params.tokenId ?? "";
   const wallet = useLandWallet();
   const land = useMemo(() => landCategoryOf(contractAddress), [contractAddress]);
-  const asset = useResource((signal) => fetchNftResult(contractAddress, tokenId, { client: props.client, signal }), [contractAddress, tokenId, props.client, wallet.revision]);
+  const asset = useResource((signal) => fetchNftResult(contractAddress, tokenId, { client: props.client ?? shopClient(), signal }), [contractAddress, tokenId, props.client, wallet.revision]);
   const tiles = useResource<TilesResult>(land ? (signal) => (props.loadTiles ? props.loadTiles(signal) : fetchTiles({ signal })) : null, [!!land]);
   const [pickedPeriod, setPeriodIndex] = useState<number | null>(() => {
     const raw = new URLSearchParams(location.search).get("period");

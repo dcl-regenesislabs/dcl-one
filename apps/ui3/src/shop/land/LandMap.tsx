@@ -10,13 +10,12 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import MapSurface, { GRID_PARCELS } from "../../explorer/components/MapSurface";
-import { landTokenId } from "../../data/catalyst/landListing";
 import { shortAddress } from "@shop/model/address";
 import { landChainId } from "./chain";
-import { landNetwork } from "@shop/land/contracts";
+import { landNetwork, landTokenId } from "@shop/land/contracts";
 import { Mana } from "./format";
 import { GRID_MAX, GRID_MID, GRID_MIN, clampView, cssColor, drawLayers, kindLayer, markLayer, parcelPx, placePopup, pointToCoord, stagePan, viewportOf, zoomAt, type MapLayer, type MapPoint, type MapSize, type MapView, type MapViewport } from "./mapView";
-import { coordsId, isTileInSelection, type Coord, type LandTile, type Tiles } from "./tiles";
+import { coordsId, isTileInSelection, type Coord, type LandTile, type Tiles } from "@shop/land/tiles";
 import "./land.css";
 import styles from "./LandMap.module.css";
 

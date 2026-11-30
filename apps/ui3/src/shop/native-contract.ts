@@ -4,7 +4,7 @@
 // navigates inside the Explorer's own route.
 
 import type { AuthIdentity } from "@web-core/auth/identity";
-import type { Eip1193Provider } from "../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 
 export type ShopHost = {
   identity: AuthIdentity | null;

@@ -2,8 +2,7 @@
 import { describe, it, expect } from 'vitest'
 import { bucketSales, buildStoreStats, TREND_POINTS } from './storeStats'
 import type { SaleRow, SalesSummary } from './sales'
-import type { PublishableItem } from './builder'
-import type { CollectionSaleState } from './collections'
+import type { CollectionSaleState, PublishableItem } from './collections'
 
 const DAY = 86_400_000
 const NOW = Date.UTC(2026, 0, 31, 23, 59, 59, 999)

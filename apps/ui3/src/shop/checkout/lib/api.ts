@@ -12,7 +12,7 @@ import { isShopApiError } from "@shop/api/client";
 import { type ShopClient } from "@shop/api/shop";
 import type { UnifiedListing } from "@catalyst-api/market/UnifiedListing";
 import { centsFromUsdWeiCeil } from "@shop/model/money";
-import type { SaleRecord } from "../../history/activity";
+import type { SaleRecord } from "@shop/market/activity";
 import { ASSET_TYPE, type ListingCoupon, type SignedTrade } from "./trade";
 import { fetchPrimaryListingForItem } from "@shop/detail/api";
 

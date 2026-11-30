@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { NavBar } from "@dcl/one-ui";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
-import { shopCartDrawer } from "../../cart/drawer";
+import { shopCartDrawer } from "@shop/cart/drawer";
 import { shopCart } from "../../cart/store";
 import { itemAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";

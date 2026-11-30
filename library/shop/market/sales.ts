@@ -6,8 +6,7 @@
 
 import type { Sale } from "@catalyst-api/market/Sale";
 import type { SalesSummary } from "@catalyst-api/market/SalesSummary";
-import { type ShopClient } from "@shop/api/shop";
-import { shopClient } from "../../api/host";
+import { type ShopClient } from "../api/shop";
 
 export type { SalesSummary };
 
@@ -41,7 +40,7 @@ export function weiOf(value: string | null | undefined): bigint {
 }
 
 /** Upstream `fetchSalesSummary`. */
-export async function fetchSalesSummary(filters: { seller: string; from?: number; to?: number }, c: ShopClient = shopClient()): Promise<SalesSummary> {
+export async function fetchSalesSummary(filters: { seller: string; from?: number; to?: number }, c: ShopClient): Promise<SalesSummary> {
   const res = await c.market.salesSummary<{ data: SalesSummary }>({ seller: filters.seller.toLowerCase(), from: filters.from, to: filters.to });
   return res.data;
 }
@@ -73,7 +72,7 @@ async function get(filters: SalesFilters, c: ShopClient): Promise<{ data: SaleRo
 }
 
 /** Upstream `countSales`: how many match, without fetching one. */
-export async function countSales(filters: Omit<SalesFilters, "first" | "skip">, c: ShopClient = shopClient()): Promise<number> {
+export async function countSales(filters: Omit<SalesFilters, "first" | "skip">, c: ShopClient): Promise<number> {
   return (await get({ ...filters, first: 1 }, c)).total;
 }
 
@@ -81,7 +80,7 @@ export async function countSales(filters: Omit<SalesFilters, "first" | "skip">, 
 export async function fetchSalesPage(
   filters: Omit<SalesFilters, "first" | "skip">,
   page: { first: number; skip: number },
-  c: ShopClient = shopClient(),
+  c: ShopClient,
 ): Promise<{ rows: SaleRow[]; total: number }> {
   const { data, total } = await get({ ...filters, ...page }, c);
   return { rows: data, total };
@@ -90,8 +89,8 @@ export async function fetchSalesPage(
 /** Upstream `fetchSellerSales`: every sale in the window up to `cap`, and whether that cut it short. */
 export async function fetchSellerSales(
   filters: Omit<SalesFilters, "first" | "skip">,
-  opts: { cap?: number } = {},
-  c: ShopClient = shopClient(),
+  opts: { cap?: number },
+  c: ShopClient,
 ): Promise<{ rows: SaleRow[]; total: number; truncated: boolean }> {
   const PAGE_SIZE = 1000;
   const cap = opts.cap ?? 5000;

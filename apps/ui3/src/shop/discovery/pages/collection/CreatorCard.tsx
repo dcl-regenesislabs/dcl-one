@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { copyText } from "../../../../data/clipboard";
+import { copyText } from "@web-core/clipboard";
 import { shortAddress } from "@shop/model/address";
 import Icon from "../../components/Icon";
 import { useProfile } from "../../hooks";

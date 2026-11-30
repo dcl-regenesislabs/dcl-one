@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { PreviewSurface, WebItemPreview } from "@dcl/one-ui/apps/shop/preview";
 
-import { fetchProfile } from "../../../data/catalyst/profile";
+import { fetchProfile } from "@web-core/catalyst/profile";
 import type { AvatarStatus } from "../../../wearable-preview/avatar";
 import WearablePreview from "../../../wearable-preview/WearablePreview";
 import type { OutfitData } from "../../../wearable-preview/outfit";

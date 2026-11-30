@@ -31,7 +31,7 @@ import { chainLabel } from "@shop/model/chain";
 import { browserProvider, web3Usable } from "@/data/lib/auth/shop-wallet";
 import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
 import { shopChainEnvironment } from "@web-core/shop-chain-env";
-import { manaWeiToNumber } from "@ui/shop/checkout/lib/mana-format";
+import { manaWeiToNumber } from "@shop/checkout/lib/mana-format";
 import { useManaBalance } from "@ui/shop/credits/hooks";
 import { useWalletAccount } from "@dcl/one-ui/apps/shop/wallet-account";
 import { useWalletChain } from "@ui/shop/wallet/context";

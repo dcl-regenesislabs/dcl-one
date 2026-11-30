@@ -12,7 +12,7 @@ import { requireContracts } from "../chain/contracts";
 import { shopChainReader, type ChainReader } from "../chain/rpc";
 import { ASSET_TYPE, type SignedTrade } from "../purchase/encoding";
 
-export { formatMana, manaWeiToNumber } from "./mana-format";
+export { formatMana, manaWeiToNumber } from "@shop/checkout/lib/mana-format";
 
 const PPM = 1_000_000n;
 

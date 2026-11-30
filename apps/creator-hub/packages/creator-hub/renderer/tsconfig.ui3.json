@@ -28,7 +28,7 @@
     "../../../../ui3/src/atoms/**/*.tsx",
     "../../../../ui3/src/shop/land/LandMap.tsx",
     "../../../../ui3/src/shop/land/mapView.ts",
-    "../../../../ui3/src/shop/land/tiles.ts",
+    "../../../../../library/shop/land/tiles.ts",
     "../../../../ui3/src/shop/land/chain.ts",
     "../../../../ui3/src/shop/land/format.tsx",
     "../../../../ui3/src/shop/checkout/chain/config.ts",

@@ -1,5 +1,6 @@
 import CoverImage from "./CoverImage";
-import { publicThumbnail, useThumbnailPublicBase } from "../data/thumbnail";
+import { useThumbnailPublicBase } from "@dcl/one-ui";
+import { publicThumbnail } from "@web-core/thumbnail";
 import "./surface.css";
 import "./placecard.css";
 

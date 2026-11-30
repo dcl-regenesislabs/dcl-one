@@ -10,7 +10,7 @@ import { chainLabel } from "@shop/model/chain";
 import { creditsFloor, formatUsd } from "@shop/model/money";
 import type { CartLine, GroupProgress } from "@shop/model/purchase";
 import { CreditsAmount, ManaAmount } from "../../credits/components/Amount";
-import { explorerTxUrl } from "../chain/config";
+import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { contractAt } from "../chain/contracts";
 import type { GroupResult } from "../purchase/executor";
 import "./checkoutgroups.css";

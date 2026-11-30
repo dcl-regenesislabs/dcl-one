@@ -8,7 +8,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 
 import { Button } from "@dcl/one-ui";
-import { createList, deleteList, LIST_DESCRIPTION_MAX, LIST_NAME_MAX, updateList, validateListDraft, type FavoriteList, type ListDraft } from "../lib/favorites";
+import { shopClient } from "../../api/host";
+import { createList, deleteList, LIST_DESCRIPTION_MAX, LIST_NAME_MAX, updateList, validateListDraft, type FavoriteList, type ListDraft } from "@shop/market/lib/favorites";
 import { useWrite, WriteStatus } from "./kit";
 
 const PROBLEM_TEXT = {
@@ -33,7 +34,7 @@ export function ListEditor({ list, onSaved, onCancel }: { list?: FavoriteList; o
         setTouched(true);
         if (problem) return;
         void write.run(list ? "Saving…" : "Creating…", list ? "Saved." : "Created.", async () => {
-          const saved = list ? await updateList(list.id, draft) : await createList(draft);
+          const saved = list ? await updateList(shopClient(), list.id, draft) : await createList(shopClient(), draft);
           await qc.invalidateQueries({ queryKey: ["favorite-lists"] });
           await qc.invalidateQueries({ queryKey: ["favorite-list", saved.id] });
           onSaved(saved);
@@ -94,7 +95,7 @@ export function DeleteList({ list, onDeleted }: { list: FavoriteList; onDeleted:
           disabled={write.busy}
           onClick={() =>
             void write.run("Deleting…", "Deleted.", async () => {
-              await deleteList(list.id);
+              await deleteList(shopClient(), list.id);
               await qc.invalidateQueries({ queryKey: ["favorite-lists"] });
               onDeleted();
               return null;

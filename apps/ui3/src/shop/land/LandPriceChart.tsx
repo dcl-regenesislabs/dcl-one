@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { ShopClient } from "@shop/api/shop";
-import type { LandFilters } from "./api";
+import type { LandFilters } from "@shop/land/api";
 import { fetchRentalListingPrices } from "./rentals";
 import { shopClient } from "../api/host";
 

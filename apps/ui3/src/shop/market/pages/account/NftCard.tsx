@@ -10,7 +10,7 @@ import { categoryIcon, genderIcon } from "../../../discovery/lib/itemIcons";
 import { rarityMedia } from "@shop/discovery/lib/rarity";
 import { shopPath } from "../../../routes";
 import { listingLabel } from "../../components/AssetTile";
-import type { AccountNft } from "./api";
+import type { AccountNft } from "@shop/market/lib/accountInventory";
 
 const NETWORK: Record<string, string> = { MATIC: "Polygon", ETHEREUM: "Ethereum" };
 

@@ -16,7 +16,7 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import logo from "../../atoms/assets/decentraland-logo.svg?url";
 import { catalystBase, getJSON } from "../../data/catalyst/client";
-import { sameOriginContentUrl } from "../../data/catalyst/profile";
+import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import {
   notificationBody,
   notificationLink,

@@ -16,18 +16,19 @@ import { Link } from "react-router";
 import { QueryClientContext } from "@tanstack/react-query";
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
-import { landTokenId } from "../../../data/catalyst/landListing";
+import { landTokenId } from "@shop/land/contracts";
 import { EstateUpgradeWarning } from "../../land/LandSections";
-import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } from "../../land/api";
+import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } from "@shop/land/api";
 import { landChainId } from "../../land/chain";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";
 import { isEstateListingAffectedByUpgrade } from "../../land/estate";
 import { dateText, epochMs, manaText } from "../../land/format";
-import { distanceText, estateProximity, parcelProximity, proximityIndex, type Proximity } from "../../land/proximity";
+import { distanceText, estateProximity, parcelProximity, proximityIndex, type Proximity } from "@shop/land/proximity";
 import { canBeClaimed, fetchRentalListings, hasRentalEnded, isOwnedBy, isRentalExecuted, isRentalOpen, maxPriceOfPeriods, rentalEndDate, type RentalListing } from "../../land/rentals";
-import { fetchBidsByAsset } from "../../market/lib/api";
-import type { Bid, Sale } from "../../market/lib/api";
-import { fetchTiles, type Tiles } from "../../land/tiles";
+import { fetchBidsByAsset } from "@shop/market/lib/api";
+import type { Bid, Sale } from "@shop/market/lib/api";
+import { type Tiles } from "@shop/land/tiles";
+import { fetchTiles } from "../../land/tiles";
 import { sameAddress, shortAddress } from "@shop/model/address";
 import { parseManaWei, type ManaWei } from "@shop/model/money";
 import { SHOP_BASE, shopPath } from "../../routes";
@@ -65,7 +66,7 @@ export default function LandBranch({ contractAddress: rawContract, tokenId, view
   const contractAddress = rawContract.toLowerCase();
   const wallet = useShopWallet();
   const account = viewer === undefined ? wallet.account : viewer;
-  const nft = useShopQuery(["land-token", contractAddress, tokenId], (signal) => fetchNftResult(contractAddress, tokenId, { signal }), { staleMs: 0 });
+  const nft = useShopQuery(["land-token", contractAddress, tokenId], (signal) => fetchNftResult(contractAddress, tokenId, { client: shopClient(), signal }), { staleMs: 0 });
   const listing = useShopQuery(
     nft.data && !nft.data.order ? ["land-token-order", contractAddress, tokenId, nft.data.nft.owner] : null,
     (signal) =>
@@ -778,7 +779,7 @@ function RentalHistory({ contractAddress, tokenId }: { contractAddress: string; 
 }
 
 function BidList({ contractAddress, tokenId, account }: { contractAddress: string; tokenId: string; account: string | null }) {
-  const bids = useShopQuery(["land-bids", contractAddress, tokenId], () => fetchBidsByAsset({ contractAddress, tokenId }, { status: "open" }));
+  const bids = useShopQuery(["land-bids", contractAddress, tokenId], () => fetchBidsByAsset(shopClient(), { contractAddress, tokenId }, { status: "open" }));
   const rows: Bid[] = bids.data?.results ?? [];
   if (!rows.length) return null;
   const params = { contractAddress, tokenId };

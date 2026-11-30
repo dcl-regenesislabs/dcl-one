@@ -43,7 +43,7 @@ import { isIapMode } from "../../credits/iap";
 import { bindBuyNowTopUp, dropBuyNowTopUp, stashBuyNowTopUp, type BuyNowReturn } from "../../credits/returns";
 import { myItemsRouteFor } from "../../discovery/lib/routes";
 import { invalidateShopQueries } from "../../discovery/query";
-import { Confetti, JumpInIcon } from "../../history/celebration";
+import { ShopConfetti, ShopJumpInIcon } from "@dcl/one-ui";
 import { creditsCeil, manaWei, ZERO_MANA } from "@shop/model/money";
 import type { CartLineDisplay } from "@shop/model/purchase";
 import { SHOP_BASE } from "@shop/route-aliases";
@@ -537,7 +537,7 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
 
         {phase === "complete" ? (
           <DialogBody>
-            <Confetti className={styles.confetti} />
+            <ShopConfetti className={styles.confetti} />
             <div className={styles.complete} data-testid="buy-modal-complete">
               <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
                 <circle cx="32" cy="32" r="32" className={styles.completeMark} />
@@ -558,7 +558,7 @@ function BuyDialog({ line, returnPath, resume: given = null, onResumeUsed, onClo
               ) : (
                 <DialogLinkButton variant="ruby" href={jumpUrl()} target="_blank" rel="noreferrer" onClick={onClose}>
                   {TEXT.tryInWorld}
-                  <JumpInIcon />
+                  <ShopJumpInIcon />
                 </DialogLinkButton>
               )}
             </DialogCtas>

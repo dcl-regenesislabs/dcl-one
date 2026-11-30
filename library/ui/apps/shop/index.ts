@@ -20,3 +20,5 @@ export { ShopCreditsAmount, ShopManaAmount } from './ShopCurrencyAmount'
 
 export { ShopBuyStatus, type ShopBuyStatusState } from './ShopBuyStatus'
 export { ShopNotFoundView } from './ShopNotFoundView'
+export { ShopPurchaseReceipt } from './ShopPurchaseReceipt'
+export { ShopConfetti, ShopJumpInIcon } from './ShopCelebration'

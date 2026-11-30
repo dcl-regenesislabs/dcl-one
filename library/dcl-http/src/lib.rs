@@ -709,7 +709,7 @@ where
                     attempt,
                     of = if rate_limited { max_attempts } else { attempts },
                     rate_limited,
-                    wait_ms = wait.as_millis() as u64,
+                    wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
                     "retrying after backoff"
                 );
                 tokio::time::sleep(wait).await;

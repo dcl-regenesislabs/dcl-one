@@ -24,14 +24,13 @@ use common::{
     sets::PostUpdateSets,
     structs::{CurrentRealm, EngineMovementControl, LandscapeDistance, PrimaryUser},
     terrain::{
-        height, texel_value, uv_size, PlayerTerrainHeight, TerrainChange, TerrainTargets,
-        MAX_STEPS, ZERO,
+        height, texel_value, uv_size, Occupancy, TerrainChange, TerrainTargets, MAX_STEPS, ZERO,
     },
 };
 use dcl_component::SceneEntityId;
 use ipfs::{ipfs_path::IpfsPath, EntityDefinition};
 use scene_runner::{
-    initialize_scene::{PointerResult, ScenePointers},
+    initialize_scene::ScenePointers,
     update_world::mesh_collider::{ColliderId, GlobalGroundCollider, SceneColliderData},
     vec3_to_parcel,
 };
@@ -55,7 +54,6 @@ impl Plugin for TerrainPlugin {
 
         app.init_resource::<TerrainSurface>()
             .init_resource::<LandscapeDistance>()
-            .init_resource::<PlayerTerrainHeight>()
             .init_resource::<TerrainTextureWrites>()
             .add_plugins(ExtractResourcePlugin::<TerrainTextureWrites>::default())
             .add_plugins(MaterialPlugin::<TerrainFlatMaterial>::default())
@@ -63,7 +61,7 @@ impl Plugin for TerrainPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    (sync, (update_texture, player_height))
+                    (sync, update_texture)
                         .chain()
                         .in_set(TerrainSet)
                         .before(PostUpdateSets::ColliderUpdate),
@@ -201,6 +199,8 @@ pub struct SurfaceChanges {
     pub relayout: bool,
     /// Shader parameters (bounds, step count) changed.
     pub params: bool,
+    /// The step count changed, which scales every height.
+    pub max_steps: bool,
     /// Only the player's position within its parcel changed, which the shader's detail morph uses.
     pub player: bool,
     /// Parcels whose step value changed.
@@ -318,11 +318,6 @@ impl TerrainSurface {
         })
     }
 
-    /// Height below a Bevy position.
-    pub fn height_at(&self, position: Vec3) -> f32 {
-        self.height(position.x, -position.z)
-    }
-
     /// Height of the 1 m triangulated surface the collider and nearby ground use: the height
     /// function at whole metres, each cell split along Unity's (x0, z0)-(x1, z1) diagonal.
     pub fn cell_height_at(&self, position: Vec3) -> f32 {
@@ -396,6 +391,7 @@ impl TerrainSurface {
         if self.max_steps != max_steps {
             self.max_steps = max_steps;
             self.changes.params = true;
+            self.changes.max_steps = true;
         }
         self.epoch = Some(targets.epoch());
         self.enabled = enabled;
@@ -428,6 +424,18 @@ impl TerrainSurface {
             TextureFormat::R32Float,
             RenderAssetUsages::RENDER_WORLD,
         )
+    }
+}
+
+#[cfg(test)]
+impl TerrainSurface {
+    /// A surface already at `targets`, with nothing left to report as changed, for other
+    /// modules' tests.
+    pub(crate) fn settled(targets: &TerrainTargets) -> Self {
+        let mut surface = Self::default();
+        surface.apply(targets, None, true);
+        surface.changes = SurfaceChanges::default();
+        surface
     }
 }
 
@@ -523,20 +531,6 @@ fn sync(
     if coast != surface.coast {
         surface.coast = coast;
         surface.changes.params = true;
-    }
-}
-
-fn player_height(
-    surface: Res<TerrainSurface>,
-    player: Query<&GlobalTransform, With<PrimaryUser>>,
-    mut height: ResMut<PlayerTerrainHeight>,
-) {
-    let Ok(player) = player.single() else {
-        return;
-    };
-    let position = player.translation();
-    if position.is_finite() {
-        height.0 = surface.height_at(position);
     }
 }
 
@@ -718,7 +712,8 @@ pub(crate) fn add_player_floor(app: &mut App) {
     );
 }
 
-/// Keep the player on or above the terrain of an empty parcel, as movement already floors at
+/// Keep the player on or above the terrain of an empty parcel (by the same occupancy the terrain
+/// is built from), as movement already floors at
 /// zero. The avatar then rides rising ground up instead of fighting
 /// it through collision; the heightfield collider stays for scene raycasts.
 fn floor_player(
@@ -734,12 +729,7 @@ fn floor_player(
         return;
     };
     let position = transform.translation;
-    if !position.is_finite()
-        || !matches!(
-            pointers.get(vec3_to_parcel(position)),
-            Some(PointerResult::Nothing)
-        )
-    {
+    if !position.is_finite() || pointers.occupancy(vec3_to_parcel(position)) != Occupancy::Empty {
         return;
     }
     let height = surface.cell_height_at(position);

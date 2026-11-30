@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 dcl-http = { workspace = true, features = ["db"] }
 dcl-auth.workspace = true
+catalyst-db = { path = "../db" }
 catalyst-fed = { path = "../fed" }
 catalyst-jobs = { path = "../jobs" }
 catalyst-shared = { path = "../shared" }
@@ -76,5 +77,5 @@ tower = { version = "0.5", features = ["util"] }
 tracing-subscriber.workspace = true
 alloy = { version = "2", default-features = false, features = ["std", "signer-local"] }
 
-[lints.clippy]
-unwrap_used = "deny"
+[lints]
+workspace = true

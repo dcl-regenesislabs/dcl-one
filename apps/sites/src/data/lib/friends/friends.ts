@@ -53,13 +53,30 @@ export async function fetchFriendsPage(
   opts: ReadOptions = {},
 ): Promise<{ addresses: string[]; total: number }> {
   const raw = await signedGetJSON<unknown>("/v2/friends", { identity, signal: opts.signal, query });
+  return readFriendsPage(raw);
+}
+
+/** One signed page of friends shared with the given member. */
+export async function fetchMutualFriendsPage(
+  identity: AuthIdentity,
+  address: string,
+  query: { offset: number; limit: number },
+  opts: ReadOptions = {},
+): Promise<{ addresses: string[]; total: number }> {
+  const raw = await signedGetJSON<unknown>(mutualFriendsPath(address), { identity, signal: opts.signal, query });
+  return readFriendsPage(raw);
+}
+
+function readFriendsPage(raw: unknown) {
   const { results, total } = FriendsPageSchema.parse(raw).data;
   return { addresses: results.map((result) => normalizeAddress(result.address)), total };
 }
 
+const mutualFriendsPath = (address: string) => `/v2/users/${userPath(address)}/mutual-friends`;
+
 /** How many friends the member and another one share. */
 export async function fetchMutualFriendsCount(identity: AuthIdentity, address: string, opts: ReadOptions = {}): Promise<number> {
-  const raw = await signedGetJSON<unknown>(`/v2/users/${userPath(address)}/mutual-friends`, {
+  const raw = await signedGetJSON<unknown>(mutualFriendsPath(address), {
     identity,
     signal: opts.signal,
     query: { limit: 1, offset: 0 },

@@ -7,6 +7,7 @@ import type { CompactProfile, SerializedProfile } from './domains/profile'
 import type {
   AnalyticsEvent,
   AvatarModifierState,
+  AvatarShapeNametag,
   BlockedUserData,
   BlockingStatusData,
   ChatMessage,
@@ -40,6 +41,7 @@ import type {
   PortableInfo,
   ProfileChangedEvent,
   ProximityEvent,
+  ReactionData,
   SatelliteView,
   SceneLoadingUi,
   SetAvatarData,
@@ -170,6 +172,9 @@ export type BevyApiInterface = {
   acceptTerms?: () => Promise<void>
   getSettings: () => Promise<Setting[]>
   setSetting: (name: string, value: number) => Promise<void>
+  /** The settings list now, then again whenever a value or choice changes (a microphone plugged in
+   *  or out). Optional: absent on runtimes whose SystemApi predates it. */
+  getSettingsStream?: () => Promise<AsyncIterable<Setting[]>>
   /** Full binding table: [Action, InputIdentifier[]] pairs, e.g. [{System:'Map'}, ['KeyM','Tab']].
    *  Shapes pinned to crates/common/src/inputs.rs (see protocol.ts wire types). */
   getInputBindings: () => Promise<{ bindings: Array<[ActionWire, string[]]> }>
@@ -195,6 +200,9 @@ export type BevyApiInterface = {
   /** Replace the text of the chat bubble still showing `messageId` (its translation, or the
    *  original back); a message no bubble shows is ignored. */
   setChatBubbleText: (messageId: string, message: string) => void
+  /** Puts the engine's own nametag on one of this scene's avatars (an AvatarShape entity), or takes it away (null).
+   *  The tag goes with the avatar's shape. Optional: absent on runtimes that predate it. */
+  setAvatarShapeNametag?: (entity: number, nametag: AvatarShapeNametag | null) => void
   getChatStream: () => Promise<AsyncIterable<ChatStreamMessage>>
   /** Add or remove the local user's reaction to a chat message; echoed on getChatReactionStream. */
   sendChatReaction: (channel: string, messageId: string, emoji: string, remove: boolean) => void
@@ -203,6 +211,9 @@ export type BevyApiInterface = {
   /** React with an emoji, shown over the local user's avatar; an emoji the wire does not carry
    *  does nothing. Optional: absent on runtimes whose SystemApi predates it. */
   sendReaction?: (emoji: string) => void
+  /** Situational reactions as they play, the local user's included; none while the "Chat
+   *  Reactions" setting is off. Optional: absent on runtimes whose SystemApi predates it. */
+  getReactionStream?: () => Promise<AsyncIterable<ReactionData>>
   getVoiceStream: () => Promise<AsyncIterable<VoiceMessage>>
   getSystemActionStream: () => Promise<AsyncIterable<SystemActionEvent>>
   getSceneLoadingUIStream: () => Promise<AsyncIterable<SceneLoadingState>>

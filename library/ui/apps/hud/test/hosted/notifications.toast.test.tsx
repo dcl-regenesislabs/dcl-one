@@ -8,6 +8,7 @@ import {
   queueNotificationToasts
 } from '../../features/notifications/NotificationToast'
 import { ago } from '../../features/notifications/summary'
+import { setBackpackOpener } from '../../features/backpack/backpackOpener'
 import { NOTIFICATIONS_KEPT, type NotificationsState } from '../../features/session/useEngineSession'
 import { fakeSession, renderSession, enterAsGuest } from '../harness'
 
@@ -31,6 +32,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   act(() => clearNotificationToasts())
+  setBackpackOpener(null)
   vi.useRealTimers()
 })
 
@@ -52,6 +54,17 @@ describe('new-notification toasts', () => {
     act(() => queueNotificationToasts([notif('a'), notif('b')]))
     act(() => screen.getByRole('button', { name: /Title a/ }).click())
     expect(vi.mocked(n.toggle)).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Title b')).toBeTruthy()
+  })
+
+  it('clicking a reward that reached the account opens the Backpack on Wearables, not the panel', () => {
+    const opener = vi.fn()
+    setBackpackOpener(opener)
+    const n = host()
+    act(() => queueNotificationToasts([notif('r', { type: 'reward_assignment' }), notif('b')]))
+    act(() => screen.getByRole('button', { name: /Title r/ }).click())
+    expect(opener).toHaveBeenCalledExactlyOnceWith('wearables')
+    expect(vi.mocked(n.toggle)).not.toHaveBeenCalled()
     expect(screen.getByText('Title b')).toBeTruthy()
   })
 

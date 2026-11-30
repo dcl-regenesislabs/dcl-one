@@ -6,7 +6,7 @@
 // features import them: that test watches the entry. Sections use local data only: no network,
 // wallet or engine call.
 
-import { BrowseControl, BrowseLoading, BrowsePanel, BrowseToolbar, Button, CharCounter, CodeInput, CountBadge, DclLogo, EmptyState, FieldLabel, MaskIcon, MenuDivider, MenuList, MenuPanel, MenuRow, Panel, Slider, Spinner, SubmitField, Switch } from '@dcl/one-ui'
+import { BrowseControl, BrowseLoading, BrowsePanel, BrowseToolbar, Button, CharCounter, CodeInput, CountBadge, DateField, DclLogo, EmptyState, EquippedItemCard, FieldLabel, KeyCap, MaskIcon, MenuDivider, MenuList, MenuPanel, MenuRow, MenusCommunity, MenusDelete, MenusNotifications, MenusTranslate, Panel, Slider, Spinner, SubmitField, Switch } from '@dcl/one-ui'
 import { useId, useState, useSyncExternalStore } from 'react'
 import { getHudScale, subscribeHudScale } from '@explorer-core/lib/hudScale'
 import {
@@ -20,15 +20,12 @@ import {
   ColorPicker,
   ContextMenu,
   ControlButton,
-  DateField,
   Dropdown,
-  EquippedItemCard,
   HeaderButton,
   HintsButton,
   Icon,
   IconButton,
   KebabMenu,
-  KeyCap,
   LogoPattern,
   Modal,
   ModalActions,
@@ -56,6 +53,7 @@ import {
   type Rarity
 } from '.'
 import { SHOWCASE_INDEX, type ShowcaseName } from './ShowcaseIndex'
+import { pressedWith, releasePointerFocus, type PressedWith } from '../lib/pressedWith'
 import reelShareIcon from '../assets/camera-reel/share-x.png'
 import reelLinkIcon from '../assets/camera-reel/copy-link.png'
 import reelDownloadIcon from '../assets/camera-reel/download.png'
@@ -410,17 +408,18 @@ const RENDER: Record<ShowcaseName, () => React.JSX.Element> = {
 
   ContextMenu: () => (
     <ContextMenu
+      width={260}
       items={[
-        { label: 'View Community' },
-        { kind: 'submenu', label: 'Notification Ping' },
-        { kind: 'submenu', label: 'Invite to Community', items: [{ label: 'Pixel Builders' }, { label: 'Neon Club' }] },
+        { kind: 'submenu', label: 'Notification Ping', icon: <MenusNotifications size={20} /> },
+        { kind: 'toggle', label: 'Auto-Translate', icon: <MenusTranslate size={20} />, checked: true },
+        { kind: 'submenu', label: 'Invite to Community', icon: <MenusCommunity size={20} />, items: [{ label: 'Pixel Builders' }, { label: 'Neon Club' }] },
         { kind: 'separator' },
         { kind: 'title', label: 'Notification Ping' },
         { kind: 'option', label: 'All Messages', checked: true },
         { kind: 'option', label: 'Mentions Only', checked: false },
         { kind: 'option', label: 'None', checked: false },
         { kind: 'separator' },
-        { label: 'Delete chat history', danger: true }
+        { label: 'Delete Chat History', icon: <MenusDelete size={20} />, danger: true }
       ]}
     />
   ),
@@ -624,7 +623,7 @@ export function Showcase(): React.JSX.Element {
 }
 
 function AnchoredMenuDemo(): React.JSX.Element {
-  const [anchor, setAnchor] = useState<{ x: number; y: number; opener: Element } | null>(null)
+  const [anchor, setAnchor] = useState<{ x: number; y: number; opener: Element; openedWith: PressedWith } | null>(null)
   const [pub, setPub] = useState(true)
   return (
     <>
@@ -632,7 +631,9 @@ function AnchoredMenuDemo(): React.JSX.Element {
         variant="secondary"
         onClick={(e) => {
           const box = e.currentTarget.getBoundingClientRect()
-          setAnchor(anchor == null ? { x: box.left + box.width / 2, y: box.top + box.height / 2, opener: e.currentTarget } : null)
+          const opener = e.currentTarget
+          releasePointerFocus(e)
+          setAnchor(anchor == null ? { x: box.left + box.width / 2, y: box.top + box.height / 2, opener, openedWith: pressedWith(e) } : null)
         }}
       >
         Open the photo options
@@ -641,6 +642,7 @@ function AnchoredMenuDemo(): React.JSX.Element {
         <AnchoredMenu
           anchor={anchor}
           ignore={anchor.opener}
+          openedWith={anchor.openedWith}
           onClose={() => setAnchor(null)}
           aria-label="Photo options"
           items={[

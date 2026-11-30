@@ -53,7 +53,7 @@ use crate::shared::query_params::{
 use super::definitions::{extract_wearable_definition, locale_cmp};
 use super::graph::graph_query;
 use super::listings::{ETHEREUM_MAINNET, ETHEREUM_SEPOLIA, MATIC_AMOY, MATIC_MAINNET};
-use super::third_party_registry;
+use super::third_party_registry::{self, ProviderReadError, ReadError};
 use super::{MarketplaceState, SharedState, bad_request};
 
 const PROVIDER_TTL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -206,26 +206,11 @@ fn parse_providers(data: &Value) -> Vec<ThirdPartyProvider> {
     out
 }
 
-/// Prefer the published Polygon registry. A configured subgraph can serve
-/// providers while the index is unavailable or disabled. Its cache retains
-/// the last successful result during an upstream failure.
-pub async fn third_party_providers(
+/// The approved subgraph catalogue keeps the last successful list when a refresh fails.
+async fn subgraph_providers(
     state: &MarketplaceState,
+    url: &str,
 ) -> Result<Vec<ThirdPartyProvider>, String> {
-    let subgraph_url = state.settings.third_party_registry_subgraph_url.as_deref();
-    if third_party_registry::enabled(state) {
-        match third_party_registry::approved_providers(&state.pool).await {
-            Ok(providers) => return Ok(providers),
-            Err(error) if subgraph_url.is_some() => {
-                tracing::debug!(%error, "reading third-party providers from the configured subgraph");
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    let Some(url) = subgraph_url else {
-        tracing::debug!("THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL is unset: no third-party providers");
-        return Ok(Vec::new());
-    };
     let cache = &state.third_party.providers;
     match cache
         .get_or_fetch((), || async {
@@ -926,7 +911,11 @@ async fn rpc_batch(
             ));
         };
         for item in items {
-            let Some(idx) = item.get("id").and_then(Value::as_u64).map(|id| id as usize) else {
+            let Some(idx) = item
+                .get("id")
+                .and_then(Value::as_u64)
+                .map(super::casts::to_usize)
+            else {
                 continue;
             };
             if idx < base || idx >= base + chunk.len() {
@@ -1104,15 +1093,27 @@ pub async fn fetch_all_third_party_wearables(
     on_failure: OnFailure,
 ) -> Result<Vec<TpwElement>, FetchFailure> {
     let owner = owner.to_lowercase();
-    let mut providers = third_party_providers(state)
-        .await
-        .map_err(FetchFailure::Fetch)?;
+    let native_registry = third_party_registry::configured(state);
+    let has_registry =
+        native_registry.is_ok() || state.settings.third_party_registry_subgraph_url.is_some();
+    let mut providers = match third_party_registry::read_with_fallback(
+        state,
+        native_registry,
+        third_party_registry::approved_providers(&state.pool),
+        async |url| subgraph_providers(state, url).await,
+    )
+    .await
+    {
+        Ok(providers) => providers,
+        Err(ProviderReadError::Registry(ReadError::Disabled)) => Vec::new(),
+        Err(ProviderReadError::Registry(error)) => {
+            return Err(FetchFailure::Fetch(error.to_string()));
+        }
+        Err(ProviderReadError::Subgraph(error)) => return Err(FetchFailure::Fetch(error)),
+    };
     if let Some(name) = only_provider {
         providers.retain(|p| collection_provider(&p.id) == Some(name));
-        if providers.is_empty()
-            && (third_party_registry::enabled(state)
-                || state.settings.third_party_registry_subgraph_url.is_some())
-        {
+        if providers.is_empty() && has_registry {
             return Err(FetchFailure::ThirdPartyNotFound(name.to_string()));
         }
     }
@@ -1267,7 +1268,7 @@ async fn fetch_collection_entities(state: &MarketplaceState, collection_id: &str
     else {
         return Vec::new();
     };
-    let short = (first.entities.len() as i64) < PAGE;
+    let short = crate::market::casts::len_i64(first.entities.len()) < PAGE;
     retain_non_denylisted(&mut first.entities, &state.denylist);
     let mut out: Vec<Value> = first
         .entities
@@ -1279,14 +1280,14 @@ async fn fetch_collection_entities(state: &MarketplaceState, collection_id: &str
         return out;
     }
     let rest = (PAGE..first.total)
-        .step_by(PAGE as usize)
+        .step_by(crate::market::casts::page(PAGE))
         .map(|offset| active_entity_docs_by_prefix(&state.pool, collection_id, offset, PAGE));
     let mut pages = futures::stream::iter(rest).buffered(PAGE_CONCURRENCY);
     while let Some(page) = pages.next().await {
         let Ok(mut page) = page else {
             break;
         };
-        let short = (page.entities.len() as i64) < PAGE;
+        let short = crate::market::casts::len_i64(page.entities.len()) < PAGE;
         retain_non_denylisted(&mut page.entities, &state.denylist);
         out.extend(
             page.entities
@@ -1445,25 +1446,21 @@ fn integration_of(p: &ThirdPartyProvider) -> Value {
     Value::Object(m)
 }
 
-/// `GET /lambdas/third-party-integrations`: `{data: [...]}` over the
-/// approved providers the other third-party routes read. The index
-/// requires a current published snapshot. A failed provider read answers
-/// with the Lambda 502 `Cannot fetch third party providers`.
+/// `GET /lambdas/third-party-integrations`: `{data: [...]}` over approved
+/// providers. The native Polygon read requires a current publication.
 pub async fn third_party_integrations(State(state): State<SharedState>) -> Response {
-    match third_party_providers(&state).await {
-        Ok(providers) => {
-            let data: Vec<Value> = providers.iter().map(integration_of).collect();
-            Json(json!({ "data": data })).into_response()
-        }
-        Err(e) => {
-            tracing::error!("third-party-integrations failed: {e}");
-            super::lambdas_error(
-                axum::http::StatusCode::BAD_GATEWAY,
-                FETCHER_ERROR,
-                "Cannot fetch third party providers",
-            )
-        }
-    }
+    let providers = match third_party_registry::read_api(
+        &state,
+        third_party_registry::approved_providers(&state.pool),
+        async |url| subgraph_providers(&state, url).await,
+    )
+    .await
+    {
+        Ok(providers) => providers,
+        Err(response) => return response,
+    };
+    let data: Vec<Value> = providers.iter().map(integration_of).collect();
+    Json(json!({ "data": data })).into_response()
 }
 
 /// The owned third-party URNs of a collection, for the by-owner lists.
@@ -1706,7 +1703,7 @@ async fn confirm_linked_items(
 }
 
 /// The old lambdas' `FetcherError` label.
-const FETCHER_ERROR: &str = "The requested items cannot be fetched right now";
+pub(super) const FETCHER_ERROR: &str = "The requested items cannot be fetched right now";
 
 /// The old lambdas' `FetcherError` answer: 502 `Cannot fetch elements for
 /// <address>`, the cause logged.

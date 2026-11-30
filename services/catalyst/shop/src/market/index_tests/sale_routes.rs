@@ -983,7 +983,8 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
                ('ethereum',$1,1,$2,'order_successful',$5,$3,42,$4,$6,1000,NULL,$7)",
     )
     .bind(v1_block)
-    .bind(1700000001i64)
+    // A minute ago: inside the trending signal's windows.
+    .bind(chrono::Utc::now().timestamp() - 60)
     .bind(CARL)
     .bind(ALICE)
     .bind(nft_index::deployments::Deployments::mainnet(net).markets[0].0)
@@ -1009,6 +1010,32 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         "SELECT item_id::text FROM shop.sale_asset WHERE network='ethereum' AND block_number=$1 AND log_index=1"
     ).bind(v1_block).fetch_one(&db.pool).await.unwrap();
     assert_eq!(item_id, None);
+    // The trending signal follows the same Issue to the chain-1 catalogue
+    // item, and ranks the resale for it and for its creator.
+    {
+        let mut conn = db.pool.acquire().await.unwrap();
+        let (_, signal) = crate::market::trending_sales::recent(&state, &mut conn, 7)
+            .await
+            .unwrap();
+        let resale = crate::market::trending_sales::SignalSale {
+            network: "ethereum".into(),
+            contract_address: CARL.into(),
+            item_id: "9".into(),
+            price: "1000".into(),
+            creator: Some(CARL.into()),
+        };
+        assert!(signal.contains(&resale), "{signal:?}");
+        let trending = crate::market::shop::aggregate_sales(&signal);
+        assert_eq!(trending[&resale.item()].sales, 1);
+        // The creator's other sales in this fixture, and the resale on top.
+        let others: Vec<_> = signal.iter().filter(|s| **s != resale).cloned().collect();
+        let (wei, sales) = crate::market::shop::creator_tally(&others)
+            .get(CARL)
+            .copied()
+            .unwrap_or_default();
+        let creators = crate::market::shop::creator_tally(&signal);
+        assert_eq!(creators[CARL], (wei + 1000, sales + 1));
+    }
     sqlx::query("UPDATE shop.sale_payment SET settled=true WHERE network='ethereum' AND block_number=$1 AND log_index=1")
         .bind(v1_block).execute(&db.pool).await.unwrap();
     sqlx::query("INSERT INTO shop.sale_payout(network,block_number,log_index,payment_ordinal,ordinal,role,recipient,amount)
@@ -1285,6 +1312,62 @@ async fn sales_page_reads_one_published_network_and_refuses_a_withdrawn_warm_pag
         let (code, restored) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
         assert_eq!(code, StatusCode::OK, "{restored}");
         assert_eq!(restored["data"]["royalties"]["royaltiesWei"], "5");
+    }
+    // Once the collections index owns Ethereum, the mirror's markers go and
+    // its projection publishes the v1 royalty catalogue with the rows it
+    // writes: the summary resolves the royalty from that copy.
+    let published: i64 = sqlx::query_scalar(
+        "SELECT block_number FROM shop.sale_publication WHERE network='ethereum'",
+    )
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    super::super::catalogue::owning::own(&db.pool, "ethereum", 1, published, 60).await;
+    sqlx::query("DELETE FROM shop.mirror_state WHERE network='ethereum'")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let (code, unmarked) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
+    assert_eq!(code, StatusCode::OK, "{unmarked}");
+    assert_eq!(
+        unmarked["data"]["royalties"]["royaltiesWei"],
+        Value::Null,
+        "no copy published yet"
+    );
+    for copy in ["collections", "items"] {
+        sqlx::query(
+            "SELECT shop.publish_v1_royalty_catalogue($1, '-infinity'::timestamp, 'infinity'::timestamp)",
+        )
+        .bind(copy)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let (code, owned) = get_json(&app, &format!("/v1/sales/summary?seller={CARL}")).await;
+    assert_eq!(code, StatusCode::OK, "{owned}");
+    assert_eq!(
+        owned["data"]["royalties"]["royaltiesWei"], "5",
+        "the projection's copy"
+    );
+    // Back to the mirrors for the rest.
+    sqlx::query(
+        "UPDATE shop.collection_projection SET owned_at=NULL, projected_through=NULL WHERE network='ethereum'",
+    )
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    for mirror in ["collections", "items"] {
+        sqlx::query(
+            "INSERT INTO shop.mirror_state(mirror,network,source_url,chain_id,pass_started_at,last_complete_pass_at)
+             SELECT $1,'ethereum','https://copy.example',1,
+               CASE $1 WHEN 'items' THEN (SELECT min(mirrored_at) FROM shop.items WHERE network='ethereum')
+               ELSE (SELECT min(mirrored_at) FROM shop.collections WHERE network='ethereum') END,
+               timezone('UTC',now())",
+        )
+        .bind(mirror)
+        .execute(&db.pool)
+        .await
+        .unwrap();
     }
     let set_seller = "UPDATE shop.sale_asset SET seller=$2 WHERE
         network='ethereum' AND block_number=$1 AND log_index=1";
@@ -2596,5 +2679,143 @@ async fn creator_rankings_attribute_delegated_mints_at_the_execution_position() 
         .find(|row| row["id"] == ALICE)
         .unwrap();
     assert_eq!(founder["collections"], 2);
+    db.drop().await;
+}
+
+/// Trades folded from their `Traded` events reach the trending signal: an
+/// item's primary sale (asset type 4), a resale (type 3, whose item comes
+/// from the minted token) and an accepted bid (type 3 received for MANA),
+/// each paid in plain MANA. A zero-price trade and a bundle of two items,
+/// which the fold leaves unpriced, do not.
+#[tokio::test]
+async fn folded_marketplace_trades_reach_the_trending_signal() {
+    let Some(db) = ScratchDb::create().await else {
+        return;
+    };
+    let net = ChainNet::Matic;
+    let b = nft_index::deployments::Deployments::mainnet(net).start + 12;
+    let chain = FakeChain::new(b + 5, vec![], 1000, 100);
+    let url = serve(chain.clone()).await;
+    let mut settings = index_settings(100, 10);
+    settings.sales_enabled = true;
+    let st = state_over(db.pool.clone(), &url, settings, false);
+    for name in ["nft", "sales", "trade_events"] {
+        sqlx::query("INSERT INTO shop.chain_cursor(indexer,network,chain_id,start_block,last_block,last_block_hash,
+            full_history,folded_block,folded_at,sale_input_version,sale_verified_through,sale_covered_rewinds)
+            VALUES($1,'matic',137,1,$2,$3,true,$2,timezone('UTC',now()),$4,$2,0)")
+            .bind(name).bind(b as i64+1).bind(chain.hash_of(b+1)).bind(sale_history::VERSION)
+            .execute(&db.pool).await.unwrap();
+    }
+    sale_fold::test_support::publish(&db.pool, ChainNet::Ethereum, 1).await;
+    let venue = trade_events::marketplaces(net)[0].0;
+    let mana = listings::mana_token(net.chain_id()).unwrap();
+    sqlx::query("INSERT INTO shop.nft_contract(network,contract_address,walked_from_block) VALUES('matic',$1,$2)")
+        .bind(DAVE).bind((b-6) as i64).execute(&db.pool).await.unwrap();
+    for item in [3, 5] {
+        seed_item(
+            &db.pool,
+            "matic",
+            DAVE,
+            item,
+            &format!("urn:decentraland:matic:collections-v2:{DAVE}:{item}"),
+            "Traded",
+            "wearable_v2",
+            "hat",
+        )
+        .await;
+    }
+    // The resold and the bid tokens: item 5, minted before the trades.
+    let (resold, bid) = (v2_token(5, 1).to_string(), v2_token(5, 2).to_string());
+    for token in [&resold, &bid] {
+        sqlx::query(
+            "INSERT INTO shop.nft (network, contract_address, token_id, owner, item_id, issued_id, minted_block, minted_at, transferred_block, transferred_log, transferred_at) \
+             VALUES ('matic', $1, $2::numeric, $3, 5, 1, $4, 1, $4, 0, 1)",
+        )
+        .bind(DAVE)
+        .bind(token)
+        .bind(ALICE)
+        .bind((b - 6) as i64)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let asset = |typ: &str, contract: &str, value: &str, to: &str| json!({"assetType":typ,"contractAddress":contract,"value":value,"beneficiary":to,"extra":"0x"});
+    // ALICE signs each trade and BOB executes it.
+    let trades = [
+        (
+            b - 4,
+            json!({"sent":[asset("4",DAVE,"3",BOB)],"received":[asset("1",mana,"500",ALICE)]}),
+        ),
+        (
+            b - 3,
+            json!({"sent":[asset("3",DAVE,&resold,BOB)],"received":[asset("1",mana,"300",ALICE)]}),
+        ),
+        (
+            b - 2,
+            json!({"sent":[asset("1",mana,"200",BOB)],"received":[asset("3",DAVE,&bid,ALICE)]}),
+        ),
+        (
+            b - 1,
+            json!({"sent":[asset("4",DAVE,"6",BOB)],"received":[asset("1",mana,"0",ALICE)]}),
+        ),
+        (
+            b,
+            json!({"sent":[asset("4",DAVE,"7",BOB),asset("4",DAVE,"8",BOB)],
+                   "received":[asset("1",mana,"900",ALICE)]}),
+        ),
+    ];
+    // A minute ago: inside the trending signal's windows.
+    let time = chrono::Utc::now().timestamp() - 60;
+    let mut events = Vec::new();
+    for (block, assets) in trades {
+        let mut log =
+            trade_events::tests::traded_log(block, 9, venue, BOB, ALICE, "0x01", 1, false);
+        log.transaction_hash = Some(format!("0x{block:064x}"));
+        let mut e = trade_events::decode_log(&log, time).unwrap().unwrap();
+        e.signer = Some(ALICE.into());
+        e.caller = BOB.into();
+        e.assets = Some(assets);
+        events.push(e);
+    }
+    let mut c = db.pool.acquire().await.unwrap();
+    trade_events::insert_events(&mut c, net, &events)
+        .await
+        .unwrap();
+    drop(c);
+    sale_fold::pass(&db.pool, &Rpc::at(&st.http, &url), net)
+        .await
+        .unwrap();
+    let unpriced: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM shop.sale_asset WHERE network='matic' AND block_number>=$1 AND price IS NULL",
+    )
+    .bind((b - 1) as i64)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        unpriced, 3,
+        "the zero-price trade and the bundle's two items"
+    );
+    let mut conn = db.pool.acquire().await.unwrap();
+    let (_, signal) = crate::market::trending_sales::recent(&st, &mut conn, 7)
+        .await
+        .unwrap();
+    let sale = |item: &str, price: &str| crate::market::trending_sales::SignalSale {
+        network: "matic".into(),
+        contract_address: DAVE.into(),
+        item_id: item.into(),
+        price: price.into(),
+        creator: Some(CARL.into()),
+    };
+    assert_eq!(
+        signal,
+        [sale("5", "200"), sale("5", "300"), sale("3", "500")],
+        "the accepted bid, the resale and the primary sale, latest first"
+    );
+    let trending = crate::market::shop::aggregate_sales(&signal);
+    assert_eq!(trending[&sale("5", "200").item()].sales, 2);
+    assert_eq!(trending[&sale("3", "500").item()].sales, 1);
+    assert_eq!(crate::market::shop::creator_tally(&signal)[CARL], (1000, 3));
+    drop(conn);
     db.drop().await;
 }

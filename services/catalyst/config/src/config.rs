@@ -20,6 +20,11 @@ pub use crate::{
 /// One 300 s poll, CoinGecko's ~90 s `source_updated_at` lag and one missed
 /// poll (`Config::price_staleness_warning`).
 pub const DEFAULT_MANA_PRICE_MAX_STALENESS_SECS: i64 = 900;
+
+/// Default burst and number of tokens refilled per minute for a Wert signer.
+pub const DEFAULT_WERT_SIGN_REQUESTS_PER_MINUTE: std::num::NonZeroU32 =
+    std::num::NonZeroU32::new(10).unwrap();
+
 /// The one fulfilment source the payment rule admits: credits pay for
 /// CollectionStore mints (SHOP.md, "Purchase experience and payment rules").
 /// The legacy `secondary`/`auto` values fulfilled a credits debit from resale
@@ -603,7 +608,8 @@ impl Config {
     /// the snapshot's age reaches one poll interval plus the upstream's own
     /// lag (`PRICE_UPSTREAM_LAG_SECS`) before the next poll lands.
     pub fn price_staleness_warning(&self) -> Option<String> {
-        let floor = self.price.price_poll_interval_secs as i64 + Self::PRICE_UPSTREAM_LAG_SECS;
+        let floor = catalyst_shared::casts::saturating_i64(self.price.price_poll_interval_secs)
+            .saturating_add(Self::PRICE_UPSTREAM_LAG_SECS);
         (self.shop.mana_price_max_staleness_secs < floor).then(|| {
             format!(
                 "MANA_PRICE_MAX_STALENESS_SECS={} is below PRICE_POLL_INTERVAL_SECS={} plus the upstream's {} s lag: credits price reads will answer 503 \"oracle is stale\" for part of every poll cycle; raise it to at least {floor}",
@@ -705,6 +711,15 @@ impl Config {
     pub fn parse_env_for_tests<K: Into<String>, V: Into<String>>(
         vars: impl IntoIterator<Item = (K, V)>,
     ) -> Result<Self, clap::Error> {
+        Self::parse_env_with_flags_for_tests(vars, &[])
+    }
+
+    /// As above, with explicit `--name=value` flags taking precedence.
+    pub(crate) fn parse_env_with_flags_for_tests<K: Into<String>, V: Into<String>>(
+        vars: impl IntoIterator<Item = (K, V)>,
+        flags: &[&str],
+    ) -> Result<Self, clap::Error> {
+        let flags: Vec<String> = flags.iter().map(|flag| flag.to_string()).collect();
         let vars: Vec<(String, String)> = vars
             .into_iter()
             .map(|(k, v)| (k.into(), v.into()))
@@ -718,6 +733,13 @@ impl Config {
                     .find(|a| a.get_env().is_some_and(|e| e == key.as_str()))
                     .unwrap_or_else(|| panic!("{key} is not a serve variable"));
                 let long = arg.get_long().expect("every Config arg has a long flag");
+                if flags.iter().any(|flag| {
+                    flag.strip_prefix("--")
+                        .and_then(|flag| flag.split_once('='))
+                        .is_some_and(|(name, _)| name == long)
+                }) {
+                    continue;
+                }
                 if matches!(arg.get_action(), clap::ArgAction::SetTrue) {
                     if value == "true" {
                         argv.push(format!("--{long}"));
@@ -726,6 +748,7 @@ impl Config {
                     argv.push(format!("--{long}={value}"));
                 }
             }
+            argv.extend(flags);
             argv
         });
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
@@ -796,6 +819,24 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Config, clap::Error> {
         Config::parse_for_tests(args)
+    }
+
+    #[test]
+    fn wert_sign_requests_per_minute_defaults_to_ten_and_must_be_positive() {
+        let vars = [("DATABASE_URL", "postgres:///catalyst")];
+        let default = Config::parse_env_for_tests(vars).unwrap();
+        assert_eq!(default.marketplace.wert_sign_requests_per_minute.get(), 10);
+        let with_limit = |limit| {
+            Config::parse_env_for_tests([vars[0], ("WERT_SIGN_REQUESTS_PER_MINUTE", limit)])
+        };
+        let configured = with_limit("3").unwrap();
+        assert_eq!(
+            configured.marketplace.wert_sign_requests_per_minute.get(),
+            3
+        );
+        for bad in ["0", "-1", "invalid", "4294967296"] {
+            assert!(with_limit(bad).is_err(), "{bad}");
+        }
     }
 
     /// `--help` prints the value of an env-backed arg unless it hides it, so
@@ -1286,6 +1327,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        unsafe_code,
+        reason = "the test writes <NAME>_FILE into the process environment"
+    )]
     fn secrets_are_hidden_from_help_and_read_from_files() {
         let help = match parse(&["x", "--help"]) {
             Err(e) => e.to_string(),
@@ -1383,6 +1428,7 @@ mod tests {
             "CATALYST_TEST_SECRET_{}",
             uuid::Uuid::new_v4().simple().to_string().to_uppercase()
         );
+        // SAFETY: the name is unique to this test, and this crate reads the environment only through std, which locks it.
         unsafe { std::env::set_var(format!("{name}_FILE"), &file) };
         Config::read_secret_file(&name, &mut slot).unwrap();
         assert_eq!(slot.as_deref(), Some("s3cr3t"));
@@ -1393,6 +1439,7 @@ mod tests {
             .to_string();
         assert!(err.contains("both set"), "{err}");
 
+        // SAFETY: as above.
         unsafe { std::env::set_var(format!("{name}_FILE"), dir.join("missing")) };
         let mut missing = None;
         let err = Config::read_secret_file(&name, &mut missing)
@@ -1402,6 +1449,7 @@ mod tests {
             err.contains(&format!("{name}_FILE")) && !err.contains("s3cr3t"),
             "{err}"
         );
+        // SAFETY: as above.
         unsafe { std::env::remove_var(format!("{name}_FILE")) };
         let _ = std::fs::remove_dir_all(&dir);
     }

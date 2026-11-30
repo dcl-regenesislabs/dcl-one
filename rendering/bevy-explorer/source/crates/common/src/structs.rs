@@ -9,7 +9,6 @@ use std::{
 
 use alloy_core::primitives::Address;
 use bevy::{
-    color::palettes,
     math::DVec3,
     pbr::CascadeShadowConfig,
     platform::collections::{HashMap, HashSet},
@@ -470,11 +469,30 @@ pub struct SceneDrivenAnimationFeedbackState {
 /// `PBVirtualCamera.fov` default, per the proto definition.
 pub const PLAYER_CAMERA_FOV: f32 = std::f32::consts::PI / 3.0;
 
+/// The player camera's zoom level. The wheel steps between the three; there is no zoom within one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CameraZoomLevel {
+    FirstPerson,
+    #[default]
+    ThirdPerson,
+    Drone,
+}
+
+/// Which shoulder the third-person and drone cameras look over while the cursor is locked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CameraShoulder {
+    #[default]
+    Right,
+    Left,
+}
+
 // main camera entity
 #[derive(Component)]
 pub struct PrimaryCamera {
     // settings
-    pub distance: f32,
+    /// The player's own zoom level; a scene's override wins while it is set.
+    pub level: CameraZoomLevel,
+    pub shoulder: CameraShoulder,
     pub sensitivity: f32,
     // impl details (todo: move to separate private struct)
     pub initialized: bool,
@@ -496,20 +514,22 @@ pub enum CameraView {
 }
 
 impl PrimaryCamera {
-    /// The camera is in first person when it is this close behind the player.
-    pub const FIRST_PERSON_DISTANCE: f32 = 0.05;
+    /// The zoom level in effect: a scene's override wins over the player's own. None while a
+    /// scene's cinematic camera has the view.
+    pub fn level_in_effect(&self) -> Option<CameraZoomLevel> {
+        match self.scene_override {
+            Some(CameraOverride::Cinematic(_)) => None,
+            Some(CameraOverride::Level(level)) => Some(level),
+            None => Some(self.level),
+        }
+    }
 
-    /// The view in effect: a scene's override wins over the player's own zoom.
+    /// The view in effect, as scenes are told it: the drone level is third person to them.
     pub fn view(&self) -> CameraView {
-        let distance = match self.scene_override {
-            Some(CameraOverride::Cinematic(_)) => return CameraView::Cinematic,
-            Some(CameraOverride::Distance(distance)) => distance,
-            None => self.distance,
-        };
-        if distance <= Self::FIRST_PERSON_DISTANCE {
-            CameraView::FirstPerson
-        } else {
-            CameraView::ThirdPerson
+        match self.level_in_effect() {
+            None => CameraView::Cinematic,
+            Some(CameraZoomLevel::FirstPerson) => CameraView::FirstPerson,
+            Some(CameraZoomLevel::ThirdPerson | CameraZoomLevel::Drone) => CameraView::ThirdPerson,
         }
     }
 }
@@ -536,14 +556,14 @@ pub enum AvatarControl {
 
 #[derive(Clone, Debug)]
 pub enum CameraOverride {
-    Distance(f32),
+    Level(CameraZoomLevel),
     Cinematic(CinematicSettings),
 }
 
 impl CameraOverride {
     pub fn effectively_equals(&self, other: &CameraOverride) -> bool {
         match (self, other) {
-            (CameraOverride::Distance(x), CameraOverride::Distance(y)) => x == y,
+            (CameraOverride::Level(x), CameraOverride::Level(y)) => x == y,
             (CameraOverride::Cinematic(c0), CameraOverride::Cinematic(c1)) => {
                 c0.origin == c1.origin
             }
@@ -560,7 +580,8 @@ impl Default for PrimaryCamera {
             yaw: Default::default(),
             pitch: Default::default(),
             roll: Default::default(),
-            distance: 1.0,
+            level: Default::default(),
+            shoulder: Default::default(),
             scene_override: None,
             scene_override_owner: None,
         }
@@ -717,6 +738,8 @@ pub struct AppConfig {
     /// goes off again.
     pub max_avatars_unlimited: bool,
     pub constrain_scene_ui: bool,
+    /// Holding the pointer button and dragging turns the camera.
+    pub left_drag_camera: bool,
     /// "Allow overriding scene controls": the player may change what the scene they stand in
     /// controls, today the time of day.
     pub allow_scene_control_override: bool,
@@ -730,6 +753,8 @@ pub struct AppConfig {
     pub inputs: InputMapSerialized,
     pub point_at_marker_visibility: PointAtMarkerVisibility,
     pub chat_bubble_visibility: ChatBubbleVisibility,
+    /// Whether situational reactions are also shown on screen, by the HUD.
+    pub chat_reactions: bool,
     /// Who may DM the local user. Owned by the social service, so never persisted here: the
     /// slot mirrors the server value and the social crate upserts user changes to it. `None`
     /// until either the user or the server has set it.
@@ -739,8 +764,8 @@ pub struct AppConfig {
     /// The language the player chose (BCP-47); `None` follows the system language.
     pub language: Option<String>,
     /// Base url of an abgen Bevy variants service (prototype), when `--bevy-variants-url` /
-    /// `?bevyVariants=` is absent; `None` = the asset-bundle generator's CDN for the base
-    /// domain, `off` = off.
+    /// `?bevyVariants=` and an `abgen_cdn` override are absent and the endpoint feature flag
+    /// names none; `None` = the asset-bundle generator's CDN for the base domain, `off` = off.
     pub bevy_variants_url: Option<String>,
     // field-level default (0) so configs saved before this field existed read as outdated,
     // rather than taking the current generation from the container-level default
@@ -760,7 +785,7 @@ pub const SETTINGS_GENERATION: u32 = 6;
 
 /// bump to run one-time migrations of saved input binding tables
 /// (see [`AppConfig::migrate_inputs`])
-pub const INPUTS_GENERATION: u32 = 2;
+pub const INPUTS_GENERATION: u32 = 3;
 
 /// bump when the terms of use change, so every install accepts them again
 pub const TERMS_VERSION: u32 = 1;
@@ -797,6 +822,7 @@ impl Default for AppConfig {
             max_avatars: 20,
             max_avatars_unlimited: false,
             constrain_scene_ui: false,
+            left_drag_camera: false,
             allow_scene_control_override: false,
             player_settings: Default::default(),
             max_videos: 1,
@@ -808,6 +834,7 @@ impl Default for AppConfig {
             inputs: Default::default(),
             point_at_marker_visibility: Default::default(),
             chat_bubble_visibility: Default::default(),
+            chat_reactions: false,
             dm_privacy: None,
             camera_smoothing: Default::default(),
             language: None,
@@ -977,7 +1004,8 @@ impl AppConfig {
     /// migrate saved input tables: replace bindings still on changed old defaults
     /// (generation 1: RollLeft/RollRight KeyT/KeyG freed for ChatPanel/Gallery, quick emotes
     /// moved off the Action 3-6 digits onto the numpad; generation 2: the microphone moved
-    /// from KeyV to KeyT and ChatPanel lost KeyT), and add
+    /// from KeyV to KeyT and ChatPanel lost KeyT; generation 3: Gallery moved from KeyG to
+    /// KeyK), and add
     /// defaults for any actions the saved table doesn't mention
     pub fn migrate_inputs(&mut self) {
         if self.inputs_generation < 1 {
@@ -1057,6 +1085,25 @@ impl AppConfig {
                         bindings.clear();
                     } else if is(action, SystemAction::Microphone) {
                         *bindings = vec![t];
+                    }
+                }
+            }
+        }
+        if self.inputs_generation < 3 {
+            let g = InputIdentifier::Key(KeyCode::KeyG);
+            let k = InputIdentifier::Key(KeyCode::KeyK);
+            let gallery = Action::System(SystemAction::Gallery);
+            // the gallery takes K only when no other action holds it; otherwise one press
+            // would fire both
+            let k_taken = self
+                .inputs
+                .0
+                .iter()
+                .any(|(action, bindings)| *action != gallery && bindings.contains(&k));
+            if !k_taken {
+                for (action, bindings) in self.inputs.0.iter_mut() {
+                    if *action == gallery && *bindings == [g] {
+                        *bindings = vec![k];
                     }
                 }
             }
@@ -1372,6 +1419,8 @@ pub struct AudioSettings {
     pub avatar: i32,
     /// Whether [`Self::microphone_focus`] passes the client window's focus through.
     pub mute_mic_in_background: bool,
+    /// The chosen audio input's device id; `None` uses the system default.
+    pub microphone: Option<String>,
 }
 
 impl Default for AudioSettings {
@@ -1384,6 +1433,7 @@ impl Default for AudioSettings {
             system: 100,
             avatar: 100,
             mute_mic_in_background: true,
+            microphone: None,
         }
     }
 }
@@ -1564,8 +1614,9 @@ pub struct SceneLoadDistance {
     pub load_imposter: f32,
 }
 
-/// The landscape distance in metres: how far the hills are displaced and the cliffs are drawn.
-/// Set from the config's `landscape_distance` at startup ([`LandscapeDistance::from_config`]).
+/// The landscape distance in metres: how far the hills are displaced and the cliffs and the sea
+/// are drawn, and, up to 180 m, how far grass grows. Set from the config's `landscape_distance`
+/// at startup ([`LandscapeDistance::from_config`]).
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct LandscapeDistance(pub f32);
 
@@ -2004,6 +2055,9 @@ impl SceneImposterBake {
 #[derive(Resource, Default)]
 pub struct CursorLocks(pub HashSet<&'static str>);
 
+/// The `CursorLocks` entry held while the pointer turns the camera.
+pub const CAMERA_CURSOR_LOCK: &str = "camera";
+
 /// Controls engine-level overrides to avatar movement, independent of scene-driven movement.
 #[derive(Resource, Default)]
 pub struct EngineMovementControl {
@@ -2340,6 +2394,82 @@ impl ClientWindowFocus {
 #[derive(Event, Debug, Clone, Copy)]
 pub struct RequestClientWindowFocus;
 
+/// An audio input the host offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MicrophoneInput {
+    pub id: String,
+    pub label: String,
+}
+
+/// An input reported during this session, kept after it is unplugged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct KnownMicrophone {
+    input: MicrophoneInput,
+    present: bool,
+}
+
+/// Every audio input the host reported this session, in first-report order. An input keeps its
+/// place once seen, so a choice index read from an older list still names the same input.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct MicrophoneDevices {
+    known: Vec<KnownMicrophone>,
+}
+
+impl MicrophoneDevices {
+    /// Whether the host's latest report listed `id`.
+    pub fn offers(&self, id: &str) -> bool {
+        self.known
+            .iter()
+            .any(|known| known.present && known.input.id == id)
+    }
+
+    /// How many inputs the host's latest report listed.
+    pub fn offered(&self) -> usize {
+        self.known.iter().filter(|known| known.present).count()
+    }
+
+    /// Every known input's id, in choice order.
+    pub fn ids(&self) -> Vec<String> {
+        self.known
+            .iter()
+            .map(|known| known.input.id.clone())
+            .collect()
+    }
+
+    /// Every known input's name, in choice order.
+    pub fn labels(&self) -> Vec<String> {
+        self.known.iter().map(Self::shown).collect()
+    }
+
+    fn shown(known: &KnownMicrophone) -> String {
+        if known.present {
+            known.input.label.clone()
+        } else {
+            format!("{} (unplugged)", known.input.label)
+        }
+    }
+
+    /// Takes the host's current inputs.
+    pub fn replace(&mut self, reported: Vec<MicrophoneInput>) {
+        for known in self.known.iter_mut() {
+            known.present = reported.iter().any(|input| input.id == known.input.id);
+        }
+        for input in reported {
+            match self
+                .known
+                .iter_mut()
+                .find(|known| known.input.id == input.id)
+            {
+                Some(known) => known.input.label = input.label,
+                None => self.known.push(KnownMicrophone {
+                    input,
+                    present: true,
+                }),
+            }
+        }
+    }
+}
+
 #[derive(Resource, Default, Serialize, Deserialize, Clone)]
 pub struct MicState {
     pub available: bool,
@@ -2504,61 +2634,24 @@ impl Deref for ParcelGrassSetting {
 
     fn deref(&self) -> &Self::Target {
         match self {
-            Self::Off => &ParcelGrassConfig {
-                layers: 0,
-                subdivisions: 32,
-                y_displacement: 0.04,
-                root_color: Color::Srgba(ParcelGrassConfig::ROOT_COLOR),
-                tip_color: Color::Srgba(ParcelGrassConfig::TIP_COLOR),
-            },
-            Self::Low => &ParcelGrassConfig {
-                layers: 8,
-                subdivisions: 32,
-                y_displacement: 0.02,
-                root_color: Color::Srgba(ParcelGrassConfig::ROOT_COLOR),
-                tip_color: Color::Srgba(ParcelGrassConfig::TIP_COLOR),
-            },
-            Self::Mid => &ParcelGrassConfig {
-                layers: 16,
-                subdivisions: 32,
-                y_displacement: 0.02,
-                root_color: Color::Srgba(ParcelGrassConfig::ROOT_COLOR),
-                tip_color: Color::Srgba(ParcelGrassConfig::TIP_COLOR),
-            },
-            Self::High => &ParcelGrassConfig {
-                layers: 32,
-                subdivisions: 32,
-                y_displacement: 0.01,
-                root_color: Color::Srgba(ParcelGrassConfig::ROOT_COLOR),
-                tip_color: Color::Srgba(ParcelGrassConfig::TIP_COLOR),
-            },
+            Self::Off => &ParcelGrassConfig { per_parcel: 0 },
+            Self::Low => &ParcelGrassConfig { per_parcel: 64 },
+            Self::Mid => &ParcelGrassConfig { per_parcel: 128 },
+            Self::High => &ParcelGrassConfig { per_parcel: 256 },
         }
     }
 }
 
-#[derive(Clone, Copy, Resource, Serialize, Deserialize)]
+/// How densely grass, flowers and reeds grow on empty parcels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Resource, Serialize, Deserialize)]
 pub struct ParcelGrassConfig {
-    pub layers: u32,
-    pub subdivisions: u32,
-    pub y_displacement: f32,
-    pub root_color: Color,
-    pub tip_color: Color,
-}
-
-impl ParcelGrassConfig {
-    pub const ROOT_COLOR: Srgba = palettes::tailwind::LIME_800;
-    pub const TIP_COLOR: Srgba = palettes::tailwind::LIME_600;
+    /// Grass tufts per parcel, up to 256; flowers and reeds scale with them.
+    pub per_parcel: u32,
 }
 
 impl Default for ParcelGrassConfig {
     fn default() -> Self {
-        Self {
-            layers: 32,
-            subdivisions: 32,
-            y_displacement: 0.01,
-            root_color: Self::ROOT_COLOR.into(),
-            tip_color: Self::TIP_COLOR.into(),
-        }
+        *ParcelGrassSetting::default()
     }
 }
 
@@ -2754,6 +2847,15 @@ mod tests {
     use super::*;
     use crate::inputs::CommonInputAction;
 
+    /// `--autopilot-walk-to` fails the run on these instead of standing still
+    #[test]
+    fn a_parcel_argument_needs_two_integers() {
+        assert_eq!(IVec2Arg::from_str("-3,5").unwrap().0, IVec2::new(-3, 5));
+        for bad in ["3", "3,", "a,", "a,5", ""] {
+            assert!(IVec2Arg::from_str(bad).is_err(), "{bad}");
+        }
+    }
+
     /// the removed `cel_shading` field in a saved config must not stop it loading
     #[test]
     fn old_config_with_cel_shading_still_loads() {
@@ -2940,6 +3042,7 @@ mod tests {
                 system: 20,
                 avatar: 10,
                 mute_mic_in_background: true,
+                microphone: None,
             }
         );
     }
@@ -3363,95 +3466,155 @@ mod tests {
         );
     }
 
+    /// a saved table at `generation` holding only `rows`; `None` is a row with no binding
+    fn input_table(generation: u32, rows: &[(SystemAction, Option<KeyCode>)]) -> AppConfig {
+        AppConfig {
+            inputs: InputMapSerialized(
+                rows.iter()
+                    .map(|(action, key)| {
+                        (
+                            Action::System(*action),
+                            key.map(InputIdentifier::Key).into_iter().collect(),
+                        )
+                    })
+                    .collect(),
+                Default::default(),
+            ),
+            inputs_generation: generation,
+            ..Default::default()
+        }
+    }
+
+    fn bindings_of(config: &AppConfig, action: SystemAction) -> Vec<InputIdentifier> {
+        config
+            .inputs
+            .0
+            .iter()
+            .find(|(a, _)| *a == Action::System(action))
+            .map(|(_, bindings)| bindings.clone())
+            .unwrap()
+    }
+
     #[test]
     fn migrate_inputs_moves_the_microphone_to_t() {
-        fn table(rows: &[(SystemAction, Option<KeyCode>)]) -> AppConfig {
-            AppConfig {
-                inputs: InputMapSerialized(
-                    rows.iter()
-                        .map(|(action, key)| {
-                            (
-                                Action::System(*action),
-                                key.map(InputIdentifier::Key).into_iter().collect(),
-                            )
-                        })
-                        .collect(),
-                    Default::default(),
-                ),
-                inputs_generation: 1,
-                ..Default::default()
-            }
-        }
-        fn get(config: &AppConfig, action: SystemAction) -> Vec<InputIdentifier> {
-            config
-                .inputs
-                .0
-                .iter()
-                .find(|(a, _)| *a == Action::System(action))
-                .map(|(_, bindings)| bindings.clone())
-                .unwrap()
-        }
         let t = InputIdentifier::Key(KeyCode::KeyT);
         let v = InputIdentifier::Key(KeyCode::KeyV);
 
         // both on the old defaults: the microphone takes T, ChatPanel is left unbound
-        let mut config = table(&[
-            (SystemAction::Microphone, Some(KeyCode::KeyV)),
-            (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
-        ]);
+        let mut config = input_table(
+            1,
+            &[
+                (SystemAction::Microphone, Some(KeyCode::KeyV)),
+                (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
+            ],
+        );
         config.migrate_inputs();
-        assert_eq!(get(&config, SystemAction::Microphone), vec![t]);
-        assert_eq!(get(&config, SystemAction::ChatPanel), vec![]);
+        assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![t]);
+        assert_eq!(bindings_of(&config, SystemAction::ChatPanel), vec![]);
         assert_eq!(config.inputs_generation, INPUTS_GENERATION);
 
         // rebinds are kept
-        let mut config = table(&[
-            (SystemAction::Microphone, Some(KeyCode::KeyB)),
-            (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
-        ]);
+        let mut config = input_table(
+            1,
+            &[
+                (SystemAction::Microphone, Some(KeyCode::KeyB)),
+                (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
+            ],
+        );
         config.migrate_inputs();
         assert_eq!(
-            get(&config, SystemAction::Microphone),
+            bindings_of(&config, SystemAction::Microphone),
             vec![InputIdentifier::Key(KeyCode::KeyB)]
         );
         assert_eq!(
-            get(&config, SystemAction::ChatPanel),
+            bindings_of(&config, SystemAction::ChatPanel),
             vec![InputIdentifier::Key(KeyCode::KeyY)]
         );
 
         // the microphone moved elsewhere by the player: the chat panel keeps T
-        let mut config = table(&[
-            (SystemAction::Microphone, Some(KeyCode::KeyB)),
-            (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
-        ]);
+        let mut config = input_table(
+            1,
+            &[
+                (SystemAction::Microphone, Some(KeyCode::KeyB)),
+                (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
+            ],
+        );
         config.migrate_inputs();
         assert_eq!(
-            get(&config, SystemAction::Microphone),
+            bindings_of(&config, SystemAction::Microphone),
             vec![InputIdentifier::Key(KeyCode::KeyB)]
         );
-        assert_eq!(get(&config, SystemAction::ChatPanel), vec![t]);
+        assert_eq!(bindings_of(&config, SystemAction::ChatPanel), vec![t]);
 
         // no microphone row yet: the chat panel gives up T and the default merges in on T
-        let mut config = table(&[(SystemAction::ChatPanel, Some(KeyCode::KeyT))]);
+        let mut config = input_table(1, &[(SystemAction::ChatPanel, Some(KeyCode::KeyT))]);
         config.migrate_inputs();
-        assert_eq!(get(&config, SystemAction::Microphone), vec![t]);
-        assert_eq!(get(&config, SystemAction::ChatPanel), vec![]);
+        assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![t]);
+        assert_eq!(bindings_of(&config, SystemAction::ChatPanel), vec![]);
 
         // T given to another action: the microphone stays on V, the chat panel keeps T
-        let mut config = table(&[
-            (SystemAction::Microphone, Some(KeyCode::KeyV)),
-            (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
-            (SystemAction::RollLeft, Some(KeyCode::KeyT)),
-        ]);
+        let mut config = input_table(
+            1,
+            &[
+                (SystemAction::Microphone, Some(KeyCode::KeyV)),
+                (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
+                (SystemAction::RollLeft, Some(KeyCode::KeyT)),
+            ],
+        );
         config.migrate_inputs();
-        assert_eq!(get(&config, SystemAction::Microphone), vec![v]);
-        assert_eq!(get(&config, SystemAction::RollLeft), vec![t]);
+        assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![v]);
+        assert_eq!(bindings_of(&config, SystemAction::RollLeft), vec![t]);
 
         // a deliberate rebind of the microphone back to V after the migration stays
-        let mut config = table(&[(SystemAction::Microphone, Some(KeyCode::KeyV))]);
+        let mut config = input_table(1, &[(SystemAction::Microphone, Some(KeyCode::KeyV))]);
         config.inputs_generation = INPUTS_GENERATION;
         config.migrate_inputs();
-        assert_eq!(get(&config, SystemAction::Microphone), vec![v]);
+        assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![v]);
+    }
+
+    #[test]
+    fn migrate_inputs_moves_the_gallery_to_k() {
+        let g = InputIdentifier::Key(KeyCode::KeyG);
+        let k = InputIdentifier::Key(KeyCode::KeyK);
+
+        for (action, bindings) in InputMapSerialized::default().0 {
+            let is_gallery = action == Action::System(SystemAction::Gallery);
+            assert_eq!(bindings.contains(&k), is_gallery, "{action:?}");
+        }
+
+        let mut config = input_table(2, &[(SystemAction::Gallery, Some(KeyCode::KeyG))]);
+        config.migrate_inputs();
+        assert_eq!(bindings_of(&config, SystemAction::Gallery), vec![k]);
+        assert_eq!(config.inputs_generation, INPUTS_GENERATION);
+
+        let mut config = input_table(2, &[(SystemAction::Gallery, Some(KeyCode::KeyY))]);
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::Gallery),
+            vec![InputIdentifier::Key(KeyCode::KeyY)]
+        );
+
+        let mut config = input_table(
+            2,
+            &[
+                (SystemAction::Gallery, Some(KeyCode::KeyG)),
+                (SystemAction::RollRight, Some(KeyCode::KeyK)),
+            ],
+        );
+        config.migrate_inputs();
+        assert_eq!(bindings_of(&config, SystemAction::Gallery), vec![g]);
+        assert_eq!(bindings_of(&config, SystemAction::RollRight), vec![k]);
+
+        // no gallery row yet: the default merges in on K
+        let mut config = input_table(2, &[(SystemAction::Places, Some(KeyCode::KeyZ))]);
+        config.migrate_inputs();
+        assert_eq!(bindings_of(&config, SystemAction::Gallery), vec![k]);
+
+        // a rebind back to G after the migration stays
+        let mut config = input_table(2, &[(SystemAction::Gallery, Some(KeyCode::KeyG))]);
+        config.inputs_generation = INPUTS_GENERATION;
+        config.migrate_inputs();
+        assert_eq!(bindings_of(&config, SystemAction::Gallery), vec![g]);
     }
 
     #[test]

@@ -13,10 +13,11 @@
 //! MANA listing uses the economy price snapshot (`items::mana_usd_rate`;
 //! the price envelope without a fresh one).
 //! `/v3/catalog/trending` and `/v3/catalog/creators` rank on the sales
-//! reader (`items::recent_sales`: the last days of `sales` on each
-//! configured collections subgraph, at most 1000 rows per network, 10 min),
-//! so a window longer than those rows cover is truncated to them, and a
-//! creator's `totalSales` is the windowed count rather than all time.
+//! signal (`trending_sales`: the last days of the published sales history on
+//! the request's snapshot where the node serves the mainnet sales index, else
+//! the collections subgraphs' `sales`; at most 1000 rows per network), so a window
+//! longer than those rows cover is truncated to them, and a creator's
+//! `totalSales` is the windowed count rather than all time.
 //! `/v3/catalog/suggested` ranks the co-ownership neighbours of a wallet's
 //! holdings and the request's seeds (`neighbours`, built from the nft
 //! index), with the trending floor filling the rest and answering alone
@@ -29,9 +30,9 @@ mod queries;
 use queries::ReferenceItem;
 pub(crate) use queries::coupon_pairings;
 pub use queries::{
-    FeedClock, build_importable_listings_sql, build_items_by_ids_sql, build_legacy_listings_sql,
-    build_related_items_sql, build_shop_listings_sql, build_unified_items_sql,
-    build_unified_listings_sql,
+    FeedClock, build_importable_listings_sql, build_items_by_ids_sql, build_items_by_keys_sql,
+    build_legacy_listings_sql, build_related_items_sql, build_shop_listings_sql,
+    build_unified_items_sql, build_unified_listings_sql,
 };
 #[cfg(test)]
 use queries::{
@@ -68,15 +69,15 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 
 use super::catalog::{
-    Builder, ITEM_ID_SHIFT, MAX_NUMERIC_NUMBER, escape_like, unified_trades_cte_of,
+    Builder, ITEM_ID_SHIFT, MAX_NUMERIC_NUMBER, escape_like, unified_trades_cte_for_listing,
 };
 use super::catalogue::CatalogueRead;
 use super::items::{
     USD_WEI_PER_CREDIT, mana_usd_rate, priced_preflight, priced_read, rate_to_numeric_string,
-    recent_sales,
 };
 use super::readers::{self, Ttl, memoized_holding};
 use super::search::{CreatorProfile, creator_profiles, directory_snapshot};
+use super::trending_sales::{self, SignalSale};
 use super::wire::{
     ApiError, ChainId, DataTotal, Network, Params, body_shapes_for_genders, emote_play_mode_clause,
     network_and_chain, where_from,
@@ -333,6 +334,10 @@ fn csv(value: Option<String>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "float-to-int `as` saturates; the page readers clamp the result"
+)]
 fn finite_i64(v: Option<f64>) -> Option<i64> {
     v.filter(|n| n.is_finite()).map(|n| n as i64)
 }
@@ -562,6 +567,11 @@ fn top_creators_clamp_days(days: Option<i64>) -> i64 {
 }
 
 /// `days` already clamped; never below the floor, so a one-day window cannot round the bar to one sale.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "clamped days and small constants"
+)]
 fn top_creators_min_sales(days: i64) -> i64 {
     let scaled =
         (days as f64 / TOP_CREATORS_DEFAULT_DAYS as f64) * TOP_CREATORS_MIN_SALES_PER_WINDOW as f64;
@@ -585,11 +595,16 @@ fn related_clamp_first(first: Option<i64>) -> i64 {
         .clamp(SHOP_MIN_PAGE_SIZE, RELATED_MAX_LIMIT)
 }
 
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "non-negative after `max`; float-to-int `as` saturates"
+)]
 pub fn credits_to_wei(credits: f64) -> Option<u128> {
     if !credits.is_finite() {
         return None;
     }
-    Some(credits.max(0.0).floor() as u128 * USD_WEI_PER_CREDIT)
+    Some((credits.max(0.0).floor() as u128).saturating_mul(USD_WEI_PER_CREDIT))
 }
 
 fn unified_min_price_bound_wei(min_credits: f64) -> Option<u128> {
@@ -1016,7 +1031,7 @@ pub async fn shop_listings(
                 creator: l.creator,
                 seller: l.seller,
                 issued_id: l.issued_id,
-                price_credits: l.price_credits.map(|c| c.max(0) as u64),
+                price_credits: l.price_credits.map(|c| u64::try_from(c).unwrap_or(0)),
                 sale: l.sale,
                 available: l.available,
                 network: l.network,
@@ -1160,6 +1175,26 @@ pub async fn items_by_ids(
     Ok(rows.iter().map(map_unified_item).collect())
 }
 
+/// The unified rows of `keys`, each item on its own network
+/// ([`build_items_by_keys_sql`]).
+pub async fn items_by_keys(
+    state: &MarketplaceState,
+    read: &mut CatalogueRead,
+    keys: &[trending_sales::ItemKey],
+    f: &UnifiedCatalogFilters,
+    rate: ManaUsdRate,
+) -> Result<Vec<UnifiedItem>, ApiError> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = fetch(
+        &mut read.tx,
+        build_items_by_keys_sql(keys, f, rate, FeedClock::of(state, read.now)),
+    )
+    .await?;
+    Ok(rows.iter().map(map_unified_item).collect())
+}
+
 async fn reference_item(
     conn: &mut sqlx::PgConnection,
     contract_address: &str,
@@ -1213,59 +1248,72 @@ pub struct SaleSignal {
     pub volume: u128,
 }
 
-/// The trending rail over `sales` ([`recent_sales`], a subgraph call the
-/// caller makes before its snapshot opens).
+/// The trending rail over `sales` ([`trending_sales::recent`] on `read`).
 pub async fn trending_items(
     state: &MarketplaceState,
     read: &mut CatalogueRead,
     first: Option<i64>,
-    sales: &[Value],
+    sales: &[SignalSale],
     filters: &UnifiedCatalogFilters,
     rate: ManaUsdRate,
 ) -> Result<Vec<TrendingItem>, Response> {
     let first = trending_clamp_first(first);
     let signals = aggregate_sales(sales);
-    let ids: Vec<String> = signals.keys().cloned().collect();
-    let items = items_by_ids(state, read, &ids, filters, rate)
+    // Each sold item on its own network: a listing on the other network at
+    // the same contract and item ID neither shadows nor stands in for it.
+    let mut keys: Vec<trending_sales::ItemKey> = signals.keys().cloned().collect();
+    keys.sort_unstable();
+    let items = items_by_keys(state, read, &keys, filters, rate)
         .await
-        .map_err(IntoResponse::into_response)?;
+        .map_err(readers::index_api_error)?;
     Ok(rank_trending(items, &signals, first))
 }
 
 /// Creators ranked by windowed revenue, attributing each sale to the item's
 /// creator (the reader's `item.creator`) so primary mints count; floors keep
 /// a thin window out of a revenue ranking and a one-hit month with nothing to
-/// browse off the rail. `sales` is [`recent_sales`] over the clamped `days`,
-/// read with no connection held.
+/// browse off the rail. The sales are the signal's over the clamped `days`
+/// ([`CreatorSales`]); the native ones are read on `held` when the ranking
+/// is not memoized.
 pub async fn top_creators(
     state: &MarketplaceState,
     held: &mut Option<CatalogueRead>,
     first: Option<i64>,
     days: Option<i64>,
-    sales: &[Value],
+    sales: CreatorSales<'_>,
 ) -> Result<Option<Vec<TopCreator>>, Response> {
     let copy = held.as_ref().expect("a request holds its read").key();
-    let key = top_creators_key(first, days, &copy);
+    let published = match sales {
+        CreatorSales::Published(published) => Some(published),
+        CreatorSales::Fetched(_) => None,
+    };
+    let key = top_creators_key(first, days, &copy, published);
     let first = top_creators_clamp_first(first);
     let days = top_creators_clamp_days(days);
     let min_sales = top_creators_min_sales(days);
     let value = memoized_holding(state, Ttl::M15, key, held, async move |read: &mut CatalogueRead| {
-        let mut ranked: HashMap<String, (u128, i64)> = HashMap::new();
-        for sale in sales {
-            let Some(creator) = readers::at(sale, "item/creator").and_then(Value::as_str) else { continue };
-            let entry = ranked.entry(creator.to_lowercase()).or_default();
-            entry.0 = entry.0.saturating_add(readers::str_of(sale, "price").parse::<u128>().unwrap_or(0));
-            entry.1 += 1;
-        }
+        let sales = match sales {
+            CreatorSales::Published(published) => published.sales(&mut read.tx, days).await?,
+            CreatorSales::Fetched(sales) => sales.to_vec(),
+        };
+        let ranked = creator_tally(&sales);
         let creators: Vec<String> = ranked.iter().filter(|(_, (_, sales))| *sales >= min_sales).map(|(c, _)| c.clone()).collect();
         let catalogue: Vec<(String, i64, i64)> = sqlx::query_as(
-            "SELECT creator, COUNT(*)::int8 AS items, COUNT(DISTINCT contract_address)::int8 AS collections \
+            // A collection is its network and contract: the two networks'
+            // contracts can share an address.
+            "SELECT creator, COUNT(*)::int8 AS items, COUNT(DISTINCT (network, contract_address))::int8 AS collections \
              FROM shop.items WHERE search_is_collection_approved = true AND creator = ANY($1) GROUP BY creator",
         )
         .bind(&creators)
         .fetch_all(&mut *read.tx)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            if super::nft_reads::cancelled(&e) {
+                readers::index_read_error(e)
+            } else {
+                readers::upstream_failed("/v3/catalog/creators", &e.to_string())
+            }
+        })?;
         let catalogue: HashMap<String, (i64, i64)> = catalogue.into_iter().map(|(c, items, collections)| (c, (items, collections))).collect();
         let mut rows: Vec<TopCreator> = creators
             .into_iter()
@@ -1276,20 +1324,53 @@ pub async fn top_creators(
             })
             .collect();
         rows.sort_by(|a, b| b.volume_wei.parse::<u128>().unwrap_or(0).cmp(&a.volume_wei.parse::<u128>().unwrap_or(0)).then(a.id.cmp(&b.id)));
-        rows.truncate(first as usize);
-        serde_json::to_value(rows).map_err(|e| e.to_string())
+        rows.truncate(crate::market::casts::page(first));
+        serde_json::to_value(rows)
+            .map_err(|e| readers::upstream_failed("/v3/catalog/creators", &e.to_string()))
     })
-    .await
-    .map_err(|e: String| readers::upstream_failed("/v3/catalog/creators", &e))?;
+    .await?;
     value.map(|value| creators_of(&value)).transpose()
 }
 
-/// The creators memo's key for a read of `copy`.
-fn top_creators_key(first: Option<i64>, days: Option<i64>, copy: &str) -> String {
+/// Windowed revenue (wei) and sale count per creator, lowercased: each sale
+/// counts for its item's creator in the catalogue; a sale of an item the
+/// catalogue lacks counts for no one.
+pub(crate) fn creator_tally(sales: &[SignalSale]) -> HashMap<String, (u128, i64)> {
+    let mut ranked: HashMap<String, (u128, i64)> = HashMap::new();
+    for sale in sales {
+        let Some(creator) = sale.creator.as_deref() else {
+            continue;
+        };
+        let entry = ranked.entry(creator.to_lowercase()).or_default();
+        entry.0 = entry.0.saturating_add(sale.wei());
+        entry.1 += 1;
+    }
+    ranked
+}
+
+/// Where a creators ranking takes its sales from.
+#[derive(Clone, Copy)]
+pub enum CreatorSales<'a> {
+    /// The native signal within these publications, read on the ranking's
+    /// own snapshot.
+    Published(&'a trending_sales::Published),
+    /// The subgraph reader's sales, fetched before the snapshot opened.
+    Fetched(&'a [SignalSale]),
+}
+
+/// The creators memo's key for a read of `copy` and, for the native
+/// signal, of the `sales` histories.
+fn top_creators_key(
+    first: Option<i64>,
+    days: Option<i64>,
+    copy: &str,
+    sales: Option<&trending_sales::Published>,
+) -> String {
+    let sales = sales.map(|p| format!(":{}", p.key())).unwrap_or_default();
     format!(
-        "creators:{}:{}:{copy}",
+        "creators:{}:{}:{copy}{sales}",
         top_creators_clamp_first(first),
-        top_creators_clamp_days(days)
+        top_creators_clamp_days(days),
     )
 }
 
@@ -1307,7 +1388,7 @@ pub async fn get_shop_catalog(
     };
     match shop_listings(&state, &mut read, &parse_shop_filters(&pairs)).await {
         Ok((data, total)) => Json(DataTotal { data, total }).into_response(),
-        Err(e) => e.into_response(),
+        Err(e) => readers::index_api_error(e),
     }
 }
 
@@ -1321,7 +1402,7 @@ pub async fn get_legacy_catalog(
     };
     match legacy_listings(&state, &mut read, &parse_legacy_filters(&pairs)).await {
         Ok((data, total)) => Json(DataTotal { data, total }).into_response(),
-        Err(e) => e.into_response(),
+        Err(e) => readers::index_api_error(e),
     }
 }
 
@@ -1377,7 +1458,7 @@ pub async fn get_unified_catalog(
     };
     match result {
         Ok(body) => with_creator_profiles(&state, body, directory.as_deref()),
-        Err(e) => e.into_response(),
+        Err(e) => readers::index_api_error(e),
     }
 }
 
@@ -1393,7 +1474,7 @@ pub async fn get_importable_listings(
     let data = match seller {
         Some(seller) => match importable_listings(&state, &mut read, &seller).await {
             Ok(data) => data,
-            Err(e) => return e.into_response(),
+            Err(e) => return readers::index_api_error(e),
         },
         None => Vec::new(),
     };
@@ -1443,7 +1524,7 @@ pub async fn get_related_catalog(
             .await
             {
                 Ok(data) => data,
-                Err(e) => return e.into_response(),
+                Err(e) => return readers::index_api_error(e),
             }
         }
         None => Vec::new(),
@@ -1466,19 +1547,32 @@ pub async fn get_trending_catalog(
         Ok(rate) => rate,
         Err(envelope) => return envelope,
     };
-    // Refuse unavailable trades before asking the sales reader. The page
-    // checks again after the external read and uses one snapshot.
-    match priced_preflight(&state, None).await {
-        Ok(read) => drop(read),
-        Err(r) => return r,
-    }
-    let sales = match recent_sales(&state, days).await {
-        Ok(sales) => sales,
-        Err(r) => return r,
+    // Without the mainnet sales index the signal is the subgraph reader's:
+    // unavailable trades refuse first, then the call runs with no
+    // connection held, and the page checks again on its own read.
+    let fetched = if trending_sales::native(&state) {
+        None
+    } else {
+        match priced_preflight(&state, None).await {
+            Ok(read) => drop(read),
+            Err(r) => return r,
+        }
+        match trending_sales::subgraph_sales(&state, days).await {
+            Ok(sales) => Some(sales),
+            Err(r) => return r,
+        }
     };
     let mut read = match priced_read(&state, None).await {
         Ok(read) => read,
         Err(r) => return r,
+    };
+    // The native signal and the page on one snapshot.
+    let (published, sales) = match fetched {
+        Some(sales) => (None, sales),
+        None => match trending_sales::recent(&state, &mut read.tx, days).await {
+            Ok((published, sales)) => (Some(published), sales),
+            Err(r) => return r,
+        },
     };
     let data = trending_items(&state, &mut read, Some(first), &sales, &req.filters, rate).await;
     let sources = read.sources();
@@ -1490,6 +1584,10 @@ pub async fn get_trending_catalog(
         Err(e) => return e.into_response(),
     };
     let directory = directory_snapshot(&state, &sources).await;
+    // The page answers only while the sales it ranked are still published.
+    if let Err(r) = trending_sales::ensure_fresh(published.as_ref()) {
+        return r;
+    }
     with_creator_profiles(&state, body, directory.as_deref())
 }
 
@@ -1598,7 +1696,7 @@ pub async fn get_suggested_catalog(
     };
     let p = Params::new(&pairs);
     let first = finite_i64(p.get_number("first", None));
-    let limit = first.unwrap_or(12).clamp(1, 40) as usize;
+    let limit = crate::market::casts::page(first.unwrap_or(12).clamp(1, 40));
     let filters = UnifiedCatalogFilters {
         base: ShopCatalogFilters {
             category: p.get_string("category", None),
@@ -1629,32 +1727,43 @@ pub async fn get_suggested_catalog(
         Err(r) => return r,
     };
     let mut personalized = !data.is_empty();
-    if data.len() >= limit {
-        // A full personal page answers from this read alone.
-        read.note(&state);
-    } else {
-        // The trending rail needs the sales reader's subgraph call: the read
-        // is released for it and opened again, rechecked, and the whole page,
-        // its personal rows included, is read on that one snapshot.
-        drop(read);
-        let sales = match recent_sales(&state, trending_clamp_days(None)).await {
-            Ok(sales) => sales,
-            Err(r) => return r,
+    let mut signal = None;
+    if data.len() < limit {
+        let sales = if trending_sales::native(&state) {
+            // The trending floor, from the sales signal on the same snapshot.
+            match trending_sales::recent(&state, &mut read.tx, trending_clamp_days(None)).await {
+                Ok((published, sales)) => {
+                    signal = Some(published);
+                    sales
+                }
+                Err(r) => return r,
+            }
+        } else {
+            // The subgraph reader's call: the read is released for it and
+            // opened again, rechecked, and the whole page, its personal rows
+            // included, is read on that one snapshot.
+            drop(read);
+            let sales =
+                match trending_sales::subgraph_sales(&state, trending_clamp_days(None)).await {
+                    Ok(sales) => sales,
+                    Err(r) => return r,
+                };
+            read = match priced_read(&state, None).await {
+                Ok(read) => read,
+                Err(r) => return r,
+            };
+            data = match personal_on(&mut read).await {
+                Ok(rows) => rows,
+                Err(r) => return r,
+            };
+            personalized = !data.is_empty();
+            sales
         };
-        let mut read = match priced_read(&state, None).await {
-            Ok(read) => read,
-            Err(r) => return r,
-        };
-        data = match personal_on(&mut read).await {
-            Ok(rows) => rows,
-            Err(r) => return r,
-        };
-        personalized = !data.is_empty();
         if data.len() < limit {
             let trending = match trending_items(
                 &state,
                 &mut read,
-                Some(limit as i64 * 2),
+                Some(crate::market::casts::len_i64(limit) * 2),
                 &sales,
                 &filters,
                 rate,
@@ -1667,6 +1776,12 @@ pub async fn get_suggested_catalog(
             fill_with_trending(&mut data, trending, limit);
         }
     }
+    // A floor answers only while the sales it ranked are still published.
+    if let Err(r) = trending_sales::ensure_fresh(signal.as_ref()) {
+        return r;
+    }
+    // The whole page answers from this read.
+    read.note(&state);
     (
         [(CACHE_CONTROL, "private, no-store")],
         Json(SuggestionsResponse {
@@ -1700,28 +1815,27 @@ async fn suggested_personal(
     match personal_rows(state, read, p, verified, filters, rate, limit).await {
         Ok(rows) if rows.len() >= MIN_PERSONAL_ROWS => Ok(rows),
         Ok(_) => Ok(Vec::new()),
-        Err(e) => Err(e.into_response()),
+        Err(e) => Err(readers::index_api_error(e)),
     }
 }
 
 /// Fills `data` up to `limit` with the trending items it does not hold yet.
 fn fill_with_trending(data: &mut Vec<SuggestedItem>, trending: Vec<TrendingItem>, limit: usize) {
+    // An item is its network, contract and item ID: the two networks'
+    // contracts can share an address.
+    let key = |i: &UnifiedItem| {
+        (
+            i.network,
+            i.contract_address.clone(),
+            i.item_id.clone().unwrap_or_default(),
+        )
+    };
     for t in trending {
         if data.len() >= limit {
             break;
         }
-        let id = format!(
-            "{}-{}",
-            t.item.contract_address,
-            t.item.item_id.clone().unwrap_or_default()
-        );
-        if data.iter().any(|d| {
-            format!(
-                "{}-{}",
-                d.item.contract_address,
-                d.item.item_id.clone().unwrap_or_default()
-            ) == id
-        }) {
+        let id = key(&t.item);
+        if data.iter().any(|d| key(&d.item) == id) {
             continue;
         }
         data.push(SuggestedItem {
@@ -1745,61 +1859,81 @@ pub async fn get_top_creators(
         finite_i64(p.get_number("first", None)),
         finite_i64(p.get_number("days", None)),
     );
-    // The gate and the ranking memo first, on a short read: a refusal or a
-    // warm ranking answers without waiting on the sales reader's subgraph
-    // call.
-    let read = match priced_preflight(&state, None).await {
-        Ok(read) => read,
-        Err(r) => return r,
-    };
-    let (key, sources) = (top_creators_key(first, days, &read.key()), read.sources());
-    let warm = state.readers.fresh(Ttl::M15, &key);
-    if warm.is_some() {
-        // A warm ranking answers from this read's copy, so its stamp is this one.
-        read.note(&state);
-    }
-    drop(read);
-    let (ranked, directory) = match warm {
-        Some(value) => (
-            creators_of(&value),
-            directory_snapshot(&state, &sources).await,
-        ),
-        None => {
-            // A miss: the sales without a connection, then the read again,
-            // rechecked; the ranking is filed under the copy it read.
-            let sales = match recent_sales(&state, top_creators_clamp_days(days)).await {
-                Ok(sales) => sales,
-                Err(_) => {
-                    return readers::upstream_failed(
-                        "/v3/catalog/creators",
-                        "sales reader unavailable",
-                    );
-                }
-            };
-            // The ranking memo holds the read only in the request that
-            // fetches it; one that waits drops it first, and starts again if
-            // that fetch failed.
-            loop {
-                let read = match priced_preflight(&state, None).await {
-                    Ok(read) => read,
-                    Err(r) => return r,
-                };
-                let (stamp, sources) = (read.stamp(), read.sources());
-                let mut held = Some(read);
-                match top_creators(&state, &mut held, first, days, &sales).await {
-                    Ok(Some(data)) => {
-                        // Released before the directory, which may read the
-                        // pool.
-                        drop(held);
-                        stamp.note(&state);
-                        break (Ok(data), directory_snapshot(&state, &sources).await);
+    // The gate, the sales publications and the ranking memo on one read: a
+    // refusal or a warm ranking answers from it, and a miss ranks on it.
+    // Without the mainnet sales index a miss releases the read for the
+    // subgraph reader's call, then starts again on a new one.
+    let native = trending_sales::native(&state);
+    let mut fetched: Option<Vec<SignalSale>> = None;
+    let (ranked, directory, published) = loop {
+        let mut read = match priced_preflight(&state, None).await {
+            Ok(read) => read,
+            Err(r) => return r,
+        };
+        let published = if native {
+            match trending_sales::published(&state, &mut read.tx).await {
+                Ok(published) => Some(published),
+                Err(r) => return r,
+            }
+        } else {
+            None
+        };
+        let key = top_creators_key(first, days, &read.key(), published.as_ref());
+        let (stamp, sources) = (read.stamp(), read.sources());
+        if let Some(value) = state.readers.fresh(Ttl::M15, &key) {
+            // A warm ranking answers from this read's copy, so its stamp is
+            // this one.
+            drop(read);
+            stamp.note(&state);
+            break (
+                creators_of(&value),
+                directory_snapshot(&state, &sources).await,
+                published,
+            );
+        }
+        let sales = match (&published, &fetched) {
+            (Some(published), _) => CreatorSales::Published(published),
+            (None, Some(sales)) => CreatorSales::Fetched(sales),
+            (None, None) => {
+                drop(read);
+                match trending_sales::subgraph_sales(&state, top_creators_clamp_days(days)).await {
+                    Ok(sales) => {
+                        fetched = Some(sales);
+                        continue;
                     }
-                    Ok(None) => continue,
-                    Err(r) => return r,
+                    Err(_) => {
+                        return readers::upstream_failed(
+                            "/v3/catalog/creators",
+                            "sales reader unavailable",
+                        );
+                    }
                 }
             }
+        };
+        // The ranking memo holds the read only in the request that fetches
+        // it; one that waits drops it first, and starts again if that fetch
+        // failed.
+        let mut held = Some(read);
+        match top_creators(&state, &mut held, first, days, sales).await {
+            Ok(Some(data)) => {
+                // Released before the directory, which may read the pool.
+                drop(held);
+                stamp.note(&state);
+                break (
+                    Ok(data),
+                    directory_snapshot(&state, &sources).await,
+                    published,
+                );
+            }
+            Ok(None) => continue,
+            Err(r) => return r,
         }
     };
+    // A ranking, memoized or not, answers only while the sales history this
+    // request's snapshot took is still published.
+    if let Err(r) = trending_sales::ensure_fresh(published.as_ref()) {
+        return r;
+    }
     match ranked {
         Ok(mut data) => {
             let Some(directory) = directory.as_deref() else {
@@ -1822,6 +1956,14 @@ pub async fn get_top_creators(
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        reason = "test fixtures use small literal values"
+    )]
+
     use super::*;
     use serde_json::json;
 
@@ -2282,6 +2424,7 @@ mod tests {
             (7, 7, 50)
         );
         assert_eq!(credits_to_wei(2.7), Some(2 * USD_WEI_PER_CREDIT));
+        assert_eq!(credits_to_wei(1e40), Some(u128::MAX));
         assert_eq!(unified_min_price_bound_wei(0.0), None);
         assert_eq!(
             unified_min_price_bound_wei(3.0),
@@ -2477,25 +2620,106 @@ mod tests {
         );
     }
 
+    /// Two networks' items at one contract and item ID, tied on sales and
+    /// volume, rank the same whichever order the lookup returns them in.
+    #[test]
+    fn rank_trending_breaks_a_tie_by_network() {
+        let first = |networks: [Network; 2]| {
+            let rows = networks.map(|network| {
+                let mut row = unified_item("0xa", "0");
+                row.network = network;
+                row
+            });
+            let signals = rows
+                .iter()
+                .map(|r| {
+                    (
+                        (r.network.db_name().to_string(), "0xa".into(), "0".into()),
+                        SaleSignal {
+                            sales: 1,
+                            volume: 1,
+                        },
+                    )
+                })
+                .collect();
+            rank_trending(Vec::from(rows), &signals, 1)[0].item.network
+        };
+        assert_eq!(
+            first([Network::Ethereum, Network::Matic]),
+            Network::Ethereum
+        );
+        assert_eq!(
+            first([Network::Matic, Network::Ethereum]),
+            Network::Ethereum
+        );
+    }
+
+    /// The suggested rail's trending fill takes an item by its network,
+    /// contract and item ID: a trending item on the other network at a
+    /// personal row's contract and item ID fills, the same item doesn't.
+    #[test]
+    fn the_trending_fill_keeps_the_other_networks_item() {
+        let mut ethereum = unified_item("0xa", "1");
+        ethereum.network = Network::Ethereum;
+        let row = |item: UnifiedItem| SuggestedItem {
+            item,
+            reason: SuggestionReason {
+                kind: "similar",
+                item_id: None,
+                creator: None,
+            },
+            score: 1.0,
+        };
+        let mut data = vec![row(unified_item("0xa", "1"))];
+        let trending = [unified_item("0xa", "1"), ethereum]
+            .into_iter()
+            .map(|item| TrendingItem {
+                item,
+                trending_sales: 1,
+            })
+            .collect();
+        fill_with_trending(&mut data, trending, 5);
+        let networks: Vec<Network> = data.iter().map(|d| d.item.network).collect();
+        assert_eq!(networks, [Network::Matic, Network::Ethereum]);
+    }
+
     #[test]
     fn trending_takes_the_sales_cut_then_volume() {
         let mk = unified_item;
-        let sales = |c: &str, i: &str, n: usize, price: &str| {
+        let on = |network: &str, c: &str, i: &str, n: usize, price: &str| {
             (0..n)
-                .map(|_| json!({"searchContractAddress": c, "searchItemId": i, "price": price}))
+                .map(|_| crate::market::trending_sales::SignalSale {
+                    network: network.into(),
+                    contract_address: c.into(),
+                    item_id: i.into(),
+                    price: price.into(),
+                    creator: None,
+                })
                 .collect::<Vec<_>>()
         };
+        let sales = |c: &str, i: &str, n: usize, price: &str| on("matic", c, i, n, price);
         let mut all = sales("0xa", "1", 5, "1");
         all.extend(sales("0xb", "2", 3, "1"));
         all.extend(sales("0xc", "3", 1, "1000"));
         all.extend(sales("0xd", "4", 2, "1"));
+        // Ethereum's item at a Polygon row's contract and item ID.
+        all.extend(on("ethereum", "0xe", "5", 9, "1"));
         let signals = aggregate_sales(&all);
         assert_eq!(
-            signals["0xc-3"],
+            signals[&("matic".into(), "0xc".into(), "3".into())],
             SaleSignal {
                 sales: 1,
                 volume: 1000
             }
+        );
+        let unsold = rank_trending(vec![mk("0xe", "5"), mk("0xa", "1")], &signals, 5);
+        assert_eq!(
+            unsold
+                .iter()
+                .map(|t| t.item.contract_address.as_str())
+                .collect::<Vec<_>>(),
+            ["0xa"],
+            "the Polygon row has no sales of its own"
         );
         let ranked = rank_trending(
             vec![

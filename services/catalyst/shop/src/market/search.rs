@@ -52,8 +52,8 @@ pub const CREATOR_SEARCH_MAX_LIMIT: i64 = 10;
 const CREATOR_MAX_NAMES: usize = 10;
 pub const COLLECTION_SUGGEST_DEFAULT_LIMIT: i64 = 4;
 pub const COLLECTION_SUGGEST_MAX_LIMIT: i64 = 10;
-/// The window the collections' sales tiebreak counts over (the sales reader's).
-const COLLECTION_SALES_WINDOW_DAYS: i64 = 90;
+/// The window the collections' sales tiebreak counts over.
+pub(super) const COLLECTION_SALES_WINDOW_DAYS: i64 = 90;
 pub const SUGGEST_ITEMS_DEFAULT_LIMIT: i64 = 5;
 pub const SUGGEST_SECTION_MAX_LIMIT: i64 = 10;
 const SUGGEST_CACHE: &str = "public,max-age=60,s-maxage=60";
@@ -476,11 +476,13 @@ pub fn rank_creators(
 }
 
 fn clamp(value: Option<f64>, default: i64, max: i64) -> usize {
-    value
-        .filter(|v| v.is_finite())
-        .map(|v| v as i64)
-        .unwrap_or(default)
-        .clamp(1, max) as usize
+    super::casts::page(
+        value
+            .filter(|v| v.is_finite())
+            .map(super::casts::f64_to_i64)
+            .unwrap_or(default)
+            .clamp(1, max),
+    )
 }
 
 /// `GET /v3/catalog/creators/search?search=&first=`: nothing typed is nobody
@@ -533,6 +535,11 @@ pub async fn get_creator_search(
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "market/"))]
 pub struct SuggestedCollection {
+    /// `ethereum` or `matic`: the sales tiebreak counts a collection's own
+    /// network's sales, as the two networks' contracts can share an address.
+    #[serde(skip)]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub network: String,
     #[cfg_attr(feature = "ts", ts(rename = "contractAddress"))]
     pub contract_address: String,
     pub name: String,
@@ -546,16 +553,13 @@ pub struct SuggestedCollection {
 }
 
 /// Approved collections with at least one approved item whose name holds
-/// every term (the bounded ILIKE pre-filter), ranked in the name tiers,
-/// then by approved items, then by sales in the window, then name and
-/// address.
-pub async fn search_collections(
+/// every term (the bounded ILIKE pre-filter), each with its name tier, not
+/// yet ranked and with no sales ([`rank_collections`] adds them).
+pub async fn collection_hits(
     conn: &mut sqlx::PgConnection,
     search: &str,
-    first: usize,
     directory: &[CreatorEntry],
-    sales: &HashMap<String, i64>,
-) -> Result<Vec<SuggestedCollection>, ApiError> {
+) -> Result<Vec<(u8, SuggestedCollection)>, ApiError> {
     let terms = query_terms(search);
     if terms.is_empty() {
         return Ok(Vec::new());
@@ -565,18 +569,18 @@ pub async fn search_collections(
         .map(|t| format!("%{}%", escape_like(t)))
         .collect();
     let rows = sqlx::query(
-        "SELECT c.contract_address, c.name, lower(c.creator) AS creator, count(*)::int8 AS items \
+        "SELECT c.network, c.contract_address, c.name, lower(c.creator) AS creator, count(*)::int8 AS items \
          FROM shop.collections c \
          JOIN shop.items i ON i.network = c.network AND i.contract_address = c.contract_address AND i.search_is_collection_approved = true \
          WHERE c.is_approved = true \
            AND (SELECT bool_and(regexp_replace(lower(c.name), '[^[:alnum:]]+', '', 'g') LIKE p OR lower(c.name) LIKE p) FROM unnest($1::text[]) AS p) \
-         GROUP BY c.contract_address, c.name, c.creator",
+         GROUP BY c.network, c.contract_address, c.name, c.creator",
     )
     .bind(&patterns)
     .fetch_all(&mut *conn)
     .await?;
     let query = forms(&terms.join(" "));
-    let mut hits: Vec<(u8, SuggestedCollection)> = rows
+    let hits: Vec<(u8, SuggestedCollection)> = rows
         .iter()
         .filter_map(|r| {
             let name: String = r.get("name");
@@ -586,11 +590,12 @@ pub async fn search_collections(
             Some((
                 tier,
                 SuggestedCollection {
-                    sales: sales.get(&contract).copied().unwrap_or(0),
+                    sales: 0,
                     creator_name: directory
                         .iter()
                         .find(|c| c.address == creator)
                         .and_then(CreatorEntry::display_name),
+                    network: r.get("network"),
                     contract_address: contract,
                     name,
                     creator,
@@ -599,25 +604,139 @@ pub async fn search_collections(
             ))
         })
         .collect();
+    Ok(hits)
+}
+
+/// The first `first` of `hits` with their `sales` in the window, ranked in
+/// the name tiers, then by approved items, then by sales, then name and
+/// address.
+pub fn rank_collections(
+    mut hits: Vec<(u8, SuggestedCollection)>,
+    first: usize,
+    sales: &HashMap<(String, String), i64>,
+) -> Vec<SuggestedCollection> {
+    for (_, hit) in &mut hits {
+        let key = (hit.network.clone(), hit.contract_address.clone());
+        hit.sales = sales.get(&key).copied().unwrap_or(0);
+    }
     hits.sort_by(|(ta, a), (tb, b)| {
         tb.cmp(ta)
             .then(b.items.cmp(&a.items))
             .then(b.sales.cmp(&a.sales))
             .then(a.name.cmp(&b.name))
             .then(a.contract_address.cmp(&b.contract_address))
+            .then(a.network.cmp(&b.network))
     });
-    Ok(hits.into_iter().take(first).map(|(_, c)| c).collect())
+    hits.into_iter().take(first).map(|(_, c)| c).collect()
 }
 
-/// Sales per collection in the window, from the sales reader; an
-/// unreachable reader costs the tiebreak, not the answer. A subgraph call:
-/// read before the catalogue's snapshot opens.
-async fn collection_sales(state: &MarketplaceState) -> HashMap<String, i64> {
+/// Sales per collection, by network and contract, in the window, from the
+/// sales signal on `read`;
+/// an unavailable signal costs the tiebreak, not the answer. The window
+/// starts at midnight UTC [`COLLECTION_SALES_WINDOW_DAYS`] ago, taken once
+/// for the request ([`collection_sales_since`]).
+async fn collection_sales(
+    state: &MarketplaceState,
+    read: &mut CatalogueRead,
+) -> HashMap<(String, String), i64> {
+    let from = super::items::midnight_days_ago(COLLECTION_SALES_WINDOW_DAYS);
+    collection_sales_since(state, read, from).await
+}
+
+/// [`collection_sales`] for the sales after `from` (unix seconds), read on
+/// `read`'s own snapshot every time. Nothing is memoized, so the counts are
+/// exactly what that snapshot's sales publications and catalogue hold: the
+/// read of both networks' 90 days, trades included, costs 8 to 12 ms on a
+/// production-shaped year, and the suggest runs it only when it shows a
+/// collection. The sales publications are checked first, so a withdrawn or
+/// stale publication drops the tiebreak, and the same `from` bounds the
+/// read. A dropped tiebreak is
+/// logged unless its refusal was expected or already logged
+/// ([`dropped_tiebreak`]). It reads under a savepoint, so a failed read
+/// leaves the snapshot usable.
+pub(super) async fn collection_sales_since(
+    state: &MarketplaceState,
+    read: &mut CatalogueRead,
+    from: i64,
+) -> HashMap<(String, String), i64> {
     let mut out = HashMap::new();
-    if let Ok(sales) = items::recent_sales(state, COLLECTION_SALES_WINDOW_DAYS).await {
-        for sale in &sales {
-            if let Some(contract) = sale.get("searchContractAddress").and_then(Value::as_str) {
-                *out.entry(contract.to_lowercase()).or_default() += 1;
+    let mut savepoint = match sqlx::Connection::begin(&mut *read.tx).await {
+        Ok(savepoint) => savepoint,
+        Err(error) => {
+            tracing::warn!(%error, "dropped the suggest's sales tiebreak: no savepoint");
+            return out;
+        }
+    };
+    let published = match super::trending_sales::published(state, &mut savepoint).await {
+        Ok(published) => published,
+        Err(refusal) => {
+            let _ = savepoint.rollback().await;
+            note_dropped_tiebreak("publications", refusal).await;
+            return out;
+        }
+    };
+    match published.sales_since(&mut savepoint, from).await {
+        Ok(sales) => {
+            for sale in sales {
+                *out.entry((sale.network, sale.contract_address))
+                    .or_default() += 1;
+            }
+            let _ = savepoint.commit().await;
+        }
+        Err(refusal) => {
+            let _ = savepoint.rollback().await;
+            note_dropped_tiebreak("sales", refusal).await;
+        }
+    }
+    out
+}
+
+/// Logs a dropped suggest tiebreak at `stage`, unless [`dropped_tiebreak`]
+/// finds the sales history merely unavailable.
+async fn note_dropped_tiebreak(stage: &'static str, refusal: Response) {
+    if let Some((status, source)) = dropped_tiebreak(refusal).await {
+        tracing::warn!(
+            stage,
+            %status,
+            source = source.as_deref().unwrap_or(""),
+            "dropped the suggest's sales tiebreak"
+        );
+    }
+}
+
+/// The status and source of a refusal that dropped the suggest tiebreak and
+/// deserves a log. `None` for the expected `503 sales-index` (a history
+/// withdrawn, stale or not yet published, which the strict readers report)
+/// and for a `500`, which was logged where it was built
+/// (`readers::index_read_error`, `trending_sales`' publication error). A
+/// statement timeout or any other refusal is `Some`.
+pub(super) async fn dropped_tiebreak(
+    refusal: Response,
+) -> Option<(axum::http::StatusCode, Option<String>)> {
+    let status = refusal.status();
+    let source = axum::body::to_bytes(refusal.into_body(), 64 * 1024)
+        .await
+        .ok()
+        .and_then(|body| serde_json::from_slice::<Value>(&body).ok())
+        .and_then(|body| body.get("source")?.as_str().map(str::to_string));
+    let expected = status == axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        || (status == axum::http::StatusCode::SERVICE_UNAVAILABLE
+            && source.as_deref() == Some(super::Source::SalesIndex.name()));
+    (!expected).then_some((status, source))
+}
+
+/// [`collection_sales`] on a node without the mainnet sales index: from the
+/// subgraph reader's sales, an external call made with no connection held;
+/// an unreachable reader costs the tiebreak, not the answer.
+async fn subgraph_collection_sales(state: &MarketplaceState) -> HashMap<(String, String), i64> {
+    let mut out = HashMap::new();
+    if let Ok(sales) =
+        super::trending_sales::subgraph_sales(state, COLLECTION_SALES_WINDOW_DAYS).await
+    {
+        for sale in sales {
+            if !sale.contract_address.is_empty() {
+                *out.entry((sale.network, sale.contract_address))
+                    .or_default() += 1;
             }
         }
     }
@@ -666,12 +785,17 @@ pub async fn get_search_suggest(
         Ok(rate) => rate,
         Err(envelope) => return envelope,
     };
-    // The gate first, on a short read: a refusal answers without waiting on
-    // the sales reader's subgraph call, which runs with no connection held.
-    if let Err(envelope) = items::priced_preflight(&state, None).await {
-        return envelope;
-    }
-    let sales = collection_sales(&state).await;
+    // Without the mainnet sales index the tiebreak is the subgraph reader's:
+    // the gate first, on a short read, so a refusal answers without waiting
+    // on the call, which runs with no connection held.
+    let fetched = if super::trending_sales::native(&state) {
+        None
+    } else {
+        if let Err(envelope) = items::priced_preflight(&state, None).await {
+            return envelope;
+        }
+        Some(subgraph_collection_sales(&state).await)
+    };
     // One snapshot answers the items and the collections (the items carry
     // prices); it is opened again, so its readiness is checked again. The
     // creator directory (a display aggregate of stated staleness, filed under
@@ -706,8 +830,20 @@ pub async fn get_search_suggest(
         ("first".to_string(), items_first.to_string()),
     ];
     let items_page = items::catalog_items_page(&state, &mut read, &item_pairs, rate).await;
-    let collections =
-        search_collections(&mut read.tx, &search, collections_first, &directory, &sales).await;
+    // On the native signal the sales are read only for collections the
+    // answer shows, so a query that matches none reads no sales. The
+    // subgraph's were fetched above, before the read opened.
+    let collections = match collection_hits(&mut read.tx, &search, &directory).await {
+        Ok(hits) if hits.is_empty() || collections_first == 0 => Ok(Vec::new()),
+        Ok(hits) => {
+            let sales = match fetched {
+                Some(sales) => sales,
+                None => collection_sales(&state, &mut read).await,
+            };
+            Ok(rank_collections(hits, collections_first, &sales))
+        }
+        Err(e) => Err(e),
+    };
     let (item_rows, total) = match items_page {
         Ok(page) => page,
         Err(r) => return r,

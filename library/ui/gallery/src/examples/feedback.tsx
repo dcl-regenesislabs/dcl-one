@@ -6,6 +6,7 @@ import {
   ItemLabel,
   Modal,
   ModalActions,
+  ModalBackdrop,
   ModalCard,
   ModalShell,
   ModalTitle,
@@ -26,7 +27,8 @@ import {
   VoiceBars,
   DclLogo,
   MaskIcon,
-  ScrollThumb
+  ScrollThumb,
+  textClasses
 } from '@dcl/one-ui'
 import { EmbeddedCanvas } from '../embedded'
 import type { GalleryEntry } from '../registry'
@@ -87,6 +89,68 @@ function ModalDemo({ open: initiallyOpen = false, trigger, actions, ...props }: 
   )
 }
 
+// A detail cover draws its own visible title; the dialog's hidden title names it.
+function DetailCover({ title, src }: { title: string; src: string }) {
+  return (
+    <div style={{ position: 'relative', aspectRatio: '880 / 449' }}>
+      <img
+        src={src}
+        alt=""
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover'
+        }}
+      />
+      <p
+        aria-hidden="true"
+        className={textClasses.heading3}
+        style={{ position: 'absolute', left: 32, bottom: 24, margin: 0 }}
+      >
+        {title}
+      </p>
+    </div>
+  )
+}
+
+function DetailBody() {
+  return (
+    <p className={textClasses.bodyMd} style={{ margin: 0, padding: 32 }}>
+      What to expect: music, games and friends until the sun goes down.
+    </p>
+  )
+}
+
+// The backdrop is fixed over its host's screen: here a box stands in for the screen (it contains fixed content), so
+// the example is drawn in place. The HUD's popup layer owns the focus, Escape and what a press on the scrim does.
+function ModalBackdropDemo({ tone }: { tone?: 'dim' | 'deep' }) {
+  return (
+    <div className={layout.screen}>
+      <ModalBackdrop tone={tone}>
+        <div className={layout.hudHost}>
+          <ModalShell
+            title="Report submitted"
+            ariaLabel="Report submitted"
+            modal={false}
+            width={320}
+            onClose={() => {}}
+            actionsAlign="end"
+            actions={
+              <Button appearance="hud" size="sm">
+                OK
+              </Button>
+            }
+          >
+            Thanks for helping keep Decentraland safe.
+          </ModalShell>
+        </div>
+      </ModalBackdrop>
+    </div>
+  )
+}
+
 function ToastDemo({ variant }: { variant: ToastVariant }) {
   const [shown, setShown] = useState(true)
   return shown ? (
@@ -118,8 +182,8 @@ export const feedbackEntries: GalleryEntry[] = [
     name: 'ModalCard',
     group: 'Feedback',
     summary:
-      "The Explorer HUD's dialog card and its parts: a title, a body and a row of actions. Its host owns the backdrop and the focus.",
-    components: ['ModalCard', 'ModalTitle', 'ModalActions', 'ModalShell'],
+      "The Explorer HUD's dialog card and its parts: a title, a body and a row of actions, and the backdrop a host opens it on. Its host owns the focus and Escape.",
+    components: ['ModalCard', 'ModalTitle', 'ModalActions', 'ModalShell', 'ModalBackdrop'],
     examples: [
       {
         id: 'shell',
@@ -191,6 +255,17 @@ export const feedbackEntries: GalleryEntry[] = [
             </ModalCard>
           </div>
         )
+      },
+      {
+        id: 'backdrop',
+        title:
+          'ModalBackdrop: the blurred scrim over a screen, with the card centred and scaled in',
+        render: () => <ModalBackdropDemo />
+      },
+      {
+        id: 'backdrop-deep',
+        title: 'ModalBackdrop, deep: darker and not blurred',
+        render: () => <ModalBackdropDemo tone="deep" />
       }
     ]
   },
@@ -229,6 +304,65 @@ export const feedbackEntries: GalleryEntry[] = [
             titleHidden
             image={<img src={covers.festival} alt="Festival stage" />}
           />
+        )
+      },
+      {
+        id: 'drawer',
+        title: 'Drawer layout: a side panel at the right edge',
+        render: () => (
+          <ModalDemo
+            trigger="Open drawer"
+            layout="drawer"
+            title="Filters"
+            closeLabel="Close filters"
+          >
+            <p className={textClasses.bodyMd} style={{ margin: 0 }}>
+              Category
+            </p>
+          </ModalDemo>
+        )
+      },
+      {
+        id: 'detail',
+        title: 'Detail layout: an 880px card under an edge-to-edge cover',
+        render: () => (
+          <ModalDemo
+            trigger="Open detail dialog"
+            layout="detail"
+            title="Sunset party"
+            image={<DetailCover title="Sunset party" src={covers.festival} />}
+          >
+            <DetailBody />
+          </ModalDemo>
+        )
+      },
+      {
+        id: 'scene',
+        title: 'Scene layout: the place card on the scene gradient',
+        render: () => (
+          <ModalDemo
+            trigger="Open scene dialog"
+            layout="scene"
+            title="Genesis Plaza"
+            image={<DetailCover title="Genesis Plaza" src={covers.plaza} />}
+          >
+            <DetailBody />
+          </ModalDemo>
+        )
+      },
+      {
+        id: 'scene-page',
+        title: "Scene layout as a page's own content: in the page flow below 600px",
+        render: () => (
+          <ModalDemo
+            trigger="Open page card"
+            layout="scene"
+            pageContent
+            title="Genesis Plaza"
+            image={<DetailCover title="Genesis Plaza" src={covers.plaza} />}
+          >
+            <DetailBody />
+          </ModalDemo>
         )
       },
       {
@@ -641,6 +775,37 @@ export const feedbackEntries: GalleryEntry[] = [
             </Tag>
           </div>
         )
+      },
+      {
+        id: 'category',
+        title: 'Category pills: the category colours, and the large pill on brand colours',
+        note: 'The medium pill is 24px high, 26px from 1024px wide.',
+        render: () => (
+          <div className={layout.stack}>
+            <div className={layout.row}>
+              <Tag variant="category" tone="updates">
+                Announcements
+              </Tag>
+              <Tag variant="category" tone="communities">
+                Community Highlights
+              </Tag>
+              <Tag variant="category" tone="about">
+                About Decentraland
+              </Tag>
+            </div>
+            <div className={layout.row}>
+              <Tag variant="category" size="lg" tone="ruby">
+                Announcements
+              </Tag>
+              <Tag variant="category" size="lg" tone="violet">
+                Platform
+              </Tag>
+              <Tag variant="category" size="lg" tone="orange">
+                Community
+              </Tag>
+            </div>
+          </div>
+        )
       }
     ]
   },
@@ -785,6 +950,26 @@ export const feedbackEntries: GalleryEntry[] = [
             <ProfilePic name="Ada" src={people.ada.picture} size={76} compactOnMobile />
             <ProfilePic name="Ada" src={people.ada.picture} size={48} status="online" />
             <ProfilePic name={people.grace.name} size={32} status="away" />
+          </div>
+        )
+      },
+      {
+        id: 'gradient',
+        title: 'Without the ring at 56px, and the brand gradient fallback',
+        note: 'Initials show on the gradient from 48px up; the smaller discs stay blank beside a visible name.',
+        render: () => (
+          <div className={layout.row}>
+            <ProfilePic
+              name="Ada"
+              alt=""
+              src={people.ada.picture}
+              size={56}
+              ring={false}
+              fallback="gradient"
+            />
+            <ProfilePic name={people.grace.name} size={56} ring={false} fallback="gradient" />
+            <ProfilePic name={people.grace.name} alt="" size={28} fallback="gradient" />
+            <ProfilePic name="Ada" alt="" src={people.ada.picture} size={28} fallback="gradient" />
           </div>
         )
       }

@@ -124,6 +124,8 @@ pub enum SystemApi {
     ForgetLogin,
     GetSettings(RpcResultSender<Vec<SettingInfo>>),
     SetSetting(String, f32),
+    /// The settings list now, then again whenever a setting's value or choices change.
+    GetSettingsStream(RpcStreamSender<Vec<SettingInfo>>),
     /// Sign a request with the engine wallet, with caller-supplied metadata. Scene-originated
     /// signing goes through `RpcCall::SignRequest`, whose metadata the engine builds.
     SignRequest {
@@ -284,6 +286,13 @@ pub enum SystemApi {
     SetChatBubbleText {
         message_id: String,
         message: String,
+    },
+    /// Puts a nametag on one of the system scene's avatars (`entity`, its `AvatarShape` entity as
+    /// the scene numbers it, read in the system scene's own context), or takes it away (`None`).
+    /// Only the system scene can ask (it is a `SystemApi`). The tag goes with the `AvatarShape`.
+    SetAvatarShapeNametag {
+        entity: u32,
+        nametag: Option<AvatarShapeNametag>,
     },
     // Voice chat (private calls and community streams)
     /// Emits the voice chat state now and whenever it changes, until dropped.

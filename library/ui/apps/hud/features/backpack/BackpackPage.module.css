@@ -752,13 +752,16 @@
   height: 80%;
   object-fit: contain;
 }
+/* Fills the rest of the panel, so a long description scrolls inside it instead of running past the panel art. */
 .detailInfo {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
   margin: 4px 0 0;
-  padding: 0 22px;
+  padding: 0 22px 22px;
 }
 .detailName {
   display: flex;
@@ -790,6 +793,12 @@
   color: var(--text);
   font-size: var(--type-16);
   line-height: 1.3;
+  overflow-wrap: anywhere;
+  /* The only row that shrinks: the name, the rarity and the HIDES chips stay in view. */
+  align-self: stretch;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .detailHidesLabel {
   display: flex;
@@ -918,7 +927,8 @@
 .outfitEmpty:hover .outfitSave {
   display: flex;
 }
-.outfitFull:hover {
+.outfitFull:hover,
+.outfitFull:has(:focus-visible) {
   z-index: 2;
   transform: scale(1.02);
 }
@@ -938,12 +948,15 @@
   pointer-events: none;
   cursor: default;
 }
+/* A hovered or keyboard-focused saved outfit is framed and shows EQUIP, both within 12px of its slot:
+   the rows are 28px apart and the HUD canvas has no room to spread them, so anything further would
+   cover the slot below and its delete button. */
 .outfitHover {
   position: absolute;
   left: -12px;
   top: -12px;
   width: 261px;
-  height: 436px;
+  height: 384px;
   border-style: solid;
   border-width: 34.7px 25.9px 32.4px 25.3px;
   border-image: url('../../assets/backpack/hover-bg.webp') 59 44 55 43 fill / 34.7px 25.9px 32.4px 25.3px stretch;
@@ -951,7 +964,8 @@
   transition: transform var(--dur-tap) linear;
   pointer-events: none;
 }
-.outfitFull:hover .outfitHover {
+.outfitFull:hover .outfitHover,
+.outfitFull:has(:focus-visible) .outfitHover {
   transform: scale(1);
   pointer-events: auto;
 }
@@ -1007,7 +1021,8 @@
 .outfitEquipped .outfitRing {
   display: block;
 }
-.outfitFull:hover .outfitRing {
+.outfitFull:hover .outfitRing,
+.outfitFull:has(:focus-visible) .outfitRing {
   display: none;
 }
 .outfitDelete {
@@ -1031,9 +1046,9 @@
 }
 .outfitEquipBtn {
   position: absolute;
-  left: 0;
-  top: 365.5px;
-  width: 237px;
+  left: 10px;
+  bottom: 10px;
+  width: 217px;
   height: 46px;
   border: none;
   border-radius: var(--r-md);
@@ -1048,13 +1063,9 @@
   transition: opacity var(--dur-tap) linear;
 }
 .outfitFull:hover .outfitEquipBtn,
-.outfitEquipping .outfitEquipBtn {
+.outfitFull:has(:focus-visible) .outfitEquipBtn {
   opacity: 1;
   pointer-events: auto;
-}
-/* Shown without the pointer on the slot, so raised over the row below as a hovered slot is. */
-.outfitEquipping {
-  z-index: 2;
 }
 .outfitEquipping .outfitEquipBtn {
   display: flex;

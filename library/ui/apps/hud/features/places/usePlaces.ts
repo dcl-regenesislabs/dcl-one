@@ -26,6 +26,8 @@ export interface UsePlaces {
   loadMore: () => void
   retry: () => void
   error: string | null
+  /** A personal section (Favorites, My Places) is open without a signed-in account, so there is nothing to read. */
+  signedOut: boolean
   search: string
   setSearch: (s: string) => void
   category: string
@@ -36,10 +38,17 @@ export interface UsePlaces {
   setSection: (s: PlacesSection) => void
 }
 
+interface Page {
+  data: DiscoverPlace[]
+  more: boolean
+  signedOut?: boolean
+}
+
 export function usePlaces(account?: string | null): UsePlaces {
   const [places, setPlaces] = useState<DiscoverPlace[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [signedOut, setSignedOut] = useState(false)
   const [search, updateSearch] = useState('')
   // 'all' = no category filter; 'featured' = the curated set (only_highlighted).
   const [category, updateCategory] = useState('all')
@@ -73,7 +82,7 @@ export function usePlaces(account?: string | null): UsePlaces {
     const categories = category === 'all' || category === 'featured' ? undefined : [category]
 
     // /destinations only orders by activity; the other sorts read the older per-type endpoints.
-    const legacySort = async (): Promise<{ data: DiscoverPlace[]; more: boolean }> => {
+    const legacySort = async (): Promise<Page> => {
       const args = { limit: BROWSE_ARGS.limit, offset, order_by: effectiveSort as PlacesOrderBy, order: 'desc' as const, search: q || undefined }
       if (q) {
         // Each source on its own: one that is down leaves the other's results, as an empty page. Both
@@ -88,10 +97,11 @@ export function usePlaces(account?: string | null): UsePlaces {
       return { data: response.data, more: offset + response.data.length < response.total }
     }
 
-    const destinations = async (): Promise<{ data: DiscoverPlace[]; more: boolean }> => {
+    const destinations = async (): Promise<Page> => {
       const login = section === 'all' ? null : await getLogin()
+      // A guest has no favourites or places to read: an empty section that asks to sign in, not an error to retry.
       if (section !== 'all' && (!login || login.guest || (personalAccount != null && login.address.toLowerCase() !== personalAccount))) {
-        throw new Error(`Sign in to see ${section === 'my' ? 'your places' : 'your favourites'}.`)
+        return { data: [], more: false, signedOut: true }
       }
       const response = await fetchDestinations({
         ...BROWSE_ARGS,
@@ -108,8 +118,9 @@ export function usePlaces(account?: string | null): UsePlaces {
     const run = effectiveSort !== 'most_active' ? legacySort() : destinations()
 
     run
-      .then(({ data, more }) => {
+      .then(({ data, more, signedOut: needsSignIn = false }) => {
         if (cancelled) return
+        setSignedOut(needsSignIn)
         const append = offset > 0 && rowsKey.current === key
         rowsKey.current = key
         setPlaces((previous) => append ? [...new Map([...previous, ...data].map((place) => [place.id, place])).values()] : data)
@@ -120,6 +131,7 @@ export function usePlaces(account?: string | null): UsePlaces {
       .catch((e: unknown) => {
         if (cancelled) return
         setError(e instanceof Error ? e.message : 'Failed to load places')
+        setSignedOut(false)
         if (offset === 0) {
           setPlaces([])
           setResultKey(key)
@@ -138,5 +150,5 @@ export function usePlaces(account?: string | null): UsePlaces {
   const loadMore = (): void => {
     if (!loading && hasMore) setPage({ key, offset: offset + BROWSE_ARGS.limit })
   }
-  return { places: current ? places : [], loading: !current || (loading && !loadingMore), loadingMore, hasMore: current && hasMore, loadMore, retry: () => setAttempt((previous) => previous + 1), error, search, setSearch, category, setCategory, sort, setSort, section, setSection }
+  return { places: current ? places : [], loading: !current || (loading && !loadingMore), loadingMore, hasMore: current && hasMore, loadMore, retry: () => setAttempt((previous) => previous + 1), error, signedOut: current && signedOut, search, setSearch, category, setCategory, sort, setSort, section, setSection }
 }

@@ -62,6 +62,10 @@ pub enum SystemAction {
     PhotoCameraDown,
     PhotoTiltLeft,
     PhotoTiltRight,
+    /// Step the player camera to its next zoom level, bouncing between first person and drone.
+    CameraSwitchLevel,
+    /// Move the third-person and drone cameras to the other shoulder.
+    CameraSwapShoulder,
 }
 
 impl From<SystemAction> for Action {
@@ -480,7 +484,7 @@ impl Default for InputMap {
                     Action::System(SystemAction::HideNames),
                     vec![InputIdentifier::Key(KeyCode::KeyN)],
                 ),
-                // unbound by default: KeyT/KeyG are used for Microphone/Gallery
+                // unbound by default: KeyT, RollLeft's old default, is the Microphone's
                 (Action::System(SystemAction::RollLeft), vec![]),
                 (Action::System(SystemAction::RollRight), vec![]),
                 (
@@ -652,7 +656,7 @@ impl Default for InputMap {
                 ),
                 (
                     Action::System(SystemAction::Gallery),
-                    vec![InputIdentifier::Key(KeyCode::KeyG)],
+                    vec![InputIdentifier::Key(KeyCode::KeyK)],
                 ),
                 (
                     Action::System(SystemAction::Settings),
@@ -706,6 +710,14 @@ impl Default for InputMap {
                         InputIdentifier::Key(KeyCode::KeyE),
                         InputIdentifier::Gamepad(GamepadButton::DPadRight),
                     ],
+                ),
+                (
+                    Action::System(SystemAction::CameraSwitchLevel),
+                    vec![InputIdentifier::Key(KeyCode::KeyV)],
+                ),
+                (
+                    Action::System(SystemAction::CameraSwapShoulder),
+                    vec![InputIdentifier::Key(KeyCode::Period)],
                 ),
             ]),
         }

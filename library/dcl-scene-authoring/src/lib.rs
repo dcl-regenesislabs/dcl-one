@@ -5,6 +5,9 @@
 //! neither `std::fs` nor the network, so the same code serves `dcl-scene-cli`
 //! on the desktop and a browser web worker on `wasm32-unknown-unknown`.
 
+// Shared with the scene CLI; not part of the documented API.
+#[doc(hidden)]
+pub mod casts;
 pub mod composite_norm;
 pub mod crdt_gen;
 pub mod entity_names;

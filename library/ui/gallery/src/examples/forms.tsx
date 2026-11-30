@@ -13,6 +13,9 @@ import {
   type InputWebCreatorToolsProps,
   CharCounter,
   CodeInput,
+  ColorPicker,
+  DateField,
+  FieldError,
   FieldLabel,
   SubmitField,
   Slider
@@ -83,11 +86,18 @@ const networks = [
 ] as const
 type Network = (typeof networks)[number]['value']
 
-function SingleDropdownDemo({ initial }: { initial: Network | null }) {
+function SingleDropdownDemo({
+  initial,
+  variant
+}: {
+  initial: Network | null
+  variant?: 'light' | 'dark'
+}) {
   const [value, setValue] = useState<Network | null>(initial)
   return (
     <div className={layout.field}>
       <Dropdown
+        variant={variant}
         label="Network"
         placeholder="Choose a network"
         options={networks}
@@ -388,6 +398,37 @@ export const formEntries: GalleryEntry[] = [
             </WebSelect>
           </div>
         )
+      },
+      {
+        id: 'labelled',
+        title: 'Label, description and error',
+        render: () => (
+          <div className={layout.stack}>
+            <WebSelect
+              label="Network"
+              description="Where the item is minted."
+              defaultValue="polygon"
+            >
+              <option value="ethereum">Ethereum</option>
+              <option value="polygon">Polygon</option>
+            </WebSelect>
+            <WebSelect
+              label={
+                <span>
+                  Reason <span aria-hidden="true">*</span>
+                </span>
+              }
+              error="Choose a reason"
+              defaultValue=""
+              required
+            >
+              <option value="" disabled>
+                Choose a reason
+              </option>
+              <option value="spam">Spam</option>
+            </WebSelect>
+          </div>
+        )
       }
     ]
   },
@@ -411,6 +452,56 @@ export const formEntries: GalleryEntry[] = [
             <WebTextarea aria-label="Description (disabled)" disabled rows={2} />
           </div>
         )
+      },
+      {
+        id: 'labelled',
+        title: 'Label, hint and error',
+        render: () => (
+          <div className={layout.stack}>
+            <WebTextarea label="Description" hint="Up to 500 characters." rows={3} />
+            <WebTextarea label="Details" error="Add a few words" rows={3} />
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'FieldError',
+    group: 'Forms',
+    summary: 'The shared fields’ error line, for a control without a shared field around it.',
+    components: ['FieldError'],
+    examples: [
+      {
+        id: 'surfaces',
+        title: 'Web and Explorer, on one line and wrapping',
+        render: () => (
+          <div className={`${layout.stack} ${layout.narrow}`}>
+            <FieldError>Please upload the evidence of your issue</FieldError>
+            <FieldError>
+              You must confirm this information is accurate before you submit the report
+            </FieldError>
+            <FieldError surface="explorer">Name taken</FieldError>
+            <FieldError surface="explorer">
+              This name is already claimed by another player in this world
+            </FieldError>
+          </div>
+        )
+      },
+      {
+        id: 'checkbox',
+        title: 'Under a checkbox that it describes',
+        render: () => (
+          <div className={`${layout.stack} ${layout.narrow}`}>
+            <CheckboxLabel
+              label="I confirm this report is accurate."
+              aria-invalid
+              aria-describedby="gallery-confirm-error"
+            />
+            <FieldError id="gallery-confirm-error">
+              You must confirm this information is accurate
+            </FieldError>
+          </div>
+        )
       }
     ]
   },
@@ -430,6 +521,11 @@ export const formEntries: GalleryEntry[] = [
         id: 'chosen',
         title: 'Single, chosen',
         render: () => <SingleDropdownDemo initial="ethereum" />
+      },
+      {
+        id: 'dark',
+        title: 'Dark, chosen (the Places filters)',
+        render: () => <SingleDropdownDemo initial="ethereum" variant="dark" />
       },
       { id: 'multiple', title: 'Multiple', render: () => <MultipleDropdownDemo /> },
       {
@@ -553,6 +649,51 @@ export const formEntries: GalleryEntry[] = [
     ]
   },
   {
+    name: 'ColorPicker',
+    group: 'Forms',
+    summary:
+      'A button showing a colour that opens preset toggles and hue, saturation and brightness bars.',
+    components: ['ColorPicker'],
+    minHeight: 640,
+    examples: [
+      {
+        id: 'full',
+        title: 'The COLOR button: presets and the three bars',
+        render: () => <ColorPickerExample />
+      },
+      {
+        id: 'swatch',
+        title: 'A swatch with the hue bar only, beside a name',
+        render: () => <ColorPickerExample swatch />
+      }
+    ]
+  },
+  {
+    name: 'DateField',
+    group: 'Forms',
+    summary: 'A date entered as three lists, day, month and year, with no native date picker.',
+    components: ['DateField'],
+    minHeight: 420,
+    examples: [
+      {
+        id: 'dark',
+        title: 'Unset, then chosen part by part',
+        render: () => <DateFieldExample initial="" />
+      },
+      {
+        id: 'light',
+        title: 'The light variant, with a date',
+        surface: 'light',
+        render: () => <DateFieldExample initial="1995-02-28" variant="light" />
+      },
+      {
+        id: 'disabled',
+        title: 'Disabled',
+        render: () => <DateFieldExample initial="2001-07-04" disabled />
+      }
+    ]
+  },
+  {
     name: 'Slider',
     group: 'Forms',
     summary: 'A range input with a ruby fill, in four tracks, with optional steppers.',
@@ -647,6 +788,63 @@ function SubmitFieldExample() {
         canSubmit={false}
         error="Invalid email"
       />
+    </div>
+  )
+}
+
+const HAIR_COLORS = [
+  '#1c1c1c',
+  '#3c210b',
+  '#5b310f',
+  '#7b4818',
+  '#985f37',
+  '#8c2014',
+  '#e98234',
+  '#ffbe28'
+]
+const NAME_COLORS = ['#a140ff', '#ff40ad', '#ff9840', '#ffe340', '#40ff45', '#40eaff']
+
+function ColorPickerExample({ swatch = false }: { swatch?: boolean }) {
+  const [color, setColor] = useState(swatch ? '#40eaff' : '#5b310f')
+  if (!swatch)
+    return (
+      <ColorPicker label="Hair color" value={color} presets={HAIR_COLORS} onChange={setColor} />
+    )
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color }}>
+      Ada
+      <ColorPicker
+        label="Name color"
+        value={color}
+        presets={NAME_COLORS}
+        hueOnly
+        swatch
+        onChange={setColor}
+      />
+    </span>
+  )
+}
+
+function DateFieldExample({
+  initial,
+  variant,
+  disabled
+}: {
+  initial: string
+  variant?: 'light'
+  disabled?: boolean
+}) {
+  const [date, setDate] = useState(initial)
+  return (
+    <div className={layout.field}>
+      <DateField
+        label="Birth date"
+        value={date}
+        onChange={setDate}
+        variant={variant}
+        disabled={disabled}
+      />
+      <p>{date === '' ? 'No date yet' : date}</p>
     </div>
   )
 }

@@ -650,7 +650,8 @@ fn enum_field(value: &Value, key: &str, names: &[&str], default: &str) -> String
         Some(Value::String(text)) => text.to_ascii_lowercase(),
         Some(Value::Number(number)) => number
             .as_u64()
-            .and_then(|index| names.get(index as usize))
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| names.get(index))
             .map(|text| text.to_ascii_lowercase())
             .unwrap_or_else(|| default.to_owned()),
         _ => default.to_owned(),
@@ -674,7 +675,12 @@ pub fn parse_rooms(body: &Value) -> Result<Vec<Room>> {
             Ok(Room {
                 name,
                 sid: string_field(room, "sid"),
-                num_participants: number_field(room, "num_participants", "numParticipants") as u32,
+                num_participants: u32::try_from(number_field(
+                    room,
+                    "num_participants",
+                    "numParticipants",
+                ))
+                .unwrap_or(u32::MAX),
             })
         })
         .collect()
@@ -1033,8 +1039,10 @@ mod tests {
     /// A stand-in client: a shell running `script`.
     fn stand_in(script: &str) -> Command {
         if cfg!(windows) {
-            // Only the Windows build sets a raw argument.
-            #[cfg_attr(not(windows), allow(unused_mut))]
+            #[cfg_attr(
+                not(windows),
+                allow(unused_mut, reason = "only the Windows build sets a raw argument")
+            )]
             let mut command = Command::new("cmd");
             #[cfg(windows)]
             command.as_std_mut().raw_arg(format!("/C \"{script}\""));

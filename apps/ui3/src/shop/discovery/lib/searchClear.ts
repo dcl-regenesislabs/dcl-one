@@ -1,6 +1,5 @@
 // from: shop@94584a5c:app/src/lib/searchClear.ts
-// Where clearing the search box navigates: on the results page it drops `q` and keeps every other
-// filter; anywhere else it stays put.
+// Clearing a search drops its query and returns to the first page of the current filters.
 
 import { SHOP_BASE } from "../../routes";
 
@@ -11,6 +10,7 @@ export function clearedSearchUrl(pathname: string, search: string): string | nul
   const params = new URLSearchParams(search);
   if (!params.has("q")) return null;
   params.delete("q");
+  params.delete("page");
   const rest = params.toString();
   return rest ? `${RESULTS}?${rest}` : RESULTS;
 }

@@ -12,6 +12,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use sqlx::{FromRow, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use super::casts;
 use super::chain_walk::{self, ChainNet};
 use super::{ethereum_sales, listings, nft_index, sale_history, sales_index, trade_events};
 use crate::chain_index::rpc::Rpc;
@@ -160,13 +161,16 @@ async fn inputs(
         .bind(net.chain_id())
         .bind(sale_history::VERSION)
         .bind(now.naive_utc())
-        .bind(nft_index::deployments::Deployments::mainnet(net).start as i64)
+        .bind(casts::to_i64(
+            nft_index::deployments::Deployments::mainnet(net).start,
+        )?)
         .bind(
             trade_events::marketplaces(net)
                 .iter()
                 .map(|d| d.1)
                 .min()
-                .context("missing trade deployments")? as i64,
+                .map(casts::to_i64)
+                .context("missing trade deployments")??,
         )
         .fetch_all(&mut *c)
         .await?;
@@ -221,7 +225,7 @@ async fn inputs(
                   AND chain_id=137 AND full_history AND start_block<=$1 AND folded_block>=$2
                   AND folded_at BETWEEN $3::timestamp - interval '30 minutes' AND $3 AND last_block_hash IS NOT NULL
                   AND quarantined_at IS NULL AND diverged_at IS NULL AND rebuild_requested_at IS NULL")
-                .bind(super::collections_index::START_BLOCK as i64).bind(last).bind(now.naive_utc()).bind(first)
+                .bind(casts::to_i64(super::collections_index::START_BLOCK)?).bind(last).bind(now.naive_utc()).bind(first)
                 .fetch_optional(&mut *c).await?;
             let Some(proof) = proof else {
                 return Ok(None);
@@ -327,6 +331,34 @@ async fn valid(
         marker,
         earliest.and_utc() + chain_walk::READY_WINDOW,
     )))
+}
+
+/// `net`'s publication as a read on `c` may take it at `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Published {
+    /// The block through which it holds every sale.
+    pub through: i64,
+    /// Identity of the published history, stable across append-only advances.
+    pub generation: Uuid,
+    /// The instant its inputs keep it fresh until.
+    pub fresh_until: DateTime<Utc>,
+}
+
+/// `net`'s publication on `c` when it is valid and fresh at `now`: a read on
+/// the caller's own snapshot may take its sales up to its block.
+pub async fn published(
+    c: &mut PgConnection,
+    net: ChainNet,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<Published>> {
+    Ok(valid(c, net, now)
+        .await?
+        .filter(|(_, fresh_until)| now <= *fresh_until)
+        .map(|(marker, fresh_until)| Published {
+            through: marker.block_number,
+            generation: marker.generation,
+            fresh_until,
+        }))
 }
 
 /// Of `nets`, those whose `shop.nft_last_sale` a read on `c` may take at
@@ -493,7 +525,7 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     let previous = marker(&mut c, net).await?;
     drop(c);
     let same_history = previous.as_ref().is_some_and(|m| start.covers(m));
-    let initial = nft_index::deployments::Deployments::mainnet(net).start as i64 - 1;
+    let initial = casts::to_i64(nft_index::deployments::Deployments::mainnet(net).start)? - 1;
     let from = previous
         .as_ref()
         .and_then(|m| start.reusable_prefix(m))
@@ -511,39 +543,41 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     ensure!(to >= from, "common sales prefix precedes its start");
     use crate::chain_index::logs::{LogSource, RpcSource};
     ensure!(
-        RpcSource::new(*rpc).chain_id().await?.value == net.chain_id() as u64,
+        RpcSource::new(*rpc).chain_id().await?.value == net.chain_id_u64(),
         "wrong sales accounting RPC chain"
     );
-    let headers: BTreeSet<_> = start
+    let to_block = casts::to_u64(to)?;
+    let headers: BTreeSet<u64> = start
         .rows
         .iter()
-        .map(|r| r.last_block as u64)
-        .chain(start.factory.iter().map(|f| f.last_block as u64))
-        .chain([to as u64])
-        .chain(preserved_marker.iter().map(|m| m.block_number as u64))
-        .collect();
+        .map(|r| r.last_block)
+        .chain(start.factory.iter().map(|f| f.last_block))
+        .chain([to])
+        .chain(preserved_marker.iter().map(|m| m.block_number))
+        .map(casts::to_u64)
+        .collect::<Result<_, _>>()?;
     let (blocks, _) = rpc
         .block_headers(&headers.into_iter().collect::<Vec<_>>())
         .await?;
     for row in &start.rows {
         ensure!(
-            blocks[&(row.last_block as u64)].hash == row.hash,
+            blocks[&casts::to_u64(row.last_block)?].hash == row.hash,
             "sales input is on a different branch"
         );
     }
     if let Some(f) = &start.factory {
         ensure!(
-            blocks[&(f.last_block as u64)].hash == f.hash,
+            blocks[&casts::to_u64(f.last_block)?].hash == f.hash,
             "store factory input is on a different branch"
         );
     }
     if let Some(m) = preserved_marker {
         ensure!(
-            blocks[&(m.block_number as u64)].hash == m.block_hash,
+            blocks[&casts::to_u64(m.block_number)?].hash == m.block_hash,
             "sales prefix changed branch"
         );
     }
-    let hash = &blocks[&(to as u64)].hash;
+    let hash = &blocks[&to_block].hash;
     let mana = listings::mana_token(net.chain_id()).context("missing MANA deployment")?;
     let mut tx = pool.begin().await?;
     let mut days: Vec<i64> = Vec::new();
@@ -668,7 +702,7 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         mana,
     )
     .await?;
-    let point = rpc.block_header(to as u64).await?;
+    let point = rpc.block_header(to_block).await?;
     ensure!(point.hash == *hash, "sales prefix changed during fold");
     let head = rpc.head_block().await?;
     let previously_published = previous
@@ -676,11 +710,11 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
         .filter(|_| same_history)
         .and_then(|m| m.published_at);
     let published_at = if (to == start.common || previously_published.is_some())
-        && head >= to as u64
-        && chain_walk::within_publish_lag(net, head, to as u64)
+        && head >= to_block
+        && chain_walk::within_publish_lag(net, head, to_block)
     {
         Some(Utc::now().naive_utc())
-    } else if to < start.common && head >= to as u64 {
+    } else if to < start.common && head >= to_block {
         // This prefix extends the same verified history. Retain its original
         // freshness deadline until a near-head measurement earns a new one.
         previously_published
@@ -785,4 +819,140 @@ pub(super) async fn pass(pool: &PgPool, rpc: &Rpc<'_>, net: ChainNet) -> anyhow:
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// A published sales history written directly, for a test of what a reader
+/// takes from it rather than of the fold that builds it.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use sqlx::PgPool;
+
+    use super::super::chain_walk::ChainNet;
+    use super::super::{listings, sale_history};
+    use super::PUBLICATION_VERSION;
+
+    /// Publishes `net`'s sales history through `block`, as a fold that just
+    /// ran there would: its three input cursors folded at `block` now (an
+    /// existing cursor keeps its position and gains the sales fields), and a
+    /// publication over them, at `block` or at the lowest existing cursor's
+    /// folded block below it. Returns the published block: the rows at or
+    /// below it are the history a reader may take.
+    pub async fn publish(pool: &PgPool, net: ChainNet, block: i64) -> i64 {
+        sqlx::query(
+            "INSERT INTO shop.chain_cursor (indexer, network, chain_id, start_block, last_block, last_block_hash, \
+                 full_history, folded_block, folded_at, sale_input_version, sale_verified_through, sale_covered_rewinds) \
+             SELECT ix, $1, $2, 1, $3, '0x' || repeat('0', 64), true, $3, timezone('UTC', now()), $4, $3, 0 \
+             FROM unnest(ARRAY['nft', 'sales', 'trade_events']) AS ix \
+             ON CONFLICT (indexer, network) DO UPDATE SET \
+                 chain_id = EXCLUDED.chain_id, full_history = true, \
+                 last_block_hash = coalesce(shop.chain_cursor.last_block_hash, EXCLUDED.last_block_hash), \
+                 folded_block = coalesce(shop.chain_cursor.folded_block, EXCLUDED.folded_block), \
+                 folded_at = EXCLUDED.folded_at, sale_input_version = EXCLUDED.sale_input_version, \
+                 sale_verified_through = greatest(shop.chain_cursor.folded_block, EXCLUDED.sale_verified_through), \
+                 sale_covered_rewinds = shop.chain_cursor.reorg_rewinds",
+        )
+        .bind(net.db_name())
+        .bind(net.chain_id())
+        .bind(block)
+        .bind(sale_history::VERSION)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO shop.sale_publication (network, block_number, block_hash, input_version, input_epochs, \
+                 input_revisions, late_collections, published_at) \
+             SELECT $1, least($2, min(folded_block)), '0x' || repeat('0', 64), $3, \
+                 array_agg(sale_input_epoch ORDER BY indexer), array_agg(sale_history_revision ORDER BY indexer), \
+                 (SELECT count(*) FROM shop.nft_contract WHERE network = $1 AND backfill_from_block IS NOT NULL), \
+                 timezone('UTC', now()) \
+             FROM shop.chain_cursor WHERE network = $1 AND indexer IN ('nft', 'sales', 'trade_events') \
+             ON CONFLICT (network) DO UPDATE SET block_number = EXCLUDED.block_number, \
+                 input_version = EXCLUDED.input_version, input_epochs = EXCLUDED.input_epochs, \
+                 input_revisions = EXCLUDED.input_revisions, late_collections = EXCLUDED.late_collections, \
+                 published_at = EXCLUDED.published_at, generation = gen_random_uuid() \
+             RETURNING block_number",
+        )
+        .bind(net.db_name())
+        .bind(block)
+        .bind(PUBLICATION_VERSION)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// The asset kind a sale through `execution` (`store`, `order`, `bid`,
+    /// `trade`) carries: a store sale issues the token, a bid's sells it to
+    /// the bidder, the others fill an order.
+    pub fn asset_kind(execution: &str) -> &'static str {
+        match execution {
+            "store" => "mint",
+            "bid" => "bid",
+            _ => "order",
+        }
+    }
+
+    /// One priced sale of one asset, as the fold writes it.
+    #[derive(Clone, Debug)]
+    pub struct Sale {
+        pub net: ChainNet,
+        pub block: i64,
+        pub log: i32,
+        pub ordinal: i32,
+        pub time: i64,
+        /// The execution's kind: `store`, `order`, `bid`, `trade` or `name_fee`.
+        pub execution: &'static str,
+        /// The asset's kind: `mint`, `order` or `bid`.
+        pub kind: &'static str,
+        pub contract: String,
+        pub item_id: Option<String>,
+        pub token_id: Option<String>,
+        pub price: String,
+        /// `None`: the network's MANA.
+        pub currency: Option<String>,
+        pub buyer: String,
+        pub seller: Option<String>,
+    }
+
+    pub async fn insert(pool: &PgPool, sale: &Sale) {
+        let net = sale.net.db_name();
+        let currency = sale
+            .currency
+            .clone()
+            .or_else(|| listings::mana_token(sale.net.chain_id()).map(str::to_string));
+        sqlx::query(
+            "INSERT INTO shop.sale_execution (network, block_number, log_index, tx_hash, venue, kind, block_time) \
+             VALUES ($1, $2, $3, '0x' || lpad(to_hex($2::bigint), 48, '0') || lpad(to_hex($3::int), 16, '0'), $4, $5, $6) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(net)
+        .bind(sale.block)
+        .bind(sale.log)
+        .bind("0x0000000000000000000000000000000000000001")
+        .bind(sale.execution)
+        .bind(sale.time)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO shop.sale_asset (network, block_number, log_index, ordinal, public_id, beneficiary, kind, \
+                 contract_address, token_id, item_id, seller, buyer, price, currency) \
+             VALUES ($1, $2, $3, $4, $1 || '-' || $2 || '-' || $3 || '-' || $4, $5, $6, $7, $8::text::numeric, \
+                 $9::text::numeric, $10, $5, $11::text::numeric, $12)",
+        )
+        .bind(net)
+        .bind(sale.block)
+        .bind(sale.log)
+        .bind(sale.ordinal)
+        .bind(&sale.buyer)
+        .bind(sale.kind)
+        .bind(&sale.contract)
+        .bind(&sale.token_id)
+        .bind(&sale.item_id)
+        .bind(&sale.seller)
+        .bind(&sale.price)
+        .bind(currency)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
 }

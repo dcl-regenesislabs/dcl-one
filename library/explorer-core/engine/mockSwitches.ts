@@ -19,5 +19,9 @@ export const MOCK_SWITCHES = [
   'mockportables',
   // a scene holding the time of day: the Skybox menu locked
   'mocksky',
-  'mockEvents'
+  'mockEvents',
+  // the Backpack's wearables pages failing: every read, or only the first one
+  'mockWearables',
+  // the players nearby reacting, with reactions shown on screen
+  'mockreactions'
 ] as const

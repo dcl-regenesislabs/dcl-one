@@ -45,7 +45,10 @@ use dcl_component::{
     SceneEntityId,
 };
 use dcl_types::SceneId;
-use ipfs::{bevy_variants::FarLodSource, EntityDefinition, IpfsAssetServer, IpfsResource};
+use ipfs::{
+    bevy_variants::{FarLodSource, VariantEntityKind},
+    EntityDefinition, IpfsAssetServer, IpfsResource,
+};
 use scene_material::{BoundRegion, SceneBounds, SceneMaterial};
 use serde::Deserialize;
 use serde_json::json;
@@ -819,11 +822,20 @@ fn in_draw_band(level: LodLevel, partition: &Partition, near_waiting: bool, ring
         }
 }
 
+/// How many rings farther than a newcomer a started stand-in in view must be to make way for it
+/// when every place is taken. More than one, so a step across a parcel edge, which moves each
+/// scene's ring by at most one, never reverses a swap: the stand-in that made way is still no
+/// nearer than the one that took its place. The margin is against parcel steps only, not facing:
+/// when the nearer one goes behind the camera the farther one takes the place back, and gives it
+/// up again once the nearer one is in view, each a reload from the cache.
+const IN_VIEW_MAKE_WAY_RINGS: u16 = 2;
+
 /// The visuals of `level` to start and to stop this frame, keeping at most `max` started. Those
 /// whose models are known and that are in the level's band (`in_draw_band`) start, nearest first
 /// (by the download key: ring, then distance), while there is a free place. With none free, one
-/// started behind the camera makes way for each in view, the farthest first; one in view never
-/// does. Once the setting is lowered, the farthest over it stop, those behind the camera first.
+/// started behind the camera makes way for each in view, then one in view at least two rings
+/// farther than the newcomer ([`IN_VIEW_MAKE_WAY_RINGS`]), the farthest first. Once the setting is
+/// lowered, the farthest over it stop, those behind the camera first.
 /// Visuals with no partition yet are kept. At most `max_starts` start, and those of the scenes in
 /// `blocked` never do.
 fn visual_changes(
@@ -886,16 +898,24 @@ fn visual_changes(
         count -= 1;
     }
     let mut start = Vec::new();
-    for (_, entity) in candidates.into_iter().take(max_starts) {
+    for (candidate_key, entity) in candidates.into_iter().take(max_starts) {
         if count < max {
             start.push(entity);
             count += 1;
             continue;
         }
-        // full: one behind the camera makes way, never one in view
-        match evictable.next_if(|(key, _)| key.is_some_and(|key| key.is_behind)) {
-            Some((_, behind)) => {
-                stop.push(behind);
+        // full: one behind the camera makes way, then one in view far enough beyond the newcomer
+        match evictable.next_if(|(key, _)| {
+            key.is_some_and(|key| {
+                key.is_behind
+                    || key.parcel_distance
+                        >= candidate_key
+                            .parcel_distance
+                            .saturating_add(IN_VIEW_MAKE_WAY_RINGS)
+            })
+        }) {
+            Some((_, made_way)) => {
+                stop.push(made_way);
                 start.push(entity);
             }
             None => break,
@@ -1012,6 +1032,10 @@ fn start_scene_lods(
                 if !may_start(lod.level, partition, &rings) {
                     continue;
                 }
+                // a near LOD's descriptor is under the variants base, known once it settles
+                if lod.level == LodLevel::Near && ipfas.ipfs().bevy_variants_pending() {
+                    continue;
+                }
                 if lod.level == LodLevel::Far {
                     // `update_scene_lods` makes a far LOD only for a scene with a listed base
                     let Some(base) = lod.base else {
@@ -1059,7 +1083,9 @@ fn start_scene_lods(
                 };
                 // the scene's Bevy variants manifest, alongside its entity file: the stand-in
                 // loads the same converted files the live scene will
-                ipfas.ipfs().request_bevy_variants(&lod.hash);
+                ipfas
+                    .ipfs()
+                    .request_bevy_variants(&lod.hash, VariantEntityKind::Scene);
                 commands
                     .entity(root)
                     .insert(SceneEntityDefinitionHandle(definition.clone()));
@@ -1273,9 +1299,20 @@ fn update_lod_visuals(
     parts: Query<&GltfPart>,
     config: Res<AppConfig>,
     ipfs: Res<IpfsResource>,
+    mut seen_recoveries: Local<u32>,
 ) {
+    let far_status = ipfs.far_lod_status();
+    if far_status.recoveries != *seen_recoveries {
+        *seen_recoveries = far_status.recoveries;
+        retry_failed_far_lods(
+            lods.iter_mut()
+                .filter(|(_, lod, ..)| matches!(lod.visuals, Visuals::Nothing))
+                .map(|(_, lod, ..)| lod.into_inner()),
+            |hash| ipfs.far_lod_missing(hash),
+        );
+    }
     // while paused no far LOD starts; once the cool-down has run out, one: the probe
-    let far_max_starts = match ipfs.far_lod_status().paused_for {
+    let far_max_starts = match far_status.paused_for {
         None => usize::MAX,
         Some(left) if left.is_zero() => 1,
         Some(_) => 0,
@@ -1310,6 +1347,25 @@ fn update_lod_visuals(
         }
         spawn_containers(&mut commands, root, models, GltfPart::Visuals);
         lod.visuals = Visuals::Loading;
+    }
+}
+
+/// Once far LODs resume after an outage, the far LODs whose mesh did not load meanwhile
+/// ([`Visuals::Nothing`]) wait to start again, so the scenes that failed while the LOD service was
+/// down are asked for again where the player is, not only after leaving the band. A scene the
+/// server has no mesh for stays as it is.
+fn retry_failed_far_lods<'a>(
+    lods: impl Iterator<Item = &'a mut SceneLod>,
+    is_missing: impl Fn(&str) -> bool,
+) {
+    for lod in lods {
+        if lod.level == LodLevel::Far
+            && matches!(lod.state, LodState::Ready(_))
+            && matches!(lod.visuals, Visuals::Nothing)
+            && !is_missing(&lod.hash)
+        {
+            lod.visuals = Visuals::Off;
+        }
     }
 }
 
@@ -1475,7 +1531,7 @@ mod tests {
     /// An ipfs client with a variants base, so far LODs can be offered.
     fn ipfs_resource_with_base() -> IpfsResource {
         let ipfs = ipfs_resource();
-        ipfs.set_bevy_variants_base("https://abgen.example");
+        ipfs.set_bevy_variants_base(Some("https://abgen.example"), "test");
         ipfs
     }
 
@@ -1826,7 +1882,7 @@ mod tests {
     }
 
     /// With every place taken, one started behind the camera makes way for one in view, the
-    /// farthest first; one in view never does.
+    /// farthest first.
     #[test]
     fn one_behind_makes_way_for_one_in_view() {
         let mut world = World::new();
@@ -1845,6 +1901,122 @@ mod tests {
             near_changes(&rows, 3),
             (vec![rows[4].0, rows[3].0], vec![rows[2].0, rows[1].0])
         );
+    }
+
+    /// [`near_changes`] for far LODs: the same rows, each made a far LOD.
+    fn far_changes(
+        rows: &mut [(Entity, SceneLod, Partition)],
+        max: usize,
+    ) -> (Vec<Entity>, Vec<Entity>) {
+        for (_, lod, _) in rows.iter_mut() {
+            lod.level = LodLevel::Far;
+        }
+        let rings = Rings::from_config(&AppConfig::default());
+        visual_changes(
+            &as_rows(rows),
+            LodLevel::Far,
+            max,
+            &HashSet::new(),
+            &rings,
+            usize::MAX,
+            &HashSet::new(),
+        )
+    }
+
+    /// With every place taken by far LODs in view (those of a place the player left), one in a
+    /// nearer ring takes the place of the farthest started one, the nearest first.
+    #[test]
+    fn a_nearer_one_in_view_takes_the_place_of_a_farther_one() {
+        let mut world = World::new();
+        let mut rows = rows(
+            &mut world,
+            &[
+                (15, false, true),
+                (16, false, true),
+                (15, false, true),
+                (6, false, false),
+                (5, false, false),
+            ],
+        );
+        let changes = far_changes(&mut rows, 3);
+        assert_eq!(
+            changes,
+            (vec![rows[4].0, rows[3].0], vec![rows[1].0, rows[0].0])
+        );
+    }
+
+    /// In view, one in the same ring as a started one, or a farther one, never takes its place.
+    #[test]
+    fn in_view_stand_ins_in_the_same_ring_never_swap() {
+        let mut world = World::new();
+        let mut rows = rows(
+            &mut world,
+            &[
+                (8, false, true),
+                (8, false, true),
+                (8, false, false),
+                (8, false, false),
+                (9, false, false),
+            ],
+        );
+        assert_eq!(far_changes(&mut rows, 2), (vec![], vec![]));
+    }
+
+    /// One ring nearer is not enough: a step across a parcel edge moves rings by one, and must not
+    /// swap two stand-ins in view back and forth.
+    #[test]
+    fn one_ring_nearer_does_not_take_a_place_in_view() {
+        let mut world = World::new();
+        let mut one_apart = rows(&mut world, &[(9, false, true), (8, false, false)]);
+        assert_eq!(far_changes(&mut one_apart, 1), (vec![], vec![]));
+        // two rings nearer takes the place
+        let mut two_apart = rows(&mut world, &[(10, false, true), (8, false, false)]);
+        assert_eq!(
+            far_changes(&mut two_apart, 1),
+            (vec![two_apart[1].0], vec![two_apart[0].0])
+        );
+    }
+
+    /// The margin does not cover facing: a nearer stand-in that took a place gives it back once
+    /// it is behind the camera, and takes it again when it returns to view.
+    #[test]
+    fn a_swap_in_view_reverses_while_the_nearer_one_is_behind() {
+        let mut world = World::new();
+        let (nearer, farther) = (world.spawn_empty().id(), world.spawn_empty().id());
+        let far = |visuals| {
+            let mut lod = lod(LodState::Ready(Vec::new()), visuals);
+            lod.level = LodLevel::Far;
+            lod
+        };
+        let changes = |nearer_behind, nearer_drawn: bool| {
+            let (near_visuals, far_visuals) = if nearer_drawn {
+                (Visuals::Shown, Visuals::Off)
+            } else {
+                (Visuals::Off, Visuals::Shown)
+            };
+            let mut rows = [
+                (nearer, far(near_visuals), at_ring(8, nearer_behind)),
+                (farther, far(far_visuals), at_ring(10, false)),
+            ];
+            far_changes(&mut rows, 1)
+        };
+        // both in view, the nearer one drawn: nothing changes
+        assert_eq!(changes(false, true), (vec![], vec![]));
+        // the nearer one goes behind the camera: the farther one takes the place
+        assert_eq!(changes(true, true), (vec![farther], vec![nearer]));
+        // while it stays behind, the farther one keeps it
+        assert_eq!(changes(true, false), (vec![], vec![]));
+        // back in view, the nearer one takes it again
+        assert_eq!(changes(false, false), (vec![nearer], vec![farther]));
+    }
+
+    /// Near LODs follow the same rule: with every place taken by one in view, a near LOD in view at
+    /// least two rings nearer takes its place.
+    #[test]
+    fn a_nearer_near_lod_in_view_takes_the_place_of_a_farther_one() {
+        let mut world = World::new();
+        let rows = rows(&mut world, &[(3, false, true), (1, false, false)]);
+        assert_eq!(near_changes(&rows, 1), (vec![rows[1].0], vec![rows[0].0]));
     }
 
     /// Lowering "Max Near LODs" stops the farthest over it, those behind the camera first.
@@ -1879,6 +2051,40 @@ mod tests {
             container.insert(processed);
         }
         container.id()
+    }
+
+    /// Once far LODs resume, those whose mesh did not load wait to start again; a scene the
+    /// server has no mesh for, a near LOD and one drawn are left as they are.
+    #[test]
+    fn failed_far_lods_are_asked_for_again_on_recovery() {
+        let far = |visuals, hash: &str| {
+            let mut lod = lod(LodState::Ready(Vec::new()), visuals);
+            lod.level = LodLevel::Far;
+            lod.hash = hash.to_owned();
+            lod
+        };
+        let mut failed = far(Visuals::Nothing, "failed");
+        let mut missing = far(Visuals::Nothing, "missing");
+        let mut shown = far(Visuals::Shown, "shown");
+        let mut near = lod(LodState::Ready(Vec::new()), Visuals::Nothing);
+        let mut no_mesh = far(Visuals::Off, "no-mesh");
+        no_mesh.state = LodState::Nothing;
+        retry_failed_far_lods(
+            [
+                &mut failed,
+                &mut missing,
+                &mut shown,
+                &mut near,
+                &mut no_mesh,
+            ]
+            .into_iter(),
+            |hash| hash == "missing",
+        );
+        assert!(matches!(failed.visuals, Visuals::Off));
+        assert!(matches!(missing.visuals, Visuals::Nothing));
+        assert!(matches!(shown.visuals, Visuals::Shown));
+        assert!(matches!(near.visuals, Visuals::Nothing));
+        assert!(matches!(no_mesh.visuals, Visuals::Off));
     }
 
     /// Visuals whose every model failed show nothing: they wait for the last container, then
@@ -2332,7 +2538,7 @@ mod tests {
 
         app.world()
             .resource::<IpfsResource>()
-            .set_bevy_variants_base("https://abgen.example");
+            .set_bevy_variants_base(Some("https://abgen.example"), "test");
         let waiting = far(&mut app);
         app.world_mut().run_system_once(start_scene_lods).unwrap();
         assert!(matches!(

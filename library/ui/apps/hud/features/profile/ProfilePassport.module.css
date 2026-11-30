@@ -3,38 +3,76 @@
    side, and on the right the name, the tab row and the scrolling sections. */
 /* the passport's backdrop: the passport scrim colour, unblurred */
 .scrim.scrim {
-  background: var(--passport-scrim);
+  background: none;
   backdrop-filter: none;
 }
+/* Drawn apart from the scrim's box, so the popup layer can open it over the engine's avatar
+   (`--popup-hole`, see lib/engineWindow) while the panel in it keeps the pointer there. */
+.scrim.scrim::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--passport-scrim);
+  clip-path: var(--popup-hole, none);
+}
 .panel {
+  --passport-width: 1650px;
+  --passport-column: 514px;
+  /* two pixels of the screen, whatever the HUD's scale */
+  --passport-overlap: calc(2px / var(--ui-scale, 1));
+  /* the backdrop does not drift: a fixed gradient. The bridge scene draws the part under the avatar
+     column from these (react-web/scripts/passport-backgrounds.mjs): run it again when they change. */
+  --passport-bg: linear-gradient(173deg, #2f043f 9%, #330444 34%, #3e0b63 54%, #47096e 60%, #b22d5b 77%);
   position: relative;
-  width: min(1650px, 100%);
-  height: min(926px, 100%);
+  isolation: isolate;
+  width: min(var(--passport-width), 100%);
+  height: min(928px, 100%);
   display: flex;
   border-radius: 20px;
   overflow: hidden;
-  /* the backdrop does not drift: a fixed gradient */
-  background: linear-gradient(173deg, #2f043f 9%, #330444 34%, #3e0b63 54%, #47096e 60%, #b22d5b 77%);
+  background: var(--passport-bg);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
   font-size: 16px;
   color: var(--text);
 }
 .panel[data-tab='photos'] {
-  background: linear-gradient(192deg, #2f043f 14%, #3a0858 34%, #4b087d 55%, #b22d5b 79%);
+  --passport-bg: linear-gradient(192deg, #2f043f 14%, #3a0858 34%, #4b087d 55%, #b22d5b 79%);
 }
 .panel[data-tab='creations'] {
-  background:
+  --passport-bg:
     radial-gradient(ellipse 56% 62% at 100% 66%, #b22d5b 0%, #b22d5b 22%, rgba(178, 45, 91, 0) 100%),
     linear-gradient(180deg, #3b055c 0%, #330444 48%, #3e0c65 100%);
 }
+/* The engine draws the avatar under the column (PassportAvatar). */
+.panel[data-live-avatar] {
+  background: none;
+}
+.panel[data-live-avatar]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--passport-bg);
+  /* It starts a little inside the column. The engine's picture ends on a whole pixel and the world is drawn
+     right after it, so a background that began at the column's edge would let the world show through the
+     pixel it only half covers there. */
+  clip-path: inset(0 0 0 calc(var(--passport-column) - var(--passport-overlap)));
+}
 .avatarCol {
   position: relative;
-  flex: 0 0 514px;
+  flex: 0 0 var(--passport-column);
   min-width: 0;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   padding: 118px 40px 68px;
+}
+.avatarPending {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: -35px 0 0 -35px;
 }
 /* Full-body avatar snapshot (catalyst body image). */
 .avatarImg {
@@ -102,6 +140,32 @@
 .copy:hover {
   color: #fff;
 }
+.copyWrap {
+  position: relative;
+  display: inline-flex;
+}
+.copied {
+  position: absolute;
+  left: calc(100% + 8px);
+  top: 50%;
+  z-index: 1;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 20px 0 14px;
+  border-radius: var(--r-control);
+  background: var(--black);
+  color: var(--text);
+  font-size: var(--type-14);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.copied[data-shown] {
+  display: inline-flex;
+}
 /* The dark square control: the name's pencil and each section's. */
 .squareBtn {
   flex: none;
@@ -142,10 +206,24 @@
 .claimBtn:hover {
   filter: brightness(1.1);
 }
+.official {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  margin: 0 4px;
+  padding: 0 6px 0 4px;
+  border-radius: var(--r-xs);
+  background: var(--white-10);
+  color: var(--text);
+  font-size: var(--type-14);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+}
 .mutual {
   margin-top: 6px;
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.75);
+  font-size: var(--type-14);
 }
 
 .headActions {
@@ -154,43 +232,75 @@
   gap: 10px;
   padding-top: 2px;
 }
-/* A header action pill: ADD FRIEND / CHAT, and the inert FRIEND / REQUESTED states. */
 .headBtn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   height: 40px;
   padding: 0 22px;
   border-radius: 10px;
-  border: none;
+  border: 2px solid transparent;
   background: rgba(22, 6, 38, 0.72);
   color: #fff;
   font-weight: 700;
   font-size: 14px;
   cursor: pointer;
 }
-.headBtn:hover {
-  background: var(--brand, #ff2d55);
-}
-/* Jump to Location: the icon alone, as unity-explorer's passport shows it */
 .headIconBtn {
-  padding: 0.45rem;
+  flex: none;
+  width: 40px;
+  padding: 0;
 }
-/* the icon is a brand-red tile: the brand hover would hide it */
-.headIconBtn:hover {
-  background: rgba(0, 0, 0, 0.7);
+.headIconBtn:hover,
+.headIconBtn[aria-expanded='true'] {
+  background: var(--row-menu-hover);
 }
-/* FRIEND reads as a state until hovered, when it offers REMOVE FRIEND. */
+/* One width, so swapping the label on hover moves nothing. */
+.friendBtn {
+  width: 170px;
+  padding: 0;
+}
+.friendBtn[data-state='offer'] {
+  background: var(--brand);
+}
+.friendBtn[data-state='offer']:hover {
+  background: var(--brand-hover);
+}
+.friendBtn[data-state='friend'] {
+  background: var(--panel);
+}
+.friendBtn[data-state='requested'] {
+  background: transparent;
+  border-color: var(--text);
+}
+.friendBtn[data-state='blocked'] {
+  background: var(--blocked-fill);
+  border-color: var(--danger-strong);
+}
+.friendBtn.headBtnSwap:hover {
+  background: var(--panel);
+  border-color: var(--danger-strong);
+}
+.headBtnSwap .idle,
+.headBtnSwap .hover {
+  align-items: center;
+  gap: 6px;
+}
+.headBtnSwap .idle {
+  display: inline-flex;
+}
 .headBtnSwap .hover,
 .headBtnSwap:hover .idle {
   display: none;
 }
 .headBtnSwap:hover .hover {
-  display: inline;
+  display: inline-flex;
 }
 .close {
   width: 40px;
   height: 40px;
+  margin-left: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -546,7 +656,7 @@
 }
 /* The shared equipped tile, as the passport draws it: 150px square picture in a
    light bevel, 14px name and a square-cornered rarity tag on a wine body. Local overrides of
-   design/EquippedItemCard (see the hand-off: these belong in the component). */
+   the shared EquippedItemCard, by element (see the hand-off: these belong in the component). */
 .equippedRow > div {
   border-radius: 12px;
 }
@@ -554,14 +664,19 @@
   border-radius: 12px;
   background: rgba(20, 2, 34, 0.38);
 }
-.equippedRow > div > div:first-child {
+.equippedRow > div > :first-child {
   border-radius: 12px;
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
 }
-.equippedRow > div[data-rarity='base'] > div:first-child {
+/* The picture as a button (an emote's): its focus ring goes outside the picture, where the bevel and the
+   base tile's white would hide it. */
+.equippedRow > div > button:first-child:focus-visible {
+  outline-offset: 2px;
+}
+.equippedRow > div[data-rarity='base'] > :first-child {
   background: linear-gradient(180deg, #ffffff 0%, #ece3f6 45%, #b99fd6 100%);
 }
-.equippedRow > div[data-rarity='base'] > div:first-child > span:last-child {
+.equippedRow > div[data-rarity='base'] > :first-child > span:last-child {
   background: linear-gradient(135deg, #d9d2e0 0%, #a9a0b3 49.8%, transparent 50%);
   color: #fff;
 }

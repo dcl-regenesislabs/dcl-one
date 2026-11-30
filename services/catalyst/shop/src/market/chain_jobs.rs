@@ -138,7 +138,7 @@ impl PortalSettings {
         for net in ChainNet::ALL {
             let reader = settings.reader(net).map_err(anyhow::Error::msg)?;
             anyhow::ensure!(
-                reader.chain() == net.chain_id() as u64,
+                reader.chain() == net.chain_id_u64(),
                 "the {} portal dataset {:?} is not {} mainnet",
                 net.db_name(),
                 reader.dataset(),
@@ -1124,7 +1124,7 @@ async fn settle_one(
             slot.checkpoint = None;
             slot.invitable = false;
             slot.line = format!("failed; next in {} s", wait.as_secs());
-            tracing::warn!(lease = %projection.lease, acquisition = number, error = %format!("{err:#}"), wait_ms = wait.as_millis() as u64, "marketplace chain index pass failed");
+            tracing::warn!(lease = %projection.lease, acquisition = number, error = %format!("{err:#}"), wait_ms = super::casts::millis(wait), "marketplace chain index pass failed");
             ctx.error(format!("{}: {err:#}", projection.lease));
         }
         Attempt::Panicked(msg) => {
@@ -1455,14 +1455,9 @@ fn visit_projections(
             Arc::new(move || {
                 let state = state.clone();
                 async move {
-                    Ok(
-                        (!super::nft_index::mirror_complete(&state.pool, net, chain_id).await).then(|| {
-                            format!(
-                                "nft {}: waiting for the collections mirror's first complete pass",
-                                net.db_name()
-                            )
-                        }),
-                    )
+                    Ok(super::nft_index::catalogue_wait(&state.pool, net, chain_id)
+                        .await?
+                        .map(|why| format!("nft {}: {why}", net.db_name())))
                 }
                 .boxed()
             })
@@ -1473,7 +1468,8 @@ fn visit_projections(
             Arc::new(move || {
                 Arc::new(
                     super::nft_index::NftIndex::for_chain(net, chain_id)
-                        .expect("validated NFT index chain"),
+                        .expect("validated NFT index chain")
+                        .with_catalogue_gate(),
                 )
             }),
             Some(gate),
@@ -1493,7 +1489,8 @@ fn visit_projections(
         && (net == ChainNet::Matic || chain_id == ChainNet::Ethereum.testnet_chain_id())
     {
         let index = super::sales_index::SalesIndex::for_chain(chain_id)
-            .expect("validated sales index chain");
+            .expect("validated sales index chain")
+            .with_catalogue_gate();
         let url = state.catalogue_rpc_url(net);
         let gate: Gate = {
             let (state, url) = (state.clone(), url.clone().unwrap_or_default());
@@ -1507,9 +1504,9 @@ fn visit_projections(
                         super::sales_index::check_venues(&rpc, &state.pool, index).await?;
                         venues_checked.store(true, Ordering::SeqCst);
                     }
-                    Ok((!super::nft_index::mirror_complete(&state.pool, net, chain_id).await).then(|| {
-                        "sales matic: waiting for the collections mirror's first complete pass".to_string()
-                    }))
+                    Ok(super::nft_index::catalogue_wait(&state.pool, net, chain_id)
+                        .await?
+                        .map(|why| format!("sales {}: {why}", net.db_name())))
                 }
                 .boxed()
             })
@@ -1532,7 +1529,9 @@ fn visit_projections(
             market_cfg(),
         );
     }
-    if settings.committee_enabled && net == ChainNet::Matic && mainnet {
+    // The switch alone: `add` schedules nothing without the URL, and the
+    // cursor stays in the monitored targets with none, an alertable gap.
+    if settings.walks_committee() && net == ChainNet::Matic {
         add(
             "committee-index",
             state.polygon_mainnet_rpc_url(),
@@ -1570,6 +1569,21 @@ fn visit_projections(
                 })
             },
             Some(gate),
+            market_cfg(),
+        );
+    }
+    if settings.collections_enabled && net == ChainNet::Ethereum && mainnet {
+        // The closed collections-v1 set: a static filter, no gate.
+        let project = settings.collections_owned.contains(&ChainNet::Ethereum);
+        add(
+            "collections-index",
+            state.chain_rpc_url(net),
+            Arc::new(move || {
+                Arc::new(super::collections_v1::CollectionsV1Index::projecting(
+                    project,
+                ))
+            }),
+            None,
             market_cfg(),
         );
     }
@@ -1732,6 +1746,39 @@ fn spawn_shadow(jobs: &Jobs, settings: &PortalSettings, net: ChainNet) -> Option
     Some(handle)
 }
 
+/// What [`log_switches`] says of `MARKETPLACE_COLLECTIONS_INDEX_OWNS`.
+#[derive(Debug, PartialEq, Eq)]
+enum OwnershipNote {
+    /// The index is off, so the networks listed take nothing on this
+    /// process. A posture's default lists both networks even when a CLI
+    /// flag turns the index off.
+    Inert(String),
+    /// The index is on and lists Ethereum, but this process runs no
+    /// collections-v1 walk.
+    UnwalkedEthereum,
+}
+
+/// The note on the ownership list, if any, for a process whose Ethereum
+/// collections-v1 walk runs (`ethereum_walk`) or not.
+fn ownership_note(
+    settings: &super::chain_walk::IndexSettings,
+    ethereum_walk: bool,
+) -> Option<OwnershipNote> {
+    if settings.collections_owned.is_empty() {
+        return None;
+    }
+    if !settings.collections_enabled {
+        let listed: Vec<&str> = settings
+            .collections_owned
+            .iter()
+            .map(|net| net.db_name())
+            .collect();
+        return Some(OwnershipNote::Inert(listed.join(",")));
+    }
+    (settings.collections_owned.contains(&ChainNet::Ethereum) && !ethereum_walk)
+        .then_some(OwnershipNote::UnwalkedEthereum)
+}
+
 /// Logs each index switch that is off, or on with no endpoint to read.
 fn log_switches(state: &Arc<MarketplaceState>, rentals: Option<bool>) {
     let settings = &state.settings.market.indexes;
@@ -1819,6 +1866,26 @@ fn log_switches(state: &Arc<MarketplaceState>, rentals: Option<bool>) {
             "collections index enabled but no Polygon JSON-RPC endpoint is configured (TRADE_RPC_URLS 137=): it stays off"
         );
     }
+    let ethereum_walk = settings.serves_mainnet(ChainNet::Ethereum)
+        && state.chain_rpc_url(ChainNet::Ethereum).is_some();
+    if settings.collections_enabled && settings.serves_mainnet(ChainNet::Ethereum) && !ethereum_walk
+    {
+        tracing::warn!(
+            job = "collections-index",
+            "collections index enabled but no Ethereum JSON-RPC endpoint is configured (TRADE_RPC_URLS 1=, else ETH_RPC_URL): the collections-v1 walk stays off"
+        );
+    }
+    match ownership_note(settings, ethereum_walk) {
+        Some(OwnershipNote::Inert(listed)) => tracing::info!(
+            job = "collections-index",
+            "collections index off: MARKETPLACE_COLLECTIONS_INDEX_OWNS={listed} takes nothing on this process, and a network the database already gives the index stays the index's until a hand-back"
+        ),
+        Some(OwnershipNote::UnwalkedEthereum) => tracing::warn!(
+            job = "collections-index",
+            "MARKETPLACE_COLLECTIONS_INDEX_OWNS lists ethereum, but this process runs no collections-v1 walk (it needs Ethereum mainnet and an Ethereum JSON-RPC endpoint), so it walks and projects nothing on Ethereum"
+        ),
+        None => {}
+    }
     if settings.third_party_registry_enabled
         && polygon_mainnet
         && state.polygon_mainnet_rpc_url().is_none()
@@ -1845,6 +1912,39 @@ fn log_switches(state: &Arc<MarketplaceState>, rentals: Option<bool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A process with the index off says its ownership list takes nothing,
+    /// whatever the list holds (a posture lists both networks when only a
+    /// CLI flag turned the index off), and never warns about an Ethereum
+    /// walk it was not asked to run. With the index on, an owned Ethereum
+    /// without the walk is still warned about.
+    #[test]
+    fn the_ownership_note_follows_the_effective_index_switch() {
+        let settings =
+            |enabled: bool, owned: &[ChainNet]| super::super::chain_walk::IndexSettings {
+                collections_enabled: enabled,
+                collections_owned: owned.to_vec(),
+                ..Default::default()
+            };
+        let both = [ChainNet::Matic, ChainNet::Ethereum];
+        for ethereum_walk in [false, true] {
+            assert_eq!(
+                ownership_note(&settings(false, &both), ethereum_walk),
+                Some(OwnershipNote::Inert("matic,ethereum".into()))
+            );
+            assert_eq!(ownership_note(&settings(false, &[]), ethereum_walk), None);
+            assert_eq!(ownership_note(&settings(true, &[]), ethereum_walk), None);
+            assert_eq!(
+                ownership_note(&settings(true, &[ChainNet::Matic]), ethereum_walk),
+                None
+            );
+        }
+        assert_eq!(
+            ownership_note(&settings(true, &both), false),
+            Some(OwnershipNote::UnwalkedEthereum)
+        );
+        assert_eq!(ownership_note(&settings(true, &both), true), None);
+    }
 
     #[test]
     fn the_portal_settings_are_read_as_the_environment_spells_them() {

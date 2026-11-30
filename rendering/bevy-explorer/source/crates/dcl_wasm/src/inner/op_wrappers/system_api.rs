@@ -87,6 +87,19 @@ pub async fn op_set_setting(
 }
 
 #[wasm_bindgen]
+pub async fn op_get_settings_stream(state: &WorkerContext) -> u32 {
+    dcl_js::system_api::op_get_settings_stream(state.rc()).await
+}
+
+#[wasm_bindgen]
+pub async fn op_read_settings_stream(
+    state: &WorkerContext,
+    rid: u32,
+) -> Result<JsValue, WasmError> {
+    serde_result!(dcl_js::system_api::op_read_settings_stream(state.rc(), rid).await)
+}
+
+#[wasm_bindgen]
 pub async fn op_kernel_fetch_headers(
     state: &WorkerContext,
     uri: String,
@@ -275,6 +288,20 @@ pub fn op_send_chat(state: &WorkerContext, message: String, channel: String) {
 #[wasm_bindgen]
 pub fn op_set_chat_bubble_text(state: &WorkerContext, message_id: String, message: String) {
     dcl_js::system_api::op_set_chat_bubble_text(state.rc(), message_id, message)
+}
+
+#[wasm_bindgen]
+pub fn op_set_avatar_shape_nametag(
+    state: &WorkerContext,
+    entity: u32,
+    nametag: JsValue,
+) -> Result<(), WasmError> {
+    // map_err rather than serde_parse!'s unwrap: with deny_unknown_fields a caller mistake
+    // must surface as a catchable JS error, not a worker panic.
+    let nametag = serde_wasm_bindgen::from_value(nametag)
+        .map_err(|e| WasmError::from(anyhow::anyhow!("setAvatarShapeNametag: {e}")))?;
+    dcl_js::system_api::op_set_avatar_shape_nametag(state.rc(), entity, nametag);
+    Ok(())
 }
 
 #[wasm_bindgen]

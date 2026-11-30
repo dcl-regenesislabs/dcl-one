@@ -1,5 +1,6 @@
 //! Worlds publication persistence on the shared pool.
 use super::*;
+use crate::shared::casts::ApproxF64;
 
 /// `$delete` (a `DELETE FROM worlds.world_scenes ...`) moving the rows it
 /// removes into `worlds.retired_world_scenes` (a re-retired id restarts its TTL).
@@ -140,6 +141,7 @@ pub async fn deploy_scene_with_on(
         replacement,
         forward_to,
         quota,
+        name_check,
     } = deployment;
     let mut s = scene_settings_from_entity(entity);
     if let Some(hash) = s.thumbnail_hash.take() {
@@ -167,6 +169,18 @@ pub async fn deploy_scene_with_on(
             .fetch_optional(&mut *tx)
             .await?
             .flatten();
+    // The NAME authorization, re-read under the publication it is granted
+    // on, which stays held (no fold withdraws or replaces it) until this
+    // transaction ends. Taken after the world's locks and inside this short
+    // transaction alone: the upload and its hashing are done by now.
+    if let Some(check) = name_check {
+        check.confirm_on(&mut tx).await?;
+    }
+    #[cfg(test)]
+    if let Ok((reached, resume)) = super::AFTER_NAME_CHECK.try_with(Clone::clone) {
+        reached.notify_one();
+        resume.notified().await;
+    }
 
     let (is_insert, disabled): (bool, bool) = sqlx::query_as(
         r#"INSERT INTO worlds.worlds AS w (
@@ -382,7 +396,7 @@ pub async fn deploy_scene_with_on(
          RETURNING created_at > timezone('UTC', now()) - make_interval(secs => $2::float8 / 1000)",
     )
     .bind(entity_id)
-    .bind(completion.map_or(0.0, |c| c.ttl_ms as f64))
+    .bind(completion.map_or(0.0, |c| c.ttl_ms.approx_f64()))
     .fetch_optional(&mut *tx)
     .await?;
     match completion {
@@ -479,8 +493,8 @@ pub fn entity_timestamp_ms(entity: &Value) -> Option<i64> {
     let value = entity.get("timestamp");
     value.and_then(Value::as_i64).or_else(|| {
         entity_timestamp_number(entity)
-            .filter(|ts| ts.abs() < i64::MAX as f64)
-            .map(|ts| ts.floor() as i64)
+            .filter(|ts| ts.abs() < i64::MAX.approx_f64())
+            .map(|ts| crate::shared::casts::f64_to_i64(ts.floor()))
     })
 }
 

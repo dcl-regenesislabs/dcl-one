@@ -490,7 +490,7 @@ pub(crate) async fn sweep_stale_staging(root: &Path, kind: &str) -> usize {
             kind,
             root = %root.display(),
             swept,
-            elapsed_ms = started.elapsed().as_millis() as u64,
+            elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "removed orphaned staging files from a previous run"
         );
     }

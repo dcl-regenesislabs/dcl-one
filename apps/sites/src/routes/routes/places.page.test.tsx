@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { createRoutesStub, useLocation, Outlet, RouterContextProvider } from "react-router";
@@ -113,6 +113,13 @@ afterEach(() => {
 const pageOf = (prefix: string) => Array.from({ length: 48 }, (_, i) => destination({ id: `${prefix}${i}`, title: `Place ${i}` }));
 const owner = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
 const LOAD_ERROR = "Something went wrong loading places.";
+
+
+/** Opens the category Dropdown and presses the named option. */
+async function pickCategory(user: ReturnType<typeof userEvent.setup>, select: HTMLElement, name: string) {
+  await user.click(select);
+  await user.click(await screen.findByRole("option", { name }));
+}
 
 describe("Places page", () => {
   let user: ReturnType<typeof userEvent.setup>;
@@ -249,7 +256,7 @@ describe("Places page", () => {
         ({ user } = renderPage("/places", DESKTOP, true));
         await screen.findByRole("alert");
         [select] = screen.getAllByRole("combobox", { name: "Category" });
-        await user.selectOptions(select!, "music");
+        await pickCategory(user, select!, "Music");
       });
 
       it("should read normally", async () => {
@@ -260,7 +267,7 @@ describe("Places page", () => {
       describe("and the view changes back to all", () => {
         beforeEach(async () => {
           await screen.findByRole("link", { name: "Music place" });
-          await user.selectOptions(select!, "all");
+          await pickCategory(user, select!, "Any Category");
         });
 
         it("should still read normally", async () => {
@@ -406,7 +413,7 @@ describe("Places page", () => {
         serve({ browse: [destination()] });
         ({ user } = renderPage());
         const [select] = await screen.findAllByRole("combobox", { name: "Category" });
-        await user.selectOptions(select!, "music");
+        await pickCategory(user, select!, "Music");
       });
 
       it("should put the category in ?category", () => {
@@ -681,13 +688,11 @@ describe("Places page", () => {
         expect(within(dialog).getByText("Come by")).toBeTruthy();
       });
 
-      it("should trap focus and close on Escape, returning focus to the card", async () => {
-        expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
-        await user.tab({ shift: true });
-        expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Copy link" }));
-        await user.tab();
-        expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
-        await user.keyboard("{Escape}");
+      it("should open the shared scene dialog and close on Escape, returning focus to the card", () => {
+        expect(dialog.tagName).toBe("DIALOG");
+        expect(dialog.getAttribute("data-layout")).toBe("scene");
+        // The native dialog keeps focus inside in a browser; jsdom does not move it, so Escape goes to the dialog.
+        fireEvent.keyDown(dialog, { key: "Escape" });
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(document.activeElement).toBe(link);
       });

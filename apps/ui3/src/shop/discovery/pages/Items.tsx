@@ -6,16 +6,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 
-import { Button } from "@dcl/one-ui";
+import { Button, ShopSkeletonCards } from "@dcl/one-ui";
 import { SHOP_BASE } from "../../routes";
 import AssetCard from "../components/AssetCard";
 import BrowseLayout from "../components/BrowseLayout";
 import FilterBar, { RARITIES, type FilterChip } from "../components/FilterBar";
 import Filters, { type FilterStatus } from "../components/Filters";
 import IndexNotice from "../components/IndexNotice";
+import Pager from "../components/Pager";
 import { useCollectionName, useCreatorNames } from "../components/PickerFilters";
 import LoadMore from "../components/LoadMore";
-import SkeletonCards from "../components/SkeletonCards";
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useMarketplace } from "../../market/access";
 import { useShopFlags } from "../flags";
@@ -23,10 +23,11 @@ import { useListingsFreshness, useScrollTopOnChange, useSeo, useUrlFilters } fro
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { dealsRequestedIn, defaultSortFor, emoteFilterBindings, ITEMS_PAGE_SIZE, itemsFilterDefaults, itemsGrid, itemsQuery } from "../lib/itemsGrid";
+import { itemsPageIndex, itemsPageRequest, type ItemsFilterState } from "@shop/discovery/lib/itemsGrid";
 import { listingKey } from "../lib/listingKey";
 import { rarityLabel } from "@shop/discovery/lib/rarity";
 import { NAMES_ROUTE } from "../lib/routes";
-import { useInfiniteShopQuery } from "../query";
+import { useInfiniteShopQuery, useShopQuery } from "../query";
 import searchEmpty from "./assets/search-empty.svg?url";
 import "../components/browselayout.css";
 import "./items.css";
@@ -37,15 +38,23 @@ const seoSearchTitle = (query: string) => `Search results for “${query}”`;
 const EMPTY_SEARCH_BEFORE = "We couldn't find any results for “";
 const EMPTY_SEARCH_AFTER = "”. Try a different search or explore the Shop.";
 
+function pageParams(params: URLSearchParams, page: number): URLSearchParams {
+  const next = new URLSearchParams(params);
+  if (page === 0) next.delete("page");
+  else next.set("page", String(page + 1));
+  return next;
+}
+
 export type ItemsProps = {
   contracts?: string[];
   hideNames?: boolean;
   seo?: { title?: string };
   lockStatus?: FilterStatus;
+  paginated?: boolean;
 };
 
-export default function Items({ contracts, hideNames = false, seo, lockStatus }: ItemsProps = {}) {
-  const [searchParams] = useSearchParams();
+export default function Items({ contracts, hideNames = false, seo, lockStatus, paginated = true }: ItemsProps = {}) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { rawQuery, q } = itemsQuery(searchParams);
   useSeo({ title: seo?.title ?? (rawQuery ? seoSearchTitle(rawQuery) : SEO_TITLE) });
@@ -53,24 +62,52 @@ export default function Items({ contracts, hideNames = false, seo, lockStatus }:
   const flags = useShopFlags();
   const marketplace = useMarketplace();
   const dealsRequested = dealsRequestedIn(searchParams, flags.creatorSales);
-  const filterDefaults = useMemo(() => itemsFilterDefaults(q, dealsRequested), [dealsRequested, q]);
-  const [filterState, setFilters] = useUrlFilters(filterDefaults);
+  const filterDefaults = useMemo(() => ({ ...itemsFilterDefaults(q, dealsRequested), ...(paginated ? { page: null } : {}) }), [dealsRequested, paginated, q]);
+  const [filterState, patchFilters] = useUrlFilters(filterDefaults);
+  const setFilters = (patch: Partial<ItemsFilterState>) => patchFilters(paginated ? { ...patch, page: null } : patch);
+  const page = paginated ? itemsPageIndex(searchParams) : 0;
   const { subCategory, rarities, priceMin, priceMax, smart } = filterState;
   const { defaultStatus, deals, category, status, isUnified, min, max, bodyShape, listingType, wearableGenders, creators, collection, sortOptions, sortOption, key, fetchPage } = itemsGrid(filterState, q, flags.creatorSales, { contracts, hideNames, lockStatus, marketplace });
   const emoteFilters = emoteFilterBindings(category, filterState, setFilters);
-  useScrollTopOnChange(`${category}:${subCategory ?? ""}`);
+  useScrollTopOnChange(`${category}:${subCategory ?? ""}:${page}`);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const creatorNames = useCreatorNames(creators);
   const collectionName = useCollectionName(collection);
 
-  const grid = useInfiniteShopQuery<CatalogItem, { freshness: IndexFreshness | null }>(key, (skip, signal) => fetchPage(skip, shopReads(signal)));
+  const request = itemsPageRequest(key, page);
+  const numbered = useShopQuery(request.key, (signal) => fetchPage(request.skip, shopReads(signal)), { enabled: paginated, keepPrevious: true });
+  const infinite = useInfiniteShopQuery<CatalogItem, { freshness: IndexFreshness | null }>(key, (skip, signal) => fetchPage(skip, shopReads(signal)), { enabled: !paginated });
+  const grid = paginated
+    ? {
+        ...numbered,
+        items: numbered.isPlaceholder ? [] : (numbered.data?.items ?? []),
+        total: numbered.data?.total ?? 0,
+        meta: numbered.isPlaceholder ? undefined : numbered.data?.meta,
+      }
+    : infinite;
+
+  const pages = Math.max(1, Math.ceil(grid.total / ITEMS_PAGE_SIZE));
+  const currentPage = paginated && numbered.data && !numbered.isPlaceholder ? Math.min(page, pages - 1) : page;
+  const correctingPage = currentPage !== page;
+  const showSkeletons = grid.isLoading || grid.isPlaceholder || correctingPage;
+  useEffect(() => {
+    if (!paginated) return;
+    const value = currentPage === 0 ? null : String(currentPage + 1);
+    if (searchParams.get("page") === value) return;
+    setSearchParams(pageParams(searchParams, currentPage), { replace: true });
+  }, [currentPage, paginated, searchParams, setSearchParams]);
+
+  const pickPage = (nextPage: number) => {
+    if (nextPage === page) return;
+    setSearchParams(pageParams(searchParams, nextPage));
+  };
 
   const listingsFreshness = useListingsFreshness(isUnified && category !== "names");
 
   // How many cards the grid last showed, at most one page (see skeletonCount). Kept in state, set once the grid has
   // settled, rather than written during render; declared before the early return, as every hook.
   const [shownCount, setShownCount] = useState(0);
-  const settledCount = grid.isLoading || grid.isPlaceholder ? null : Math.min(grid.items.length, ITEMS_PAGE_SIZE);
+  const settledCount = showSkeletons ? null : Math.min(grid.items.length, ITEMS_PAGE_SIZE);
   useEffect(() => {
     if (settledCount !== null) setShownCount(settledCount);
   }, [settledCount]);
@@ -98,11 +135,10 @@ export default function Items({ contracts, hideNames = false, seo, lockStatus }:
     });
 
   const unavailable = indexUnavailable(grid.error);
-  const showSkeletons = grid.isLoading || grid.isPlaceholder;
   // While a filter's results load over the previous ones, as many skeletons as cards were showing, up to a page
   // (upstream's gridSkeletonCount reads them from the kept page): the grid keeps its height instead of collapsing to
-  // one card. The infinite query hides the kept page during a placeholder, so the count is remembered above.
-  const skeletonCount = grid.isLoading ? 15 : Math.max(shownCount, 1);
+  // one card. The kept page is hidden during a placeholder, so the count is remembered above.
+  const skeletonCount = grid.isPlaceholder ? Math.max(shownCount, 1) : 15;
 
   return (
     <div className="shop-page shop-items" data-testid="items-page">
@@ -189,19 +225,20 @@ export default function Items({ contracts, hideNames = false, seo, lockStatus }:
           <>
             <div className="shop-grid" data-testid="grid">
               {showSkeletons ? (
-                <SkeletonCards count={skeletonCount} />
+                <ShopSkeletonCards count={skeletonCount} />
               ) : (
                 <>
                   {grid.items.map((item, i) => (
                     <AssetCard key={listingKey(item)} item={item} mode={isUnified ? "shop" : "view"} source="grid" position={i} />
                   ))}
-                  {grid.isFetchingNextPage ? <SkeletonCards count={6} /> : null}
+                  {!paginated && infinite.isFetchingNextPage ? <ShopSkeletonCards count={6} /> : null}
                 </>
               )}
             </div>
-            <LoadMore hasNextPage={grid.hasNextPage} isFetching={grid.isFetchingNextPage} isError={grid.isFetchNextPageError} onLoadMore={grid.fetchNextPage} />
+            {!paginated ? <LoadMore hasNextPage={infinite.hasNextPage} isFetching={infinite.isFetchingNextPage} isError={infinite.isFetchNextPageError} onLoadMore={infinite.fetchNextPage} /> : null}
           </>
         )}
+        {paginated && !correctingPage ? <Pager page={page} pages={Math.max(pages, page + 1)} label={t("overview.carouselPages", { title: t("nav.collectibles") })} onPage={pickPage} /> : null}
       </BrowseLayout>
     </div>
   );

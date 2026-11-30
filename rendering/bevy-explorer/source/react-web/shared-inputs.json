@@ -10164,6 +10164,10 @@
       "sha256": "d7c86d4fbfc6d679ab889a948b08f7a8bb2999c2968a760388579213886125d2"
     },
     {
+      "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/catalog.ts",
+      "sha256": "8134e2d3efbd7710ffdac8f9f787f2d0d7e0b1f82e2593a4c1654cffb885773d"
+    },
+    {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/chat.ts",
       "sha256": "c4bd8fad11d41c57f59ad4cd94920f952cf162bb9c1d957657efd2be3d4590f6"
     },
@@ -10468,6 +10472,10 @@
       "sha256": "02dcfe540c8660c5df3ad5ea189a2e2b8723dc4957ea6a066f2b6da89e01e251"
     },
     {
+      "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeCatalog.test.ts",
+      "sha256": "3b44d486cdd6228f98375123624d344b4908160ab431682652798ff71e2483d6"
+    },
+    {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgeChat.test.ts",
       "sha256": "5341f5caf1386ca26a83ff84943370e26b68df28dcd224b9f39da13567b4511a"
     },
@@ -10737,7 +10745,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "sha256": "d9a66ddd34f523a320df1fa71ecc2f154c2f38aef96839aff83a1a6e4cca72b0"
+      "sha256": "aa24329f44777bc9cfc03582db7731bc4750d96907349018d280f98244e82014"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/vite.config.ts",
@@ -10783,6 +10791,7 @@
     "rendering/bevy-explorer/source/react-web/src/test/bootWatchdog.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarDraft.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarPreviewShop.test.ts",
+    "rendering/bevy-explorer/source/react-web/src/test/bridgeCatalog.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeChat.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeCommunities.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeConnectivity.test.tsx",
@@ -10902,7 +10911,7 @@
     },
     {
       "path": "library/explorer-core/engine/mockBridge.ts",
-      "sha256": "f424ff52c9256e722eac9ac21eea5408791ef32b99b34097c14ceabab06f4759"
+      "sha256": "421970e204c409fd334ec0b3efc1be251ced2556c72a1c00318798f381778f0f"
     },
     {
       "path": "library/explorer-core/engine/mockEvents.ts",
@@ -10914,7 +10923,7 @@
     },
     {
       "path": "library/explorer-core/engine/mockSwitches.ts",
-      "sha256": "96bb86db27731b6b2518c405d04c41ae822e829ab4b2f61b65eacc858a5cf7fb"
+      "sha256": "f96c23c6b3c9fa7f0f6c8e3a7693bc7036d1870a899042335e46bec6775cf487"
     },
     {
       "path": "library/explorer-core/engine/nameColor.test.ts",
@@ -10942,7 +10951,7 @@
     },
     {
       "path": "library/explorer-core/engine/protocol.ts",
-      "sha256": "3c63ad3a1230ecfe94690fa8830b25b82244235471fcabda9be0f3e612f27161"
+      "sha256": "c965e721a61a20aa23a8aaf3da51ad40f98ea5adae8a90f6d762e0e4f660227c"
     },
     {
       "path": "library/explorer-core/engine/requestIds.ts",
@@ -13298,7 +13307,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
-      "sha256": "4cc196f48ab9a3ba6a8ec409b3832f4002472acb017cab4692e049c30c4ec79b"
+      "sha256": "a977faab548313ec5145d99f9fc5d483a1d6ff7ae2d495aa7f0453c8202c0adb"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
@@ -14334,7 +14343,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "12f30de68b29f77f2a37faff1a5c0effbeb9aa21eb86d74fb69f68e6cf3c72fa"
+      "sha256": "0661aeb7ea2ceba3799846729ed31c7e4bdf3f0406c00b815a2bc5eb9d4b14cd"
     },
     {
       "path": "library/ui/apps/hud/features/settings/KeyBindingsTab.module.css",
@@ -14694,7 +14703,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/harness.tsx",
-      "sha256": "28a01598754da96fc3270171e5b24af93b2cd553dba90b89b37f3c6afe152038"
+      "sha256": "81c12fa7b10fdf2aff34b79ecac9ebc3c83183ead3c0845368b26572b8f5389e"
     },
     {
       "path": "library/ui/apps/hud/test/hintsButton.test.tsx",
@@ -14766,7 +14775,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/backpackStates.test.tsx",
-      "sha256": "c17eb846bb25e5f2edf626159cc98b0937502bfc5620923493b5fbdb8142d0b9"
+      "sha256": "1aaa190e1736d54c868d4300bec551df16ddc98774db01436e4497a5be1fd79c"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/bodyShape.test.tsx",
@@ -15170,7 +15179,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/wearables.test.tsx",
-      "sha256": "bde5ef9d50afd49e170c9da2f5984de6b06efe477e76d07af1f59b15a2c0d0a0"
+      "sha256": "f3c437edab1839e5a0c28e7d685b3506702633bb4c38c250f6e5841dae8e4ef0"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/welcome.test.tsx",

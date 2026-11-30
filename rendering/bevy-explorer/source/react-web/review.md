@@ -97,6 +97,13 @@ baseline needs the frozen clock. Its contract is tier-1, in `library/ui/apps/hud
 navigation, the reminder, the detail, share and jump), `eventsStore.test.ts` and
 `eventFormat.test.ts`; the bridge's requests are in `src/test/bridgeEvents.test.ts`.
 
+Not yet baselined: the Backpack's failed wearables page (`features/backpack/BackpackPage.tsx`:
+`Couldn't load your wearables` with Retry, while a page that loaded empty says the category has no
+items). `?mock=1&mockWearables=error` fails every page and `mockWearables=once` only the first, so
+Retry then loads the grid. Its contract is tier-1: `backpackStates.test.tsx` and
+`wearables.test.tsx` in `library/ui/apps/hud/test/hosted`; the bridge's answer is in
+`src/test/bridgeCatalog.test.ts`.
+
 Not yet baselined: the Credits balance (`features/credits`: the lobby's Credits button, which changes the `lobby`
 baseline in `?mock=1`, and the amount in the navigation bar's Shop panel). Its contract is tier-1:
 `library/ui/apps/hud/test/credits.test.tsx` and `shopPanel.test.tsx`.

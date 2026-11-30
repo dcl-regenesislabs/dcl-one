@@ -45,6 +45,41 @@ describe('backpack empty and loading states', () => {
   })
 })
 
+describe('backpack wearables that fail to load', () => {
+  it('says the wearables could not be loaded and offers Retry, not an empty category', () => {
+    const retry = vi.fn()
+    renderBackpack({ failed: true, retry })
+    expect(screen.getByText("Couldn't load your wearables")).toBeInTheDocument()
+    expect(screen.queryByText(/There are no items in this category/)).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Marketplace' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the skeleton, not the error, while Retry is in flight', () => {
+    renderBackpack({ failed: true, loading: true })
+    expect(screen.queryByText("Couldn't load your wearables")).toBeNull()
+    expect(document.querySelectorAll('[aria-busy="true"] > span')).toHaveLength(16)
+  })
+
+  it('a category that loaded with no items still says there are none, with no Retry', () => {
+    renderBackpack({ failed: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Hat' }))
+    expect(screen.getByText(/There are no items in this category\./)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('picking another slot while the page is failing asks for that category', () => {
+    const query = vi.fn()
+    const retry = vi.fn()
+    renderBackpack({ failed: true, query, retry })
+    query.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Hat' }))
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'hat', page: 0 }))
+    expect(retry).not.toHaveBeenCalled()
+  })
+})
+
 describe('backpack tabs', () => {
   it('switching tab clears the selected item', () => {
     const s = fakeSession()

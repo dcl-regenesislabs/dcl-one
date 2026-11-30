@@ -2261,6 +2261,9 @@ export interface CatalogPageMessage {
   catalog: CatalogKind
   items: Wearable[]
   total: number
+  /** The page could not be read (the catalyst request failed, or there is no player yet): its empty
+   *  `items` say nothing about the inventory. */
+  failed: boolean
   requestId: number
 }
 

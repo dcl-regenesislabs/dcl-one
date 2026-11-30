@@ -614,6 +614,8 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
   // Stateful so a home set from the map is the home the lobby and the map then show.
   const NO_MOCK_HOME = { realm: DEFAULT_REALM, parcel: { x: 0, y: 0 }, pinned: false, pinnable: true }
   let mockHome = NO_MOCK_HOME
+  // `?mockWearables=once` has failed its one wearables page.
+  let mockWearablesFailedOnce = false
   const mockNearbyMuted = new Set<string>([MOCK_NEARBY[1].address.toLowerCase()])
   // Stateful so markNotificationsRead persists across reopens (like the real service).
   const mockNow = 1_700_000_000_000
@@ -1326,7 +1328,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     }
     if (msg.kind === 'catalogQuery') {
       if (msg.catalog !== 'wearables') {
-        reply({ kind: 'catalogPage', catalog: msg.catalog, items: [], total: 0, requestId: msg.requestId })
+        reply({ kind: 'catalogPage', catalog: msg.catalog, items: [], total: 0, failed: false, requestId: msg.requestId })
+        return
+      }
+      // `?mockWearables=error` fails every page and `once` only the first, so its Retry loads the grid
+      const failMode = new URLSearchParams(location.search).get('mockWearables')
+      if (failMode === 'error' || (failMode === 'once' && !mockWearablesFailedOnce)) {
+        mockWearablesFailedOnce = true
+        setTimeout(() => reply({ kind: 'catalogPage', catalog: 'wearables', items: [], total: 0, failed: true, requestId: msg.requestId }), 600)
         return
       }
       let items = wardrobe().slice()
@@ -1340,7 +1349,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       else if (msg.orderBy === 'date' && dir > 0) items.reverse()
       const total = items.length
       const start = msg.page * msg.pageSize
-      reply({ kind: 'catalogPage', catalog: 'wearables', items: items.slice(start, start + msg.pageSize), total, requestId: msg.requestId })
+      reply({ kind: 'catalogPage', catalog: 'wearables', items: items.slice(start, start + msg.pageSize), total, failed: false, requestId: msg.requestId })
       return
     }
     if (msg.kind === 'giftingQuery') {

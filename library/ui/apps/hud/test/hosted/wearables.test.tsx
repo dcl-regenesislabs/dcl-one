@@ -28,11 +28,11 @@ describe('wearables domain', () => {
     act(() => h.session().backpack.query({ page: 0, pageSize: 16 }))
     const q = h.driver.last('catalogQuery') as { requestId: number }
     expect(q).toMatchObject({ kind: 'catalogQuery', catalog: 'wearables', page: 0 })
-    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [wearable('urn:hat'), wearable('urn:hair', true)], total: 42, requestId: q.requestId })
+    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [wearable('urn:hat'), wearable('urn:hair', true)], total: 42, failed: false, requestId: q.requestId })
     expect(h.session().backpack.list).toHaveLength(2)
     expect(h.session().backpack.total).toBe(42)
     // A stale (older requestId) page is ignored.
-    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [], total: 0, requestId: q.requestId - 1 })
+    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [], total: 0, failed: false, requestId: q.requestId - 1 })
     expect(h.session().backpack.list).toHaveLength(2)
     // Equipped set is decoupled from the grid (drives the per-category slots).
     h.driver.emit({ kind: 'wearables', equipped: [wearable('urn:mask', true)] })
@@ -53,7 +53,7 @@ describe('wearables domain', () => {
     await enterAsGuest(h)
     act(() => h.session().backpack.query({ page: 0, pageSize: 16 }))
     const q = h.driver.last('catalogQuery') as { requestId: number }
-    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [wearable('urn:hat')], total: 1, requestId: q.requestId })
+    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [wearable('urn:hat')], total: 1, failed: false, requestId: q.requestId })
     act(() => h.session().backpack.equip(['urn:hat']))
     expect(h.driver.last('equip')).toEqual({ kind: 'equip', urns: ['urn:hat'] })
     // Optimistic flip on the current page.
@@ -78,7 +78,7 @@ describe('wearables domain', () => {
     h.driver.emit({ kind: 'wearables', equipped: [hat] })
     act(() => h.session().backpack.query({ page: 0, pageSize: 16 }))
     const q = h.driver.last('catalogQuery') as { requestId: number }
-    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [shoes, pants], total: 2, requestId: q.requestId })
+    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [shoes, pants], total: 2, failed: false, requestId: q.requestId })
 
     // Equip shoes (different category) — no re-emit follows.
     act(() => h.session().backpack.equip(equipSetWith(h.session().backpack.equipped, shoes)))
@@ -109,7 +109,7 @@ describe('wearables domain', () => {
     // Loaded catalog page holds shirt + hat only — the outfit's boots live on another page.
     act(() => h.session().backpack.query({ page: 0, pageSize: 16 }))
     const q = h.driver.last('catalogQuery') as { requestId: number }
-    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [shirt, hat], total: 40, requestId: q.requestId })
+    h.driver.emit({ kind: 'catalogPage', catalog: 'wearables', items: [shirt, hat], total: 40, failed: false, requestId: q.requestId })
 
     // Equip the outfit — the session only dispatches; it no longer rebuilds the set client-side.
     act(() => h.session().backpack.equipOutfit(0))
@@ -134,5 +134,79 @@ describe('wearables domain', () => {
     act(() => h.session().backpack.equip(equipSetWith(h.session().backpack.equipped, hat)))
     expect(h.driver.last('equip')).toEqual({ kind: 'equip', urns: ['urn:shirt', 'urn:boots', 'urn:hat'] })
     expect(h.session().backpack.equipped.map((w) => w.urn)).toEqual(['urn:shirt', 'urn:boots', 'urn:hat'])
+  })
+
+  describe('a catalog page that fails to load', () => {
+    const page = (requestId: number, items: Wearable[], failed = false) =>
+      ({ kind: 'catalogPage', catalog: 'wearables', items, total: items.length, failed, requestId }) as const
+
+    it('reports the failure instead of an empty page, and Retry asks for the same page again', async () => {
+      const h = renderSession()
+      await enterAsGuest(h)
+      act(() => h.session().backpack.query({ page: 2, pageSize: 16, category: 'hat', orderBy: 'rarity', direction: 'desc' }))
+      const first = h.driver.last('catalogQuery')!
+      h.driver.emit(page(first.requestId, [], true))
+      expect(h.session().backpack.failed).toBe(true)
+      expect(h.session().backpack.loading).toBe(false)
+
+      act(() => h.session().backpack.retry())
+      const again = h.driver.last('catalogQuery')!
+      expect(again).toEqual({ ...first, requestId: again.requestId })
+      expect(again.requestId).toBeGreaterThan(first.requestId)
+      expect(h.session().backpack.loading).toBe(true)
+
+      h.driver.emit(page(again.requestId, [wearable('urn:hat')]))
+      expect(h.session().backpack.failed).toBe(false)
+      expect(h.session().backpack.list.map((w) => w.urn)).toEqual(['urn:hat'])
+    })
+
+    it('a Retry that fails again still reports the failure', async () => {
+      const h = renderSession()
+      await enterAsGuest(h)
+      act(() => h.session().backpack.query({ page: 0, pageSize: 16 }))
+      h.driver.emit(page(h.driver.last('catalogQuery')!.requestId, [], true))
+      act(() => h.session().backpack.retry())
+      h.driver.emit(page(h.driver.last('catalogQuery')!.requestId, [], true))
+      expect(h.session().backpack.failed).toBe(true)
+      expect(h.session().backpack.loading).toBe(false)
+      expect(h.session().backpack.list).toEqual([])
+    })
+
+    it('an empty page that loaded is not a failure', async () => {
+      const h = renderSession()
+      await enterAsGuest(h)
+      act(() => h.session().backpack.query({ page: 0, pageSize: 16, category: 'hat' }))
+      h.driver.emit(page(h.driver.last('catalogQuery')!.requestId, []))
+      expect(h.session().backpack.failed).toBe(false)
+      expect(h.session().backpack.list).toEqual([])
+    })
+
+    it('a failure answering a query the user has already left is ignored', async () => {
+      const h = renderSession()
+      await enterAsGuest(h)
+      act(() => h.session().backpack.query({ page: 0, pageSize: 16, category: 'hat' }))
+      const hat = h.driver.last('catalogQuery')!
+      // Another category is picked while the hat page is still in flight.
+      act(() => h.session().backpack.query({ page: 0, pageSize: 16, category: 'feet' }))
+      const feet = h.driver.last('catalogQuery')!
+      h.driver.emit(page(feet.requestId, [{ ...wearable('urn:boots'), category: 'feet' }]))
+      h.driver.emit(page(hat.requestId, [], true))
+      expect(h.session().backpack.failed).toBe(false)
+      expect(h.session().backpack.list.map((w) => w.urn)).toEqual(['urn:boots'])
+    })
+
+    it('a new category after a failure loads it and clears the failure', async () => {
+      const h = renderSession()
+      await enterAsGuest(h)
+      act(() => h.session().backpack.query({ page: 0, pageSize: 16, category: 'hat' }))
+      h.driver.emit(page(h.driver.last('catalogQuery')!.requestId, [], true))
+      act(() => h.session().backpack.query({ page: 0, pageSize: 16, category: 'feet' }))
+      // Retry now asks for the category on screen, not the one that failed.
+      act(() => h.session().backpack.retry())
+      expect(h.driver.last('catalogQuery')).toMatchObject({ category: 'feet' })
+      h.driver.emit(page(h.driver.last('catalogQuery')!.requestId, [{ ...wearable('urn:boots'), category: 'feet' }]))
+      expect(h.session().backpack.failed).toBe(false)
+      expect(h.session().backpack.list.map((w) => w.urn)).toEqual(['urn:boots'])
+    })
   })
 })

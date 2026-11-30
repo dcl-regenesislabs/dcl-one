@@ -4,7 +4,7 @@
 // grid, and a right-hand detail panel. Wearables + Emotes tabs. Data via the bridge relay
 // of fetchWearablesPage; equipping goes back through setAvatar.
 
-import { Button, KeyCap, MaskIcon, Skeleton, Spinner } from '@dcl/one-ui'
+import { Button, EmptyState, KeyCap, MaskIcon, Skeleton, Spinner } from '@dcl/one-ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chip, ColorPicker, HintsButton, OptionMenu, Pager, SearchField, Tabs, WearableCard, showConfirm, rarityPanel, rarityTile, type Rarity, type TabItem, NameSeal } from '../../design'
 import allIcon from '../../assets/category-icons/all.png'
@@ -811,6 +811,15 @@ export function BackpackPage({
                     <div className={styles.grid} aria-busy="true">
                       {Array.from({ length: PAGE_SIZE }, (_, i) => <Skeleton tone="sweep" key={i} className={styles.skeleton} />)}
                     </div>
+                  ) : backpack.failed ? (
+                    <EmptyState
+                      className={styles.emptyState}
+                      variant="inline"
+                      tone="error"
+                      title="Couldn't load your wearables"
+                      subtitle="Please try again in a moment."
+                      actions={[{ label: 'Retry', onClick: backpack.retry }]}
+                    />
                   ) : pageItems.length === 0 ? (
                     <EmptyResults search={searchDebounced !== ''} />
                   ) : (

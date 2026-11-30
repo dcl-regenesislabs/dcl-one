@@ -41,19 +41,19 @@ function TypeCheckbox({
   )
 }
 
-type Option = readonly [value: string, label: string]
+type Option<T extends string = string> = readonly [value: T, label: string]
 
 /** One choice of several, in the Status filter's radios. */
-function RadioGroup({
+function RadioGroup<T extends string>({
   label,
   value,
   options,
   onChange
 }: {
   label: string
-  value: string
-  options: readonly Option[]
-  onChange: (v: string) => void
+  value: T
+  options: readonly Option<T>[]
+  onChange: (v: T) => void
 }) {
   const name = useId()
   return (
@@ -65,6 +65,27 @@ function RadioGroup({
         </label>
       ))}
     </div>
+  )
+}
+
+export function ShopStatusFilter({
+  status,
+  onChange
+}: {
+  status: FilterStatus
+  onChange: (status: FilterStatus) => void
+}) {
+  return (
+    <RadioGroup<FilterStatus>
+      label={t('filter.status')}
+      value={status}
+      onChange={onChange}
+      options={[
+        ['all', t('filter.statusAll')],
+        ['on_sale', t('filter.onSale')],
+        ['not_for_sale', t('filter.notForSale')]
+      ]}
+    />
   )
 }
 
@@ -148,7 +169,6 @@ export function ShopCatalogueFilters(props: ShopCatalogueFiltersProps) {
     ['simple', t('filter.emotePlayOnce')],
     ['loop', t('filter.emoteLoop')]
   ]
-  const statusName = useId()
   const min = priceMin && !Number.isNaN(Number(priceMin)) ? Number(priceMin) : undefined
   const max = priceMax && !Number.isNaN(Number(priceMax)) ? Number(priceMax) : undefined
   const [drag, setDrag] = useState<{ min?: number; max?: number }>({})
@@ -338,25 +358,7 @@ export function ShopCatalogueFilters(props: ShopCatalogueFiltersProps) {
             onToggle={() => setOpenStatus((o) => !o)}
             summary={statusSummary}
           >
-            <div role="radiogroup" aria-label={t('filter.status')}>
-              {(
-                [
-                  ['all', t('filter.statusAll')],
-                  ['on_sale', t('filter.onSale')],
-                  ['not_for_sale', t('filter.notForSale')]
-                ] as [FilterStatus, string][]
-              ).map(([value, label]) => (
-                <label key={value} className={styles.filter_radio}>
-                  <input
-                    type="radio"
-                    name={statusName}
-                    checked={status === value}
-                    onChange={() => props.onStatus(value)}
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
+            <ShopStatusFilter status={status} onChange={props.onStatus} />
           </ShopFilterSection>
           <hr className={styles.filter_divider} />
         </>

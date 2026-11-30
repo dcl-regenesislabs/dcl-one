@@ -36,3 +36,9 @@ export {
   ShopCreatorBadge
 } from './ShopCollection'
 export { ShopFavoriteLists, ShopFavoritesView, ShopSavedItems } from './ShopFavorites'
+export {
+  ShopInventoryBids,
+  ShopInventoryFilters,
+  ShopInventoryGrid,
+  ShopInventorySearch
+} from './ShopInventory'

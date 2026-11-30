@@ -49,9 +49,10 @@ the size limit, cut short, nested too deep, undecodable, or that does not fit th
 for scene host frames (`dcl_deno_ipc::HOST_FRAME_BUDGET_BYTES`, shared by every host), ends that
 host's connection, which the engine handles as a lost sidecar. So does opening more reply channels
 than a host may hold: a channel counts until the engine drops its sender, whatever the host says,
-so engine code that keeps senders drops the closed ones. The host itself ends a scene that holds
-more than its own share (`dcl_deno_ipc::MAX_SCENE_IPC_CHANNELS`), so an honest host loses one
-scene, not its connection; only the per-host limit is the engine's. A response for a scene the
+so engine code that keeps senders drops the closed ones. The host ends a scene before its
+response exceeds the per-scene or shared reply-channel limit, leaving capacity for system API
+requests. The host releases that capacity only after the engine acknowledges the close.
+A response for a scene the
 host was not given, a `SystemApi` message from a host running no system scene, or IPC data from a
 host is dropped and counted (`dcl_deno_ipc::rejected_host_messages`), with one warning per
 connection. `crates/dcl_deno_ipc/src/engine_ipc_tests.rs`

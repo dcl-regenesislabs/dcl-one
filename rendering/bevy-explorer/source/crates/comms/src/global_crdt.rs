@@ -2105,41 +2105,53 @@ mod tests {
     }
 
     /// A message handled in the frame a scene subscribes reaches its queue and is counted on its
-    /// root.
+    /// root, for the string bus, the binary bus and the topic inbox.
     #[test]
     fn a_scene_receives_messages_from_the_frame_it_subscribes() {
         use crate::scene_rooms::test_support::spawn_client_room;
         let (mut app, context) = presence_app();
         let (room, _) = spawn_client_room(&mut app, "bafyscene", context);
+        let (bus, mut bus_rx) = RpcStreamSender::<String>::channel();
+        let (binary, mut binary_rx) = RpcStreamSender::<(String, Vec<u8>)>::channel();
         let (topics, mut topics_rx) = RpcStreamSender::<(String, Vec<u8>)>::channel();
         let scene = app
             .world_mut()
             .spawn(crate::scene_messages::SceneMessagesDelivered::default())
             .id();
-        app.world_mut().send_event(RpcCallEvent {
-            origin: RpcOrigin::Scene {
-                entity: scene,
-                hash: "bafyscene".into(),
-            },
-            call: RpcCall::SubscribeSceneTopics { sender: topics },
-        });
-        let frame = presentation_state_frame();
-        queue_presenter_message(
-            &app,
-            context,
-            room,
-            "presentation-bot:session",
-            "bafyscene",
-            frame.clone(),
-        );
+        for call in [
+            RpcCall::SubscribeMessageBus { sender: bus },
+            RpcCall::SubscribeBinaryBus { sender: binary },
+            RpcCall::SubscribeSceneTopics { sender: topics },
+        ] {
+            app.world_mut().send_event(RpcCallEvent {
+                origin: RpcOrigin::Scene {
+                    entity: scene,
+                    hash: "bafyscene".into(),
+                },
+                call,
+            });
+        }
+        let topic_frame = presentation_state_frame();
+        let mut string_frame = vec![CommsMessageType::String as u8];
+        string_frame.extend_from_slice(b"hello");
+        let binary_frame = vec![CommsMessageType::Binary as u8, 7, 8, 9];
+        for (identity, frame) in [
+            ("presentation-bot:session", topic_frame.clone()),
+            ("authoritative-server", string_frame),
+            ("authoritative-server", binary_frame.clone()),
+        ] {
+            queue_presenter_message(&app, context, room, identity, "bafyscene", frame);
+        }
         app.update();
-        assert_eq!(topics_rx.try_recv().unwrap().1, frame[1..].to_vec());
+        assert_eq!(topics_rx.try_recv().unwrap().1, topic_frame[1..].to_vec());
+        assert!(bus_rx.try_recv().unwrap().contains("hello"));
+        assert_eq!(binary_rx.try_recv().unwrap().1, binary_frame[1..].to_vec());
         assert_eq!(
             app.world()
                 .get::<crate::scene_messages::SceneMessagesDelivered>(scene)
                 .unwrap()
                 .0,
-            1
+            3
         );
     }
 

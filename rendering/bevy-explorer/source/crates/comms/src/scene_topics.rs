@@ -3,7 +3,10 @@
 
 use bevy::{ecs::system::SystemParam, prelude::*};
 use bevy_console::ConsoleCommand;
-use common::rpc::{RpcCall, RpcCallEvent, RpcOrigin, RpcStreamSender};
+use common::{
+    rpc::{RpcCall, RpcCallEvent, RpcOrigin, RpcStreamSender},
+    sets::SceneSets,
+};
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 use dcl_types::{CommsMessageType, MAX_TOPIC_MESSAGE_BYTES};
 
@@ -56,7 +59,9 @@ impl Plugin for SceneTopicsRoutingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SceneMessageTraffic>().add_systems(
             Update,
-            subscribe_scene_queues.before(crate::global_crdt::process_transport_updates),
+            subscribe_scene_queues
+                .in_set(SceneSets::Input)
+                .before(crate::global_crdt::process_transport_updates),
         );
     }
 }

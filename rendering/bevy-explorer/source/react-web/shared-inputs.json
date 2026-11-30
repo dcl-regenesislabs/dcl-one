@@ -5871,6 +5871,14 @@
           "kind": "regular"
         },
         {
+          "name": "ShopBuyStatus.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopBuyStatus.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopCartDrawer.module.css",
           "kind": "regular"
         },
@@ -6048,6 +6056,59 @@
         },
         {
           "name": "wallet-account.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/ui/apps/shop/assets",
+      "entries": [
+        {
+          "name": "all.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "buy-nfts-status-page-stars-bottom.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "buy-nfts-status-page-stars-top.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "cart",
+          "kind": "directory"
+        },
+        {
+          "name": "cart.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "credits-icon",
+          "kind": "directory"
+        },
+        {
+          "name": "external.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "modal",
+          "kind": "directory"
+        },
+        {
+          "name": "names",
+          "kind": "directory"
+        },
+        {
+          "name": "sound-on.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "stage.jpg",
+          "kind": "regular"
+        },
+        {
+          "name": "stop.svg",
           "kind": "regular"
         }
       ]
@@ -15407,6 +15468,14 @@
       "sha256": "db01b590c166c08b4010b068b024b5e3501d02abf60d71efb27bf64f65410557"
     },
     {
+      "path": "library/ui/apps/shop/ShopBuyStatus.module.css",
+      "sha256": "8d8a75d5cbd8cd227ceae12ee7446fc009a7be0f158586c8256da31009041460"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "sha256": "939f97cf00feb6fa69daa572272d284405c887d9f7d57a46e6a88b59dff0f84e"
+    },
+    {
       "path": "library/ui/apps/shop/ShopCartDrawer.module.css",
       "sha256": "9910c38851d75c8a3c1d821b66f3e872880ec3f5e9ee1abf3309ae10e9e35780"
     },
@@ -15467,8 +15536,16 @@
       "sha256": "c5b923eab580adc715a2792e88a3b6a94a6d7013d3dcd8c7eb9bf3cbfede7bb4"
     },
     {
+      "path": "library/ui/apps/shop/assets/buy-nfts-status-page-stars-bottom.svg",
+      "sha256": "922fc64b03c505c3cf559a5623165170ebcfef5d008848e90b3c5c6cf9e160a0"
+    },
+    {
+      "path": "library/ui/apps/shop/assets/buy-nfts-status-page-stars-top.svg",
+      "sha256": "9708aae52639e2ca2c3dba8a0ad3b78609718ba7868a8c850a6cdfb8c370bc74"
+    },
+    {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "093a99b0b729dcc66e1ff4d09ca1c6c824c9f45ae92f436d8426579e1fbfe901"
+      "sha256": "94c0c245dbf27f78ea35e29f311cc3ee5afa9caeea8aa74c07193a64ab363dec"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -54058,6 +54135,36 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "to": "library/ui/apps/shop/ShopBuyStatus.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "to": "library/ui/apps/shop/ShopBuyStatus.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "to": "library/ui/apps/shop/ShopBuyStatus.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopCartDrawer.tsx",
       "to": "library/shop/discovery/lib/rarity.ts",
       "kind": "native:runtime"
@@ -54310,6 +54417,21 @@
     {
       "from": "library/ui/apps/shop/ShopSearch.tsx",
       "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopBuyStatus.tsx",
       "kind": "test:runtime"
     },
     {
@@ -72229,6 +72351,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopBuyStatus.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopCartDrawer.tsx",
       "kind": "type"
     },
@@ -79440,6 +79567,36 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
       "to": "library/ui/apps/hud/test/browser/saved-outfits.tsx",
+      "kind": "test:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/buy-nfts-status-page-stars-bottom.svg",
+      "kind": "native:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/buy-nfts-status-page-stars-bottom.svg",
+      "kind": "production:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/buy-nfts-status-page-stars-bottom.svg",
+      "kind": "test:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/buy-nfts-status-page-stars-top.svg",
+      "kind": "native:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/buy-nfts-status-page-stars-top.svg",
+      "kind": "production:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/buy-nfts-status-page-stars-top.svg",
       "kind": "test:asset"
     },
     {

@@ -2,7 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useCreatorProfile, useProfiles } from "../hooks";
-import { invalidateShopQueries } from "../query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { rememberProfiles } from "./profileCache";
 
 const A = "0x4e9c4a2502fdf71e93ed8ed6ca9ddbd891d6f295";

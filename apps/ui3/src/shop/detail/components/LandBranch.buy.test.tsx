@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BOOK } from "@shop/payment/fixtures";
 import type { EvmAddress } from "@shop/model/address";
 import { catalogClient, fixtureHost, RESELLER, ShopHarness } from "../../discovery/fixtures";
-import { invalidateShopQueries, peekShopQuery } from "../../discovery/query";
+import { invalidateShopQueries, peekShopQuery } from "@shop/discovery/queryCache";
 import { APPROVAL_STILL_PENDING, TxPendingError } from "../../market/lib/tx";
 import type { Trade } from "../../market/lib/trades";
 import { buyTradeWithMana, executeLegacyOrder } from "../../market/purchase/executeOrder";

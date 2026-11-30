@@ -1,7 +1,7 @@
 // from: shop@2d3bf62:app/src/pages/OutfitDetail.tsx, app/src/pages/OutfitDetail.styles.ts,
 //       app/src/hooks/useOutfits.ts (useOutfitItems, useOutfitCart), app/src/lib/outfits.ts (classifyOutfitItem)
 
-import { ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
+import { ShopIndexNotice as IndexNotice, useShopQuery } from "@dcl/one-ui";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 
@@ -29,7 +29,7 @@ import { categoryIcon, genderIcon } from "../lib/itemIcons";
 import { isWearable, playingEmote } from "@shop/discovery/lib/outfit";
 import { rarityColor, rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { detailRouteFor } from "../lib/routes";
-import { useShopQuery } from "../query";
+
 import { classifyOutfitItem, fetchOutfit, isListingUnavailable, outfitItemKey, outfitRadialGradient, thumbnailUrl, type Outfit, type OutfitItemState } from "./outfits";
 import "./outfitdetail.css";
 import { listingTypeFor } from "@shop/market/access-rule";

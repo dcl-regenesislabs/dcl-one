@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import SuggestedForYouRow from "../components/SuggestedForYouRow";
 import { catalogClient, ShopHarness } from "../fixtures";
-import { invalidateShopQueries } from "../query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { fetchRemoteFlags, parseRemoteFlags, primeRemoteFlags, readRemoteFlags, refreshRemoteFlags, REMOTE_FLAG, remoteFlagVariant, useRemoteFlag } from "./remoteFlags";
 
 type FlagsWindow = Window & { __SHOP_FEATURE_FLAGS__?: string };

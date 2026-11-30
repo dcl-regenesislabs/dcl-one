@@ -3,7 +3,7 @@
 import { fetchShopItems, fetchTrendingItems, type Opts } from "@shop/discovery/api";
 import { shopFlags } from "../flags";
 import { remoteFlagsPrimed } from "../lib/remoteFlags";
-import { prefetchShopQuery } from "../query";
+import { prefetchShopQuery } from "@shop/discovery/queryCache";
 import { shopReadsAfter } from "../reads";
 
 export const readListings = (opts: Opts) => fetchShopItems({ first: 12, sortBy: "newest", listingType: "primary" }, opts);

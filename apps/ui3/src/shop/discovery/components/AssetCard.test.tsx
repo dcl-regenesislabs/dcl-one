@@ -10,7 +10,7 @@ import { shopCart } from "../../cart/store";
 import { catalogRow, CREATOR, fixtureHost, PRIMARY_WEARABLE, ShopHarness, type SessionKind } from "../fixtures";
 import { toCatalogItem, type CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { rarityCardPalette, rarityColor } from "@shop/discovery/lib/rarity";
-import { invalidateShopQueries } from "../query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { ShopWalletProvider } from "../../wallet/context";
 import AssetCard, { CardCreator } from "./AssetCard";
 import CategoryFlap from "./CategoryFlap";

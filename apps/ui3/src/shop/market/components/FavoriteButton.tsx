@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 
 import Icon from "../../discovery/components/Icon";
 import { pdpText } from "../../detail/copy";
-import { useShopQuery } from "../../discovery/query";
+import { useShopQuery } from "@dcl/one-ui";
 import { useShopWallet } from "../../wallet/context";
 import { shopClient } from "../../api/host";
 import { fetchCatalogByIds } from "@shop/market/lib/catalog";

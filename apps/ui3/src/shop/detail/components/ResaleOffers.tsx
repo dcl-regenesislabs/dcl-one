@@ -1,7 +1,7 @@
 // from: shop@94584a5c:app/src/components/ResellersModal/ResellersModal.tsx (the resale list, its sort and paging,
 //       the seller and mint number resolved for the visible rows only, the classic-order section)
 
-import { ShopManaMark, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
+import { ShopManaMark, ShopIndexNotice as IndexNotice, useShopQuery } from "@dcl/one-ui";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 
@@ -11,7 +11,7 @@ import type { UnifiedListing } from "@shop/discovery/api";
 import { ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
 import { tokenRoute } from "../../discovery/lib/routes";
-import { useShopQuery } from "../../discovery/query";
+
 
 import { useListingsFreshness } from "../../discovery/hooks";
 import { fetchResaleTokenInfos, type ClassicOrder } from "@shop/detail/api";

@@ -5,7 +5,7 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router";
 import { rarityDescription } from "@shop/discovery/lib/rarity";
-import { ShopCard } from "@dcl/one-ui";
+import { ShopCard, useShopQuery, useThumbnailPublicBase } from "@dcl/one-ui";
 
 import { CardLink, DetailItem } from "./CardLink";
 import { shopCartDrawer } from "@shop/cart/drawer";
@@ -32,8 +32,8 @@ import Icon from "./Icon";
 import CategoryFlap from "./CategoryFlap";
 import PriceTag, { formatCredits, formatCreditsFull } from "./PriceTag";
 import SaleTag from "./SaleTag";
-import { useShopQuery } from "../query";
-import { useThumbnailPublicBase } from "@dcl/one-ui";
+
+
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import coin from "./assets/credits-coin.svg?url";

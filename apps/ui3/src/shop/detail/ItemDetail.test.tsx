@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { GeneralMana, GeneralPolygonMana } from "@dcl/one-ui";
 import { shopCart } from "../cart/store";
-import { invalidateShopQueries } from "../discovery/query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { COLLECTION, ITEM_ID, ITEM_META, RESALE_WEARABLE, RESELLER, ShopHarness, TOKEN_ID, catalogClient, catalogTransport, defaultAnswers, fixtureHost, type CatalogAnswers, type CatalogScenario, type SessionKind } from "../discovery/fixtures";
 import type { TransportRequest } from "@shop/api/signer";
 import { encodeTokenId } from "@shop/detail/lib/token-id";

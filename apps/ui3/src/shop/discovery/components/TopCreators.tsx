@@ -11,7 +11,7 @@ import { fetchShopTopCreators } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
 import { railGeometry, railPageFromGeometry, scrollRailToPage } from "../lib/pagedRail";
 import { avatarBackgroundColor, selectTopCreators, type CreatorProfile, type TopCreator } from "../lib/topCreators";
-import { useShopQuery } from "../query";
+import { useShopQuery } from "@dcl/one-ui";
 import carouselArrow from "../icons/carousel-arrow.svg?url";
 import "./rail.css";
 import "./topcreators.css";

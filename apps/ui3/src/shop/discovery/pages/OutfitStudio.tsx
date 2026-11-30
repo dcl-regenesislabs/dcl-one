@@ -18,7 +18,8 @@ import PriceTag, { formatCreditsFull } from "../components/PriceTag";
 import { useSeo } from "../hooks";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { isWearable, playingEmote } from "@shop/discovery/lib/outfit";
-import { invalidateShopQueries, primeShopQuery, useShopQuery } from "../query";
+import { useShopQuery } from "@dcl/one-ui";
+import { invalidateShopQueries, primeShopQuery } from "@shop/discovery/queryCache";
 import {
   DEFAULT_OUTFIT_GRADIENT,
   MAX_OUTFIT_ITEMS,

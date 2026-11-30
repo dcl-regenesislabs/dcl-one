@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CREATOR, ShopHarness } from "../../discovery/fixtures";
-import { invalidateShopQueries } from "../../discovery/query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { DetailCollection, DetailCreator } from "./DetailBadges";
 
 const FACE = "https://profile-images.example/face.png";

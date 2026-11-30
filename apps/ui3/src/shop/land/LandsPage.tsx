@@ -37,7 +37,7 @@ import LandPriceChart from "./LandPriceChart";
 import { daysByPeriod, PERIOD_LABEL, PERIOD_OPTIONS } from "./rentals";
 import { nearestTile } from "@shop/land/tiles";
 import { fetchTiles, MapNotReadyError, type TilesResult } from "./tiles";
-import { peekShopQuery } from "../discovery/query";
+import { peekShopQuery } from "@shop/discovery/queryCache";
 import { useResource } from "./useResource";
 import "./land.css";
 import "./lands.css";

@@ -16,7 +16,7 @@ import { decidePreviewDevice } from "../lib/previewDevice";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchWearableRules, keepEquipped, sharedEntityBase } from "../lib/wearable-rules";
 import { fetchEmoteClipUrl } from "../lib/emoteBase64";
-import { useShopQuery } from "../../discovery/query";
+import { useShopQuery } from "@dcl/one-ui";
 import { REMOTE_FLAG, useRemoteFlagState } from "../../discovery/lib/remoteFlags";
 
 // The Explorer draws the preview itself and announces it before it is ready (bevy-host.ts).

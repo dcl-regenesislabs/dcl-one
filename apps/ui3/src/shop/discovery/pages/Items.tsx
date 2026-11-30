@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 
-import { Button, Pager, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
+import { Button, Pager, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice, useInfiniteShopQuery, useShopQuery } from "@dcl/one-ui";
 import { SHOP_BASE } from "@shop/route-aliases";
 import AssetCard from "../components/AssetCard";
 import Filters from "../components/Filters";
@@ -24,7 +24,7 @@ import { itemsPageIndex, itemsPageRequest, type ItemsFilterState } from "@shop/d
 import { listingKey } from "../lib/listingKey";
 import { RARITIES, rarityLabel } from "@shop/discovery/lib/rarity";
 import { NAMES_ROUTE } from "../lib/routes";
-import { useInfiniteShopQuery, useShopQuery } from "../query";
+
 import searchEmpty from "./assets/search-empty.svg?url";
 import "../components/browselayout.css";
 import "./items.css";

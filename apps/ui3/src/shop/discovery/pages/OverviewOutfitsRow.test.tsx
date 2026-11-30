@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PRIMARY_WEARABLE, ShopHarness, type CatalogAnswers } from "../fixtures";
-import { invalidateShopQueries } from "../query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import OverviewOutfitsRow, { orderOutfitsByRecency } from "./OverviewOutfitsRow";
 
 beforeEach(() => {

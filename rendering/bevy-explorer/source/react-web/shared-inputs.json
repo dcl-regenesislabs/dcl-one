@@ -1123,6 +1123,10 @@
         {
           "name": "lib",
           "kind": "directory"
+        },
+        {
+          "name": "queryCache.ts",
+          "kind": "regular"
         }
       ]
     },
@@ -6337,6 +6341,14 @@
         {
           "name": "ui",
           "kind": "directory"
+        },
+        {
+          "name": "useShopQuery.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "useShopQuery.ts",
+          "kind": "regular"
         },
         {
           "name": "wallet-account.ts",
@@ -12091,6 +12103,10 @@
       "sha256": "ba08000ec81371e0486919c69af7495458467b1514cdd4171d281f0a68cd6671"
     },
     {
+      "path": "library/shop/discovery/queryCache.ts",
+      "sha256": "71ca989d367fdbe1694e10232665a810f66b8818b9b26bb9e1287e57424a7f26"
+    },
+    {
       "path": "library/shop/model/chain.ts",
       "sha256": "ee760324f036a8080bf5156a064db76f2d9382585b1d06b26c74e5f14ce42001"
     },
@@ -16060,7 +16076,11 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "80b0ae51389a7bbf2193c0fedbd2a6c4f5650587e27da496211587483afcc310"
+      "sha256": "d65f6e86f9ec75efb7fd867a045040a69cfa84bce95818ab26a57490a188b844"
+    },
+    {
+      "path": "library/ui/apps/shop/useShopQuery.ts",
+      "sha256": "efa99cb77ed7cf6f5b19b15f4db1f6afa8fc442dd93a99d2711f0a0b3c287707"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -56230,6 +56250,36 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/useShopQuery.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/useShopQuery.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/useShopQuery.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/useShopQuery.ts",
+      "to": "library/shop/discovery/queryCache.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/useShopQuery.ts",
+      "to": "library/shop/discovery/queryCache.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/useShopQuery.ts",
+      "to": "library/shop/discovery/queryCache.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/sites/CopyAddress.tsx",
       "to": "library/ui/apps/sites/CopyAddress.module.css",
       "kind": "native:runtime"
@@ -71921,6 +71971,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/discovery/queryCache.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/model/chain.ts",
       "kind": "type"
     },
@@ -74252,6 +74307,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/index.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/useShopQuery.ts",
       "kind": "type"
     },
     {

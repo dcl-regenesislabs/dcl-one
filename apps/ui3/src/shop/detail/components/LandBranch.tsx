@@ -10,7 +10,7 @@
 // components/Table/{TableContainer,TableContent}/*.tsx; icons vendored from webapp/src/images into landbranch-assets/.
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
-import { ShopManaMark } from "@dcl/one-ui";
+import { ShopManaMark, useShopQuery } from "@dcl/one-ui";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { QueryClientContext } from "@tanstack/react-query";
@@ -34,7 +34,7 @@ import { parseManaWei, type ManaWei } from "@shop/model/money";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { shopPath } from "@shop/route-pages";
 import { useProfile, useSeo } from "../../discovery/hooks";
-import { useShopQuery } from "../../discovery/query";
+
 import { useManaRate } from "../../credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
 import { useShopWallet } from "../../wallet/context";

@@ -7,7 +7,7 @@ import { useState, type ReactNode } from "react";
 import { useLoaderData } from "react-router";
 
 import { SHOP_DEFAULT_TITLE, shopDocumentTitle } from "@web-core/shop-document";
-import { primeShopQuery, resetShopQueries } from "@ui/shop/discovery/query";
+import { primeShopQuery, resetShopQueries } from "@shop/discovery/queryCache";
 import type { ShopPageId } from "@shop/route-pages";
 
 import { primeDappsFlags } from "@/data/lib/feature-flags.browser";

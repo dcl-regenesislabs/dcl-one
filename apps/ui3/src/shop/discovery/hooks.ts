@@ -12,7 +12,7 @@ import { readMirrorFreshness, type IndexFreshness } from "@shop/discovery/freshn
 import { fetchCampaign, type Campaign } from "./lib/contentful";
 import { fetchCampaignContracts } from "./lib/campaign";
 import { isSaleActive, saleTimeLeft, type SaleInfo } from "@shop/discovery/lib/sale";
-import { useShopQuery } from "./query";
+import { useShopQuery } from "@dcl/one-ui";
 import { cachedProfile, rememberProfiles } from "./lib/profileCache";
 import { shopClient } from "../api/host";
 

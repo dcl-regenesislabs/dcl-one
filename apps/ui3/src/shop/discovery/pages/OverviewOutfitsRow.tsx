@@ -15,7 +15,7 @@ import Icon from "../components/Icon";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { railGeometry, railPageFromGeometry, scrollRailToPage } from "../lib/pagedRail";
-import { useShopQuery } from "../query";
+import { useShopQuery } from "@dcl/one-ui";
 import carouselArrow from "../icons/carousel-arrow.svg?url";
 import { shopClient } from "../../api/host";
 import "../components/rail.css";

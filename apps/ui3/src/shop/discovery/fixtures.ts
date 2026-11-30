@@ -19,7 +19,7 @@ import type { ShopWalletHost } from "../wallet/session";
 import type { ShopTransport, TransportRequest } from "@shop/api/signer";
 import { BOOK, ITEM, TOKEN } from "@shop/payment/fixtures";
 import type { UnifiedListingRaw } from "@shop/discovery/api";
-import { resetShopQueries } from "./query";
+import { resetShopQueries } from "@shop/discovery/queryCache";
 import { primeRemoteFlags } from "./lib/remoteFlags";
 import type { RawCollectionItem } from "@shop/discovery/lib/catalogItem";
 import { setShopClient } from "../api/host";

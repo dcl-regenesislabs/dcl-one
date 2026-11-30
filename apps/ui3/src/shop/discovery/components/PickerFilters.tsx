@@ -10,7 +10,7 @@ import { shortAddress } from "@shop/model/address";
 import { fetchCollection, searchCollections, searchCreators } from "@shop/discovery/api";
 import { useProfiles } from "../hooks";
 import { t } from "@shop/discovery/intl";
-import { useShopQuery } from "../query";
+import { useShopQuery } from "@dcl/one-ui";
 import { loadTopCreators } from "./TopCreators";
 import Icon from "./Icon";
 import styles from "./PickerFilters.module.css";

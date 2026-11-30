@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { AvatarStatus } from "../../../wearable-preview/avatar";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
-import { invalidateShopQueries } from "../../discovery/query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import ItemPreview from "./ItemPreview";
 
 type PreviewProps = { base?: string; outfit?: { wearables?: string[] }; outfitPending?: boolean; onStatus?: (s: AvatarStatus) => void };

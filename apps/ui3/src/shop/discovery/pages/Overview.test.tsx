@@ -11,7 +11,7 @@ import { fetchShopItems } from "@shop/discovery/api";
 import { setShopClient } from "../../api/host";
 import { catalogClient, PRIMARY_WEARABLE, RESALE_WEARABLE, saleWearable, ShopHarness, type CatalogAnswers, type CatalogScenario, type SessionKind } from "../fixtures";
 import { primeRemoteFlags } from "../lib/remoteFlags";
-import { invalidateShopQueries } from "../query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { shopReadsAfter } from "../reads";
 import Overview from "./Overview";
 import { prefetchOverviewRails } from "./overviewRails";

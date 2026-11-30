@@ -14,7 +14,15 @@ export { ShopFilterBar, ShopOpenFilters, type ShopFilterChip } from './ShopFilte
 export { ShopLoadMore } from './ShopLoadMore'
 export { ShopIndexNotice } from './ShopIndexNotice'
 export { ShopCatalogueFilters, type ShopCatalogueFiltersProps } from './ShopCatalogueFilters'
-export { ShopCategoryFilter, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink, ShopFilterSection, ShopFilterSidebar, ShopRarityFilter } from './ShopCategoryFilter'
+export {
+  ShopCategoryFilter,
+  ShopCategoryActions,
+  ShopCategoryButton,
+  ShopCategoryLink,
+  ShopFilterSection,
+  ShopFilterSidebar,
+  ShopRarityFilter
+} from './ShopCategoryFilter'
 export { ShopCreditMark } from './ShopCreditMark'
 export { ShopCreditsAmount, ShopManaAmount } from './ShopCurrencyAmount'
 
@@ -22,3 +30,4 @@ export { ShopBuyStatus, type ShopBuyStatusState } from './ShopBuyStatus'
 export { ShopNotFoundView } from './ShopNotFoundView'
 export { ShopPurchaseReceipt } from './ShopPurchaseReceipt'
 export { ShopConfetti, ShopJumpInIcon } from './ShopCelebration'
+export { useInfiniteShopQuery, useShopQuery } from './useShopQuery'

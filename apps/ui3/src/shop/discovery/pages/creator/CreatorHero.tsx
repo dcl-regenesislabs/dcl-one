@@ -8,7 +8,7 @@ import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchStore, LINK_TYPES, type LinkType } from "../../../seller/lib/store";
 import { useShopWallet } from "../../../wallet/context";
 import { useProfile } from "../../hooks";
-import { useShopQuery } from "../../query";
+import { useShopQuery } from "@dcl/one-ui";
 import { getAvatarBackgroundColor, getDisplayName } from "@web-core/profile/avatarColor";
 import defaultCover from "./default-cover.jpeg?url";
 import discordIcon from "./icon-discord.svg?url";

@@ -13,9 +13,9 @@ import { shortAddress } from "@shop/model/address";
 import { ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
 import { tokenRoute } from "../../discovery/lib/routes";
-import { useShopQuery } from "../../discovery/query";
+import { useShopQuery, Pager } from "@dcl/one-ui";
 import { useProfiles, type CreatorProfile } from "../../discovery/hooks";
-import { Pager } from "@dcl/one-ui";
+
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { dateText, epochMs, relativeText } from "../../land/format";
 import { shopClient } from "../../api/host";

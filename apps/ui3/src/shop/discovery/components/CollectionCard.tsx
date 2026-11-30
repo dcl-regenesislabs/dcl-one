@@ -10,7 +10,7 @@ import { t } from "@shop/discovery/intl";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { rarityMedia } from "@shop/discovery/lib/rarity";
-import { useShopQuery } from "../query";
+import { useShopQuery } from "@dcl/one-ui";
 import "./collectioncard.css";
 import { shopReads } from "../reads";
 

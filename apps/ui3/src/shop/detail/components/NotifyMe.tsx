@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 
 import Icon from "../../discovery/components/Icon";
-import { useShopQuery } from "../../discovery/query";
+import { useShopQuery } from "@dcl/one-ui";
 import { useShopWallet } from "../../wallet/context";
 import { pdpText } from "../copy";
 import { shopClient } from "../../api/host";

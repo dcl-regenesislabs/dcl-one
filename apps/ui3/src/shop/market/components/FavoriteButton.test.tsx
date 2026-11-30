@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { invalidateShopQueries } from "../../discovery/query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { BOOK } from "@shop/payment/fixtures";
 import { StoryShell } from "../testHarness";
 import { fakeShop } from "../testing";

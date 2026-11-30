@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { preload } from "react-dom";
 import { Link } from "react-router";
 
-import { Button, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
+import { Button, ShopIndexNotice as IndexNotice, useShopQuery } from "@dcl/one-ui";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { useCampaignHero } from "../components/CampaignBanner";
 import heroDesktop from "../frames/assets/hero-credits-outfits.webp?url";
@@ -25,7 +25,7 @@ import { listingTypeFor } from "@shop/market/access-rule";
 import { isIapMode, useShopFlags } from "../flags";
 import { useListingsFreshness, useSeo } from "../hooks";
 import { t } from "@shop/discovery/intl";
-import { useShopQuery } from "../query";
+
 import "./overview.css";
 import { shopReads } from "../reads";
 import { RAIL_KEYS, readDeals, readListings, readTrending } from "./overviewRails";

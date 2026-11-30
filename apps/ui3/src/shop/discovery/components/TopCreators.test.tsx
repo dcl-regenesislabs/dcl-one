@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setShopClient } from "../../api/host";
 import { catalogClient } from "../fixtures";
-import { invalidateShopQueries } from "../query";
+import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { loadTopCreators } from "./TopCreators";
 
 const CARRIED = "0x00000000000000000000000000000000000000aa";

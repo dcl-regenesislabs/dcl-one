@@ -396,6 +396,80 @@ mod tests {
         assert_eq!(rows[0].state, PortableState::Stopped);
     }
 
+    /// Runs `line` (a command and its arguments) through the console, and returns its reply.
+    fn console(app: &mut App, line: &[&str]) -> Result<String, String> {
+        use bevy_console::ConsoleCommandEntered;
+        use std::sync::{mpsc, Arc};
+
+        let (tx, rx) = mpsc::channel();
+        app.world_mut().send_event(ConsoleCommandEntered {
+            command_name: line[0].into(),
+            args: line[1..].iter().map(|arg| arg.to_string()).collect(),
+            responder: Some(Arc::new(move |result| tx.send(result).unwrap())),
+        });
+        app.update();
+        rx.try_recv().unwrap()
+    }
+
+    /// The startup portables (the movement scene among them) are not the player's to stop: the
+    /// list the HUD and `/portables` show leaves them out, and `/stop_portable`, which the HUD's
+    /// Stop sends, refuses them.
+    #[test]
+    fn a_startup_portable_is_neither_listed_nor_stopped() {
+        use bevy_console::{ConsoleCommandEntered, PrintConsoleLine};
+        use scene_runner::initialize_scene::PortableSource;
+
+        let mut app = App::new();
+        app.add_event::<ConsoleCommandEntered>()
+            .add_event::<PrintConsoleLine>()
+            .add_event::<StopPortable>()
+            .init_resource::<LiveScenes>()
+            .init_resource::<PortableScenes>()
+            .init_resource::<SmartWearables>()
+            .add_systems(
+                Update,
+                (
+                    portables_command,
+                    stop_portable_command,
+                    stop_portables.after(stop_portable_command),
+                ),
+            );
+        let mut portables = app.world_mut().resource_mut::<PortableScenes>();
+        portables.insert(
+            "bafystartup".to_owned(),
+            PortableSource {
+                ens: Some("movecontroller.dcl.eth".to_owned()),
+                ..PortableSource::new("startup".to_owned(), None, None, false)
+            },
+        );
+        portables.insert(
+            "bafyspawned".to_owned(),
+            PortableSource::new(
+                "spawned".to_owned(),
+                Some("bafyparcel".to_owned()),
+                None,
+                false,
+            ),
+        );
+
+        assert_eq!(
+            console(&mut app, &["/portables"]),
+            Ok("spawned [bafyspawned, scene, loading]".to_owned())
+        );
+        assert!(console(&mut app, &["/stop_portable", "bafystartup"]).is_err());
+        assert!(app
+            .world()
+            .resource::<PortableScenes>()
+            .contains_key("bafystartup"));
+        // the listed one stops
+        assert!(console(&mut app, &["/stop_portable", "bafyspawned"]).is_ok());
+        app.update();
+        assert!(!app
+            .world()
+            .resource::<PortableScenes>()
+            .contains_key("bafyspawned"));
+    }
+
     #[test]
     fn the_listing_names_each_portable_with_its_hash_kind_and_state() {
         let list = vec![

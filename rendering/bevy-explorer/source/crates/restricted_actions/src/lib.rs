@@ -3490,3 +3490,123 @@ mod signed_fetch_body_tests {
         assert_eq!(signed_fetch_tld("custom.example"), "org");
     }
 }
+
+#[cfg(test)]
+mod kill_portable_tests {
+    use super::*;
+    use common::structs::{AppConfig, PermissionUsed, PrimaryPlayerRes};
+    use dcl_types::SceneId;
+    use scene_runner::{
+        initialize_scene::{PointerResult, ScenePointers},
+        permissions::PermissionManager,
+    };
+
+    /// The scene the player stands in asks to kill `portable` by its ENS name. Returns the answer
+    /// it gets at once (none while a permission is pending) and whether the portable was stopped.
+    fn kill_from_the_players_scene(portable: PortableSource) -> (Option<bool>, bool) {
+        let mut app = App::new();
+        app.add_event::<RpcCallEvent>()
+            .add_event::<PermissionUsed>()
+            .add_event::<StopPortable>()
+            .init_resource::<PermissionManager>()
+            .init_resource::<AppConfig>()
+            .init_resource::<CurrentRealm>()
+            .init_resource::<LiveScenes>()
+            .init_resource::<PortableScenes>()
+            .add_systems(Update, kill_portable);
+        let mut pointers = ScenePointers::default();
+        pointers.insert(
+            IVec2::ZERO,
+            PointerResult::Exists {
+                hash: "bafyparcel".to_owned(),
+                urn: None,
+            },
+        );
+        app.insert_resource(pointers);
+        let scene = app
+            .world_mut()
+            .spawn(RendererSceneContext::new(
+                SceneId::DUMMY,
+                "bafyparcel".to_owned(),
+                String::new(),
+                false,
+                0,
+                String::new(),
+                IVec2::ZERO,
+                HashSet::from_iter([IVec2::ZERO]),
+                vec![],
+                Default::default(),
+                vec![],
+                Entity::PLACEHOLDER,
+                0.0,
+                false,
+                "",
+                false,
+                false,
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<LiveScenes>()
+            .scenes
+            .insert("bafyparcel".to_owned(), scene);
+        let ens = portable.ens.clone().unwrap();
+        app.world_mut()
+            .resource_mut::<PortableScenes>()
+            .insert("bafyportable".to_owned(), portable);
+        // the middle of parcel (0,0)
+        let player = app
+            .world_mut()
+            .spawn((
+                PrimaryUser::default(),
+                GlobalTransform::from_translation(Vec3::new(8.0, 0.0, -8.0)),
+            ))
+            .id();
+        app.insert_resource(PrimaryPlayerRes(player));
+
+        let (response, mut answer) = RpcResultSender::channel();
+        app.world_mut().send_event(RpcCallEvent {
+            origin: RpcOrigin::Scene {
+                entity: scene,
+                hash: "bafyparcel".into(),
+            },
+            call: RpcCall::KillPortable {
+                location: PortableLocation::Ens(ens),
+                response,
+            },
+        });
+        app.update();
+        let stopped = !app.world().resource::<Events<StopPortable>>().is_empty();
+        (answer.try_recv().ok(), stopped)
+    }
+
+    fn with_ens(ens: &str, source: PortableSource) -> PortableSource {
+        PortableSource {
+            ens: Some(ens.to_owned()),
+            ..source
+        }
+    }
+
+    /// The movement scene and every other startup portable outlive a scene's `kill`, even from
+    /// the scene the player stands in, which may kill other scenes' portables.
+    #[test]
+    fn a_scene_cannot_kill_a_startup_portable() {
+        let startup = with_ens(
+            "movecontroller.dcl.eth",
+            PortableSource::new("startup".to_owned(), None, None, false),
+        );
+        assert!(startup.is_startup());
+        assert_eq!(kill_from_the_players_scene(startup), (Some(false), false));
+
+        // another scene's portable goes on to the permission check rather than a refusal
+        let spawned = with_ens(
+            "spawned.dcl.eth",
+            PortableSource::new(
+                "spawned".to_owned(),
+                Some("bafyother".to_owned()),
+                None,
+                false,
+            ),
+        );
+        assert_ne!(kill_from_the_players_scene(spawned).0, Some(false));
+    }
+}

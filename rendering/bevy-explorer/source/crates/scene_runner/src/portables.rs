@@ -74,3 +74,31 @@ fn block_portables(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+    use crate::update_world::scene_ui::tests::populate;
+
+    /// The startup portables (the movement scene) keep running in a scene that disables portable
+    /// experiences: only the listed ones pause.
+    #[test]
+    fn disabled_portable_experiences_block_listed_portables_only() {
+        let mut world = World::new();
+        let [_, portable, system, startup] =
+            populate(&mut world, PortableExperiencesToggle::Disabled);
+        world.run_system_once(block_portables).unwrap();
+        let blocked = |scene: Entity| {
+            world
+                .get::<RendererSceneContext>(scene)
+                .unwrap()
+                .blocked
+                .contains(PORTABLE_EXPERIENCES_BLOCK)
+        };
+        assert!(blocked(portable));
+        assert!(!blocked(system));
+        assert!(!blocked(startup));
+    }
+}

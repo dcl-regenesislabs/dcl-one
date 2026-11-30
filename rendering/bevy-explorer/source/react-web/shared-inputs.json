@@ -9747,6 +9747,10 @@
           "kind": "regular"
         },
         {
+          "name": "icon-additions.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "icons",
           "kind": "directory"
         },
@@ -17644,6 +17648,10 @@
       "sha256": "72952f308af54e070814a26604417de430c857f164f3e05ac324a296abc87689"
     },
     {
+      "path": "library/ui/foundations/icon-additions.tsx",
+      "sha256": "fd2b07c18fba223f7fa5009fac0782e3044a7b9f7310805bce572452831aa9b9"
+    },
+    {
       "path": "library/ui/foundations/icons/backpack.tsx",
       "sha256": "182708520a95aec315829e0af32b8d23bc50a3265bf021a91dd70d50490d8260"
     },
@@ -17709,7 +17717,7 @@
     },
     {
       "path": "library/ui/foundations/index.ts",
-      "sha256": "6c15f297f674102b40311679a4eb2ffd01cde5f4edf280d7bce03fdd4574be0f"
+      "sha256": "2e10ee4f5058b2fa71a91af6a5da00f8da8fc3e73327dcbbbee37526f6c4fe55"
     },
     {
       "path": "library/ui/foundations/layout/layout.css",
@@ -66442,6 +66450,21 @@
     },
     {
       "from": "library/ui/foundations/index.ts",
+      "to": "library/ui/foundations/icon-additions.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/foundations/index.ts",
+      "to": "library/ui/foundations/icon-additions.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/foundations/index.ts",
+      "to": "library/ui/foundations/icon-additions.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/foundations/index.ts",
       "to": "library/ui/foundations/icons/index.ts",
       "kind": "native:runtime"
     },
@@ -72833,6 +72856,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/foundations/colors/colors.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/foundations/icon-additions.tsx",
       "kind": "type"
     },
     {

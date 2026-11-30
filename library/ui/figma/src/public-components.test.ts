@@ -234,8 +234,8 @@ describe('when the offline component guard checks a staged internal plan', () =>
         encoding: 'utf8'
       })
     })
-    it('should accept all 39 foundations and 10 component files with seven materialized fonts and no node_modules', () => {
-      expect(Object.keys(foundationTable)).toHaveLength(39)
+    it('should accept all 40 foundations and 10 component files with seven materialized fonts and no node_modules', () => {
+      expect(Object.keys(foundationTable)).toHaveLength(40)
       expect(fontFiles).toHaveLength(7)
       expect(publicComponentsProblems(root, lock)).toEqual([])
       expect(checkOutput).toContain('files match upstream.lock.json')

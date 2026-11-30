@@ -41,6 +41,8 @@ Inter variable normal faces (weights 100–900) come from `@fontsource-variable/
 
 Monochrome icons inherit `currentColor`, and active-state pairs expose `active`. Icons preserve their captured intrinsic dimensions unless `size` is supplied. Give informative icons an accessible name with SVG attributes such as `role="img"` and `aria-label`; mark decorative icons `aria-hidden="true"`. Skipped source records are listed in `skippedIcons` rather than silently substituted.
 
+`GeneralPaste` is a hand-written library addition (`foundations/icon-additions.tsx`): it draws the current general/paste glyph in `currentColor`, while the pinned capture's drawing is older and paints in fixed white. The generated icon stays in `iconComponents` and the Review, which show the capture.
+
 ## Button
 
 Import `Button` and `ButtonProps` from `@dcl/one-ui`. Labelled primary and outline actions accept `tone="danger"`. Without `href` it renders a native button (`type="button"` by default); with `href` it renders an anchor and forwards cancellable native events. Links targeting a new or named browsing context retain the supplied `rel` tokens and add `noopener noreferrer`, including case-insensitive special targets.

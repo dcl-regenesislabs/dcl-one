@@ -3829,9 +3829,10 @@
             "single-component-module-pin",
             "resolver-followups",
             "generation-import-closure",
-            "hand-written-components"
+            "hand-written-components",
+            "hand-written-icons"
           ],
-          "sha256": "3de62510504712a6ed8a43259d97c20a739c0228caaf5b897b320c91a5e39959"
+          "sha256": "48b3c6b055de585ec2a72eeb3414964cd9339a35b83c4f877797f81cc402ef3a"
         },
         "library/ui/figma/src/public-foundations.test.ts": {
           "fds": null,
@@ -4517,6 +4518,7 @@
         "generated": "Generated Review output (figma/review/src/generated and figma/review/src/review/catalog.json) is regenerated here by this tree's generator and figma.config.json from the pinned capture: it differs from figma-design-system's committed output wherever the ports above, the keyless context or the imageFills placeholder differ. figma diff against the fetched cache reports no change.",
         "generation-import-closure": "components/generation.json binds the import closure of the install process instead of every tooling module (docs/adr/2026-11-11-generation-binds-installer-import-closure.md). module-graph.mjs computes the closure without dependencies and fails closed on any import it cannot resolve to one tracked file or a sanctioned package; componentModulePaths selects the fixed inputs, that closure and non-code files under figma/src from lock-verified bytes, and the generation record is schema 2. dcl-figma install runs in its own process (src/install-main.ts), so the modules it loads are the closure; createApp moves to src/app-context.ts so that process does not load the sync tooling. The install and offline inventories still require every candidate module to be tracked and pinned.",
         "hand-written-components": "Hand-written public components are plain tracked source in library/ui/components: a top-level directory the public component table does not name. The installer carries them into the published tree byte for byte and refuses a plan that writes into one; the common inspector checks them as tracked, materialized TypeScript and CSS with no Figma URL or key-shaped value, LFS pointer or known generator marker (a mapping header is not one), and the lock never pins them. lock-digests --write regenerates the public foundation and component tables from the staged manifests, keeps a table whose manifest does not validate and then exits 1.",
+        "hand-written-icons": "Hand-written icons are plain tracked source in library/ui/foundations (icon-additions.tsx): foundations/index.ts exports each one in place of the generated icon of the same name, which stays in the generated files, iconComponents and the Review. The public foundation table pins them as dcl-one source, so the materialized foundation count includes them.",
         "hand-written-public-components": "Public library components are written by hand from templates/component/ per docs/ui-standards.md; generation backs the Review previews only. The maintainer skill covers the Figma pipeline (port and Review) and sends a new public component to the template instead of components/promotion.json or promotion.include, the consumer skill attributes a difference to the capture the mappings follow, and MAINTENANCE.md describes components/ as hand-written components and previews as not public components.",
         "headless-desktop-pointer": "Headless captures initialize a desktop pointer independently of physical input devices on the runner; explicit touch emulation overrides it. Browser tests assert the primary and restored input capabilities without changing component styles or hover assertions.",
         "icon-paint-scope": "Local fix, not yet in figma-design-system: paint inside a clipPath or a mask no longer counts as an icon color when the generator decides whether an icon is monochrome. A clip path uses only geometry and a mask only luminance, so a single-color icon drawn through either now follows currentColor instead of keeping a fixed #fcfcfc (17 foundations icons, among them general/secondary-bar-wearables and general/controls, which kept their white fill on a dark-labelled TitleBar section). Paint inside a mask is still written unchanged. The public foundations icons and foundations/source.json are regenerated through the supported installer.",
@@ -4606,6 +4608,13 @@
       },
       "foundations.css": {
         "sha256": "72952f308af54e070814a26604417de430c857f164f3e05ac324a296abc87689",
+        "origin": {
+          "kind": "source",
+          "repository": "https://github.com/decentraland/dcl-one"
+        }
+      },
+      "icon-additions.tsx": {
+        "sha256": "fd2b07c18fba223f7fa5009fac0782e3044a7b9f7310805bce572452831aa9b9",
         "origin": {
           "kind": "source",
           "repository": "https://github.com/decentraland/dcl-one"
@@ -4724,7 +4733,7 @@
         }
       },
       "index.ts": {
-        "sha256": "6c15f297f674102b40311679a4eb2ffd01cde5f4edf280d7bce03fdd4574be0f",
+        "sha256": "2e10ee4f5058b2fa71a91af6a5da00f8da8fc3e73327dcbbbee37526f6c4fe55",
         "origin": {
           "kind": "source",
           "repository": "https://github.com/decentraland/dcl-one"

@@ -500,7 +500,7 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
     engine.emit(&format!(
         "@scene-stats {}",
         json!({"scene": HASH, "window_s": 10.0, "observed_at_ms": now, "sample_seq": 1, "execution": "4294967297",
-               "cpu": {"run_ms": 50.0, "ticks": 600}, "ws": {"refused": 1}})
+               "cpu": {"run_ms": 50.0, "ticks": 600}, "ws": {"refused": 1, "closed": 1}})
     ));
     engine.emit("@scene-stats not json");
 
@@ -607,7 +607,8 @@ async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
         [
             "dcl.scene.cpu.percent",
             "dcl.scene.cpu.run_ms",
-            "dcl.scene.cpu.ticks"
+            "dcl.scene.cpu.ticks",
+            "dcl.scene.ws.refused"
         ]
     );
     let percent = metrics

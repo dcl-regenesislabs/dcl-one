@@ -61,7 +61,7 @@ use web_time::Instant;
 
 use crate::{
     asset_preload::plugin::AssetPreloadPlugin,
-    initialize_scene::{CurrentImposterScene, SuperUserScene},
+    initialize_scene::{CurrentImposterScene, PointerResult, SuperUserScene},
     scene_partition::{
         camera_tick_rate_caps, publish_download_priorities, queue_age, scene_tick_rate,
         tick_rate_allows, update_scene_partitions, Partition, BEHIND_SCENE_TICK_PENALTY,
@@ -72,7 +72,7 @@ use common::partition::PartitionData;
 
 use self::{
     initialize_scene::{
-        LiveScenes, PointerResult, SceneLifecyclePlugin, SceneLoading, ScenePointers, PARCEL_SIZE,
+        LiveScenes, NoParcelScene, SceneLifecyclePlugin, SceneLoading, ScenePointers, PARCEL_SIZE,
     },
     renderer_context::{
         RendererSceneContext, SceneState, SCENE_FIRST_DISPATCH_TICK, SCENE_LOADED_TICK,
@@ -101,6 +101,7 @@ pub mod scene_lod;
 pub mod scene_partition;
 pub mod scene_spawn_slice;
 mod scene_traffic;
+mod stage;
 #[cfg(test)]
 pub mod test;
 pub mod update_scene;
@@ -309,6 +310,15 @@ pub struct SceneLoopSchedule {
     schedule: Schedule,
 }
 
+/// An empty scene loop, labelled `SceneLoopLabel`.
+impl Default for SceneLoopSchedule {
+    fn default() -> Self {
+        Self {
+            schedule: Schedule::new(SceneLoopLabel),
+        }
+    }
+}
+
 /// The time from the start of one scene loop pass to the start of the next while the loop
 /// can only wait for replies.
 const SCENE_REPLY_POLL: Duration = Duration::from_micros(250);
@@ -474,7 +484,8 @@ impl Plugin for SceneRunnerPlugin {
         );
         app.add_plugins(loop_pacing::LoopPacingPlugin);
 
-        let mut scene_schedule = Schedule::new(SceneLoopLabel);
+        let mut scene_loop = SceneLoopSchedule::default();
+        let scene_schedule = &mut scene_loop.schedule;
         // most passes find nothing to do, so handing each system to a worker costs more
         // than running it
         scene_schedule.set_executor_kind(ExecutorKind::SingleThreaded);
@@ -493,9 +504,7 @@ impl Plugin for SceneRunnerPlugin {
         scene_schedule.add_systems(receive_scene_updates.in_set(SceneLoopSets::ReceiveFromScene));
         scene_schedule.add_systems(process_scene_entity_lifecycle.in_set(SceneLoopSets::Lifecycle));
 
-        app.insert_resource(SceneLoopSchedule {
-            schedule: scene_schedule,
-        });
+        app.insert_resource(scene_loop);
 
         app.add_plugins(SceneInputPlugin);
         app.add_plugins(SceneOutputPlugin);
@@ -905,15 +914,47 @@ impl ContainingScene<'_, '_> {
             || self.portable_scenes.is_changed()
     }
 
+    /// The hash of the scene on `parcel`, or why the parcel has none (yet).
+    pub(crate) fn parcel_hash(&self, parcel: IVec2) -> Result<&str, NoParcelScene> {
+        self.pointers.scene_hash(parcel)
+    }
+
+    /// The live scene on `parcel`, or why there is none (yet).
+    pub(crate) fn parcel_scene(&self, parcel: IVec2) -> Result<Entity, NoParcelScene> {
+        self.live(self.pointers.scene_hash(parcel)?)
+    }
+
+    /// [`Self::parcel_hash`] for the local player: a scene `bans` refuses them is
+    /// [`NoParcelScene::Refused`] (`ScenePointers::admitted_hash`).
+    pub(crate) fn admitted_hash(
+        &self,
+        parcel: IVec2,
+        bans: &comms::SceneBanGate,
+    ) -> Result<&str, NoParcelScene> {
+        self.pointers.admitted_hash(parcel, bans)
+    }
+
+    /// [`Self::parcel_scene`] for the local player: a scene `bans` refuses them is
+    /// [`NoParcelScene::Refused`], not one still to spawn.
+    pub(crate) fn admitted_scene(
+        &self,
+        parcel: IVec2,
+        bans: &comms::SceneBanGate,
+    ) -> Result<Entity, NoParcelScene> {
+        self.live(self.pointers.admitted_hash(parcel, bans)?)
+    }
+
+    fn live(&self, hash: &str) -> Result<Entity, NoParcelScene> {
+        self.live_scenes
+            .scenes
+            .get(hash)
+            .copied()
+            .ok_or(NoParcelScene::NotSpawned)
+    }
+
     // just the parcel at the position
     pub fn get_parcel_position(&self, position: Vec3) -> Option<Entity> {
-        let parcel = vec3_to_parcel(position);
-
-        if let Some(PointerResult::Exists { hash, .. }) = self.pointers.get(parcel) {
-            self.live_scenes.scenes.get(hash).copied()
-        } else {
-            None
-        }
+        self.parcel_scene(vec3_to_parcel(position)).ok()
     }
 
     // just the parcel at the entity's position
@@ -937,18 +978,8 @@ impl ContainingScene<'_, '_> {
 
     // the parcel at the position, plus any global scenes
     pub fn get_position(&self, position: Vec3) -> HashSet<Entity> {
-        let parcel = (position.xz() * Vec2::new(1.0, -1.0) / PARCEL_SIZE)
-            .floor()
-            .as_ivec2();
-
         let mut results = HashSet::default();
-
-        if let Some(PointerResult::Exists { hash, .. }) = self.pointers.get(parcel) {
-            if let Some(scene) = self.live_scenes.scenes.get(hash) {
-                results.insert(*scene);
-            }
-        }
-
+        results.extend(self.get_parcel_position(position));
         results.extend(self.get_portables(false));
         results
     }
@@ -1043,13 +1074,7 @@ impl ContainingScene<'_, '_> {
 
         for parcel_x in min_parcel.x..=max_parcel.x {
             for parcel_y in min_parcel.y..=max_parcel.y {
-                if let Some(PointerResult::Exists { hash, .. }) =
-                    self.pointers.get(IVec2::new(parcel_x, parcel_y))
-                {
-                    if let Some(scene) = self.live_scenes.scenes.get(hash).copied() {
-                        results.insert(scene);
-                    }
-                }
+                results.extend(self.parcel_scene(IVec2::new(parcel_x, parcel_y)).ok());
             }
         }
 
@@ -1125,6 +1150,7 @@ impl ContainingScene<'_, '_> {
 #[cfg(test)]
 mod player_scenes_tests {
     use super::*;
+    use crate::initialize_scene::PointerResult;
     use bevy::ecs::system::RunSystemOnce;
     use common::structs::CameraOverride;
 
@@ -1692,6 +1718,7 @@ mod player_scenes_tests {
 #[cfg(test)]
 mod get_ray_tests {
     use super::*;
+    use crate::initialize_scene::PointerResult;
     use bevy::ecs::system::RunSystemOnce;
 
     #[test]
@@ -2566,19 +2593,16 @@ fn update_scene_room(
             return None;
         }
         let (transform, out_of_world) = containing_scene.transforms.get(player).ok()?;
-        let Some(PointerResult::Exists { hash, .. }) = containing_scene
-            .pointers
-            .get(vec3_to_parcel(transform.translation()))
-        else {
-            return None;
-        };
+        let hash = containing_scene
+            .parcel_hash(vec3_to_parcel(transform.translation()))
+            .ok()?;
         // A banned parcel has no live scene to identify it. Its pointer must select the room
         // even when the player arrives from another scene, so fresh admission can restore it.
         let banned = bans.is_banned(hash);
         let previous = last.as_ref().is_some_and(|previous| {
             previous.realm_about_url == realm.about_url && previous.scene_id == *hash
         });
-        (banned || (!out_of_world && previous)).then_some(hash.as_str())
+        (banned || (!out_of_world && previous)).then_some(hash)
     });
     let (Some(realm_name), Some(scene_id)) = (realm.config.realm_name.as_ref(), scene_id) else {
         if last.take().is_some() {

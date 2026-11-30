@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 
 import { useMyStoreAccess } from "@dcl/one-ui/apps/shop/capabilities";
 import { REMOTE_FLAG, primeRemoteFlags, remoteFlag, remoteFlagVariant, useRemoteFlag } from "@dcl/one-ui/apps/shop/remote-flags";
-import { shopFlags } from "@ui/shop/discovery/flags";
+import { shopFlags } from "@dcl/one-ui/apps/shop/flags";
 
 import { primeDappsFlags } from "@/data/lib/feature-flags.browser";
 import { useMarketplaceHere } from "@/data/lib/shop/marketplace-access";

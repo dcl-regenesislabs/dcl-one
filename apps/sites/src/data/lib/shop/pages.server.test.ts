@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createShopClient, fetchTransport } from "@ui/shop/api";
-import { REMOTE_FLAG, remoteFlagVariant } from "@ui/shop/discovery/lib/remoteFlags";
+import { REMOTE_FLAG, remoteFlagVariant } from "@dcl/one-ui/apps/shop/remote-flags";
 
 import { resetDappsFlags } from "../feature-flags.server";
 import { serverShopApiMode } from "./mode";

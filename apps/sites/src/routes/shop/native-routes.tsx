@@ -12,7 +12,7 @@ import ShopChrome from "@ui/shop/discovery/frames/ShopChrome";
 import type { ShopHost } from "@ui/shop/native-contract";
 import { NativeShopContext } from "@ui/shop/native-context";
 import { shopRouteObjects } from "@ui/shop/routes";
-import type { ShopWalletHost } from "@ui/shop/wallet/session";
+import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import type { AuthIdentity } from "@web-core/auth/identity";
 
 import { landAliasOptions } from "@/core/lib/shop/land-redirects";

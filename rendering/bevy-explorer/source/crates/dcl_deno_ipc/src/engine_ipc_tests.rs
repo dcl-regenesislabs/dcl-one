@@ -598,32 +598,44 @@ async fn a_reply_channel_the_engine_dropped_frees_its_place() {
 }
 
 #[tokio::test]
-async fn another_host_waits_for_frame_capacity_and_can_continue() {
-    let budget = tokio::sync::Semaphore::new(3);
+async fn a_waiting_frame_reservation_does_not_delay_one_that_fits() {
+    let budget = FrameBudget::new(3);
     let frame = |len: usize| {
         let mut bytes = (len as u64).to_le_bytes().to_vec();
         bytes.resize(8 + len, 0);
-        bytes
+        std::io::Cursor::new(bytes)
     };
-    let mut first_stream = std::io::Cursor::new(frame(1024));
-    let mut second_stream = std::io::Cursor::new(frame(1024));
-
+    let mut first_stream = frame(1024);
     let (_, first) = read_frame(&mut first_stream, &budget, HOST_FRAME_READ_TIMEOUT)
         .await
         .unwrap()
         .unwrap();
-    let second = read_frame(&mut second_stream, &budget, HOST_FRAME_READ_TIMEOUT);
-    tokio::pin!(second);
-    assert_eq!(first.num_permits(), 2);
-    assert!(futures_util::poll!(second.as_mut()).is_pending());
+
+    let mut large_stream = frame(1024);
+    let large = read_frame(&mut large_stream, &budget, HOST_FRAME_READ_TIMEOUT);
+    tokio::pin!(large);
+    assert!(futures_util::poll!(large.as_mut()).is_pending());
+
+    let mut small_stream = frame(512);
+    let small = read_frame(&mut small_stream, &budget, HOST_FRAME_READ_TIMEOUT);
+    tokio::pin!(small);
+    let std::task::Poll::Ready(Ok(Some((body, small_charge)))) =
+        futures_util::poll!(small.as_mut())
+    else {
+        panic!("a fitting reservation should be admitted immediately");
+    };
+    assert_eq!(body.len(), 512);
+    assert!(futures_util::poll!(large.as_mut()).is_pending());
+
     drop(first);
-    let (body, _) = second.await.unwrap().unwrap();
+    let (body, _) = large.await.unwrap().unwrap();
     assert_eq!(body.len(), 1024);
+    drop(small_charge);
 }
 
 #[tokio::test]
 async fn an_incomplete_frame_releases_capacity_on_timeout() {
-    let budget = tokio::sync::Semaphore::new(2);
+    let budget = FrameBudget::new(2);
     let (mut writer, mut reader) = tokio::io::duplex(16);
     writer.write_all(&1024u64.to_le_bytes()).await.unwrap();
     writer.write_all(&[0]).await.unwrap();

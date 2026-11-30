@@ -7,7 +7,8 @@ import { Link } from "react-router";
 
 import { shopCartDrawer } from "../../cart/drawer";
 import { cartLineId, shopCart, useCart } from "../../cart/store";
-import { fetchCatalogByIds } from "../../market/lib/catalog";
+import { shopClient } from "../../api/host";
+import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { favoriteKey, fetchFavoriteStats } from "../../market/lib/favorites";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
@@ -100,7 +101,7 @@ function CardFav({ item }: { item: CatalogItem }) {
     setBusy(true);
     try {
       const owner = shopFavorites.getState().account;
-      const saved = shopFavorites.getState().items[key] ?? (await fetchCatalogByIds([key]))[0];
+      const saved = shopFavorites.getState().items[key] ?? (await fetchCatalogByIds([key], shopClient()))[0];
       if (saved && shopFavorites.getState().account === owner) await shopFavorites.toggle(saved);
     } catch {
     } finally {

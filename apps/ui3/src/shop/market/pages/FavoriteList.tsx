@@ -14,7 +14,8 @@ import { useCreatorName, useSeo } from "../../discovery/hooks";
 import { shopPath } from "../../routes";
 import { MarketSignIn } from "../../seller/pages/SellerSignIn";
 import { useShopWallet } from "../../wallet/context";
-import { fetchCatalogByIds } from "../lib/catalog";
+import { shopClient } from "../../api/host";
+import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { bulkPick, canEditList, fetchListPicks, getList, ListNotAvailableError, listPath, type FavoriteList as List } from "../lib/favorites";
 import ItemCard from "../components/ItemCard";
 import { DeleteList, ListEditor } from "../components/ListEditor";
@@ -71,7 +72,7 @@ function ListItems({ list, viewer, editable, owner }: { list: List; viewer: stri
     queryKey: ["favorite-list-items", list.id, viewer],
     queryFn: async () => {
       const picks = await fetchListPicks(list, viewer, { first: 100 });
-      return fetchCatalogByIds(picks.results.map((p) => p.itemId));
+      return fetchCatalogByIds(picks.results.map((p) => p.itemId), shopClient());
     },
   });
   if (items.isPending) return <Loading />;

@@ -19,7 +19,7 @@ import { formatMana, parseManaWei } from "@shop/model/money";
 import { shopPath } from "../../../routes";
 import { fetchRankings, type AnalyticsTimeframe, type CollectorRank, type CreatorRank, type ItemRank, type RankingEntity, type RankingsSortBy } from "../../lib/api";
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
-import { toFavoriteItem, type FavoriteItem } from "../../lib/catalog";
+import { toFavoriteItem, type FavoriteItem } from "@shop/market/lib/catalog";
 import { LoadFailure, Loading } from "../../components/kit";
 import infoIcon from "./info.svg?url";
 import { shopClient } from "../../../api/host";

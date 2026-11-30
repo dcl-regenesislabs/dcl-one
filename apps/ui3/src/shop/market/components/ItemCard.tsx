@@ -14,7 +14,7 @@ import { t } from "@shop/discovery/intl";
 import { categoryIcon } from "../../discovery/lib/itemIcons";
 import { rarityColor, rarityDescription, rarityLabel, rarityMedia } from "@shop/discovery/lib/rarity";
 import { shopPath } from "../../routes";
-import type { FavoriteItem } from "../lib/catalog";
+import type { FavoriteItem } from "@shop/market/lib/catalog";
 import "../../discovery/components/assetcard.css";
 import "../../discovery/components/pricetag.css";
 import "../pages/shopfavorites.css";

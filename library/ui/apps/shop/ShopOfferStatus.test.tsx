@@ -23,11 +23,13 @@ describe('ShopSaleTimer', () => {
       const { rerender } = render(<ShopSaleTimer />)
       expect(screen.queryByText('Ends in')).toBeNull()
       rerender(<ShopSaleTimer until={Date.now() + 2000} />)
+      expect(screen.getByText('Ends in')).toBeVisible()
       expect(screen.getByText('2s')).toBeVisible()
       act(() => vi.advanceTimersByTime(1000))
       expect(screen.getByText('1s')).toBeVisible()
       act(() => vi.advanceTimersByTime(1000))
       expect(screen.queryByText('Ends in')).toBeNull()
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }

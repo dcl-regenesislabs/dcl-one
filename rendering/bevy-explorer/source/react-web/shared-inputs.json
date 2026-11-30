@@ -15472,11 +15472,11 @@
     },
     {
       "path": "library/ui/apps/shop/ShopOfferStatus.module.css",
-      "sha256": "910da183caa776f6043e859db08d712481c6f0a9317f01919f4cfa8b45c0617c"
+      "sha256": "b0d36cbc9266e4be5917417cc65d2248add79deaa152ff48fbe2dddef3ed99be"
     },
     {
       "path": "library/ui/apps/shop/ShopOfferStatus.tsx",
-      "sha256": "ad6446d0fba3a924544dcfca45ce3b11c867e4b0cd539d1f33967afee3c7866b"
+      "sha256": "69e2be0b7215cdaeaf8794da954981f594ef9dc457ad451363c4338df2f5fb5c"
     },
     {
       "path": "library/ui/apps/shop/ShopSearch.module.css",

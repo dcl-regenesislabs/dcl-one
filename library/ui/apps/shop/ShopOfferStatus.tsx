@@ -1,19 +1,24 @@
 import { useEffect, useState } from 'react'
 
 import { t } from '../../../shop/discovery/intl'
-import { formatCountdown, saleTimeLeft } from '../../../shop/discovery/lib/sale'
+import { countdownTickMs, formatCountdown, saleTimeLeft } from '../../../shop/discovery/lib/sale'
 import { GeneralTime } from '../../foundations/icons/general'
 import { ProgressBar } from '../../components/ProgressBar/ProgressBar'
 import styles from './ShopOfferStatus.module.css'
 
-/** "Ends in 2d 4h": ticks every second, disappears when the window closes. */
+/** Shows the remaining sale window until it expires. */
 export function ShopSaleTimer({ until, testId }: { until?: number; testId?: string }) {
   const [left, setLeft] = useState(() => saleTimeLeft(until))
   useEffect(() => {
-    setLeft(saleTimeLeft(until))
-    if (until == null) return
-    const timer = setInterval(() => setLeft(saleTimeLeft(until)), 1000)
-    return () => clearInterval(timer)
+    let timer: ReturnType<typeof setTimeout>
+    function tick() {
+      const remaining = saleTimeLeft(until)
+      setLeft(remaining)
+      const delay = countdownTickMs(remaining)
+      if (delay > 0) timer = setTimeout(tick, Math.min(delay, remaining))
+    }
+    tick()
+    return () => clearTimeout(timer)
   }, [until])
   const remaining = formatCountdown(left)
   if (!remaining) return null

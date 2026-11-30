@@ -10,9 +10,9 @@
   .stock {
     display: flex;
     flex-direction: column;
-    gap: var(--dcl-space-4);
-    font-size: var(--dcl-font-size-body-sm);
-    color: var(--dcl-text-secondary);
+    gap: 6px;
+    font-size: var(--dcl-font-size-body-xs);
+    color: var(--dcl-neutrals-gray);
   }
 
   .heading {

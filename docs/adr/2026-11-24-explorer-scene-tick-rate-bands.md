@@ -103,9 +103,9 @@ and main-thread time each frame there is spare time, whether or not the player c
 - Scenes from 80 m on change at most every two seconds; their SDK systems and tweens driven
   from script step in large intervals until the player comes nearer.
 - A scene 16 m or more behind the camera delivers up to a second of changes in one reply.
-  Turning the camera over capped scenes, measured below at 100,100, left frame p99 unchanged.
-  On native one run with the caps had a single 358 ms frame and the other none above 53 ms,
-  which two runs cannot attribute to the catch-up; on web no frame passed 80 ms.
+  Turning the camera over capped scenes, measured below at 100,100, left frame p99 unchanged
+  against `main`. Native frames of 280 to 840 ms came only in the first run of each build, on
+  `main` as well as with the change; the later runs had none above 77 ms.
 - Walking through a busy area, the global-update release can take back part of the saving. At
   Genesis Plaza and at 100,100 it released no tick.
 - **Measured at Genesis Plaza** (2026-11-27): release builds of `main` (65a515b76) and of the
@@ -139,6 +139,24 @@ and main-thread time each frame there is spare time, whether or not the player c
   - `released` stayed 0 and `skipped` reached 30 000 to 38 000 scene-frames over a run; the walk
     there moved the player less than 5 m, so it measures standing, with one 658 ms frame native
     in the run that also had the 358 ms one.
+- **Measured at 100,100 against `main`** (2026-11-30): release builds of `main` (797f9e8a3)
+  and of the change (99d4795c4), native and web, three runs each, alternating, as above; eleven
+  scenes ran in every run. The ranges below cover all three runs; on web both builds ran slower
+  in the first run (mean frame 25 to 31 ms against 16.7 to 17.3 ms after), so web figures are
+  from the second and third:
+  - ticks per scene per second standing, `main` against the change: under 16 m 45 to 51 against
+    34 to 38 native and 60 against 37 web; 16 to 32 m 32 to 37 against 27 to 30 native and 60
+    against 29 to 30 web; turning at 90°/s, 16 to 32 m 18 to 21 against 14 to 16 native and 53
+    against 19 to 20 web;
+  - scene-thread CPU standing 102 to 119 against 98 to 108 ms a second native; the scene loop's
+    mean frame time 1.0 ms native on both and 2.9 to 3.0 against 1.8 to 2.2 ms web;
+  - frame p99 standing 20.5 to 25.2 against 19.7 to 21.9 ms native and 20.1 to 20.3 against
+    23.0 to 25.9 ms web; turning 36 to 42 against 32 to 37 ms native and 28 to 32 against 33 to
+    34 ms web; walking 42 to 45 against 42 to 58 ms native and 40 to 43 against 34 to 47 ms web;
+  - the worst frame: native turning 286, 40 and 46 ms on `main` against 33 to 39 ms, native
+    walking 645, 44 and 77 ms against 839, 52 and 44 ms, the large ones in each build's first
+    run; web 53 to 89 ms on `main` against 35 to 111 ms;
+  - `released` stayed 0 and `skipped` reached 20 000 to 34 000 scene-frames over a run.
 - On the client every scene shares one crdt context, so the global-update release follows the
   island's update rate: at about 500 updates a second every capped scene is due about every
   half second, and the 1/s and 0.5/s caps act as about 2/s where the island is busiest. A scene

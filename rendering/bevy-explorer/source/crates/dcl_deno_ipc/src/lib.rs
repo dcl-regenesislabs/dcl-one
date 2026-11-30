@@ -44,13 +44,56 @@ pub const MAX_SCENE_IPC_CHANNELS: usize = 4096;
 const MAX_DECODE_DEPTH: usize = 32;
 /// Bytes every scene host's frames may hold in the engine at once: a frame is charged twice its
 /// length (its buffer, then what it decodes to) from before it is read until its message has been
-/// handed on. Hosts wait their turn for capacity. Real traffic is far below it (the largest
-/// frame measured is about 120 KiB); it leaves room for one frame at `MAX_FRAME_BYTES`, such as a
+/// handed on. Hosts wait for capacity without blocking smaller reservations that fit. The largest
+/// frame measured is about 120 KiB. The budget leaves room for one frame at `MAX_FRAME_BYTES`, such as a
 /// scene's whole CRDT snapshot, beside everything else.
 pub const HOST_FRAME_BUDGET_BYTES: u64 = 3 * MAX_FRAME_BYTES;
 // the budget is counted in KiB, so it fits a semaphore's permits
-static HOST_FRAME_BUDGET: Lazy<tokio::sync::Semaphore> =
-    Lazy::new(|| tokio::sync::Semaphore::new((HOST_FRAME_BUDGET_BYTES / 1024) as usize));
+static HOST_FRAME_BUDGET: Lazy<FrameBudget> =
+    Lazy::new(|| FrameBudget::new((HOST_FRAME_BUDGET_BYTES / 1024) as usize));
+
+struct FrameBudget {
+    permits: tokio::sync::Semaphore,
+    released: tokio::sync::Notify,
+}
+
+impl FrameBudget {
+    fn new(kib: usize) -> Self {
+        Self {
+            permits: tokio::sync::Semaphore::new(kib),
+            released: tokio::sync::Notify::new(),
+        }
+    }
+
+    async fn reserve(&self, kib: u32) -> FrameCharge<'_> {
+        loop {
+            // Register before checking so a concurrent release cannot leave this reader asleep.
+            let released = self.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            // A weighted FIFO semaphore wait can block fitting frames behind a large request.
+            if let Ok(permit) = self.permits.try_acquire_many(kib) {
+                return FrameCharge {
+                    permit: Some(permit),
+                    released: &self.released,
+                };
+            }
+            released.await;
+        }
+    }
+}
+
+struct FrameCharge<'a> {
+    permit: Option<tokio::sync::SemaphorePermit<'a>>,
+    released: &'a tokio::sync::Notify,
+}
+
+impl Drop for FrameCharge<'_> {
+    fn drop(&mut self) {
+        drop(self.permit.take());
+        self.released.notify_waiters();
+    }
+}
 
 /// How long a killed scene gets to exit cleanly (finish its in-flight tick after its
 /// renderer channel closes) before its isolate is forcibly terminated.
@@ -595,9 +638,9 @@ async fn next_global_update(
 // connection between frames.
 async fn read_frame<'a>(
     stream: &mut (impl AsyncRead + Unpin),
-    budget: &'a tokio::sync::Semaphore,
+    budget: &'a FrameBudget,
     read_timeout: Duration,
-) -> anyhow::Result<Option<(Vec<u8>, tokio::sync::SemaphorePermit<'a>)>> {
+) -> anyhow::Result<Option<(Vec<u8>, FrameCharge<'a>)>> {
     let mut header = [0u8; 8];
     if stream.read(&mut header[..1]).await? == 0 {
         return Ok(None);
@@ -614,7 +657,7 @@ async fn read_frame<'a>(
         .into());
     }
     let kib = (2 * len).div_ceil(1024).max(1) as u32;
-    let charge = budget.acquire_many(kib).await?;
+    let charge = budget.reserve(kib).await;
     let mut buffer = Vec::with_capacity(len.min(FRAME_PREALLOCATION_BYTES) as usize);
     tokio::time::timeout(read_timeout, stream.take(len).read_to_end(&mut buffer))
         .await

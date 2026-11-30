@@ -95,7 +95,7 @@ describe("loader and first paint", () => {
     expect(data.bridgeOnly).toBe(true);
     expect(data.authRequestId).toBeNull();
     expect(data.loginMethod).toBe("Metamask");
-    expect(data.authApiUrl).toBe("https://auth-api.example.org");
+    expect(data.authApiUrl).toBe("/auth-api");
     expect(html).toContain("Sign in to Decentraland");
     expect(html).toContain("Checking your sign-in");
     expect(html).not.toContain("Loading the sign-in request");

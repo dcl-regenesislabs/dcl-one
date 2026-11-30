@@ -20,7 +20,7 @@ function stubMatchMedia(matches: boolean) {
     matchMedia,
     fire: (next: boolean) => {
       media.matches = next
-      listeners.forEach(l => l({ matches: next } as MediaQueryListEvent))
+      listeners.forEach((l) => l({ matches: next } as MediaQueryListEvent))
     }
   }
 }

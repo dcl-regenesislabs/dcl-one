@@ -137,9 +137,16 @@ struct PageEnvelope(serde_json::Value);
 #[derive(Component)]
 struct HudUiNode;
 
-/// The HUD texture is part of the window, so it is hidden for the frame a photo is read from.
+/// A photo, or a `--world-only` `/screenshot` (one frame or a sequence), is being captured.
+type Capturing = Or<(
+    With<camera_reel::CapturingPhoto>,
+    With<scene_inspector::WorldOnlyCapture>,
+)>;
+
+/// The HUD texture is part of the window, so it is hidden for the frame a photo is read from, and
+/// while a `--world-only` capture runs.
 fn hide_hud_for_photo_capture(
-    capturing: Query<(), With<camera_reel::CapturingPhoto>>,
+    capturing: Query<(), Capturing>,
     mut hud: Query<&mut Visibility, With<HudUiNode>>,
 ) {
     let visibility = if capturing.is_empty() {
@@ -259,6 +266,7 @@ fn spawn_hud(
         url.push_str("&nativeProfileImageBase=");
         url.push_str(&urlencoding::encode(&base));
     }
+    append_gateway(&mut url, common::base_domain::gateway());
     // and so does each explicit service override the HUD has a param for (it resolves its own
     // service urls); a native-only service is not in its table, so it would land in the page's
     // unrecognised-parameter dialog
@@ -985,6 +993,33 @@ fn push_text_focus(
             },
             state.hud,
         );
+    }
+}
+
+/// Append the latched gateway to the HUD url as `gateway=`, url-encoded.
+fn append_gateway(url: &mut String, gateway: Option<&str>) {
+    if let Some(gateway) = gateway {
+        url.push_str(if url.contains('?') { "&" } else { "?" });
+        url.push_str("gateway=");
+        url.push_str(&urlencoding::encode(gateway));
+    }
+}
+
+#[cfg(test)]
+mod hud_url_tests {
+    use super::append_gateway;
+
+    #[test]
+    fn the_hud_url_carries_the_latched_gateway() {
+        let mut url = "file:///hud/index.html?native=1".to_owned();
+        append_gateway(&mut url, Some("https://gateway.decentraland.org"));
+        assert_eq!(
+            url,
+            "file:///hud/index.html?native=1&gateway=https%3A%2F%2Fgateway.decentraland.org"
+        );
+        let mut without = "file:///hud/index.html".to_owned();
+        append_gateway(&mut without, None);
+        assert_eq!(without, "file:///hud/index.html");
     }
 }
 

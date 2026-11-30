@@ -876,6 +876,7 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
                 newsletter_publication_id: config.create.newsletter_publication_id.clone(),
                 newsletter_api_key: config.create.newsletter_service_api_key.clone(),
                 foundation_url: Some(config.create.builder_foundation_url.clone()),
+                committee_index_walked: market.walks_committee(),
             })
             .context("BUILDER_* / NEWSLETTER_* configuration")?,
         )
@@ -1237,6 +1238,17 @@ pub async fn serve(mut config: Config) -> anyhow::Result<()> {
     // may authorize, a community creation or ownership transfer answers 503.
     if let Some(names) = market.authorizing_names.clone() {
         social.communities.set_name_authority(names);
+    }
+    // First-wear notices name items as the shop's catalogue reads them.
+    social
+        .notifications
+        .set_item_source(Arc::new(adapters::ShopBuyableItems(market.clone())));
+    if social.notifications.settings.first_wear_enabled
+        && !shop::market::owned_items::walks_here(&market)
+    {
+        tracing::warn!(
+            "FIRST_WEAR_ENABLED on a node that does not walk the nft index (MARKETPLACE_NFT_INDEX_ENABLED): it cannot read listings, so every first wear completes without a notice"
+        );
     }
     social
         .communities

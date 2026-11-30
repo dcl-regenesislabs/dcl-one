@@ -12,6 +12,7 @@ pub(crate) use dcl_http as http;
 pub mod as_of;
 pub mod audit;
 pub mod cache;
+pub mod casts;
 pub mod client_ip;
 pub mod collections;
 pub mod cors;

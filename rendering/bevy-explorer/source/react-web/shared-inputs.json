@@ -1042,6 +1042,10 @@
           "kind": "regular"
         },
         {
+          "name": "freshnessState.ts",
+          "kind": "regular"
+        },
+        {
           "name": "intl.ts",
           "kind": "regular"
         },
@@ -1120,14 +1124,6 @@
         },
         {
           "name": "outfit.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "pageWindow.test.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "pageWindow.ts",
           "kind": "regular"
         },
         {
@@ -10194,6 +10190,14 @@
         {
           "name": "notifications",
           "kind": "directory"
+        },
+        {
+          "name": "pageWindow.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pageWindow.ts",
+          "kind": "regular"
         },
         {
           "name": "pagedRail.ts",

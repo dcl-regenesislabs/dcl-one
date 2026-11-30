@@ -25,7 +25,8 @@ import {
   withoutSale,
 } from "@shop/discovery/api";
 import { catalogClient, catalogTransport, COLLECTION, CREATOR, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE, RESELLER, saleWearable, STORE_EMOTE, TOKEN_ID } from "./fixtures";
-import { indexUnavailable, needsNotice, readFreshness, readMirrorFreshness } from "@shop/discovery/freshness";
+import { needsNotice } from "@shop/discovery/freshnessState";
+import { indexUnavailable, readFreshness, readMirrorFreshness } from "@shop/discovery/freshness";
 
 /** Creator sales off, as a page has them until the switch says yes. */
 const OFF = () => false;

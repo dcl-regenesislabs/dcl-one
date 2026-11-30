@@ -1,5 +1,5 @@
-//! The error answer every route gives: `{"error": "<reason>"}` with the status the CLI maps
-//! (400, 401, 403, 404, 429 and 503 with `Retry-After`, 504 for a query timeout).
+//! The error answer every route gives: `{"error": "<reason>"}` (400, 401, 403, 404, 405,
+//! 422 for a result too large, 429 and 503 with `Retry-After`, 504 for a query timeout).
 
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -52,6 +52,10 @@ impl ApiError {
             retry_after: Some(retry_after),
             ..Self::new(StatusCode::SERVICE_UNAVAILABLE, message)
         }
+    }
+
+    pub fn unprocessable(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNPROCESSABLE_ENTITY, message)
     }
 
     pub fn timeout(message: impl Into<String>) -> Self {

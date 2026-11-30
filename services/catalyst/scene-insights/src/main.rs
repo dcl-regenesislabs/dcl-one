@@ -33,6 +33,7 @@ async fn main() -> anyhow::Result<()> {
         password,
         database: cli.clickhouse_database.clone(),
         max_concurrent: cli.clickhouse_max_concurrent_queries,
+        tail_queries: cli.clickhouse_tail_queries,
         query_timeout: cli.query_timeout(),
     })?;
     let eip1654 = match &cli.eth_rpc_url {
@@ -72,10 +73,12 @@ async fn main() -> anyhow::Result<()> {
     let (stop, _) = tokio::sync::watch::channel(false);
     let api = axum::serve(listener, api::app(state.clone(), cli.trusted_proxies()?))
         .with_graceful_shutdown(wait(stop.clone()));
-    let probes =
-        axum::serve(health, api::health_router(state)).with_graceful_shutdown(wait(stop.clone()));
+    let probes = axum::serve(health, api::health_router(state.clone()))
+        .with_graceful_shutdown(wait(stop.clone()));
     tokio::spawn(async move {
         shutdown_signal().await;
+        // Open tails end so graceful shutdown completes; their clients resume elsewhere.
+        state.stop_tails();
         let _ = stop.send(true);
     });
     tokio::try_join!(async { api.await }, async { probes.await })?;

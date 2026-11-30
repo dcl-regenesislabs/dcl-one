@@ -1,17 +1,20 @@
-//! `GET /v1/logs/tail`: new log lines as server-sent events, read from the store, never from
-//! process memory, so any replica serves any stream.
+//! The live tail, `GET /v1/realms/{realm}/scenes/{parcel}/logs` with
+//! `Accept: text/event-stream`: new matching lines as server-sent events, read from the store,
+//! never from process memory, so any replica serves any stream. The page's filters (`level`,
+//! `source`, `q`, `execution`) apply; `limit` (0-1000) replays the newest lines first.
 //!
 //! - The stream follows insertion order `(InsertedAt, Timestamp, Seq, EventId)`: a batch that
 //!   reaches the store late is still delivered, which an event-time cursor would skip. Rows are
 //!   read only once they are older than the commit lag, so an insert still committing is read
 //!   on a later poll instead of being passed over.
 //! - Each `log` event's `id` is its position ([`TailPosition`]); `Last-Event-ID` resumes after
-//!   it on any replica, at most an hour back. `lines` replays the newest lines first, each carrying the stream's start
-//!   position, so a reconnect after the replay resumes where the live part began.
+//!   it on any replica, at most an hour back. Replayed lines carry the stream's start position,
+//!   so a reconnect after the replay resumes where the live part began.
 //! - Access is rechecked every `recheck` (through the permission cache); a refusal ends the
 //!   stream with an `error` event, as does a recheck that keeps failing past its grace. The
 //!   stream closes without an error (the client reconnects and resumes) when the scoped login
-//!   expires, after `max_duration`, or when the store keeps failing.
+//!   expires, after `max_duration`, when the store keeps failing, or when the process stops.
+//! - Polls run on the store's tail slots, apart from the request slots.
 //! - `: ping` comments keep idle connections open; `retry:` sets the reconnect delay.
 
 use std::collections::HashMap;
@@ -19,7 +22,6 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{OriginalUri, Query, State};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -27,13 +29,14 @@ use parking_lot::Mutex;
 use serde_json::json;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
-use crate::api::{Params, Shared, log_entry, now_ms};
-use crate::auth::{Caller, Operation};
+use crate::access::Grant;
+use crate::api::{Admitted, Params, Shared, log_entry, log_filters, now_ms, param};
+use crate::auth::Caller;
 use crate::cursor::TailPosition;
 use crate::error::ApiError;
-use crate::queries::{self, LogRow, StartRow};
+use crate::queries::{self, LogFilters, LogRow, StartRow};
 use crate::range::retention_start_ms;
-use crate::scene::Scene;
+use crate::scene::SceneTarget;
 
 /// Lines `lines` may replay at most.
 pub const MAX_REPLAY: u32 = 1000;
@@ -163,24 +166,29 @@ fn error_event(message: &str) -> Event {
         .data(json!({ "error": message }).to_string())
 }
 
+/// Opens the tail for an admitted `.../logs` request that asked for `text/event-stream`.
 pub async fn tail(
-    State(state): State<Shared>,
-    uri: OriginalUri,
-    headers: HeaderMap,
-    Query(params): Query<Params>,
+    state: Shared,
+    admitted: Admitted,
+    headers: &HeaderMap,
+    params: &Params,
 ) -> Result<Response, ApiError> {
-    let (caller, scene) = state.admit(Operation::LogsRead, &uri, &headers).await?;
-    let lines = match params
-        .get("lines")
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+    if ["from", "to", "order", "cursor"]
+        .iter()
+        .any(|name| param(params, name).is_some())
     {
+        return Err(ApiError::bad_request(
+            "from, to, order and cursor page the logs; the live tail takes limit and the filters",
+        ));
+    }
+    let filters = log_filters(params)?;
+    let lines = match param(params, "limit").map(str::trim) {
         None => 0,
         Some(raw) => raw
             .parse::<u32>()
             .ok()
             .filter(|n| *n <= MAX_REPLAY)
-            .ok_or_else(|| ApiError::bad_request("lines must be an integer from 0 to 1000"))?,
+            .ok_or_else(|| ApiError::bad_request("limit must be an integer from 0 to 1000"))?,
     };
     let resume = match headers.get("last-event-id").map(HeaderValue::to_str) {
         None => None,
@@ -191,12 +199,19 @@ pub async fn tail(
         ),
         Some(Err(_)) => return Err(ApiError::bad_request("Invalid Last-Event-ID")),
     };
+    let Admitted {
+        caller,
+        target,
+        grant,
+        key,
+        in_flight,
+    } = admitted;
     let guard = state.tails.open(
         &caller.address,
         catalyst_shared::eip1654_budget::current_source().as_deref(),
     )?;
     let settings = state.tail;
-    let key = scene.key();
+    let scope = grant.scope(&key);
     let retention_s = retention_start_ms(now_ms()).div_euclid(1000);
 
     let (start, replay) = match resume {
@@ -212,7 +227,7 @@ pub async fn tail(
         None => {
             let rows: Vec<StartRow> = state
                 .store
-                .rows(&queries::tail_start(&key, settings.commit_lag_ms))
+                .rows(&queries::tail_start(scope, settings.commit_lag_ms))
                 .await?;
             let start_ms = rows
                 .first()
@@ -221,7 +236,8 @@ pub async fn tail(
             let replay: Vec<LogRow> = if lines > 0 {
                 crate::api::log_page(&state.store, lines, |n| {
                     queries::tail_replay(
-                        &key,
+                        scope,
+                        &filters,
                         start_ms,
                         retention_s,
                         n,
@@ -236,12 +252,19 @@ pub async fn tail(
             (TailPosition::after_inserted(start_ms), replay)
         }
     };
+    // The stream does not count as a running request once it follows.
+    drop(in_flight);
 
     let (tx, mut rx) = mpsc::channel::<Event>(64);
     tokio::spawn(follow(
         state.clone(),
-        caller,
-        scene,
+        Stream {
+            caller,
+            target,
+            grant,
+            key,
+            filters,
+        },
         start,
         replay,
         tx,
@@ -258,21 +281,36 @@ pub async fn tail(
     Ok(response)
 }
 
+/// What a stream follows: who asked, the scene and grant it was opened under, and its filters.
+struct Stream {
+    caller: Caller,
+    target: SceneTarget,
+    grant: Grant,
+    key: String,
+    filters: LogFilters,
+}
+
 /// What ends a stream.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Recheck {
     Continue,
     /// Access is gone: end with this `error`.
     Refused(String),
-    /// The scene now resolves to another key (redeployed elsewhere): close, the client resumes.
+    /// The scene now resolves to another key, entity or reach: close, the client resumes.
     Moved,
     /// The check could not run.
     Failed,
 }
 
-pub fn recheck_outcome(result: &Result<Arc<Scene>, ApiError>, key: &str) -> Recheck {
+/// A recheck against the grant the stream opened with: another key, entity or reach closes it.
+pub fn recheck_outcome(result: &Result<Grant, ApiError>, opened: &Grant) -> Recheck {
+    let same = |now: &Grant| {
+        now.reach == opened.reach
+            && now.scene.key() == opened.scene.key()
+            && now.scene.entity_id == opened.scene.entity_id
+    };
     match result {
-        Ok(scene) if scene.key() == key => Recheck::Continue,
+        Ok(now) if same(now) => Recheck::Continue,
         Ok(_) => Recheck::Moved,
         Err(e) if matches!(e.status.as_u16(), 400 | 401 | 403 | 404) => {
             Recheck::Refused(e.message.clone())
@@ -283,15 +321,15 @@ pub fn recheck_outcome(result: &Result<Arc<Scene>, ApiError>, key: &str) -> Rech
 
 async fn follow(
     state: Shared,
-    caller: Caller,
-    scene: Arc<Scene>,
+    stream: Stream,
     start: TailPosition,
     replay: Vec<LogRow>,
     tx: mpsc::Sender<Event>,
     _guard: TailGuard,
 ) {
     let settings = state.tail;
-    let key = scene.key();
+    let mut stopping = state.stopping();
+    let scope = stream.grant.scope(&stream.key);
     let send = |event: Event| {
         let tx = tx.clone();
         async move { tx.send(event).await.is_ok() }
@@ -299,8 +337,9 @@ async fn follow(
     if !send(Event::default().retry(settings.retry)).await {
         return;
     }
-    for row in replay.iter().rev() {
-        if !send(log_event(row, &start)).await {
+    // Consumed, so the replay is not held for the life of the stream.
+    for row in replay.into_iter().rev() {
+        if !send(log_event(&row, &start)).await {
             return;
         }
     }
@@ -311,17 +350,18 @@ async fn follow(
     let mut poll_failures = 0;
     loop {
         let now = Instant::now();
-        if now.duration_since(opened) >= settings.max_duration
-            || caller.expires_ms.is_some_and(|exp| now_ms() >= exp)
+        if *stopping.borrow()
+            || now.duration_since(opened) >= settings.max_duration
+            || now_ms() >= stream.caller.expires_ms
         {
             return;
         }
         if now >= next_recheck {
             let result = state
                 .access
-                .authorize(&caller.target, &caller.address)
+                .authorize(&stream.target, &stream.caller.address)
                 .await;
-            match recheck_outcome(&result, &key) {
+            match recheck_outcome(&result, &stream.grant) {
                 Recheck::Continue => {
                     failing_since = None;
                     next_recheck = now + settings.recheck;
@@ -343,7 +383,8 @@ async fn follow(
         }
         let retention_s = retention_start_ms(now_ms()).div_euclid(1000);
         let query = queries::tail_poll(
-            &key,
+            scope,
+            &stream.filters,
             position,
             retention_s,
             settings.commit_lag_ms,
@@ -351,7 +392,7 @@ async fn follow(
             crate::api::MAX_MESSAGE_CHARS,
         );
         let mut full = false;
-        match state.store.rows::<LogRow>(&query).await {
+        match state.store.tail_rows::<LogRow>(&query).await {
             Ok(rows) => {
                 poll_failures = 0;
                 full = rows.len() >= settings.batch as usize;
@@ -374,6 +415,7 @@ async fn follow(
             tokio::select! {
                 () = tokio::time::sleep(settings.poll) => {}
                 () = tx.closed() => return,
+                _ = stopping.changed() => return,
             }
         }
     }
@@ -382,7 +424,8 @@ async fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::Parcel;
+    use crate::access::Reach;
+    use crate::scene::{Parcel, Scene};
 
     #[test]
     fn tail_slots_are_capped_globally_and_per_address() {
@@ -417,26 +460,39 @@ mod tests {
         assert!(tails.open("0xfresh", Some("203.0.113.7")).is_ok());
     }
 
+    fn grant(base: i64, entity: &str, reach: Reach) -> Grant {
+        Grant {
+            scene: Arc::new(Scene {
+                world: None,
+                entity_id: entity.into(),
+                base: Parcel { x: base, y: base },
+                parcels: vec![Parcel { x: base, y: base }],
+                logs_permissions: vec![],
+            }),
+            reach,
+        }
+    }
+
     #[test]
-    fn rechecks_end_on_refusal_and_close_on_a_moved_scene() {
-        let scene = Arc::new(Scene {
-            world: None,
-            entity_id: "e".into(),
-            base: Parcel { x: 1, y: 1 },
-            parcels: vec![Parcel { x: 1, y: 1 }],
-            logs_permissions: vec![],
-        });
+    fn rechecks_end_on_refusal_and_close_on_a_moved_scene_or_grant() {
+        let opened = grant(1, "e", Reach::Deployment);
         assert_eq!(
-            recheck_outcome(&Ok(scene.clone()), "genesis:1,1"),
+            recheck_outcome(&Ok(opened.clone()), &opened),
             Recheck::Continue
         );
-        assert_eq!(recheck_outcome(&Ok(scene), "genesis:0,0"), Recheck::Moved);
+        for moved in [
+            grant(0, "e", Reach::Deployment),
+            grant(1, "redeployed", Reach::Deployment),
+            grant(1, "e", Reach::Retention),
+        ] {
+            assert_eq!(recheck_outcome(&Ok(moved), &opened), Recheck::Moved);
+        }
         assert_eq!(
-            recheck_outcome(&Err(ApiError::forbidden("gone")), "k"),
+            recheck_outcome(&Err(ApiError::forbidden("gone")), &opened),
             Recheck::Refused("gone".into())
         );
         assert_eq!(
-            recheck_outcome(&Err(ApiError::unavailable("later", 5)), "k"),
+            recheck_outcome(&Err(ApiError::unavailable("later", 5)), &opened),
             Recheck::Failed
         );
     }

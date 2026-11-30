@@ -202,11 +202,11 @@ class SceneInsightsTest(unittest.TestCase):
         self.assertIn("location ^~ /multiplayer-scenes-insights-service/ {\n"
                       "proxy_pass http://scene_insights/;", config)
         prefix = "/multiplayer-scenes-insights-service"
-        for host, uri in [("multiplayer-scenes-insights-service.example.test", "/v1/logs?limit=5"),
-                          ("example.test", prefix + "/v1/logs?limit=5"),
-                          ("gateway.example.test", prefix + "/v1/logs?limit=5")]:
+        for host, uri in [("multiplayer-scenes-insights-service.example.test", "/v1/realms/main/scenes/-12,80/logs?limit=5"),
+                          ("example.test", prefix + "/v1/realms/main/scenes/-12,80/logs?limit=5"),
+                          ("gateway.example.test", prefix + "/v1/realms/main/scenes/-12,80/logs?limit=5")]:
             with self.subTest(host=host):
-                self.assertEqual(nginx_map.route(config, host, uri)[0], prefix + "/v1/logs")
+                self.assertEqual(nginx_map.route(config, host, uri)[0], prefix + "/v1/realms/main/scenes/-12,80/logs")
 
     def test_unset_upstreams_route_nothing(self):
         config = self.render("")

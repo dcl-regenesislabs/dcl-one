@@ -1,16 +1,16 @@
-//! The scene a request targets, read only from the signed `x-identity-metadata`, and the
-//! deployed scene it resolves to. The scene key is the telemetry scope the hosting controller
+//! The scene a request targets, read only from its signed path
+//! (`/v1/realms/{realm}/scenes/{parcel}/...`), and the deployed scene it resolves to. The scene key is the telemetry scope the hosting controller
 //! writes on each scene pod (`hosting.decentraland.org/scene-key`) and the collector stamps on
 //! every record (`dcl.scene.key`): `world:<lowercase world>:<base parcel>` or
 //! `genesis:<base parcel>`, the base parcel of the deployed entity, never the parcel asked for.
 
 use std::fmt;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::error::ApiError;
 
-/// The realm name of Genesis City in the signed metadata.
+/// The realm of Genesis City in the path.
 pub const GENESIS_REALM: &str = "main";
 
 /// The longest World name accepted (an ENS name).
@@ -48,17 +48,11 @@ impl fmt::Display for Parcel {
     }
 }
 
-/// What the signed metadata names: a World by name (and one of its scenes' parcels when it has
-/// several), or a Genesis City scene by any of its parcels.
+/// What the path names: a scene by any of its parcels, in a World or in Genesis City.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SceneTarget {
-    World {
-        name: String,
-        parcel: Option<Parcel>,
-    },
-    Genesis {
-        parcel: Parcel,
-    },
+    World { name: String, parcel: Parcel },
+    Genesis { parcel: Parcel },
 }
 
 /// A World name as the CLI normalizes it: lowercase, `[a-z0-9][a-z0-9.-]*`, an ENS name
@@ -82,51 +76,18 @@ pub fn normalize_world_name(raw: &str) -> Option<String> {
 }
 
 impl SceneTarget {
-    /// World `{sceneId, realmName, parcel?}` (`sceneId` and `realmName` the same name) or
-    /// Genesis `{parcel, realmName: "main"}`. Other fields are ignored.
-    pub fn from_metadata(metadata: &Map<String, Value>) -> Result<Self, ApiError> {
-        let text = |key: &str| -> Result<Option<&str>, ApiError> {
-            match metadata.get(key) {
-                None | Some(Value::Null) => Ok(None),
-                Some(Value::String(s)) => Ok(Some(s.as_str())),
-                Some(_) => Err(ApiError::bad_request(format!(
-                    "The signed metadata's {key} must be a string"
-                ))),
-            }
-        };
-        let parcel = text("parcel")?
-            .map(|raw| {
-                Parcel::parse(raw).ok_or_else(|| {
-                    ApiError::bad_request("The signed metadata's parcel must be \"x,y\"")
-                })
-            })
-            .transpose()?;
-        let realm = text("realmName")?;
-        match (text("sceneId")?, realm) {
-            (None, Some(GENESIS_REALM)) => match parcel {
-                Some(parcel) => Ok(Self::Genesis { parcel }),
-                None => Err(ApiError::bad_request(
-                    "A Genesis City scene needs a parcel in the signed metadata",
-                )),
-            },
-            (Some(_), Some(GENESIS_REALM)) => Err(ApiError::bad_request(
-                "The signed metadata names a sceneId in Genesis City; send only the parcel",
-            )),
-            (Some(scene), Some(realm)) => {
-                let name = normalize_world_name(scene).ok_or_else(|| {
-                    ApiError::bad_request("The signed metadata's sceneId is not a World name")
-                })?;
-                if normalize_world_name(realm).as_deref() != Some(name.as_str()) {
-                    return Err(ApiError::bad_request(
-                        "The signed metadata's sceneId and realmName name different Worlds",
-                    ));
-                }
-                Ok(Self::World { name, parcel })
-            }
-            _ => Err(ApiError::bad_request(
-                "The signed metadata names no scene: send {sceneId, realmName, parcel?} for a World or {parcel, realmName: \"main\"} for Genesis City",
-            )),
+    /// `realm` is `main` for Genesis City or a World name; `parcel` is any parcel of the scene,
+    /// `x,y`. The signature lowercases the path, so both are read case-insensitively.
+    pub fn from_path(realm: &str, parcel: &str) -> Result<Self, ApiError> {
+        let parcel = Parcel::parse(parcel).ok_or_else(|| {
+            ApiError::bad_request("The parcel must be \"x,y\" with integer coordinates")
+        })?;
+        if realm.trim().eq_ignore_ascii_case(GENESIS_REALM) {
+            return Ok(Self::Genesis { parcel });
         }
+        let name = normalize_world_name(realm)
+            .ok_or_else(|| ApiError::bad_request("The realm is neither main nor a World name"))?;
+        Ok(Self::World { name, parcel })
     }
 }
 
@@ -222,29 +183,24 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn target(metadata: Value) -> Result<SceneTarget, ApiError> {
-        SceneTarget::from_metadata(metadata.as_object().unwrap())
-    }
-
     #[test]
-    fn world_and_genesis_targets_come_from_the_metadata_the_cli_signs() {
+    fn targets_come_from_the_realm_and_parcel_in_the_path() {
         assert_eq!(
-            target(json!({"sceneId": "boedo.dcl.eth", "realmName": "boedo.dcl.eth"})).unwrap(),
+            SceneTarget::from_path("boedo.dcl.eth", "10,-2").unwrap(),
             SceneTarget::World {
                 name: "boedo.dcl.eth".into(),
-                parcel: None
+                parcel: Parcel { x: 10, y: -2 }
             }
         );
         assert_eq!(
-            target(json!({"sceneId": "Boedo.eth", "realmName": "boedo.eth", "parcel": "10,-2"}))
-                .unwrap(),
+            SceneTarget::from_path("Boedo", "0,0").unwrap(),
             SceneTarget::World {
-                name: "boedo.eth".into(),
-                parcel: Some(Parcel { x: 10, y: -2 })
+                name: "boedo.dcl.eth".into(),
+                parcel: Parcel { x: 0, y: 0 }
             }
         );
         assert_eq!(
-            target(json!({"parcel": "-125,-96", "realmName": "main"})).unwrap(),
+            SceneTarget::from_path("MAIN", "-125,-96").unwrap(),
             SceneTarget::Genesis {
                 parcel: Parcel { x: -125, y: -96 }
             }
@@ -252,23 +208,19 @@ mod tests {
     }
 
     #[test]
-    fn malformed_or_inconsistent_metadata_is_refused() {
-        for bad in [
-            json!({}),
-            json!({"realmName": "main"}),
-            json!({"parcel": "1,1"}),
-            json!({"sceneId": "a.dcl.eth", "realmName": "b.dcl.eth"}),
-            json!({"sceneId": "a.dcl.eth"}),
-            json!({"sceneId": "a:b", "realmName": "a:b"}),
-            json!({"sceneId": "../x", "realmName": "../x"}),
-            json!({"sceneId": "a.dcl.eth", "realmName": "a.dcl.eth", "parcel": "1;1"}),
-            json!({"parcel": 3, "realmName": "main"}),
-            json!({"sceneId": "main", "realmName": "main", "parcel": "1,1"}),
+    fn malformed_paths_are_refused() {
+        for (realm, parcel) in [
+            ("main", "1;1"),
+            ("main", "1"),
+            ("main", "x,y"),
+            ("a:b", "0,0"),
+            ("../x", "0,0"),
+            ("", "0,0"),
         ] {
             assert_eq!(
-                target(bad.clone()).unwrap_err().status,
+                SceneTarget::from_path(realm, parcel).unwrap_err().status,
                 axum::http::StatusCode::BAD_REQUEST,
-                "{bad}"
+                "{realm} {parcel}"
             );
         }
     }

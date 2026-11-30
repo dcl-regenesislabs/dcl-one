@@ -4,7 +4,9 @@
 //! `200`, so each result is buffered whole on both sides: it is capped at
 //! [`MAX_RESULT_BYTES`] by the store (`max_result_bytes`) and by this reader. At most
 //! `max_concurrent` queries run from this process at once (the reader's concurrency is shared by
-//! every replica); a query that cannot start within a second is answered as busy. Parameter
+//! every replica), `tail_queries` of them reserved for tail polls so open tails never starve
+//! pages, and the rest for requests; a query that cannot start within a second is answered as
+//! busy. Parameter
 //! values are sent in the store's escaped text form, so a tab, newline or backslash a caller
 //! typed arrives as written.
 
@@ -47,11 +49,11 @@ pub enum StoreError {
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         match error {
-            StoreError::Busy => ApiError::too_many("The store is busy; try again shortly", 1),
+            StoreError::Busy => ApiError::unavailable("The store is busy; try again shortly", 1),
             StoreError::Timeout => {
                 ApiError::timeout("The query took too long; narrow the time range or the filters")
             }
-            StoreError::TooLarge => ApiError::timeout(
+            StoreError::TooLarge => ApiError::unprocessable(
                 "The result is too large; narrow the time range or the filters, or ask for fewer rows",
             ),
             StoreError::Unavailable(reason) => {
@@ -93,6 +95,8 @@ pub struct StoreConfig {
     pub password: String,
     pub database: String,
     pub max_concurrent: usize,
+    /// Of `max_concurrent`, the queries kept for tail polls (at least 1, fewer than the total).
+    pub tail_queries: usize,
     /// The server-side limit of one query, also this client's deadline (plus a margin).
     pub query_timeout: Duration,
 }
@@ -105,11 +109,16 @@ pub struct Store {
     password: Arc<str>,
     database: String,
     slots: Arc<Semaphore>,
+    tail_slots: Arc<Semaphore>,
     query_timeout: Duration,
 }
 
 impl Store {
     pub fn new(config: StoreConfig) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            config.tail_queries >= 1 && config.tail_queries < config.max_concurrent,
+            "the tail queries must be at least 1 and fewer than the concurrent queries"
+        );
         Ok(Self {
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
@@ -119,14 +128,31 @@ impl Store {
             user: config.user,
             password: config.password.into(),
             database: config.database,
-            slots: Arc::new(Semaphore::new(config.max_concurrent.max(1))),
+            slots: Arc::new(Semaphore::new(config.max_concurrent - config.tail_queries)),
+            tail_slots: Arc::new(Semaphore::new(config.tail_queries)),
             query_timeout: config.query_timeout,
         })
     }
 
-    /// Runs `query` and reads its `JSONEachRow` rows.
+    /// Runs `query` on a request slot and reads its `JSONEachRow` rows.
     pub async fn rows<T: DeserializeOwned>(&self, query: &Query) -> Result<Vec<T>, StoreError> {
-        let _slot = tokio::time::timeout(SLOT_WAIT, self.slots.acquire())
+        self.on(&self.slots, query).await
+    }
+
+    /// [`Self::rows`] on a tail-poll slot.
+    pub async fn tail_rows<T: DeserializeOwned>(
+        &self,
+        query: &Query,
+    ) -> Result<Vec<T>, StoreError> {
+        self.on(&self.tail_slots, query).await
+    }
+
+    async fn on<T: DeserializeOwned>(
+        &self,
+        slots: &Semaphore,
+        query: &Query,
+    ) -> Result<Vec<T>, StoreError> {
+        let _slot = tokio::time::timeout(SLOT_WAIT, slots.acquire())
             .await
             .map_err(|_| StoreError::Busy)?
             .map_err(|_| StoreError::Unavailable("closed".into()))?;
@@ -262,12 +288,12 @@ mod tests {
         assert_eq!(classify(Some(159)), StoreError::Timeout);
         assert_eq!(classify(Some(241)), StoreError::Timeout);
         assert_eq!(classify(Some(396)), StoreError::TooLarge);
-        assert_eq!(ApiError::from(StoreError::TooLarge).status.as_u16(), 504);
+        assert_eq!(ApiError::from(StoreError::TooLarge).status.as_u16(), 422);
         assert_eq!(classify(Some(202)), StoreError::Busy);
         assert!(matches!(classify(Some(516)), StoreError::Unavailable(_)));
         assert!(matches!(classify(None), StoreError::Unavailable(_)));
         let api: ApiError = StoreError::Busy.into();
-        assert_eq!((api.status.as_u16(), api.retry_after), (429, Some(1)));
+        assert_eq!((api.status.as_u16(), api.retry_after), (503, Some(1)));
         let api: ApiError = StoreError::Timeout.into();
         assert_eq!(api.status.as_u16(), 504);
         let api: ApiError = StoreError::Unavailable("x".into()).into();

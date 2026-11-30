@@ -56,6 +56,15 @@ pub struct Cli {
     )]
     pub clickhouse_max_concurrent_queries: usize,
 
+    /// Of those, the queries kept for live-tail polls (at least 1, fewer than the total), so open
+    /// tails never starve page requests.
+    #[arg(
+        long,
+        env = "SCENE_INSIGHTS_CLICKHOUSE_TAIL_QUERIES",
+        default_value_t = 1
+    )]
+    pub clickhouse_tail_queries: usize,
+
     /// One query's time limit, in seconds; a query past it answers 504.
     #[arg(long, env = "SCENE_INSIGHTS_QUERY_TIMEOUT_SECS", default_value_t = 10)]
     pub query_timeout_secs: u64,

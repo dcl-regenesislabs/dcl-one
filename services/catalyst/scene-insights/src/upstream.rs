@@ -2,8 +2,9 @@
 //! and no redirects. This process holds no database credentials, so it asks the routes that
 //! run the node's own code: the content server's active entities, the worlds server's scenes and
 //! permissions (`worlds::core::permissions`, its owner from `worlds::policy`), and the LAND
-//! permission flags of the land-authz index. A 404 or 400 is an answer (nothing there); any
-//! other failure is [`Unavailable`], never a refusal.
+//! permission flags of the land-authz index. A 404 or 400 carrying the routes' JSON error
+//! envelope (an object with `error` or `message`) is an answer (nothing there); any other
+//! failure, a bare 404 from a missing route included, is [`Unavailable`], never a refusal.
 
 use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
@@ -22,15 +23,6 @@ const MAX_GRANT_PARCELS: usize = 10_000;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("upstream unavailable: {0}")]
 pub struct Unavailable(pub String);
-
-/// The scene a World request resolves to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WorldScene {
-    Found(Scene),
-    /// The World has several scenes and the request named no parcel.
-    Ambiguous,
-    NotFound,
-}
 
 /// The World's current owner and its deployment collaborators.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -122,23 +114,35 @@ impl Upstream {
             .await
             .map_err(|e| Unavailable(e.without_url().to_string()))?;
         let status = response.status();
+        let body = dcl_http::read_body_capped(response, MAX_BODY)
+            .await
+            .map_err(|e| Unavailable(e.to_string()))?;
         // A 400 refuses the name or address asked about (a World name the worlds server does
         // not accept): nothing there, which every caller reads as no scene or no grant.
         if matches!(
             status,
             reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST
         ) {
-            return Ok(None);
+            return if is_error_envelope(&body) {
+                Ok(None)
+            } else {
+                Err(Unavailable(format!(
+                    "status {status} without the route's envelope"
+                )))
+            };
         }
         if !status.is_success() {
             return Err(Unavailable(format!("status {status}")));
         }
-        let body = dcl_http::read_body_capped(response, MAX_BODY)
-            .await
-            .map_err(|e| Unavailable(e.to_string()))?;
         serde_json::from_slice(&body)
             .map(Some)
             .map_err(|e| Unavailable(format!("unreadable answer: {e}")))
+    }
+
+    /// The node answers: its content server's `/status`, for the readiness probe.
+    pub async fn probe(&self) -> bool {
+        let url = format!("{}/status", self.urls.content);
+        matches!(self.http.get(url).send().await, Ok(r) if r.status().is_success())
     }
 
     /// The scene entity active at a Genesis City parcel.
@@ -161,43 +165,27 @@ impl Upstream {
         }))
     }
 
-    /// The World scene at `parcel`, or its only scene.
+    /// The World scene holding `parcel`.
     pub async fn world_scene(
         &self,
         world: &str,
-        parcel: Option<Parcel>,
-    ) -> Result<WorldScene, Unavailable> {
+        parcel: Parcel,
+    ) -> Result<Option<Scene>, Unavailable> {
         let url = format!("{}/world/{}/scenes", self.urls.worlds, segment(world));
-        let answer = match parcel {
-            Some(parcel) => {
-                self.read(
-                    self.http
-                        .post(url)
-                        .json(&json!({ "coordinates": [parcel.to_string()] })),
-                )
-                .await?
-            }
-            None => {
-                self.read(self.http.get(with_query(&url, &[("limit", "2")])?))
-                    .await?
-            }
-        };
-        let Some(answer) = answer else {
-            return Ok(WorldScene::NotFound);
-        };
+        let answer = self
+            .read(
+                self.http
+                    .post(url)
+                    .json(&json!({ "coordinates": [parcel.to_string()] })),
+            )
+            .await?;
         let scenes = answer
-            .get("scenes")
+            .as_ref()
+            .and_then(|a| a.get("scenes"))
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let total = answer
-            .get("total")
-            .and_then(Value::as_u64)
-            .unwrap_or(scenes.len() as u64);
-        if parcel.is_none() && total > 1 {
-            return Ok(WorldScene::Ambiguous);
-        }
-        let found = scenes.iter().find_map(|entry| {
+        Ok(scenes.iter().find_map(|entry| {
             let entity = entry.get("entity")?;
             let footprint = parcels_of(entry.get("parcels"));
             let mut scene = Scene::from_entity(Some(world), entity, &footprint)?;
@@ -209,12 +197,8 @@ impl Upstream {
                     .to_owned();
             }
             // The scene must hold the parcel asked for.
-            match parcel {
-                Some(p) if !scene.parcels.contains(&p) => None,
-                _ => Some(scene),
-            }
-        });
-        Ok(found.map_or(WorldScene::NotFound, WorldScene::Found))
+            scene.parcels.contains(&parcel).then_some(scene)
+        }))
     }
 
     /// `GET <worlds>/world/{name}/permissions`: the owner and the deployment grants.
@@ -299,26 +283,20 @@ impl Upstream {
             parcel.x,
             parcel.y
         );
-        let response = self
-            .http
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| Unavailable(e.without_url().to_string()))?;
-        match response.status() {
-            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST => {
-                Ok(LandFlags::default())
-            }
-            status if status.is_success() => {
-                let body = dcl_http::read_body_capped(response, MAX_BODY)
-                    .await
-                    .map_err(|e| Unavailable(e.to_string()))?;
-                serde_json::from_slice(&body)
-                    .map_err(|e| Unavailable(format!("unreadable LAND rights: {e}")))
-            }
-            status => Err(Unavailable(format!("LAND rights: status {status}"))),
+        match self.read(self.http.get(url)).await? {
+            None => Ok(LandFlags::default()),
+            Some(answer) => serde_json::from_value(answer)
+                .map_err(|e| Unavailable(format!("unreadable LAND rights: {e}"))),
         }
     }
+}
+
+/// A JSON object with `error` or `message`: the node routes' error envelope.
+pub fn is_error_envelope(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .is_some_and(|o| o.contains_key("error") || o.contains_key("message"))
 }
 
 /// The owner and the deployment grants of a `/world/{name}/permissions` answer: `summary` maps
@@ -377,6 +355,16 @@ mod tests {
             parse_world_permissions(&json!({"permissions": {}, "summary": {}})),
             WorldPermissions::default()
         );
+    }
+
+    #[test]
+    fn only_the_routes_error_envelope_is_an_answer() {
+        assert!(is_error_envelope(br#"{"error":"Not Found","message":"x"}"#));
+        assert!(is_error_envelope(br#"{"message":"Bad request"}"#));
+        assert!(!is_error_envelope(b""));
+        assert!(!is_error_envelope(b"<html>404</html>"));
+        assert!(!is_error_envelope(br#"["error"]"#));
+        assert!(!is_error_envelope(br#"{"scenes":[]}"#));
     }
 
     #[test]

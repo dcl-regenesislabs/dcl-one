@@ -11,7 +11,9 @@
 use std::time::Duration;
 
 use catalyst_scene_insights::cursor::TailPosition;
-use catalyst_scene_insights::queries::{self, LogFilters, LogRow, MetricKind, Order, Series};
+use catalyst_scene_insights::queries::{
+    self, LogFilters, LogRow, MetricKind, Order, Scope, Series,
+};
 use catalyst_scene_insights::range::Range;
 use catalyst_scene_insights::store::{Store, StoreConfig};
 
@@ -130,6 +132,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
         password,
         database: env.database.clone(),
         max_concurrent: 4,
+        tail_queries: 1,
         query_timeout: Duration::from_secs(10),
     })
     .unwrap();
@@ -142,7 +145,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     // Newest first, two per page, then the rest after the cursor.
     let page: Vec<LogRow> = store
         .rows(&queries::search_logs(
-            &key,
+            Scope::all(&key),
             range,
             &LogFilters::default(),
             Order::Desc,
@@ -155,7 +158,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(page.iter().map(|r| r.seq).collect::<Vec<_>>(), [3, 2]);
     let rest: Vec<LogRow> = store
         .rows(&queries::search_logs(
-            &key,
+            Scope::all(&key),
             range,
             &LogFilters::default(),
             Order::Desc,
@@ -178,7 +181,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     };
     let hits: Vec<LogRow> = store
         .rows(&queries::search_logs(
-            &key,
+            Scope::all(&key),
             range,
             &filters,
             Order::Asc,
@@ -195,7 +198,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     );
 
     let executions: Vec<queries::ExecutionRow> = store
-        .rows(&queries::executions(&key, range, None, 100))
+        .rows(&queries::executions(Scope::all(&key), range, None, 100))
         .await
         .unwrap();
     let mut ids: Vec<_> = executions
@@ -206,12 +209,16 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(ids, [("exec-1", 2), ("exec-2", 1)]);
 
     // The tail: from a minute back, every line of the scene and none of the other.
-    let start: Vec<queries::StartRow> = store.rows(&queries::tail_start(&key, 0)).await.unwrap();
+    let start: Vec<queries::StartRow> = store
+        .rows(&queries::tail_start(Scope::all(&key), 0))
+        .await
+        .unwrap();
     assert!((start[0].start_ms - chrono::Utc::now().timestamp_millis()).abs() < 60_000);
     let retention_s = (now_ms - 7 * 86_400_000) / 1000;
     let polled: Vec<LogRow> = store
         .rows(&queries::tail_poll(
-            &key,
+            Scope::all(&key),
+            &LogFilters::default(),
             TailPosition::after_inserted(now_ms - 60_000),
             retention_s,
             0,
@@ -223,7 +230,8 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(polled.len(), 2);
     let after: Vec<LogRow> = store
         .rows(&queries::tail_poll(
-            &key,
+            Scope::all(&key),
+            &LogFilters::default(),
             polled[1].tail_position(),
             retention_s,
             0,
@@ -241,7 +249,8 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     );
     let replay: Vec<LogRow> = store
         .rows(&queries::tail_replay(
-            &key,
+            Scope::all(&key),
+            &LogFilters::default(),
             start[0].start_ms + 60_000,
             retention_s,
             2,
@@ -252,7 +261,12 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(replay.iter().map(|r| r.seq).collect::<Vec<_>>(), [3, 2]);
 
     let names: Vec<queries::MetricNameRow> = store
-        .rows(&queries::metric_names(&key, range, Some("svc"), 100))
+        .rows(&queries::metric_names(
+            Scope::all(&key),
+            range,
+            Some("svc"),
+            100,
+        ))
         .await
         .unwrap();
     assert_eq!(
@@ -276,7 +290,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     };
     let gauge: Vec<queries::BucketRow> = store
         .rows(&queries::metric_series(
-            &key,
+            Scope::all(&key),
             &series(MetricKind::Gauge, "dcl.scene.mem.heap_used", Some("exec-1")),
         ))
         .await
@@ -285,12 +299,68 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}, {}, {}",
     assert_eq!(total, 30.0, "the other scene's 999 is never read");
     let sum: Vec<queries::BucketRow> = store
         .rows(&queries::metric_series(
-            &key,
+            Scope::all(&key),
             &series(MetricKind::Sum, "dcl.scene.logs.lines", None),
         ))
         .await
         .unwrap();
     assert_eq!(sum.iter().filter_map(|b| b.a).sum::<f64>(), 20.0);
+
+    // A grant limited to the deployment never reads an earlier entity's rows.
+    let redeployed = format!("world:test-{run}.dcl.eth:5,5");
+    exec(
+        &env,
+        format!(
+            "INSERT INTO scene_logs (Timestamp, TimestampTime, SeverityNumber, SeverityText, Body, SceneKey, \
+EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}",
+            log_values(&redeployed, t0, 1, 9, "current", "exec-1", 7),
+            log_values(&redeployed, t0, 2, 9, "earlier", "exec-0", 8).replace("'bafyentity'", "'bafyearlier'"),
+        ),
+    )
+    .await;
+    let scoped: Vec<LogRow> = store
+        .rows(&queries::search_logs(
+            Scope::entity(&redeployed, "bafyentity"),
+            range,
+            &LogFilters::default(),
+            Order::Asc,
+            None,
+            10,
+            8192,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped
+            .iter()
+            .map(|r| r.message.as_str())
+            .collect::<Vec<_>>(),
+        ["current"]
+    );
+    let polled: Vec<LogRow> = store
+        .rows(&queries::tail_poll(
+            Scope::entity(&redeployed, "bafyentity"),
+            &LogFilters::default(),
+            TailPosition::after_inserted(now_ms - 60_000),
+            retention_s,
+            0,
+            10,
+            8192,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(polled.len(), 1);
+    let executions: Vec<queries::ExecutionRow> = store
+        .rows(&queries::executions(
+            Scope::entity(&redeployed, "bafyentity"),
+            range,
+            None,
+            100,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(executions.len(), 1);
+    assert_eq!(executions[0].execution_id, "exec-1");
 
     // Typed text arrives as written: a backslash, a tab, a quote and LIKE's own wildcards.
     let esc = format!("world:test-{run}.dcl.eth:3,3");
@@ -311,7 +381,7 @@ EntityId, ExecutionId, EventId, Seq, InstanceId, Source) VALUES {}, {}",
         };
         let hits: Vec<LogRow> = store
             .rows(&queries::search_logs(
-                &esc,
+                Scope::all(&esc),
                 range,
                 &filters,
                 Order::Asc,
@@ -342,7 +412,7 @@ repeat('\u{1F600}', 8192), '{big}', generateUUIDv4(), number, 'scene' FROM numbe
     .await;
     let page = |n: u32| {
         queries::search_logs(
-            &big,
+            Scope::all(&big),
             range,
             &LogFilters::default(),
             Order::Desc,

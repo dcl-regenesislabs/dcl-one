@@ -1,33 +1,39 @@
-//! The routes, and the health routes on their own listener. Each signed route verifies the request for its operation, limits the caller,
-//! resolves the scene from the signed metadata and checks access, and only then queries the
-//! store with the scene key it authorized. Query parameters only filter and position inside
-//! that scene.
+//! The routes, and the health routes on their own listener. Every signed route names its
+//! scene in the path, `/v1/realms/{realm}/scenes/{parcel}/...`, so the signature covers it. Each
+//! verifies the request for its operation, limits the caller, resolves the scene and checks
+//! access, and only then queries the store under the scope it authorized. Query parameters only
+//! filter and position inside that scope. Every answer is `Cache-Control: private, no-store`,
+//! and every error, unknown routes and methods included, is `{"error": reason}`.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{OriginalUri, Path, Query, State};
-use axum::http::HeaderMap;
+use axum::extract::{FromRequestParts, OriginalUri, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use catalyst_shared::limits::{RateLimitDecision, RateLimiter};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
-use crate::access::Access;
+use crate::access::{Access, Grant};
 use crate::auth::{Caller, Operation, Verifiers, verify};
 use crate::cursor::SearchCursor;
 use crate::error::ApiError;
 use crate::queries::{self, LogFilters, LogRow, MetricKind, Order, Series};
 use crate::range::{self, Range, iso_ms};
-use crate::scene::Scene;
+use crate::scene::SceneTarget;
 use crate::store::{Store, StoreError};
 use crate::tail::{TailSettings, Tails};
 
-/// Rows of one `/v1/logs` page at most.
+/// The scene every signed route sits under.
+pub const SCENE_ROUTE: &str = "/v1/realms/{realm}/scenes/{parcel}";
+/// Rows of one logs page at most.
 pub const MAX_PAGE: u32 = 1000;
 pub const DEFAULT_PAGE: u32 = 100;
 /// Characters of a message returned; a longer one is cut and marked `truncated`.
@@ -40,7 +46,12 @@ const MIN_STEP: i64 = 10;
 const MAX_STEP: i64 = 86_400;
 const MAX_EXECUTIONS: u32 = 1000;
 const MAX_METRICS: u32 = 1000;
+/// `q` length in characters: under 3 the store's trigram index cannot narrow the scan.
+const MIN_QUERY_CHARS: usize = 3;
 const MAX_QUERY_CHARS: usize = 256;
+/// Requests one address may have running on this process at once (a tail counts while it
+/// starts, not while it follows).
+pub const MAX_IN_FLIGHT_PER_ADDRESS: usize = 2;
 const HOUR: Duration = Duration::from_secs(3600);
 const DAY: Duration = Duration::from_secs(24 * 3600);
 /// How long a readiness answer is reused.
@@ -48,6 +59,49 @@ const READY_TTL: Duration = Duration::from_secs(5);
 
 pub const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 pub const SOURCES: [&str; 3] = ["scene", "engine", "stderr"];
+
+/// The requests each address has running.
+#[derive(Default)]
+pub struct InFlight {
+    counts: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+/// One running request; dropping it frees the slot.
+#[derive(Debug)]
+pub struct InFlightGuard {
+    address: String,
+    counts: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        let mut counts = self.counts.lock();
+        if let Some(n) = counts.get_mut(&self.address) {
+            *n -= 1;
+            if *n == 0 {
+                counts.remove(&self.address);
+            }
+        }
+    }
+}
+
+impl InFlight {
+    pub fn enter(&self, address: &str) -> Result<InFlightGuard, ApiError> {
+        let mut counts = self.counts.lock();
+        let n = counts.entry(address.to_owned()).or_insert(0);
+        if *n >= MAX_IN_FLIGHT_PER_ADDRESS {
+            return Err(ApiError::too_many(
+                "Too many requests running for this address; wait for one to finish",
+                1,
+            ));
+        }
+        *n += 1;
+        Ok(InFlightGuard {
+            address: address.to_owned(),
+            counts: self.counts.clone(),
+        })
+    }
+}
 
 pub struct AppState {
     pub verifiers: Verifiers,
@@ -57,7 +111,18 @@ pub struct AppState {
     pub tail: TailSettings,
     pub tails: Tails,
     limiter: RateLimiter,
+    in_flight: InFlight,
     ready: Mutex<Option<(Instant, bool)>>,
+    stopping: watch::Sender<bool>,
+}
+
+/// An admitted request: who asked, what it may read, and its in-flight slot.
+pub struct Admitted {
+    pub caller: Caller,
+    pub target: SceneTarget,
+    pub grant: Grant,
+    pub key: String,
+    pub in_flight: InFlightGuard,
 }
 
 impl AppState {
@@ -78,8 +143,20 @@ impl AppState {
             tail,
             tails: Tails::new(max_tails),
             limiter: RateLimiter::new(requests_per_minute.max(1), Duration::from_secs(60)),
+            in_flight: InFlight::default(),
             ready: Mutex::new(None),
+            stopping: watch::channel(false).0,
         }
+    }
+
+    /// Ends every open tail (the process is stopping); the clients resume elsewhere.
+    pub fn stop_tails(&self) {
+        self.stopping.send_replace(true);
+    }
+
+    /// Changes to `true` when the tails must end.
+    pub fn stopping(&self) -> watch::Receiver<bool> {
+        self.stopping.subscribe()
     }
 
     fn limit(&self, key: &str) -> Result<(), ApiError> {
@@ -89,23 +166,30 @@ impl AppState {
         }
     }
 
-    /// Verifies, limits and authorizes a request: the caller and the scene it may read.
+    /// Verifies, limits and authorizes a request for the scene its path names.
     pub async fn admit(
         &self,
         operation: Operation,
         uri: &OriginalUri,
         headers: &HeaderMap,
-    ) -> Result<(Caller, Arc<Scene>), ApiError> {
+        scene: &ScenePath,
+    ) -> Result<Admitted, ApiError> {
         if let Some(source) = catalyst_shared::eip1654_budget::current_source() {
             self.limit(&format!("source:{source}"))?;
         }
+        let target = SceneTarget::from_path(&scene.realm, &scene.parcel)?;
         let caller = verify(&self.verifiers, operation, &uri.0, headers).await?;
         self.limit(&format!("address:{}", caller.address))?;
-        let scene = self
-            .access
-            .authorize(&caller.target, &caller.address)
-            .await?;
-        Ok((caller, scene))
+        let in_flight = self.in_flight.enter(&caller.address)?;
+        let grant = self.access.authorize(&target, &caller.address).await?;
+        let key = grant.scene.key();
+        Ok(Admitted {
+            caller,
+            target,
+            grant,
+            key,
+            in_flight,
+        })
     }
 
     fn service(&self) -> Option<&str> {
@@ -117,12 +201,28 @@ pub type Shared = Arc<AppState>;
 
 pub fn router(state: Shared) -> Router {
     Router::new()
-        .route("/v1/logs", get(logs))
-        .route("/v1/logs/tail", get(crate::tail::tail))
-        .route("/v1/executions", get(executions))
-        .route("/v1/metrics", get(metric_names))
-        .route("/v1/metrics/{metric}/series", get(metric_series))
+        .route(&format!("{SCENE_ROUTE}/logs"), get(logs))
+        .route(&format!("{SCENE_ROUTE}/executions"), get(executions))
+        .route(&format!("{SCENE_ROUTE}/metrics"), get(metric_names))
+        .route(
+            &format!("{SCENE_ROUTE}/metrics/{{metric}}/series"),
+            get(metric_series),
+        )
+        .fallback(|| async { ApiError::not_found("No such route") })
+        .method_not_allowed_fallback(|| async {
+            ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "Only GET is served")
+        })
+        .layer(axum::middleware::map_response(no_store))
         .with_state(state)
+}
+
+/// Every answer is one wallet's view of a scene: never stored by a cache.
+async fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response
 }
 
 /// `/health/live` and `/health/ready`, served on their own listener
@@ -147,10 +247,49 @@ pub fn app(
         .into_make_service_with_connect_info::<SocketAddr>()
 }
 
-pub type Params = HashMap<String, String>;
+/// The scene a route names: `realm` and `parcel` as the path has them.
+#[derive(Debug, Clone)]
+pub struct ScenePath {
+    pub realm: String,
+    pub parcel: String,
+    /// The metric of `.../metrics/{metric}/series`.
+    pub metric: Option<String>,
+}
 
-fn param<'a>(params: &'a Params, name: &str) -> Option<&'a str> {
+impl<S: Send + Sync> FromRequestParts<S> for ScenePath {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Path(mut segments) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map_err(|e| ApiError::bad_request(e.body_text()))?;
+        let mut take = |name: &str| segments.remove(name);
+        Ok(Self {
+            realm: take("realm").unwrap_or_default(),
+            parcel: take("parcel").unwrap_or_default(),
+            metric: take("metric"),
+        })
+    }
+}
+
+/// The query string, its rejections answered as `{"error"}`.
+#[derive(Debug, Clone, Default)]
+pub struct Params(pub HashMap<String, String>);
+
+impl<S: Send + Sync> FromRequestParts<S> for Params {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        Query::<HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map(|Query(params)| Self(params))
+            .map_err(|e| ApiError::bad_request(e.body_text()))
+    }
+}
+
+pub fn param<'a>(params: &'a Params, name: &str) -> Option<&'a str> {
     params
+        .0
         .get(name)
         .map(String::as_str)
         .filter(|v| !v.is_empty())
@@ -183,7 +322,7 @@ pub fn log_entry(row: &LogRow) -> Value {
     })
 }
 
-/// The `/v1/logs` filters, validated.
+/// The logs filters, validated: the same for a page and for the tail.
 pub fn log_filters(params: &Params) -> Result<LogFilters, ApiError> {
     let min_level = param(params, "level")
         .map(|raw| {
@@ -220,9 +359,10 @@ pub fn log_filters(params: &Params) -> Result<LogFilters, ApiError> {
         .transpose()?;
     let text = param(params, "q")
         .map(|raw| {
-            (raw.chars().count() <= MAX_QUERY_CHARS)
+            (MIN_QUERY_CHARS..=MAX_QUERY_CHARS)
+                .contains(&raw.chars().count())
                 .then(|| raw.to_owned())
-                .ok_or_else(|| ApiError::bad_request("q must be 1 to 256 characters"))
+                .ok_or_else(|| ApiError::bad_request("q must be 3 to 256 characters"))
         })
         .transpose()?;
     Ok(LogFilters {
@@ -247,13 +387,36 @@ pub fn page_limit(params: &Params) -> Result<u32, ApiError> {
     }
 }
 
+/// Whether the client asked for the live tail (`Accept: text/event-stream`).
+fn wants_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|range| {
+            range
+                .split(';')
+                .next()
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("text/event-stream"))
+        })
+}
+
+/// `GET .../logs`: a page of matching lines (`application/json`), or the live tail
+/// (`text/event-stream`, see [`crate::tail`]).
 async fn logs(
     State(state): State<Shared>,
     uri: OriginalUri,
     headers: HeaderMap,
-    Query(params): Query<Params>,
+    scene: ScenePath,
+    params: Params,
 ) -> Result<Response, ApiError> {
-    let (_, scene) = state.admit(Operation::LogsRead, &uri, &headers).await?;
+    let admitted = state
+        .admit(Operation::LogsRead, &uri, &headers, &scene)
+        .await?;
+    if wants_event_stream(&headers) {
+        return crate::tail::tail(state, admitted, &headers, &params).await;
+    }
     let now = now_ms();
     let range = range::resolve(param(&params, "from"), param(&params, "to"), HOUR, now)?;
     let filters = log_filters(&params)?;
@@ -266,10 +429,10 @@ async fn logs(
     let cursor = param(&params, "cursor")
         .map(|raw| SearchCursor::decode(raw).ok_or_else(|| ApiError::bad_request("Invalid cursor")))
         .transpose()?;
-    let key = scene.key();
+    let scope = admitted.grant.scope(&admitted.key);
     let (limit, mut rows) = log_page(&state.store, limit, |n| {
         queries::search_logs(
-            &key,
+            scope,
             range,
             &filters,
             order,
@@ -285,7 +448,7 @@ async fn logs(
         .then(|| rows.last().map(|r| r.search_cursor().encode()))
         .flatten();
     Ok(Json(json!({
-        "sceneKey": key,
+        "sceneKey": admitted.key,
         "logs": rows.iter().map(log_entry).collect::<Vec<_>>(),
         "nextCursor": next,
         "retentionStart": iso_ms(range::retention_start_ms(now)),
@@ -317,23 +480,25 @@ async fn executions(
     State(state): State<Shared>,
     uri: OriginalUri,
     headers: HeaderMap,
-    Query(params): Query<Params>,
+    scene: ScenePath,
+    params: Params,
 ) -> Result<Response, ApiError> {
-    let (_, scene) = state
-        .admit(Operation::ExecutionsRead, &uri, &headers)
+    let admitted = state
+        .admit(Operation::ExecutionsRead, &uri, &headers, &scene)
         .await?;
     let now = now_ms();
     let range = range::resolve(param(&params, "from"), param(&params, "to"), DAY, now)?;
-    let key = scene.key();
-    let rows: Vec<queries::ExecutionRow> = state
+    let mut rows: Vec<queries::ExecutionRow> = state
         .store
         .rows(&queries::executions(
-            &key,
+            admitted.grant.scope(&admitted.key),
             range,
             state.service(),
-            MAX_EXECUTIONS,
+            MAX_EXECUTIONS + 1,
         ))
         .await?;
+    let truncated = rows.len() > MAX_EXECUTIONS as usize;
+    rows.truncate(MAX_EXECUTIONS as usize);
     let executions: Vec<Value> = rows
         .iter()
         .map(|r| {
@@ -348,8 +513,9 @@ async fn executions(
         })
         .collect();
     Ok(Json(json!({
-        "sceneKey": key,
+        "sceneKey": admitted.key,
         "executions": executions,
+        "truncated": truncated,
         "retentionStart": iso_ms(range::retention_start_ms(now)),
     }))
     .into_response())
@@ -359,25 +525,30 @@ async fn metric_names(
     State(state): State<Shared>,
     uri: OriginalUri,
     headers: HeaderMap,
-    Query(params): Query<Params>,
+    scene: ScenePath,
+    params: Params,
 ) -> Result<Response, ApiError> {
-    let (_, scene) = state.admit(Operation::MetricsRead, &uri, &headers).await?;
+    let admitted = state
+        .admit(Operation::MetricsRead, &uri, &headers, &scene)
+        .await?;
     let range = range::resolve(param(&params, "from"), param(&params, "to"), DAY, now_ms())?;
-    let key = scene.key();
-    let rows: Vec<queries::MetricNameRow> = state
+    let mut rows: Vec<queries::MetricNameRow> = state
         .store
         .rows(&queries::metric_names(
-            &key,
+            admitted.grant.scope(&admitted.key),
             range,
             state.service(),
-            MAX_METRICS,
+            MAX_METRICS + 1,
         ))
         .await?;
+    let truncated = rows.len() > MAX_METRICS as usize;
+    rows.truncate(MAX_METRICS as usize);
     Ok(Json(json!({
-        "sceneKey": key,
+        "sceneKey": admitted.key,
         "from": range.from_iso(),
         "to": range.to_iso(),
         "metrics": rows.iter().map(|r| json!({"name": r.name, "type": r.kind, "unit": r.unit})).collect::<Vec<_>>(),
+        "truncated": truncated,
     }))
     .into_response())
 }
@@ -456,10 +627,13 @@ async fn metric_series(
     State(state): State<Shared>,
     uri: OriginalUri,
     headers: HeaderMap,
-    Path(metric): Path<String>,
-    Query(params): Query<Params>,
+    scene: ScenePath,
+    params: Params,
 ) -> Result<Response, ApiError> {
-    let (_, scene) = state.admit(Operation::MetricsRead, &uri, &headers).await?;
+    let admitted = state
+        .admit(Operation::MetricsRead, &uri, &headers, &scene)
+        .await?;
+    let metric = scene.metric.clone().unwrap_or_default();
     if !is_metric_name(&metric) {
         return Err(ApiError::bad_request(
             "metric must be dcl.scene.<group>.<field> (lowercase letters, digits and _)",
@@ -467,11 +641,12 @@ async fn metric_series(
     }
     let range = range::resolve(param(&params, "from"), param(&params, "to"), HOUR, now_ms())?;
     let step = series_step(&params, range)?;
-    let execution = log_filters(&Params::from_iter(
+    let execution = log_filters(&Params(HashMap::from_iter(
         param(&params, "execution").map(|e| ("execution".to_owned(), e.to_owned())),
-    ))?
+    )))?
     .execution;
-    let key = scene.key();
+    let key = admitted.key.clone();
+    let scope = admitted.grant.scope(&key);
     let step_s = u32::try_from(step).unwrap_or(u32::MAX);
     let mut found = None;
     for kind in [MetricKind::Gauge, MetricKind::Sum] {
@@ -486,7 +661,7 @@ async fn metric_series(
         };
         let rows: Vec<queries::BucketRow> = state
             .store
-            .rows(&queries::metric_series(&key, &series))
+            .rows(&queries::metric_series(scope, &series))
             .await?;
         if !rows.is_empty() {
             found = Some((kind, rows));
@@ -522,12 +697,14 @@ async fn metric_series(
     Ok(Json(body).into_response())
 }
 
+/// Ready while the store answers the reader and the node answers the access checks.
 async fn ready(State(state): State<Shared>) -> Response {
     let cached = *state.ready.lock();
     let ok = match cached {
         Some((at, ok)) if at.elapsed() < READY_TTL => ok,
         _ => {
-            let ok = state.store.ping().await;
+            let (store, node) = tokio::join!(state.store.ping(), state.access.probe());
+            let ok = store && node;
             *state.ready.lock() = Some((Instant::now(), ok));
             ok
         }
@@ -535,6 +712,42 @@ async fn ready(State(state): State<Shared>) -> Response {
     if ok {
         Json(json!({ "status": "ok" })).into_response()
     } else {
-        ApiError::unavailable("The telemetry store is unreachable", 5).into_response()
+        ApiError::unavailable("The telemetry store or the node is unreachable", 5).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_runs_at_most_two_requests_at_once() {
+        let in_flight = InFlight::default();
+        let first = in_flight.enter("0xa").unwrap();
+        let _second = in_flight.enter("0xa").unwrap();
+        let refused = in_flight.enter("0xa").unwrap_err();
+        assert_eq!(
+            (refused.status.as_u16(), refused.retry_after),
+            (429, Some(1))
+        );
+        assert!(in_flight.enter("0xb").is_ok());
+        drop(first);
+        assert!(in_flight.enter("0xa").is_ok());
+    }
+
+    #[test]
+    fn the_tail_is_the_event_stream_representation() {
+        let accept = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::ACCEPT, value.parse().unwrap());
+            wants_event_stream(&headers)
+        };
+        assert!(accept("text/event-stream"));
+        assert!(accept(
+            "application/json;q=0.5, Text/Event-Stream; charset=utf-8"
+        ));
+        assert!(!accept("application/json"));
+        assert!(!accept("*/*"));
+        assert!(!wants_event_stream(&HeaderMap::new()));
     }
 }

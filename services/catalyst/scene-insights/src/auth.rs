@@ -1,9 +1,10 @@
 //! Signed fetch for every route: `method:path:timestamp:metadata` (method and path lowercased)
-//! through `dcl_auth::request`, accepting the `insights` scoped login (ADR-162) when it grants
-//! the route's operation (`logs-read`, `executions-read`, `metrics-read`), at most 12 hours
-//! long (5 minutes more for a client clock running ahead). A full login is accepted too: it grants everything its signer may do. Contract wallets
-//! are checked over the configured Ethereum RPC, behind the node's per-source budget; without an
-//! RPC their links are refused. Metadata a scene signed is refused.
+//! through `dcl_auth::request`. Only the `insights` scoped login (ADR-162) is accepted, when it
+//! grants the route's operation (`logs-read`, `executions-read`, `metrics-read`) and lasts at
+//! most 12 hours (5 minutes more for a client clock running ahead); a full login is refused.
+//! The scene is in the signed path, so the metadata may be `{}` or absent; metadata a scene
+//! signed is refused. Contract wallets are checked over the configured Ethereum RPC, behind the
+//! node's per-source budget; without an RPC their links are refused.
 
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -17,7 +18,6 @@ use dcl_auth::request::{
 use dcl_auth::signed_fetch::{SCENE_SIGNER, SignedPath};
 
 use crate::error::ApiError;
-use crate::scene::SceneTarget;
 
 pub const SERVICE: &str = "insights";
 /// The longest scoped login accepted: the CLI's 12-hour session, measured from now, plus room for
@@ -81,13 +81,11 @@ impl Verifiers {
     }
 }
 
-/// A verified request: who signed it, the scene its metadata names and, for a scoped login,
-/// when the delegation ends (epoch ms).
+/// A verified request: who signed it and when its scoped login ends (epoch ms).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     pub address: String,
-    pub target: SceneTarget,
-    pub expires_ms: Option<i64>,
+    pub expires_ms: i64,
 }
 
 pub fn auth_error(error: RequestAuthError) -> ApiError {
@@ -104,30 +102,23 @@ pub fn auth_error(error: RequestAuthError) -> ApiError {
     }
 }
 
-/// Verifies the request signed for `operation` over its path, and reads its scene.
+/// Verifies the request signed for `operation` over its path with an `insights` scoped login.
 pub async fn verify(
     verifiers: &Verifiers,
     operation: Operation,
     uri: &Uri,
     headers: &HeaderMap,
 ) -> Result<Caller, ApiError> {
-    if headers
-        .get("x-identity-metadata")
-        .is_none_or(|v| v.as_bytes().is_empty())
-    {
-        return Err(ApiError::bad_request(
-            "The request carries no signed scene metadata (x-identity-metadata)",
-        ));
-    }
     let parts = RequestParts::from_headers("GET", SignedPath::local(uri.path()), headers);
     let verified: VerifiedRequest = verify_request(&parts, verifiers.options(operation))
         .await
         .map_err(auth_error)?
         .ok_or_else(|| ApiError::unauthorized("Invalid Auth Chain"))?;
-    let target = SceneTarget::from_metadata(&verified.metadata)?;
+    let scope = verified.scope.ok_or_else(|| {
+        ApiError::unauthorized("Sign in with the insights scoped login; a full login is refused")
+    })?;
     Ok(Caller {
         address: verified.signer.to_lowercase(),
-        target,
-        expires_ms: verified.scope.map(|s| s.expiration),
+        expires_ms: scope.expiration,
     })
 }

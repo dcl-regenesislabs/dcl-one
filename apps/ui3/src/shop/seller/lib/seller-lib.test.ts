@@ -12,7 +12,8 @@ import { COUPON_MANAGER_ABI, COUPON_MANAGERS, MARKETPLACE_ABI, latestOffChainMar
 import type { MyAsset } from "../../market/lib/api";
 import { createPrimaryUsdPeggedListing, TRADE_ASSET, type Trade } from "../../market/lib/trades";
 import { fakeChain, fakeShop, fakeWallet, noWait } from "../../market/testing";
-import { fetchPublishableItems, isPublishable, RARITY_MAX_SUPPLY } from "./builder";
+import { fetchPublishableItems, isPublishable, RARITY_MAX_SUPPLY } from "@shop/market/publishableInventory";
+import { builderInventoryReads } from "./builder";
 import { fetchCreatorSaleState, sanitizeCollectionName } from "@shop/market/collections";
 import {
   collectionsRoot,
@@ -356,11 +357,11 @@ describe("creations and sale state", () => {
         ],
       });
     }) as typeof fetch;
-    const items = await fetchPublishableItems(BOOK.creator, { signer, base: "https://node.test", fetchImpl });
+    const items = await fetchPublishableItems(BOOK.creator, builderInventoryReads({ signer, base: "https://node.test", fetchImpl }));
     expect(items.map((i) => [i.name, i.remainingSupply])).toEqual([["Jacket", RARITY_MAX_SUPPLY.legendary! - 40]]);
     expect(items[0]!.thumbnail).toBe("https://node.test/builder-api/v1/storage/contents/bafthumb");
     expect(signed[0]).toBe(`/builder-api/v1/${BOOK.creator}/collections`);
-    const all = await fetchPublishableItems(BOOK.creator, { signer, base: "https://node.test", fetchImpl, includeSoldOut: true });
+    const all = await fetchPublishableItems(BOOK.creator, builderInventoryReads({ signer, base: "https://node.test", fetchImpl, includeSoldOut: true }));
     expect(all).toHaveLength(2);
     expect(isPublishable(all[1]!)).toBe(false);
   });
@@ -390,7 +391,7 @@ describe("creations and sale state", () => {
         ],
       });
     }) as typeof fetch;
-    const [item, ...rest] = await fetchPublishableItems(BOOK.creator, { signer, base: "https://node.test", fetchImpl, includeSoldOut: true });
+    const [item, ...rest] = await fetchPublishableItems(BOOK.creator, builderInventoryReads({ signer, base: "https://node.test", fetchImpl, includeSoldOut: true }));
     expect(rest).toHaveLength(0);
     expect(item).toMatchObject({ contractAddress: contract, blockchainItemId: "0", isApproved: true, createdAt: 1_700_000_000_000, thumbnail: "https://peer.test/thumbnail" });
     expect(isPublishable(item!)).toBe(true);

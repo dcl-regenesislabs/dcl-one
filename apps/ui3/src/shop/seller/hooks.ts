@@ -8,7 +8,8 @@ import { useMemo } from "react";
 import { type ShopSigner } from "@shop/api/signer";
 import { useShopWallet } from "../wallet/context";
 import { fetchFavoriteStats } from "../market/lib/favorites";
-import { fetchPublishableItems } from "./lib/builder";
+import { fetchPublishableItems } from "@shop/market/publishableInventory";
+import { builderInventoryReads } from "./lib/builder";
 import { fetchCollectionSaleState, type CollectionSaleState } from "@shop/market/collections";
 import { fetchCreatorSales } from "./lib/coupons";
 import { fetchImportable } from "./lib/import";
@@ -68,7 +69,7 @@ export function useStoreStats(address: string | null, period: StorePeriod) {
   const catalogue = useQuery({
     queryKey: ["store-catalogue", address],
     enabled: !!address && !!signer,
-    queryFn: () => fetchPublishableItems(address!, { signer: signer!, includeSoldOut: true }),
+    queryFn: () => fetchPublishableItems(address!, builderInventoryReads({ signer: signer!, includeSoldOut: true })),
   });
   const addresses = useMemo(() => [...new Set((catalogue.data ?? []).map((item) => item.contractAddress))], [catalogue.data]);
   const saleState = useQuery({

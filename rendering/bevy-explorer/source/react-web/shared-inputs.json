@@ -5746,6 +5746,10 @@
           "kind": "regular"
         },
         {
+          "name": "placesBrowser.signedIn.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "placesDiscovery.test.tsx",
           "kind": "regular"
         },
@@ -13216,7 +13220,7 @@
     },
     {
       "path": "library/ui/apps/hud/design/Glyphs.tsx",
-      "sha256": "40bf0862555eaea32bedc5d1eb4571166406137fa35d1de2995572e5efa5a127"
+      "sha256": "8ecee97c3280946387a57485295da933e598e565834044eff9f1341007a23c97"
     },
     {
       "path": "library/ui/apps/hud/design/HeaderButton.tsx",
@@ -13484,11 +13488,11 @@
     },
     {
       "path": "library/ui/apps/hud/features/communities/CommunitiesPage.module.css",
-      "sha256": "9a1dd7aeaf753f3edc8a5c18aaaf809d31532581d9b8239c985f400557ed90e5"
+      "sha256": "72915aa8561c54e9c9d744070bec552812a2ba6c68374a9b13d1ed87885eaa08"
     },
     {
       "path": "library/ui/apps/hud/features/communities/CommunitiesPage.tsx",
-      "sha256": "b6aee197b6a5322070f5ebd5a04b06d9e07dc835ddd9a4c99fe04f7fb78565a7"
+      "sha256": "ab196ae0c37c6a2901a3dba1008a6bc006b2398d2ae394e20a48029599b40f12"
     },
     {
       "path": "library/ui/apps/hud/features/communities/CommunityCreateModal.module.css",
@@ -14232,7 +14236,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/places/PlacesBrowser.tsx",
-      "sha256": "02344fa3fa6364567228e1a268fb53b273ce6a94d0337b340b3a578b1cd13284"
+      "sha256": "8926d5b367c9f766b241a6d2b5d5254dc9a4578f527b5db88cbc810f532fc5c9"
     },
     {
       "path": "library/ui/apps/hud/features/places/PlacesPage.module.css",
@@ -14260,7 +14264,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/places/usePlaces.ts",
-      "sha256": "713e8199719e0fc70ce64ff255e3daa9948d4cae98503c4c6a02a8b7cd3426cd"
+      "sha256": "897f1eb2006461d8aca5ab45182fdd21655b6bd6c3c119b72b4a6565fd8ccfc6"
     },
     {
       "path": "library/ui/apps/hud/features/pointer/Pointer.module.css",
@@ -14872,7 +14876,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/communities.clicks.test.tsx",
-      "sha256": "e96ac43ff6d4756a921ee6353289bcc402f4480a7dfca948e2f4d5e0ad0aecf6"
+      "sha256": "c54a218d72021ae79519f369ff8fb679525a437304f2bfaf7276d0b0d3409195"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/communities.invites.test.tsx",
@@ -15131,6 +15135,10 @@
       "sha256": "0e57aaa049f75ebb32cd597657defa7a3feccaf49099e814943ba754983ce1f6"
     },
     {
+      "path": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "sha256": "0d4677414c78758b7ce306301b4ead3f8da836d74d62e756dda2410a6d764292"
+    },
+    {
       "path": "library/ui/apps/hud/test/hosted/placesDiscovery.test.tsx",
       "sha256": "8e70693e38604311fb038eaa3fb29319b479ce73ac94c898ab0d936f559af282"
     },
@@ -15272,7 +15280,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/placesBrowser.test.tsx",
-      "sha256": "02b3fe51643472ea054ff62d9e5d84f78612b63d62b0d352733834ccd9706732"
+      "sha256": "e5bb6ade7a2ff3e0f99b9d627ebc7bc20d6310d09ab143cfbab50173e58e4446"
     },
     {
       "path": "library/ui/apps/hud/test/popupLayers.test.tsx",
@@ -51574,6 +51582,51 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/explorer-core/features/auth/sso.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/explorer-core/features/auth/sso.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/explorer-core/features/auth/sso.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/explorer-core/features/places/placesApi.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/explorer-core/features/places/placesApi.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/explorer-core/features/places/placesApi.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/ui/apps/hud/features/places/PlacesBrowser.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/ui/apps/hud/features/places/PlacesBrowser.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
+      "to": "library/ui/apps/hud/features/places/PlacesBrowser.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/hud/test/hosted/placesDiscovery.test.tsx",
       "to": "library/explorer-core/features/auth/sso.ts",
       "kind": "native:runtime"
@@ -71821,6 +71874,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/test/hosted/placeDetail.test.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/test/hosted/placesBrowser.signedIn.test.tsx",
       "kind": "type"
     },
     {

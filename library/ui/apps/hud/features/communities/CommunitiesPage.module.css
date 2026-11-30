@@ -307,13 +307,6 @@
   background: rgba(255, 255, 255, 0.14);
 }
 
-.empty {
-  padding: 60px;
-  text-align: center;
-  font-size: 14px;
-  color: var(--ink-45);
-}
-
 /* A live voice stream on the card's cover. */
 .live {
   position: absolute;

@@ -195,7 +195,7 @@ export function ChevronDownAlt({ size = 18, className, strokeWidth = 2 }: Stroke
 export function Heart({ size = 13, className }: GlyphProps): React.JSX.Element {
   return (
     <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" className={className}>
-      <path d="M12 2 3 12l9 10 9-10L12 2Z" fill="currentColor" />
+      <path d="M12 20.5S3.5 15.4 3.5 9.2A4.7 4.7 0 0 1 12 6.6a4.7 4.7 0 0 1 8.5 2.6c0 6.2-8.5 11.3-8.5 11.3z" fill="currentColor" />
     </svg>
   )
 }

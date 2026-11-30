@@ -621,7 +621,7 @@ pub(super) async fn require_published_book(
         state.settings.catalogue(),
         nets,
         Rule::Fresh,
-        false,
+        owned_items::Naming::Ownership,
         now,
     )
     .await?;

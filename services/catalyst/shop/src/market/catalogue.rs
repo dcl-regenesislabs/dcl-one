@@ -439,6 +439,69 @@ fn expects_projection(state: &MarketplaceState, net: ChainNet) -> bool {
         && state.settings.catalogue_chain(net) == Some(net.chain_id())
 }
 
+/// The networks this process will project ([`expects_projection`]). Until
+/// the index publishes one of them, every mirror pass a read of it takes
+/// must pass [`takeover_proof`]: the catalogue's reads and the inventories
+/// that name their items alike.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Taking {
+    ethereum: bool,
+    matic: bool,
+}
+
+impl Taking {
+    /// The networks `state`'s configuration projects.
+    pub fn of(state: &MarketplaceState) -> Self {
+        Self {
+            ethereum: expects_projection(state, ChainNet::Ethereum),
+            matic: expects_projection(state, ChainNet::Matic),
+        }
+    }
+
+    pub fn contains(self, net: ChainNet) -> bool {
+        match net {
+            ChainNet::Ethereum => self.ethereum,
+            ChainNet::Matic => self.matic,
+        }
+    }
+}
+
+/// `Err` unless `mirror`'s pass of `net` (completed at `pass`, proven on
+/// `pass_chain`) is complete and proven on `net`'s chain, as a network this
+/// process takes from the mirror needs until the index publishes it. A
+/// legacy pass that names no chain does not count here, though
+/// [`mirrors::bound`] takes one elsewhere; the mirror's next complete pass
+/// of the network records its chain. The index's first publication ends the
+/// wait too, so the refusal names `collections-index`.
+pub(super) fn takeover_proof(
+    net: ChainNet,
+    mirror: Mirror,
+    pass: Option<NaiveDateTime>,
+    pass_chain: Option<i64>,
+) -> Result<(), (Source, String)> {
+    let chain = net.chain_id();
+    let missing = match (pass, pass_chain) {
+        (Some(_), Some(id)) if id == chain => return Ok(()),
+        (None, _) => "has no complete pass".to_string(),
+        (Some(_), None) => format!(
+            "holds only a legacy pass that names no chain; its next complete pass records chain {chain}"
+        ),
+        (Some(_), Some(id)) => format!("holds a pass read from chain {id}"),
+    };
+    Err((
+        Source::CollectionsIndex,
+        format!(
+            "the collections index has not published {net} yet and the {} mirror {missing}: reads of {net} need a complete mirror pass on chain {chain} until the index publishes",
+            mirror.name(),
+            net = net.db_name(),
+        ),
+    ))
+}
+
+/// The mirror's verdict on a network this process will project but the
+/// index has not published yet: each mirror the read needs passes
+/// [`takeover_proof`]. A proven pass that cannot serve this read keeps its
+/// own source: an items pass past its money budget names the items mirror.
 fn require_mirror_during_takeover(
     state: &MarketplaceState,
     network: Network,
@@ -446,18 +509,10 @@ fn require_mirror_during_takeover(
     needs: &[Mirror],
     purpose: Purpose,
     now: DateTime<Utc>,
-) -> Result<MirrorCopy, String> {
-    let chain = ChainNet::from(network).chain_id();
-    let absent = needs.iter().find(|mirror| {
-        let (_, pass, pass_chain) = pass_row(snapshot, **mirror);
-        pass.is_none() || pass_chain != Some(chain)
-    });
-    if let Some(mirror) = absent {
-        return Err(format!(
-            "the collections index has not published {} yet and the {} mirror has no complete pass on chain {chain}",
-            network.db_name(),
-            mirror.name(),
-        ));
+) -> Result<MirrorCopy, (Source, String)> {
+    for mirror in needs {
+        let (_, pass, pass_chain) = pass_row(snapshot, *mirror);
+        takeover_proof(ChainNet::from(network), *mirror, pass, pass_chain)?;
     }
     mirror_verdict(
         state,
@@ -475,10 +530,15 @@ fn require_mirror_during_takeover(
         purpose,
         now,
     )
-    .map_err(|(_, reason)| format!(
-        "the collections index has not published {} yet and its mirror cannot serve this read: {reason}",
-        network.db_name(),
-    ))
+    .map_err(|(source, reason)| {
+        (
+            source,
+            format!(
+                "the collections index has not published {} yet and its mirror cannot serve this read: {reason}",
+                network.db_name(),
+            ),
+        )
+    })
 }
 
 /// The copy a network's catalogue rows come from: the index's projection,
@@ -578,7 +638,7 @@ pub(super) async fn require_collections_on(
             now,
         )
         .map(|copy| copy.oldest(Some(Mirror::Collections)))
-        .map_err(|why| super::owned_items::ReadError::NotReady(Source::CollectionsIndex, why));
+        .map_err(|(source, why)| super::owned_items::ReadError::NotReady(source, why));
     }
     let configured = state.settings.collection_networks().contains(&network);
     let served = if configured { &[network][..] } else { &[] };
@@ -715,7 +775,7 @@ async fn open(
                 Network::parse_db(&snapshot.network).expect("every catalogue network is known");
             if preparing.contains(&network) {
                 require_mirror_during_takeover(state, network, snapshot, needs, purpose, now)
-                    .map_err(|why| refused(Source::CollectionsIndex, why))?;
+                    .map_err(|(source, why)| refused(source, why))?;
             }
         }
         // Polygon first, as a missing subgraph is named.

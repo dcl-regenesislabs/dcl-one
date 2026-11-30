@@ -392,9 +392,16 @@ async fn indexed_owners(
     // published while the request waited for a connection is judged by the
     // clock of the snapshot that sees it.
     let now = Utc::now();
-    owned_items::check(&mut tx, catalogue, &ChainNet::ALL, Rule::Fresh, true, now)
-        .await
-        .map_err(readers::index_source_error)?;
+    owned_items::check(
+        &mut tx,
+        catalogue,
+        &ChainNet::ALL,
+        Rule::Fresh,
+        owned_items::Naming::Items(super::catalogue::Taking::of(state)),
+        now,
+    )
+    .await
+    .map_err(readers::index_source_error)?;
     for net in ChainNet::ALL {
         let published = super::orders::listing_rows_published_on(
             &mut tx,

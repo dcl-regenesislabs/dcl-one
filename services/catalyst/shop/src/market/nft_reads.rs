@@ -31,6 +31,7 @@ use sqlx::{PgConnection, PgPool, Row};
 use super::catalog::{
     ACCESSORY_CATEGORIES, Builder, HEAD_CATEGORIES, escape_like, unified_trades_cte,
 };
+use super::catalogue::Taking;
 use super::chain_walk::ChainNet;
 use super::nft_index::Catalogue;
 #[cfg(test)]
@@ -187,7 +188,15 @@ pub(super) async fn names_page_if_admitted(
         names: true,
         ..Default::default()
     };
-    let mut conn = match open_read_conn(&state.pool, state.land_network(), f, sources).await {
+    let mut conn = match open_read_conn(
+        &state.pool,
+        state.land_network(),
+        f,
+        sources,
+        Taking::of(state),
+    )
+    .await
+    {
         Ok(conn) => conn,
         Err(ReadConnError::NftUnavailable(source, m)) => {
             return Ok(NamesPage::NotAdmitted(unavailable(source, &m)));
@@ -370,6 +379,7 @@ async fn open_read_conn(
     land: Option<LandNetwork>,
     f: &NftFilters,
     sources: Sources,
+    taking: Taking,
 ) -> Result<ReadConn, ReadConnError> {
     let mut conn = if sources.land {
         let Some(net) = land else {
@@ -396,6 +406,7 @@ async fn open_read_conn(
         land.map(Catalogue::from_land).unwrap_or(Catalogue::Mainnet),
         f,
         sources,
+        taking,
     )
     .await
     .map_err(|e| match e {
@@ -412,8 +423,9 @@ async fn read_conn(
     land: Option<LandNetwork>,
     f: &NftFilters,
     sources: Sources,
+    taking: Taking,
 ) -> Result<ReadConn, Response> {
-    open_read_conn(pool, land, f, sources)
+    open_read_conn(pool, land, f, sources, taking)
         .await
         .map_err(|e| match e {
             ReadConnError::LandUnavailable => land_unavailable(),
@@ -445,11 +457,28 @@ async fn check_nft(
     catalogue: Catalogue,
     f: &NftFilters,
     sources: Sources,
+    taking: Taking,
 ) -> Result<(), owned_items::ReadError> {
     let (collections, others) = nft_networks(f, sources);
     let now = Utc::now();
-    owned_items::check(conn, catalogue, &collections, Rule::Fresh, true, now).await?;
-    owned_items::check(conn, catalogue, &others, Rule::Fresh, false, now).await
+    owned_items::check(
+        conn,
+        catalogue,
+        &collections,
+        Rule::Fresh,
+        owned_items::Naming::Items(taking),
+        now,
+    )
+    .await?;
+    owned_items::check(
+        conn,
+        catalogue,
+        &others,
+        Rule::Fresh,
+        owned_items::Naming::Ownership,
+        now,
+    )
+    .await
 }
 
 /// The LAND publication was withdrawn before the NFT histogram snapshot.
@@ -497,6 +526,7 @@ pub async fn require_ready(
     land: Option<LandNetwork>,
     f: &NftFilters,
     sources: Sources,
+    taking: Taking,
 ) -> Result<(), Response> {
     let checked = async {
         let mut conn = pool.acquire().await?;
@@ -505,6 +535,7 @@ pub async fn require_ready(
             land.map(Catalogue::from_land).unwrap_or(Catalogue::Mainnet),
             f,
             sources,
+            taking,
         )
         .await
     };
@@ -1189,7 +1220,14 @@ async fn require_sources(
     f: &NftFilters,
     sources: Sources,
 ) -> Result<(), Response> {
-    require_ready(&state.pool, state.land_network(), f, sources).await?;
+    require_ready(
+        &state.pool,
+        state.land_network(),
+        f,
+        sources,
+        Taking::of(state),
+    )
+    .await?;
     if needs_orders(f) {
         super::trades::require_ready(state).await?;
     }
@@ -2061,7 +2099,14 @@ pub(super) async fn land_page_snapshot(
     sources: Sources,
     now: chrono::DateTime<Utc>,
 ) -> Result<ReadConn, Response> {
-    let mut conn = read_conn(&state.pool, state.land_network(), f, sources).await?;
+    let mut conn = read_conn(
+        &state.pool,
+        state.land_network(),
+        f,
+        sources,
+        Taking::of(state),
+    )
+    .await?;
     if sources.land && state.settings.catalogue() == Catalogue::Testnet {
         super::rentals::require_sepolia_listings(&mut conn).await?;
     }
@@ -2136,11 +2181,11 @@ pub(super) async fn indexed_page(
     }
     // The page and optional source decisions use one publication snapshot.
     let land = state.land_network();
-    let mut conn = match open_read_conn(&state.pool, land, f, sources).await {
+    let mut conn = match open_read_conn(&state.pool, land, f, sources, Taking::of(state)).await {
         Ok(conn) => conn,
         Err(ReadConnError::LandUnavailable) => {
             // Preserve the NFT refusal first when both are unavailable.
-            require_ready(&state.pool, land, f, sources).await?;
+            require_ready(&state.pool, land, f, sources, Taking::of(state)).await?;
             return Err(land_unavailable());
         }
         Err(ReadConnError::NftUnavailable(source, m)) => return Err(unavailable(source, &m)),
@@ -2328,7 +2373,7 @@ pub(crate) async fn prices_read(
     let f = on_sale(f);
     let sources = sources_for(&f);
     let land = state.land_network();
-    let conn = open_read_conn(&state.pool, land, &f, sources)
+    let conn = open_read_conn(&state.pool, land, &f, sources, Taking::of(state))
         .await
         .map_err(|e| match e {
             ReadConnError::LandUnavailable => NFT_PRICES_LAND_UNAVAILABLE.to_string(),
@@ -2408,7 +2453,7 @@ pub async fn estate_sizes(state: &MarketplaceState, f: &NftFilters) -> Result<Hi
     };
     require_sources(state, &f, sources).await?;
     let land = state.land_network();
-    let mut conn = read_conn(&state.pool, land, &f, sources).await?;
+    let mut conn = read_conn(&state.pool, land, &f, sources, Taking::of(state)).await?;
     let mut b = Builder::new();
     let ctes = build_candidates(
         &mut b,
@@ -2593,9 +2638,15 @@ mod tests {
             return;
         };
         let pool = own.pool.clone();
-        let mut conn = open_read_conn(&pool, None, &NftFilters::default(), Sources::default())
-            .await
-            .unwrap_or_else(|_| panic!("a read of no source opens"));
+        let mut conn = open_read_conn(
+            &pool,
+            None,
+            &NftFilters::default(),
+            Sources::default(),
+            Taking::default(),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("a read of no source opens"));
         let bound: String = sqlx::query_scalar("SELECT current_setting('statement_timeout')")
             .fetch_one(&mut *conn)
             .await

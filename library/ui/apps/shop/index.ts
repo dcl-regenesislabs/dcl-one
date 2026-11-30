@@ -32,6 +32,7 @@ export { ShopPurchaseReceipt } from './ShopPurchaseReceipt'
 export { ShopConfetti, ShopJumpInIcon } from './ShopCelebration'
 export { useInfiniteShopQuery, useShopQuery } from './useShopQuery'
 export {
+  ShopCollectionBadge,
   ShopCollectionCard,
   ShopCollectionHero,
   ShopCollectionMosaic,
@@ -45,3 +46,7 @@ export {
   ShopInventoryGrid,
   ShopInventorySearch
 } from './ShopInventory'
+export { ShopFittingRoom } from './ShopFittingRoom'
+
+export { ShopLandCard } from './ShopPropertyCards'
+export { ShopNameCard } from './ui/ShopNameCard'

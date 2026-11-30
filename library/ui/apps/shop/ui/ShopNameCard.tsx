@@ -3,6 +3,7 @@
 // warm and a cool glow, with the corner flap holding the claimed badge. Below it, the NAME, "Decentraland
 // Name" and its price. Hovered or focused it takes the shop card's ring; clicking it is the page's to say.
 
+import type { ShopCardLinkComponent } from '../../../components/ShopCard/ShopCard'
 import nameIcon from '../assets/names/card/name-icon.svg'
 import glowWarm from '../assets/names/card/glow-warm.svg'
 import glowCool from '../assets/names/card/glow-cool.svg'
@@ -14,16 +15,38 @@ import styles from './ShopNameCard.module.css'
 export interface ShopNameCardProps {
   /** The NAME, without `.dcl.eth`. */
   name: string
+  href?: string
+  linkLabel?: string
+  linkComponent?: ShopCardLinkComponent
   /** Its price line (a resale's MANA). */
   price?: React.ReactNode
   /** Without it the tile isn't clickable. */
   onSelect?: () => void
 }
 
-export function ShopNameCard({ name, price, onSelect }: ShopNameCardProps): React.JSX.Element {
+export function ShopNameCard({
+  name,
+  price,
+  onSelect,
+  href,
+  linkLabel,
+  linkComponent
+}: ShopNameCardProps): React.JSX.Element {
+  const Anchor = linkComponent ?? 'a'
   return (
     <div className={styles.card}>
-      {onSelect != null && <button type="button" className={styles.hit} aria-label={`${name}.dcl.eth`} onClick={onSelect} />}
+      {href ? (
+        <Anchor className={styles.hit} href={href} aria-label={linkLabel ?? `${name}.dcl.eth`} />
+      ) : (
+        onSelect != null && (
+          <button
+            type="button"
+            className={styles.hit}
+            aria-label={`${name}.dcl.eth`}
+            onClick={onSelect}
+          />
+        )
+      )}
       {/* The design's layer order: the shine border and the mark under the glows, the words over them. */}
       <span className={styles.art} aria-hidden="true">
         <span className={styles.shine} />

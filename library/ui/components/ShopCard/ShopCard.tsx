@@ -77,6 +77,8 @@ export type ShopCardProps = {
   actions?: ReactNode
   /** The item's page: the whole card links to it. */
   href?: string
+  /** Accessible name of the item link when it includes identifying metadata. */
+  linkLabel?: string
   /** Renders `href` (a router link); a plain anchor without it. */
   linkComponent?: ShopCardLinkComponent
   /** Without `href`, the whole card is a toggle button that calls this. */
@@ -134,6 +136,7 @@ export function ShopCard({
   price,
   actions,
   href,
+  linkLabel,
   linkComponent: LinkComponent,
   onSelect,
   selected = false,
@@ -159,7 +162,7 @@ export function ShopCard({
   const Anchor = LinkComponent ?? 'a'
   const nameId = testId && `${testId}-name`
   const control = href ? (
-    <Anchor href={href} className={styles.control}>
+    <Anchor href={href} className={styles.control} aria-label={linkLabel}>
       {name}
     </Anchor>
   ) : onSelect ? (

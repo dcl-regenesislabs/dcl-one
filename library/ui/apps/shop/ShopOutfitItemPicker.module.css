@@ -1,0 +1,14 @@
+.root {
+  display: grid;
+  gap: var(--dcl-space-12);
+}
+.categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dcl-space-8);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr));
+  gap: var(--dcl-space-12);
+}

@@ -480,10 +480,6 @@
   font-size: 13px;
   color: var(--shop-gray-4, #cfcdd4);
 }
-.shop-studio__pick .shop-price {
-  font-size: 13px;
-  color: #fff;
-}
 .shop-studio__seltotal {
   display: flex;
   align-items: center;
@@ -501,111 +497,6 @@
   font-size: 15px;
   font-weight: 700;
   color: #fff;
-}
-
-.shop-studio__picker {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  align-items: stretch;
-}
-.shop-studio__cats {
-  display: flex;
-  gap: 8px;
-}
-.shop-studio__cat {
-  min-height: 36px;
-  padding: 0 14px;
-  border-radius: var(--shop-radius-pill, 50px);
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  background: none;
-  color: #fff;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-.shop-studio__cat[data-selected] {
-  background: var(--shop-soft-white, #fcfcfc);
-  color: #242129;
-}
-.shop-studio__search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 44px;
-  padding: 0 14px;
-  border-radius: var(--shop-radius-btn, 8px);
-  background: #fff;
-  color: var(--shop-muted, #716b7c);
-}
-.shop-studio__search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: none;
-  color: #161518;
-  font: inherit;
-  font-size: 14px;
-}
-.shop-studio__pickgrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-  gap: 10px;
-}
-.shop-studio__pick {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 6px 6px 8px;
-  border: 2px solid transparent;
-  border-radius: var(--shop-radius-card, 12px);
-  background: rgba(0, 0, 0, 0.4);
-  color: #fff;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.shop-studio__pick[data-selected] {
-  border-color: var(--shop-orange, #ff7439);
-}
-.shop-studio__pick:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.shop-studio__pickthumb {
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: 8px;
-  background: var(--shop-media, #ecebed);
-  object-fit: cover;
-}
-.shop-studio__pickname {
-  width: 100%;
-  font-size: 12px;
-  font-weight: 600;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.shop-studio__pickcheck {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--shop-orange, #ff7439);
-  color: #fff;
-}
-.shop-studio__pickph {
-  aspect-ratio: 3 / 4;
-  border-radius: var(--shop-radius-card, 12px);
-  background: rgba(255, 255, 255, 0.07);
 }
 
 .shop-studio__savebar {

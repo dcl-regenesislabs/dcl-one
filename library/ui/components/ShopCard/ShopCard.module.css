@@ -82,6 +82,10 @@
 
   .card:hover::after,
   .card:has(:focus-visible)::after,
+  .card[data-disabled] {
+    opacity: 0.5;
+  }
+
   .selected::after {
     opacity: 1;
   }

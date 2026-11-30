@@ -483,6 +483,23 @@ Each p95 uses 20 warmed, alternating executions per variant. Under both
 plan modes, the rows and totals matched at offsets 0, 37, 500, and 15,000.
 The first two offsets used a proved price prefix.
 
+## Unified catalogue primary item page
+
+The synthetic two-network catalogue held 5.50M NFTs, 69,712 live resale
+trades, 9,131 live primary trades, and an equal number of expired trades.
+The grouped primary page with 12 items sorted by newest used to verify
+69,712 NFT owners before rejecting the resale rows. Applying the listing
+kind to the open-trade read eliminated those lookups. The initial custom
+EXPLAIN took 7.42 s with both trade kinds and 0.95 s with primaries alone.
+
+| Prepared primary page | Warm median before | Warm median after |
+| --- | ---: | ---: |
+| Custom plan | 5.07 s | 0.62 s |
+| Generic plan | 4.67 s | 0.63 s |
+
+Each median uses six alternating executions per variant. The full rows
+and totals matched at offsets 0, 12, 480, and 20,000 in both plan modes.
+
 ## Latest sale per token
 
 The fixtures below are synthetic, measured on a laptop with PostgreSQL 17.6 while other builds were running. Treat the ranges as an order of magnitude.

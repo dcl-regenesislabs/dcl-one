@@ -4,7 +4,7 @@
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from "react-router";
 
 import { Button, EmptyState, ShopMyItemsView } from "@dcl/one-ui";
 import BrowseLayout from "../../discovery/components/BrowseLayout";
@@ -25,7 +25,6 @@ import { fetchBidsByAddress, fetchMyAssets, type Bid, type MyAsset, type MyAsset
 import { useArchivedBids } from "../store/archivedBids";
 import { useMarketplace, useMarketplaceAccess } from "../access";
 import AssetTile from "../components/AssetTile";
-import { EmptyPanel } from "../../components/EmptyPanel";
 import BidRow from "../components/BidRow";
 import { EnsureQueryClient, LoadFailure, Loading } from "../components/kit";
 // From shop@2d3bf62:app/src/assets/empty/signin-empty.svg (Apache-2.0, Metaverse Holdings Ltd.).
@@ -182,6 +181,9 @@ function OwnedGrid({
   onClear: () => void;
 }) {
   const { query, items } = owned;
+  const itemsPath = shopPath("items");
+  const itemsHref = useHref(itemsPath);
+  const openItems = useLinkClickHandler<HTMLAnchorElement>(itemsPath);
   const marketplace = useMarketplace();
   const what = SECTION_LABEL[section].toLowerCase();
   if (query.isPending) return <Loading label={`Loading your ${what}…`} />;
@@ -189,9 +191,38 @@ function OwnedGrid({
   if (items.length === 0) {
     // As upstream's owned-empty: a "nothing on sale" grid is a listings state, not an empty backpack.
     const icon = onSale ? salesEmptyIllustration : itemsEmptyIllustration;
-    if (filtered) return <EmptyPanel testId="owned-empty" icon={icon} title="Nothing matches these filters" body="Try other filters, or clear them to see everything you own." cta={{ label: "Clear all", onClick: onClear }} />;
-    if (section === "names") return <EmptyPanel testId="owned-empty" icon={itemsEmptyIllustration} title="No NAMEs yet" body="Claim a unique NAME to stand out in Decentraland — it’ll appear here once it’s yours." />;
-    return <EmptyPanel testId="owned-empty" icon={icon} title="Nothing here... yet!" body="Explore the Shop and find something awesome to make it yours." cta={{ label: "Explore Shop", to: shopPath("items") }} />;
+    let title = "Nothing here... yet!";
+    let subtitle = "Explore the Shop and find something awesome to make it yours.";
+    let action: ReactNode = (
+      <Button href={itemsHref} onClick={openItems} variant="secondary" size="md">
+        Explore Shop
+      </Button>
+    );
+    if (filtered) {
+      title = "Nothing matches these filters";
+      subtitle = "Try other filters, or clear them to see everything you own.";
+      action = (
+        <Button variant="secondary" size="md" onClick={onClear}>
+          Clear all
+        </Button>
+      );
+    } else if (section === "names") {
+      title = "No NAMEs yet";
+      subtitle = "Claim a unique NAME to stand out in Decentraland — it’ll appear here once it’s yours.";
+      action = null;
+    }
+    return (
+      <EmptyState
+        appearance="shop"
+        variant="card"
+        titleAs="h2"
+        data-testid="owned-empty"
+        icon={<img src={icon} alt="" />}
+        title={title}
+        subtitle={subtitle}
+        actions={action}
+      />
+    );
   }
   return (
     <>

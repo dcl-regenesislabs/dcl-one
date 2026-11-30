@@ -120,11 +120,14 @@ describe("My items", () => {
     expect(await screen.findByRole("button", { name: "NAMEs" })).toHaveAttribute("aria-pressed", "true");
     expect(await screen.findAllByTestId("shop-asset-tile")).toHaveLength(1);
     m.unmount();
-    mountShop({ path: "/shop/my-items?section=emotes", who: "web3", routes: [nfts([]), importable(0)] });
+    const emotes = mountShop({ path: "/shop/my-items?section=emotes", who: "web3", routes: [nfts([]), importable(0)] });
     const empty = await screen.findByTestId("owned-empty");
-    expect(empty).toHaveTextContent("Nothing here... yet!");
-    expect(within(empty).getByRole("link", { name: "Explore Shop" })).toHaveAttribute("href", "/shop/items");
+    expect(within(empty).getByRole("heading", { level: 2, name: "Nothing here... yet!" })).toBeVisible();
+    const explore = within(empty).getByRole("link", { name: "Explore Shop" });
+    expect(explore).toHaveAttribute("href", "/shop/items");
     expect(screen.getByTestId("browse-count")).toHaveTextContent("0 Items");
+    fireEvent.click(explore);
+    await waitFor(() => expect(emotes.router.state.location.pathname).toBe("/shop/items"));
   });
 
   it("Wearables open to their sub-categories, as upstream's My Assets: one narrows the owned list and shows as a chip", async () => {

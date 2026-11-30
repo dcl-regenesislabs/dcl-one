@@ -206,7 +206,6 @@ describe("the sign-in page", () => {
       "Discord",
       "Apple",
       "X",
-      "Fortmatic",
       "Coinbase",
       "WalletConnect",
     ]);
@@ -665,5 +664,23 @@ describe("when the desktop shell opens the sign-in page", () => {
     expect(assign).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Continue in your browser" })));
     expect(screen.getByRole("alert").textContent).toContain("Try again");
+  });
+});
+
+describe("a sign-in link for someone without an account yet", () => {
+  it("asks them to create one, and goes back to the plain title when they say they have one", async () => {
+    render(<LoginPage redirectTo="/play" layoutVariant={null} magicApiKey={MAGIC_KEY} newUser />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Create an Account to Jump In");
+    expect(screen.getByText("Already have an account?")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Log in or Sign up to Jump In");
+    expect(screen.queryByText("Already have an account?")).toBeNull();
+  });
+
+  it("is the plain sign-in otherwise", () => {
+    page();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Log in or Sign up to Jump In");
+    expect(screen.queryByText("Already have an account?")).toBeNull();
   });
 });

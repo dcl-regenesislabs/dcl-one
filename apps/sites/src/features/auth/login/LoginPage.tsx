@@ -4,7 +4,7 @@
 // decentraland/auth is Apache-2.0.
 // decentraland.org's sign-in, on this site: Google, Apple, Discord and X through Magic, email codes through thirdweb,
 // browser and phone wallets directly; every session lasts a month, as upstream's. Upstream's Fortmatic option goes
-// through decentraland-connect, which this site does not carry, so it is not wired yet.
+// through decentraland-connect, which this site does not carry, so the page does not offer it.
 
 import { dclLogoUrl as logo, DesktopLogin, Button } from "@dcl/one-ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
@@ -20,7 +20,6 @@ import { browserWalletProvider, getConnectedAddress, selectWallet } from "@/data
 import appleIcon from "./assets/apple.svg?url";
 import coinbaseIcon from "./assets/coinbase.svg?url";
 import discordIcon from "./assets/discord.svg?url";
-import fortmaticIcon from "./assets/fortmatic.png?url";
 import googleIcon from "./assets/google.svg?url";
 import background1 from "./assets/image-new1.webp?url";
 import background2 from "./assets/image-new2.webp?url";
@@ -52,7 +51,6 @@ const ROTATE_MS = 5_000;
 
 const ICONS: Record<ConnectionOption, string | null> = {
   metamask: metamaskIcon,
-  fortmatic: fortmaticIcon,
   coinbase: coinbaseIcon,
   "wallet-connect": walletConnectIcon,
   google: googleIcon,
@@ -223,9 +221,19 @@ export type LoginPageProps = {
   /** A method the player already picked in the Explorer: started once the page knows its layout, if it offers it. */
   loginMethod?: ConnectionOption | null;
   walletSwitch?: boolean;
+  /** A link for someone without an account yet: the title asks them to create one, until they say they have one. */
+  newUser?: boolean;
 };
 
-export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, loginMethod = null, walletSwitch = false }: LoginPageProps) {
+export default function LoginPage({
+  redirectTo,
+  layoutVariant,
+  magicApiKey,
+  loginMethod = null,
+  walletSwitch = false,
+  newUser = false,
+}: LoginPageProps) {
+  const [isNewUser, setIsNewUser] = useState(newUser);
   const auth = useAuth();
   const [client, setClient] = useState<Client | null>(null);
   const [modal, setModal] = useState<Modal | null>(null);
@@ -305,11 +313,6 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
         } catch (err) {
           if (live()) setModal({ state: "error-generic", detail: err instanceof Error ? err.message : null, pairing: null });
         }
-        return;
-      }
-
-      if (option === "fortmatic") {
-        setModal({ state: "error-connection-failed", detail: "Fortmatic sign-in is not available on this site yet.", pairing: null });
         return;
       }
 
@@ -440,7 +443,7 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
                 <img className={styles.logo} src={logo} alt="Decentraland" width={48} height={48} />
               </div>
               <div className={styles.content}>
-                <h1 className={styles.title}>{t("connection.title")}</h1>
+                <h1 className={styles.title}>{t(isNewUser ? "connection.title_new_user" : "connection.title")}</h1>
                 {client?.desktopShell ? (
                   <DesktopLogin beginSignIn={beginShellBrowserSignIn} onSignedIn={returnToSite} />
                 ) : (
@@ -472,6 +475,14 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
                 </div>
               ) : null}
             </div>
+            {isNewUser ? (
+              <p className={styles.newUserInfo}>
+                {t("login.already_have_account")}{" "}
+                <button type="button" onClick={() => setIsNewUser(false)}>
+                  {t("login.sign_in")}
+                </button>
+              </p>
+            ) : null}
           </div>
         </div>
       </div>

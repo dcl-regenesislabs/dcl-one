@@ -524,11 +524,13 @@ impl<C: Component + Clone + FromConfig> ActivePlayerComponent<C> {
             return;
         };
 
-        // clear current choice if we left the scene or it has updated
+        // clear current choice if we left the scene, it has updated, or it broke (errored, hung
+        // or ran out of memory: it will not update again, and must not hold the player's
+        // velocity for good)
         let current_choice_valid = containing_scenes.contains(&current_choice.scene)
-            && scenes
-                .get(current_choice.scene)
-                .is_ok_and(|ctx| ctx.last_update_frame == current_choice.scene_last_update);
+            && scenes.get(current_choice.scene).is_ok_and(|ctx| {
+                ctx.last_update_frame == current_choice.scene_last_update && !ctx.broken()
+            });
 
         if !current_choice_valid {
             *current_choice = FromConfig::from_config(&config);
@@ -1283,6 +1285,93 @@ mod tests {
             let end = run_for(&mut app, player, velocity, 3);
             assert_eq!(end, start, "{velocity}");
         }
+    }
+
+    /// A broken movement scene (an error, a hang, its heap cap) stops driving the player: the
+    /// velocity it last set is held over the frames it misses only while it still runs.
+    #[test]
+    fn a_broken_movement_scene_stops_driving_the_player() {
+        use dcl_types::SceneId;
+        use scene_runner::{
+            initialize_scene::{LiveScenes, PortableScenes, PortableSource},
+            renderer_context::SceneState,
+        };
+
+        let mut app = App::new();
+        app.init_resource::<AppConfig>().add_systems(
+            Update,
+            ActivePlayerComponent::<AvatarMovement>::pick_latest_frame_only_by_priority,
+        );
+        add_scene_resources(&mut app);
+        let scene = app
+            .world_mut()
+            .spawn(RendererSceneContext::new(
+                SceneId(Entity::PLACEHOLDER),
+                "movement".to_owned(),
+                String::new(),
+                true,
+                1,
+                "movement".to_owned(),
+                IVec2::ZERO,
+                HashSet::new(),
+                vec![],
+                Default::default(),
+                vec![],
+                Entity::PLACEHOLDER,
+                0.,
+                false,
+                "sdk_version",
+                false,
+                false,
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<LiveScenes>()
+            .scenes
+            .insert("movement".to_owned(), scene);
+        app.world_mut().resource_mut::<PortableScenes>().insert(
+            "movement".to_owned(),
+            PortableSource::new("movement".to_owned(), None, None, false),
+        );
+        let player = app
+            .world_mut()
+            .spawn((
+                PrimaryUser::default(),
+                GlobalTransform::default(),
+                ActivePlayerComponent::<AvatarMovement>::from_config(&default()),
+            ))
+            .id();
+        app.insert_resource(PrimaryPlayerRes(player));
+        let velocity = Vec3::new(0.0, 0.0, 5.0);
+        app.world_mut().spawn((
+            AvatarMovement {
+                velocity,
+                ..default()
+            },
+            SceneEntity {
+                root: scene,
+                scene_id: SceneId(Entity::PLACEHOLDER),
+                id: SceneEntityId::PLAYER,
+            },
+        ));
+        let requested = |app: &mut App| {
+            app.update();
+            app.world()
+                .get::<ActivePlayerComponent<AvatarMovement>>(player)
+                .unwrap()
+                .component
+                .requested_velocity()
+        };
+
+        assert_eq!(requested(&mut app), velocity);
+        // a frame the scene misses holds it
+        assert_eq!(requested(&mut app), velocity);
+
+        app.world_mut()
+            .get_mut::<RendererSceneContext>(scene)
+            .unwrap()
+            .state = SceneState::Broken;
+        assert_eq!(requested(&mut app), Vec3::ZERO);
     }
 
     #[test]

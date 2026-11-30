@@ -598,23 +598,48 @@ async fn a_reply_channel_the_engine_dropped_frees_its_place() {
 }
 
 #[tokio::test]
-async fn frames_over_the_engine_budget_end_the_host_that_reads_them() {
+async fn another_host_waits_for_frame_capacity_and_can_continue() {
     let budget = tokio::sync::Semaphore::new(3);
     let frame = |len: usize| {
         let mut bytes = (len as u64).to_le_bytes().to_vec();
         bytes.resize(8 + len, 0);
         bytes
     };
-    let mut stream = std::io::Cursor::new([frame(1024), frame(1024)].concat());
+    let mut first_stream = std::io::Cursor::new(frame(1024));
+    let mut second_stream = std::io::Cursor::new(frame(1024));
 
-    let (_, first) = read_frame(&mut stream, &budget).await.unwrap().unwrap();
-    let second = read_frame(&mut stream, &budget).await;
-
+    let (_, first) = read_frame(&mut first_stream, &budget, HOST_FRAME_READ_TIMEOUT)
+        .await
+        .unwrap()
+        .unwrap();
+    let second = read_frame(&mut second_stream, &budget, HOST_FRAME_READ_TIMEOUT);
+    tokio::pin!(second);
     assert_eq!(first.num_permits(), 2);
-    assert!(second.is_err());
+    assert!(futures_util::poll!(second.as_mut()).is_pending());
     drop(first);
-    let mut stream = std::io::Cursor::new(frame(1024));
-    assert!(read_frame(&mut stream, &budget).await.is_ok());
+    let (body, _) = second.await.unwrap().unwrap();
+    assert_eq!(body.len(), 1024);
+}
+
+#[tokio::test]
+async fn an_incomplete_frame_releases_capacity_on_timeout() {
+    let budget = tokio::sync::Semaphore::new(2);
+    let (mut writer, mut reader) = tokio::io::duplex(16);
+    writer.write_all(&1024u64.to_le_bytes()).await.unwrap();
+    writer.write_all(&[0]).await.unwrap();
+
+    let mut frame = 1024u64.to_le_bytes().to_vec();
+    frame.resize(1032, 0);
+    let mut other = std::io::Cursor::new(frame);
+    let first = read_frame(&mut reader, &budget, Duration::from_millis(25));
+    let second = read_frame(&mut other, &budget, HOST_FRAME_READ_TIMEOUT);
+    tokio::pin!(first);
+    tokio::pin!(second);
+    assert!(futures_util::poll!(first.as_mut()).is_pending());
+    assert!(futures_util::poll!(second.as_mut()).is_pending());
+    assert!(matches!(first.await, Err(e) if e.is::<Rejected>()));
+    let (body, _) = second.await.unwrap().unwrap();
+    assert_eq!(body.len(), 1024);
 }
 
 #[test]

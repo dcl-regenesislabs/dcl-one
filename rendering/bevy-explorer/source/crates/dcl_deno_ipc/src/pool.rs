@@ -1,7 +1,7 @@
 use super::{
     ipc_socket_name, read_frame, run_host_connection, ConnectionEnd, HostScenes, NewSceneCommand,
     Rejected, SandboxMode, SandboxStatus, SceneToEngine, EXIT_ON_SIDECAR_LOSS, HOST_EXIT_SANDBOX,
-    HOST_FRAME_BUDGET, KILL_GRACE_PERIOD, MAX_DECODE_DEPTH,
+    HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT, KILL_GRACE_PERIOD, MAX_DECODE_DEPTH,
 };
 use anyhow::{anyhow, Context};
 use bevy::{
@@ -17,7 +17,7 @@ use interprocess::local_socket::{
 use once_cell::sync::Lazy;
 use std::{
     collections::HashMap,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::PathBuf,
     pin::Pin,
     process::Stdio,
@@ -39,6 +39,7 @@ use tokio::{
 const SPAWN_FAILURES_UNAVAILABLE: u32 = 3;
 // a host that neither connects nor exits by then has failed to start
 const HOST_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const HOST_LOG_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 // a host's output line is cut to this many bytes in the engine's log
 const HOST_LOG_LINE_BYTES: usize = 4096;
 // lines over this many per second of one host stream are dropped and counted
@@ -61,7 +62,7 @@ const PER_SCENE_V8_THREADS: u32 = 2;
 /// The environment a per-scene host is started with: what the scene host and the libraries it
 /// links read (logging, the scene log budget, temporary files, TLS roots, HTTP proxies, the time
 /// zone and locale).
-pub(crate) const PER_SCENE_HOST_ENV: &[&str] = &[
+const PER_SCENE_HOST_ENV: &[&str] = &[
     "RUST_LOG",
     "RUST_BACKTRACE",
     "RUST_LIB_BACKTRACE",
@@ -86,6 +87,27 @@ pub(crate) const PER_SCENE_HOST_ENV: &[&str] = &[
     "LC_ALL",
     "SystemRoot",
 ];
+
+const SCENE_STORAGE_ENV: &[&str] = &[
+    "DCL_PROFILE_DIR",
+    "HOME",
+    "XDG_DATA_HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "USERPROFILE",
+];
+
+pub(crate) fn scene_host_env_allows(name: &OsStr, preserve_storage: bool) -> bool {
+    let matches = |allowed: &&str| {
+        if cfg!(windows) {
+            name.eq_ignore_ascii_case(*allowed)
+        } else {
+            name == *allowed
+        }
+    };
+    PER_SCENE_HOST_ENV.iter().any(matches)
+        || (preserve_storage && SCENE_STORAGE_ENV.iter().any(matches))
+}
 
 /// Which scene host a new scene runs in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -305,11 +327,8 @@ impl HostCommand {
         // a sandboxed host, shared or not, can still open outbound connections, so it gets none
         // of the engine's own settings
         let env = (placement == Placement::PerScene || sandbox != SandboxMode::Off).then(|| {
-            let inherited = std::env::vars_os().filter(|(name, _)| {
-                PER_SCENE_HOST_ENV
-                    .iter()
-                    .any(|allowed| name.as_os_str() == *allowed)
-            });
+            let inherited = std::env::vars_os()
+                .filter(|(name, _)| scene_host_env_allows(name, sandbox == SandboxMode::Off));
             inherited.collect()
         });
         Ok(Self { program, args, env })
@@ -416,36 +435,44 @@ impl Launch for ProcessLauncher {
                 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
                 process.creation_flags(CREATE_NO_WINDOW);
             }
-            let mut child = process
+            let child = process
                 .spawn()
                 .with_context(|| format!("failed to spawn deno binary at {:?}", command.program))?;
-            let pid = child.id().unwrap_or_default();
-            if let Some(stdout) = child.stdout.take() {
-                tokio::spawn(log_host_output(stdout, pid));
-            }
-            if let Some(stderr) = child.stderr.take() {
-                tokio::spawn(log_host_output(stderr, pid));
-            }
+            let mut child = LoggedHostProcess::new(child);
 
             // only the child's own connection is taken: another process that reaches the endpoint
             // first is dropped
             let deadline = tokio::time::sleep(HOST_CONNECT_TIMEOUT);
             tokio::pin!(deadline);
-            let (inbound, outbound) = loop {
+            let connection = loop {
                 let stream = tokio::select! {
-                    stream = listener.accept() => stream?,
-                    status = child.wait() => {
-                        return Err(anyhow!("scene host exited before connecting: {}", status?));
+                    stream = listener.accept() => match stream {
+                        Ok(stream) => stream,
+                        Err(e) => break Err(e.into()),
+                    },
+                    status = child.child.wait() => {
+                        break Err(match status {
+                            Ok(status) => anyhow!("scene host exited before connecting: {status}"),
+                            Err(e) => e.into(),
+                        });
                     }
                     () = &mut deadline => {
-                        return Err(anyhow!("scene host did not connect within {HOST_CONNECT_TIMEOUT:?}"));
+                        break Err(anyhow!("scene host did not connect within {HOST_CONNECT_TIMEOUT:?}"));
                     }
                 };
                 let (peer, halves) = peer_pid(stream);
                 if peer.is_some() && peer == child.id() {
-                    break halves;
+                    break Ok(halves);
                 }
                 warn!("dropping a connection to a scene host's endpoint from process {peer:?}");
+            };
+            let (inbound, outbound) = match connection {
+                Ok(halves) => halves,
+                Err(e) => {
+                    child.start_kill();
+                    let _ = child.wait().await;
+                    return Err(e);
+                }
             };
             Ok(HostLink {
                 inbound: Box::pin(inbound),
@@ -581,18 +608,53 @@ impl LogBudget {
 
 static ALL_HOSTS_LOG_LINES: LogBudget = LogBudget(Mutex::new(None));
 
-impl HostProcess for tokio::process::Child {
+struct LoggedHostProcess {
+    child: tokio::process::Child,
+    logs: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl LoggedHostProcess {
+    fn new(mut child: tokio::process::Child) -> Self {
+        let pid = child.id().unwrap_or_default();
+        let mut logs = Vec::with_capacity(2);
+        if let Some(stdout) = child.stdout.take() {
+            logs.push(tokio::spawn(log_host_output(stdout, pid)));
+        }
+        if let Some(stderr) = child.stderr.take() {
+            logs.push(tokio::spawn(log_host_output(stderr, pid)));
+        }
+        Self { child, logs }
+    }
+}
+
+impl HostProcess for LoggedHostProcess {
     fn id(&self) -> Option<u32> {
-        tokio::process::Child::id(self)
+        self.child.id()
     }
 
     fn start_kill(&mut self) {
-        let _ = tokio::process::Child::start_kill(self);
+        let _ = self.child.start_kill();
     }
 
     fn wait(&mut self) -> BoxFuture<'_, std::io::Result<HostStatus>> {
         Box::pin(async move {
-            let status = tokio::process::Child::wait(self).await?;
+            let status = self.child.wait().await;
+            let drain = async {
+                while let Some(log) = self.logs.last_mut() {
+                    let _ = log.await;
+                    self.logs.pop();
+                }
+            };
+            if tokio::time::timeout(HOST_LOG_DRAIN_TIMEOUT, drain)
+                .await
+                .is_err()
+            {
+                for log in &self.logs {
+                    log.abort();
+                }
+            }
+            self.logs.clear();
+            let status = status?;
             #[cfg(unix)]
             let signal = std::os::unix::process::ExitStatusExt::signal(&status);
             #[cfg(not(unix))]
@@ -1132,7 +1194,7 @@ impl HostThread {
 async fn host_ready(
     inbound: &mut (impl AsyncRead + Unpin),
 ) -> anyhow::Result<Option<SandboxStatus>> {
-    let buffer = match read_frame(inbound, &HOST_FRAME_BUDGET).await {
+    let buffer = match read_frame(inbound, &HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT).await {
         Ok(Some((buffer, _charge))) => buffer,
         Ok(None) => return Ok(None),
         Err(e) if e.is::<Rejected>() => return Err(e),

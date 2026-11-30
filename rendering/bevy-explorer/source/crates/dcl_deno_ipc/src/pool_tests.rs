@@ -611,15 +611,24 @@ async fn per_scene_hosts_start_with_a_filtered_environment() {
     assert_eq!(shared_host.command.args.len(), 1);
     let env = per_scene_host.command.env.as_ref().unwrap();
     for (name, _) in env {
-        assert!(
-            PER_SCENE_HOST_ENV.iter().any(|allowed| name == allowed),
-            "{name:?}"
-        );
+        assert!(scene_host_env_allows(name, true), "{name:?}");
     }
     assert!(!env
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("PATH")));
     assert_eq!(per_scene_host.command.args[1..], ["--v8-threads", "2"]);
+}
+
+#[test]
+fn scene_host_environment_preserves_profile_paths_only_when_enabled() {
+    use std::ffi::OsStr;
+
+    for name in ["DCL_PROFILE_DIR", "HOME", "XDG_DATA_HOME", "LOCALAPPDATA"] {
+        assert!(scene_host_env_allows(OsStr::new(name), true));
+        assert!(!scene_host_env_allows(OsStr::new(name), false));
+    }
+    assert!(scene_host_env_allows(OsStr::new("RUST_LOG"), false));
+    assert!(!scene_host_env_allows(OsStr::new("PATH"), true));
 }
 
 #[tokio::test]
@@ -636,10 +645,7 @@ async fn a_sandboxed_shared_host_starts_with_the_filtered_environment() {
 
     let env = host.command.env.as_ref().expect("a filtered environment");
     for (name, _) in env {
-        assert!(
-            PER_SCENE_HOST_ENV.iter().any(|allowed| name == allowed),
-            "{name:?}"
-        );
+        assert!(scene_host_env_allows(name, false), "{name:?}");
     }
     assert!(!env.iter().any(|(name, _)| name == "HOME"));
     assert_eq!(host.command.args[1..], ["--sandbox", "on"]);
@@ -982,7 +988,6 @@ fn engine_with_a_printing_host() {
             .launch(ipc_socket_name(), command)
             .await
             .is_err());
-        tokio::time::sleep(QUIET).await;
     });
 }
 

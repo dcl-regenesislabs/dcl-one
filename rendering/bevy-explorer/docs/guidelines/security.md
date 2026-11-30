@@ -48,10 +48,10 @@ the app page anything derived from the key, and do not let scene-supplied metada
 signature.
 
 **The engine never panics or acts for another scene on what a scene host sends.** A frame over
-the size limit, cut short, nested too deep, undecodable, or that does not fit the engine's budget
-for scene host frames (`dcl_deno_ipc::HOST_FRAME_BUDGET_BYTES`, shared by every host), ends that
-host's connection, which the engine handles as a lost sidecar. So does opening more reply channels
-than a host may hold: a channel counts until the engine drops its sender, whatever the host says,
+the size limit, cut short, read too slowly, nested too deep, or undecodable ends that host's
+connection, which the engine handles as a lost sidecar. Hosts wait for room in the engine's
+shared frame budget before the frame body is read. Opening too many reply channels also ends the
+connection. A channel counts until the engine drops its sender, whatever the host says,
 so engine code that keeps senders drops the closed ones. The host ends a scene before its
 response exceeds the per-scene or shared reply-channel limit, leaving capacity for system API
 requests. The host releases that capacity only after the engine acknowledges the close.

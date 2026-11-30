@@ -65,6 +65,7 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
             config.shop.mana_price_max_staleness_secs
         },
         credits_usd_pegged_feed_max_age_secs: config.shop.credits_usd_pegged_feed_max_age_secs,
+        daily_summary_hour_utc: config.shop.credits_daily_summary_hour_utc,
         checkout_fulfillment_mode: config.shop.checkout_fulfillment_mode.clone(),
         require_purchase_intent: config.shop.credits_require_purchase_intent,
         checkout_worker_interval_secs: config.shop.checkout_worker_interval_secs,
@@ -81,9 +82,11 @@ pub(super) fn credits_settings(config: &Config) -> anyhow::Result<shop::credits:
         checkout_cancel_url_builder: non_empty(&config.shop.credits_checkout_cancel_url_builder),
         public_url: config.node.public_url.clone(),
         daily_studio_deposit_limit_cents: config.shop.credits_daily_studio_deposit_limit_cents,
+        studio_grant_max_cents: config.shop.credits_studio_grant_max_cents,
         usage_index_enabled: config.shop.credits_usage_index_enabled,
         usage_rpc_url: non_empty(&config.economy.rpc_endpoint_polygon),
-        usage_chain_id: config.economy.collections_chain_id as i64,
+        usage_chain_id: i64::try_from(config.economy.collections_chain_id)
+            .context("the collections chain ID is out of range")?,
         usage_start_block: config.shop.credits_usage_start_block,
         topup_start_block: config.shop.credits_topup_start_block,
         topups_enabled: Config::non_empty(&config.economy.catalyrst_economy_admin_token).is_some()

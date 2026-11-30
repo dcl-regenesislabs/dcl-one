@@ -100,6 +100,10 @@ jobs:
         run: |
           nix develop .#ci --command \
             cargo clippy --manifest-path services/catalyst/Cargo.toml --locked -p dcl-scene-cli --all-targets -- -D warnings
+      - name: Unused dependencies in the scene CLI
+        run: |
+          nix build --inputs-from . nixpkgs#cargo-machete -o .cache/cargo-machete
+          .cache/cargo-machete/bin/cargo-machete apps/dcl-scene-cli
   build-test:
     name: Build, test, pack
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
@@ -216,7 +220,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.16.0
-          registry-url: https://registry.npmjs.org
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sdk-packages-${{ github.sha }}

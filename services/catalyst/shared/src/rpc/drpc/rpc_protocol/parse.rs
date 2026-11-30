@@ -1,3 +1,6 @@
+// Decodes untrusted input: malformed bytes must not panic.
+#![deny(clippy::indexing_slicing, clippy::expect_used)]
+
 use super::{RemoteError, RpcMessageHeader, RpcMessageTypes, fill_remote_error};
 use prost::Message;
 
@@ -16,7 +19,7 @@ pub fn parse_header(data: &[u8]) -> Option<(RpcMessageTypes, u32)> {
     let message_header = RpcMessageHeader::decode(data).ok()?;
     let (message_type, message_number) =
         parse_message_identifier(message_header.message_identifier);
-    let rpc_message_type = RpcMessageTypes::try_from(message_type as i32).ok()?;
+    let rpc_message_type = RpcMessageTypes::try_from(i32::try_from(message_type).ok()?).ok()?;
     Some((rpc_message_type, message_number))
 }
 

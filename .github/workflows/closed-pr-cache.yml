@@ -150,13 +150,15 @@ jobs:
                     if type(cache.get('id')) is int]
           cache_ids, snapshots, images = set(), {}, {}
           # The smoke snapshots, every rust-cache key and the Explorer's Cargo build caches,
-          # whose prefixes end with the platform, and the web target of an unoptimised build.
+          # whose prefixes end with the platform, the web target of an unoptimised build and,
+          # named by its digest alone, the web target of an optimised one.
           # A flake hash inside a prefix folds away, so a flake update supersedes the entry.
           namespace = re.compile(r'^foundation-dev-v2-smoke-' + re.escape(repository)
                                  + r'-(Linux|macOS)-(X64|ARM64)-'
                                  r'|^v0-rust-.+?-(Linux|Darwin|Windows_NT)-(x64|arm64)-'
                                  r'|^bevy-native-v1-.+-(Linux|macOS|Windows)-(X64|ARM64)-'
-                                 r'|^bevy-web-unopt-v1-(main|pr)-')
+                                 r'|^bevy-web-unopt-v1-(main|pr)-'
+                                 r'|^bevy-explorer-web-(?=[0-9a-f]{64}$)')
           image_namespace = re.compile(
               r'images-v2-(main|pr-[1-9][0-9]*)-(catalyst|sites|apis|sites-app|ui-gallery)-(amd64|arm64)-[0-9a-f]{64}')
           pull_refs = {}

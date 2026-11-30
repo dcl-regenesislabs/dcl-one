@@ -6,6 +6,14 @@
 //! tests also own the one-row `shop.trades_mirror` marker while they
 //! run. Without the variable those tests skip.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1696,6 +1704,28 @@ async fn a_leftover_mirrored_trade_counts_under_local_authority_only_within_the_
         assert_eq!(status, want, "{id}: {body}");
     }
 
+    for id in &ids {
+        crate::test_db::open_trade_verdict(pool, id).await;
+    }
+    super::owned_items::test_support::publish(
+        pool,
+        &[super::chain_walk::ChainNet::Matic],
+        false,
+        std::time::Duration::ZERO,
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO shop.nft (network, contract_address, token_id, owner, minted_block, minted_at, transferred_block, transferred_log, transferred_at)
+         SELECT lower(t.network), a.contract_address, n.token_id::numeric, t.signer, 1, 1, 1, 0, 1
+         FROM shop.trades t JOIN shop.trade_assets a ON a.trade_id = t.id
+         JOIN shop.trade_assets_erc721 n ON n.asset_id = a.id
+         WHERE t.id = $1::uuid AND a.direction = 'sent' ON CONFLICT DO NOTHING",
+    )
+    .bind(fresh)
+    .execute(pool)
+    .await
+    .unwrap();
+
     let book = |since: Option<chrono::NaiveDateTime>| {
         let ids = ids.clone();
         async move {
@@ -2309,6 +2339,58 @@ async fn polygon_mainnet_walks_use_the_polygon_endpoint_if_no_chain_137_override
         sepolia.polygon_mainnet_rpc_url(),
         None,
         "off mainnet RPC_ENDPOINT_POLYGON is another chain"
+    );
+}
+
+/// The committee index is walked, and the Builder's curation console reads a
+/// missing publication as this deployment's own lag, only where its job runs:
+/// the switch on a node serving mainnet Polygon with a Polygon mainnet RPC.
+#[tokio::test]
+async fn the_committee_is_walked_only_where_its_job_can_run() {
+    let state = |network: &str, committee: bool, polygon: Option<&str>| {
+        let mut s = Settings::for_tests();
+        s.eth_network = network.to_string();
+        s.polygon_rpc_url = polygon.map(str::to_string);
+        s.market.indexes.committee_enabled = committee;
+        if network == "sepolia" {
+            s.market.indexes.chain_id_ethereum = 11_155_111;
+            s.market.indexes.chain_id_matic = 80_002;
+        }
+        support::state_without_db_settings(s)
+    };
+    let rpc = Some("https://polygon.example/");
+    assert!(state("mainnet", true, rpc).walks_committee());
+    assert!(
+        !state("mainnet", true, None).walks_committee(),
+        "no Polygon RPC: the job is not scheduled"
+    );
+    assert!(!state("mainnet", false, rpc).walks_committee());
+    assert!(
+        !state("sepolia", true, rpc).walks_committee(),
+        "a testnet schedules no committee walk"
+    );
+    // Without the RPC nothing is scheduled, but the cursor stays monitored
+    // (its URL unset): the misconfiguration is an alertable gap.
+    use super::chain_walk::{ChainNet, INDEXER_COMMITTEE};
+    let missing = state("mainnet", true, None);
+    assert!(
+        super::chain_jobs::projections(&missing, ChainNet::Matic, Some(false))
+            .iter()
+            .all(|job| !job.lease.starts_with("committee-index")),
+        "no committee job without an RPC"
+    );
+    let monitored = super::chain_jobs::expected_cursors(&missing, ChainNet::Matic, Some(false));
+    assert!(
+        monitored
+            .iter()
+            .any(|(index, url)| index.indexer() == INDEXER_COMMITTEE && url.is_none()),
+        "the committee cursor is monitored with no URL"
+    );
+    let walked = state("mainnet", true, rpc);
+    assert!(
+        super::chain_jobs::projections(&walked, ChainNet::Matic, Some(false))
+            .iter()
+            .any(|job| job.lease.starts_with("committee-index"))
     );
 }
 

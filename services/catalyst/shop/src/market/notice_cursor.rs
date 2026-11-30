@@ -45,10 +45,13 @@ pub const PRODUCERS: &[&str] = &[
     BID_RECEIVED,
 ];
 
-/// Blocks between a producer's cursor and the published block it reads up
-/// to, by `producer`, set each time a pass locks the cursor. The producers
-/// that wait for the catalogue (sales, bids, royalties) report it: a cursor
-/// held behind a sale shows as a lag that keeps growing.
+/// Blocks between a producer's cursor and the published block its pages
+/// read up to (for bids, the lower of the sales and nft indexes'), by
+/// `producer`, set after each page: 0 once a page reads everything up to
+/// that block, otherwise the blocks still ahead of the cursor. The
+/// producers that wait for the catalogue (sales, bids, royalties) report
+/// it: a cursor held behind a sale shows as a lag that keeps growing. A
+/// pass whose index is not published reads no page and leaves it as it was.
 const CURSOR_LAG: GaugeFamily<1> = GaugeFamily::new(
     "shop_notification_cursor_lag",
     "Blocks between a chain notification producer's cursor and the published block it reads up to.",
@@ -60,7 +63,11 @@ const CURSOR_LAG: GaugeFamily<1> = GaugeFamily::new(
 pub const FAMILIES: &[Descriptor] = &[CURSOR_LAG.descriptor];
 
 /// Records `producer`'s [`CURSOR_LAG`]: its cursor at `cursor_block`, its
-/// reads bounded by `published`.
+/// pages bounded by `published` (equal when a page read everything).
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a lag in blocks, far below 2^53"
+)]
 pub(super) fn report_lag(producer: &'static str, published: i64, cursor_block: i64) {
     CURSOR_LAG
         .handle([producer])
@@ -770,6 +777,14 @@ pub fn token_log_key(a: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        reason = "test fixtures use small literal values"
+    )]
+
     use super::*;
     use crate::market::chain_walk::INDEXER_MANA;
 

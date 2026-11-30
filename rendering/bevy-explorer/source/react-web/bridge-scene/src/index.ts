@@ -9,6 +9,7 @@
 import { ReactEcsRenderer } from '@dcl/sdk/react-ecs'
 import { startBridge } from './bridge'
 import { registerAvatarPreview } from './domains/avatarPreview'
+import { registerPassportPreview } from './domains/passportPreview'
 import { registerMinimap } from './domains/minimap'
 import { renderSceneUi } from './ui'
 import { registerSession } from './domains/session'
@@ -20,6 +21,7 @@ import { registerProfile } from './domains/profile'
 import { registerFriends } from './domains/friends'
 import { registerChat } from './domains/chat'
 import { registerDm } from './domains/dm'
+import { registerReactions } from './domains/reactions'
 import { registerNearbyMutes } from './domains/nearbyMutes'
 import { registerUiSound } from './domains/uiSound'
 import { registerEmotes } from './domains/emotes'
@@ -71,6 +73,7 @@ export function main(): void {
     registerFriends(ctx)
     registerChat(ctx, avatarModifiers)
     registerDm(ctx)
+    registerReactions(ctx)
     registerUiSound(ctx)
     registerVoice(ctx)
     registerNearbyMutes(ctx)
@@ -108,6 +111,7 @@ export function main(): void {
     registerPlatformBan(ctx)
     registerEditor(ctx)
     registerAvatarPreview(ctx)
+    registerPassportPreview(ctx)
     registerMinimap(ctx)
   })
 

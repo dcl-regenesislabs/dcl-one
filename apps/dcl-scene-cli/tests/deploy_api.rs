@@ -1,6 +1,7 @@
 //! `deploy --programmatic` end to end: the binary's two stdout lines and the
 //! `/api/deploy` resource a program drives between them, against a target
 //! that never answers so nothing can be published.
+#![allow(clippy::unwrap_used, reason = "test support")]
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -436,7 +437,7 @@ async fn the_signing_server_listens_on_loopback_unless_another_address_is_given(
     let ready = |extra: &[&str], envs: &[(&str, &str)]| {
         let run = spawn(&f, &[&["--port", "0"], extra].concat(), envs);
         let ready = run.line_with(r#""event":"ready""#);
-        let port = ready["port"].as_u64().unwrap() as u16;
+        let port = u16::try_from(ready["port"].as_u64().unwrap()).unwrap();
         let api = ready["api"].as_str().unwrap().to_string();
         let url = ready["url"].as_str().unwrap().to_string();
         (run, port, api, url)
@@ -559,7 +560,7 @@ async fn remote_signing_on_an_address_of_this_machine_answers_its_printed_url() 
         let ready = run.line_with(r#""event":"ready""#);
         let port = ready["port"].as_u64().unwrap();
         let api = ready["api"].as_str().unwrap().to_string();
-        let origin = std::net::SocketAddr::new(addr, port as u16);
+        let origin = std::net::SocketAddr::new(addr, u16::try_from(port).unwrap());
         assert_eq!(api, format!("http://{origin}/api/deploy"));
         assert!(
             ready["url"]
@@ -715,8 +716,10 @@ async fn a_deploy_that_fails_prints_the_error_event() {
 /// programmatic run still prints its final state.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
+#[allow(unsafe_code, reason = "signals the child through libc")]
 async fn a_deploy_stopped_by_a_signal_prints_no_error_event() {
     let f = Fixture::new("signal");
+    // SAFETY: kill(2) takes plain integers and reads no memory of ours.
     let sigterm = |run: &Run| unsafe {
         libc::kill(run.child.id() as libc::pid_t, libc::SIGTERM);
     };

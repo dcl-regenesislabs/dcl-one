@@ -3,6 +3,7 @@ name = "catalyst"
 version.workspace = true
 edition = "2024"
 description = "Decentraland Catalyst node: one application package"
+publish = false
 # The integration tests link as a few grouped binaries, each listed below: a file under tests/
 # runs only as a module of one of them (tooling/tests/test_dev_regressions.py checks it).
 autotests = false
@@ -43,8 +44,8 @@ path = "tests/sockets_2.rs"
 name = "sockets_3"
 path = "tests/sockets_3.rs"
 
-[lints.clippy]
-unwrap_used = "deny"
+[lints]
+workspace = true
 
 # The application crate plus the leaf crates it re-exports (src/lib.rs): http, auth,
 # fed, db (with schema_migrate) and jobs depend on nothing else in the application, so
@@ -87,6 +88,25 @@ exclude = ["../../library/vendor/rusty_enet", "cast-bot"]
 [workspace.package]
 version = "0.1.0"
 
+# Every member declares `[lints] workspace = true`.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+# A silently truncated, wrapped or rounded cast is a bug.
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+cast_precision_loss = "deny"
+
 [workspace.dependencies]
 # The shared crates in ../../library, named once here so members write
 # `dcl-auth.workspace = true`. dcl-http's database answers (`db`) stay opt-in so
@@ -101,7 +121,7 @@ dcl-scene-cli = { path = "../../apps/dcl-scene-cli" }
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["multipart", "ws"] }
 tower-http = { version = "0.7", features = ["cors", "trace", "timeout", "fs", "normalize-path"] }
-sqlx = { version = "0.9", features = ["runtime-tokio", "postgres", "json", "chrono", "macros", "uuid"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "json", "chrono", "macros", "uuid"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 chrono = { version = "0.4", features = ["serde"] }
@@ -122,6 +142,7 @@ dashmap = "6"
 moka = { version = "=0.12.10", features = ["future"] }
 hashlink = "0.11"
 dragonbox_ecma = "0.1.12"
+ed25519-dalek = "2.2"
 parking_lot = "0.12"
 hex = "0.4"
 libc = "0.2"

@@ -31,8 +31,10 @@ describe('what the HUD reads back', () => {
     expect(parsePendingGifts(null)).toEqual([])
   })
 
-  it('tells the shell\'s "gift sent"', () => {
-    expect(isGiftEvent({ type: GIFT_EVENT, v: GIFT_PROTOCOL, state: 'sent', urn: URN, transferredAt: 5 })).toBe(true)
+  it("tells the shell's word on a transfer, in the states it knows", () => {
+    for (const state of ['started', 'sent', 'failed', 'cancelled']) expect(isGiftEvent({ type: GIFT_EVENT, v: GIFT_PROTOCOL, state, urn: URN, transferredAt: 5 })).toBe(true)
     expect(isGiftEvent({ type: GIFT_EVENT, v: GIFT_PROTOCOL, state: 'sent', urn: 'x', transferredAt: 5 })).toBe(false)
+    expect(isGiftEvent({ type: GIFT_EVENT, v: GIFT_PROTOCOL, state: 'refunded', urn: URN, transferredAt: 5 })).toBe(false)
+    expect(isGiftEvent({ type: GIFT_EVENT, v: GIFT_PROTOCOL, urn: URN, transferredAt: 5 })).toBe(false)
   })
 })

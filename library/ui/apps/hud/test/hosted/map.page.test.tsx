@@ -9,12 +9,26 @@ import type { EventData } from '@explorer-core/engine/protocol'
 import { mapLayers } from '@explorer-core/features/map/mapLayersStore'
 import { mapPins } from '@explorer-core/features/map/mapPins'
 import { navigation } from '@explorer-core/features/map/navigation'
+import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { eventOf, placeOf } from '@explorer-core/test/mapFixtures'
 import { MapPage } from '../../features/map/MapPage'
 import { MARKER_ART } from '../../features/map/mapArt'
 import chromeStyles from '../../features/map/MapChrome.module.css'
 import type { MapState, TravelOutcome } from '../../features/session/useEngineSession'
 import { fakeProfileState, fakeSession } from '../harness'
+
+const host = vi.hoisted(() => ({
+  donations: null as null | { available: () => Promise<boolean>; tippable: (place: unknown) => Promise<boolean>; open: (place: unknown, input?: string) => Promise<void>; onSent: () => () => void }
+}))
+vi.mock('@hud-host', async (importOriginal) => {
+  const real = await importOriginal<object>()
+  return {
+    ...real,
+    get donations() {
+      return host.donations
+    }
+  }
+})
 
 const place = (id: string, title: string, positions: string[], extra: Partial<DiscoverPlace> = {}): DiscoverPlace =>
   placeOf({
@@ -106,6 +120,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  host.donations = null
   vi.restoreAllMocks()
   setMapTransport(null)
   fixMapPublicReads(null)
@@ -512,6 +527,24 @@ describe('map place panel', () => {
     expect(vi.mocked(map.changeRealm)).toHaveBeenCalledWith('mansion.dcl.eth')
   })
 
+  it('offers Donate for a world by its name, and for a place of the city by its parcel', async () => {
+    const tippable = vi.fn(async () => true)
+    const open = vi.fn(async () => {})
+    host.donations = { available: async () => true, tippable, open, onSent: () => () => {} }
+    const world = place('w', 'Mansion', ['0,0'], { world_name: 'Mansion.dcl.eth' })
+    serve({ search: [world, CLUB] })
+    renderMap()
+    await search('mansion')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Mansion/ }))
+    await userEvent.click(await within(panel()).findByRole('button', { name: 'Donate' }))
+    expect(tippable).toHaveBeenLastCalledWith({ world: 'mansion.dcl.eth' })
+    expect(open).toHaveBeenLastCalledWith({ world: 'mansion.dcl.eth' }, 'pointer')
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Back' }))
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    await userEvent.click(await within(panel()).findByRole('button', { name: 'Donate' }))
+    expect(open).toHaveBeenLastCalledWith({ parcel: { x: -20, y: 60 } }, 'pointer')
+  })
+
   it('opens the home place from the home control', async () => {
     serve({ places: [CLUB] })
     renderMap({ home: { realm: null, parcel: '-20,60', pinned: true } })
@@ -539,6 +572,28 @@ describe('map place panel', () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/jump/?position=-20,60'))
     expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
     vi.unstubAllGlobals()
+  })
+
+  it('the share menu takes the focus only from the keyboard, and Cancel closes it however it opened', async () => {
+    serve({ search: [CLUB] })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    const share = await within(panel()).findByRole('button', { name: 'Share' })
+    await userEvent.click(share)
+    expect(within(panel()).getByRole('menu')).toBeInTheDocument()
+    expect(document.body).toHaveFocus()
+    act(() => {
+      dispatchCancelLayer()
+    })
+    expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
+    share.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(within(within(panel()).getByRole('menu')).getByRole('menuitem', { name: 'Share on X' })).toHaveFocus()
+    act(() => {
+      dispatchCancelLayer()
+    })
+    expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
   })
 
   it("lists the place's photos with their count, and says so when there are none", async () => {

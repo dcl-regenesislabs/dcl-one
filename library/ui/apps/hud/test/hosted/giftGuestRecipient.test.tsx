@@ -10,7 +10,7 @@ import { resetPopups } from '../../design'
 import { fakeSession } from '../harness'
 
 let canGift = true
-const host: HostGifting = { available: async () => canGift, pending: async () => [], open: vi.fn(async () => undefined), onSent: () => () => undefined }
+const host: HostGifting = { available: async () => canGift, pending: async () => [], open: vi.fn(async () => undefined), onSent: () => () => undefined, onTransfer: () => () => undefined }
 vi.mock('@hud-host', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   get gifting() {

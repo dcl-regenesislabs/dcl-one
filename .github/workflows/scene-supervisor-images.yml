@@ -4,49 +4,31 @@ on:
     branches: [main]
     tags: ['v*']
     paths:
-      # every path services/catalyst/scene-supervisor/Dockerfile.dockerignore lets into the build
+      # what changes the binary: the workspace manifests, the crate and its one path dependency
       - '.cargo/config.toml'
       - 'services/catalyst/Cargo.*'
       - 'services/catalyst/rust-toolchain.toml'
-      - 'services/catalyst/build.rs'
-      - 'services/catalyst/src/**'
       - 'services/catalyst/*/Cargo.toml'
-      - 'services/catalyst/*/build.rs'
-      - 'services/catalyst/*/src/**'
       - 'services/catalyst/scene-supervisor/**'
       - 'library/dcl-*/Cargo.toml'
-      - 'library/dcl-*/build.rs'
-      - 'library/dcl-*/src/**'
+      - 'library/dcl-metrics/**'
       - 'library/vendor/rusty_enet/Cargo.toml'
-      - 'library/vendor/rusty_enet/build.rs'
-      - 'library/vendor/rusty_enet/src/**'
       - 'apps/dcl-scene-cli/Cargo.toml'
-      - 'apps/dcl-scene-cli/build.rs'
-      - 'apps/dcl-scene-cli/src/**'
       - 'tooling/image-publish.py'
       - 'tooling/tests/test_image_publish.py'
       - '.github/workflows/scene-supervisor-images.yml'
   pull_request:
     paths:
-      # every path services/catalyst/scene-supervisor/Dockerfile.dockerignore lets into the build
+      # what changes the binary: the workspace manifests, the crate and its one path dependency
       - '.cargo/config.toml'
       - 'services/catalyst/Cargo.*'
       - 'services/catalyst/rust-toolchain.toml'
-      - 'services/catalyst/build.rs'
-      - 'services/catalyst/src/**'
       - 'services/catalyst/*/Cargo.toml'
-      - 'services/catalyst/*/build.rs'
-      - 'services/catalyst/*/src/**'
       - 'services/catalyst/scene-supervisor/**'
       - 'library/dcl-*/Cargo.toml'
-      - 'library/dcl-*/build.rs'
-      - 'library/dcl-*/src/**'
+      - 'library/dcl-metrics/**'
       - 'library/vendor/rusty_enet/Cargo.toml'
-      - 'library/vendor/rusty_enet/build.rs'
-      - 'library/vendor/rusty_enet/src/**'
       - 'apps/dcl-scene-cli/Cargo.toml'
-      - 'apps/dcl-scene-cli/build.rs'
-      - 'apps/dcl-scene-cli/src/**'
       - 'tooling/image-publish.py'
       - 'tooling/tests/test_image_publish.py'
       - '.github/workflows/scene-supervisor-images.yml'

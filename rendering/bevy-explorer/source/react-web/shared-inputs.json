@@ -6095,6 +6095,10 @@
           "kind": "regular"
         },
         {
+          "name": "ShopCelebration.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopChrome.tsx",
           "kind": "regular"
         },
@@ -6204,6 +6208,14 @@
         },
         {
           "name": "ShopOfferStatus.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopPurchaseReceipt.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopPurchaseReceipt.tsx",
           "kind": "regular"
         },
         {
@@ -15891,6 +15903,10 @@
       "sha256": "83425326c59b724fbf94f8d5cbb38592131994ac5616df3545dd62195eb042ee"
     },
     {
+      "path": "library/ui/apps/shop/ShopCelebration.tsx",
+      "sha256": "a2c5fe03c62230899bd7b3ef1059e7d84061c41e103ac1cd6353bb9d5115510a"
+    },
+    {
       "path": "library/ui/apps/shop/ShopChrome.tsx",
       "sha256": "833527b3eeb72e4d8224019fe7e3facc3af478e4e0887b5fa202a7d19997ec85"
     },
@@ -15975,6 +15991,14 @@
       "sha256": "69e2be0b7215cdaeaf8794da954981f594ef9dc457ad451363c4338df2f5fb5c"
     },
     {
+      "path": "library/ui/apps/shop/ShopPurchaseReceipt.module.css",
+      "sha256": "5fed7919eb7c577854431459b81178d387bb50c26ea23942ee99b262ab39d6bd"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "sha256": "5a0eaeb98570c408d4c8fd51b286ab116c91a75db1254d29d1611476717fa113"
+    },
+    {
       "path": "library/ui/apps/shop/ShopSearch.module.css",
       "sha256": "33d378fd988c41d72800902b55ff5f33b3416a4b6454628ff349d4b3afa87745"
     },
@@ -15996,7 +16020,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "d985ea8418160d729def875e10b6cdb007d0e7abbab698a303bb7fdecb0ebac0"
+      "sha256": "e51908ae60f446c9711b1cc3e211bd8adcbd05eda2b9e3f620bb7f88d33f5a41"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -55056,6 +55080,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopCelebration.tsx",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCelebration.tsx",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCelebration.tsx",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopChrome.tsx",
       "to": "library/ui/components/AppChrome/ChromeBody.tsx",
       "kind": "native:runtime"
@@ -55611,6 +55650,96 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopCelebration.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopCelebration.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopCelebration.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopPurchaseReceipt.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopPurchaseReceipt.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/apps/shop/ShopPurchaseReceipt.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "to": "library/ui/components/Spinner/Spinner.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopSearch.tsx",
       "to": "library/shop/discovery/intl.ts",
       "kind": "native:runtime"
@@ -55728,6 +55857,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopCategoryFilter.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCelebration.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCelebration.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCelebration.tsx",
       "kind": "test:runtime"
     },
     {
@@ -55908,6 +56052,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
       "kind": "test:runtime"
     },
     {
@@ -73877,6 +74036,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopCelebration.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopChrome.tsx",
       "kind": "type"
     },
@@ -73933,6 +74097,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopPurchaseReceipt.tsx",
       "kind": "type"
     },
     {

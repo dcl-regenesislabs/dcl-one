@@ -19,3 +19,5 @@ export { ShopCreditMark } from './ShopCreditMark'
 export { ShopCreditsAmount, ShopManaAmount } from './ShopCurrencyAmount'
 
 export { ShopBuyStatus, type ShopBuyStatusState } from './ShopBuyStatus'
+export { ShopPurchaseReceipt } from './ShopPurchaseReceipt'
+export { ShopConfetti, ShopJumpInIcon } from './ShopCelebration'

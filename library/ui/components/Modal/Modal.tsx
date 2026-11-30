@@ -241,7 +241,7 @@ export function Modal({
         const dialog = ref.current
         // The event arrives a task later: a dialog already shown again has nothing to follow.
         if (!dialog || dialog.open) return
-        if (dismissible) onClose()
+        if (dismissible && closeOnEscape) onClose()
         else show(dialog)
       }}
       onPointerDown={(event) => {

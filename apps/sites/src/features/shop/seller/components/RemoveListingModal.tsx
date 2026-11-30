@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { Button } from "@dcl/one-ui";
+import { Button, ShopRemoveListingActions } from "@dcl/one-ui";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@ui/shop/wallet/context";
 import { markListingCancelled } from "../../market/lib/dead-listings";
@@ -66,14 +66,8 @@ export function RemoveListing({ token }: { token: TokenRecord }) {
   return (
     <div className="seller-cancel">
       {!tradeId ? <NetworkNotice chainId={token.chainId} /> : null}
-      <div className="seller-buttons">
-        <button type="button" className="seller-btn" disabled={write.busy} onClick={() => navigate(shopPath("tokenDetail", { contractAddress: token.contractAddress, tokenId: token.tokenId }))}>
-          Cancel
-        </button>
-        <Button size="md" tone="danger" disabled={write.busy} onClick={() => void cancel(tradeId ? "gasless-only" : "direct")}>
-          {write.busy ? "Removing…" : "Confirm"}
-        </Button>
-      </div>
+      <ShopRemoveListingActions busy={write.busy} onBack={() => navigate(shopPath("tokenDetail", { contractAddress: token.contractAddress, tokenId: token.tokenId }))}
+        onConfirm={() => void cancel(tradeId ? "gasless-only" : "direct")}/>
       <WriteStatus state={write.state} />
       {gaslessFailed ? (
         <div className="mk-note mk-note--warning" role="alert" data-testid="shop-gasless-failed">
@@ -91,14 +85,7 @@ export function RemoveListing({ token }: { token: TokenRecord }) {
 function DisabledActions({ token }: { token: TokenRecord }) {
   const navigate = useNavigate();
   return (
-    <div className="seller-buttons">
-      <button type="button" className="seller-btn" onClick={() => navigate(shopPath("tokenDetail", { contractAddress: token.contractAddress, tokenId: token.tokenId }))}>
-        Cancel
-      </button>
-      <Button size="md" tone="danger" disabled>
-        Confirm
-      </Button>
-    </div>
+    <ShopRemoveListingActions onBack={() => navigate(shopPath("tokenDetail", { contractAddress: token.contractAddress, tokenId: token.tokenId }))}/>
   );
 }
 

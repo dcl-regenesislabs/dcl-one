@@ -15,7 +15,8 @@ export function ShopSaleTimer({ until, testId }: { until?: number; testId?: stri
       const remaining = saleTimeLeft(until)
       setLeft(remaining)
       const delay = countdownTickMs(remaining)
-      if (delay > 0) timer = setTimeout(tick, Math.min(delay, remaining))
+      // The label rounds down; its value changes just after the remaining unit boundary.
+      if (delay > 0) timer = setTimeout(tick, Math.min((remaining % delay) + 1, remaining))
     }
     tick()
     return () => clearTimeout(timer)

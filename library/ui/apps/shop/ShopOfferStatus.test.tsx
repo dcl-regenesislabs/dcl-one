@@ -17,6 +17,18 @@ describe('ShopOfferStock', () => {
 })
 
 describe('ShopSaleTimer', () => {
+  it('updates a minute label at its boundary even when the timer mounts mid-minute', () => {
+    vi.useFakeTimers()
+    try {
+      render(<ShopSaleTimer until={Date.now() + 3_661_000} />)
+      expect(screen.getByText('1h 1m')).toBeVisible()
+      act(() => vi.advanceTimersByTime(1_001))
+      expect(screen.getByText('1h 0m')).toBeVisible()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('updates the countdown and removes it when the offer expires', () => {
     vi.useFakeTimers()
     try {

@@ -16,6 +16,7 @@ import {
 import { RARITIES, rarityLabel } from '../../../shop/discovery/lib/rarity'
 
 import { ShopCategoryGlyph as Icon } from './ShopCategoryGlyph'
+import { Tooltip } from '../../components/Tooltip/Tooltip'
 import { CheckboxLabel } from '../../components/CheckboxLabel/CheckboxLabel'
 import { ShopCategoryFilter, ShopRarityFilter, ShopFilterSection } from './ShopCategoryFilter'
 import styles from './ShopCatalogueFilters.module.css'
@@ -144,6 +145,7 @@ export function ShopCatalogueFilters(props: ShopCatalogueFiltersProps) {
   const [openCreators, setOpenCreators] = useState(() => !!props.creatorPicker?.selected)
   const [openCollection, setOpenCollection] = useState(() => !!props.collectionPicker?.selected)
   const [openType, setOpenType] = useState(true)
+  const [smartHintOpen, setSmartHintOpen] = useState(false)
   const [openBodyShape, setOpenBodyShape] = useState(
     () => !!props.bodyShape && props.bodyShape !== 'all'
   )
@@ -386,22 +388,23 @@ export function ShopCatalogueFilters(props: ShopCatalogueFiltersProps) {
             onCheckedChange={props.onSmart}
             label={
               <span className={styles.filter_typename} data-kind="smart">
-                <Icon name="smart" size={14} />
+                <Icon name="smart" size={14} className={styles.filter_smart} />
                 {t('filter.smart')}
               </span>
             }
           />
           {/* Outside the label, or tapping the hint would tick the box as well. */}
-          <span
-            className={styles.filter_info}
-            role="img"
-            tabIndex={0}
-            aria-label={t('filter.smartHint')}
-            title={t('filter.smartHint')}
-            data-testid="smart-hint"
-          >
-            <Icon name="info" size={12} />
-          </span>
+          <Tooltip label={t('filter.smartHint')} open={smartHintOpen} onOpenChange={setSmartHintOpen} keepInViewport>
+            <button
+              type="button"
+              className={styles.filter_info}
+              aria-label={t('filter.smartHint')}
+              data-testid="smart-hint"
+              onClick={() => setSmartHintOpen(true)}
+            >
+              <Icon name="info" size={12} />
+            </button>
+          </Tooltip>
         </div>
         {props.onEmoteSound ? (
           <TypeCheckbox

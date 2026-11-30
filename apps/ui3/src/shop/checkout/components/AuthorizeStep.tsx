@@ -72,6 +72,7 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
       title="Approve MANA spending"
       onClose={onCancel}
       dismissible={!busy}
+      closeOnBackdrop={false}
       closeOnEscape={closeOnEscape}
       closeButton={!busy}
       data-testid="authorize-step"

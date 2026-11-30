@@ -6347,6 +6347,14 @@
           "kind": "regular"
         },
         {
+          "name": "ShopOutfitStudioList.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopOutfitStudioList.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopPropertyCards.module.css",
           "kind": "regular"
         },
@@ -6368,6 +6376,14 @@
         },
         {
           "name": "ShopSearch.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopSellForm.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopSellForm.tsx",
           "kind": "regular"
         },
         {
@@ -16307,11 +16323,11 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCatalogueFilters.module.css",
-      "sha256": "d7fc419e8fd3078a649dd3a4e911673971745cd150cd6470888cccbee47433ed"
+      "sha256": "f07b504adfb5e3d2640be32be46d8136a10a36cf878607cce7713d0e4313670c"
     },
     {
       "path": "library/ui/apps/shop/ShopCatalogueFilters.tsx",
-      "sha256": "c54aba4cb437927080f40e89904eab75ca60fdb9dfb06359ad781b1ec417139e"
+      "sha256": "02e2b80f6500b1e18bbf8c4c55787462c840d9da07a61d442d697c4be6298679"
     },
     {
       "path": "library/ui/apps/shop/ShopCategoryFilter.tsx",
@@ -16331,11 +16347,11 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCollection.module.css",
-      "sha256": "8ab0e1473e410b19f07e3b1468227fed0dceb7e8d36410affc576fc10ad66a6d"
+      "sha256": "f3850d1e2a68aa9910dbd26f0bac44cc7df9809096928c5a8f60067fdd90ef14"
     },
     {
       "path": "library/ui/apps/shop/ShopCollection.tsx",
-      "sha256": "063dcb18aa101909c6c7ef00fdba9794b07b9beda4139621db7029c68207226d"
+      "sha256": "f3c1ac3f5f4678313a5b4ab8b4e08a3f2352fdd4c9826d39508392ec35e56790"
     },
     {
       "path": "library/ui/apps/shop/ShopCreditMark.tsx",
@@ -16363,11 +16379,11 @@
     },
     {
       "path": "library/ui/apps/shop/ShopFilterBar.module.css",
-      "sha256": "685d44cad3c647d4b657b116c9f52b491119484ce92374bb8ba62c625ad26ebb"
+      "sha256": "c8691028973e312f4ff66612a953b44b9ebcd5c02ea44780bcb0e3351b466d44"
     },
     {
       "path": "library/ui/apps/shop/ShopFilterBar.tsx",
-      "sha256": "0d12601cf145e2e96f4bba76d4a700cdd127aab942168b2cb33338c6db0a7a9d"
+      "sha256": "5d040c9ec25b7e6171f3affc7fb7e3230cf9f8ddfa9f6d1f831d67af54d9c660"
     },
     {
       "path": "library/ui/apps/shop/ShopFittingRoom.module.css",
@@ -16455,7 +16471,15 @@
     },
     {
       "path": "library/ui/apps/shop/ShopOfferStatus.tsx",
-      "sha256": "69e2be0b7215cdaeaf8794da954981f594ef9dc457ad451363c4338df2f5fb5c"
+      "sha256": "1b270fbd6c4d4a01a0fd164c7369034dc74e63c8d08463210f588130a73c5f63"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
+      "sha256": "f6187e7654a513b35a6fa70689080b04ae84822cf16b6d2d785d9d68b17394be"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "sha256": "377888776f225aaf29cb6f33fbd11135ffe1e5ee2b2df141fce7e132a10b1126"
     },
     {
       "path": "library/ui/apps/shop/ShopPropertyCards.module.css",
@@ -16480,6 +16504,14 @@
     {
       "path": "library/ui/apps/shop/ShopSearch.tsx",
       "sha256": "adecdd1675c231e687d5ee70969c4c76a576f57a245440d59fcb49e5d89a143c"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopSellForm.module.css",
+      "sha256": "58dd0fbe811599ee48302e70a0cf4b3fa4c00ffa3ff5284d7d0878df618eaa63"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopSellForm.tsx",
+      "sha256": "63353ee414dde4a420b4c5156dc9c5a166079cc18f097d8b9bd696f58cb72d8e"
     },
     {
       "path": "library/ui/apps/shop/ShopThumbnailImage.tsx",
@@ -16539,7 +16571,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "c69b365746059d9d12e9994e0fdfe9f0b6656a4d052a4854f093ee672e11d127"
+      "sha256": "70252290f4cf8ec38c0048c3f953d1d5080819a529d5fec2e75e4632c4143d8e"
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameCard.module.css",
@@ -18303,11 +18335,11 @@
     },
     {
       "path": "library/ui/components/Chip/Chip.module.css",
-      "sha256": "b5f1b56293dc25d8e3269c73ae5597cc3bc9bfb539f541f6b31f5757ec6b9df3"
+      "sha256": "b68229caff827968d5ef4bae99b13655a481f9f17ab684e7636b8ff44c4558a8"
     },
     {
       "path": "library/ui/components/Chip/Chip.tsx",
-      "sha256": "a9004c47700835a4fe3d9186663a5e84f8f4b130e976982b23f6e5f043ec8f77"
+      "sha256": "7d40aa2d7ffda2a4639c5ea8155ddd9df1fef690012584858a2950915c77940b"
     },
     {
       "path": "library/ui/components/CloseButton/CloseButton.module.css",
@@ -18519,7 +18551,7 @@
     },
     {
       "path": "library/ui/components/Modal/Modal.tsx",
-      "sha256": "ec915bb87dff48f256bbef4bab017b38c775adaf0fb7d8a71b5b37542731588c"
+      "sha256": "e8384bf9575f92b840a746e20bb8927d2b5505122fcb651c280ddd43ae6099ce"
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.module.css",
@@ -18691,11 +18723,11 @@
     },
     {
       "path": "library/ui/components/ShopCard/ShopCard.module.css",
-      "sha256": "4c1ae3dbb947766c3b43d51832ba2cb5c0798f139117929d20c7b9b77ea74afa"
+      "sha256": "e428623b506541dd945aeeb37600ffe86adbd8abf20a2514868882966749bcad"
     },
     {
       "path": "library/ui/components/ShopCard/ShopCard.tsx",
-      "sha256": "cc7ad92ad6838c6fba564b8c3b362fe3a1696e9dea1f41e1d45c7160d3db3325"
+      "sha256": "8eb4288ad3f01435d7145c201ef04e106f46dbf3262f129e53d6daf503584080"
     },
     {
       "path": "library/ui/components/Skeleton/Skeleton.module.css",
@@ -55472,6 +55504,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopCatalogueFilters.tsx",
+      "to": "library/ui/components/Tooltip/Tooltip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCatalogueFilters.tsx",
+      "to": "library/ui/components/Tooltip/Tooltip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCatalogueFilters.tsx",
+      "to": "library/ui/components/Tooltip/Tooltip.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopCategoryFilter.tsx",
       "to": "library/shop/discovery/intl.ts",
       "kind": "native:runtime"
@@ -55757,6 +55804,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopCollection.tsx",
+      "to": "library/ui/link.helpers.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCollection.tsx",
+      "to": "library/ui/link.helpers.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCollection.tsx",
+      "to": "library/ui/link.helpers.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
       "to": "library/shop/checkout/lib/currency.ts",
       "kind": "native:runtime"
@@ -56013,6 +56075,21 @@
     },
     {
       "from": "library/ui/apps/shop/ShopFilterBar.tsx",
+      "to": "library/ui/components/Chip/Chip.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFilterBar.tsx",
+      "to": "library/ui/components/Chip/Chip.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFilterBar.tsx",
+      "to": "library/ui/components/Chip/Chip.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFilterBar.tsx",
       "to": "library/ui/components/Dropdown/Dropdown.tsx",
       "kind": "native:runtime"
     },
@@ -56024,6 +56101,21 @@
     {
       "from": "library/ui/apps/shop/ShopFilterBar.tsx",
       "to": "library/ui/components/Dropdown/Dropdown.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFilterBar.tsx",
+      "to": "library/ui/components/Skeleton/Skeleton.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFilterBar.tsx",
+      "to": "library/ui/components/Skeleton/Skeleton.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopFilterBar.tsx",
+      "to": "library/ui/components/Skeleton/Skeleton.tsx",
       "kind": "test:runtime"
     },
     {
@@ -56762,6 +56854,51 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopPropertyCards.tsx",
       "to": "library/ui/apps/shop/ShopPropertyCards.module.css",
       "kind": "native:runtime"
@@ -56924,6 +57061,81 @@
     {
       "from": "library/ui/apps/shop/ShopSearch.tsx",
       "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/apps/shop/ShopSellForm.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/apps/shop/ShopSellForm.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/apps/shop/ShopSellForm.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/InputWebCreatorTools/InputWebCreatorTools.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/InputWebCreatorTools/InputWebCreatorTools.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/InputWebCreatorTools/InputWebCreatorTools.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopSellForm.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
       "kind": "test:runtime"
     },
     {
@@ -57303,6 +57515,21 @@
     },
     {
       "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopPropertyCards.tsx",
       "kind": "native:runtime"
     },
@@ -57344,6 +57571,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopSearch.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopSellForm.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopSellForm.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopSellForm.tsx",
       "kind": "test:runtime"
     },
     {
@@ -75553,6 +75795,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopOutfitStudioList.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopPropertyCards.tsx",
       "kind": "type"
     },
@@ -75564,6 +75811,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopSearch.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopSellForm.tsx",
       "kind": "type"
     },
     {

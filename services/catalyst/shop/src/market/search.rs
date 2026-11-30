@@ -479,7 +479,7 @@ fn clamp(value: Option<f64>, default: i64, max: i64) -> usize {
     super::casts::page(
         value
             .filter(|v| v.is_finite())
-            .map(super::casts::saturating_i64)
+            .map(super::casts::f64_to_i64)
             .unwrap_or(default)
             .clamp(1, max),
     )

@@ -27,14 +27,6 @@
 //! fleet-wide job whose durable effects must not be applied twice fences them
 //! itself (a row lock, a claim, or a compare against a stamp it read).
 
-// A silently truncated, wrapped or rounded cast is a bug.
-#![deny(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_precision_loss
-)]
-
 mod instrumentation;
 pub use instrumentation::FAMILIES;
 

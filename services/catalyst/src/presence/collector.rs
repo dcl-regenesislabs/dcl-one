@@ -14,6 +14,7 @@ use sqlx::PgPool;
 use super::model::{self, HotScene, Island, Peer};
 use super::sources::Sources;
 use super::{PARTICIPANT_FANOUT, PresenceState, RETENTION_SWEEP_LIMIT};
+use crate::shared::casts::len_i32 as count;
 
 #[derive(Debug, Clone)]
 pub struct SnapshotSummary {
@@ -131,11 +132,6 @@ pub async fn fetch(
         world_rows,
         worlds_live_total,
     })
-}
-
-/// A count as an `integer` column, saturated.
-fn count(n: usize) -> i32 {
-    i32::try_from(n).unwrap_or(i32::MAX)
 }
 
 pub fn summarize(snapshot_id: i64, data: &SnapshotData) -> SnapshotSummary {

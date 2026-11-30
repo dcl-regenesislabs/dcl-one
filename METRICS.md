@@ -190,16 +190,18 @@ On 2026-11-27, a release build timed
 `ChainIndex::publish` hook and catalogue writes. PostgreSQL 17.6 ran on an
 Apple M5 Pro with 48 GiB RAM, `fsync=on`, 128 MiB shared buffers, 4 MiB
 `work_mem` and the application's 60-second statement timeout.
-[Measured revision](https://github.com/decentraland/dcl-one/pull/2603/commits/88f590015d899d3401f6951a4d6bdd27cdd4c027)
+The measured source was `88f590015d899d3401f6951a4d6bdd27cdd4c027`.
+The cutover landed in [#2603](https://github.com/decentraland/dcl-one/pull/2603)
+as squash commit `0e2775bce098799db4a596a24845da51f191b417`.
 
 The synthetic event log used the public collections subgraphs' fixed-block
 catalogue captures on Polygon at 98,002,177 and Ethereum at 26,499,473. It
 preserved contract and item counts, the mint-count distribution per item,
 metadata, and current roles. Event positions and historical changes were
-generated. Polygon had 6,196 collections, 11,986 items, 5,281,272 Issue rows
+generated. Polygon had 6,196 collections, 11,986 items, 5,281,272 `issue` rows
 and 62,188 other events, including grants for all 182 observed item minter
-pairs. Ethereum had 42 collections, 438 AddWearable rows, 73,506 Issue rows
-and 52 ownership events. The shared event table and indexes occupied about
+pairs. Ethereum had 42 collections, 438 `add_item` rows, 73,506 `issue` rows
+and 52 `ownership_transferred` rows. The shared event table and indexes occupied about
 1.5 GiB. Each successful publication produced the expected row counts and
 total supplies with zero pending collections.
 
@@ -211,10 +213,12 @@ total supplies with zero pending collections.
 | Ethereum, replace a mirror-sized copy, three runs | 22.4–25.0 ms | 18.4–21.2 ms | 18.3–21.1 ms |
 | Polygon, larger edit and minter history, three runs | 2.180–3.261 s | 2.175–3.257 s | 2.175–3.257 s |
 
-The heavier Polygon fixture kept the same mint and output counts. It added
-20 metadata edits per item and 500 former finite item minters, bringing it
-to 302,908 non-Issue events. The allowance replay matched 451,844 more
-of the existing Issue rows. In the ordinary Polygon replacement runs, the observed
+The heavier Polygon fixture kept the same 5,281,272 `issue` rows and the
+same output counts. It added 20 metadata edits per item and grants and
+revocations for 500 former finite item minters, bringing the number of
+events other than `issue` to 302,908. The finite-minter replay joined
+451,844 additional rows from the existing mint history. In the ordinary
+Polygon replacement runs, the observed
 `RowExclusiveLock` holds on `shop.collections` and `shop.items` were
 0.39–0.57 s and 0.40–0.57 s. For Ethereum they were 7–8 ms and 8–11 ms.
 `pg_locks` was sampled every 2 ms plus query time. Competing same-row and

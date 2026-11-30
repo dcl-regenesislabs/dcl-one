@@ -9,7 +9,7 @@ import { Link, useParams } from "react-router";
 
 import { Button, EmptyState, ShopSkeletonCards, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, type ShopFilterChip as FilterChip, ShopLoadMore as LoadMore, ShopIndexNotice as IndexNotice } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogItems, fetchCollection } from "@shop/discovery/api";
 import AssetCard from "../components/AssetCard";
 import Filters from "../components/Filters";

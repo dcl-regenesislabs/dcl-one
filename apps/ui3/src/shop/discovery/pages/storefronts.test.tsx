@@ -114,6 +114,6 @@ describe("not found", () => {
     mount("/shop/*", "/shop/nope", <NotFound />);
     const page = screen.getByTestId("notfound");
     expect(page).toHaveTextContent("Page not found");
-    expect(within(page).getByText("Browse Collectibles").getAttribute("href")).toBe("/shop/items");
+    expect(within(page).getByRole("link", { name: "Browse Collectibles" }).getAttribute("href")).toBe("/shop/items");
   });
 });

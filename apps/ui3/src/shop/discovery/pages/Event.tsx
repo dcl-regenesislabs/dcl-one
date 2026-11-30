@@ -7,7 +7,7 @@ import { useEffect } from "react";
 import { Navigate } from "react-router";
 
 import { Spinner } from "@dcl/one-ui";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import CampaignBanner from "../components/CampaignBanner";
 import { useCampaign, useCampaignContracts } from "../hooks";
 import { t } from "@shop/discovery/intl";

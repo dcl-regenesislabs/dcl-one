@@ -8,7 +8,7 @@ import { ShopThumbnailImage } from "@dcl/one-ui";
 import Icon from "../../../discovery/components/Icon";
 import { categoryIcon, genderIcon } from "../../../discovery/lib/itemIcons";
 import { rarityMedia } from "@shop/discovery/lib/rarity";
-import { shopPath } from "../../../routes";
+import { shopPath } from "@shop/route-pages";
 import { listingLabel } from "../../components/AssetTile";
 import type { AccountNft } from "./api";
 

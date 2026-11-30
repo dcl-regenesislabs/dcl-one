@@ -30,7 +30,7 @@ import { useCreatorName } from "../../discovery/hooks";
 import { rarityCardPalette } from "@shop/discovery/lib/rarity";
 import type { CartLineDisplay } from "@shop/model/purchase";
 import { Link } from "react-router";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import buyErrorArt from "../assets/buy-error.png?url";
 import packCoin from "../assets/pack-coin.webp?url";
 import { friendlyError } from "../lib/errors";

@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("rankings");
 export const headers = shopHeaders;
 
-export default function ShopRankingsRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopRankingsRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

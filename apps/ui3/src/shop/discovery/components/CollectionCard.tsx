@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 
 import { shortAddress } from "@shop/model/address";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCollectionItems, type CollectionSummary } from "@shop/discovery/api";
 import { useCreatorProfile } from "../hooks";
 import { t } from "@shop/discovery/intl";

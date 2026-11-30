@@ -27,9 +27,9 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs) {
 export const meta = shopMeta("credits");
 export const headers = shopHeaders;
 
-export default function ShopCreditsRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopCreditsRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

@@ -74,11 +74,11 @@ inline script on every other path) and loads the dictionary itself when it is no
 compared.
 
 decentraland.org's stylesheet names `Inter, Helvetica, Arial, sans-serif` but declares no Inter face, so
-the reference renders the fallback; dcl-one declares Inter v20 on every page (`apps/ui3/src/atoms/inter.css`)
+the reference renders the fallback; dcl-one declares Inter v20 on every page (`library/ui/apps/sites/inter.css`)
 and keeps it. Every sites page is therefore measured under one frame rule (`pages/sites/frame.mts` INTER,
 installed by its `init`): the reference's context gets inter.css's `@font-face` rules before it navigates,
 each url pointing at the same woff2 files, which the sites reference's static server serves from
-`apps/ui3/public/fonts` under `/__parity/fonts/` (`lib/fonts.mts`), and both sides await
+`library/ui/apps/sites/assets/fonts` under `/__parity/fonts/` (`lib/fonts.mts`), and both sides await
 `document.fonts.ready` before measuring. The shop reference loads its own fonts and is untouched.
 
 The sites pages live one per file under `pages/sites/<id>.mts`, each exporting its signed-out and signed-in specs,

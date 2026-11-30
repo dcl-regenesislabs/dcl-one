@@ -14,7 +14,7 @@ export type EmptyStateAction = {
 }
 
 export type EmptyStateProps = Omit<ComponentPropsWithoutRef<'div'>, 'children' | 'title'> & {
-  titleAs?: 'p' | 'h2'
+  titleAs?: 'p' | 'h1' | 'h2'
   appearance?: 'shop'
   icon?: ReactNode
   /** Draws the icon inside a 76px translucent circle. */

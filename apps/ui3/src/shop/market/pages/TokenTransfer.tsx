@@ -8,7 +8,7 @@ import { useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { isPolygon } from "@shop/model/chain";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { patchManageCaches } from "../../seller/lib/manage-cache";
 import { useShopWallet } from "../../wallet/context";
 import { EnsureQueryClient, NetworkNotice, shortAddr, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";

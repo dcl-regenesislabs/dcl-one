@@ -28,15 +28,7 @@ React DOM. `apps/sites`, `apps/ui3` and the Explorer HUD
 `library/ui/foundations/` is the consumer entry for tokens and text styles.
 `foundations.css` carries the tokens (`colors/colors.css`,
 `spacing/spacing.css`, `layout/layout.css`) and the library's Inter faces
-(`typography/inter.css`, variable Inter from Git LFS). The HUD loads it, and so
-does Sites: its root and the routes that use the foundations import it.
-`apps/ui3/src/atoms/inter.css` holds the Inter v20 faces decentraland.org's
-Shop loads, which the parity harness measures against;
-`apps/ui3/src/atoms/primitives.css` imports it, and Sites' root loads that
-sheet too. Readable token names alias the generated ones
-and never redefine a value. The app serves the Inter woff2 files at `/fonts/`
-(`apps/ui3/public/fonts`), so a page preloads them by a stable URL and a
-non-bundled consumer loads the stylesheet unchanged.
+(`typography/inter.css`, variable Inter from Git LFS). The HUD loads that stylesheet. Sites instead imports the token sheets individually. Its Shop uses the Inter v20 faces in `library/ui/apps/sites/inter.css`, loaded by `apps/ui3/src/atoms/primitives.css`. Both the Sites asset build and the parity reference serve the bytes under `library/ui/apps/sites/assets/fonts` so the preload at `/fonts/Inter-v20-latin.woff2` matches the CSS. UI3's standalone public directory links to the same assets. Readable token names alias the generated ones and never redefine a value.
 
 ## Consequences
 
@@ -48,14 +40,3 @@ non-bundled consumer loads the stylesheet unchanged.
   `tooling/ui_standards.py --tokens` counts as drift.
 - When promotion replaces `foundations/`, consumers keep importing
   `@dcl/one-ui`; the readable aliases are re-pointed, not the pages.
-
-## Open points
-
-- A Sites document declares the `Inter` family twice: the Shop's static faces
-  from `atoms/inter.css` and the library's variable face from
-  `typography/inter.css`. `atoms/inter.css` states that a second set of Inter
-  rules shifts text rasterization by a sub-pixel, and no measurement in the
-  tree compares the Shop pages with one set and with two. The next work is one
-  declaration per document: the web apps load the token sheets without
-  `typography/inter.css`, or `foundations.css` leaves the faces to its
-  consumer.

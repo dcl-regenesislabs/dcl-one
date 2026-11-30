@@ -1,24 +1,16 @@
-import { createMemoryRouter } from "react-router";
+// @vitest-environment jsdom
+import { render, waitFor } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import { CHAIN } from "@shop/model/chain";
 
-import type { ShopHost } from "@ui/shop/native-contract";
+import type { ShopHost } from "./native-contract";
 
 import { nativeShopRoutes } from "./native-routes";
 
-const routeOptions: unknown[] = [];
-vi.mock("@ui/shop/routes", async (original) => {
-  const actual = await original<typeof import("@ui/shop/routes")>();
-  return {
-    ...actual,
-    shopRouteObjects(...args: Parameters<typeof actual.shopRouteObjects>) {
-      routeOptions.push(args[0]);
-      return actual.shopRouteObjects(...args);
-    },
-  };
-});
+vi.hoisted(() => { Object.assign(window, { __vite_plugin_react_preamble_installed__: true }); });
 
 const host: ShopHost = { identity: null, path: "/shop", onNavigate() {}, onSignIn() {}, onExternalLink() {} };
 const C = "0xabc0000000000000000000000000000000000001";
@@ -45,13 +37,23 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("the Explorer's native Shop routes", () => {
   describe("when the deployment settles LAND on Sepolia", () => {
-    it("should build the parcel and estate aliases on that network's registries", () => {
+    it("should build the parcel and estate aliases on that network's registries", async () => {
       vi.stubEnv("VITE_SHOP_ETHEREUM_CHAIN_ID", String(CHAIN.SEPOLIA));
       const { land, estate } = LAND_NETWORKS[CHAIN.SEPOLIA]!;
 
-      nativeShopRoutes(host);
-
-      expect(routeOptions.at(-1)).toEqual({ contracts: { land, estate } });
+      const pages = nativeShopRoutes(host)[0].children![0].children!;
+      for (const [from, target] of [["estates/7", estate], ["parcels/0/0", land]]) {
+        const alias = pages.find((p) => p.path === (from.startsWith("estates") ? "estates/:estateId" : "parcels/:x/:y"))!;
+        const router = createMemoryRouter([{ path: "/shop", children: [alias, { path: "token/:address/:id", element: <p>Token</p> }] }], { initialEntries: [`/shop/${from}?view=map#details`] });
+        const view = render(<RouterProvider router={router} />);
+        try {
+          await waitFor(() => expect(router.state.location.pathname).toContain(`/shop/token/${target.toLowerCase()}/`));
+          expect(router.state.location.search + router.state.location.hash).toBe("?view=map#details");
+        } finally {
+          view.unmount();
+          router.dispose();
+        }
+      }
     });
   });
 

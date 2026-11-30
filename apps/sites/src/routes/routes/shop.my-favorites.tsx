@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("myFavorites");
 export const headers = shopHeaders;
 
-export default function ShopMyFavoritesRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopMyFavoritesRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

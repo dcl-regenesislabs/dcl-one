@@ -19,3 +19,4 @@ export { ShopCreditMark } from './ShopCreditMark'
 export { ShopCreditsAmount, ShopManaAmount } from './ShopCurrencyAmount'
 
 export { ShopBuyStatus, type ShopBuyStatusState } from './ShopBuyStatus'
+export { ShopNotFoundView } from './ShopNotFoundView'

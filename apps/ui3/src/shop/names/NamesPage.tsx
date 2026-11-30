@@ -11,7 +11,7 @@ import { useMarketplace } from "../market/access";
 import { Button } from "@dcl/one-ui";
 import { useMediaQuery } from "../../data/hooks/useMediaQuery";
 import Icon from "../discovery/components/Icon";
-import { SHOP_BASE } from "../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import type { ShopClient } from "@shop/api/shop";
 import { creditsCeil } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";

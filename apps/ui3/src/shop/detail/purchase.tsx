@@ -10,7 +10,7 @@ import { shopCartDrawer, type CartDrawerStore } from "../cart/drawer";
 import { cartLineId, shopCart, type CartAddInput, type CartStore } from "../cart/store";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import type { PaymentMethod } from "@shop/model/settlement";
-import { SHOP_BASE } from "../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 
 export type PurchaseRequest = {
   line: CartAddInput;

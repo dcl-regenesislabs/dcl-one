@@ -14,9 +14,9 @@ export const headers = shopHeaders;
 // `Accept: text/markdown` (or ?format=md) answers the page as markdown for agents.
 export const handle = { agentMarkdown: "shopPage" } satisfies AgentMarkdownHandle;
 
-export default function ShopItemRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopItemRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

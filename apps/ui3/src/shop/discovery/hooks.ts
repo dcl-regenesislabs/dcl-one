@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
 
+import { applyShopDocumentMeta, type ShopSeoOptions } from "@web-core/shop-document";
 import { fetchCommunityProfiles } from "../../data/hooks/useCommunityProfiles";
 import { shortAddress } from "@shop/model/address";
 import { readUrlFilters, type FilterValue } from "@shop/discovery/lib/urlFilters";
@@ -163,49 +164,8 @@ export function useCreatorName(address: string | null | undefined): string | und
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-const SITE_NAME = "Decentraland Shop";
-export const SHOP_DEFAULT_TITLE = `${SITE_NAME} | Wearables & Emotes for Your Avatar`;
-
-export function shopDocumentTitle(title?: string | null): string {
-  return title ? `${title} | ${SITE_NAME}` : SHOP_DEFAULT_TITLE;
-}
-
-function setMeta(attr: "name" | "property", key: string, value: string | null): () => void {
-  let el = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
-  const created = !el;
-  const previous = el?.getAttribute("content") ?? null;
-  if (value === null) {
-    if (!el) return () => {};
-    el.remove();
-    return () => { if (el && previous !== null) document.head.appendChild(el); };
-  }
-  if (!el) {
-    el = document.createElement("meta");
-    el.setAttribute(attr, key);
-    document.head.appendChild(el);
-  }
-  el.setAttribute("content", value);
-  return () => {
-    if (created) el!.remove();
-    else if (previous !== null) el!.setAttribute("content", previous);
-  };
-}
-
-export function useSeo({ title, description, noindex, image }: { title?: string | null; description?: string | null; noindex?: boolean; image?: string | null }): void {
-  useEffect(() => {
-    if (typeof document === "undefined" || !title) return;
-    const previous = document.title;
-    const full = shopDocumentTitle(title);
-    document.title = full;
-    const undo = [setMeta("property", "og:title", full)];
-    if (description) undo.push(setMeta("name", "description", description), setMeta("property", "og:description", description));
-    if (noindex) undo.push(setMeta("name", "robots", "noindex,nofollow"));
-    if (image) undo.push(setMeta("property", "og:image", image));
-    return () => {
-      document.title = previous;
-      for (const u of undo.reverse()) u();
-    };
-  }, [title, description, noindex, image]);
+export function useSeo({ title, description, noindex, image }: ShopSeoOptions): void {
+  useEffect(() => applyShopDocumentMeta({ title, description, noindex, image }), [title, description, noindex, image]);
 }
 
 export function useCampaign(): { campaign: Campaign | null; isPending: boolean; error: unknown } {

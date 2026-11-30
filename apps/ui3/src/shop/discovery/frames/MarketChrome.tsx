@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import "./marketchrome.css";
 
 const ANNOUNCEMENT_BAR_KEY = "shop-announcement-bar";

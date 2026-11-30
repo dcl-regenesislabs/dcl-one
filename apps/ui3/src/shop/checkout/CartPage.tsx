@@ -18,7 +18,7 @@ import { clearTopUpHandoffs } from "../credits/returns";
 import { saveReceipt, type SuccessNavState } from "../history/receipt";
 import { creditsCeil, creditsFloor, type ManaWei } from "@shop/model/money";
 import { manaChainOf } from "@shop/payment/rule";
-import { SHOP_BASE } from "../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import type { GuidanceRevalidation } from "../wallet/ManaGuidance";
 import { settlementChainId } from "./chain/config";
 import AuthorizeStep from "./components/AuthorizeStep";

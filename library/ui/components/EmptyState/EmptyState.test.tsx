@@ -5,6 +5,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { EmptyState } from './EmptyState'
 
 describe('EmptyState', () => {
+  it('renders a page title at heading level one', () => {
+    render(<EmptyState titleAs="h1" title="Page not found" />)
+    expect(screen.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible()
+  })
+
   describe('when it has only a title', () => {
     it('writes the title and nothing else', () => {
       const { container } = render(<EmptyState title="Nothing here" />)

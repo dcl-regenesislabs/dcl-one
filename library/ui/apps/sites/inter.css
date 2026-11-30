@@ -1,13 +1,4 @@
-/* Inter, the face --font-sans and the shared text styles name ("Inter", sans-serif), declared once per document
-   (primitives.css imports this file, so no page renders in the system fallback until another route's stylesheet
-   happens to load). The woff2 files are served at /fonts/ (apps/ui3/public/fonts, copied into apps/sites/public), so a
-   page preloads them by a stable URL and the parity harness (tooling/shop-parity/lib/fonts.mts) serves the same files
-   to the reference. The shared library's own faces (library/ui/foundations/typography/inter.css, variable Inter,
-   loaded by foundations.css) are not loaded by the web apps: a second set of Inter rules shifts text rasterization by
-   a sub-pixel.
-   Inter v20 as decentraland.org's Shop loads it (app/index.html: Google Fonts, Inter 400/600/700, so 500 renders as 400
-   there too): Google's variable files, one per script, declared once per weight in Google's order. A single face spanning
-   the weight range, or the older static Inter, sets the text a fraction of a pixel off the Shop's. Inter is OFL-1.1. */
+/* Sites serves these Inter v20 files from /fonts/. Each script is declared for 400, 600 and 700 as in the Shop reference. The preload and the parity harness share those URLs. The Explorer loads the separate variable faces in foundations/typography/inter.css. Inter is OFL-1.1. */
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-v20-cyrillic-ext.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; unicode-range: U+0460-052F, U+1C80-1C8A, U+20B4, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F; }
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-v20-cyrillic.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-v20-greek-ext.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: swap; unicode-range: U+1F00-1FFF; }

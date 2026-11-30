@@ -2,7 +2,7 @@
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { primeRemoteFlags } from "@ui/shop/discovery/lib/remoteFlags";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
 const facts = vi.hoisted(() => ({
   identity: null as { signer: string; expiration: string } | null,

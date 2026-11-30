@@ -16,9 +16,9 @@ export const headers = shopHeaders;
 // Only the document that the server sends runs a head script (RouteHeadScripts), so the browser bundle carries an empty one.
 export const handle: HeadScriptHandle = { headScript: import.meta.env.SSR ? cartPicturesHeadScript() : "" };
 
-export default function ShopCartRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopCartRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("itemBuyStatus");
 export const headers = shopHeaders;
 
-export default function ShopItemBuyStatusRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopItemBuyStatusRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

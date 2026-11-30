@@ -14,7 +14,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { sameAddress } from "@shop/model/address";
 import { formatMana } from "@shop/model/money";
 import { isPolygon } from "@shop/model/chain";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { patchManageCaches } from "../../seller/lib/manage-cache";
 import { useShopWallet } from "../../wallet/context";
 import { fetchBidsByAsset, type Bid } from "../lib/api";

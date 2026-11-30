@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("itemBid");
 export const headers = shopHeaders;
 
-export default function ShopItemBidRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopItemBidRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

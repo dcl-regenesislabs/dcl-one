@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { CardLink } from "../../discovery/components/CardLink";
 
 import { ShopCard } from "@dcl/one-ui";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import type { MyAsset } from "../lib/api";
 import { ManaAmount, manaNetworkOf } from "./kit";
 

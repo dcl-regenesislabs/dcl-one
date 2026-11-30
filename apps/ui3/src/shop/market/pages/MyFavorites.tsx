@@ -10,7 +10,7 @@ import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from
 import { Button, EmptyState, ShopSkeletonCards, ShopLoadMore as LoadMore } from "@dcl/one-ui";
 import SuggestedForYouRow from "../../discovery/components/SuggestedForYouRow";
 import { useSeo } from "../../discovery/hooks";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import { fetchLists, type FavoriteList } from "../lib/favorites";
 import { shopFavorites, useFavorites } from "../store/favorites";

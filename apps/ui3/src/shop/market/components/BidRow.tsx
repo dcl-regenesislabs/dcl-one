@@ -9,7 +9,7 @@ import { Link } from "react-router";
 
 import { Button } from "@dcl/one-ui";
 import { sameAddress } from "@shop/model/address";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import type { Bid } from "../lib/api";
 import { bidPrice, cancelBid, isBidExpired } from "../purchase/bids";
 import { archiveBid, unarchiveBid } from "../store/archivedBids";

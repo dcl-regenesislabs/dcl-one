@@ -10,7 +10,7 @@ import { formatCreditsBalance } from "@shop/credits/balance-query";
 import { EnsureQueryClient } from "../../checkout/services";
 import HeldCredits from "../../credits/components/HeldCredits";
 import { useBalance } from "../../credits/hooks";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "../../wallet/context";
 import { isIapMode } from "../flags";
 

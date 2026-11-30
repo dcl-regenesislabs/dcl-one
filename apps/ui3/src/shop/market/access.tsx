@@ -9,7 +9,7 @@ import { Navigate } from "react-router";
 
 import { hostOr } from "../discovery/flags";
 import { REMOTE_FLAG, useRemoteFlagState } from "../discovery/lib/remoteFlags";
-import { shopPath } from "../routes";
+import { shopPath } from "@shop/route-pages";
 import { useShopCapabilities } from "../seller/lib/featureFlags";
 import { useShopWallet } from "../wallet/context";
 import { marketplaceAccess, marketplaceSession, type MarketplaceAccess } from "@shop/market/access-rule";

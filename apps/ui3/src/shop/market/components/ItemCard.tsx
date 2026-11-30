@@ -13,7 +13,7 @@ import { CreditsAmount } from "../../discovery/components/PriceTag";
 import { useCreatorName } from "../../discovery/hooks";
 import { t } from "@shop/discovery/intl";
 import { categoryIcon } from "../../discovery/lib/itemIcons";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import type { FavoriteItem } from "../lib/catalog";
 import "../../discovery/components/assetcard.css";
 import "../../discovery/components/pricetag.css";

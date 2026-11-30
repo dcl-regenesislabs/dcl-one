@@ -10,7 +10,7 @@ import { Link, useNavigate } from "react-router";
 import { Button, InputWebCreatorTools, Modal, ShopManaMark } from "@dcl/one-ui";
 import { isPolygon, type ChainId } from "@shop/model/chain";
 import { formatMana } from "@shop/model/money";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import { fetchLegacyOrders } from "../../market/lib/api";
 import { markListingCancelled } from "../../market/lib/dead-listings";

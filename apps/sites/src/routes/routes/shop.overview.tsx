@@ -21,9 +21,9 @@ export async function clientLoader(): Promise<null> {
 export const meta = shopMeta("overview");
 export const headers = shopHeaders;
 
-export default function ShopOverviewRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopOverviewRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

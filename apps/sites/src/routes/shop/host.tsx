@@ -13,7 +13,7 @@ import { ShopServicesProvider, type ShopServices } from "@ui/shop/checkout/servi
 import ShopChrome from "@ui/shop/discovery/frames/ShopChrome";
 import ShopCreditsChip from "@ui/shop/discovery/frames/ShopCreditsChip";
 import { ShopWalletProvider, useShopWallet } from "@ui/shop/wallet/context";
-import type { ShopWalletHost } from "@ui/shop/wallet/session";
+import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import type { AuthIdentity } from "@web-core/auth/identity";
 
 import { useAuth } from "@/data/lib/auth/index";

@@ -11,7 +11,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { Button, ShopSkeletonCards } from "@dcl/one-ui";
 import Icon from "../../discovery/components/Icon";
 import { useCreatorName, useSeo } from "../../discovery/hooks";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { MarketSignIn } from "../../seller/pages/SellerSignIn";
 import { useShopWallet } from "../../wallet/context";
 import { fetchCatalogByIds } from "../lib/catalog";

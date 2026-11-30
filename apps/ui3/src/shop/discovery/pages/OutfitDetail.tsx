@@ -12,7 +12,7 @@ import AvatarStage from "../../detail/components/AvatarStage";
 import { fetchEmoteBase64 } from "../../detail/lib/emoteBase64";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { assetKey } from "@shop/model/asset";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { useMarketplace } from "../../market/access";
 import { useShopWallet } from "../../wallet/context";
 import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";

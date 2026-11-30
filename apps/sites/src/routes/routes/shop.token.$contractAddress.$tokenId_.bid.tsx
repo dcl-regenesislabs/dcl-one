@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("tokenBid");
 export const headers = shopHeaders;
 
-export default function ShopTokenBidRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenBidRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

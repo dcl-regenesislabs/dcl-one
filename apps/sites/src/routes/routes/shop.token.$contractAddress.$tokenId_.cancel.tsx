@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("tokenCancel");
 export const headers = shopHeaders;
 
-export default function ShopTokenCancelRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenCancelRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

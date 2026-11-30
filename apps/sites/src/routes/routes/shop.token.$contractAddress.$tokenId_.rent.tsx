@@ -10,9 +10,9 @@ export const clientLoader = shopClientLoader;
 export const meta = shopMeta("tokenRent");
 export const headers = shopHeaders;
 
-export default function ShopTokenRentRoute({ loaderData }: Route.ComponentProps) {
+export default function ShopTokenRentRoute() {
   return (
-    <ShopPage data={loaderData}>
+    <ShopPage>
       <Page />
     </ShopPage>
   );

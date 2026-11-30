@@ -12,7 +12,7 @@ import { useNavigate, useParams } from "react-router";
 import { ShopThumbnailImage } from "@dcl/one-ui";
 import { parseEvmAddress, sameAddress } from "@shop/model/address";
 import { normalizeDecimal } from "@shop/model/decimal";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import AssetActionLayout from "../frames/AssetActionLayout";
 import { fetchToken, type MyAsset } from "../lib/api";

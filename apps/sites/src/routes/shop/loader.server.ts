@@ -3,7 +3,7 @@ import { data, type RouterContextProvider } from "react-router";
 // every sites document keeps. Caching is set by the routes' `headers` (shopHeaders): private, except the
 // cart document a shared cache may keep (shared-cart.ts).
 
-import type { ShopPageId } from "@ui/shop/routes";
+import type { ShopPageId } from "@shop/route-pages";
 
 import { sidLoader } from "@/core/lib/telemetry/page-loader";
 import { publicResponseContext } from "@/core/lib/telemetry/session";

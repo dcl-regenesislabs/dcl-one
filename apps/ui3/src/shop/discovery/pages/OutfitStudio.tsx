@@ -9,7 +9,7 @@ import { isShopApiError } from "@shop/api/client";
 import { BASE_FEMALE, BASE_MALE } from "@shop/detail/lib/bodyShape";
 import AvatarStage from "../../detail/components/AvatarStage";
 import { itemUrn } from "@shop/detail/lib/urn";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "../../wallet/context";
 import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardPrice } from "@shop/discovery/cardPrice";

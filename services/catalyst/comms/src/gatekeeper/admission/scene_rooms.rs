@@ -1,4 +1,4 @@
-//! The hosting controller's strict scene room reads, signed by the authoritative key:
+//! The multiplayer controller's strict scene room reads, signed by the authoritative key:
 //! `GET /v1/scene-rooms?occupied=true` (the occupied scene rooms) and `GET /v1/scene-rooms/{realm}/{scene_id}`
 //! (one room's wallets). A LiveKit failure is a 503, never an empty room. Answers are
 //! `no-store`: a cached roster would read a room as it no longer is.

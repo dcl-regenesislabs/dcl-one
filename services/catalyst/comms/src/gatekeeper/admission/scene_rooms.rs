@@ -2,6 +2,10 @@
 //! `GET /v1/scene-rooms` (the occupied scene rooms) and `GET /v1/scene-rooms/{realm}/{scene_id}`
 //! (one room's wallets). A LiveKit failure is a 503, never an empty room. Answers are
 //! `no-store`: a cached roster would read a room as it no longer is.
+//!
+//! Genesis City is `main` on these routes (the `{realm}` segment and the `realm` field), while
+//! its rooms are named with this node's `REALM_NAME` (`scene:<REALM_NAME>:<sceneId>`), the realm
+//! players sign. No other shared realm's room is ever read or listed.
 
 use std::collections::BTreeSet;
 
@@ -60,14 +64,28 @@ fn scene_room_identity(room: &str) -> Option<(String, String)> {
     }
 }
 
+/// The realm Genesis City's scene rooms are named with: `node_realm` (`REALM_NAME`), unless it
+/// cannot name one (empty, world-shaped, with a `:`, or changed by parsing), when no Genesis
+/// room is hosted.
+pub fn genesis_room_realm(node_realm: &str) -> Option<&str> {
+    let usable = WorldName::parse(node_realm).is_ok_and(|n| n.display() == node_realm)
+        && !node_realm.contains(':')
+        && !is_world_realm_name(node_realm);
+    usable.then_some(node_realm)
+}
+
 /// The scene room of `scene_id` in `realm`, only for input already canonical: Genesis City
-/// (`main`) or a lowercase world name, and a scene id parsing leaves unchanged.
-pub fn scene_room(realm: &str, scene_id: &str) -> Option<String> {
+/// (`main`, its room named with `node_realm`) or a lowercase world name, and a scene id parsing
+/// leaves unchanged.
+pub fn scene_room(realm: &str, scene_id: &str, node_realm: &str) -> Option<String> {
     let scene = SceneId::parse(scene_id)
         .ok()
         .filter(|s| s.as_str() == scene_id && !s.is_world_shaped() && !scene_id.contains(':'))?;
     let room = if realm == GENESIS_CITY_REALM {
-        gatekeeper_scene_room(realm, scene_id)
+        let room_realm = genesis_room_realm(node_realm)?;
+        let room = gatekeeper_scene_room(room_realm, scene_id);
+        let identity = scene_room_identity(&room)?;
+        return (identity.0 == room_realm && identity.1 == scene_id).then_some(room);
     } else if is_world_realm_name(realm) {
         let world = WorldName::parse(realm).ok().filter(|w| w.key() == realm)?;
         worlds_service_scene_room(&world, &scene)
@@ -78,10 +96,18 @@ pub fn scene_room(realm: &str, scene_id: &str) -> Option<String> {
     (identity.0 == realm && identity.1 == scene_id).then_some(room)
 }
 
-/// The realm and scene of a canonical Genesis City or world scene room.
-pub fn canonical_scene_room(room: &str) -> Option<(String, String)> {
+/// The realm (`main` for Genesis City) and scene of a canonical Genesis City or world scene
+/// room on a node whose `REALM_NAME` is `node_realm`.
+pub fn canonical_scene_room(room: &str, node_realm: &str) -> Option<(String, String)> {
     let (realm, scene) = scene_room_identity(room)?;
-    (scene_room(&realm, &scene).as_deref() == Some(room)).then_some((realm, scene))
+    let realm = if is_world_realm_name(&realm) {
+        realm
+    } else if genesis_room_realm(node_realm) == Some(realm.as_str()) {
+        GENESIS_CITY_REALM.to_owned()
+    } else {
+        return None;
+    };
+    (scene_room(&realm, &scene, node_realm).as_deref() == Some(room)).then_some((realm, scene))
 }
 
 async fn authorize(
@@ -120,7 +146,8 @@ fn require_livekit(state: &SharedState) -> Result<(), ApiError> {
 }
 
 /// GET /v1/scene-rooms: every canonical Genesis City or world scene room LiveKit counts at least
-/// one participant in, from one complete room list. Other realms' rooms are left out.
+/// one participant in, from one complete room list; a Genesis room's `realm` is `main`. Other
+/// realms' rooms are left out.
 pub async fn list(
     State(state): State<SharedState>,
     OriginalUri(uri): OriginalUri,
@@ -137,7 +164,7 @@ pub async fn list(
         .into_iter()
         .filter(|(_, count)| *count > 0)
         .filter_map(|(room, num_participants)| {
-            let (realm, scene_id) = canonical_scene_room(&room)?;
+            let (realm, scene_id) = canonical_scene_room(&room, &state.settings.realm_name)?;
             Some(OccupiedRoom {
                 room,
                 realm,
@@ -160,8 +187,8 @@ pub async fn get(
 ) -> Result<NoStore<SceneRoom>, ApiError> {
     let local = format!("/v1/scene-rooms/{realm}/{scene_id}");
     authorize(&state, &uri, &local, &headers).await?;
-    let room =
-        scene_room(&realm, &scene_id).ok_or_else(|| ApiError::bad_request("Not a scene room"))?;
+    let room = scene_room(&realm, &scene_id, &state.settings.realm_name)
+        .ok_or_else(|| ApiError::bad_request("Not a scene room"))?;
     require_livekit(&state)?;
     let identities = state
         .room_service()
@@ -190,19 +217,59 @@ mod tests {
     #[test]
     fn canonical_genesis_and_world_scene_rooms_round_trip() {
         assert_eq!(
-            scene_room("main", "bafkreiscene").as_deref(),
+            scene_room("main", "bafkreiscene", "main").as_deref(),
             Some("scene:main:bafkreiscene")
         );
-        let room = scene_room("boedo.dcl.eth", "bafkreiscene").unwrap();
+        let room = scene_room("boedo.dcl.eth", "bafkreiscene", "main").unwrap();
         assert!(room.starts_with("w1:"), "{room}");
         assert_eq!(
-            canonical_scene_room(&room),
+            canonical_scene_room(&room, "main"),
             Some(("boedo.dcl.eth".into(), "bafkreiscene".into()))
         );
         assert_eq!(
-            canonical_scene_room("scene:main:QmCaseBearing"),
+            canonical_scene_room("scene:main:QmCaseBearing", "main"),
             Some(("main".into(), "QmCaseBearing".into()))
         );
+    }
+
+    #[test]
+    fn genesis_rooms_carry_the_node_realm_name_and_read_as_main() {
+        assert_eq!(
+            scene_room("main", "bafkreiscene", "other").as_deref(),
+            Some("scene:other:bafkreiscene")
+        );
+        assert_eq!(
+            canonical_scene_room("scene:other:bafkreiscene", "other"),
+            Some(("main".into(), "bafkreiscene".into()))
+        );
+        // The node's room realm is not a second name for Genesis City on the routes.
+        assert_eq!(scene_room("other", "bafkreiscene", "other"), None);
+        for room in [
+            "scene:main:bafkreiscene",
+            "scene:OTHER:bafkreiscene",
+            "scene:any-realm-a-player-signs:bafkreiscene",
+        ] {
+            assert_eq!(canonical_scene_room(room, "other"), None, "{room}");
+        }
+        let world = scene_room("boedo.dcl.eth", "bafkreiscene", "other").unwrap();
+        assert_eq!(
+            canonical_scene_room(&world, "other"),
+            Some(("boedo.dcl.eth".into(), "bafkreiscene".into()))
+        );
+    }
+
+    #[test]
+    fn a_node_realm_that_cannot_name_a_genesis_room_hosts_none() {
+        for node in ["", " main", "boedo.dcl.eth", "a:b", "a/b"] {
+            assert_eq!(genesis_room_realm(node), None, "{node:?}");
+            assert_eq!(scene_room("main", "bafkreiscene", node), None, "{node:?}");
+            assert_eq!(
+                canonical_scene_room(&format!("scene:{node}:bafkreiscene"), node),
+                None,
+                "{node:?}"
+            );
+        }
+        assert_eq!(genesis_room_realm("e2e-node"), Some("e2e-node"));
     }
 
     #[test]
@@ -221,7 +288,11 @@ mod tests {
             ("LocalPreview", "bafkreiscene"),
             ("", "bafkreiscene"),
         ] {
-            assert_eq!(scene_room(realm, scene), None, "{realm:?} {scene:?}");
+            assert_eq!(
+                scene_room(realm, scene, "main"),
+                None,
+                "{realm:?} {scene:?}"
+            );
         }
     }
 
@@ -239,7 +310,7 @@ mod tests {
             "scene:MAIN:bafkreiscene",
             "scene:main:boedo.dcl.eth",
         ] {
-            assert_eq!(canonical_scene_room(room), None, "{room}");
+            assert_eq!(canonical_scene_room(room, "main"), None, "{room}");
         }
     }
 }

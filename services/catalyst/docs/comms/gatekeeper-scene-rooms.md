@@ -17,6 +17,16 @@ because Explore's live counts and the presence archive read it that way.
   at most once. A join published while every controller replica is down is never redelivered,
   so reconciliation needs a list of the rooms that have players.
 
+## Genesis City's realm
+
+On these routes Genesis City is always `main`: the roster path's `{realm}` and the `realm` field
+of both answers. Its rooms, though, are named with this node's `REALM_NAME` (default `main`), the
+realm players read from the node's `/about` and sign: `scene:<REALM_NAME>:<sceneId>`. That one
+realm is the only shared realm read or listed. `scene:main:<sceneId>` on a node whose
+`REALM_NAME` is `other` is just another realm a player named, and is never read or listed; nor
+is `{realm}` = `other` a second name for Genesis City (400). A `REALM_NAME` that cannot name a
+Genesis room (world-shaped, with a `:`, or with surrounding whitespace) hosts no Genesis room.
+
 ## Authentication
 
 Both routes take a signed fetch (`x-identity-*` headers, crypto-middleware 6.x payload
@@ -44,8 +54,8 @@ The wallets in the room of scene `sceneId` (the entity hash) in `realm`.
   - `realm` is `main` (Genesis City) or a world name in lowercase. Other shared realms are refused.
   - `sceneId` is unchanged by parsing (no surrounding whitespace), has no `:` and is not
     world-shaped (`*.eth`).
-- The room is the one the host's adapter joins: `w1:...` for a world scene, `scene:main:<sceneId>`
-  for Genesis City. The route does not check that the scene is the active deployment; the
+- The room is the one the host's adapter joins: `w1:...` for a world scene,
+  `scene:<REALM_NAME>:<sceneId>` for Genesis City. The route does not check that the scene is the active deployment; the
   controller checks that against the content server.
 
 `200`:
@@ -70,7 +80,7 @@ The wallets in the room of scene `sceneId` (the entity hash) in `realm`.
 
 ## `GET /v1/scene-rooms`
 
-Every canonical Genesis City (`scene:main:...`) or world scene room that LiveKit counts at least
+Every canonical Genesis City (`scene:<REALM_NAME>:...`) or world scene room that LiveKit counts at least
 one participant in, from one LiveKit `ListRooms` call. A player chooses the realm a Genesis scene
 token names, so rooms of other shared realms are left out, as are rooms whose names the roster
 route would refuse, lobbies, islands, voice and other rooms.
@@ -86,7 +96,7 @@ route would refuse, lobbies, islands, voice and other rooms.
 ```
 
 - Sorted by `room`. `realm` and `sceneId` are the path segments of the roster route for that
-  room.
+  room: `main` for a Genesis City room whatever `REALM_NAME` is.
 - `numParticipants` is LiveKit's `num_participants`: every identity, the authoritative server
   included, as LiveKit last updated it. A listed room is a candidate: before starting a pod, the
   controller reads its strict roster. LiveKit writes the count even at zero, so a room without it

@@ -201,6 +201,61 @@ async fn a_failed_incomplete_or_malformed_room_list_is_a_503() {
     }
 }
 
+/// On a node whose `REALM_NAME` is `other`, Genesis City's rooms are `scene:other:<sceneId>`,
+/// read and listed as `main`; `scene:main:<sceneId>` is any other shared realm's room there.
+#[tokio::test]
+async fn genesis_rooms_are_named_with_the_node_realm() {
+    let wallet = address_of(KEY);
+    let fixture = Arc::new(Twirp::default());
+    *fixture.rooms.lock() = Some((
+        200,
+        serde_json::json!({ "rooms": [
+            { "name": "scene:other:bafkreigenesis", "sid": "RM_1", "num_participants": 2 },
+            { "name": "scene:main:bafkreigenesis", "sid": "RM_2", "num_participants": 1 },
+            { "name": "scene:OTHER:bafkreigenesis", "sid": "RM_3", "num_participants": 1 },
+            { "name": "scene:any-realm-a-player-signs:bafkreigenesis", "sid": "RM_4", "num_participants": 1 },
+        ]})
+        .to_string(),
+    ));
+    *fixture.participants.lock() = Some((
+        200,
+        serde_json::json!({ "participants": [participant(&wallet, "PA_1")] }).to_string(),
+    ));
+    let (mut settings, task) = twirp(fixture.clone()).await;
+    settings.realm_name = "other".into();
+    let (status, body) = read(
+        settings.clone(),
+        Some(AUTHORITATIVE_KEY),
+        "",
+        "/v1/scene-rooms",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({ "rooms": [
+            { "room": "scene:other:bafkreigenesis", "realm": "main", "sceneId": "bafkreigenesis", "numParticipants": 2 },
+        ]})
+    );
+    let (status, body) = read(settings.clone(), Some(AUTHORITATIVE_KEY), "", ROSTER).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["room"], "scene:other:bafkreigenesis");
+    assert_eq!(body["realm"], "main");
+    assert_eq!(
+        fixture.asked.lock().last().map(String::as_str),
+        Some("scene:other:bafkreigenesis")
+    );
+    let (status, body) = read(
+        settings,
+        Some(AUTHORITATIVE_KEY),
+        "",
+        "/v1/scene-rooms/other/bafkreigenesis",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    task.abort();
+}
+
 #[tokio::test]
 async fn the_roster_lists_each_wallet_once_and_never_the_server() {
     let wallet = address_of(KEY);

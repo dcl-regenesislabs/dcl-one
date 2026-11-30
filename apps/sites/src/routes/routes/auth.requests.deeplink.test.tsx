@@ -58,6 +58,7 @@ async function open(query: string) {
   vi.stubGlobal("location", {
     href: `http://localhost${path}`,
     origin: "http://localhost",
+    host: "localhost",
     pathname: `/auth/requests/${REQUEST_ID}`,
     search: `?${query}`,
     hash: "",

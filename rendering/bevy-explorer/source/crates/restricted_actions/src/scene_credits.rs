@@ -24,7 +24,7 @@ use common::{
     util::{DespawnWith, TaskCompat, TaskExt},
 };
 use comms::global_crdt::ForeignPlayer;
-use wallet::delegation::CreditsDelegations;
+use wallet::delegation::{CreditsDelegation, CreditsDelegations};
 
 use crate::ScenePresence;
 
@@ -92,10 +92,10 @@ mod remote {
         .expect("a json value always serializes")
     }
 
-    /// Credits-server's refusal code as the protocol number. A code this engine does not know is
-    /// `Unspecified`: a refusal, but not one the scene can act on.
-    pub(super) fn error_for_code(code: &str) -> GrantCreditsError {
-        match code {
+    /// Credits-server's refusal code as the protocol number, or None for a code this engine does
+    /// not know.
+    pub(super) fn error_for_code(code: &str) -> Option<GrantCreditsError> {
+        Some(match code {
             "NOT_AVAILABLE" => GrantCreditsError::NotAvailable,
             "INVALID_REQUEST" => GrantCreditsError::InvalidRequest,
             "RATE_LIMITED" => GrantCreditsError::RateLimited,
@@ -109,8 +109,8 @@ mod remote {
             "PLAYER_CAP_REACHED" => GrantCreditsError::PlayerCapReached,
             "REQUIREMENT_NOT_MET" => GrantCreditsError::RequirementNotMet,
             "RECIPIENT_NOT_ELIGIBLE" => GrantCreditsError::RecipientNotEligible,
-            _ => GrantCreditsError::Unspecified,
-        }
+            _ => return None,
+        })
     }
 
     #[derive(Deserialize)]
@@ -133,7 +133,9 @@ mod remote {
     /// refusal code is a refusal. Anything else (a success missing part of its receipt, a gateway
     /// error page, a body cut short) says nothing certain about whether the Credits were paid, so
     /// it is `Unavailable`: the scene retries with the same outcome, which credits-server answers
-    /// with the receipt if they were.
+    /// with the receipt if they were. So is a code this engine does not know on a server error
+    /// (5xx), which may come from a proxy; on any other status it is `Unspecified`, a refusal the
+    /// scene cannot act on.
     pub(super) fn interpret(status: u16, body: &[u8]) -> GrantCreditsAnswer {
         let Ok(response) = serde_json::from_slice::<GrantResponse>(body) else {
             return GrantCreditsAnswer::refused(GrantCreditsError::Unavailable);
@@ -159,7 +161,13 @@ mod remote {
                 ok: false,
                 code: Some(code),
                 ..
-            } if !success => GrantCreditsAnswer::refused(error_for_code(&code)),
+            } if !success => {
+                GrantCreditsAnswer::refused(error_for_code(&code).unwrap_or(if status >= 500 {
+                    GrantCreditsError::Unavailable
+                } else {
+                    GrantCreditsError::Unspecified
+                }))
+            }
             _ => GrantCreditsAnswer::refused(GrantCreditsError::Unavailable),
         }
     }
@@ -175,12 +183,15 @@ mod remote {
     );
 
     /// The client for credits-server: no redirects, since a redirect would carry the claim header
-    /// wherever it points, and [`REQUEST_TIMEOUT`]. None if it cannot be built, which only refuses.
+    /// wherever it points, and [`REQUEST_TIMEOUT`]. Its TLS and user agent are every other native
+    /// client's. None if it cannot be built, which only refuses.
     fn http_client() -> Option<&'static reqwest::Client> {
         static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
         CLIENT
             .get_or_init(|| {
                 platform::http_client_builder()
+                    .use_native_tls()
+                    .user_agent("DCLExplorer/0.1")
                     .redirect(reqwest::redirect::Policy::none())
                     .timeout(REQUEST_TIMEOUT)
                     .build()
@@ -257,10 +268,20 @@ mod remote {
         }
     }
 
-    /// The credits-server route under `base`, over https only: the claim never goes out in
-    /// cleartext, so an http override sends nothing.
+    /// Whether a Credits request may go to `base`: over https only, as the claim must never go
+    /// out in cleartext.
+    pub(super) fn is_https(base: &str) -> bool {
+        base.starts_with("https://")
+    }
+
+    pub(super) fn credits_service() -> String {
+        common::base_domain::service(common::base_domain::Service::Credits)
+    }
+
+    /// The credits-server route under `base`; none when `base` is not https, so an http override
+    /// sends nothing.
     pub(super) fn grant_url_for(base: &str, program_id: &str) -> Option<String> {
-        base.starts_with("https://").then(|| {
+        is_https(base).then(|| {
             format!(
                 "{}/scene-rewards/programs/{program_id}/grants",
                 base.trim_end_matches('/')
@@ -269,11 +290,15 @@ mod remote {
     }
 
     pub(super) fn grant_url(program_id: &str) -> Option<String> {
-        grant_url_for(
-            &common::base_domain::service(common::base_domain::Service::Credits),
-            program_id,
-        )
+        grant_url_for(&credits_service(), program_id)
     }
+}
+
+/// Whether the configured credits service is one a Credits request is ever sent to (https). The
+/// headless server reports it once at startup; each scene call that cannot be sent just answers
+/// `NotAvailable`.
+pub fn credits_service_is_https() -> bool {
+    remote::is_https(&remote::credits_service())
 }
 
 /// `~system/SceneCredits`: sends each scene's `grantCredits` to credits-server and answers the
@@ -292,13 +317,47 @@ impl Plugin for SceneCreditsPlugin {
 }
 
 /// One Credits request on its way to credits-server, as an entity of its own that is despawned
-/// with the scene that asked (`DespawnWith`). A scene that goes away cancels its requests; no one is
-/// left to answer.
+/// with the scene that asked (`DespawnWith`, which also says whose request it is). A scene that
+/// goes away cancels its requests; no one is left to answer.
 #[derive(Component)]
 pub(crate) struct PendingGrantCredits {
-    scene: Entity,
     response: RpcResultSender<GrantCreditsAnswer>,
     task: Task<GrantCreditsAnswer>,
+}
+
+/// Whether a scene's request may go to credits-server, decided in this order before anything is
+/// signed or sent:
+/// - `NotAvailable` unless this is a server holding a Credits assignment for `scene`: a client
+///   always answers it, whatever the request;
+/// - the request's own format (see [`validate`]);
+/// - `Unavailable` while the assignment holds no claim, or one too close to expiring to reach
+///   credits-server: its renewal is on the way, so the scene can retry;
+/// - `RateLimited` once the scene has [`MAX_IN_FLIGHT_PER_SCENE`] requests on their way, counting
+///   the `pending` ones already spawned and the ones `started` in this same pass, which are not
+///   spawned yet. `pending` is counted only for a request that gets this far, so an early refusal
+///   costs no scan of the pending requests.
+///
+/// Otherwise the request, as it is sent, and the claim to send it with.
+pub(crate) fn admit<'a>(
+    request: &GrantCreditsRequest,
+    scene: &str,
+    delegations: Option<&'a CreditsDelegations>,
+    server: bool,
+    now_millis: i64,
+    pending: impl FnOnce() -> usize,
+    started: usize,
+) -> Result<(ValidRequest, &'a CreditsDelegation), GrantCreditsError> {
+    let delegations = delegations
+        .filter(|d| server && d.is_assigned(scene))
+        .ok_or(GrantCreditsError::NotAvailable)?;
+    let valid = validate(request)?;
+    let delegation = delegations
+        .valid_for(scene, now_millis)
+        .ok_or(GrantCreditsError::Unavailable)?;
+    if pending() + started >= MAX_IN_FLIGHT_PER_SCENE {
+        return Err(GrantCreditsError::RateLimited);
+    }
+    Ok((valid, delegation))
 }
 
 /// Whether `recipient` is one of the players `getConnectedPlayers` lists for this scene: those in
@@ -325,7 +384,7 @@ pub(crate) fn handle_grant_credits(
     delegations: Option<Res<CreditsDelegations>>,
     players: Query<&ForeignPlayer>,
     presence: ScenePresence,
-    pending: Query<&PendingGrantCredits>,
+    pending: Query<&DespawnWith, With<PendingGrantCredits>>,
 ) {
     // requests this pass starts, which `pending` cannot see yet: spawning is deferred
     let mut started: HashMap<Entity, usize> = HashMap::default();
@@ -344,35 +403,23 @@ pub(crate) fn handle_grant_credits(
             refuse(GrantCreditsError::NotAvailable);
             continue;
         };
-        // a client, or a server holding no Credits delegation for this scene, cannot pay
-        let Some(delegations) = delegations
-            .as_ref()
-            .filter(|d| server_mode() && d.is_assigned(hash))
-        else {
-            refuse(GrantCreditsError::NotAvailable);
-            continue;
-        };
-        let valid = match validate(request) {
-            Ok(valid) => valid,
+        let (valid, delegation) = match admit(
+            request,
+            hash,
+            delegations.as_deref(),
+            server_mode(),
+            now_millis,
+            || pending.iter().filter(|with| with.0 == *entity).count(),
+            started.get(entity).copied().unwrap_or(0),
+        ) {
+            Ok(admitted) => admitted,
             Err(error) => {
                 refuse(error);
                 continue;
             }
         };
-        // held but lapsed, or too close to lapsing to reach credits-server: its renewal is on the
-        // way, so the scene can retry
-        let Some(delegation) = delegations.valid_for(hash, now_millis) else {
-            refuse(GrantCreditsError::Unavailable);
-            continue;
-        };
-        let in_flight = pending.iter().filter(|p| p.scene == *entity).count()
-            + started.get(entity).copied().unwrap_or(0);
-        if in_flight >= MAX_IN_FLIGHT_PER_SCENE {
-            refuse(GrantCreditsError::RateLimited);
-            continue;
-        }
+        // not an https service: reported once, at headless startup
         let Some(url) = remote::grant_url(&valid.program_id) else {
-            warn!("scene credits: the credits service is not an https url; not sending");
             refuse(GrantCreditsError::NotAvailable);
             continue;
         };
@@ -382,7 +429,6 @@ pub(crate) fn handle_grant_credits(
         let task = IoTaskPool::get().spawn_compat(remote::send(url, body, delegation.clone()));
         commands.spawn((
             PendingGrantCredits {
-                scene: *entity,
                 response: request.response.clone(),
                 task,
             },
@@ -435,14 +481,7 @@ mod lifecycle_tests {
             .spawn(async { GrantCreditsAnswer::paid(false, "receipt-1".to_owned(), 5) });
         let request = app
             .world_mut()
-            .spawn((
-                PendingGrantCredits {
-                    scene,
-                    response,
-                    task,
-                },
-                DespawnWith(scene),
-            ))
+            .spawn((PendingGrantCredits { response, task }, DespawnWith(scene)))
             .id();
 
         for _ in 0..500 {
@@ -470,14 +509,7 @@ mod lifecycle_tests {
         let task = IoTaskPool::get().spawn(std::future::pending::<GrantCreditsAnswer>());
         let request = app
             .world_mut()
-            .spawn((
-                PendingGrantCredits {
-                    scene,
-                    response,
-                    task,
-                },
-                DespawnWith(scene),
-            ))
+            .spawn((PendingGrantCredits { response, task }, DespawnWith(scene)))
             .id();
         app.update();
         assert!(app.world().get_entity(request).is_ok());
@@ -580,27 +612,67 @@ mod tests {
         );
     }
 
+    /// `GrantCreditsError` as the checked-in protocol defines it: `(name without GCE_, number)`.
+    fn protocol_codes() -> Vec<(String, i32)> {
+        include_str!(concat!(
+            env!("DCL_ONE_ROOT"),
+            "/library/protocol/proto/decentraland/kernel/apis/scene_credits.proto"
+        ))
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("GCE_"))
+        .map(|entry| {
+            let (name, number) = entry.split_once('=').expect("NAME = number;");
+            let number = number
+                .trim()
+                .trim_end_matches(';')
+                .parse()
+                .expect("a number");
+            (name.trim().to_owned(), number)
+        })
+        .collect()
+    }
+
     #[test]
-    fn maps_every_credits_server_code_to_its_protocol_number() {
-        for (code, number) in [
-            ("NOT_AVAILABLE", 1),
-            ("INVALID_REQUEST", 2),
-            ("RATE_LIMITED", 3),
-            ("UNAVAILABLE", 4),
-            ("NOT_AUTHORIZED", 5),
-            ("RECIPIENT_NOT_CONNECTED", 6),
-            ("PROGRAM_PAUSED", 7),
-            ("OUTSIDE_SCHEDULE", 8),
-            ("BUDGET_EXHAUSTED", 9),
-            ("PROGRAM_CAP_REACHED", 10),
-            ("PLAYER_CAP_REACHED", 11),
-            ("REQUIREMENT_NOT_MET", 12),
-            ("RECIPIENT_NOT_ELIGIBLE", 13),
-            ("SOMETHING_NEW", 0),
-            ("not_authorized", 0),
-        ] {
-            assert_eq!(error_for_code(code) as i32, number, "{code}");
+    fn maps_every_protocol_code_to_its_number_and_nothing_else() {
+        let codes = protocol_codes();
+        assert_eq!(codes.len(), 14, "{codes:?}");
+        for (code, number) in codes {
+            if code == "UNSPECIFIED" {
+                // never a code credits-server sends: what an unknown code becomes
+                assert_eq!(GrantCreditsError::Unspecified as i32, number);
+                assert_eq!(error_for_code(&code), None);
+            } else {
+                assert_eq!(
+                    error_for_code(&code).map(|e| e as i32),
+                    Some(number),
+                    "{code}"
+                );
+            }
         }
+        for code in ["SOMETHING_NEW", "not_authorized", ""] {
+            assert_eq!(error_for_code(code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_code_is_final_only_when_the_server_did_not_fail() {
+        assert_eq!(
+            interpret(409, br#"{"ok":false,"code":"SOMETHING_NEW"}"#),
+            GrantCreditsAnswer::refused(GrantCreditsError::Unspecified)
+        );
+        // a server error, a proxy's included, says nothing certain about the payment
+        for status in [500, 502, 503] {
+            assert_eq!(
+                interpret(status, br#"{"ok":false,"code":"SOMETHING_NEW"}"#),
+                GrantCreditsAnswer::refused(GrantCreditsError::Unavailable),
+                "{status}"
+            );
+        }
+        // a known code keeps its meaning on a server error
+        assert_eq!(
+            interpret(503, br#"{"ok":false,"code":"RATE_LIMITED"}"#),
+            GrantCreditsAnswer::refused(GrantCreditsError::RateLimited)
+        );
     }
 
     #[test]
@@ -797,23 +869,24 @@ mod tests {
         serde_json::json!({ "payload": payload, "signature": "0xsig" })
     }
 
-    /// A Credits delegation for throwaway key 1, its claim naming that key.
-    fn delegation() -> wallet::delegation::CreditsDelegation {
+    /// A Credits delegation for throwaway key 1, its claim naming that key, as the orchestrator
+    /// sends it.
+    fn encoded_delegation() -> String {
         use base64::Engine;
-        let address = EPHEMERAL;
         let envelope = serde_json::json!({
             "v": 1,
             "ephemeral": {
                 "privateKey": "0000000000000000000000000000000000000000000000000000000000000001",
                 "publicKey": "unused",
-                "address": address,
+                "address": EPHEMERAL,
             },
             "scope": delegation_scope(),
         });
-        wallet::delegation::CreditsDelegation::parse(
-            &base64::engine::general_purpose::STANDARD.encode(envelope.to_string()),
-        )
-        .unwrap()
+        base64::engine::general_purpose::STANDARD.encode(envelope.to_string())
+    }
+
+    fn delegation() -> wallet::delegation::CreditsDelegation {
+        wallet::delegation::CreditsDelegation::parse(&encoded_delegation()).unwrap()
     }
 
     fn run<F: std::future::Future>(future: F) -> F::Output {
@@ -927,8 +1000,170 @@ mod tests {
         );
     }
 
+    // ---- admission: what is refused before anything is signed or sent ----
+
+    /// The scene the test claim names.
+    const SCENE: &str = "bafkreiboundary";
+    /// The test claim's expiry, 2099-01-01T00:00:00Z, in unix millis.
+    const EXPIRY: i64 = 4_070_908_800_000;
+
+    /// A server's assignments: the test scene's, holding the test claim.
+    fn assigned() -> CreditsDelegations {
+        let mut delegations = CreditsDelegations::default();
+        delegations
+            .assign(SCENE, "a1".to_owned(), Some(&encoded_delegation()))
+            .unwrap();
+        delegations
+    }
+
+    /// `admit` for the test scene on a server, at time zero, with nothing on its way.
+    fn admitted(
+        request: &GrantCreditsRequest,
+        delegations: &CreditsDelegations,
+    ) -> Result<ValidRequest, GrantCreditsError> {
+        admit(request, SCENE, Some(delegations), true, 0, || 0, 0).map(|(valid, _)| valid)
+    }
+
+    /// The pending count for a request that must be refused before the cap: never asked for.
+    fn not_counted() -> usize {
+        panic!("the pending requests were counted for a request refused before the cap")
+    }
+
+    #[test]
+    fn a_valid_request_from_an_assigned_scene_is_admitted_as_it_will_be_sent() {
+        assert_eq!(
+            admitted(&request(PROGRAM, RECIPIENT, "door-1"), &assigned()),
+            Ok(ValidRequest {
+                program_id: PROGRAM.to_owned(),
+                recipient: RECIPIENT.to_ascii_lowercase(),
+                outcome_id: "door-1".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn only_a_server_holding_the_scenes_assignment_can_pay_whatever_the_request() {
+        let delegations = assigned();
+        for request in [
+            request(PROGRAM, RECIPIENT, "door-1"),
+            // a malformed request is not looked at: a client answers the same to every request
+            request("", "0xabc", ""),
+        ] {
+            let refused = |delegations, scene, server| {
+                admit(&request, scene, delegations, server, 0, not_counted, 0).err()
+            };
+            let not_available = Some(GrantCreditsError::NotAvailable);
+            assert_eq!(refused(None, SCENE, true), not_available, "no assignments");
+            assert_eq!(
+                refused(Some(&delegations), SCENE, false),
+                not_available,
+                "a client"
+            );
+            assert_eq!(
+                refused(Some(&delegations), "bafkreiother", true),
+                not_available,
+                "another scene's assignment"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_request_from_an_assigned_scene_is_refused_for_its_format() {
+        let delegations = assigned();
+        let refused = |request: GrantCreditsRequest| {
+            admit(&request, SCENE, Some(&delegations), true, 0, not_counted, 0).err()
+        };
+        assert_eq!(
+            refused(request(PROGRAM, "0xabc", "door-1")),
+            Some(GrantCreditsError::InvalidRequest)
+        );
+        assert_eq!(
+            refused(request("not-a-program", RECIPIENT, "door-1")),
+            Some(GrantCreditsError::NotAuthorized)
+        );
+    }
+
+    #[test]
+    fn an_assignment_without_a_usable_claim_asks_the_scene_to_retry() {
+        let request = request(PROGRAM, RECIPIENT, "door-1");
+        // assigned, its claim not arrived yet
+        let mut waiting = CreditsDelegations::default();
+        waiting.assign(SCENE, "a1".to_owned(), None).unwrap();
+        assert_eq!(
+            admit(&request, SCENE, Some(&waiting), true, 0, not_counted, 0).err(),
+            Some(GrantCreditsError::Unavailable)
+        );
+        // a claim within 30 seconds of its expiry is not sent; one just before that is
+        let delegations = assigned();
+        assert_eq!(
+            admit(
+                &request,
+                SCENE,
+                Some(&delegations),
+                true,
+                EXPIRY - 30_000,
+                not_counted,
+                0
+            )
+            .err(),
+            Some(GrantCreditsError::Unavailable)
+        );
+        assert_eq!(
+            admit(
+                &request,
+                SCENE,
+                Some(&delegations),
+                true,
+                EXPIRY - 30_001,
+                || 0,
+                0
+            )
+            .err(),
+            None
+        );
+    }
+
+    #[test]
+    fn a_scene_has_at_most_four_requests_on_their_way_counting_this_pass() {
+        let request = request(PROGRAM, RECIPIENT, "door-1");
+        let delegations = assigned();
+        let with = |pending: usize, started: usize| {
+            admit(
+                &request,
+                SCENE,
+                Some(&delegations),
+                true,
+                0,
+                || pending,
+                started,
+            )
+            .err()
+        };
+        for pending in 0..=3 {
+            // three on their way, however many spawned already and started in this same pass:
+            // one more goes
+            assert_eq!(
+                with(pending, 3 - pending),
+                None,
+                "{pending} + {}",
+                3 - pending
+            );
+        }
+        for pending in 0..=4 {
+            // four on their way, however they split: refused, not queued
+            assert_eq!(
+                with(pending, 4 - pending),
+                Some(GrantCreditsError::RateLimited),
+                "{pending} + {}",
+                4 - pending
+            );
+        }
+    }
+
     #[test]
     fn only_an_https_credits_service_is_ever_sent_to() {
+        assert!(is_https("https://credits.example"));
+        assert!(!is_https("http://credits.example"));
         assert_eq!(grant_url_for("http://credits.example/", PROGRAM), None);
         assert_eq!(
             grant_url_for("https://credits.example/", PROGRAM).as_deref(),

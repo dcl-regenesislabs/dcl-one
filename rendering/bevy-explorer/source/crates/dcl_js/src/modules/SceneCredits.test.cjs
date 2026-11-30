@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 
 function loadApi(ops = {}) {
@@ -14,24 +15,28 @@ function plain(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-// scene_credits.proto's GrantCreditsError, plus ts-proto's UNRECOGNIZED.
+// The repository's scene_credits.proto, the one source of GrantCreditsError: a code added there fails this test
+// until the module names it too.
+const PROTO = path.join(
+  __dirname,
+  '../../../../../../../library/protocol/proto/decentraland/kernel/apis/scene_credits.proto',
+);
+
+// The proto's GrantCreditsError, plus ts-proto's UNRECOGNIZED.
 const PROTOCOL_ENUM = [
-  ['GCE_UNSPECIFIED', 0],
-  ['GCE_NOT_AVAILABLE', 1],
-  ['GCE_INVALID_REQUEST', 2],
-  ['GCE_RATE_LIMITED', 3],
-  ['GCE_UNAVAILABLE', 4],
-  ['GCE_NOT_AUTHORIZED', 5],
-  ['GCE_RECIPIENT_NOT_CONNECTED', 6],
-  ['GCE_PROGRAM_PAUSED', 7],
-  ['GCE_OUTSIDE_SCHEDULE', 8],
-  ['GCE_BUDGET_EXHAUSTED', 9],
-  ['GCE_PROGRAM_CAP_REACHED', 10],
-  ['GCE_PLAYER_CAP_REACHED', 11],
-  ['GCE_REQUIREMENT_NOT_MET', 12],
-  ['GCE_RECIPIENT_NOT_ELIGIBLE', 13],
+  ...fs
+    .readFileSync(PROTO, 'utf8')
+    .split('\n')
+    .map((line) => /^\s*(GCE_\w+)\s*=\s*(\d+);/.exec(line))
+    .filter(Boolean)
+    .map(([, name, value]) => [name, Number(value)]),
   ['UNRECOGNIZED', -1],
 ];
+
+test('the protocol enum is read from the proto', () => {
+  assert.equal(PROTOCOL_ENUM.length, 15);
+  assert.deepEqual(PROTOCOL_ENUM[0], ['GCE_UNSPECIFIED', 0]);
+});
 
 const REQUEST = {
   programId: '00000000-0000-4000-8000-000000000000',

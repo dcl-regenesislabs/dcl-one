@@ -8,6 +8,8 @@ mod map_pins;
 pub mod portables;
 #[cfg(not(target_arch = "wasm32"))]
 mod scene_credits;
+#[cfg(not(target_arch = "wasm32"))]
+pub use scene_credits::credits_service_is_https;
 pub mod smart_wearables;
 pub mod teleport;
 pub mod world_access;
@@ -2480,19 +2482,9 @@ fn handle_sign_request(
                 })
             {
                 let method = method.clone();
-                let meta = delegation.meta.clone();
-                let scope_header = delegation.scope_header.clone();
-                let ephemeral = delegation.wallet.clone();
+                let delegation = delegation.clone();
                 let task = IoTaskPool::get().spawn_compat(async move {
-                    wallet::delegation::sign_delegated(
-                        &method,
-                        &uri,
-                        &ephemeral,
-                        &meta,
-                        hash_payload,
-                        &scope_header,
-                    )
-                    .await
+                    delegation.sign(&method, &uri, hash_payload).await
                 });
                 tasks.push((response.clone(), task));
                 continue;

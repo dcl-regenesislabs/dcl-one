@@ -96,8 +96,9 @@ fn delegated_meta(meta: &str, body_hash: Option<String>) -> Result<String, serde
 
 /// Sign a request with a delegation: the signed-fetch chain of its ephemeral `wallet` over
 /// `method` and the URI's path, with the delegation's `meta` (plus `hashPayload` for a body), and
-/// its claim as `x-authoritative-scope`. Storage and Credits requests are both signed here.
-pub async fn sign_delegated(
+/// its claim as `x-authoritative-scope`. Storage and Credits requests are both signed here, through
+/// [`StorageDelegation::sign`] and [`CreditsDelegation::sign`].
+async fn sign_delegated(
     method: &str,
     uri: &http::Uri,
     wallet: &Wallet,
@@ -185,6 +186,24 @@ impl StorageDelegation {
 
     pub fn is_expired(&self, now_millis: i64) -> bool {
         now_millis >= self.expiration
+    }
+
+    /// Sign a world-storage request with this delegation (see [`sign_delegated`]).
+    pub async fn sign(
+        &self,
+        method: &str,
+        uri: &http::Uri,
+        body_hash: Option<String>,
+    ) -> Result<Vec<(String, String)>, anyhow::Error> {
+        sign_delegated(
+            method,
+            uri,
+            &self.wallet,
+            &self.meta,
+            body_hash,
+            &self.scope_header,
+        )
+        .await
     }
 }
 
@@ -384,18 +403,18 @@ impl CreditsDelegations {
 
     /// Open the scene's slot for a newly accepted add-scene, replacing any earlier assignment.
     /// A delegation that does not check out leaves the slot open but empty, to be filled by a
-    /// renewal for this assignment.
+    /// renewal for this assignment. Returns whether a delegation was stored: false when none came.
     pub fn assign(
         &mut self,
         scene: &str,
         assignment: String,
         encoded: Option<&str>,
-    ) -> Result<(), CreditsRefusal> {
+    ) -> Result<bool, CreditsRefusal> {
         let delegation = encoded.map(|encoded| Self::checked(scene, encoded));
         let (delegation, result) = match delegation {
-            Some(Ok(delegation)) => (Some(delegation), Ok(())),
+            Some(Ok(delegation)) => (Some(delegation), Ok(true)),
             Some(Err(refusal)) => (None, Err(refusal)),
-            None => (None, Ok(())),
+            None => (None, Ok(false)),
         };
         self.slots.insert(
             scene.to_owned(),
@@ -408,13 +427,14 @@ impl CreditsDelegations {
     }
 
     /// Store a renewal for the scene's current assignment. Its claim must name the scene, and the
-    /// world and parcel of the delegation already held, if any.
+    /// world and parcel of the delegation already held, if any. Returns whether it was stored:
+    /// false when the delegation held expires later, as one renewal overtaken by another does.
     pub fn renew(
         &mut self,
         scene: &str,
         assignment: &str,
         encoded: &str,
-    ) -> Result<(), CreditsRefusal> {
+    ) -> Result<bool, CreditsRefusal> {
         let Some(slot) = self
             .slots
             .get_mut(scene)
@@ -429,14 +449,14 @@ impl CreditsDelegations {
             return Err(CreditsRefusal::WrongScene);
         }
         // renewals can arrive out of order: keep whichever expires later
-        if slot
+        let later = slot
             .delegation
             .as_ref()
-            .is_none_or(|current| delegation.expiration >= current.expiration)
-        {
+            .is_none_or(|current| delegation.expiration >= current.expiration);
+        if later {
             slot.delegation = Some(delegation);
         }
-        Ok(())
+        Ok(later)
     }
 
     /// End the scene's Credits assignment. Returns whether it had one.
@@ -837,8 +857,9 @@ mod test {
         delegations
             .assign("bafkreiplaza", "a1".into(), Some(&earlier))
             .unwrap();
-        delegations.renew("bafkreiplaza", "a1", &later).unwrap();
-        delegations.renew("bafkreiplaza", "a1", &earlier).unwrap();
+        assert_eq!(delegations.renew("bafkreiplaza", "a1", &later), Ok(true));
+        // the overtaken renewal is not stored, and says so
+        assert_eq!(delegations.renew("bafkreiplaza", "a1", &earlier), Ok(false));
         let expiry = 1_893_456_000_000;
         assert!(delegations.valid_for("bafkreiplaza", expiry).is_some());
     }

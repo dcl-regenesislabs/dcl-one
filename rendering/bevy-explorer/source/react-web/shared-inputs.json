@@ -5943,6 +5943,18 @@
           "kind": "regular"
         },
         {
+          "name": "ShopOfferStatus.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopOfferStatus.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopOfferStatus.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopSearch.module.css",
           "kind": "regular"
         },
@@ -11619,6 +11631,10 @@
       "sha256": "731b638ac4feddb5b42807388c191bb7e0bc3311f215d5ee179943d9bbdc49f0"
     },
     {
+      "path": "library/shop/discovery/lib/sale.ts",
+      "sha256": "2b3ae1aa7e333708fcd5e24e3eb5601d377d222c342daf797c0dd93254642ac1"
+    },
+    {
       "path": "library/ui/apps/hud/App.tsx",
       "sha256": "a56e84998359c02c345120591ad02fbdd2aa4a4443ff11b4d0af71846cfd5c56"
     },
@@ -15455,6 +15471,14 @@
       "sha256": "61270141e9f44573fa6e4a57ee188e61f7a73dfdbf03ee05e93a717e3bb5c470"
     },
     {
+      "path": "library/ui/apps/shop/ShopOfferStatus.module.css",
+      "sha256": "910da183caa776f6043e859db08d712481c6f0a9317f01919f4cfa8b45c0617c"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "sha256": "ad6446d0fba3a924544dcfca45ce3b11c867e4b0cd539d1f33967afee3c7866b"
+    },
+    {
       "path": "library/ui/apps/shop/ShopSearch.module.css",
       "sha256": "33d378fd988c41d72800902b55ff5f33b3416a4b6454628ff349d4b3afa87745"
     },
@@ -15468,7 +15492,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "093a99b0b729dcc66e1ff4d09ca1c6c824c9f45ae92f436d8426579e1fbfe901"
+      "sha256": "535e0b3e4fc6820649160bd228832a3fc151db5431a70f4a552a5cf6284c6239"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -54268,6 +54292,81 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/shop/discovery/intl.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/shop/discovery/lib/sale.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/shop/discovery/lib/sale.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/shop/discovery/lib/sale.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/apps/shop/ShopOfferStatus.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/apps/shop/ShopOfferStatus.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/apps/shop/ShopOfferStatus.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/components/ProgressBar/ProgressBar.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/components/ProgressBar/ProgressBar.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/components/ProgressBar/ProgressBar.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopSearch.tsx",
       "to": "library/shop/discovery/intl.ts",
       "kind": "native:runtime"
@@ -54415,6 +54514,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopMyItemsView.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOfferStatus.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopOfferStatus.tsx",
       "kind": "test:runtime"
     },
     {
@@ -70029,6 +70143,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/discovery/lib/sale.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/App.tsx",
       "kind": "type"
     },
@@ -72260,6 +72379,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopMyItemsView.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopOfferStatus.tsx",
       "kind": "type"
     },
     {

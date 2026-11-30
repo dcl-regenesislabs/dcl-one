@@ -33,6 +33,7 @@ pub use pool::{
 const MAX_FRAME_BYTES: u64 = 1024 * 1024 * 1024;
 // a frame's buffer starts at most this large and grows only as its bytes arrive
 const FRAME_PREALLOCATION_BYTES: u64 = 1024 * 1024;
+const HOST_FRAME_READ_TIMEOUT: Duration = Duration::from_secs(10);
 // reply channels one scene host may hold open at once, across all its scenes
 const MAX_HOST_IPC_CHANNELS: usize = 65536;
 // Leave room for HUD requests when scenes share the host with the system scene.
@@ -43,7 +44,7 @@ pub const MAX_SCENE_IPC_CHANNELS: usize = 4096;
 const MAX_DECODE_DEPTH: usize = 32;
 /// Bytes every scene host's frames may hold in the engine at once: a frame is charged twice its
 /// length (its buffer, then what it decodes to) from before it is read until its message has been
-/// handed on. A host whose frame does not fit is ended. Real traffic is far below it (the largest
+/// handed on. Hosts wait their turn for capacity. Real traffic is far below it (the largest
 /// frame measured is about 120 KiB); it leaves room for one frame at `MAX_FRAME_BYTES`, such as a
 /// scene's whole CRDT snapshot, beside everything else.
 pub const HOST_FRAME_BUDGET_BYTES: u64 = 3 * MAX_FRAME_BYTES;
@@ -543,14 +544,15 @@ async fn next_global_update(
 async fn read_frame<'a>(
     stream: &mut (impl AsyncRead + Unpin),
     budget: &'a tokio::sync::Semaphore,
+    read_timeout: Duration,
 ) -> anyhow::Result<Option<(Vec<u8>, tokio::sync::SemaphorePermit<'a>)>> {
     let mut header = [0u8; 8];
     if stream.read(&mut header[..1]).await? == 0 {
         return Ok(None);
     }
-    stream
-        .read_exact(&mut header[1..])
+    tokio::time::timeout(read_timeout, stream.read_exact(&mut header[1..]))
         .await
+        .map_err(|_| Rejected("timed out reading a frame header".to_owned()))?
         .map_err(|e| anyhow::anyhow!("frame length cut short: {e}"))?;
     let len = u64::from_le_bytes(header);
     if len > MAX_FRAME_BYTES {
@@ -560,14 +562,11 @@ async fn read_frame<'a>(
         .into());
     }
     let kib = (2 * len).div_ceil(1024).max(1) as u32;
-    let Ok(charge) = budget.try_acquire_many(kib) else {
-        return Err(Rejected(format!(
-            "frame of {len} bytes does not fit the engine's budget for scene host frames"
-        ))
-        .into());
-    };
+    let charge = budget.acquire_many(kib).await?;
     let mut buffer = Vec::with_capacity(len.min(FRAME_PREALLOCATION_BYTES) as usize);
-    stream.take(len).read_to_end(&mut buffer).await?;
+    tokio::time::timeout(read_timeout, stream.take(len).read_to_end(&mut buffer))
+        .await
+        .map_err(|_| Rejected("timed out reading a frame body".to_owned()))??;
     if buffer.len() as u64 != len {
         bail!("frame truncated at {} of {len} bytes", buffer.len());
     }
@@ -579,7 +578,9 @@ async fn renderer_ipc_in(
     scenes: Arc<Mutex<HostScenes>>,
 ) -> anyhow::Result<()> {
     // `_charge` lasts until the frame's message has been handed on
-    while let Some((buffer, _charge)) = read_frame(&mut stream, &HOST_FRAME_BUDGET).await? {
+    while let Some((buffer, _charge)) =
+        read_frame(&mut stream, &HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT).await?
+    {
         let mut decoder = rmp_serde::Deserializer::from_read_ref(&buffer);
         decoder.set_max_depth(MAX_DECODE_DEPTH);
         let msg = SceneToEngine::deserialize(&mut decoder)

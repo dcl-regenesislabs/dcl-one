@@ -76,7 +76,7 @@ impl Paths {
     pub fn create_fifos(&self) -> std::io::Result<()> {
         use std::os::unix::fs::{FileTypeExt, PermissionsExt};
         for path in [&self.ctl_in, &self.ctl_out] {
-            match std::fs::metadata(path) {
+            match std::fs::symlink_metadata(path) {
                 Ok(meta) if meta.file_type().is_fifo() => {}
                 Ok(_) => {
                     return Err(std::io::Error::other(format!(
@@ -87,7 +87,7 @@ impl Paths {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     nix::unistd::mkfifo(path, nix::sys::stat::Mode::from_bits_truncate(0o660))
                         .map_err(std::io::Error::from)?;
-                    // the engine runs as another user of the pod's group
+                    // the engine shares the pod's UID and fsGroup; nobody else needs them
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660))?;
                 }
                 Err(e) => return Err(e),
@@ -300,11 +300,7 @@ fn open_pair(paths: &Paths) -> std::io::Result<(File, File)> {
     let (tx, rx) = std::sync::mpsc::channel();
     let spawn_open = |path: PathBuf, write: bool, tx: std::sync::mpsc::Sender<_>| {
         std::thread::spawn(move || {
-            let file = std::fs::OpenOptions::new()
-                .read(!write)
-                .write(write)
-                .open(&path);
-            let _ = tx.send((write, file));
+            let _ = tx.send((write, open_fifo(&path, write, 0)));
         })
     };
     spawn_open(paths.ctl_out.clone(), false, tx.clone());
@@ -343,22 +339,33 @@ fn open_pair(paths: &Paths) -> std::io::Result<(File, File)> {
     }
 }
 
+/// Opens a FIFO without following a symlink and checks what was opened: the engine can
+/// rewrite the shared directory, so the path alone proves nothing.
+fn open_fifo(path: &Path, write: bool, flags: i32) -> std::io::Result<File> {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(!write)
+        .write(write)
+        .custom_flags(flags | nix::fcntl::OFlag::O_NOFOLLOW.bits())
+        .open(path)?;
+    if !file.metadata()?.file_type().is_fifo() {
+        return Err(std::io::Error::other(format!(
+            "{} is not a FIFO",
+            path.display()
+        )));
+    }
+    Ok(file)
+}
+
 /// Opens, without blocking, the far end of whichever FIFO open is still parked, then closes it.
 fn release(paths: &Paths, stdout_pending: bool, stdin_pending: bool) {
-    use std::os::unix::fs::OpenOptionsExt;
     let nonblock = nix::fcntl::OFlag::O_NONBLOCK.bits();
     if stdout_pending {
         // a parked reader of ctl.out is released by a writer; fails harmlessly with no reader yet
-        let _ = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(nonblock)
-            .open(&paths.ctl_out);
+        let _ = open_fifo(&paths.ctl_out, true, nonblock);
     }
     if stdin_pending {
-        let _ = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(nonblock)
-            .open(&paths.ctl_in);
+        let _ = open_fifo(&paths.ctl_in, false, nonblock);
     }
 }
 
@@ -531,6 +538,24 @@ mod tests {
             .expect("open_pair stayed parked");
         assert!(result.is_err());
         assert!(paths.check_fifos().is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn opens_only_fifos_and_never_follows_symlinks() {
+        let dir = std::env::temp_dir().join(format!("ssv-nofollow-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = Paths::in_dir(&dir);
+        paths.create_fifos().unwrap();
+        let nonblock = nix::fcntl::OFlag::O_NONBLOCK.bits();
+        assert!(open_fifo(&paths.ctl_in, false, nonblock).is_ok());
+        // a FIFO reached through a symlink, and a regular file, are both refused
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&paths.ctl_in, &link).unwrap();
+        assert!(open_fifo(&link, false, nonblock).is_err());
+        let plain = dir.join("plain");
+        std::fs::write(&plain, "x").unwrap();
+        assert!(open_fifo(&plain, true, nonblock).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

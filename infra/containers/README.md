@@ -33,7 +33,8 @@ are external. Explorer images: pipeline.
   `/usr/local/bin/catalyst-scene-supervisor`. It needs `MINT_URL`; its other settings default to
   the scene pod's mounts (`services/catalyst/scene-supervisor/src/config.rs`). With a read-only
   root it writes only two emptyDirs: `/run/scene-control` (`SCENE_CONTROL_DIR`, shared with the
-  engine, which needs a group in common for the 0660 FIFOs, such as the pod's `fsGroup`) and
+  engine, which runs as the same UID and `fsGroup` in the scene pod and can rewrite that
+  directory, so the supervisor opens the 0660 FIFOs without following symlinks) and
   `/run/scene-supervisor` (`SCENE_ENGINE_STARTS_PATH`'s directory, mounted in the supervisor
   alone); setup exits 1 when the start count cannot be written. It reads
   `/etc/scene-pod/annotations` (downward API) and the projected tokens under

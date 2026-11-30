@@ -123,14 +123,15 @@ jobs:
           curl -sf http://127.0.0.1:9090/health/started
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9090/health/ready)" = 503
           curl -sf http://127.0.0.1:9090/metrics | grep -q '^scene_supervisor_scene_ready 0'
-          # the engine runs as another user: only the shared group reaches the 0660 FIFOs
-          engine=(docker run --rm --read-only --cap-drop ALL --user 1000:1000
+          # the pod runs the engine as the supervisor's UID and fsGroup; any other user is
+          # kept out of the 0660 FIFOs
+          engine=(docker run --rm --read-only --cap-drop ALL
             --mount type=volume,src=scene-control,dst=/run/scene-control)
           busybox=busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
-          if timeout 30 "${engine[@]}" "$busybox" sh -c 'exec 3</run/scene-control/ctl.in'; then
-            echo "an engine outside the shared group opened the FIFOs"; exit 1
+          if timeout 30 "${engine[@]}" --user 1000:1000 "$busybox" sh -c 'exec 3</run/scene-control/ctl.in'; then
+            echo "a user outside the pod's UID and group opened the FIFOs"; exit 1
           fi
-          timeout 30 "${engine[@]}" --group-add 65532 "$busybox" \
+          timeout 30 "${engine[@]}" --user 65532:65532 "$busybox" \
             sh -c 'exec 3</run/scene-control/ctl.in 4>/run/scene-control/ctl.out'
           for _ in $(seq 50); do
             curl -sf http://127.0.0.1:9090/metrics | grep -q '^scene_supervisor_engine_connections_total 1' && break

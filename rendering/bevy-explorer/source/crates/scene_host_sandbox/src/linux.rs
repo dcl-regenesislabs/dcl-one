@@ -152,11 +152,38 @@ fn apply_landlock() -> Result<Landlock> {
         .context("landlock: read-write paths")?
         .restrict_self()
         .context("landlock: restrict this process")?;
-    Ok(match status.ruleset {
+    Ok(landlock_enforcement(
+        status.ruleset,
+        ABI::from(status.landlock),
+    ))
+}
+
+fn landlock_enforcement(ruleset: RulesetStatus, abi: ABI) -> Landlock {
+    match ruleset {
+        RulesetStatus::NotEnforced => Landlock::NotEnforced,
+        // ABI 3 introduced AccessFs::Truncate. Required mode needs it on read-only paths.
+        _ if abi < ABI::V3 => Landlock::BelowRequiredAbi,
         RulesetStatus::FullyEnforced => Landlock::FullyEnforced,
         RulesetStatus::PartiallyEnforced => Landlock::PartiallyEnforced,
-        RulesetStatus::NotEnforced => Landlock::NotEnforced,
-    })
+    }
+}
+
+#[test]
+fn required_mode_needs_landlock_abi_three() {
+    for (abi, required) in [
+        (ABI::V1, false),
+        (ABI::V2, false),
+        (ABI::V3, true),
+        (ABI::V9, true),
+    ] {
+        let status = Status {
+            landlock: landlock_enforcement(RulesetStatus::PartiallyEnforced, abi),
+            seccomp: true,
+            no_new_privs: true,
+        };
+        assert_eq!(status.satisfies(Mode::Require), required, "{abi:?}");
+        assert!(status.satisfies(Mode::On), "{abi:?}");
+    }
 }
 
 /// Returns false only when the kernel has no seccomp at all.

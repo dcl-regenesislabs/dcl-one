@@ -1385,8 +1385,9 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   the loading screen until multiplayer has connected once, and shows Connection Error after 30 s
   (`comms::connectivity::FirstConnection`). A connection that comes later still lets the player in
   and closes the dialog. Nothing waits where there is no multiplayer by design (a preview, a local
-  realm, an offline adapter, disabled comms), after a ban or another device took the session, for
-  the autopilot or in test runs. unity-explorer's status check before sign-in (archipelago and
+  realm, an offline adapter, a realm without comms, disabled comms), after Pulse stopped for good
+  (a ban, another device), for the autopilot or in test runs. A realm without Pulse whose every
+  room is refused still waits, and then shows Connection Error. unity-explorer's status check before sign-in (archipelago and
   gatekeeper, three tries) is not ported.
 - **Session Ended follows `alfa-stop-on-duplicate-identity`.** With the flag on, another sign-in
   of the account (Pulse's `DuplicateSession`, or LiveKit's `DuplicateIdentity`) shows Session

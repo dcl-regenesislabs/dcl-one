@@ -3924,6 +3924,10 @@
           "kind": "regular"
         },
         {
+          "name": "ErrorPopup.module.css",
+          "kind": "regular"
+        },
+        {
           "name": "ErrorPopup.tsx",
           "kind": "regular"
         },
@@ -10502,7 +10506,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
-      "sha256": "28e4c21223c4d1ad61a7a0174f82c331c8f19f79531bd780ad74408fdd32ddb0"
+      "sha256": "b4c8e1120b06fc0ebe10e1ba7c6bb05548db577a9a3aa11aa7a2e7baec714fe1"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/styles/global.css",
@@ -10781,6 +10785,10 @@
       "sha256": "c6179e141baa8e8fa1b1e715bdcd29b13dc52b7462d4236adc46dea328997fe0"
     },
     {
+      "path": "rendering/bevy-explorer/source/react-web/src/test/shellMain.test.ts",
+      "sha256": "cda81ed6087591cc5914b354e6c0757051f0c9694b35159d1ef909165546df32"
+    },
+    {
       "path": "rendering/bevy-explorer/source/react-web/src/test/shopQueries.test.tsx",
       "sha256": "679587a4d484c71c357e7775f847f7d51e3c9b53eb2dfb91b69f867684190c58"
     },
@@ -10920,6 +10928,7 @@
     "rendering/bevy-explorer/source/react-web/src/test/sharedAssets.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/sharedUi.test.tsx",
     "rendering/bevy-explorer/source/react-web/src/test/shellLogin.test.ts",
+    "rendering/bevy-explorer/source/react-web/src/test/shellMain.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/shopQueries.test.tsx",
     "rendering/bevy-explorer/source/react-web/src/test/showcaseChunk.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/sidebar.test.tsx",
@@ -11300,7 +11309,7 @@
     },
     {
       "path": "library/explorer-core/features/session/loadingFailure.ts",
-      "sha256": "1c84ded49d9450cb9c2fb486860737f49e1e30d44f7f2eed7064484abf2323b2"
+      "sha256": "73fa7b45ed6f6a7d5e8080862c1d2350ba03f2664981b1dd0fbdd354796f26f4"
     },
     {
       "path": "library/explorer-core/features/session/loadingProgress.ts",
@@ -11644,7 +11653,7 @@
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
-      "sha256": "f3b70d0175f0c534f1b9eda80cf961e388c622b2cfc5d24cff0d4aa78bb59b41"
+      "sha256": "fb6cc7dea0b0015f935d37bbd9fcec5d361ae0df3981095f3512ed8f0ea56bc3"
     },
     {
       "path": "library/ui/apps/hud/assets/backpack/add-gradient.webp",
@@ -13680,7 +13689,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/error/ConnectivityFeedback.module.css",
-      "sha256": "cb717b5495d8dd60b43be77267b2ee7a5f06e95e9f1a2401c926fa7a5bcdfe77"
+      "sha256": "62d8b841620960f3075074f8c5f024f7597785fee629419a648ff23d9ad22aeb"
     },
     {
       "path": "library/ui/apps/hud/features/error/ConnectivityFeedback.tsx",
@@ -13699,12 +13708,16 @@
       "sha256": "d44b0ddb692022f43cfb022b0b5c0b3f7d3a22e6f8a554683558a5ab2094da91"
     },
     {
+      "path": "library/ui/apps/hud/features/error/ErrorPopup.module.css",
+      "sha256": "f72174fc72630aaf54a16c3db094b2b8fffbde996b4e39a62fb91b4a44138e02"
+    },
+    {
       "path": "library/ui/apps/hud/features/error/ErrorPopup.tsx",
-      "sha256": "cde2648cec5482e10cf73775bb4c675bb1354cd8ee424c872450aa722f820315"
+      "sha256": "de18916693f0ad2b69150e80b747a97c0214784f7f6ec6b1f62db8af412358e5"
     },
     {
       "path": "library/ui/apps/hud/features/error/LoadingFailure.tsx",
-      "sha256": "545017d32cdfbde94c239d9293e193c7d0ef1da3feffd02c272d7c5f70d77ad3"
+      "sha256": "7f785825b1d45d6125dad49f5deac901c3ecc3b0bb3479657eb40de8dd13f488"
     },
     {
       "path": "library/ui/apps/hud/features/error/RealmErrorModal.module.css",
@@ -14428,7 +14441,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useConnectivity.ts",
-      "sha256": "e77b0ccb4fe656076b1a772c53a8a3f60c3f50bcd11bc4a273168e262fa19714"
+      "sha256": "5467de8922627aff151717efe322e9ff10f4fcf7c35f540140b654d75ec8f188"
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
@@ -14952,7 +14965,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/connectivity.test.tsx",
-      "sha256": "c7ca8ecef075d3e4fa416a8048e0a5889583c2bf3abbbfe3fb9227170f73f96b"
+      "sha256": "f8fa9215dd3874ae3ad7130365da41c219d5027a9c3cdebaf1c9dd8328697d67"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/debugPanel.test.tsx",
@@ -15076,7 +15089,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/loadingFailure.test.tsx",
-      "sha256": "83bff27985d444e1858ca470845253a2cf81882639447476b326be6fad948fb3"
+      "sha256": "2ec53f979f1b82eb6478821f56ddc9020ee94d76c0eea0686e202ce616f3a5ce"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/loadingProgress.test.tsx",
@@ -20878,6 +20891,21 @@
     },
     {
       "from": "library/ui/apps/hud/App.tsx",
+      "to": "library/explorer-core/features/session/loadingFailure.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/App.tsx",
+      "to": "library/explorer-core/features/session/loadingFailure.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/App.tsx",
+      "to": "library/explorer-core/features/session/loadingFailure.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/App.tsx",
       "to": "library/explorer-core/lib/gpu.ts",
       "kind": "native:runtime"
     },
@@ -28618,17 +28646,17 @@
     },
     {
       "from": "library/ui/apps/hud/features/error/ErrorPopup.tsx",
-      "to": "library/ui/apps/hud/features/error/ConnectivityFeedback.module.css",
+      "to": "library/ui/apps/hud/features/error/ErrorPopup.module.css",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/apps/hud/features/error/ErrorPopup.tsx",
-      "to": "library/ui/apps/hud/features/error/ConnectivityFeedback.module.css",
+      "to": "library/ui/apps/hud/features/error/ErrorPopup.module.css",
       "kind": "production:runtime"
     },
     {
       "from": "library/ui/apps/hud/features/error/ErrorPopup.tsx",
-      "to": "library/ui/apps/hud/features/error/ConnectivityFeedback.module.css",
+      "to": "library/ui/apps/hud/features/error/ErrorPopup.module.css",
       "kind": "test:runtime"
     },
     {
@@ -69048,8 +69076,18 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
+      "to": "library/explorer-core/features/auth/sso.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
       "to": "library/explorer-core/lib/analytics.ts",
       "kind": "production:runtime"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
+      "to": "library/explorer-core/lib/analytics.ts",
+      "kind": "test:runtime"
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
@@ -69058,8 +69096,18 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
+      "to": "library/explorer-core/lib/prefs.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
       "to": "library/explorer-core/lib/reloadPage.ts",
       "kind": "production:runtime"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
+      "to": "library/explorer-core/lib/reloadPage.ts",
+      "kind": "test:runtime"
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
@@ -69068,13 +69116,28 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
+      "to": "library/explorer-core/lib/shellReply.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
       "to": "library/explorer-core/lib/startScreenUrl.ts",
       "kind": "production:runtime"
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
+      "to": "library/explorer-core/lib/startScreenUrl.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
       "to": "library/explorer-core/shell/googleTag.ts",
       "kind": "production:runtime"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
+      "to": "library/explorer-core/shell/googleTag.ts",
+      "kind": "test:runtime"
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/src/styles/global.css",

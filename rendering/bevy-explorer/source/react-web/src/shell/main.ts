@@ -137,6 +137,13 @@ addEventListener('message', async (e: MessageEvent) => {
       dropDestination()
       reloadPage()
       break
+    // Connection Error's Continue (library/ui/apps/hud/features/gate/returnToLobby.ts): the place in
+    // the address bar goes and the page loads again with the stored sign-in, on the lobby
+    case 'bevy-shell:lobby':
+      signedOut = true
+      dropDestination()
+      reloadPage()
+      break
   }
 })
 

@@ -13,9 +13,9 @@ vi.mock('../../features/gate/returnToLobby', () => ({ returnToLobby }))
 
 const { PopupHost, closeTopPopup, resetPopups } = await import('../../design')
 const { LoadingFailure } = await import('../../features/error/LoadingFailure')
-const { LOADING_TIMEOUT_MS, loadingFailure } = await import('@explorer-core/features/session/loadingFailure')
+const { LOADING_TIMEOUT_MS, loadingFailure, loadingScreenShown } = await import('@explorer-core/features/session/loadingFailure')
 
-const idle = { connectionLost: false, probing: false, rooms: [] }
+const idle = { connectionLost: false, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }
 
 beforeEach(() => {
   host.native = false
@@ -72,6 +72,20 @@ describe('loading failure', () => {
     rerender(<><PopupHost /><LoadingFailure loading state={idle} /></>)
     act(() => { vi.advanceTimersByTime(LOADING_TIMEOUT_MS - 1) })
     expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('Session Ended stays once shown, though the engine stops reporting it', () => {
+    const { rerender } = render(<><PopupHost /><LoadingFailure loading={false} state={{ ...idle, sessionEnded: true }} /></>)
+    expect(screen.getByRole('alertdialog', { name: 'Session Ended' })).toBeVisible()
+    rerender(<><PopupHost /><LoadingFailure loading={false} state={null} /></>)
+    expect(screen.getByRole('alertdialog', { name: 'Session Ended' })).toBeVisible()
+  })
+
+  it('the timer counts while the loading screen shows, which the editor and Create can cover', () => {
+    expect(loadingScreenShown({ phase: 'entering', editorMode: 'off', createOpen: false })).toBe(true)
+    expect(loadingScreenShown({ phase: 'entering', editorMode: 'edit', createOpen: false })).toBe(false)
+    expect(loadingScreenShown({ phase: 'entering', editorMode: 'off', createOpen: true })).toBe(false)
+    expect(loadingScreenShown({ phase: 'world', editorMode: 'off', createOpen: false })).toBe(false)
   })
 
   it('nothing shows without a cause', () => {

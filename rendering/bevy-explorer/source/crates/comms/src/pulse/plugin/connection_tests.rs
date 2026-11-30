@@ -602,6 +602,8 @@ fn a_duplicate_session_ends_the_island_connection() {
     harness.pump_at(2.0);
 
     assert!(matches!(harness.session().state, Connection::Dead));
+    // the HUD's Session Ended reads this for the rest of the session
+    assert!(harness.session().taken_over());
     for room in [realm_room, island] {
         assert_eq!(
             room_failure(&harness.world, room),
@@ -629,6 +631,7 @@ fn a_rate_limit_disconnect_leaves_the_island_connection() {
     harness.pump_at(2.0);
 
     assert!(matches!(harness.session().state, Connection::Dead));
+    assert!(!harness.session().taken_over());
     for room in rooms {
         assert_eq!(room_failure(&harness.world, room), None);
     }
@@ -644,6 +647,7 @@ fn a_duplicate_session_on_a_listener_ends_only_pulse() {
     harness.pump_at(2.0);
 
     assert!(matches!(harness.session().state, Connection::Dead));
+    assert!(!harness.session().taken_over());
     for room in rooms {
         assert_eq!(room_failure(&harness.world, room), None);
     }

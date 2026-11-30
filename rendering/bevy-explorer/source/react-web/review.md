@@ -52,6 +52,12 @@ and scoped access messages. Runtime verification reads `/connectivity_state`, us
 same safe snapshot and Retry action. Preview, held-world and terminal access failures must
 never become an offline alert. A reachable network with a failed or disconnected room shows its
 room status. An initial `connecting` room stays quiet during ordinary scene crossings.
+The same popup carries the loading's failures (`library/ui/apps/hud/test/hosted/loadingFailure.test.tsx`):
+Connection Error after the loading screen has shown for 2 minutes, or when the engine reports
+`firstConnectionFailed`, with `Exit Application` and, on the web, `Continue` back to the lobby;
+and Session Ended when it reports `sessionEnded`, with `Exit Application` only, which stays once
+shown. In the mock HUD, `?mockconnectivity=first-connection-failed` and
+`?mockconnectivity=session-ended` open them.
 
 | Tier | Command | What it proves | Engine? | Deterministic? |
 |------|---------|----------------|---------|----------------|

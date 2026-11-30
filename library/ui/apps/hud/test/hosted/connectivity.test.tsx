@@ -13,7 +13,7 @@ describe('connectivity feedback', () => {
   it('keeps one dialog and follows the engine through Retry and another failed probe', async () => {
     const retry = vi.fn()
     const exit = vi.fn()
-    const lost = { connectionLost: true, probing: false, rooms: [] }
+    const lost = { connectionLost: true, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }
     const { rerender } = render(<><PopupHost /><ConnectivityFeedback state={lost} retry={retry} exit={exit} /></>)
     expect(screen.getAllByRole('alertdialog', { name: 'Connection Lost' })).toHaveLength(1)
     expect(screen.getByText('You appear to be offline. Please check your internet connection and retry.')).toBeVisible()
@@ -35,7 +35,7 @@ describe('connectivity feedback', () => {
   })
 
   it('keeps recovery controls when Retry is accepted but the next snapshot is still offline', async () => {
-    const lost = { connectionLost: true, probing: false, rooms: [] }
+    const lost = { connectionLost: true, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }
     const { rerender } = render(<><PopupHost /><ConnectivityFeedback state={lost} retry={async () => {}} exit={vi.fn()} /></>)
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     // Accepting Retry does not mean the engine has recovered.
@@ -48,7 +48,7 @@ describe('connectivity feedback', () => {
   it('does not submit Retry twice while the engine command is pending', async () => {
     let finish!: () => void
     const retry = vi.fn(() => new Promise<void>(resolve => { finish = resolve }))
-    render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: true, probing: false, rooms: [] }} retry={retry} exit={vi.fn()} /></>)
+    render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: true, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }} retry={retry} exit={vi.fn()} /></>)
     const button = screen.getByRole('button', { name: 'Retry' })
     await userEvent.click(button)
     expect(button).toBeDisabled()
@@ -60,17 +60,17 @@ describe('connectivity feedback', () => {
 
   it('exits through the session action and shows scoped denial separately', async () => {
     const exit = vi.fn()
-    const { unmount } = render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: true, probing: false, rooms: [] }} retry={vi.fn()} exit={exit} /></>)
+    const { unmount } = render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: true, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }} retry={vi.fn()} exit={exit} /></>)
     await userEvent.click(screen.getByRole('button', { name: 'Exit Application' }))
     expect(exit).toHaveBeenCalledTimes(1)
     unmount()
-    render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: false, probing: false, rooms: [{ scope: 'scene', state: 'denied' }] }} retry={vi.fn()} exit={exit} /></>)
+    render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: false, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [{ scope: 'scene', state: 'denied' }] }} retry={vi.fn()} exit={exit} /></>)
     expect(screen.getByRole('status')).toHaveTextContent('Scene room: access denied')
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('keeps the recovery controls available when the engine rejects Retry', async () => {
-    render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: true, probing: false, rooms: [] }}
+    render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: true, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }}
       retry={() => Promise.reject(new Error('engine unavailable'))} exit={vi.fn()} /></>)
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(screen.getByRole('alertdialog', { name: 'Connection Lost' })).toBeVisible()
@@ -81,13 +81,13 @@ describe('connectivity feedback', () => {
     ['failed', 'connection failed'],
     ['disconnected', 'disconnected'],
   ])('shows a %s room while the network is reachable', (state, label) => {
-    render(<ConnectivityFeedback state={{ connectionLost: false, probing: false, rooms: [{ scope: 'scene', state }] }} retry={vi.fn()} exit={vi.fn()} />)
+    render(<ConnectivityFeedback state={{ connectionLost: false, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [{ scope: 'scene', state }] }} retry={vi.fn()} exit={vi.fn()} />)
     expect(screen.getByRole('status', { name: 'Multiplayer status' })).toHaveTextContent(`Scene room: ${label}`)
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('keeps the initial room connection quiet', () => {
-    render(<ConnectivityFeedback state={{ connectionLost: false, probing: false, rooms: [{ scope: 'scene', state: 'connecting' }] }} retry={vi.fn()} exit={vi.fn()} />)
+    render(<ConnectivityFeedback state={{ connectionLost: false, probing: false, sessionEnded: false, firstConnectionFailed: false, rooms: [{ scope: 'scene', state: 'connecting' }] }} retry={vi.fn()} exit={vi.fn()} />)
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })

@@ -54,13 +54,13 @@ impl Watchdog {
 
 /// How long the session's first entry waits for multiplayer before it fails: an entry with no
 /// multiplayer would put the player in an empty world with no sign of why.
-pub const FIRST_CONNECTION_WAIT: f64 = 30.0;
+pub(crate) const FIRST_CONNECTION_WAIT: f64 = 30.0;
 
 /// The session's first entry into a world: the player stays behind the loading screen until
 /// multiplayer has connected once, and the entry fails after [`FIRST_CONNECTION_WAIT`]. A later
 /// connection still lets the player in; the HUD's dialog then closes.
 #[derive(Resource, Default)]
-pub struct FirstConnection {
+pub(crate) struct FirstConnection {
     since: Option<f64>,
     holding: bool,
     failed: bool,
@@ -671,6 +671,26 @@ mod room_tests {
         world.run_system_once(sample_connectivity).unwrap();
         // no flags answered: today's status line only
         assert!(!world.resource::<ConnectivityStatus>().session_ended);
+
+        world.insert_resource(FeatureFlags::answered(&[(
+            STOP_ON_DUPLICATE_IDENTITY,
+            true,
+        )]));
+        world.run_system_once(sample_connectivity).unwrap();
+        assert!(world.resource::<ConnectivityStatus>().session_ended);
+
+        world.insert_resource(FeatureFlags::answered(&[(
+            STOP_ON_DUPLICATE_IDENTITY,
+            false,
+        )]));
+        world.run_system_once(sample_connectivity).unwrap();
+        assert!(!world.resource::<ConnectivityStatus>().session_ended);
+    }
+
+    #[test]
+    fn the_flag_is_one_the_client_reads() {
+        // a flag left out of the list is dropped from the service's answer and never turns on
+        assert!(common::feature_flags::FLAGS.contains(&STOP_ON_DUPLICATE_IDENTITY));
     }
 
     #[test]

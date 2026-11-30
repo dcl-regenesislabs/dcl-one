@@ -44,11 +44,13 @@ use crate::{
 /// and add it here. Unleash cannot rename a flag, so choose its name once. `bevy-test` has no
 /// feature behind it, for checking the read end to end. `alfa-official-wallets` carries the wallets
 /// whose names show the official badge (the avatar crate's nametags). `bevy-variants-endpoint`
-/// routes the Bevy variants (`ipfs::bevy_variants::flagged_base`).
+/// routes the Bevy variants (`ipfs::bevy_variants::flagged_base`). `alfa-stop-on-duplicate-identity`
+/// turns on the HUD's Session Ended dialog (`comms::connectivity`).
 pub const FLAGS: &[&str] = &[
     "bevy-test",
     "alfa-official-wallets",
     "bevy-variants-endpoint",
+    "alfa-stop-on-duplicate-identity",
 ];
 
 /// The application's prefix on every key of the file.
@@ -207,6 +209,19 @@ pub struct FeatureFlags {
 }
 
 impl FeatureFlags {
+    /// The service's answer of exactly these flags, with no overrides: for another crate's tests,
+    /// which can't reach the private fields.
+    pub fn answered(flags: &[(&str, bool)]) -> Self {
+        Self {
+            source: FlagsSource::Service,
+            flags: flags
+                .iter()
+                .map(|(name, on)| (name.to_lowercase(), *on))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
     pub fn source(&self) -> FlagsSource {
         self.source
     }

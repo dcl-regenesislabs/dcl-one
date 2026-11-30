@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { ModalShell, openPopup } from '../../design'
 import connectionLostIcon from './connection-lost.png'
 import floorLight from './modal-light.png'
-import styles from './ConnectivityFeedback.module.css'
+import styles from './ErrorPopup.module.css'
 import { Button } from '@dcl/one-ui'
 
 export interface ErrorPopupInput {

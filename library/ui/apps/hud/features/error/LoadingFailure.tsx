@@ -11,6 +11,10 @@ import { openErrorPopup } from './ErrorPopup'
 
 export function LoadingFailure({ loading, state }: { loading: boolean; state: ConnectivityState | null }) {
   const [timedOut, setTimedOut] = useState(false)
+  // Once shown, Session Ended stays for the session: the engine can stop reporting it (a phase
+  // without connectivity, a realm change), but the session it ended does not come back.
+  const [ended, setEnded] = useState(false)
+  if (state?.sessionEnded === true && !ended) setEnded(true)
   useEffect(() => {
     if (!loading) return
     const timer = setTimeout(() => setTimedOut(true), LOADING_TIMEOUT_MS)
@@ -20,7 +24,7 @@ export function LoadingFailure({ loading, state }: { loading: boolean; state: Co
     }
   }, [loading])
   const failure = loadingFailure({
-    sessionEnded: state?.sessionEnded === true,
+    sessionEnded: ended,
     firstConnectionFailed: state?.firstConnectionFailed === true,
     loadingTimedOut: loading && timedOut
   })

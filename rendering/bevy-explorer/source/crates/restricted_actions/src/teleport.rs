@@ -237,7 +237,7 @@ pub(crate) fn handle_out_of_world(
     wallet: Res<Wallet>,
     bans: comms::SceneBanGate,
     first_connection: comms::FirstConnectionGate,
-    testing: Option<Res<TestingData>>,
+    testing: Res<TestingData>,
     mut returned: EventWriter<ReturnedToWorld>,
 ) {
     let Ok((player, mut t, out_of_world)) = player.single_mut() else {
@@ -253,7 +253,7 @@ pub(crate) fn handle_out_of_world(
 
     // The session's first entry waits for multiplayer rather than landing in an empty world; the HUD
     // shows Connection Error once the wait has failed. Test runs have no multiplayer to wait for.
-    if first_connection.holds() && !testing.is_some_and(|testing| testing.test_mode) {
+    if first_connection.holds() && !testing.test_mode {
         debug!("waiting for the first multiplayer connection");
         return;
     }
@@ -483,6 +483,8 @@ mod tests {
             world.insert_resource(pointers);
             world.init_resource::<LiveScenes>();
             world.init_resource::<Events<ReturnedToWorld>>();
+            world.init_resource::<TestingData>();
+            world.init_resource::<TestingData>();
             let player = world
                 .spawn((
                     PrimaryUser::default(),
@@ -580,6 +582,7 @@ mod tests {
         world.init_resource::<common::structs::CurrentRealm>();
         world.init_resource::<common::structs::PreviewMode>();
         world.init_resource::<Events<ReturnedToWorld>>();
+        world.init_resource::<TestingData>();
         let player = world
             .spawn((
                 PrimaryUser::default(),
@@ -763,6 +766,7 @@ mod tests {
             .init_resource::<CurrentRealm>()
             .init_resource::<ScenePointers>()
             .init_resource::<LiveScenes>()
+            .init_resource::<TestingData>()
             .init_resource::<PortableScenes>()
             .insert_resource(RealmInitialLocation::None)
             .add_systems(Update, teleport_player);
@@ -1030,6 +1034,7 @@ mod tests {
             .init_resource::<comms::SceneAdmission>()
             .init_resource::<common::structs::PreviewMode>()
             .init_resource::<PortableScenes>()
+            .init_resource::<TestingData>()
             .insert_resource(RealmInitialLocation::None)
             .insert_resource(wallet)
             .add_systems(Update, landing_systems());

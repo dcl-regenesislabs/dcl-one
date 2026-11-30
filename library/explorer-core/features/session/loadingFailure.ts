@@ -7,6 +7,12 @@ export const LOADING_TIMEOUT_MS = 120_000
 
 export type LoadingFailure = 'sessionEnded' | 'connectionError'
 
+/** Whether the player sees the loading screen: the entering phase, unless the scene editor or
+ *  Create covers it. Its 2-minute limit counts while it shows, on every host. */
+export function loadingScreenShown(input: { phase: string; editorMode: string; createOpen: boolean }): boolean {
+  return input.phase === 'entering' && input.editorMode === 'off' && !input.createOpen
+}
+
 export const SESSION_ENDED = {
   title: 'Session Ended',
   description: 'Your Session was ended because your account logged from another location.'

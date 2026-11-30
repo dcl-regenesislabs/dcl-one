@@ -16,7 +16,7 @@ use interprocess::local_socket::{
 use once_cell::sync::Lazy;
 use std::{
     collections::HashMap,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::PathBuf,
     pin::Pin,
     process::Stdio,
@@ -54,7 +54,7 @@ const PER_SCENE_V8_THREADS: u32 = 2;
 /// The environment a per-scene host is started with: what the scene host and the libraries it
 /// links read (logging, the scene log budget, temporary files, TLS roots, HTTP proxies, the time
 /// zone and locale).
-pub(crate) const PER_SCENE_HOST_ENV: &[&str] = &[
+const PER_SCENE_HOST_ENV: &[&str] = &[
     "RUST_LOG",
     "RUST_BACKTRACE",
     "RUST_LIB_BACKTRACE",
@@ -79,6 +79,27 @@ pub(crate) const PER_SCENE_HOST_ENV: &[&str] = &[
     "LC_ALL",
     "SystemRoot",
 ];
+
+const SCENE_STORAGE_ENV: &[&str] = &[
+    "DCL_PROFILE_DIR",
+    "HOME",
+    "XDG_DATA_HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "USERPROFILE",
+];
+
+pub(crate) fn scene_host_env_allows(name: &OsStr, preserve_storage: bool) -> bool {
+    let matches = |allowed: &&str| {
+        if cfg!(windows) {
+            name.eq_ignore_ascii_case(*allowed)
+        } else {
+            name == *allowed
+        }
+    };
+    PER_SCENE_HOST_ENV.iter().any(matches)
+        || (preserve_storage && SCENE_STORAGE_ENV.iter().any(matches))
+}
 
 /// Which scene host a new scene runs in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -264,11 +285,8 @@ impl HostCommand {
                 "--v8-threads".into(),
                 PER_SCENE_V8_THREADS.to_string().into(),
             ]);
-            let inherited = std::env::vars_os().filter(|(name, _)| {
-                PER_SCENE_HOST_ENV
-                    .iter()
-                    .any(|allowed| name.as_os_str() == *allowed)
-            });
+            let inherited =
+                std::env::vars_os().filter(|(name, _)| scene_host_env_allows(name, true));
             env = Some(inherited.collect());
         }
         Ok(Self { program, args, env })

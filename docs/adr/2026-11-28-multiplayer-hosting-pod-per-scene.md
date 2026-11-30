@@ -5,200 +5,309 @@
 
 ## Context
 
-Scenes that declare `authoritativeMultiplayer` need a server: something that
-watches room joins and leaves, starts the headless engine for the scene, gives it
-a room token and storage and credits delegations without handing it the
-authoritative key, renews them, and stops it when the room empties. dcl-one has
-no such service ([#1526](https://github.com/decentraland/dcl-one/issues/1526)).
-The in-tree scene host (`worlds::scene_state`) is off by default and cannot run
-current SDK multiplayer scenes.
+A scene that declares `authoritativeMultiplayer` needs a server: a headless
+engine that runs the scene's code, joins the scene's room as its authority and
+reads and writes the scene's storage. Something has to start that engine when
+players arrive, give it credentials, renew them and stop it when the room
+empties ([#1526](https://github.com/decentraland/dcl-one/issues/1526)).
 
-The legacy multiplayer server runs every scene in one shared engine process. A
-scene that crashes or exhausts memory takes the others down, per-scene CPU and
-memory cannot be limited, and a scene that escapes the runtime sits next to every
-other scene and the parent that holds the key. The earlier design in
-`comms-crate.md` narrowed that to one engine per world on a single instance; the
-same problems remain within a world.
+Scene code is written by creators and is not trusted. Running every scene in one
+shared engine process means a scene that crashes or exhausts memory takes the
+others down, no scene can be given its own CPU and memory limits, and a scene
+that escapes the runtime sits next to every other scene and next to the process
+that holds the signing key.
+
+Production moves to this design in one switchover: there is no period in which
+some scenes are hosted by the earlier shared server and others by this one.
 
 ## Decision
 
-**Home.** `multiplayer-hosting` lives in dcl-one.
+Each hosted scene runs in its own Kubernetes pod. A separate service, the
+hosting controller, starts and stops those pods and issues their credentials.
 
-**One pod per scene.** Each hosted scene runs in its own pod, keyed by the
-canonical room and the scene's entity hash, running the headless engine with
-`--orchestrated` and exactly one scene. A Genesis City room carries the node's
-realm name (`scene:<REALM_NAME>:<hash>`, the realm players sign); `main` stays
-Genesis City's id for the allow list, storage and the gatekeeper's routes.
-Each scene gets its own CPU and memory limits and its own failure and
-compromise boundary. A redeploy is a new entity
-hash and therefore a new pod; the old one drains.
+### Components
 
-**Controller.** A controller deployment with two replicas creates and deletes
-scene pods. It keeps no state of its own: on start it rebuilds its view from the
-scene pods in the cluster, and the deterministic pod name fences two replicas
-starting the same scene. It consumes room joins and leaves, reconciles occupancy
-on start and on every pass (the feed is at most once) against the gatekeeper's
-strict scene-room reads, which answer an error rather than an empty room when
-LiveKit cannot be read, and stops a pod 60 seconds (configurable) after its
-room empties. It carries over the legacy guards: start caps, the kubelet's
-restart backoff, a failure cooldown with retries while the room has players, a
-scene pod cap, denied world names, the realm-name check against the entity's own
-world name and the non-multiplayer verdict cache.
+```mermaid
+flowchart LR
+  subgraph node["Node services"]
+    LK["LiveKit<br/>(self-hosted or Cloud)"]
+    GK["Comms gatekeeper<br/>(in serve)"]
+    NATS[("NATS")]
+    PULSE["Pulse"]
+    CONTENT["Content and Worlds"]
+  end
+  subgraph hosting["Hosting"]
+    CTRL["Hosting controller<br/>2 replicas"]
+    K8S["Kubernetes API"]
+  end
+  subgraph pod["Scene pod (one per scene)"]
+    SUP["Supervisor"]
+    ENG["Engine<br/>(scene code)"]
+  end
+  COL["Telemetry collector"]
 
-**Failures.** While a scene's room has players, the controller never gives up on
-that scene. Container restarts never fail a pod: the kubelet's CrashLoopBackOff
-spaces them, up to 5 minutes, for as long as the pod lives, and a crash-looping
-pod in an occupied room is kept and reported. A pod in phase `Failed` (evicted
-included), whose supervisor's current or last termination is exit 78, or that
-is stuck (still `Pending`, or waiting on an image pull or container creation,
-5 minutes after it was created) has failed. It is kept, stamped with the time it
-failed and refused minting for the failure cooldown, so the cooldown lives in
-the cluster: both replicas and a restarted controller honour it. When the
-cooldown ends either replica deletes it and starts the room again if the roster
-reads players. A pod deleted or drained from outside is restarted at once when
-its room has players.
-Retries take at most half the start cap, and one start per window is kept for a
-retry, so neither fresh joins nor failing scenes starve. An empty room still
-gets the normal grace stop.
+  LK -- "webhook: join, leave" --> GK
+  GK -- "room events" --> NATS
+  NATS --> CTRL
+  CTRL -- "room adapter, rosters" --> GK
+  CTRL -- "scene entity" --> CONTENT
+  CTRL -- "create, delete pods" --> K8S
+  K8S -. "schedules" .-> pod
+  SUP -- "credentials (pod identity)" --> CTRL
+  SUP <-- "control channel" --> ENG
+  ENG -- "room" --> LK
+  ENG -- "positions" --> PULSE
+  SUP -- "logs, stats" --> COL
+```
 
-**Guard limits.** Each replica allows 6 starts per 60 s, of which retries take at
-most half, and keeps its start window in memory, so a controller restart clears
-it; the legacy service has no global start cap either. A soft cap of 200 scene
-pods bounds cost.
+| Component | Role | Holds |
+|---|---|---|
+| Comms gatekeeper | Turns LiveKit webhooks into room events, mints room adapters, answers strict room rosters | The LiveKit secret |
+| Hosting controller | Decides which scenes run, creates and deletes pods, issues their credentials | The authoritative key, pod rights in the scenes namespace |
+| Supervisor | Sidecar in every scene pod: fetches credentials, drives the engine, exports telemetry | Its pod identity token |
+| Engine | Runs the scene's code for exactly one scene | Nothing but what the supervisor hands it |
 
-**Credentials stay in the controller.** There is no separate minter service. The
-controller holds the authoritative key: it signs the gatekeeper's
-`POST /get-server-scene-adapter` for the room adapter and signs the storage and
-credits delegations. The LiveKit secret stays with the gatekeeper alone. Scene
-pods obtain credentials from a controller mint endpoint that takes no scene
-parameter: the caller is authenticated by its pod identity (a projected service
-account token), and the controller mints only for the scene it assigned to that
-pod. An admission policy pins the scene image and security profile, so a pod
-built from another image cannot obtain an identity that mints. The same endpoint
-issues the Pulse scene-listener grant (below).
+LiveKit is either the node's own server or LiveKit Cloud. The choice is the
+gatekeeper's configuration; nothing else in this design depends on it, because
+only the gatekeeper talks to LiveKit's API and every participant connects to the
+address in the adapter the gatekeeper mints.
 
-**Images.** No pod is stopped or refused minting because the configured images
-changed. The controller records the engine and supervisor images on each pod at
-creation. The mint accepts a pod whose spec images are pinned by digest and equal
-to that record, whatever the current configuration says. New pods always get the
-current pair; an old pod keeps minting until it stops for its own reasons, and is
-replaced by the current pair when its room empties. This trusts the admission
-policy to let only the controller create or change scene pods, to refuse
-ephemeral containers, and to refuse any update to a container image, a label or
-a hosting annotation other than the room-empty time and the one-time failure
-stamp.
-The mint refuses a pod that is not exactly the engine and the supervisor sidecar.
+### The controller is its own service
 
-**Scene pod.** Two containers. The engine container holds no credentials and no
-service account token. A supervisor sidecar holds the pod identity token, bridges
-the engine's stdin/stdout control channel, sends the pod's single `add-scene`
-(re-sent only to re-dial the same scene's room), relays delegation renewals from
-the mint endpoint and exports the scene's telemetry.
+The controller is a separate crate and binary
+(`services/catalyst/multiplayer-hosting`) with its own deployment. `serve`, the
+process that runs the node's APIs, does not link it. The reasons:
 
-**Isolation, first version.** A dedicated, tainted node pool for scene pods;
-the restricted pod security level on the scenes namespace; network policy that
-lets scene pods reach only LiveKit, Pulse, the mint endpoint, the telemetry
-collector and public endpoints, never the cluster, the private network or the
-instance metadata endpoint; hardened containers (non-root, read-only root
-filesystem, no capabilities, no privilege escalation); and the engine's own
-Landlock and seccomp sandbox
-([#2781](https://github.com/decentraland/dcl-one/issues/2781)). No sandboxed
-container runtime or per-pod virtual machine for now. Accepted limit: scenes on
-one node share a kernel, and a kernel-level escape is root on that node. Network
-policy is enforced on the node itself, so root gets past it: it reaches the other
-scenes on that node, the private network, the instance metadata endpoint (the
-node's cloud role) and the kubelet's credentials. The authoritative key is out of
-its reach only because the controller never runs on the tainted pool. Revisit
-before hosting arbitrary creators' scenes.
+- **Privilege.** The controller holds the authoritative key and the right to
+  create and delete pods. `serve` answers the public internet and runs dozens of
+  unrelated routes; neither power belongs in that process. The controller's only
+  inbound route is the credentials endpoint, reachable only from scene pods.
+- **Availability.** Running pods renew credentials every few minutes. A release
+  or crash of `serve` must not interrupt that, and a controller release must not
+  restart the node's APIs.
+- **Deployment shape.** A node can run without Kubernetes; hosting cannot.
+  Keeping the cluster client out of `serve` keeps that option and keeps the
+  Kubernetes dependencies out of its build.
 
-**Telemetry.** The supervisor exports the scene's logs and stats over OTLP to a
-telemetry collector in the cluster. The collector alone holds the store's writer
-credentials and overwrites the scene labels on every record from the sending pod's
-identity. The per-scene daily quota is not built yet; the open proposal enforces
-it in the store rather than in the collector. The store is its own ClickHouse
-instance in the cluster, not the legacy store, with the legacy tables and 7-day
-retention. The creator insights service reads it with reader credentials only (below).
+The controller keeps no state of its own. Everything it needs to survive a
+restart is on the pods: the scene a pod was assigned, when its room emptied and
+when it failed are pod annotations. Two replicas run at once; a pod's name is
+derived from its room and scene, so both replicas starting the same scene
+produce one pod.
 
-**Sizing.** Request 384 MiB and 0.25 CPU, limit 512 MiB. One scene on a native
-ARM64 node with no players for 64 minutes used 300 to 370 MiB (peak 374 MiB),
-flat after the first 2 minutes, about 0.11 of a core, and was live 0.3 to 0.4 s
-after the container started. A run with players can still change these figures
-([#2779](https://github.com/decentraland/dcl-one/issues/2779)). One-scene pods
-pass a small `--scene-threads`.
+### One pod per scene
 
-**Architecture.** The scene node pool is ARM64, which needs the Linux ARM64
-engine build and image ([#2780](https://github.com/decentraland/dcl-one/issues/2780)).
+A pod is keyed by the scene's room and its entity hash and runs the engine with
+exactly one scene. A Genesis City room carries the node's realm name
+(`scene:<REALM_NAME>:<hash>`); `main` stays Genesis City's id for the allow
+list, storage and the gatekeeper's routes. Each pod has its own CPU and memory
+limits (request 384 MiB and 0.25 CPU, limit 512 MiB; measured in
+[#2779](https://github.com/decentraland/dcl-one/issues/2779)) and is its own
+failure and compromise boundary.
 
-**Code home.** The controller is a new crate and binary,
-`services/catalyst/multiplayer-hosting`, which `serve` does not link. It reaches
-the cluster API through `kube` and `k8s-openapi`, which must pass cargo-deny. The
-supervisor is the crate and binary `catalyst-scene-supervisor`
-(`services/catalyst/scene-supervisor`).
+### From a join to a running scene
 
-**Engine hosts.** The controller points the engine at the deployment's services
-with the engine's per-service URL overrides (`--<service> <url>`), not
-`--base-domain`, which composes legacy host names. Accepting `--gateway` in the
-headless engine is a follow-up.
+```mermaid
+sequenceDiagram
+  autonumber
+  participant P as Player
+  participant LK as LiveKit
+  participant GK as Gatekeeper
+  participant N as NATS
+  participant C as Controller
+  participant K as Kubernetes
+  participant S as Supervisor
+  participant E as Engine
 
-**Insights service.** The insights service is a dcl-one service
-([#2789](https://github.com/decentraland/dcl-one/issues/2789)), not the legacy
-TypeScript one. It is built in
-[#2808](https://github.com/decentraland/dcl-one/pull/2808), whose ADR
-(`docs/adr/2026-11-29-scene-insights-server.md`) records its design.
+  P->>LK: joins the scene room
+  LK->>GK: webhook participant_joined
+  GK->>N: room event (joined)
+  N->>C: room event
+  C->>C: realm allowed? scene deployed and multiplayer? caps?
+  C->>K: create pod (name from room and scene)
+  K-->>S: pod starts on the scene node pool
+  S->>C: POST credentials (pod identity token)
+  C->>K: verify token, read the pod's assignment
+  C->>GK: signed request for the room adapter
+  GK-->>C: room adapter
+  C-->>S: adapter, storage delegation, Pulse grant
+  S->>E: add-scene
+  E->>LK: joins the room as its authority
+  Note over P,E: the scene is live
 
-**Pulse scene-listener grant.** The controller signs a grant of realm, scene,
-parcels, the engine's session address and expiry with the authoritative key and
-delivers it through the mint endpoint and `add-scene`. Pulse verifies it against
-`AUTHORITATIVE_SERVER_ADDRESS`, requires the handshake signer to be the granted
-session address, and pins the scope for the handshake and every update. The
-controller issues grants for 55 minutes; Pulse accepts an `Expiration` at most
-60 minutes and 30 s ahead of its clock. A granted listener is always priced
-against Pulse's parcel budget, which charges 4 for the realm, so the largest
-hosted scene is 4092 parcels by default. An
-out-of-scope area of interest is refused at the handshake and clipped (and
-counted) on updates. A refused grant closes the session with a new disconnect
-reason. The grant travels in a new proto field.
-`PULSE_SCENE_LISTENER_WALLETS` stays only as an unscoped development path.
-`AUTHORITATIVE_SERVER_ADDRESS` itself stays admitted without a grant, unscoped,
-because the shared engines of the legacy multiplayer server use it in production;
-that path goes when shared hosting retires.
+  P->>LK: last player leaves
+  LK->>GK: webhook participant_left
+  GK->>N: room event (left)
+  N->>C: room event
+  C->>GK: strict roster of the room
+  GK-->>C: no players
+  C->>K: stamp the pod "empty since"
+  Note over C: 60 s grace
+  C->>GK: strict roster again
+  C->>K: delete pod
+```
 
-The channel contracts are in
+Before creating a pod the controller checks that the realm is on its allow list,
+that the scene is the one deployed at that place and declares
+`authoritativeMultiplayer`, and that the start and pod caps allow it.
+
+Room events are delivered at most once, so the controller does not depend on
+them alone. Every 15 seconds, and on start, it reconciles: it reads the occupied
+scene rooms from the gatekeeper and every scene pod from the cluster, starts
+what is missing and stops what is empty. The gatekeeper's roster reads are
+strict: when LiveKit cannot be read they answer an error, never an empty room,
+and the controller never stops a pod on an error.
+
+A redeployed scene has a new entity hash and therefore a new pod. The old pod
+stops when the new deployment replaces it.
+
+### Failures
+
+While a scene's room has players the controller keeps trying to run it.
+
+- **The engine crashes.** The kubelet restarts the container, spacing restarts up
+  to 5 minutes apart. The pod stays and is reported.
+- **The pod fails.** A pod that is evicted, cannot start within 5 minutes (image
+  pull, scheduling) or whose supervisor reports an unrecoverable error is
+  stamped as failed, refused credentials and kept for a 60 second cooldown. Then
+  it is deleted and, if the room still has players, started again. The stamp is
+  on the pod, so both replicas and a restarted controller honour the cooldown.
+- **The pod disappears.** A pod deleted from outside is started again at once if
+  its room has players.
+
+Each replica allows 6 starts per 60 seconds, of which retries take at most half,
+so a failing scene cannot starve fresh joins. A cap of 200 scene pods bounds
+cost.
+
+### Security
+
+The design assumes the scene's code is hostile and may take over the engine
+process.
+
+**Credentials.** The authoritative key never leaves the controller. A scene pod
+gets only short-lived credentials for its own scene:
+
+| Credential | Issued by | Scope | Lifetime |
+|---|---|---|---|
+| Room adapter | Gatekeeper, on the controller's signed request | The scene's room | LiveKit token |
+| Storage delegation | Controller | The scene's storage | 45 minutes |
+| Credits delegation | Controller | The scene's credits | 15 minutes |
+| Pulse grant | Controller | The scene's realm and parcels, one session key | 55 minutes |
+
+The credentials endpoint
+(`POST /internal/multiplayer-hosting/v1/credentials`) takes no scene parameter.
+The caller proves which pod it is with its Kubernetes service account token, and
+the controller issues only for the scene it assigned to that pod when it created
+it. Nothing the pod sends can name another scene. Credentials are not revoked
+when a pod stops; they expire.
+
+**Inside the pod.** The engine container holds no credentials and no service
+account token. The supervisor holds the pod identity token, fetches the
+credentials and passes the engine only what it needs over a local control
+channel. The engine also sandboxes itself with Landlock and seccomp
+([#2781](https://github.com/decentraland/dcl-one/issues/2781)). Both containers
+run non-root with a read-only root filesystem, no capabilities and no privilege
+escalation.
+
+**What a pod can be.** An admission policy lets only the controller create or
+change pods in the scenes namespace, requires images pinned by digest, refuses
+ephemeral containers and freezes a pod's images and hosting annotations after
+creation. A pod built from any other image, or relabelled as another scene,
+cannot exist, so it cannot obtain an identity the credentials endpoint accepts.
+
+**What a pod can reach.** Network policy lets scene pods reach the credentials
+endpoint, the telemetry collector and public addresses (LiveKit, Pulse, the
+node's public APIs, whatever the scene fetches). They cannot reach the cluster's
+services, the private network or the instance metadata endpoint. Scene pods run
+on their own tainted node pool; the controller and the node's services never run
+there.
+
+**Pulse.** A scene's engine listens to player positions through a grant the
+controller signs: realm, parcels, the engine's session address and an expiry.
+Pulse verifies the grant against the authoritative address, requires the
+handshake to be signed by the granted session address, limits the listener to
+the granted parcels on every update and ends the session when the grant expires;
+the engine reconnects with a renewed one. The authoritative address signs grants
+and cannot itself open a listener.
+
+**Telemetry.** Only the collector can write to the telemetry store, and it
+overwrites the scene labels on every record from the sending pod's identity, so
+a scene cannot write into another scene's logs.
+
+**Accepted limit.** There is no sandboxed container runtime or per-pod virtual
+machine yet. Scenes on one node share a kernel, and a kernel-level escape is
+root on that node: it reaches the other scenes on the node, the private network
+and the node's cloud role. The authoritative key stays out of reach only because
+the controller never runs on that pool. Revisit before hosting arbitrary
+creators' scenes.
+
+### Rolling out new engine versions
+
+The controller's configuration names the current engine and supervisor images.
+
+- **New pods** always start with the current pair.
+- **Running pods are never restarted for a rollout.** Changing the images does
+  not stop a pod or cut its credentials: the controller records the pair on each
+  pod when it creates it and keeps serving a pod whose images still match its
+  own record. A scene with players keeps running the version it started with.
+- **Old pods are replaced as rooms empty.** When a room empties its pod stops,
+  and the next join starts a pod with the current pair. A scene that must move
+  sooner is moved by deleting its pod; it restarts at once on the current pair.
+
+The controller itself rolls like any stateless service: a new replica rebuilds
+its view from the pods in the cluster.
+
+### Logging and metrics
+
+Creators need their scene's logs and runtime statistics. This design runs its
+own pipeline for them instead of reusing an external store:
+
+```mermaid
+flowchart LR
+  ENG["Engine"] -- "logs, stats" --> SUP["Supervisor"]
+  SUP -- "OTLP" --> COL["Collector"]
+  COL -- "insert" --> CH[("ClickHouse<br/>7-day retention")]
+  INS["Scene insights server"] -- "read only" --> CH
+  CLI["Creator CLI"] -- "signed requests" --> INS
+```
+
+The supervisor exports the scene's logs and statistics to a collector in the
+cluster. The collector alone holds the store's writer credentials. The store is
+a ClickHouse instance in the cluster with 7-day retention. Creators read it
+through the scene insights server, a service in this repository that checks the
+caller's rights over the scene and holds reader credentials only; its design is
+recorded in
+[Scene insights server](2026-11-29-scene-insights-server.md). A per-scene daily
+quota is not built yet.
+
+The controller and the supervisor also expose Prometheus metrics for operators:
+starts, stops and their reasons, failed reads, credential requests and export
+failures.
+
+The channel contracts (pod annotations, the credentials endpoint, the control
+channel, the grant format, the telemetry attributes) are in
 [multiplayer-hosting-channels.md](../../services/catalyst/docs/comms/multiplayer-hosting-channels.md).
 
 ## Consequences
 
-- A scene crash, memory-limit kill or compromise affects one scene. The
-  controller can report the reason in that scene's log.
+- A scene crash, memory-limit kill or compromise affects one scene.
 - Start latency includes pod scheduling, and image pull on a new node. The
-  engine itself is live within half a second of its container starting; #2779
-  measures the rest and decides whether a warm pool is needed.
-- Each controller replica keeps its own start window and non-multiplayer
-  verdict cache in memory. With two replicas the effective start cap is twice the
-  per-replica cap (12 per 60 s), the pod cap can overshoot by a few starts, and a
-  restart clears the window and cache. The failure cooldown survives, on the pod.
-- A failed pod holds its node resources until its cooldown ends.
-- A broken scene with players keeps costing starts, one per cooldown, for as long
-  as its room has players; the retry share and the pod cap bound that cost.
-- The controller holds both the authoritative key and pod-create rights in the
-  scenes namespace. The narrow mint endpoint, the namespace-scoped role and the
+  engine is live within half a second of its container starting;
+  [#2779](https://github.com/decentraland/dcl-one/issues/2779) measures the rest
+  and decides whether a warm pool is needed.
+- Each controller replica keeps its start window in memory, so with two replicas
+  the effective start cap is twice the per-replica cap and a restart clears it.
+  The failure cooldown survives, on the pod.
+- A broken scene with players keeps costing one start per cooldown for as long
+  as its room has players. The retry share and the pod cap bound that cost.
+- The controller holds both the authoritative key and pod rights in the scenes
+  namespace. The single narrow endpoint, the namespace-scoped role and the
   admission policy contain that.
-- The mint endpoint replaces the legacy parent-to-engine credential path. A pod
-  can ask only for its own scene, and every request is rate limited per pod.
-- Every pod is a distinct Pulse and LiveKit participant, so Pulse listener limits
-  per address and per identity, and the listener's parcel scope, must hold with
-  many pods behind one address
+- Every pod is a distinct Pulse and LiveKit participant, and all of them reach
+  Pulse from the cluster's egress address, so Pulse's per-address limits must be
+  sized for it
   ([#2785](https://github.com/decentraland/dcl-one/issues/2785)).
-- Creator telemetry moves to a store in the cluster; the legacy store is not
-  reused. Creators reach it through the insights service's new host.
-- Hosting opens to worlds through an allow-list in the controller, widened in
-  steps ([#2786](https://github.com/decentraland/dcl-one/issues/2786)).
-
-## Open questions
-
-- **A pinned grant outlives its expiry.** Pulse checks a scene-listener grant when the
-  session opens and pins its scope for the whole session, past `Expiration`, and nothing
-  revokes it. The exposure is bounded: the grant is bound to a fresh in-memory session key
-  generated on each engine start, it reads only the scene's own parcels and sends nothing, and
-  the session ends on disconnect or takeover. Whether Pulse should close or re-validate a
-  session when its grant expires is not decided.
+- After a rollout several engine versions run side by side until rooms empty.
+- Hosting is gated by an allow list of realms in the controller. A realm left
+  off the list at the switchover has no server
+  ([#2786](https://github.com/decentraland/dcl-one/issues/2786)).

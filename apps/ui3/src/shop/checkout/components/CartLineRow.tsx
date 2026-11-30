@@ -11,7 +11,8 @@ import { CreditsAmount } from "../../discovery/components/PriceTag";
 import { categoryIcon } from "../../discovery/lib/itemIcons";
 import { rarityCardPalette } from "@shop/discovery/lib/rarity";
 import { DetailCreator } from "../../detail/components/DetailBadges";
-import { fetchCatalogByIds } from "../../market/lib/catalog";
+import { shopClient } from "../../api/host";
+import { fetchCatalogByIds } from "@shop/market/lib/catalog";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { useShopWallet } from "../../wallet/context";
 
@@ -114,7 +115,7 @@ function FavoriteToggle({ favKey, name, disabled }: { favKey: string; name: stri
     setBusy(true);
     try {
       const owner = shopFavorites.getState().account;
-      const item = shopFavorites.getState().items[favKey] ?? (await fetchCatalogByIds([favKey]))[0];
+      const item = shopFavorites.getState().items[favKey] ?? (await fetchCatalogByIds([favKey], shopClient()))[0];
       if (item && shopFavorites.getState().account === owner) await shopFavorites.toggle(item);
     } catch {
     } finally {

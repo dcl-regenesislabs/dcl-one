@@ -4,7 +4,7 @@
 
 import { useMemo } from "react";
 
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { useShopWallet } from "../wallet/context";
 
 export type LandWallet = ReturnType<typeof useShopWallet> & {

@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
-// `media.*` strings (~/styles/theme) are CSS at-rules; matchMedia wants the bare condition.
+// matchMedia accepts the condition without the CSS at-rule.
 const toCondition = (query: string) => query.replace(/^@media\s+/, '')
 
 /**

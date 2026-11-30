@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTranslation } from '@/data/lib/creators/intl'
-import { useMediaQuery } from '../../../hooks/useMediaQuery'
+import { useMediaQuery } from '@dcl/one-ui'
 import { useDeleteItem } from '../../../hooks/usePublishCollection'
 import { track } from '@/data/lib/creators/analytics'
 import { copyToClipboard } from '@/data/lib/creators/clipboard'

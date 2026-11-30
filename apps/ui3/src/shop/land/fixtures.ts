@@ -1,12 +1,12 @@
 // LAND, estate, NAME and rental fixtures for tests and stories, shaped as the v2 market routes answer
 // (the generated NftResult / RentalListing types) with mainnet contracts and synthetic owners.
 
-import { landTokenId } from "../../data/catalyst/landListing";
+import { landTokenId } from "@shop/land/contracts";
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import type { RentalListing } from "@catalyst-api/market/RentalListing";
 import { CHAIN } from "@shop/model/chain";
 import { LAND_NETWORKS } from "@shop/land/contracts";
-import { coordsId, type LandTile, type Tiles } from "./tiles";
+import { coordsId, type LandTile, type Tiles } from "@shop/land/tiles";
 
 export const NET = LAND_NETWORKS[CHAIN.ETHEREUM]!;
 export const OWNER = "0x0000000000000000000000000000000000000a11";

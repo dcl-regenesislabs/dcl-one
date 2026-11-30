@@ -4,7 +4,7 @@
 // run inside the buyer's own click: wallets refuse `wallet_*` requests they cannot attribute to a
 // gesture (-32006 / 4100), and a declined switch (4001) is an answer, not an error to retry around.
 
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { CHAIN, chainLabel } from "@shop/model/chain";
 
 export const USER_REJECTED = 4001;

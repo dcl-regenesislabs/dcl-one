@@ -8,10 +8,12 @@ import { rarityDescription } from "@shop/discovery/lib/rarity";
 import { ShopCard } from "@dcl/one-ui";
 
 import { CardLink, DetailItem } from "./CardLink";
-import { shopCartDrawer } from "../../cart/drawer";
+import { shopCartDrawer } from "@shop/cart/drawer";
 import { cartLineId, shopCart, useCart } from "../../cart/store";
-import { fetchCatalogByIds } from "../../market/lib/catalog";
-import { favoriteKey, fetchFavoriteStats } from "../../market/lib/favorites";
+import { shopClient } from "../../api/host";
+import { fetchCatalogByIds } from "@shop/market/lib/catalog";
+import { fetchFavoriteStats } from "../../market/lib/favoriteStats";
+import { favoriteKey } from "@shop/market/lib/favorites";
 import { shopFavorites, useFavorites } from "../../market/store/favorites";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress } from "@shop/model/address";
@@ -31,8 +33,9 @@ import CategoryFlap from "./CategoryFlap";
 import PriceTag, { formatCredits, formatCreditsFull } from "./PriceTag";
 import SaleTag from "./SaleTag";
 import { useShopQuery } from "../query";
-import { publicThumbnail, publicThumbnailSet, useThumbnailPublicBase } from "../../../data/thumbnail";
-import { sameOriginContentUrl } from "../../../data/catalyst/profile";
+import { useThumbnailPublicBase } from "@dcl/one-ui";
+import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
+import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import coin from "./assets/credits-coin.svg?url";
 import "./assetcard.css";
 
@@ -111,7 +114,7 @@ function CardFav({ item }: { item: CatalogItem }) {
     setBusy(true);
     try {
       const owner = shopFavorites.getState().account;
-      const saved = shopFavorites.getState().items[key] ?? (await fetchCatalogByIds([key]))[0];
+      const saved = shopFavorites.getState().items[key] ?? (await fetchCatalogByIds([key], shopClient()))[0];
       if (saved && shopFavorites.getState().account === owner) await shopFavorites.toggle(saved);
     } catch {
     } finally {

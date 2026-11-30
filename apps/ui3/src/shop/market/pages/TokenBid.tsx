@@ -17,7 +17,7 @@ import type { WalletGuidance } from "@shop/model/settlement";
 import { shopPath } from "@shop/route-pages";
 import ManaGuidance from "../../wallet/ManaGuidance";
 import { useShopWallet } from "../../wallet/context";
-import { fetchBidsByAsset } from "../lib/api";
+import { fetchBidsByAsset } from "@shop/market/lib/api";
 import { parseManaInput, readManaBalance } from "../lib/mana";
 import { DEFAULT_BID_DAYS, placeBid, type BidPhase, type BidTarget } from "../purchase/bids";
 import { EnsureQueryClient, formatDate, LoadFailure, Loading, NetworkNotice, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";
@@ -187,7 +187,7 @@ export function TokenBidView({ subject, isOwner }: { subject: BidSubject; isOwne
   const provider = useShopProvider();
   const existing = useQuery({
     queryKey: ["bids-by-asset", subject.target.contractAddress, "tokenId" in subject.target ? subject.target.tokenId : subject.target.itemId],
-    queryFn: () => fetchBidsByAsset(subject.target),
+    queryFn: () => fetchBidsByAsset(shopClient(), subject.target),
     enabled: session.kind === "web3",
   });
   const mine = existing.data?.results.filter((b) => session.kind === "web3" && b.bidder.toLowerCase() === session.wallet) ?? [];

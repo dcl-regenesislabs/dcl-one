@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
-import { fetchCommunityProfiles, useCommunityProfiles } from "./useCommunityProfiles";
+import { fetchCommunityProfiles } from "@web-core/catalyst/memberProfiles";
+import { useCommunityProfiles } from "./useCommunityProfiles";
 
 const first = "0x1111111111111111111111111111111111111111";
 const second = "0x2222222222222222222222222222222222222222";

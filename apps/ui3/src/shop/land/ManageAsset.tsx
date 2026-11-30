@@ -8,8 +8,9 @@ import { Link, useParams } from "react-router";
 import { Button } from "@dcl/one-ui";
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import type { ShopClient } from "@shop/api/shop";
+import { shopClient } from "../api/host";
 import { chainLabel, gasTokenSymbol } from "@shop/model/chain";
-import { fetchNftResult, indexOutage, landData } from "./api";
+import { fetchNftResult, indexOutage, landData } from "@shop/land/api";
 import { landCategoryOf } from "@shop/land/contracts";
 import { dateText, epochMs, Mana, relativeText } from "./format";
 import {
@@ -68,7 +69,7 @@ export default function ManageAsset(props: ManageAssetProps) {
   const contractAddress = (props.contractAddress ?? params.contractAddress ?? "").toLowerCase();
   const tokenId = props.tokenId ?? params.tokenId ?? "";
   const wallet = useLandWallet();
-  const asset = useResource((signal) => fetchNftResult(contractAddress, tokenId, { client: props.client, signal }), [contractAddress, tokenId, props.client, wallet.revision]);
+  const asset = useResource((signal) => fetchNftResult(contractAddress, tokenId, { client: props.client ?? shopClient(), signal }), [contractAddress, tokenId, props.client, wallet.revision]);
   const land = useMemo(() => landCategoryOf(contractAddress), [contractAddress]);
   const tiles = useResource<TilesResult>(land ? (signal) => (props.loadTiles ? props.loadTiles(signal) : fetchTiles({ signal })) : null, [!!land]);
   const [dialog, setDialog] = useState<Dialog>(null);

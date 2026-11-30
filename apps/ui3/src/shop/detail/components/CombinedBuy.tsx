@@ -18,7 +18,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { Button, Modal } from "@dcl/one-ui";
-import { createPortal } from "react-dom";
 import { authorizeUsdCredit, cancelUsdIntents } from "@shop/credits/credits";
 import { invalidateAfterPurchase } from "../../checkout/lib/after-purchase";
 import { isSignatureDeclined } from "../../checkout/chain/metatx";
@@ -898,8 +897,8 @@ export default function CombinedBuy({ line, offer, mixed, onClose, onDone, porta
     return <AuthorizeStep auth={phase.auth} requiredWei={(agreed ?? mixed).manaWei} portal={portal} grant={grant} onAuthorized={approved} onCancel={declined} />;
   }
 
-  const dialog = (
-    <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="combined-buy">
+  return (
+    <Modal embedded={portal === false} title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="combined-buy">
       <div className="shop-orderbuy">
         {phase.kind === "success" ? (
           <>
@@ -968,6 +967,4 @@ export default function CombinedBuy({ line, offer, mixed, onClose, onDone, porta
       </div>
     </Modal>
   );
-  if (portal === false) return dialog;
-  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }

@@ -11,7 +11,7 @@
 // the layer of marks alone for a map over the atlas image (`markLayer`).
 
 import { GRID_PARCELS } from "@shop/land/atlas";
-import type { Coord, LandTile, TileKind, Tiles } from "./tiles";
+import type { Coord, LandTile, TileKind, Tiles } from "@shop/land/tiles";
 
 /** The first and the last parcel of the square on both axes. */
 export const GRID_MIN = -170;

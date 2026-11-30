@@ -4,7 +4,6 @@
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace sources). Licensed under the Apache License, Version 2.0.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { createPortal } from "react-dom";
 
 import { Button, Modal } from "@dcl/one-ui";
 import type { UnityCreditPack } from "@catalyst-api/credits/UnityCreditPack";
@@ -237,8 +236,8 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
     </div>
   );
 
-  const dialog = (
-    <Modal title={title} dismissible={!busy} closeButton={!busy} onClose={onClose}>
+  return (
+    <Modal embedded={portal === false} title={title} dismissible={!busy} closeButton={!busy} onClose={onClose}>
       <div className="shop-namebuy">
         {wallet.account && phase !== "success" && phase !== "pending" ? (
           <p className="shop-namebuy__balance">
@@ -423,8 +422,6 @@ export default function NameBuyModal({ name, offer, onClose, client: givenClient
       </div>
     </Modal>
   );
-  if (portal === false) return dialog;
-  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }
 
 type NotesProps = {

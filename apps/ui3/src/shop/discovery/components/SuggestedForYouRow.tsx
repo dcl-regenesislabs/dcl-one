@@ -15,9 +15,9 @@ import { fetchCatalogByIds, fetchSuggestedItems, type SuggestedItem } from "@sho
 import { t } from "@shop/discovery/intl";
 import { useRecentlyViewed } from "../lib/recently-viewed";
 import { REMOTE_FLAG, useRemoteFlag } from "../lib/remoteFlags";
-import { suggestedHiddenReason } from "../lib/suggestionEvents";
+import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 import { reasonInterpolatesItemName, reasonKey, reasonLinksToItem, triggerItemPath } from "../lib/suggestionReasons";
-import { buildSuggestionSeeds, seedsKey } from "../lib/suggestionSeeds";
+import { buildSuggestionSeeds, seedsKey } from "@shop/discovery/lib/suggestionSeeds";
 import { keyOf, prefetchShopQuery, useShopQuery } from "../query";
 import AssetCard from "./AssetCard";
 import Rail from "./Rail";

@@ -35,7 +35,7 @@ import {
   toCategoryView,
   toPlaceView,
 } from "@web-core/catalyst/places";
-import { normalizeProfileEnvelope } from "./profile";
+import { normalizeProfileEnvelope } from "@web-core/catalyst/profile";
 import { field, hasId, isRecord, keepRow, keepRows, listOf } from "@web-core/catalyst/rows";
 import type { RowGuard } from "@web-core/catalyst/rows";
 import { EmoteSchema, SlotBindingSchema, WearableSchema } from "@web-core/catalyst/schemas/backpack";
@@ -43,7 +43,7 @@ import { CommunitySchema } from "./schemas/communities";
 import { EventAttendeeSchema, EventSchema } from "@web-core/catalyst/schemas/events";
 import { NotificationSchema } from "./schemas/notifications";
 import { CategorySchema, PlaceSchema } from "@web-core/catalyst/schemas/places";
-import type { AvatarWire, ProfileEnvelopeWire } from "./schemas/profile";
+import type { AvatarWire, ProfileEnvelopeWire } from "@web-core/catalyst/schemas/profile";
 
 type GuardCase = {
   what: string;

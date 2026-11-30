@@ -1,11 +1,11 @@
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, test, vi } from "vitest";
-import { fetchProfile } from "../../data/catalyst/profile";
+import { fetchProfile } from "@web-core/catalyst/profile";
 import { ChatBubble } from "./Chat";
 
-vi.mock("../../data/catalyst/profile", async (original) => ({
-  ...(await original<typeof import("../../data/catalyst/profile")>()),
+vi.mock("@web-core/catalyst/profile", async (original) => ({
+  ...(await original<typeof import("@web-core/catalyst/profile")>()),
   fetchProfile: vi.fn(),
 }));
 

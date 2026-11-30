@@ -12,7 +12,8 @@ import { isPolygon, type ChainId } from "@shop/model/chain";
 import { formatMana } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
-import { fetchLegacyOrders } from "../../market/lib/api";
+import { shopClient } from "../../api/host";
+import { fetchLegacyOrders } from "@shop/market/lib/api";
 import { markListingCancelled } from "../../market/lib/dead-listings";
 import { cancelLegacyOrder } from "../../market/purchase/executeOrder";
 import { parseManaInput } from "../../market/lib/mana";
@@ -101,7 +102,7 @@ export function SellForm({ token, now = Date.now }: { token: TokenRecord; now?: 
           await cancelTrade({ provider: provider!, trade: old });
           markListingCancelled(qc, old.id);
         } else {
-          const [order] = await fetchLegacyOrders({ contractAddress: token.contractAddress, tokenId: token.tokenId, owner: token.owner });
+          const [order] = await fetchLegacyOrders(shopClient(), { contractAddress: token.contractAddress, tokenId: token.tokenId, owner: token.owner });
           if (order) await cancelLegacyOrder({ provider: provider!, order });
         }
       }

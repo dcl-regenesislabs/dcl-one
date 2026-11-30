@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { useMediaQuery } from './useMediaQuery'
+import { useMediaQuery } from '@dcl/one-ui'
 
 type Listener = (event: MediaQueryListEvent) => void
 

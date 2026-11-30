@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { WalletTransactions as WalletTransactionsView, type WalletNetworkDisplay } from "@dcl/one-ui";
-import { explorerAddressUrl, explorerTxUrl } from "@ui/shop/checkout/chain/config";
+import { explorerAddressUrl, explorerTxUrl } from "@shop/checkout/chain/explorer";
 
 import { formatManaAmount, isHistoryUnavailable, WALLET_NETWORKS, type WalletNetwork } from "@/data/lib/account/wallet";
 

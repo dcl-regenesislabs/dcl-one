@@ -7,8 +7,28 @@
 
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import type { ShopListing } from "@catalyst-api/market/ShopListing";
-import { type ShopClient } from "@shop/api/shop";
-import { shopClient } from "../../api/host";
+import { type ShopClient } from "../api/shop";
+
+export type PublishableItem = {
+  id: string;
+  collectionId: string;
+  collectionName: string;
+  contractAddress: string;
+  /** The on-chain item index: what a primary listing's COLLECTION_ITEM names. */
+  blockchainItemId: string;
+  name: string;
+  category: string;
+  rarity: string;
+  thumbnail: string;
+  type: "wearable" | "emote";
+  isPublished: boolean;
+  isApproved: boolean;
+  totalSupply: number;
+  maxSupply: number;
+  remainingSupply: number;
+  createdAt?: number;
+  minters: string[];
+};
 
 export type CollectionSaleState = {
   isOnSale: boolean;
@@ -62,7 +82,7 @@ function toSaleState(row: CatalogRow, peg: Peg | undefined): CollectionSaleState
 }
 
 /** Upstream `fetchCollectionSaleState`: one collection's sale state, keyed by on-chain item id. */
-export async function fetchCollectionSaleState(contractAddress: string, c: ShopClient = shopClient()): Promise<Record<string, CollectionSaleState>> {
+export async function fetchCollectionSaleState(contractAddress: string, c: ShopClient): Promise<Record<string, CollectionSaleState>> {
   const scope = { contractAddress: contractAddress.toLowerCase() };
   const [pegged, rows] = await Promise.all([peggedPrimaryPrices(scope, (l) => String(l.itemId), c), allCatalogRows(scope, c)]);
   const map: Record<string, CollectionSaleState> = {};
@@ -74,7 +94,7 @@ export async function fetchCollectionSaleState(contractAddress: string, c: ShopC
 }
 
 /** Upstream `fetchCreatorSaleState`: every collection of a creator in one read, keyed `<contract>-<itemId>`. */
-export async function fetchCreatorSaleState(creator: string, c: ShopClient = shopClient()): Promise<Record<string, CollectionSaleState>> {
+export async function fetchCreatorSaleState(creator: string, c: ShopClient): Promise<Record<string, CollectionSaleState>> {
   const scope = { creator: creator.toLowerCase() };
   const keyOf = (l: { contractAddress: string; itemId: string | null }) => `${l.contractAddress.toLowerCase()}-${l.itemId}`;
   const [pegged, rows] = await Promise.all([peggedPrimaryPrices(scope, keyOf, c), allCatalogRows(scope, c)]);

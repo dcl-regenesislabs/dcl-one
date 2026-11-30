@@ -15,7 +15,7 @@ import { CENTS_PER_CREDIT, formatUsd, usdCents } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
 import { useShopProvider, useWalletBlock, useWrite, WriteStatus } from "../../market/components/kit";
 import { createPrimaryUsdPeggedListing, ensureMinter } from "../../market/lib/trades";
-import type { PublishableItem } from "../lib/builder";
+import type { PublishableItem } from "@shop/market/collections";
 import { postListingWithRetry } from "../lib/import";
 import { settlementChainId } from "../../checkout/chain/config";
 

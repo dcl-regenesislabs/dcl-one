@@ -1,6 +1,6 @@
 // from: shop@94584a5c:app/src/config/index.ts (chainId, rpcUrl, ethereumChainId, ethereumRpcUrl, relayerUrl),
 //       app/src/config/env/{prod,dev}.json, app/src/lib/gasless-config.ts
-import { catalystBase } from "../../../data/catalyst/client";
+import { catalystBase } from "@web-core/catalyst/client";
 import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
 import { CHAIN, type ChainId } from "@shop/model/chain";
 import { parseShopChainId, shopChainEnvironment } from "@web-core/shop-chain-env";
@@ -103,32 +103,4 @@ export function gaslessEnabled(): boolean {
   if (typeof o === "boolean") return o;
   const flag = (env("VITE_SHOP_GASLESS") ?? "").toLowerCase();
   return flag !== "0" && flag !== "false";
-}
-
-export function explorerAddressUrl(chainId: ChainId, address: string): string | null {
-  const base =
-    chainId === CHAIN.POLYGON
-      ? "https://polygonscan.com/address/"
-      : chainId === CHAIN.AMOY
-        ? "https://amoy.polygonscan.com/address/"
-        : chainId === CHAIN.ETHEREUM
-          ? "https://etherscan.io/address/"
-          : chainId === CHAIN.SEPOLIA
-            ? "https://sepolia.etherscan.io/address/"
-            : null;
-  return base && /^0x[0-9a-fA-F]{40}$/.test(address) ? `${base}${address.toLowerCase()}` : null;
-}
-
-export function explorerTxUrl(chainId: ChainId, txHash: string): string | null {
-  const base =
-    chainId === CHAIN.POLYGON
-      ? "https://polygonscan.com/tx/"
-      : chainId === CHAIN.AMOY
-        ? "https://amoy.polygonscan.com/tx/"
-        : chainId === CHAIN.ETHEREUM
-          ? "https://etherscan.io/tx/"
-          : chainId === CHAIN.SEPOLIA
-            ? "https://sepolia.etherscan.io/tx/"
-            : null;
-  return base && /^0x[0-9a-fA-F]{64}$/.test(txHash) ? `${base}${txHash}` : null;
 }

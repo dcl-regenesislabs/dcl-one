@@ -6,7 +6,6 @@
 import { useState } from "react";
 
 import { Button, Modal } from "@dcl/one-ui";
-import { createPortal } from "react-dom";
 import { shortAddress } from "@shop/model/address";
 import { chainLabel } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
@@ -68,8 +67,8 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
     }
   }
 
-  const dialog = (
-    <Modal
+  return (
+    <Modal embedded={portal === false}
       title="Approve MANA spending"
       onClose={onCancel}
       dismissible={!busy}
@@ -109,6 +108,4 @@ export default function AuthorizeStep({ auth, step, requiredWei, grant, onAuthor
       </div>
     </Modal>
   );
-  if (portal === false) return dialog;
-  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }

@@ -15,7 +15,8 @@ import { normalizeDecimal } from "@shop/model/decimal";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import AssetActionLayout from "../frames/AssetActionLayout";
-import { fetchToken, type MyAsset } from "../lib/api";
+import { shopClient } from "../../api/host";
+import { fetchToken, type MyAsset } from "@shop/market/lib/api";
 import { EnsureQueryClient, LoadFailure, Loading } from "./kit";
 
 export type TokenRecord = MyAsset & { owner: string };
@@ -34,7 +35,7 @@ export function useToken(contractAddress: string | null, tokenId: string | null)
   return useQuery({
     queryKey: ["token", contractAddress, tokenId],
     enabled: !!contractAddress && !!tokenId,
-    queryFn: () => fetchToken(contractAddress!, tokenId!),
+    queryFn: () => fetchToken(shopClient(), contractAddress!, tokenId!),
   });
 }
 

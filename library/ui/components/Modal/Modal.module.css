@@ -36,6 +36,14 @@
     gap: var(--dcl-space-48);
   }
 
+  .root[data-embedded] {
+    position: relative;
+    inset: auto;
+    max-width: 100%;
+    max-height: none;
+    margin: 0 auto;
+  }
+
   .root::backdrop {
     background: var(--dcl-bg-backdrop);
   }

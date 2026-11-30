@@ -11,7 +11,7 @@ import { useMemo, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 
 import { ShopChrome, ShopNavigation, type ShopNavTab, type ShopNavSet, type ShopSection, type TabsBarLinkProps } from "@dcl/one-ui";
-import { shopCartDrawer } from "../../cart/drawer";
+import { shopCartDrawer } from "@shop/cart/drawer";
 import { useCart } from "../../cart/store";
 import CartDrawer from "../../checkout/components/CartDrawer";
 import { SHOP_BASE } from "@shop/route-aliases";

@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
-import { fetchCommunityProfiles } from "../../../data/hooks/useCommunityProfiles";
-import { sameOriginContentUrl } from "../../../data/catalyst/profile";
+import { fetchCommunityProfiles } from "@web-core/catalyst/memberProfiles";
+import { sameOriginContentUrl } from "@web-core/catalyst/profile";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchShopTopCreators } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";

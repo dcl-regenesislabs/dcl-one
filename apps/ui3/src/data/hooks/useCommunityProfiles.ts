@@ -1,33 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CommunityMember } from "../catalyst/communities";
-import { sendJSON, type RequestOpts } from "../catalyst/client";
-import { parseProfileEnvelope, profileFaceUrl, sameOriginContentUrl } from "../catalyst/profile";
-import { asAddress } from "../catalyst/sceneOwner";
+import { fetchCommunityProfiles, memberName } from "@web-core/catalyst/memberProfiles";
+import { sameOriginContentUrl } from "@web-core/catalyst/profile";
+import { asAddress } from "@web-core/profile/address";
 import { STALE } from "../queryKeys";
-
-type MemberProfile = { name: string; picture: string | null; claimed: boolean | null };
-const memberName = (name: string) => asAddress(name) ? "" : name.trim();
-
-export async function fetchCommunityProfiles(addresses: string[], opts: RequestOpts = {}) {
-  const profiles: Record<string, MemberProfile> = {};
-  for (let i = 0; i < addresses.length; i += 100) {
-    const batch = await sendJSON<unknown[]>("/lambdas/profiles", { ...opts, body: { ids: addresses.slice(i, i + 100) } });
-    for (const envelope of batch ?? []) {
-      // One unreadable profile must not cost the rest of its batch their names.
-      let avatars;
-      try {
-        avatars = parseProfileEnvelope(envelope).avatars;
-      } catch {
-        continue;
-      }
-      for (const avatar of avatars) {
-        const address = asAddress(avatar.ethAddress) ?? asAddress(avatar.userId);
-        if (address) profiles[address] = { name: memberName(avatar.name ?? ""), picture: profileFaceUrl(avatar), claimed: avatar.hasClaimedName };
-      }
-    }
-  }
-  return profiles;
-}
 
 export function useCommunityProfiles(members: CommunityMember[], enabled: boolean) {
   const addresses = [...new Set(members.filter(member => !memberName(member.name) || !member.profilePictureUrl)

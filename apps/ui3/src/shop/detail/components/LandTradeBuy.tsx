@@ -6,7 +6,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { Button, Modal } from "@dcl/one-ui";
-import { createPortal } from "react-dom";
 import { chainLabel, type ChainId } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { purchaseFailure, type PurchaseFailure } from "../../market/lib/tx";
@@ -110,7 +109,7 @@ export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, o
     }
   }
 
-  const dialog = (
+  return (
     <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="land-trade-buy">
       <div className="shop-orderbuy">
         {phase.kind === "success" ? (
@@ -180,5 +179,4 @@ export default function LandTradeBuy({ name, tradeId, quoted, onClose, onDone, o
       </div>
     </Modal>
   );
-  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }

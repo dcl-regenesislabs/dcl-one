@@ -17,7 +17,8 @@ import { isPolygon } from "@shop/model/chain";
 import { shopPath } from "@shop/route-pages";
 import { patchManageCaches } from "../../seller/lib/manage-cache";
 import { useShopWallet } from "../../wallet/context";
-import { fetchBidsByAsset, type Bid } from "../lib/api";
+import { shopClient } from "../../api/host";
+import { fetchBidsByAsset, type Bid } from "@shop/market/lib/api";
 import { acceptBid, bidPrice, cancelBid, isBidExpired } from "../purchase/bids";
 import { EnsureQueryClient, LoadFailure, Loading, ManaAmount, manaNetworkOf, NetworkNotice, shortAddr, useShopProvider, useWrite, WalletGate, WriteStatus } from "../components/kit";
 import { useIsOwner, WithRouteToken, type TokenRecord } from "../components/TokenAction";
@@ -172,7 +173,7 @@ export function AcceptBidView({ token }: { token: TokenRecord }) {
   const [sortBy, setSortBy] = useState<SortBy>("most_expensive");
   const bids = useQuery({
     queryKey: ["bids-by-asset", token.contractAddress, token.tokenId, sortBy],
-    queryFn: () => fetchBidsByAsset({ contractAddress: token.contractAddress, tokenId: token.tokenId }, { sortBy }),
+    queryFn: () => fetchBidsByAsset(shopClient(), { contractAddress: token.contractAddress, tokenId: token.tokenId }, { sortBy }),
   });
   const [params] = useSearchParams();
   const linkedId = params.get("bid");

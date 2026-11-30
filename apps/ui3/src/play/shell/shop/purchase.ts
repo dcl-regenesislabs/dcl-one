@@ -13,7 +13,7 @@
 // watchGroup: its receipt, or the server's record of its credit) until it settles, across dialogs and
 // reloads. Buying an item again while one of it is unresolved shows that one instead.
 
-import { fetchProfile, profileFaceUrl } from '../../../data/catalyst/profile'
+import { fetchProfile, profileFaceUrl } from '@web-core/catalyst/profile'
 import type { Eip1193Provider } from '../../../data/auth/wallet'
 import { createShopClient, type ShopClient } from '@shop/api/shop'
 import { purchaseOfferSource } from '../../../shop/api/offers'

@@ -5,7 +5,7 @@ import type { FriendEntry } from "../../generated/bridge/FriendEntry";
 import type { FriendRef } from "../../generated/bridge/FriendRef";
 import type { FriendRequestEntry } from "../../generated/bridge/FriendRequestEntry";
 import type { OverlayPush } from "../../generated/bridge/OverlayPush";
-import { fetchProfile, normalizeAddress, profileFaceUrl, sameOriginContentUrl } from "../catalyst/profile";
+import { fetchProfile, normalizeAddress, profileFaceUrl, sameOriginContentUrl } from "@web-core/catalyst/profile";
 import { qk, STALE } from "../queryKeys";
 
 export { FRIEND_ACTIONS, requestFriendAction } from "./friendActions";

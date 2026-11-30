@@ -1,7 +1,6 @@
 // from: shop@3a322cf9:app/src/store/cart.ts (open, justAddedCount, setOpen; an add opens the drawer and
 // counts the units it added). The drawer's state is the page's, never the cart's: it is not persisted, so
 // a reload never reopens it, and it is not scoped to an account.
-import { useSyncExternalStore } from "react";
 
 export type CartDrawerState = {
   open: boolean;
@@ -56,7 +55,3 @@ export function createCartDrawer(): CartDrawerStore {
 
 /** The browser's drawer: browser-only state that no server render writes (getServerSnapshot is closed). */
 export const shopCartDrawer = createCartDrawer();
-
-export function useCartDrawer(store: CartDrawerStore = shopCartDrawer): CartDrawerState {
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
-}

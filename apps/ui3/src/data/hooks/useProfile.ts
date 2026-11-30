@@ -10,7 +10,7 @@ import {
   mapProfile,
   profileFaceUrl,
   normalizeAddress,
-} from "../catalyst/profile";
+} from "@web-core/catalyst/profile";
 
 export function resolveSelfAddress(): string {
   const id = getDeployIdentity();

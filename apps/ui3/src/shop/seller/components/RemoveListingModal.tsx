@@ -10,7 +10,8 @@ import { Button } from "@dcl/one-ui";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import { markListingCancelled } from "../../market/lib/dead-listings";
-import { fetchLegacyOrders } from "../../market/lib/api";
+import { shopClient } from "../../api/host";
+import { fetchLegacyOrders } from "@shop/market/lib/api";
 import { cancelTrade, fetchTrade, GaslessCancelFailedError, type CancelMode } from "../../market/lib/trades";
 import { cancelLegacyOrder } from "../../market/purchase/executeOrder";
 import { EnsureQueryClient, NetworkNotice, useShopProvider, useWrite, WalletGate, WriteStatus } from "../../market/components/kit";
@@ -42,7 +43,7 @@ export function RemoveListing({ token }: { token: TokenRecord }) {
         }
         markListingCancelled(qc, tradeId);
       } else {
-        const [order] = await fetchLegacyOrders({ contractAddress: token.contractAddress, tokenId: token.tokenId, owner: token.owner });
+        const [order] = await fetchLegacyOrders(shopClient(), { contractAddress: token.contractAddress, tokenId: token.tokenId, owner: token.owner });
         if (!order) throw new Error("This listing is already gone.");
         hash = await cancelLegacyOrder({ provider: provider!, order });
       }

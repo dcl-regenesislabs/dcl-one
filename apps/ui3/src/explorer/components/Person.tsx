@@ -2,7 +2,7 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import { Suspense, lazy, useState } from "react";
 import { createPortal } from "react-dom";
 import { Avatar } from "../../atoms/primitives";
-import { profileFaceUrl, normalizeAddress } from "../../data/catalyst/profile";
+import { profileFaceUrl, normalizeAddress } from "@web-core/catalyst/profile";
 import { useProfile } from "../../data/hooks/useProfile";
 import { truncateAddress } from "../../data/format";
 import ProfileCard from "./ProfileCard";

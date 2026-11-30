@@ -9,8 +9,8 @@
 
 import { encodeFunctionData, parseAbi, recoverTypedDataAddress } from "viem";
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
-import { catalystBase } from "../../../data/catalyst/client";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
+import { catalystBase } from "@web-core/catalyst/client";
 import { relayRefusal, type RelayRefusal } from "../../checkout/chain/metatx";
 import { pageOverride } from "../../pageOverride";
 import type { ContractData } from "@shop/market/lib/contracts";

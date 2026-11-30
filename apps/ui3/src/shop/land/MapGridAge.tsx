@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { GeneralHistory } from "@dcl/one-ui";
 import { fetchMapGridAge, MAP_GRID_AGE_POLL_MS, mapGridAgeLabel } from "@explorer-core/features/map/gridAge";
-import { serviceHref } from "../../data/catalyst/client";
+import { serviceHref } from "@web-core/catalyst/client";
 import { EnsureQueryClient } from "../market/components/kit";
 import styles from "./MapGridAge.module.css";
 

@@ -17,7 +17,8 @@ import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import { useMyStoreAccess } from "../../seller/lib/featureFlags";
 import { fetchImportable } from "../../seller/lib/import";
-import { fetchBidsByAddress, fetchMyAssets, type Bid, type MyAsset, type MyAssetsCategory } from "../lib/api";
+import { shopClient } from "../../api/host";
+import { fetchBidsByAddress, fetchMyAssets, type Bid, type MyAsset, type MyAssetsCategory } from "@shop/market/lib/api";
 import { useArchivedBids } from "../store/archivedBids";
 import { useMarketplace, useMarketplaceAccess } from "../access";
 import AssetTile from "../components/AssetTile";
@@ -137,13 +138,13 @@ function useOwned(address: string, section: Exclude<MyItemsSection, "bids">, f: 
       };
       if (section === "land") {
         const [parcels, estates] = await Promise.all([
-          fetchMyAssets(address, { ...base, category: "parcel" }),
-          fetchMyAssets(address, { ...base, category: "estate" }),
+          fetchMyAssets(shopClient(), address, { ...base, category: "parcel" }),
+          fetchMyAssets(shopClient(), address, { ...base, category: "estate" }),
         ]);
         return { items: [...parcels.assets, ...estates.assets], total: parcels.total + estates.total };
       }
       const sub = showRarity && f.subCategory ? SUBCAT_MAP[f.subCategory] : undefined;
-      const res = await fetchMyAssets(address, {
+      const res = await fetchMyAssets(shopClient(), address, {
         ...base,
         category: CATEGORY[section],
         rarities: showRarity && f.rarities.length ? f.rarities : undefined,
@@ -265,7 +266,7 @@ export function BidsSection({ address, bidId = null }: { address: string; bidId?
   const [showArchived, setShowArchived] = useState(false);
   const archived = useArchivedBids(address);
   const navigate = useNavigate();
-  const query = useQuery({ queryKey: ["bids-by-address", address], queryFn: () => fetchBidsByAddress(address) });
+  const query = useQuery({ queryKey: ["bids-by-address", address], queryFn: () => fetchBidsByAddress(shopClient(), address) });
   const linked = bidId && query.data ? (query.data.received.find((b) => b.id === bidId) ?? null) : null;
   useEffect(() => {
     if (linked?.tokenId) {

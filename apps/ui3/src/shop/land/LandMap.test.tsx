@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import LandMap from "./LandMap";
 import { sampleTiles } from "./fixtures";
-import type { LandTile, Tiles } from "./tiles";
+import type { LandTile, Tiles } from "@shop/land/tiles";
 
 // jsdom has no layout and no canvas. The shell is 340 x 340 at 10,20 of the page: at zoom 10 a parcel
 // is 10 px, and the middle of parcel x,y is at 175 + 10x, 165 - 10y of the shell.

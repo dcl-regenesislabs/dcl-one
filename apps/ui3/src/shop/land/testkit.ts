@@ -1,6 +1,6 @@
 import { decodeFunctionData, encodeFunctionResult, toFunctionSelector, type Abi, type Hex } from "viem";
 
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import type { TransportRequest } from "@shop/api/signer";
 

@@ -8,7 +8,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation } from "react-router";
 
-import { identitySigner } from "@ui/shop/api";
+import { identitySigner } from "@web-core/auth/shopRequest";
 import { ShopServicesProvider, type ShopServices } from "@ui/shop/checkout/services";
 import ShopChrome from "@ui/shop/discovery/frames/ShopChrome";
 import ShopCreditsChip from "@ui/shop/discovery/frames/ShopCreditsChip";

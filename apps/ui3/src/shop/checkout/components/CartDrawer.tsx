@@ -2,11 +2,11 @@
 // The cart drawer: a right-side slide-in panel that opens (a) when an item is added to the cart, with a
 // success banner, and (b) when the cart icon in the subnav is clicked (no banner). It never starts a
 // charge: its primary CTA goes to the cart, where the buyer sees what they are buying first.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { ShopCartDrawer, type ShopCartDrawerLine } from "@dcl/one-ui";
 import { Link, useLocation } from "react-router";
 
-import { shopCartDrawer, useCartDrawer, type CartDrawerStore } from "../../cart/drawer";
+import { shopCartDrawer, type CartDrawerStore } from "@shop/cart/drawer";
 import { shopCart, useCart, type CartStore } from "../../cart/store";
 import { DetailCreator } from "../../detail/components/DetailBadges";
 import CategoryFlap from "../../discovery/components/CategoryFlap";
@@ -32,7 +32,7 @@ function lineStock(line: CartLine): number | null {
 
 export default function CartDrawer({ cart = shopCart, drawer = shopCartDrawer }: { cart?: CartStore; drawer?: CartDrawerStore }) {
   const lines = useCart((s) => s.lines, cart);
-  const { open, justAdded } = useCartDrawer(drawer);
+  const { open, justAdded } = useSyncExternalStore(drawer.subscribe, drawer.getSnapshot, drawer.getServerSnapshot);
   const { pathname } = useLocation();
   // Navigating away (a link in it, the browser's back) closes it: it belongs to the page it opened over.
   const openedOn = useRef(pathname);

@@ -1,6 +1,7 @@
 //! Shop queries implementation.
 
 use super::*;
+use crate::market::trending_sales::ItemKey;
 
 /// One source of listings shaped like the old `mv_trades` join: an open
 /// trade whose sent asset resolves to a mirrored item, or a CollectionStore
@@ -626,11 +627,30 @@ fn item_unified_core(
     rate: ManaUsdRate,
     now_p: &str,
 ) -> String {
+    item_core_by(b, f, rate, now_p, &["contract_address", "item_id"])
+}
+
+/// The unified rows, one representative listing and a listing count per
+/// `by` (columns of the rows).
+fn item_core_by(
+    b: &mut Builder,
+    f: &UnifiedCatalogFilters,
+    rate: ManaUsdRate,
+    now_p: &str,
+    by: &[&str],
+) -> String {
     let inner = unified_inner(b, f, rate, now_p);
+    let of = |alias: &str| {
+        by.iter()
+            .map(|c| format!("{alias}.{c}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (f_by, u_by) = (of("f"), of("u"));
     format!(
-        "SELECT DISTINCT ON (f.contract_address, f.item_id) f.*, CEIL(f.usd_wei / {USD_WEI_PER_CREDIT}::numeric)::bigint AS price_credits, {compare_at} AS compare_at_credits \
-         FROM (SELECT u.*, COUNT(*) OVER (PARTITION BY u.contract_address, u.item_id) AS listing_count FROM ({inner}) u WHERE u.usd_wei > 0 AND u.usd_wei <= {MAX_USD_WEI}::numeric) f \
-         ORDER BY f.contract_address, f.item_id, (CASE WHEN f.trade_type = 'public_item_order' THEN 0 ELSE 1 END), (CASE WHEN f.source = 'native' THEN 0 ELSE 1 END), \
+        "SELECT DISTINCT ON ({f_by}) f.*, CEIL(f.usd_wei / {USD_WEI_PER_CREDIT}::numeric)::bigint AS price_credits, {compare_at} AS compare_at_credits \
+         FROM (SELECT u.*, COUNT(*) OVER (PARTITION BY {u_by}) AS listing_count FROM ({inner}) u WHERE u.usd_wei > 0 AND u.usd_wei <= {MAX_USD_WEI}::numeric) f \
+         ORDER BY {f_by}, (CASE WHEN f.trade_type = 'public_item_order' THEN 0 ELSE 1 END), (CASE WHEN f.source = 'native' THEN 0 ELSE 1 END), \
                   f.usd_wei ASC, (CASE WHEN f.acquisition = 'trade' THEN 0 ELSE 1 END), f.trade_id",
         compare_at = compare_at_credits_expr("f"),
     )
@@ -663,6 +683,37 @@ pub fn build_items_by_ids_sql(
     let core = item_unified_core(&mut b, f, rate, &now_p);
     let ids_p = b.bind_strings(ids);
     b.push(&format!("SELECT d.* FROM ({core}) d WHERE d.usd_wei > 0 AND (d.contract_address || '-' || d.item_id) = ANY({ids_p})"));
+    b
+}
+
+/// The item core restricted to `keys`, each item on its own network (the
+/// network, contract and item ID of [`ItemKey`]): one representative
+/// listing and one listing count per network, so an item listed on one
+/// network never shadows the other network's at the same contract and item
+/// ID. Over the open trades of the keys' contracts only; order is the
+/// caller's.
+pub fn build_items_by_keys_sql(
+    keys: &[ItemKey],
+    f: &UnifiedCatalogFilters,
+    rate: ManaUsdRate,
+    clock: FeedClock,
+) -> Builder {
+    let ids: Vec<String> = keys.iter().map(|(_, c, i)| format!("{c}-{i}")).collect();
+    let mut b = Builder::new();
+    let now_p = with_trades(&mut b, clock, Some(id_contracts(&ids)), None);
+    let core = item_core_by(
+        &mut b,
+        f,
+        rate,
+        &now_p,
+        &["network", "contract_address", "item_id"],
+    );
+    let keyed: Vec<String> = keys
+        .iter()
+        .map(|(n, c, i)| format!("{n}:{c}-{i}"))
+        .collect();
+    let keys_p = b.bind_strings(&keyed);
+    b.push(&format!("SELECT d.* FROM ({core}) d WHERE d.usd_wei > 0 AND (lower(d.network) || ':' || d.contract_address || '-' || d.item_id) = ANY({keys_p})"));
     b
 }
 

@@ -118,6 +118,7 @@ export default function SearchDropdown({ debounceMs = DEBOUNCE_MS }: { debounceM
       recordSearch(q);
       setRecent(getRecentSearches());
       const next = new URLSearchParams(location.pathname === `${SHOP_BASE}/items` ? location.search : "");
+      next.delete("page");
       next.set("q", q);
       go(`${SHOP_BASE}/items?${next.toString()}`);
     },

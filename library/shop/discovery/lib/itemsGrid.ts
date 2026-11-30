@@ -21,6 +21,18 @@ export const STATUSES: FilterStatus[] = ["all", "on_sale", "not_for_sale"];
 
 export const ITEMS_PAGE_SIZE = 48;
 
+export function itemsPageIndex(params: FilterParams): number {
+  const value = params.get("page");
+  if (value === null || !/^[1-9][0-9]*$/.test(value)) return 0;
+  const index = Number(value) - 1;
+  return Number.isSafeInteger(index * ITEMS_PAGE_SIZE) ? index : 0;
+}
+
+export function itemsPageRequest(key: readonly unknown[] | null, page: number) {
+  const skip = page * ITEMS_PAGE_SIZE;
+  return { key: key && skip ? [...key, skip] : key, skip };
+}
+
 export type ItemsGridScope = {
   contracts?: string[];
   hideNames?: boolean;

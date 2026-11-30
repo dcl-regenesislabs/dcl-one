@@ -8937,6 +8937,10 @@
           "kind": "regular"
         },
         {
+          "name": "InputField.error.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "InputField.focus.test.tsx",
           "kind": "regular"
         },
@@ -17433,11 +17437,11 @@
     },
     {
       "path": "library/ui/components/InputField/InputField.icons.tsx",
-      "sha256": "edaf3a76022900ced440bf1f052ae7d0c0a3c8b319970dcad10d2414c88ffd75"
+      "sha256": "00ea9b6eeba797889337aa7d46fc3184c7682ab48a288ed7dd09b5947dd6d214"
     },
     {
       "path": "library/ui/components/InputField/InputField.module.css",
-      "sha256": "f1af69d1fd8a43c92209f3c493214dbd653b8fe41a008c2a64e4f71c45f521be"
+      "sha256": "31607ebba235cea1564f5cb19c8b491e210d70e892d4bb8e8ebe100e66ff5957"
     },
     {
       "path": "library/ui/components/InputField/InputField.module.css.d.ts",
@@ -17445,7 +17449,7 @@
     },
     {
       "path": "library/ui/components/InputField/InputField.tsx",
-      "sha256": "5fd77f8f4d20ed974bc950df59698b30304d3d83bcf6303ab30fc0e5eb001ff3"
+      "sha256": "61e533df312571c11bb7d88b07dbfd1b32aa8e19e35468800b02eab1737f529b"
     },
     {
       "path": "library/ui/components/InputField/InputFieldWebControls.tsx",
@@ -17913,7 +17917,7 @@
     },
     {
       "path": "library/ui/index.ts",
-      "sha256": "1c4f65e22ba940e91b61ebc91ec217a44b103f106f699af1a84fd1056d41271b"
+      "sha256": "61c00d132a0f48c41cd5052dd5c5158154dc3d056c9709b7f354fe9b8c8aa94b"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -67882,6 +67886,21 @@
     {
       "from": "library/ui/index.ts",
       "to": "library/ui/components/InputExplorerNames/InputExplorerNames.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/InputField/InputField.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/InputField/InputField.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/index.ts",
+      "to": "library/ui/components/InputField/InputField.tsx",
       "kind": "test:runtime"
     },
     {

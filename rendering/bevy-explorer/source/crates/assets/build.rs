@@ -33,6 +33,10 @@ fn visit_dirs(writer: &mut BufWriter<File>, dir: &Path, base_dir: &Path) -> std:
                         "{SOURCE_DIR}/{relative_path} is a Git LFS pointer, not the file; the embedded assets stay in plain git"
                     );
                 }
+                // Named one by one as well as by their directory: a cached run that embedded a
+                // file this checkout lacks is then stale because the file is missing, whatever
+                // times the checkout gave the directories.
+                println!("cargo:rerun-if-changed={}", path.display());
                 let full_path = path.canonicalize()?;
                 let full_path = full_path.to_string_lossy().replace('\\', "\\\\");
 

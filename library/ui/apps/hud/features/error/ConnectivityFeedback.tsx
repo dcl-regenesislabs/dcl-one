@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { ModalShell, openPopup } from '../../design'
+import { useEffect, useRef } from 'react'
 import type { ConnectivityState } from '../session/useConnectivity'
-import connectionLostIcon from './connection-lost.png'
-import floorLight from './modal-light.png'
+import { openErrorPopup } from './ErrorPopup'
 import styles from './ConnectivityFeedback.module.css'
-import { Button, Panel } from '@dcl/one-ui'
+import { Panel } from '@dcl/one-ui'
 
 const SCOPES: Record<string, string> = { realm: 'Realm room', scene: 'Scene room', private_chat: 'Private chat' }
 const STATES: Record<string, string> = {
@@ -15,17 +13,6 @@ const STATES: Record<string, string> = {
 /** The engine retries the scene room by itself and play goes on without it, so its drops sit in a corner. */
 const QUIET_SCENE = new Set(['reconnecting', 'failed', 'disconnected'])
 
-function RetryButton({ retry }: { retry: () => void | Promise<void> }) {
-  const [pending, setPending] = useState(false)
-  return <Button appearance="hud" className={styles.retry} disabled={pending} aria-busy={pending} onClick={async () => {
-    if (pending) return
-    setPending(true)
-    try { await retry() }
-    catch { /* Keep Exit/Retry available if the engine cannot accept the request. */ }
-    finally { setPending(false) }
-  }}>Retry</Button>
-}
-
 /** The engine owns the dialog lifetime; recovery retracts it without signing out. */
 export function ConnectivityFeedback({ state, retry, exit }: { state: ConnectivityState | null; retry: () => void | Promise<void>; exit: () => void }) {
   const actions = useRef({ retry, exit })
@@ -35,20 +22,12 @@ export function ConnectivityFeedback({ state, retry, exit }: { state: Connectivi
     if (!lost) return
     // Only a recovered engine snapshot dismisses the warning.
     // The owner handle bypasses the Escape guard when Exit is chosen.
-    const dismiss = openPopup(() => (
-      <ModalShell width={600} className={styles.modal} bodyless role="alertdialog" ariaLabel="Connection Lost" closeButton={false}>
-        <div className={styles.content}>
-          <img className={styles.floor} src={floorLight} alt="" />
-          <img className={styles.icon} src={connectionLostIcon} alt="" />
-          <h2 className={styles.title}>Connection Lost</h2>
-          <p className={styles.description}>You appear to be offline. Please check your internet connection and retry.</p>
-          <div className={styles.actions}>
-            <Button appearance="hud" variant="secondary" className={styles.exit} onClick={() => { dismiss(); actions.current.exit() }}>Exit Application</Button>
-            <RetryButton retry={() => actions.current.retry()} />
-          </div>
-        </div>
-      </ModalShell>
-    ), { className: styles.backdrop, backdropClickCloses: false, confirmClose: () => false })
+    const dismiss = openErrorPopup({
+      title: 'Connection Lost',
+      description: 'You appear to be offline. Please check your internet connection and retry.',
+      exit: () => actions.current.exit(),
+      retry: { label: 'Retry', run: () => actions.current.retry() }
+    })
     return dismiss
   }, [lost])
   const messages = [...new Set(state?.rooms.flatMap(room => {

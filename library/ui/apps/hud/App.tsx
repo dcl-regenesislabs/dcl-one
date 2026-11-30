@@ -67,6 +67,7 @@ import { SurfaceBoundary } from './features/error/SurfaceBoundary'
 import { CrashModal } from './features/error/CrashModal'
 import { openRealmError } from './features/error/RealmErrorModal'
 import { ConnectivityFeedback } from './features/error/ConnectivityFeedback'
+import { LoadingFailure } from './features/error/LoadingFailure'
 import { DIALOG_TITLE, isDialogSource } from '@explorer-core/features/error/fatalError'
 import { openEntryParamsDialog } from './features/gate/EntryParamsDialog'
 import { EDITOR_BUILD, editorOffered, FEATURES_PARAM } from '@explorer-core/features/editorHost/config'
@@ -593,6 +594,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
       <PopupHost />
       <ToastHost />
       <ConnectivityFeedback state={session.connectivity.state} retry={session.connectivity.retry} exit={session.logout} />
+      <LoadingFailure loading={session.sceneLoading?.visible === true} state={session.connectivity.state} />
       <NotificationToastHost notifications={session.notifications} friends={session.friends} voiceChat={session.voiceChat} chat={session.chat} />
       <VoiceChatToasts />
       <NearbyVoiceRefusals />

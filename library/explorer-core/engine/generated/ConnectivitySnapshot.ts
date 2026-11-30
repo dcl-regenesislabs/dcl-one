@@ -4,4 +4,13 @@ import type { ConnectivityRoomStatus } from "./ConnectivityRoomStatus";
 /**
  * The safe connectivity snapshot shared by the HUD and diagnostic console.
  */
-export type ConnectivitySnapshot = { connectionLost: boolean, probing: boolean, everConnected: boolean, suppressed: boolean, rooms: Array<ConnectivityRoomStatus>, };
+export type ConnectivitySnapshot = { connectionLost: boolean, probing: boolean, everConnected: boolean, suppressed: boolean, 
+/**
+ * Another sign-in of this account ended the session, and `alfa-stop-on-duplicate-identity`
+ * turns the Session Ended dialog on.
+ */
+sessionEnded: boolean, 
+/**
+ * The session's first entry has waited 30 s for multiplayer without a connection.
+ */
+firstConnectionFailed: boolean, rooms: Array<ConnectivityRoomStatus>, };

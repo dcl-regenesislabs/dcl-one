@@ -45,6 +45,7 @@ pub(super) fn session_with_link(role: PulseRole) -> (PulseSession, PulseDriverCh
         // the jitter.
         policy: ReconnectPolicy::exact(),
         accepted: false,
+        taken_over: false,
         initial_realm: None,
         teleport_owed: false,
         placed_realm: None,

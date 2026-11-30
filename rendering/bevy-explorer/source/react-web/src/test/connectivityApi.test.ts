@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import type { ConnectivitySnapshot } from '@explorer-core/engine/generated'
 
 it('releases the engine stream when its JS consumer stops and sends Retry through its op', async () => {
-  const snapshot: ConnectivitySnapshot = { connectionLost: true, probing: false, everConnected: true, suppressed: false, rooms: [] }
+  const snapshot: ConnectivitySnapshot = { connectionLost: true, probing: false, everConnected: true, suppressed: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }
   const close = vi.fn()
   const retry = vi.fn()
   const read = vi.fn(async (id: number) => {

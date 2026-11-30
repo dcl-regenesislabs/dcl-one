@@ -95,7 +95,7 @@ describe('connectivity feedback', () => {
   it('subscribes to engine state, sends Retry through the scene, and clears on session exit', async () => {
     const driver = new FakeDriver()
     const { result, rerender } = renderHook(({ active }) => useConnectivity(driver, active), { initialProps: { active: true } })
-    driver.emit({ kind: 'connectivity', state: { connectionLost: true, probing: false, everConnected: true, suppressed: false, rooms: [] } })
+    driver.emit({ kind: 'connectivity', state: { connectionLost: true, probing: false, everConnected: true, suppressed: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] } })
     expect(result.current.state?.connectionLost).toBe(true)
     let pending: void | Promise<void>
     act(() => { pending = result.current.retry() })
@@ -118,7 +118,7 @@ describe('connectivity feedback', () => {
       return () => { unsubscribe(); off() }
     })
     const { result, rerender, unmount } = renderHook(({ active }) => useConnectivity(driver, active), { initialProps: { active: true } })
-    const state = { connectionLost: true, probing: false, everConnected: true, suppressed: false, rooms: [] }
+    const state = { connectionLost: true, probing: false, everConnected: true, suppressed: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }
     driver.emit({ kind: 'connectivity', state })
     rerender({ active: false })
     driver.emit({ kind: 'connectivity', state })
@@ -138,7 +138,7 @@ describe('connectivity feedback', () => {
 
   it('retains the snapshot identity on repeated events and accepts changed rooms', () => {
     const driver = new FakeDriver()
-    const snapshot = { connectionLost: false, probing: false, everConnected: true, suppressed: false, rooms: [] }
+    const snapshot = { connectionLost: false, probing: false, everConnected: true, suppressed: false, sessionEnded: false, firstConnectionFailed: false, rooms: [] }
     const { result } = renderHook(() => useConnectivity(driver, true))
     driver.emit({ kind: 'connectivity', state: snapshot })
     const initial = result.current.state

@@ -15,7 +15,7 @@ use rand::{seq::SliceRandom, Rng};
 use scene_runner::{
     initialize_scene::{
         LiveScenes, NoParcelScene, SceneHash, SceneLoading, ScenePointers, SuperUserScene,
-        PARCEL_SIZE,
+        TestingData, PARCEL_SIZE,
     },
     load_timing::scene_has_loaded,
     permissions::Permission,
@@ -236,6 +236,8 @@ pub(crate) fn handle_out_of_world(
     foreign_players: Query<&GlobalTransform, With<ForeignPlayer>>,
     wallet: Res<Wallet>,
     bans: comms::SceneBanGate,
+    first_connection: comms::FirstConnectionGate,
+    testing: Option<Res<TestingData>>,
     mut returned: EventWriter<ReturnedToWorld>,
 ) {
     let Ok((player, mut t, out_of_world)) = player.single_mut() else {
@@ -246,6 +248,13 @@ pub(crate) fn handle_out_of_world(
 
     if wallet.address().is_none() {
         debug!("waiting for connection");
+        return;
+    }
+
+    // The session's first entry waits for multiplayer rather than landing in an empty world; the HUD
+    // shows Connection Error once the wait has failed. Test runs have no multiplayer to wait for.
+    if first_connection.holds() && !testing.is_some_and(|testing| testing.test_mode) {
+        debug!("waiting for the first multiplayer connection");
         return;
     }
 

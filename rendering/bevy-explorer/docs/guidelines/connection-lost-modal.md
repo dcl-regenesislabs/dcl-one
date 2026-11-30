@@ -4,8 +4,11 @@ The React HUD follows Unity Explorer's
 [`ErrorPopupWithRetry.prefab`](https://github.com/decentraland/unity-explorer/blob/333aa8826979186f1380058cc75f74b9630e4879/Explorer/Assets/DCL/UI/ErrorPopup/Assets/ErrorPopupWithRetry.prefab)
 and the copy supplied by
 [`MultiplayerConnectionWatchdog.cs`](https://github.com/decentraland/unity-explorer/blob/333aa8826979186f1380058cc75f74b9630e4879/Explorer/Assets/DCL/PluginSystem/Global/MultiplayerConnectionWatchdog.cs).
-`ConnectivityFeedback` composes the existing `ModalShell`, `Button` and popup host;
-the engine remains the sole owner of connectivity policy.
+`ErrorPopup` composes the existing `ModalShell`, `Button` and popup host, and
+`ConnectivityFeedback` opens it; the engine remains the sole owner of connectivity policy.
+The same popup carries the loading's Connection Error (Exit Application, and Continue on the
+web) and Session Ended (Exit Application only, centred at the same 190-pixel width); both stay
+up after Exit Application until the page or the engine goes.
 
 At the 1920×1080 reference size, the centered card is 600×417 with a 396×277
 content area and 70-pixel vertical padding. It has a 62×62 connection icon, a

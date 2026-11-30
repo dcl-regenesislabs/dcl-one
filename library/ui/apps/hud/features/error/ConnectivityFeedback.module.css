@@ -97,6 +97,10 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 15px;
 }
+.actions.single {
+  grid-template-columns: minmax(0, calc(50% - 7.5px));
+  justify-content: center;
+}
 .actions button {
   height: 46px;
   padding: 0;

@@ -166,6 +166,9 @@ pub(crate) struct PulseSession {
     policy: ReconnectPolicy,
     /// Whether the current connection's handshake was accepted.
     accepted: bool,
+    /// The server ended the session for a newer one of the same wallet (`DuplicateSession`).
+    /// Kept for the session: the HUD's Session Ended dialog only exits.
+    taken_over: bool,
     /// The realm the pending or accepted handshake's initial state carried. The server holds the
     /// player there, so acceptance needs no teleport into it.
     initial_realm: Option<String>,
@@ -452,6 +455,11 @@ impl PulseSession {
             matches!(self.state, Connection::Established),
             matches!(self.state, Connection::Paused | Connection::Dead),
         )
+    }
+
+    /// Whether the server ended this session for another device of the same wallet.
+    pub(crate) fn taken_over(&self) -> bool {
+        self.taken_over
     }
 
     fn connection_enabled(&self, no_render: bool) -> Result<bool, &'static str> {
@@ -744,6 +752,7 @@ fn connect_pulse(
         pacer: DiscreteEventPacer::default(),
         policy: ReconnectPolicy::default(),
         accepted: false,
+        taken_over: false,
         initial_realm: None,
         teleport_owed: false,
         placed_realm: None,
@@ -961,6 +970,7 @@ fn pump_pulse(
         // conflict nothing retries, until a realm change replaces the realm's rooms as it ends
         // this terminal stop. Their owners close what is still open.
         warn!("pulse: another device of this wallet took the session over — ending the island");
+        session.taken_over = true;
         for mut recovery in &mut realm_rooms {
             recovery.failure = Some(FailureKind::IdentityConflict);
         }

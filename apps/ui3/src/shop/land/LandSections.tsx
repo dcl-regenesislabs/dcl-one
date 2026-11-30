@@ -15,9 +15,9 @@ import { isEstateListingAffectedByUpgrade } from "./estate";
 import { dateText, epochMs, Mana } from "./format";
 import LandMap from "./LandMap";
 import MapGridAge from "./MapGridAge";
-import { distanceText, estateProximity, parcelProximity, proximityIndex, PROXIMITY_TITLE, type ProximityKind } from "./proximity";
+import { distanceText, estateProximity, parcelProximity, proximityIndex, PROXIMITY_TITLE, type ProximityKind } from "@shop/land/proximity";
 import { fetchRentalListings, isRentalExecuted, rentalEndDate, type RentalListing } from "./rentals";
-import { selectionCenter, type Tiles } from "./tiles";
+import { selectionCenter, type Tiles } from "@shop/land/tiles";
 import { useResource } from "./useResource";
 import "./land.css";
 

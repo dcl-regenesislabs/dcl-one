@@ -16,7 +16,7 @@ import { landChainId } from "./chain";
 import { landNetwork } from "@shop/land/contracts";
 import { Mana } from "./format";
 import { GRID_MAX, GRID_MID, GRID_MIN, clampView, cssColor, drawLayers, kindLayer, markLayer, parcelPx, placePopup, pointToCoord, stagePan, viewportOf, zoomAt, type MapLayer, type MapPoint, type MapSize, type MapView, type MapViewport } from "./mapView";
-import { coordsId, isTileInSelection, type Coord, type LandTile, type Tiles } from "./tiles";
+import { coordsId, isTileInSelection, type Coord, type LandTile, type Tiles } from "@shop/land/tiles";
 import "./land.css";
 import styles from "./LandMap.module.css";
 

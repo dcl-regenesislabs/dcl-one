@@ -17,20 +17,19 @@ import {
 import { landChainId } from "./chain";
 import { landCategoryOf, landNetwork, LAND_NETWORKS } from "@shop/land/contracts";
 import { computeEstateFingerprint, isEstateListingAffectedByUpgrade, ESTATE_V2_FINGERPRINT_LISTING_CUTOFF } from "./estate";
-import { distanceText, estateProximity, parcelProximity, proximityIndex } from "./proximity";
+import { distanceText, estateProximity, parcelProximity, proximityIndex } from "@shop/land/proximity";
 import { stubClient } from "./testkit";
 import {
   coordsId,
   decodeLandTokenId,
-  fetchTiles,
   isTileInSelection,
-  MapNotReadyError,
   nearestTile,
   parseLegacyTile,
   selectionCenter,
   tilesByEstateId,
   type Tiles,
-} from "./tiles";
+} from "@shop/land/tiles";
+import { fetchTiles, MapNotReadyError } from "./tiles";
 
 function grid(rows: string[], originX = 0, originY = 0): Tiles {
   const kinds: Record<string, "road" | "plaza" | "district" | "owned" | "unowned"> = { R: "road", P: "plaza", D: "district", o: "owned", _: "unowned" };

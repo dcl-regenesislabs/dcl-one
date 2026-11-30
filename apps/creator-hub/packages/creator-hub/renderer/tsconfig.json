@@ -14,6 +14,7 @@
       "#store": ["./src/modules/store"],
       "/@/*": ["./src/*"],
       "/shared/*": ["../shared/*"],
+      "@shop/land/tiles": ["../../../../../library/shop/land/tiles"],
       "@ui/*": ["../../../../ui3/src/*"],
       "@dcl/one-ui": ["../../../../../library/ui/components/Tooltip/Tooltip.tsx"]
     },

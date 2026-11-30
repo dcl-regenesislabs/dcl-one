@@ -314,11 +314,17 @@ when upgrading an existing writer. During warming, set
 `MARKETPLACE_COLLECTIONS_INDEX_OWNS=` on every writer and align the
 readers' ownership settings. Enable `MARKETPLACE_MIRRORS_ENABLED=true`
 on the mirror workers. The mirrors skip each network once its index
-publishes ownership. The runbook lists the direct reads that still
-use the collections subgraph URLs. A start or stop block override
-excludes the network from the default ownership list. Existing database
-ownership stays in place until hand-back. Sepolia and Amoy keep their
-collections mirrors.
+publishes ownership. With both networks owned, the mainnet posture leaves
+the mirrors and `MARKETPLACE_SUBGRAPH_URL` off. It keeps both collections
+subgraphs for the Builder's on-chain routes (Builder and the web Shop's Sell
+page) until they read the collections index (#2806). `serve` logs one
+"mainnet subgraph fallbacks" line naming any still on and why. An explicit
+value wins over these defaults, including an inherited
+`MARKETPLACE_MIRRORS_ENABLED=false` or blank URL. The runbook lists the
+direct reads that still use the collections subgraph URLs. A start or stop
+block override excludes the network from the default ownership list.
+Existing database ownership stays in place until hand-back. Sepolia and
+Amoy keep their collections mirrors and subgraphs.
 On Ethereum mainnet the same switch walks the 42 collections-v1 contracts over the `TRADE_RPC_URLS`
 entry for chain 1 (else `ETH_RPC_URL`), from block 8,828,687. Its first walk is a one-time catch-up:
 on an endpoint that takes 10,000 blocks per `eth_getLogs`, it measured 18 passes, about 7,100 RPC

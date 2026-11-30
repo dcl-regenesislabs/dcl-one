@@ -4,7 +4,7 @@
 // goes through detailRouteFor, so a token never lands on the item route. Paths are absolute under
 // /shop (upstream ran under a `/shop` basename; ui3 mounts the table as children of /shop).
 
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 
 /** An href a plain anchor can use: Shop paths are already absolute, anything else gains the base. */
 export function hrefFor(path: string): string {

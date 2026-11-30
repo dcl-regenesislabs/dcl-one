@@ -17,7 +17,7 @@ import { CATEGORIES, SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import { RARITIES, rarityColor } from "@shop/discovery/lib/rarity";
 import itemsEmptyIllustration from "../../components/empty-art/items-empty.svg?url";
 import salesEmptyIllustration from "../../components/empty-art/sales-empty.svg?url";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import { useMyStoreAccess } from "../../seller/lib/featureFlags";
 import { fetchImportable } from "../../seller/lib/import";

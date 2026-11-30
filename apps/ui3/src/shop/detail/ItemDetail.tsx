@@ -17,7 +17,8 @@ import { offerQuote, offerSettlementKey, type CartListingRef, type PurchaseOffer
 import type { CartAddInput } from "../cart/store";
 import type { MixedPayment } from "@shop/payment/present";
 import type { PaymentMethod } from "@shop/model/settlement";
-import { SHOP_BASE, shopPath } from "../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
+import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../wallet/context";
 import FavoriteButton from "../market/components/FavoriteButton";
 import { fetchCatalogItems, fetchCollection, fetchCollectionItems, fetchRelatedItems, type UnifiedListing } from "@shop/discovery/api";

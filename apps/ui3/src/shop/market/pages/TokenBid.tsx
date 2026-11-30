@@ -14,7 +14,7 @@ import { CHAIN, chainLabel, isPolygon, nativeGasRequired, type ChainId } from "@
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import type { WalletGuidance } from "@shop/model/settlement";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import ManaGuidance from "../../wallet/ManaGuidance";
 import { useShopWallet } from "../../wallet/context";
 import { fetchBidsByAsset } from "../lib/api";

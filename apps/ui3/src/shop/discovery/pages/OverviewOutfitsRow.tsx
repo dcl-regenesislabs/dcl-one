@@ -7,7 +7,7 @@ import { Link } from "react-router";
 
 import { isShopApiError } from "@shop/api/client";
 import { shopCart } from "../../cart/store";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogByIds } from "@shop/discovery/api";
 import { cartInputFor } from "../components/AssetCard";
 import { formatCredits, formatCreditsFull } from "../components/PriceTag";

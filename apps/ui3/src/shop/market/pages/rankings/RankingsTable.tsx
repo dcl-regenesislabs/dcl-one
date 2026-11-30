@@ -16,7 +16,7 @@ import Blockie from "../../../checkout/settings/Blockie";
 import { useManaRate } from "../../../credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
 import { formatMana, parseManaWei } from "@shop/model/money";
-import { shopPath } from "../../../routes";
+import { shopPath } from "@shop/route-pages";
 import { fetchRankings, type AnalyticsTimeframe, type CollectorRank, type CreatorRank, type ItemRank, type RankingEntity, type RankingsSortBy } from "../../lib/api";
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import { toFavoriteItem, type FavoriteItem } from "../../lib/catalog";

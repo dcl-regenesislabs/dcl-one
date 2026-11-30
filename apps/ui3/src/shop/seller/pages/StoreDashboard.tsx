@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { formatMana, type ManaWei } from "@shop/model/money";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { LoadFailure, Loading } from "../../market/components/kit";
 import Icon from "../../discovery/components/Icon";
 import { useProfile } from "../../discovery/hooks";

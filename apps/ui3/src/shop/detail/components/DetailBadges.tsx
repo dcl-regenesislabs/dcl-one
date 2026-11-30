@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ShopBadgeSkeleton } from "@dcl/one-ui";
 import { Link } from "react-router";
 
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { useCreatorProfile } from "../../discovery/hooks";
 import { t } from "@shop/discovery/intl";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";

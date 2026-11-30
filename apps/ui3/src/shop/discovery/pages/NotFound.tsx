@@ -5,7 +5,7 @@
 
 import { Link } from "react-router";
 
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import Icon from "../components/Icon";
 import { useSeo } from "../hooks";
 import { t } from "@shop/discovery/intl";

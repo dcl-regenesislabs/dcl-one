@@ -1,7 +1,7 @@
 // from: shop@94584a5c:app/src/lib/searchClear.ts
 // Clearing a search drops its query and returns to the first page of the current filters.
 
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 
 const RESULTS = `${SHOP_BASE}/items`;
 

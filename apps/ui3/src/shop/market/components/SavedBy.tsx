@@ -14,7 +14,7 @@ import { pdpText } from "../../detail/copy";
 import LoadMore from "../../discovery/components/LoadMore";
 import { useProfiles } from "../../discovery/hooks";
 import { shortAddress } from "@shop/model/address";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { useMarketplace } from "../access";
 import { fetchWhoPicked } from "../lib/favorites";
 import { EnsureQueryClient, LoadFailure, Loading } from "./kit";

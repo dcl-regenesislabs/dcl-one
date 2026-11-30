@@ -7,7 +7,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { Button, EmptyState, ShopSkeletonCards } from "@dcl/one-ui";
 import { shortAddress } from "@shop/model/address";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogItems, fetchCreatorCollections, type CollectionSummary } from "@shop/discovery/api";
 import AssetCard from "../components/AssetCard";
 import BrowseLayout from "../components/BrowseLayout";

@@ -14,7 +14,7 @@ import { ShopChrome, ShopNavigation, type ShopNavTab, type ShopNavSet, type Shop
 import { shopCartDrawer } from "../../cart/drawer";
 import { useCart } from "../../cart/store";
 import CartDrawer from "../../checkout/components/CartDrawer";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "../../wallet/context";
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import SearchDropdown from "../components/SearchDropdown";

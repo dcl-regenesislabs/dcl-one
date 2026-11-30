@@ -7,7 +7,7 @@ import { preload } from "react-dom";
 import { Link } from "react-router";
 
 import { Button } from "@dcl/one-ui";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { useCampaignHero } from "../components/CampaignBanner";
 import heroDesktop from "../frames/assets/hero-credits-outfits.webp?url";
 import heroMobile from "../frames/assets/hero-credits-mobile.webp?url";

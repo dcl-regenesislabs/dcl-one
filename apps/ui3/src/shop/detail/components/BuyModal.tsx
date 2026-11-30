@@ -46,7 +46,7 @@ import { invalidateShopQueries } from "../../discovery/query";
 import { Confetti, JumpInIcon } from "../../history/celebration";
 import { creditsCeil, manaWei, ZERO_MANA } from "@shop/model/money";
 import type { CartLineDisplay } from "@shop/model/purchase";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { useShopWallet } from "../../wallet/context";
 import { backpackDeepLink, jumpUrl } from "../lib/jump";
 import styles from "./BuyModal.module.css";

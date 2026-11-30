@@ -14,7 +14,7 @@ import type { PurchaseOffer } from "@shop/model/purchase";
 import type { Eligibility, PaymentMethod, Reason, Session } from "@shop/model/settlement";
 import { optionStateText, outageText, reasonText } from "@shop/payment/copy";
 import { presentPayment, type MixedPayment, type OptionState, type PaymentOptionView } from "@shop/payment/present";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import ManaGuidance, { type GuidanceRevalidation } from "../../wallet/ManaGuidance";
 import { CreditsAmount, ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";

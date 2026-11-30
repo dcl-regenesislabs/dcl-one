@@ -7,7 +7,7 @@ import { useNavigate } from "react-router";
 
 import { copyText } from "../../../../data/clipboard";
 import { fetchProfile, profileFaceUrl } from "../../../../data/catalyst/profile";
-import { shopPath } from "../../../routes";
+import { shopPath } from "@shop/route-pages";
 import { fetchStore } from "../../../seller/lib/store";
 import discordIcon from "./icons/icon-discord.svg?url";
 import facebookIcon from "./icons/icon-facebook.svg?url";

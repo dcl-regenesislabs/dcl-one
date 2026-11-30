@@ -15,7 +15,7 @@ import { categoryIcon } from "../../discovery/lib/itemIcons";
 import Icon from "../../discovery/components/Icon";
 import { creditsCeil } from "@shop/model/money";
 import { offerQuote, type CartLine } from "@shop/model/purchase";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import cartEmptyIllustration from "../assets/cart-empty.svg?url";
 
 /** The line's price in credits per unit: what the catalog showed, else the offer the buyer saw. */

@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { ShopThumbnailImage } from "@dcl/one-ui";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import type { MyAsset } from "../lib/api";
 import { ManaAmount, manaNetworkOf } from "./kit";
 

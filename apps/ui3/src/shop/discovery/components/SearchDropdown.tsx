@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { ShopSearch, type ShopSearchRow } from "@dcl/one-ui";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { EMPTY_SUGGESTIONS, fetchSuggestions, type Suggestions } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
 import { highlightMatches } from "../lib/highlight";

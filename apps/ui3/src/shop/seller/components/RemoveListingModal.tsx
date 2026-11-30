@@ -7,7 +7,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { Button } from "@dcl/one-ui";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import { markListingCancelled } from "../../market/lib/dead-listings";
 import { fetchLegacyOrders } from "../../market/lib/api";

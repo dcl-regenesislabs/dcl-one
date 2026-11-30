@@ -8,7 +8,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type Rea
 import { Link, useLocation, useNavigate } from "react-router";
 
 import Icon from "../../discovery/components/Icon";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import { EnsureQueryClient, LoadFailure, Loading, useWrite, WriteStatus } from "../../market/components/kit";
 import { useStore } from "../hooks";

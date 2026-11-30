@@ -19,7 +19,7 @@ import Pager from "../../discovery/components/Pager";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { dateText, epochMs, relativeText } from "../../land/format";
 import { fetchOwners, fetchSales } from "../../market/lib/api";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import styles from "./TradeHistory.module.css";
 
 export const HISTORY_PAGE = 5;

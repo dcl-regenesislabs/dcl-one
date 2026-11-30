@@ -11,7 +11,7 @@ import { Button, ShopSkeletonCards } from "@dcl/one-ui";
 import LoadMore from "../../discovery/components/LoadMore";
 import SuggestedForYouRow from "../../discovery/components/SuggestedForYouRow";
 import { useSeo } from "../../discovery/hooks";
-import { shopPath } from "../../routes";
+import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "../../wallet/context";
 import { fetchLists, type FavoriteList } from "../lib/favorites";
 import { shopFavorites, useFavorites } from "../store/favorites";

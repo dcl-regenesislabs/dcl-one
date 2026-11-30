@@ -4,7 +4,7 @@
 import { Link } from "react-router";
 
 import { shortAddress } from "@shop/model/address";
-import { SHOP_BASE } from "../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { useProfile } from "../hooks";
 import { t } from "@shop/discovery/intl";
 import "./hero.css";

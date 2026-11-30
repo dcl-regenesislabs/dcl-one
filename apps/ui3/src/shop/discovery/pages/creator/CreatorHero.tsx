@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import { Link } from "react-router";
 
 import { shortAddress } from "@shop/model/address";
-import { SHOP_BASE } from "../../../routes";
+import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchStore, LINK_TYPES, type LinkType } from "../../../seller/lib/store";
 import { useShopWallet } from "../../../wallet/context";
 import { useProfile } from "../../hooks";

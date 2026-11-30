@@ -10995,7 +10995,7 @@
     },
     {
       "path": "library/explorer-core/features/donate/place.ts",
-      "sha256": "272bca7a014151925f09ae5ca7032813260dbfaed0f0919293d6cf15af2a65a2"
+      "sha256": "cdfd03a4992b855e0e7ba2a39ca29bfb4ba4400c94004dcb6640cb8f94b520f1"
     },
     {
       "path": "library/explorer-core/features/donate/tip.ts",
@@ -11391,7 +11391,7 @@
     },
     {
       "path": "library/explorer-core/test/donatePlace.test.ts",
-      "sha256": "0a5c5afa134fccc816b56aebdc86200c031973a3ce699627aca2af8dd76a0715"
+      "sha256": "0ea85835487901355f3971b49b5a52f732a3857c3c64ccb2828fd023d662f13d"
     },
     {
       "path": "library/explorer-core/test/donateTip.test.ts",
@@ -13991,7 +13991,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/map/panel/PlaceInfo.tsx",
-      "sha256": "2c95625d8014130c424f13c848e9abeb6a5901f615c0ffab398ca7d4889b2fb5"
+      "sha256": "2a3155afeed06b05ba0bcca8913bca8a64046ecb51ae5f37abf3d1b574b112ee"
     },
     {
       "path": "library/ui/apps/hud/features/map/panel/RightPanel.tsx",
@@ -14951,7 +14951,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/map.page.test.tsx",
-      "sha256": "25101f816971b7c159bb5e5b4b0301cc3879cf628fee1ecf580b358b19443402"
+      "sha256": "dce1ccec7b4319c5f5099bfd1be591bfe3404d49f36aef498c8fda74f389f7d5"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/mapPanel.test.tsx",
@@ -18396,6 +18396,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/explorer-core/features/donate/place.ts",
+      "to": "library/explorer-core/features/map/mapCoords.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/explorer-core/features/donate/place.ts",
+      "to": "library/explorer-core/features/map/mapCoords.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/explorer-core/features/donate/place.ts",
+      "to": "library/explorer-core/features/map/mapCoords.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/explorer-core/features/editorHost/host/bridge.ts",
       "to": "library/explorer-core/engine/protocol.ts",
       "kind": "native:runtime"
@@ -35913,6 +35928,21 @@
     {
       "from": "library/ui/apps/hud/features/map/panel/EventInfo.tsx",
       "to": "library/ui/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/map/panel/PlaceInfo.tsx",
+      "to": "library/explorer-core/features/donate/place.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/map/panel/PlaceInfo.tsx",
+      "to": "library/explorer-core/features/donate/place.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/map/panel/PlaceInfo.tsx",
+      "to": "library/explorer-core/features/donate/place.ts",
       "kind": "test:runtime"
     },
     {

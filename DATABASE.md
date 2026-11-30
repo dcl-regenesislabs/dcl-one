@@ -4144,6 +4144,18 @@ eligible items. The reader then loads all listing details for the selected
 item keys on the same snapshot. If the prefix cannot prove the page,
 the reader uses the full query. The `catalog price prefix evaluated`
 debug event records whether the proof covered the page on a cache miss.
+
+For the v1 `recently_listed` sort and the on-sale `cheapest` and
+`recently_sold` sorts, eligible shallow pages that include Polygon
+select the filtered catalogue keys first. The reader groups live Polygon
+orders by contract and the item ID encoded in the folded NFT token ID.
+For each item it checks orders in rank order until one passes the same
+ownership and published-fold predicates as the full book. That order
+establishes the newest listing, cheapest listing or resale existence,
+respectively. The item rank and count use that evidence with the existing
+mint rules. Ethereum uses its full legacy order leg. The selected page
+gets complete listing fields in the same snapshot.
+
 V2 combines the legacy counts and prices with backed v3 resales. A v3
 resale needs published NFT ownership even when the legacy book is withheld.
 Polygon mainnet uses the folded item ID without the collection publication.

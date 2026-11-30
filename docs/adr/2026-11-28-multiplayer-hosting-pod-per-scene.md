@@ -17,6 +17,23 @@ others down, no scene can be given its own CPU and memory limits, and a scene
 that escapes the runtime sits next to every other scene and next to the process
 that holds the signing key.
 
+This decision sets out to achieve:
+
+- **Isolation.** A crash, a memory-limit kill or a compromise of one scene
+  affects that scene only.
+- **Per-scene limits.** Every scene has its own CPU and memory budget.
+- **Key custody.** Scene code never holds, or runs beside, the authoritative
+  key. It gets short-lived credentials for its own scene and nothing else.
+- **Fast, reliable starts and stops.** A scene starts when its first player
+  joins and stops shortly after its last player leaves, including when an event
+  is lost or a component restarts.
+- **Rollouts without interruptions.** A new engine version never restarts a
+  scene that has players.
+- **Creator visibility.** Creators can read their scene's logs and runtime
+  statistics.
+- **Bounded cost.** Nothing runs for an empty room, and the number of running
+  scenes is capped.
+
 Production moves to this design in one switchover: there is no period in which
 some scenes are hosted by the earlier shared server and others by this one.
 
@@ -161,6 +178,9 @@ and the controller never stops a pod on an error.
 A redeployed scene has a new entity hash and therefore a new pod. The old pod
 stops when the new deployment replaces it.
 
+The time from a join to a live scene is pod scheduling, plus an image pull on a
+new node, plus the engine's own start, which is under half a second.
+
 ### Failures
 
 While a scene's room has players the controller keeps trying to run it.
@@ -286,24 +306,3 @@ failures.
 The channel contracts (pod annotations, the credentials endpoint, the control
 channel, the grant format, the telemetry attributes) are in
 [multiplayer-hosting-channels.md](../../services/catalyst/docs/comms/multiplayer-hosting-channels.md).
-
-## Consequences
-
-- A scene crash, memory-limit kill or compromise affects one scene.
-- Start latency includes pod scheduling, and image pull on a new node. The
-  engine is live within half a second of its container starting. Whether a warm
-  pool is needed depends on measuring the rest with players.
-- Each controller replica keeps its start window in memory, so with two replicas
-  the effective start cap is twice the per-replica cap and a restart clears it.
-  The failure cooldown survives, on the pod.
-- A broken scene with players keeps costing one start per cooldown for as long
-  as its room has players. The retry share and the pod cap bound that cost.
-- The controller holds both the authoritative key and pod rights in the scenes
-  namespace. The single narrow endpoint, the namespace-scoped role and the
-  admission policy contain that.
-- Every pod is a distinct Pulse and LiveKit participant, and all of them reach
-  Pulse from the cluster's egress address, so Pulse's per-address limits must be
-  sized for it.
-- After a rollout several engine versions run side by side until rooms empty.
-- Hosting is gated by an allow list of realms in the controller. A realm left
-  off the list at the switchover has no server.

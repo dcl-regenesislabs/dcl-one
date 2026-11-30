@@ -18,6 +18,7 @@ import {
 } from '@explorer-core/features/map/mapApi'
 import type { EventData } from '@explorer-core/engine/protocol'
 import type { DiscoverPlace } from '@explorer-core/features/places/placesApi'
+import { donatePlaceOfListing } from '@explorer-core/features/donate/place'
 import { parcelKey, parseParcel, type Vec2 } from '@explorer-core/features/map/mapCoords'
 import type { PlaceView } from '@explorer-core/features/map/navmap'
 import { eventSchedule, eventShareLinks, placeShareLinks } from '@explorer-core/features/map/shareLinks'
@@ -228,9 +229,8 @@ export function PlaceInfo({ view, referrer, isHome, navigating, onPlaceChange, o
   // what the services last held, which a toggle that fails goes back to
   const heldVote = useRef({ user_like: place.user_like, user_dislike: place.user_dislike })
   const heldFavourite = useRef(place.user_favorite)
-  const base = parseParcel(place.base_position)
   // Shown where the host can sign a tip and the place has a creator to tip.
-  const donate = useDonate(isWorldPlace(place) || isEmptyPlace(place) || base == null ? null : { parcel: base })
+  const donate = useDonate(isEmptyPlace(place) ? null : donatePlaceOfListing(place))
 
   const world = isWorldPlace(place)
   const empty = isEmptyPlace(place)

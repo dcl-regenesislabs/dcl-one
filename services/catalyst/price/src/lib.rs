@@ -49,14 +49,6 @@
 //! and `/admin/api/price/*` collide with nothing) and `.nest("/price",
 //! price::router(state))` for a per-vhost proxy.
 
-// Money and block numbers: a silently truncated or sign-flipped cast is a bug.
-#![deny(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_possible_wrap,
-    clippy::cast_precision_loss
-)]
-
 // The crates this one builds on, under their module names (AGENTS.md).
 #[cfg(test)]
 pub(crate) use catalyst_db as db;

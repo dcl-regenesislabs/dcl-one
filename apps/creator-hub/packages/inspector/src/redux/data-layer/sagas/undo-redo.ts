@@ -14,6 +14,7 @@ import {
 } from '..';
 import type { UndoRedoResponse } from '../../../lib/data-layer/remote-data-layer';
 import { updateCanSave } from '../../app';
+import { notifySceneEdited } from '../../../lib/rpc/scene/scene-edit-notifier';
 
 const changesFiles = ({ type }: UndoRedoResponse) => type === 'file' || type === 'composite';
 
@@ -40,6 +41,7 @@ export function* undoSaga(): Generator<any, void, any> {
   const dataLayer: IDataLayer = yield call(getDataLayerInterface);
   if (!dataLayer) return;
   try {
+    yield call(notifySceneEdited);
     const response: UndoRedoResponse = yield call(dataLayer.undo, {});
 
     if (changesFiles(response)) {
@@ -58,6 +60,7 @@ export function* redoSaga(): Generator<any, void, any> {
   const dataLayer: IDataLayer = yield call(getDataLayerInterface);
   if (!dataLayer) return;
   try {
+    yield call(notifySceneEdited);
     const response: UndoRedoResponse = yield call(dataLayer.redo, {});
 
     if (changesFiles(response)) {

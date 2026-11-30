@@ -43,6 +43,7 @@ export enum Method {
   SET_CONSOLE_WINDOW_OPEN = 'set_console_window_open',
   NOTIFY_SCENE_METADATA = 'notify_scene_metadata',
   NOTIFY_READY = 'notify_ready',
+  NOTIFY_SCENE_EDITED = 'notify_scene_edited',
   RECORD_EVENTS = 'record_events',
 }
 
@@ -62,6 +63,7 @@ export type Params = {
   [Method.SET_CONSOLE_WINDOW_OPEN]: { open: boolean };
   [Method.NOTIFY_SCENE_METADATA]: { title: string; scene?: Project['scene'] };
   [Method.NOTIFY_READY]: Record<string, never>;
+  [Method.NOTIFY_SCENE_EDITED]: Record<string, never>;
   [Method.RECORD_EVENTS]: { events: RecordedEvent[] };
 };
 
@@ -84,6 +86,7 @@ export type Result = {
   [Method.SET_CONSOLE_WINDOW_OPEN]: void;
   [Method.NOTIFY_SCENE_METADATA]: void;
   [Method.NOTIFY_READY]: void;
+  [Method.NOTIFY_SCENE_EDITED]: void;
   [Method.RECORD_EVENTS]: void;
 };
 
@@ -91,6 +94,8 @@ export type SceneRpcServerCallbacks = {
   // The inspector's scene RPC server is up and can take pushes (fires again for every
   // reloaded iframe).
   onReady?: () => void;
+  // The user changed the scene; the data layer is writing it to disk.
+  onSceneEdited?: () => void;
 };
 
 /** Whether an entry of an inspector `record_events` batch is shaped like an event at all. */
@@ -108,6 +113,10 @@ export class SceneRpcServer extends RPC<Method, Params, Result> {
 
     this.handle('notify_ready', async () => {
       callbacks.onReady?.();
+    });
+
+    this.handle('notify_scene_edited', async () => {
+      callbacks.onSceneEdited?.();
     });
 
     this.handle('record_events', async ({ events }) => {

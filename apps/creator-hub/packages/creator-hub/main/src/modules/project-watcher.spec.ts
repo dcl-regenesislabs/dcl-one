@@ -8,7 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PROJECT_ASSETS_CHANGED_EVENT } from '/shared/types/ipc';
 
-import { isCatalogAsset, startProjectWatcher, stopProjectWatcher } from './project-watcher';
+import {
+  isCatalogAsset,
+  isSceneSaveFile,
+  startProjectWatcher,
+  stopProjectWatcher,
+} from './project-watcher';
 import { getWindow } from './window';
 
 vi.mock('chokidar', async importOriginal => {
@@ -69,6 +74,22 @@ describe('project-watcher isCatalogAsset', () => {
 
   it('ignores the project root itself', () => {
     expect(isCatalogAsset(ROOT, ROOT)).toBe(false);
+  });
+});
+
+describe('project-watcher isSceneSaveFile', () => {
+  it('accepts the composite the editor autosaves', () => {
+    expect(isSceneSaveFile(ROOT, under('assets/scene/main.composite'))).toBe(true);
+  });
+
+  it('accepts scene.json', () => {
+    expect(isSceneSaveFile(ROOT, under('scene.json'))).toBe(true);
+  });
+
+  it('ignores the other files of the project', () => {
+    expect(isSceneSaveFile(ROOT, under('assets/scene/entity-names.ts'))).toBe(false);
+    expect(isSceneSaveFile(ROOT, under('assets/models/tree.glb'))).toBe(false);
+    expect(isSceneSaveFile(ROOT, under('src/index.ts'))).toBe(false);
   });
 });
 

@@ -98,6 +98,13 @@ export const PROJECT_ASSETS_CHANGED_EVENT = 'project.assetsChanged';
 
 export type ProjectAssetsChangedEvent = { path: string };
 
+// The editor's own scene save reached the disk in a watched project: the composite or
+// scene.json was written. The title bar's save status turns to "saved" on it. Events for
+// every watched project arrive; filter by `path`.
+export const PROJECT_SCENE_SAVED_EVENT = 'project.sceneSaved';
+
+export type ProjectSceneSavedEvent = { path: string };
+
 // Scene-graph mutation ops (AI assistant, Phase 2) run in the inspector iframe via its
 // SceneRpc. Main pushes an op request over this channel; the renderer routes it to the
 // SceneRpcClient and answers with `ai.sceneOpResult`, correlated by `id`. `op` is the

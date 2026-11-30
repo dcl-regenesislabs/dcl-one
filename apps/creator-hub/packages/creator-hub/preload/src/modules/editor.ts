@@ -5,9 +5,11 @@ import {
   BEVY_REALM_BUILD_EVENT,
   BEVY_REALM_SUPERVISION_EVENT,
   PROJECT_ASSETS_CHANGED_EVENT,
+  PROJECT_SCENE_SAVED_EVENT,
   type BevyRealmBuildEvent,
   type BevyRealmSupervisionEvent,
   type ProjectAssetsChangedEvent,
+  type ProjectSceneSavedEvent,
 } from '/shared/types/ipc';
 import type { MobileDebugSessionInfo } from '/shared/types/ipc';
 
@@ -100,6 +102,18 @@ export function onProjectAssetsChanged(
   ipcRenderer.on(PROJECT_ASSETS_CHANGED_EVENT, handler);
   return () => {
     ipcRenderer.removeListener(PROJECT_ASSETS_CHANGED_EVENT, handler);
+  };
+}
+
+/**
+ * Subscribe to the editor's scene saves landing on disk in a watched project. Events for
+ * every watched project arrive; filter by `path`.
+ */
+export function onProjectSceneSaved(callback: (event: ProjectSceneSavedEvent) => void): () => void {
+  const handler = (_event: IpcRendererEvent, event: ProjectSceneSavedEvent) => callback(event);
+  ipcRenderer.on(PROJECT_SCENE_SAVED_EVENT, handler);
+  return () => {
+    ipcRenderer.removeListener(PROJECT_SCENE_SAVED_EVENT, handler);
   };
 }
 

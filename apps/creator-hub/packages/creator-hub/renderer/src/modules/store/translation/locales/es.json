@@ -60,6 +60,10 @@
     "realm_restarted": "La escena se detuvo inesperadamente y se recargó. Es posible que los cambios de los últimos segundos no se hayan guardado.",
     "realm_restart_failed": "No se pudo reiniciar la escena. Se intentará de nuevo.",
     "header": {
+      "save_status": {
+        "saving": "Guardando...",
+        "saved": "Todos los cambios guardados"
+      },
       "actions": {
         "code": "Código",
         "optimize": "Optimizar",

@@ -393,6 +393,8 @@ async fn add_scene(pod: &Pod, engine: &mut FakeEngine, address: Option<&str>) ->
 async fn hosts_the_scene_answers_renewals_and_exports_telemetry() {
     let pod = start(Options::default()).await;
     let mut engine = pod.engine().await;
+    // live before the scene was added is ignored (checked once add-scene arrives)
+    engine.ctl(json!({"type": "scene-live", "scene": HASH}));
     let add = add_scene(&pod, &mut engine, Some(ADDRESS)).await;
 
     let calls = pod.calls();

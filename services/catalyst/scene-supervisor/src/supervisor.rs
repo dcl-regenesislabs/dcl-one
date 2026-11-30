@@ -306,7 +306,14 @@ impl Supervisor {
                 Step::Continue
             }
             Event::SceneLive { scene } if self.ours(&scene) => {
-                tracing::info!("scene live");
+                // live only counts for the scene this supervisor added
+                if !s.added {
+                    return Step::Continue;
+                }
+                static GATE: LogGate = LogGate::new("scene_live");
+                if GATE.allow() {
+                    tracing::info!("scene live");
+                }
                 self.readiness.set(true);
                 Step::Continue
             }
@@ -323,7 +330,10 @@ impl Supervisor {
                 Step::Exit(exit::FATAL)
             }
             Event::RoomDisconnected { scene } if self.ours(&scene) => {
-                tracing::warn!("scene room disconnected; re-dialling with a fresh adapter");
+                static GATE: LogGate = LogGate::new("room_disconnected");
+                if GATE.allow() {
+                    tracing::warn!("scene room disconnected; re-dialling with a fresh adapter");
+                }
                 self.telemetry.engine_log(
                     Severity::Warn,
                     "scene room disconnected; reconnecting with a fresh adapter",
@@ -416,7 +426,10 @@ impl Supervisor {
             return;
         }
         if s.address.is_none() {
-            tracing::warn!("Pulse grant asked for, but the engine reported no session address");
+            static GATE: LogGate = LogGate::new("grant_without_address");
+            if GATE.allow() {
+                tracing::warn!("Pulse grant asked for, but the engine reported no session address");
+            }
             return;
         }
         let in_window = s

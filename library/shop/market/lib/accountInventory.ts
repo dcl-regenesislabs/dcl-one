@@ -3,11 +3,10 @@
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
-import { type ShopClient } from "@shop/api/shop";
-import { catalogCategoryParams } from "@shop/discovery/lib/categories";
-import type { Gender } from "@shop/discovery/lib/catalogItem";
-import { toMyAsset, type MyAsset } from "../../lib/api";
-import { shopClient } from "../../../api/host";
+import { type ShopClient } from "../../api/shop";
+import { catalogCategoryParams } from "../../discovery/lib/categories";
+import type { Gender } from "../../discovery/lib/catalogItem";
+import { toMyAsset, type MyAsset } from "./api";
 
 export type AccountNft = MyAsset & {
   wearableCategory?: string;
@@ -101,7 +100,7 @@ type AccountNftsQuery = {
   rarities?: string[];
 };
 
-export async function fetchAccountNfts(address: string, q: AccountNftsQuery, c: ShopClient = shopClient()): Promise<{ assets: AccountNft[]; total: number }> {
+export async function fetchAccountNfts(c: ShopClient, address: string, q: AccountNftsQuery): Promise<{ assets: AccountNft[]; total: number }> {
   const addr = address.toLowerCase();
   const query: Record<string, string | number | string[] | undefined> = {
     first: q.first,

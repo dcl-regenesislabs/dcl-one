@@ -12,7 +12,8 @@ import { shopPath } from "../../routes";
 import { useShopWallet } from "../../wallet/context";
 import { EnsureQueryClient, formatDate, LoadFailure, Loading, ManaAmount, shortAddr } from "../../market/components/kit";
 import { useMarketplace, useMarketplaceAccess } from "../../market/access";
-import { fetchOpenOrderById } from "../../market/lib/api";
+import { shopClient } from "../../api/host";
+import { fetchOpenOrderById } from "@shop/market/lib/api";
 import CreatorSales from "../components/CreatorSales";
 import ImportListings from "../components/ImportListings";
 import { IssueForm } from "../components/IssueModal";
@@ -318,7 +319,7 @@ function OrderFromLink({ address }: { address: string }) {
     if (!orderId || access !== "on") return;
     let live = true;
     setState("looking");
-    fetchOpenOrderById(address, orderId).then(
+    fetchOpenOrderById(shopClient(), address, orderId).then(
       (order) => {
         if (!live) return;
         if (order?.tokenId) navigate(shopPath("tokenCancel", { contractAddress: order.contractAddress.toLowerCase(), tokenId: order.tokenId }), { replace: true });

@@ -17,7 +17,8 @@ import { EnsureQueryClient, LoadFailure } from "../components/kit";
 import AccountBanner from "./account/AccountBanner";
 import AccountSidebar from "./account/AccountSidebar";
 import NftCard from "./account/NftCard";
-import { fetchAccountNfts, isWearableSection, parseSection, sortOptions, wearableCategoriesOf, type AccountNft, type AssetType, type Section } from "./account/api";
+import { shopClient } from "../../api/host";
+import { fetchAccountNfts, isWearableSection, parseSection, sortOptions, wearableCategoriesOf, type AccountNft, type AssetType, type Section } from "@shop/market/lib/accountInventory";
 import { shopReads } from "../../discovery/reads";
 import "./account/account.css";
 
@@ -56,7 +57,7 @@ function useAccountBrowse(address: string, b: Browse) {
         }, shopReads());
         return { kind: "item", items: res.items, total: res.total };
       }
-      const res = await fetchAccountNfts(address, {
+      const res = await fetchAccountNfts(shopClient(), address, {
         section: b.section,
         first: PAGE_SIZE,
         skip: pageParam,

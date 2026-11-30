@@ -25,8 +25,8 @@ import { isEstateListingAffectedByUpgrade } from "../../land/estate";
 import { dateText, epochMs, manaText } from "../../land/format";
 import { distanceText, estateProximity, parcelProximity, proximityIndex, type Proximity } from "../../land/proximity";
 import { canBeClaimed, fetchRentalListings, hasRentalEnded, isOwnedBy, isRentalExecuted, isRentalOpen, maxPriceOfPeriods, rentalEndDate, type RentalListing } from "../../land/rentals";
-import { fetchBidsByAsset } from "../../market/lib/api";
-import type { Bid, Sale } from "../../market/lib/api";
+import { fetchBidsByAsset } from "@shop/market/lib/api";
+import type { Bid, Sale } from "@shop/market/lib/api";
 import { fetchTiles, type Tiles } from "../../land/tiles";
 import { sameAddress, shortAddress } from "@shop/model/address";
 import { parseManaWei, type ManaWei } from "@shop/model/money";
@@ -778,7 +778,7 @@ function RentalHistory({ contractAddress, tokenId }: { contractAddress: string; 
 }
 
 function BidList({ contractAddress, tokenId, account }: { contractAddress: string; tokenId: string; account: string | null }) {
-  const bids = useShopQuery(["land-bids", contractAddress, tokenId], () => fetchBidsByAsset({ contractAddress, tokenId }, { status: "open" }));
+  const bids = useShopQuery(["land-bids", contractAddress, tokenId], () => fetchBidsByAsset(shopClient(), { contractAddress, tokenId }, { status: "open" }));
   const rows: Bid[] = bids.data?.results ?? [];
   if (!rows.length) return null;
   const params = { contractAddress, tokenId };

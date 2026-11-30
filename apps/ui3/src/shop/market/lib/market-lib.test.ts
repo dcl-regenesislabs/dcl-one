@@ -4,7 +4,7 @@ import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
 import { LISTS, MANA, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS, MADE_BIDS, SALES, list } from "../fixtures";
 import { fakeShop } from "../testing";
-import { dataUnavailable, fetchBidsByAddress, fetchMyAssets, fetchOwnedToken, fetchUserSales, fetchVolume, fetchRankings } from "./api";
+import { dataUnavailable, fetchBidsByAddress, fetchMyAssets, fetchOwnedToken, fetchUserSales, fetchVolume, fetchRankings } from "@shop/market/lib/api";
 import {
   bulkPick,
   canEditList,
@@ -135,7 +135,7 @@ describe("favorites and lists over /shop-api", () => {
 describe("owned assets and sales", () => {
   it("maps an owned token's open listing to its signed MANA price, never a credit price", async () => {
     const shop = fakeShop([{ method: "GET", path: /^\/v1\/nfts$/, reply: () => ({ body: { data: OWNED_WEARABLES, total: 3 } }) }]);
-    const { assets, total } = await fetchMyAssets(BOOK.buyer, { category: "wearable", onlyOnSale: true, rarities: ["rare"] }, shop.client);
+    const { assets, total } = await fetchMyAssets(shop.client, BOOK.buyer, { category: "wearable", onlyOnSale: true, rarities: ["rare"] });
     expect(total).toBe(3);
     expect(assets[0]!.listing?.price).toEqual({ kind: "mana", wei: BigInt(MANA("12.5")) });
     expect(assets[0]).not.toHaveProperty("listingPrice");
@@ -147,9 +147,9 @@ describe("owned assets and sales", () => {
 
   it("claims ownership only of the exact token the owner holds", async () => {
     const shop = fakeShop([{ method: "GET", path: /^\/v1\/nfts$/, reply: ({ url }) => ({ body: { data: url.searchParams.get("tokenId") === "42" ? OWNED_NAMES : [], total: 1 } }) }]);
-    expect(await fetchOwnedToken(BOOK.buyer, BOOK.registrar.contract, "42", shop.client)).toMatchObject({ tokenId: "42", category: "ens" });
-    expect(await fetchOwnedToken(BOOK.reseller, BOOK.registrar.contract, "42", shop.client)).toBeNull();
-    expect(await fetchOwnedToken(BOOK.buyer, BOOK.registrar.contract, "43", shop.client)).toBeNull();
+    expect(await fetchOwnedToken(shop.client, BOOK.buyer, BOOK.registrar.contract, "42")).toMatchObject({ tokenId: "42", category: "ens" });
+    expect(await fetchOwnedToken(shop.client, BOOK.reseller, BOOK.registrar.contract, "42")).toBeNull();
+    expect(await fetchOwnedToken(shop.client, BOOK.buyer, BOOK.registrar.contract, "43")).toBeNull();
   });
 
   it("reads sales by role and bids made and received", async () => {
@@ -161,10 +161,10 @@ describe("owned assets and sales", () => {
         reply: ({ url }) => ({ body: { ok: true, data: { results: url.searchParams.get("bidder") ? MADE_BIDS : RECEIVED_BIDS, total: 2, page: 0, pages: 1, limit: 1000 } } }),
       },
     ]);
-    const sales = await fetchUserSales(BOOK.creator, { role: "seller" }, shop.client);
+    const sales = await fetchUserSales(shop.client, BOOK.creator, { role: "seller" });
     expect(sales.items[0]!.manaWei).toBe(BigInt(MANA(3)));
     expect(shop.requests[0]!.url.searchParams.get("seller")).toBe(BOOK.creator);
-    const bids = await fetchBidsByAddress(BOOK.buyer, shop.client);
+    const bids = await fetchBidsByAddress(shop.client, BOOK.buyer);
     expect(bids.received).toHaveLength(2);
     expect(bids.made).toHaveLength(1);
   });
@@ -174,9 +174,9 @@ describe("owned assets and sales", () => {
       { method: "GET", path: /^\/v1\/volume\/all$/, reply: () => ({ status: 503, body: { error: "Service Unavailable", message: "timeframe all needs the nft indexer", source: "nft-indexer" } }) },
       { method: "GET", path: /^\/v1\/rankings\/creators\/week$/, reply: () => ({ body: { data: [{ id: BOOK.creator, sales: 1, earned: "1", collections: 1, uniqueCollectors: 1 }] } }) },
     ]);
-    const err = await fetchVolume("all", shop.client).catch((e: unknown) => e);
+    const err = await fetchVolume(shop.client, "all").catch((e: unknown) => e);
     expect(dataUnavailable(err)).toEqual({ source: "nft-indexer", message: "timeframe all needs the nft indexer", configure: null });
-    expect(await fetchRankings("creators", "week", {}, shop.client)).toHaveLength(1);
+    expect(await fetchRankings(shop.client, "creators", "week", {})).toHaveLength(1);
     expect(shop.requests[1]!.url.searchParams.get("first")).toBe("5");
   });
 });

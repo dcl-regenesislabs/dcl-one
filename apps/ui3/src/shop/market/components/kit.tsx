@@ -12,7 +12,7 @@ import { chainLabel, isPolygon } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { useShopWallet } from "../../wallet/context";
 import { isWrongNetworkError } from "../../wallet/chain";
-import { dataUnavailable } from "../lib/api";
+import { dataUnavailable } from "@shop/market/lib/api";
 import { declined, isTxPending, isTxReverted } from "../lib/tx";
 import "../market.css";
 

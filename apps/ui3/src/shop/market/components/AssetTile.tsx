@@ -8,7 +8,7 @@ import { Link } from "react-router";
 
 import { ShopThumbnailImage } from "@dcl/one-ui";
 import { shopPath } from "../../routes";
-import type { MyAsset } from "../lib/api";
+import type { MyAsset } from "@shop/market/lib/api";
 import { ManaAmount, manaNetworkOf } from "./kit";
 
 export function listingLabel(asset: Pick<MyAsset, "listing" | "chainId">): ReactNode {

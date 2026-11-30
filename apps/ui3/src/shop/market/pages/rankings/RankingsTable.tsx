@@ -17,7 +17,7 @@ import { useManaRate } from "../../../credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
 import { formatMana, parseManaWei } from "@shop/model/money";
 import { shopPath } from "../../../routes";
-import { fetchRankings, type AnalyticsTimeframe, type CollectorRank, type CreatorRank, type ItemRank, type RankingEntity, type RankingsSortBy } from "../../lib/api";
+import { fetchRankings, type AnalyticsTimeframe, type CollectorRank, type CreatorRank, type ItemRank, type RankingEntity, type RankingsSortBy } from "@shop/market/lib/api";
 import type { CatalogItem } from "@catalyst-api/market/CatalogItem";
 import { toFavoriteItem, type FavoriteItem } from "../../lib/catalog";
 import { LoadFailure, Loading } from "../../components/kit";
@@ -394,7 +394,7 @@ function TableHeader({ entity }: { entity: RankingEntity }) {
 type RankingsData = { kind: "items"; rows: ItemRow[] } | { kind: "creators"; rows: CreatorRank[] } | { kind: "collectors"; rows: CollectorRank[] };
 
 async function loadRankings(entity: RankingEntity, timeframe: AnalyticsTimeframe, filters: Filters): Promise<RankingsData> {
-  const rows = await fetchRankings(entity, timeframe, { ...filters, first: 5 });
+  const rows = await fetchRankings(shopClient(), entity, timeframe, { ...filters, first: 5 });
   if (entity === "creators") return { kind: "creators", rows: rows as CreatorRank[] };
   if (entity === "collectors") return { kind: "collectors", rows: rows as CollectorRank[] };
   const items = (rows as ItemRank[]).filter((r) => /^\d+$/.test(r.id.split("-")[1] ?? ""));

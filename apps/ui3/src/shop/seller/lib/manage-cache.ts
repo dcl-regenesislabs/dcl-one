@@ -6,7 +6,7 @@
 
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 
-import type { ListingPrice, MyAsset } from "../../market/lib/api";
+import type { ListingPrice, MyAsset } from "@shop/market/lib/api";
 
 export type ManageTarget = { address?: string; contractAddress: string; tokenId?: string };
 

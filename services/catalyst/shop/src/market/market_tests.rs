@@ -12,6 +12,7 @@
     reason = "test fixtures use small literal values"
 )]
 
+mod cutover;
 mod nft_listings;
 mod owners;
 

@@ -3766,6 +3766,27 @@ means there are no matching providers. The index exposes on-chain slot
 availability as the maximum less consumed slots. Publish reservations and
 submission state still belong to the service that processes the submission.
 
+`GET /lambdas/third-party-integrations` lists approved providers.
+`GET /lambdas/third-party-integrations/providers/{id}` reads one
+provider and includes its decimal slot counters, including for an unapproved
+provider. Both routes use the API reader's served chain from `ETH_NETWORK`
+to select the native Polygon registry on chain 137. Without a configured
+registry subgraph, a disabled index, unavailable publication or database
+query error returns `503 third-party-registry-index` with `Retry-After: 60`.
+A configured `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` can serve either read
+when native data is unavailable. The by-ID route asks the subgraph for the
+requested ID and calculates available slots from its two unsigned decimal
+counters. A failed read or invalid counter from the subgraph returns 502.
+The native response reports the registry's approval flag. The fallback
+reports the subgraph's `isApproved` field, which is false on provider
+creation while the root is empty.
+[Subgraph provider mapping](https://github.com/decentraland/tpr-graph/blob/53b3e068b02a9f26031c904c8b5821c80b8684e7/src/modules/ThirdParty/index.ts).
+
+A current registry with no approved providers returns `200 {"data":[]}` on
+the list. A registry with no matching ID returns 404 on the by-ID route.
+Sepolia/Amoy uses the same empty and missing responses when no registry
+subgraph is configured.
+
 ## Collections index
 
 The Polygon `collections` walk (`MARKETPLACE_COLLECTIONS_INDEX_ENABLED`, enabled

@@ -25,7 +25,8 @@ const CLIPS: Record<UiSound, Clip> = {
   chatEmoji: clip('chat_swish_in.wav'),
   buttonPress: clip('button_press.wav'),
   buttonHover: clip('button_hover.wav'),
-  buttonClose: clip('button_close.wav', 0.7, 0)
+  buttonClose: clip('button_close.wav', 0.7, 0),
+  giftPopup: clip('gift_popup.mp3', 1, 0)
 }
 
 export function registerUiSound(ctx: Ctx): void {

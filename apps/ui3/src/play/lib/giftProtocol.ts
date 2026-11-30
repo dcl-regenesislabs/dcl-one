@@ -4,7 +4,7 @@
 // recipient's profile on its own, and shows the transfer's progress, success and error over the app. Nothing that
 // signs crosses from the HUD: parseGiftRequest admits the recipient and the token only.
 
-import type { GiftRequest, PendingGift } from '@explorer-core/hostContract'
+import type { GiftRequest, GiftTransferState, PendingGift } from '@explorer-core/hostContract'
 
 export const GIFT_PROTOCOL = 1
 
@@ -16,8 +16,10 @@ export const GIFT_METHODS = {
   open: 'gift.open'
 } as const
 
-/** The message the shell posts when a gift is sent. */
+/** The message the shell posts as a transfer the player confirmed starts and as it ends. */
 export const GIFT_EVENT = 'bevy-shell:gift'
+
+const GIFT_STATES: readonly GiftTransferState[] = ['started', 'sent', 'failed', 'cancelled']
 
 /** The code `gift.open` answers with when this session may not gift here. */
 export const GIFT_UNAVAILABLE = 'gift.unavailable'
@@ -36,11 +38,11 @@ export interface GiftOpenRequest extends GiftRequest {
   transferredAt: number
 }
 
-/** What the shell posts when a gift has been sent. */
+/** What the shell posts for a token's transfer: SEND GIFT pressed, then how it went. */
 export interface GiftEvent extends PendingGift {
   type: typeof GIFT_EVENT
   v: typeof GIFT_PROTOCOL
-  state: 'sent'
+  state: GiftTransferState
 }
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/
@@ -86,8 +88,8 @@ export function parsePendingGifts(value: unknown): PendingGift[] {
   return p.pending.map(parsePendingGift).filter((g): g is PendingGift => g != null)
 }
 
-/** Whether a posted message is the shell's "gift sent". */
+/** Whether a posted message is the shell's word on a transfer, in a state this HUD knows. */
 export function isGiftEvent(value: unknown): value is GiftEvent {
   const p = object(value)
-  return p != null && p.type === GIFT_EVENT && p.v === GIFT_PROTOCOL && p.state === 'sent' && parsePendingGift(p) != null
+  return p != null && p.type === GIFT_EVENT && p.v === GIFT_PROTOCOL && GIFT_STATES.includes(p.state as GiftTransferState) && parsePendingGift(p) != null
 }

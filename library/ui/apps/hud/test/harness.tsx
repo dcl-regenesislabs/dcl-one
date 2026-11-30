@@ -199,6 +199,7 @@ export const fakeProfileState = (over: Partial<ProfileState> = {}): ProfileState
 export function fakeSession(): EngineSession {
   return {
     phase: 'world',
+    playSound: vi.fn(),
     playerReady: true,
     lobbyStageReady: false,
     signinStageReady: false,

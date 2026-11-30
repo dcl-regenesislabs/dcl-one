@@ -10,32 +10,36 @@ use crate::renderer_context::RendererSceneContext;
 
 const MIB: f64 = 1024.0 * 1024.0;
 
-pub(super) fn register(app: &mut App) {
-    app.add_console_command::<SceneHostsCommand, _>(scene_hosts)
-        .add_preview_console_command::<EndSceneHostCommand, _>(end_scene_host)
-        .add_preview_debug_inputs(DebugSection {
-            title: "Scene hosts",
-            query: "/scene_hosts",
-            fields: &[
-                ("Placement", "placement"),
-                ("Running hosts", "running"),
-                ("Hosts", "hosts"),
-                ("Lost hosts since start", "lost"),
-                ("Messages rejected from hosts since start", "rejected"),
-                ("Memory cap per host (MiB)", "memoryCapMiB"),
-            ],
-            actions: &[],
-            inputs: &[DebugInput {
-                label: "End the host with process id",
-                field: "",
-                command: "/scene_host_end {value}",
-                kind: DebugInputKind::Number {
-                    min: 1.0,
-                    max: u32::MAX as f64,
-                    step: 1.0,
-                },
-            }],
-        });
+pub(super) struct SceneHostPanelPlugin;
+
+impl Plugin for SceneHostPanelPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_console_command::<SceneHostsCommand, _>(scene_hosts)
+            .add_preview_console_command::<EndSceneHostCommand, _>(end_scene_host)
+            .add_preview_debug_inputs(DebugSection {
+                title: "Scene hosts",
+                query: "/scene_hosts",
+                fields: &[
+                    ("Placement", "placement"),
+                    ("Running hosts", "running"),
+                    ("Hosts", "hosts"),
+                    ("Lost hosts since start", "lost"),
+                    ("Messages rejected from hosts since start", "rejected"),
+                    ("Memory cap per host (MiB)", "memoryCapMiB"),
+                ],
+                actions: &[],
+                inputs: &[DebugInput {
+                    label: "End the host with process id",
+                    field: "",
+                    command: "/scene_host_end {value}",
+                    kind: DebugInputKind::Number {
+                        min: 1.0,
+                        max: u32::MAX as f64,
+                        step: 1.0,
+                    },
+                }],
+            });
+    }
 }
 
 /// List the scene host processes: placement, each host's process, state, scenes and resident

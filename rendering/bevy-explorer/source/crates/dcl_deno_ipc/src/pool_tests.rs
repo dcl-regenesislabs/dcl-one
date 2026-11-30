@@ -576,7 +576,7 @@ async fn per_scene_hosts_start_with_a_filtered_environment() {
     assert!(!env
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("PATH")));
-    assert_eq!(per_scene_host.command.args[1..], ["--v8-threads", "2"]);
+    assert_eq!(per_scene_host.command.args.len(), 1);
 }
 
 #[test]

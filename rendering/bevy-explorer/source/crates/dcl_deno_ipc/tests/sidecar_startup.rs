@@ -12,16 +12,13 @@ fn sidecar_reports_a_missing_socket_argument() {
 }
 
 #[test]
-fn sidecar_rejects_a_zero_v8_thread_count() {
+fn sidecar_rejects_unknown_arguments() {
     let output = Command::new(env!("CARGO_BIN_EXE_dcl_deno_ipc"))
-        .args(["unused-socket", "--v8-threads", "0"])
+        .args(["unused-socket", "--unknown"])
         .output()
         .expect("failed to start the scene sidecar");
 
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("--v8-threads takes a positive count"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("unknown argument --unknown"), "{stderr}");
 }

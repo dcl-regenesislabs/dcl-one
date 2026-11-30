@@ -49,8 +49,6 @@ const ALL_HOSTS_LOG_LINES_PER_SECOND: u32 = 1000;
 const RETIRE_POLL: Duration = Duration::from_millis(250);
 // how often the resident memory of per-scene hosts is sampled
 const MEMORY_SAMPLE_PERIOD: Duration = Duration::from_secs(2);
-// V8's worker pool in a per-scene host, which runs one isolate
-const PER_SCENE_V8_THREADS: u32 = 2;
 /// The environment a per-scene host is started with: what the scene host and the libraries it
 /// links read (logging, the scene log budget, temporary files, TLS roots, HTTP proxies, the time
 /// zone and locale).
@@ -278,13 +276,9 @@ impl HostCommand {
         if cfg!(windows) {
             program.set_extension("exe");
         }
-        let mut args = vec![endpoint.into()];
+        let args = vec![endpoint.into()];
         let mut env = None;
         if placement == Placement::PerScene {
-            args.extend([
-                "--v8-threads".into(),
-                PER_SCENE_V8_THREADS.to_string().into(),
-            ]);
             let inherited =
                 std::env::vars_os().filter(|(name, _)| scene_host_env_allows(name, true));
             env = Some(inherited.collect());

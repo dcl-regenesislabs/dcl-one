@@ -485,7 +485,7 @@ impl Plugin for SceneRunnerPlugin {
         app.add_plugins(SceneUtilPlugin);
         // with or without rendering: per-scene hosts run only in the headless engine
         #[cfg(not(target_arch = "wasm32"))]
-        scene_host_panel::register(app);
+        app.add_plugins(scene_host_panel::SceneHostPanelPlugin);
         if app.world().get_resource::<NoRenderApp>().is_none() {
             app.add_systems(Update, scene_traffic::track_parcel.in_set(SceneSets::Input));
             app.add_plugins(debug_panel::SceneDebugPanelPlugin);

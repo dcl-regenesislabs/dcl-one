@@ -50,9 +50,9 @@ connection, `protocol` when the engine ended it over a message or because it rea
 engine sent for 10 seconds, `memory` when it went over `--scene-host-memory-mb`, and `spawn` when
 it could not be started. The engine exits with status 1 only after three host starts in a row
 fail while no other host is running. A removed scene's host process is ended once the scene's
-5-second kill grace period is over, and reported to nobody. A per-scene host starts with a fixed
-pool of two V8 worker threads and an environment holding only the variables it reads (logging,
-the scene log budget, temporary files, TLS roots, HTTP proxies, time zone and locale); on Linux
+5-second kill grace period is over, and reported to nobody. A per-scene host starts with an environment
+holding the variables it reads (logging, the scene log budget, temporary files, TLS roots, HTTP proxies,
+time zone, locale and scene storage paths). On Linux
 it is killed when the engine exits, and the kernel's out-of-memory killer picks a host before the
 engine. With the default `shared`, losing the one host process exits
 the engine with status 1, as before. The `starting` event names the mode in `sceneHosts`.

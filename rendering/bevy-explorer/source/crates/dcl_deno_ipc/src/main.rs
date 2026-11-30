@@ -50,16 +50,8 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let name_str = args.next().expect("No socket name provided");
     let name = name_str.to_fs_name::<GenericFilePath>()?;
-    let mut v8_threads = None;
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--v8-threads" => {
-                let threads = args.next().and_then(|n| n.parse::<u32>().ok());
-                let threads = threads.filter(|n| *n > 0);
-                v8_threads = Some(threads.expect("--v8-threads takes a positive count"));
-            }
-            _ => panic!("unknown argument {arg}"),
-        }
+    if let Some(arg) = args.next() {
+        panic!("unknown argument {arg}");
     }
 
     // connect ipc stream
@@ -68,7 +60,7 @@ fn main() -> Result<()> {
     let (recv_half, send_half) = stream.split();
 
     // init engine
-    dcl_deno::init_runtime(v8_threads);
+    dcl_deno::init_runtime();
 
     // init context
     let (close_sx, close_rx) = tokio::sync::mpsc::unbounded_channel();

@@ -5,7 +5,7 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router";
 import { rarityDescription } from "@shop/discovery/lib/rarity";
-import { ShopCard, useShopQuery, useThumbnailPublicBase } from "@dcl/one-ui";
+import { ShopCard, ShopCardFavorite, ShopCreatorBadge, useShopQuery, useThumbnailPublicBase } from "@dcl/one-ui";
 
 import { CardLink, DetailItem } from "./CardLink";
 import { shopCartDrawer } from "@shop/cart/drawer";
@@ -121,25 +121,7 @@ function CardFav({ item }: { item: CatalogItem }) {
       setBusy(false);
     }
   };
-  return (
-    <button
-      type="button"
-      className="shop-card__fav"
-      data-on={faved || undefined}
-      data-count={count !== undefined ? count : undefined}
-      data-testid="card-fav"
-      aria-pressed={faved}
-      aria-label={label}
-      onClick={(e) => void toggle(e)}
-    >
-      <Icon name={faved ? "heart-solid" : "heart"} size={16} />
-      {count !== undefined ? (
-        <span className="shop-card__favcount" data-testid="card-fav-count">
-          {count.toLocaleString("en-US")}
-        </span>
-      ) : null}
-    </button>
-  );
+  return <ShopCardFavorite saved={faved} count={count} label={label} testId="card-fav" onClick={toggle} />;
 }
 
 // Held blank while the profile loads, so a fresh grid does not flash every creator's address first; a feed that
@@ -159,44 +141,11 @@ export function CardCreator({
   const { profile, loading } = carried
     ? { profile: { name: carried.name, picture: hydrated && carried.face ? sameOriginContentUrl(carried.face) : null }, loading: false }
     : asked;
-  const [broken, setBroken] = useState(false);
   const face = profile?.picture ?? null;
-  useEffect(() => setBroken(false), [face]);
   if (loading && !name) return <span className="shop-card__sub">&nbsp;</span>;
   const own = profile?.name?.trim();
   const shown = name || (own ? own.charAt(0).toUpperCase() + own.slice(1) : shortAddress(address));
-  return (
-    <span className="shop-creator" data-testid="creator">
-      {face && !broken ? (
-        <img
-          className="shop-creator__ava"
-          data-avatar
-          data-testid="creator-ava"
-          src={face}
-          alt=""
-          loading="lazy"
-          onError={() => setBroken(true)}
-        />
-      ) : (
-        <span
-          className="shop-creator__ava"
-          data-avatar
-          data-letter
-          data-testid="creator-ava-letter"
-          style={{ backgroundColor: addressAvatarColor(address) }}
-          aria-hidden
-        >
-          {avatarInitial(name || own, address)}
-        </span>
-      )}
-      <span className="shop-creator__name" data-testid="creator-name">
-        <span data-testid="creator-display" aria-hidden>
-          {shown}
-        </span>
-        <span className="shop-sr">{t("search.byCreator", { name: shown })}</span>
-      </span>
-    </span>
-  );
+  return <ShopCreatorBadge size="card" name={shown} picture={face} fallback={{initial: avatarInitial(name || own, address), color: addressAvatarColor(address)}} accessibleLabel={t("search.byCreator", {name: shown})}/>;
 }
 
 export default function AssetCard({ item, mode = "shop", source = "grid", position, creatorName }: AssetCardProps) {

@@ -5,7 +5,7 @@
 import { useEffect, useState, type CSSProperties, type MouseEvent } from "react";
 import { Link } from "react-router";
 
-import { shopCartDrawer } from "../../cart/drawer";
+import { shopCartDrawer } from "@shop/cart/drawer";
 import { cartLineId, shopCart, useCart } from "../../cart/store";
 import { fetchCatalogByIds } from "../../market/lib/catalog";
 import { favoriteKey, fetchFavoriteStats } from "../../market/lib/favorites";

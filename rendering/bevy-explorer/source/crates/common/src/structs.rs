@@ -2827,6 +2827,15 @@ mod tests {
     use super::*;
     use crate::inputs::CommonInputAction;
 
+    /// `--autopilot-walk-to` fails the run on these instead of standing still
+    #[test]
+    fn a_parcel_argument_needs_two_integers() {
+        assert_eq!(IVec2Arg::from_str("-3,5").unwrap().0, IVec2::new(-3, 5));
+        for bad in ["3", "3,", "a,", "a,5", ""] {
+            assert!(IVec2Arg::from_str(bad).is_err(), "{bad}");
+        }
+    }
+
     /// the removed `cel_shading` field in a saved config must not stop it loading
     #[test]
     fn old_config_with_cel_shading_still_loads() {

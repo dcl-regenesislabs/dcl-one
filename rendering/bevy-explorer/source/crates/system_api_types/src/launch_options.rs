@@ -137,6 +137,24 @@ pub struct ClientOptions {
     #[arg(long, help_heading = DEBUG)]
     pub autopilot: bool,
 
+    /// Benchmark walk-in (`autopilot` with a CSV): once measuring starts, walk from where the run
+    /// arrived to the centre of this parcel at 6 m/s, then stand there; the scenes on the way
+    /// load during play, with no loading screen. Without it the run stands at spawn
+    #[arg(
+        long,
+        value_name = "x,y",
+        allow_hyphen_values = true,
+        help_heading = DEBUG
+    )]
+    pub autopilot_walk_to: Option<String>,
+
+    /// Benchmark crowd (`autopilot` with a CSV): once measuring starts, spawn this many demo
+    /// avatars (1 to 1024), the same looks every run, in a grid in front of where the player faces,
+    /// with the Max Avatars cap lifted for the session, so every avatar in the realm is shown; the
+    /// measured time includes building them
+    #[arg(long, value_name = "n", value_parser = parse_crowd, help_heading = DEBUG)]
+    pub autopilot_avatars: Option<usize>,
+
     /// Embedded in a scene editor (creator hub). Set by editor front-ends.
     #[arg(long, help_heading = HOST)]
     pub editor: bool,
@@ -169,6 +187,30 @@ pub struct ClientOptions {
     #[arg(hide = true, value_name = "decentraland://…")]
     #[serde(skip)]
     pub deep_link: Option<String>,
+}
+
+/// The most demo avatars `--autopilot-avatars` spawns, and the ceiling of the avatar crate's demo
+/// population (`MAX_DEMOS`): enough to find where frame time breaks down, well past the Max
+/// Avatars setting's range (1 to 100).
+pub const AUTOPILOT_MAX_AVATARS: usize = 1024;
+
+/// A crowd of 1 to [`AUTOPILOT_MAX_AVATARS`] avatars.
+pub fn crowd(count: usize) -> Result<usize, String> {
+    if (1..=AUTOPILOT_MAX_AVATARS).contains(&count) {
+        Ok(count)
+    } else {
+        Err(format!(
+            "expected 1 to {AUTOPILOT_MAX_AVATARS} avatars, got {count}"
+        ))
+    }
+}
+
+/// `--autopilot-avatars`'s check: a [`crowd`].
+fn parse_crowd(value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .map_err(|_| format!("expected a number of avatars, got '{value}'"))
+        .and_then(crowd)
 }
 
 /// The web page's `engine_run` options: both structs as ONE flat object, which is also what the
@@ -215,6 +257,7 @@ impl EngineRunOptions {
             &mut self.launch.gateway,
             &mut self.launch.portables,
             &mut self.client.system_scene,
+            &mut self.client.autopilot_walk_to,
             &mut self.client.imposter_source,
             &mut self.client.bevy_variants,
             &mut self.client.session_id,
@@ -278,6 +321,38 @@ mod tests {
         // most of Genesis City is negative, and the value arrives as its own argv entry
         let cli = Cli::try_parse_from(["x", "--position", "-125,-96"]).unwrap();
         assert_eq!(cli.launch.position.as_deref(), Some("-125,-96"));
+    }
+
+    #[test]
+    fn the_walk_target_takes_a_negative_x() {
+        let cli = Cli::try_parse_from(["x", "--autopilot-walk-to", "-3,5"]).unwrap();
+        assert_eq!(cli.client.autopilot_walk_to.as_deref(), Some("-3,5"));
+    }
+
+    #[test]
+    fn the_crowd_is_1_to_1024_avatars() {
+        let cli = Cli::try_parse_from(["x", "--autopilot-avatars", "1024"]).unwrap();
+        assert_eq!(cli.client.autopilot_avatars, Some(AUTOPILOT_MAX_AVATARS));
+        for bad in ["0", "1025", "-1", "many"] {
+            assert!(parse_crowd(bad).is_err(), "{bad}");
+            assert!(
+                !bad.parse().is_ok_and(|count| crowd(count).is_ok()),
+                "{bad}"
+            );
+            assert!(
+                Cli::try_parse_from(["x", "--autopilot-avatars", bad]).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_crowd_arrives_from_the_web_as_a_number() {
+        let options =
+            EngineRunOptions::from_json(r#"{"autopilotAvatars": 200, "autopilotWalkTo": "0,2"}"#)
+                .unwrap();
+        assert_eq!(options.client.autopilot_avatars, Some(200));
+        assert_eq!(options.client.autopilot_walk_to.as_deref(), Some("0,2"));
     }
 
     #[test]

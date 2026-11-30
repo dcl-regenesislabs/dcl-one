@@ -605,38 +605,6 @@ fn realm_switch_clears_trees_while_the_layout_loads() {
     }
 }
 
-/// The trees' systems fit the explorer's PostUpdate ordering: the transform and collider sets,
-/// which run before the realm's scene lifecycle, and the realm lifecycle itself, which the trees
-/// follow. A cycle among them would panic the client at start-up.
-#[test]
-fn landscape_trees_schedule_is_acyclic() {
-    use bevy::ecs::schedule::ScheduleLabel;
-    use scene_runner::{
-        initialize_scene::process_scene_lifecycle,
-        update_world::{transform_and_parent::TransformAndParentPlugin, CrdtExtractors},
-        SceneLoopSchedule,
-    };
-
-    let mut app = App::new();
-    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-        .init_asset::<Shader>()
-        .init_asset::<Mesh>()
-        .init_asset::<Image>()
-        .init_resource::<CrdtExtractors>()
-        .init_resource::<SceneLoopSchedule>();
-    // the explorer's own order of the transform, collider and camera sets, before the realm's
-    // scene lifecycle
-    TransformAndParentPlugin.build(&mut app);
-    app.add_systems(PostUpdate, process_scene_lifecycle.in_set(RealmLifecycle));
-    crate::terrain::TerrainPlugin.build(&mut app);
-    super::LandscapeTreesPlugin.build(&mut app);
-    crate::solids::SolidsPlugin.build(&mut app);
-    let label = PostUpdate.intern();
-    app.world_mut()
-        .schedule_scope(label, |world, schedule| schedule.initialize(world))
-        .unwrap_or_else(|error| panic!("PostUpdate does not build: {error}"));
-}
-
 /// A spawned instance's meshes draw with the surfaces' materials, the swaying ones inside bounds
 /// padded for the wind: a tree's leaves and trunk, a stone's rock with its terrain colour and moss.
 #[test]

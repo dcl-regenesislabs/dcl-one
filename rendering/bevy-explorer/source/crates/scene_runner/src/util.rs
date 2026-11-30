@@ -374,33 +374,65 @@ fn handle_preview_command(
     mut live_scenes: ResMut<LiveScenes>,
     scenes: Query<&RendererSceneContext>,
     mut toaster: Toaster,
+    ipfs_as: IpfsAssetServer,
 ) {
     for command in events.read() {
         match command {
-            PreviewCommand::ReloadScene { hash }
-            // TODO properly handle model commands
-            | PreviewCommand::ReloadModel {
-                hash: _,
-                src: _,
-                scene_id: hash,
-            }
-            | PreviewCommand::RemoveModel {
-                hash: _,
-                src: _,
-                scene_id: hash,
-            } => {
-                if let Some(ctx) = live_scenes
-                    .scenes
-                    .get(hash)
-                    .and_then(|e| scenes.get(*e).ok())
-                {
-                    if ctx.inspected {
-                        toaster.add_toast("reload-inspected", "Scene has updated but an inspector is attached. To force the reload type \"/reload\" in the chat window");
-                        continue;
-                    }
-                };
+            PreviewCommand::ReloadScene { hash } => {
+                if scene_is_inspected(hash, scenes, &live_scenes, &mut toaster) {
+                    continue;
+                }
                 live_scenes.scenes.remove(hash);
+            }
+            PreviewCommand::ReloadModel {
+                hash: _,
+                src,
+                scene_id,
+            } => {
+                if scene_is_inspected(scene_id, scenes, &live_scenes, &mut toaster) {
+                    continue;
+                }
+
+                let path = scene_id_and_source_to_path(scene_id, src);
+                ipfs_as.report_modified_asset(path);
+            }
+            PreviewCommand::RemoveModel {
+                hash: _,
+                src,
+                scene_id,
+            } => {
+                if scene_is_inspected(scene_id, scenes, &live_scenes, &mut toaster) {
+                    continue;
+                }
+
+                let path = scene_id_and_source_to_path(scene_id, src);
+                ipfs_as.report_removed_asset(path);
             }
         }
     }
+}
+
+fn scene_id_and_source_to_path(scene_id: &str, src: &str) -> PathBuf {
+    let ipfs_path = IpfsPath::new(IpfsType::new_content_file(
+        scene_id.to_owned(),
+        src.to_owned(),
+    ));
+    PathBuf::from(&ipfs_path)
+}
+
+fn scene_is_inspected(
+    scene_id: &str,
+    scenes: Query<&RendererSceneContext>,
+    live_scenes: &LiveScenes,
+    toaster: &mut Toaster,
+) -> bool {
+    let scene = live_scenes.scenes.get(scene_id).copied();
+    if scene
+        .and_then(|scene| scenes.get(scene).ok())
+        .is_some_and(|ctx| ctx.inspected)
+    {
+        toaster.add_toast("reload-inspected", "Scene has updated but an inspector is attached. To force the reload type \"/reload\" in the chat window");
+        return true;
+    }
+    false
 }

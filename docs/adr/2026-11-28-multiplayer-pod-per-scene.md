@@ -1,4 +1,4 @@
-# Multiplayer hosting runs one pod per scene
+# Multiplayer runs one pod per scene
 
 - Status: Accepted
 - Date: 2026-11-28
@@ -40,7 +40,7 @@ some scenes are hosted by the earlier shared server and others by this one.
 ## Decision
 
 Each hosted scene runs in its own Kubernetes pod. A separate service, the
-hosting controller, starts and stops those pods and issues their credentials.
+multiplayer controller, starts and stops those pods and issues their credentials.
 
 ### Components
 
@@ -53,8 +53,8 @@ flowchart LR
     PULSE["Pulse"]
     CONTENT["Content and Worlds"]
   end
-  subgraph hosting["Hosting"]
-    CTRL["Hosting controller<br/>2 replicas"]
+  subgraph multiplayer["Multiplayer"]
+    CTRL["Multiplayer controller<br/>2 replicas"]
     K8S["Kubernetes API"]
   end
   subgraph pod["Scene pod (one per scene)"]
@@ -80,7 +80,7 @@ flowchart LR
 | Component | Role | Holds |
 |---|---|---|
 | Comms gatekeeper | Turns LiveKit webhooks into room events, mints room adapters, answers strict room rosters | The LiveKit secret |
-| Hosting controller | Decides which scenes run, creates and deletes pods, issues their credentials | The authoritative key, pod rights in the scenes namespace |
+| Multiplayer controller | Decides which scenes run, creates and deletes pods, issues their credentials | The authoritative key, pod rights in the scenes namespace |
 | Supervisor | Sidecar in every scene pod: fetches credentials, drives the engine, exports telemetry | Its pod identity token |
 | Engine | Runs the scene's code for exactly one scene | Nothing but what the supervisor hands it |
 
@@ -92,7 +92,7 @@ address in the adapter the gatekeeper mints.
 ### The controller is its own service
 
 The controller is a separate crate and binary
-(`services/catalyst/multiplayer-hosting`) with its own deployment. The Catalyst
+(`services/catalyst/multiplayer`) with its own deployment. The Catalyst
 node, the single process that runs every other backend area, does not link it.
 The reasons:
 
@@ -215,7 +215,7 @@ gets only short-lived credentials for its own scene:
 | Pulse grant | Controller | The scene's realm and parcels, one session key | 55 minutes |
 
 The credentials endpoint
-(`POST /internal/multiplayer-hosting/v1/credentials`) takes no scene parameter.
+(`POST /internal/multiplayer/v1/credentials`) takes no scene parameter.
 The caller proves which pod it is with its Kubernetes service account token, and
 the controller issues only for the scene it assigned to that pod when it created
 it. Nothing the pod sends can name another scene. Credentials are not revoked
@@ -230,7 +230,7 @@ escalation.
 
 **What a pod can be.** An admission policy lets only the controller create or
 change pods in the scenes namespace, requires images pinned by digest, refuses
-ephemeral containers and freezes a pod's images and hosting annotations after
+ephemeral containers and freezes a pod's images and multiplayer annotations after
 creation. A pod built from any other image, or relabelled as another scene,
 cannot exist, so it cannot obtain an identity the credentials endpoint accepts.
 
@@ -305,4 +305,4 @@ failures.
 
 The channel contracts (pod annotations, the credentials endpoint, the control
 channel, the grant format, the telemetry attributes) are in
-[multiplayer-hosting-channels.md](../../services/catalyst/docs/comms/multiplayer-hosting-channels.md).
+[multiplayer-channels.md](../../services/catalyst/docs/comms/multiplayer-channels.md).

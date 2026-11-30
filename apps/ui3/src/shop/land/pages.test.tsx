@@ -265,7 +265,7 @@ describe("/shop/token/:contract/:tokenId/manage", () => {
     const token = result?.nft.tokenId ?? "1";
     render(
       <ShopHarness session={session} account={account} provider={wallet ?? null} path={`/shop/token/${contract}/${token}/manage`} route={route}>
-        <ManageAsset client={client} loadTiles={tiles} portal={false} timing={timing} />
+        <ManageAsset client={client} loadTiles={tiles} timing={timing} />
       </ShopHarness>,
     );
     return client;
@@ -296,23 +296,56 @@ describe("/shop/token/:contract/:tokenId/manage", () => {
   it("opens the removal confirmation from the outlined rental action without sending a transaction", async () => {
     const wallet = fakeWallet({ account: OWNER, chainId: 1, reads: [{ abi: erc721Abi, name: "isApprovedForAll", answer: () => true }] });
     renderManage("web3", parcelResult({ rental: rentalListing() }), {}, wallet);
-    fireEvent.click(await enabledButton("Edit listing"));
+    const opener = await enabledButton("Edit listing");
+    fireEvent.click(opener);
     const editor = await screen.findByRole("dialog", { name: "Edit listing" });
     const remove = await within(editor).findByRole("button", { name: "Remove listing" });
     expect(remove).toHaveAttribute("data-tone", "danger");
     expect(remove).toHaveAttribute("data-variant", "outline");
     fireEvent.click(remove);
-    expect(await screen.findByRole("dialog", { name: "Remove listing" })).toBeInTheDocument();
+    const confirmation = await screen.findByRole("dialog", { name: "Remove listing" });
+    expect(confirmation.matches("dialog[open]")).toBe(true);
     expect(wallet.sent).toHaveLength(0);
+    fireEvent.keyDown(confirmation, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
   });
 
   it("marks removal as destructive in the rental confirmation", () => {
     const rental = rentalListing();
     const asset = { chainId: 1, contractAddress: NET.land, tokenId: rental.tokenId, openRentalId: rental.id, category: "parcel" as const };
     render(<RentalTxModal kind="remove" account={OWNER} provider={fakeWallet({ account: OWNER, chainId: 1 })}
-      asset={asset} rental={rental} onDone={vi.fn()} onClose={vi.fn()} portal={false} />);
+      asset={asset} rental={rental} onDone={vi.fn()} onClose={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Remove listing" })).toHaveAttribute("data-tone", "danger");
     expect(screen.getByRole("button", { name: "Cancel" })).not.toHaveAttribute("data-tone");
+  });
+
+  it("holds the removal dialog open while the wallet request is pending", async () => {
+    const wallet = fakeWallet({ account: OWNER, chainId: 1 });
+    const request = wallet.request.bind(wallet);
+    let rejectTransaction!: (error: Error) => void;
+    const pending = new Promise<never>((_resolve, reject) => { rejectTransaction = reject; });
+    vi.spyOn(wallet, "request").mockImplementation((args) => args.method === "eth_sendTransaction" ? pending : request(args));
+
+    const rental = rentalListing();
+    const asset = { chainId: 1, contractAddress: NET.land, tokenId: rental.tokenId, openRentalId: rental.id, category: "parcel" as const };
+    const onClose = vi.fn();
+    render(<RentalTxModal kind="remove" account={OWNER} provider={wallet}
+      asset={asset} rental={rental} onDone={vi.fn()} onClose={onClose} />);
+
+    const dialog = screen.getByRole("dialog", { name: "Remove listing" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove listing" }));
+    expect(await within(dialog).findByRole("status")).toHaveTextContent("Confirm the transaction in your wallet");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(onClose).not.toHaveBeenCalled();
+
+    rejectTransaction(Object.assign(new Error("User rejected the request."), { code: 4001 }));
+    expect(await within(dialog).findByRole("button", { name: "Try again" })).toBeEnabled();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(wallet.sent).toHaveLength(0);
   });
 
   it("refuses a visitor who does not own the LAND", async () => {
@@ -363,10 +396,12 @@ describe("/shop/token/:contract/:tokenId/manage", () => {
     fireEvent.click(await enabledButton("List for rent"));
     const dialog = await screen.findByRole("dialog", { name: "List for Rent" });
     await within(dialog).findByLabelText(/Price per day/);
+    expect(within(dialog).getByRole("button", { name: "List for rent" })).toBeDisabled();
     fireEvent.change(within(dialog).getByLabelText(/Price per day/), { target: { value: "25" } });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "30 days" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "List for rent" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    const confirmation = await screen.findByRole("dialog", { name: "Confirm Listing" });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Confirm" }));
     expect(await screen.findByText("Parcel 12,-4 is listed for rent.")).toBeInTheDocument();
     const post = client.requests.find((r) => r.method === "POST")!;
     expect(JSON.parse(post.body!).periods).toEqual([{ minDays: 30, maxDays: 30, pricePerDay: (25n * MANA).toString() }]);

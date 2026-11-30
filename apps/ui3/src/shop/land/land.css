@@ -517,7 +517,7 @@
   display: grid;
   gap: var(--s-3);
 }
-.shop-land-form label {
+.shop-land-form > label {
   display: grid;
   gap: 6px;
   font-size: var(--fs-13);
@@ -533,14 +533,21 @@
 .shop-land-form small[role="alert"] {
   color: var(--error);
 }
+.shop-land-dialog .shop-land-form small[role="alert"] {
+  color: var(--dcl-feedback-error-subtle);
+}
+.shop-land-dialog {
+  --shop-land-dialog-width: 440px;
+  width: min(var(--shop-land-dialog-width), calc(100vw - var(--dcl-space-32)));
+}
+.shop-land-dialog--listing {
+  --shop-land-dialog-width: 480px;
+}
 .shop-land-modal {
+  text-align: start;
   display: grid;
   gap: var(--s-4);
   color: var(--text);
-}
-.shop-land-modal h2 {
-  margin: 0;
-  font-size: var(--fs-20);
 }
 .shop-land-modal p {
   margin: 0;

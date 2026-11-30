@@ -2,9 +2,9 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { IoIosArrowDown, IoIosArrowForward } from 'react-icons/io';
 import { FiAlertTriangle as WarningIcon } from 'react-icons/fi';
 import { VscTrash as RemoveIcon } from 'react-icons/vsc';
+import { GeneralCopy, GeneralPaste, GeneralReset } from '@dcl/one-ui/foundations';
 import { cx } from '../../lib/utils/cx';
 import { Button } from '../Button';
-import { CopyIcon, PasteIcon, ResetIcon } from '../Icons/ComponentValues';
 import { InfoTooltip } from '../ui/InfoTooltip';
 import MoreOptionsMenu from '../EntityInspector/MoreOptionsMenu';
 import { useComponentClipboard } from '../../hooks/sdk/useComponentClipboard';
@@ -107,7 +107,11 @@ const Container: React.FC<React.PropsWithChildren<Props>> = props => {
                 size="sm"
                 onClick={onCopyValues}
               >
-                <CopyIcon /> Copy values
+                <GeneralCopy
+                  size="1em"
+                  aria-hidden
+                />{' '}
+                Copy values
               </Button>
             ) : null}
             {clipboardEnabled ? (
@@ -116,7 +120,11 @@ const Container: React.FC<React.PropsWithChildren<Props>> = props => {
                 size="sm"
                 onClick={onPasteValues}
               >
-                <PasteIcon /> Paste values
+                <GeneralPaste
+                  size="1em"
+                  aria-hidden
+                />{' '}
+                Paste values
               </Button>
             ) : null}
             {canReset ? (
@@ -125,7 +133,11 @@ const Container: React.FC<React.PropsWithChildren<Props>> = props => {
                 size="sm"
                 onClick={onResetValues}
               >
-                <ResetIcon /> Reset values
+                <GeneralReset
+                  size="1em"
+                  aria-hidden
+                />{' '}
+                Reset values
               </Button>
             ) : null}
             {props.onRemoveContainer ? (

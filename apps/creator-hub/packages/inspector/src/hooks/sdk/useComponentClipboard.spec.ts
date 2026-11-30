@@ -1,6 +1,27 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderHook } from '@testing-library/react';
+import type { Entity, IEngine } from '@dcl/ecs';
+import { Engine } from '@dcl/ecs';
 
-import { matchesSchemaShape } from './useComponentClipboard';
+import type { EditorComponents, SdkComponents } from '../../lib/sdk/components';
+import { createComponents, createEditorComponents } from '../../lib/sdk/components';
+import { resetComponent, resetScript } from '../../lib/sdk/operations/reset-component';
+import { matchesSchemaShape, useComponentClipboard } from './useComponentClipboard';
+
+const mocks = vi.hoisted(() => ({
+  sdk: undefined as unknown,
+  dispatch: vi.fn(),
+  pushNotification: vi.fn(),
+  getAssetData: vi.fn(),
+}));
+
+vi.mock('./useSdk', () => ({ useSdk: () => mocks.sdk }));
+vi.mock('../useSnackbar', () => ({
+  useSnackbar: () => ({ pushNotification: mocks.pushNotification }),
+}));
+vi.mock('../../redux/data-layer', () => ({
+  getDataLayerInterface: () => ({ getAssetData: mocks.getAssetData }),
+}));
 
 // `matchesSchemaShape` guards clipboard paste: a payload's field types must be
 // runtime-compatible with a fresh component schema default before it is written
@@ -56,6 +77,125 @@ describe('matchesSchemaShape', () => {
       expect(matchesSchemaShape([1, 2], defaults)).toBe(false);
       expect(matchesSchemaShape('nope', defaults)).toBe(false);
       expect(matchesSchemaShape(null, defaults)).toBe(false);
+    });
+  });
+});
+
+describe('useComponentClipboard reset', () => {
+  let engine: IEngine;
+  let components: SdkComponents & EditorComponents;
+  let entities: Entity[];
+
+  const scriptSource = (params: string) => `
+export class TestScript {
+  constructor(public src: string, public entity: Entity, ${params}) {}
+}
+`;
+  const scriptWith = (speed: number) => ({
+    value: [
+      {
+        path: 'assets/scripts/Door.tsx',
+        priority: 0,
+        layout: JSON.stringify({
+          params: { speed: { type: 'number', value: speed, optional: true } },
+          actions: [],
+        }),
+      },
+    ],
+  });
+  const speedOf = (entity: Entity) =>
+    JSON.parse(components.Script.get(entity).value[0].layout!).params.speed.value;
+
+  beforeEach(() => {
+    engine = Engine();
+    components = { ...createComponents(engine), ...createEditorComponents(engine) };
+    entities = [engine.addEntity(), engine.addEntity()];
+    mocks.sdk = {
+      engine,
+      components,
+      operations: {
+        resetComponent: resetComponent(engine),
+        resetScript: resetScript(engine),
+        dispatch: mocks.dispatch,
+      },
+    };
+  });
+
+  afterEach(() => {
+    mocks.dispatch.mockReset();
+    mocks.pushNotification.mockReset();
+    mocks.getAssetData.mockReset();
+  });
+
+  describe('when several entities with a TextShape are reset', () => {
+    beforeEach(async () => {
+      for (const entity of entities) components.TextShape.create(entity, { text: 'Hi', font: 2 });
+      const { result } = renderHook(() => useComponentClipboard(entities, components.TextShape));
+      await result.current.onResetValues();
+    });
+
+    it('should reset every entity', () => {
+      for (const entity of entities) {
+        expect(components.TextShape.get(entity)).toMatchObject({ text: '', font: 0 });
+      }
+    });
+
+    it('should commit them as one undo step', () => {
+      expect(mocks.dispatch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe.each(['Actions', 'Triggers', 'States'] as const)('when the component is %s', name => {
+    it('should not offer a reset', () => {
+      const { result } = renderHook(() => useComponentClipboard(entities[0], components[name]));
+      expect(result.current.canReset).toBe(false);
+    });
+  });
+
+  describe('when several entities running the same script are reset', () => {
+    beforeEach(async () => {
+      for (const entity of entities) components.Script.create(entity, scriptWith(9));
+      mocks.getAssetData.mockResolvedValue({
+        data: new TextEncoder().encode(scriptSource('public speed: number = 3,')),
+      });
+      const { result } = renderHook(() => useComponentClipboard(entities, components.Script));
+      await result.current.onResetValues();
+    });
+
+    it('should read the script once', () => {
+      expect(mocks.getAssetData).toHaveBeenCalledTimes(1);
+      expect(mocks.getAssetData).toHaveBeenCalledWith({ path: 'assets/scripts/Door.tsx' });
+    });
+
+    it('should return every entity to the defaults the script declares', () => {
+      for (const entity of entities) expect(speedOf(entity)).toBe(3);
+    });
+
+    it('should commit them as one undo step', () => {
+      expect(mocks.dispatch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('when a script cannot be read', () => {
+    beforeEach(async () => {
+      for (const entity of entities) components.Script.create(entity, scriptWith(9));
+      mocks.getAssetData.mockRejectedValue(new Error('missing'));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { result } = renderHook(() => useComponentClipboard(entities, components.Script));
+      await result.current.onResetValues();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should leave every entity as it was', () => {
+      for (const entity of entities) expect(speedOf(entity)).toBe(9);
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('should report the failure', () => {
+      expect(mocks.pushNotification).toHaveBeenCalledWith('error', 'Failed to reset values');
     });
   });
 });

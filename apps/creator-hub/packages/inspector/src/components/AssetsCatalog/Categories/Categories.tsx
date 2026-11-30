@@ -17,7 +17,6 @@ const Categories: React.FC<Props> = ({ assets, collapsed, onToggle, onAddToFiles
           <div
             className="assets-catalog-category"
             key={category}
-            data-test-id={category}
           >
             <h4 className="category-name">
               <button

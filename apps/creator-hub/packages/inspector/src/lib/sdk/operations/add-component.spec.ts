@@ -1,4 +1,7 @@
 import type { Entity, IEngine } from '@dcl/ecs';
+import { Engine } from '@dcl/ecs';
+
+import { createComponents } from '../components';
 import addComponent from './add-component';
 
 describe('addComponent', () => {
@@ -52,6 +55,40 @@ describe('addComponent', () => {
           expect(() => addComponentOperation(entity, componentId, defaultValue)).toThrowError();
         });
       });
+    });
+  });
+
+  describe('when a component that needs a starting value is added without one', () => {
+    let engine: IEngine;
+    let components: ReturnType<typeof createComponents>;
+    let entity: Entity;
+
+    beforeEach(() => {
+      engine = Engine();
+      components = createComponents(engine);
+      entity = engine.addEntity();
+      addComponent(engine)(entity, components.TextShape.componentId);
+    });
+
+    it('should start with the value the Add Component menu gives it', () => {
+      expect(components.TextShape.get(entity)).toMatchObject({ font: 0, text: '' });
+    });
+  });
+
+  describe('when a component that needs a starting value is added with one', () => {
+    let engine: IEngine;
+    let components: ReturnType<typeof createComponents>;
+    let entity: Entity;
+
+    beforeEach(() => {
+      engine = Engine();
+      components = createComponents(engine);
+      entity = engine.addEntity();
+      addComponent(engine)(entity, components.TextShape.componentId, { text: 'Hello', font: 2 });
+    });
+
+    it('should keep the given value', () => {
+      expect(components.TextShape.get(entity)).toMatchObject({ font: 2, text: 'Hello' });
     });
   });
 });

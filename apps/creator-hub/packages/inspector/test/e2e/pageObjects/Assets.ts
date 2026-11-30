@@ -57,7 +57,7 @@ class AssetsPageObject {
     await page.waitForSelector(`.Assets .assets-catalog-asset[data-test-label="${term}"]`);
   }
 
-  /** Gap between the name tooltip and the tile, on whichever side it opens, and its clearance below the panel header. */
+  /** The side the name tooltip opens on, its gap to the tile there, and its clearance below the panel header. */
   async getNameTooltipPlacement(asset: string) {
     const tile = page.locator(`.Assets .assets-catalog-asset[data-test-label="${asset}"]`).first();
     await tile.hover();
@@ -81,6 +81,7 @@ class AssetsPageObject {
       right: tip.x - (tileEdge.x + tileEdge.width),
     };
     const placement = {
+      side,
       gap: gaps[side ?? 'top'],
       clearsHeaderBy: tooltipBox!.y - (headerBox!.y + headerBox!.height),
     };

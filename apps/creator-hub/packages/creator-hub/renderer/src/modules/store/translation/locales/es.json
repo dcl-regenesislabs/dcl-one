@@ -284,7 +284,7 @@
     },
     "results": "{count} {count, plural, one {escena} other {escenas}}",
     "parcel_count": "{parcels} {parcels, plural, one {parcela} other {parcelas}}",
-    "generating_thumbnail": "Generando miniatura...",
+    "loading": "Cargando...",
     "badges": {
       "published": "Publicado"
     }

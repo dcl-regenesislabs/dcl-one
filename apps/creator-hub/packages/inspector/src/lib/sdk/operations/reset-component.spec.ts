@@ -4,7 +4,19 @@ import { Engine } from '@dcl/ecs';
 import type { EditorComponents, SdkComponents } from '../components';
 import { createComponents, createEditorComponents } from '../components';
 import { addComponent } from './add-component';
-import { resetComponent } from './reset-component';
+import { isResettable, resetComponent, resetScript } from './reset-component';
+
+const scriptSource = (params: string) => `
+import { Entity } from '@dcl/sdk/ecs'
+
+export class TestScript {
+  constructor(
+    public src: string,
+    public entity: Entity,
+    ${params}
+  ) {}
+}
+`;
 
 describe('resetComponent', () => {
   let engine: IEngine;
@@ -109,6 +121,129 @@ describe('resetComponent', () => {
 
     it('should keep the id', () => {
       expect(components.Counter.get(entity).id).toBe(id);
+    });
+  });
+
+  describe.each([
+    ['TextShape', { font: 2, text: 'Hello' }],
+    ['CameraModeArea', { mode: 1 }],
+  ] as const)('when a %s added from the menu is edited', (name, edit) => {
+    let fresh: unknown;
+
+    beforeEach(() => {
+      const component = components[name];
+      addComponent(engine)(entity, component.componentId);
+      fresh = structuredClone(component.get(entity));
+      Object.assign(component.getMutable(entity), edit);
+      resetComponent(engine)(entity, component);
+    });
+
+    it('should hold the values a freshly added component has', () => {
+      expect(components[name].get(entity)).toEqual(fresh);
+    });
+  });
+
+  describe('when several entities are reset', () => {
+    let other: Entity;
+
+    beforeEach(() => {
+      other = engine.addEntity();
+      for (const target of [entity, other]) {
+        components.TextShape.create(target, { text: 'Edited', font: 2 });
+        resetComponent(engine)(target, components.TextShape);
+      }
+    });
+
+    it('should reset every one of them', () => {
+      expect(components.TextShape.get(entity)).toMatchObject({ text: '', font: 0 });
+      expect(components.TextShape.get(other)).toMatchObject({ text: '', font: 0 });
+    });
+  });
+
+  describe.each(['Actions', 'Triggers', 'States'] as const)(
+    'when the component is %s, which other items reference by name',
+    name => {
+      let before: unknown;
+
+      beforeEach(() => {
+        const component = components[name];
+        addComponent(engine)(entity, component.componentId);
+        before = structuredClone(component.get(entity));
+        resetComponent(engine)(entity, component);
+      });
+
+      it('should not be resettable', () => {
+        expect(isResettable(components[name].componentName)).toBe(false);
+      });
+
+      it('should leave it as it was', () => {
+        expect(components[name].get(entity)).toEqual(before);
+      });
+    },
+  );
+
+  describe('when the component is a Script with edited parameters', () => {
+    const path = 'assets/scripts/Door.tsx';
+
+    beforeEach(() => {
+      components.Script.create(entity, {
+        value: [
+          {
+            path,
+            priority: 2,
+            layout: JSON.stringify({
+              params: { speed: { type: 'number', value: 9, optional: true } },
+              actions: [],
+            }),
+          },
+        ],
+      });
+      resetScript(engine)(entity, new Map([[path, scriptSource('public speed: number = 3,')]]));
+    });
+
+    it('should keep the script', () => {
+      const scripts = components.Script.get(entity).value;
+      expect(scripts).toHaveLength(1);
+      expect(scripts[0]).toMatchObject({ path, priority: 2 });
+    });
+
+    it('should return its parameters to the defaults the script declares', () => {
+      const [script] = components.Script.get(entity).value;
+      expect(JSON.parse(script.layout!).params.speed.value).toBe(3);
+    });
+
+    it('should not be reset by the generic reset, which has no script sources', () => {
+      components.Script.getMutable(entity).value[0].priority = 5;
+      resetComponent(engine)(entity, components.Script);
+      expect(components.Script.get(entity).value[0]).toMatchObject({ path, priority: 5 });
+    });
+  });
+
+  describe('when the component is a Trigger Area script set to a sphere', () => {
+    const path = 'assets/trigger/TriggerArea.tsx';
+
+    beforeEach(() => {
+      components.Placeholder.create(entity, { src: 'assets/trigger/trigger-area-sphere.glb' });
+      components.Script.create(entity, {
+        value: [
+          {
+            path,
+            priority: 0,
+            layout: JSON.stringify({
+              params: { shape: { type: 'enum', value: 'sphere', options: ['box', 'sphere'] } },
+              actions: [],
+            }),
+          },
+        ],
+      });
+      resetScript(engine)(
+        entity,
+        new Map([[path, scriptSource("public shape: 'box' | 'sphere' = 'box',")]]),
+      );
+    });
+
+    it('should swap the placeholder back to the box model', () => {
+      expect(components.Placeholder.get(entity).src).toBe('assets/trigger/trigger-area.glb');
     });
   });
 });

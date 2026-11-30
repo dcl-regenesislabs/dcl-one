@@ -16,6 +16,10 @@ const AssetsCatalog: React.FC<Props> = ({ catalog, onAddToFilesystem }) => {
   const [search, setSearch] = useState<string>('');
   const [category, setCategory] = useState<string>();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // A search opens every section, so no result hides under a closed header; sections closed
+  // during a search open again on the next keystroke, and browsing keeps its own choice.
+  const [searchCollapsed, setSearchCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const isSearching = search.trim().length > 0;
 
   const handleThemeChange = useCallback(
     (value?: AssetPack) => setSelectedTheme(value),
@@ -25,17 +29,21 @@ const AssetsCatalog: React.FC<Props> = ({ catalog, onAddToFilesystem }) => {
   const handleSearchAssets = useCallback(
     (value: string) => {
       setSearch(value);
+      setSearchCollapsed(new Set());
     },
     [setSearch],
   );
 
-  const handleToggleCategory = useCallback((value: string) => {
-    setCollapsed(current => {
-      const next = new Set(current);
-      if (!next.delete(value)) next.add(value);
-      return next;
-    });
-  }, []);
+  const handleToggleCategory = useCallback(
+    (value: string) => {
+      (isSearching ? setSearchCollapsed : setCollapsed)(current => {
+        const next = new Set(current);
+        if (!next.delete(value)) next.add(value);
+        return next;
+      });
+    },
+    [isSearching],
+  );
 
   const scopeAssets = useMemo(
     () => (selectedTheme ? selectedTheme.assets : catalog.flatMap(theme => theme.assets)),
@@ -150,7 +158,7 @@ const AssetsCatalog: React.FC<Props> = ({ catalog, onAddToFilesystem }) => {
         filteredCatalog.length > 0 ? (
           <Categories
             assets={filteredCatalog}
-            collapsed={collapsed}
+            collapsed={isSearching ? searchCollapsed : collapsed}
             onToggle={handleToggleCategory}
             onAddToFilesystem={onAddToFilesystem}
           />

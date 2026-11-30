@@ -58,7 +58,12 @@ test.describe('Assets', () => {
     await Assets.search('Bookshelf');
     const search = await Assets.getNameTooltipPlacement('Bookshelf');
 
-    // It hugs the tile it labels, instead of floating up the stretched row (#1010)...
+    // The tile sits in the first row in both views, so the tooltip opens on the same side,
+    // which is not above it: a tip there would cover the asset pack path...
+    expect(category.side).toBeDefined();
+    expect(category.side).not.toBe('top');
+    expect(search.side).toBe(category.side);
+    // ...hugs the tile it labels, instead of floating up the stretched row (#1010)...
     expect(Math.abs(search.gap - category.gap)).toBeLessThan(2);
     // ...and still clears the panel header and the asset pack path under it.
     expect(category.clearsHeaderBy).toBeGreaterThan(0);

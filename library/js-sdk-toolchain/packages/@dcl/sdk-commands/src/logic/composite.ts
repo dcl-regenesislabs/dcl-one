@@ -120,7 +120,13 @@ export async function getAllComposites(
   // generate CRDT binary
   const crdtFilePath = path.join(workingDirectory, 'main.crdt')
   const crdtData = dumpEngineToCrdtCommands(engine as any)
-  await components.fs.writeFile(crdtFilePath, crdtData)
+  // Same bytes, no write: the preview reloads on this write and ignores the composite
+  // itself (`isRebuiltByBundler`), so a second `sdk-commands` process on the scene, or a
+  // composite save that changed nothing here, does not reload it again.
+  const current = await components.fs.readFile(crdtFilePath).catch(() => undefined)
+  if (!current?.equals(crdtData)) {
+    await components.fs.writeFile(crdtFilePath, crdtData)
+  }
 
   return {
     compositeLines,

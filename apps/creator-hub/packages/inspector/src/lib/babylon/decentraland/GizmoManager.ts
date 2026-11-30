@@ -122,6 +122,18 @@ export function createGizmoManager(context: SceneContext) {
     ]);
   }
 
+  // A live position drag: the reverse channel merges it and emits
+  // `previewTransforms` for the Transform panel, without writing the engine.
+  function previewEntityPositions(entities: EcsEntity[]) {
+    const transforms = entities
+      .filter(entity => context.Transform.getOrNull(entity.entityId))
+      .map(entity => ({
+        entity: entity.entityId,
+        position: DclVector3.create(entity.position.x, entity.position.y, entity.position.z),
+      }));
+    if (transforms.length > 0) context.rendererEvents.emit('gizmoDrag', { transforms });
+  }
+
   function updateEntityRotation(entity: EcsEntity) {
     if (!context.Transform.getOrNull(entity.entityId) || !entity.rotationQuaternion) return;
     // The RotationGizmo already applies the rotation in local coordinates;
@@ -357,7 +369,11 @@ export function createGizmoManager(context: SceneContext) {
           activateTransformer(positionTransformer, snapManager.getPositionSnap());
           // Set up callbacks for ECS updates
           if ('setUpdateCallbacks' in positionTransformer) {
-            positionTransformer.setUpdateCallbacks(updateEntityPosition, dispatchAndClearFlag);
+            positionTransformer.setUpdateCallbacks(
+              updateEntityPosition,
+              dispatchAndClearFlag,
+              previewEntityPositions,
+            );
           }
           break;
         }

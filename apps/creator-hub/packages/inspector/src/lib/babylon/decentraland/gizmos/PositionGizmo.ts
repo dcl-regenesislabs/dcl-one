@@ -21,6 +21,7 @@ export class PositionGizmo implements IGizmoTransformer {
   private isDragging = false;
   private currentEntities: EcsEntity[] = [];
   private updateEntityPosition: ((entity: EcsEntity) => void) | null = null;
+  private previewEntityPositions: ((entities: EcsEntity[]) => void) | null = null;
   private dispatchOperations: (() => void) | null = null;
   private isWorldAligned = true;
   private parentMatrixCache = new Map<TransformNode, Matrix>();
@@ -110,9 +111,11 @@ export class PositionGizmo implements IGizmoTransformer {
   setUpdateCallbacks(
     updateEntityPosition: (entity: EcsEntity) => void,
     dispatchOperations: () => void,
+    previewEntityPositions?: (entities: EcsEntity[]) => void,
   ): void {
     this.updateEntityPosition = updateEntityPosition;
     this.dispatchOperations = dispatchOperations;
+    this.previewEntityPositions = previewEntityPositions ?? null;
   }
 
   setWorldAligned(value: boolean): void {
@@ -210,9 +213,9 @@ export class PositionGizmo implements IGizmoTransformer {
       const gizmoNode = this.gizmoManager.attachedNode as TransformNode;
       if (gizmoNode) {
         this.update(this.currentEntities, gizmoNode);
-        // Written every frame so the Transform panel can show the values live;
-        // nothing is dispatched until the drag ends.
-        this.updateEntitiesInRealTime();
+        // Reported, not written: a Transform written mid-drag can be flushed by an
+        // unrelated engine update as its own save and undo step.
+        this.previewEntityPositions?.(this.currentEntities);
       }
     });
 

@@ -337,6 +337,39 @@ describe('connectReverseChannel', () => {
     });
   });
 
+  describe('when a gizmo commit is written', () => {
+    it('should also emit the merged result as previewTransforms for the Transform panel', () => {
+      transformValue = {
+        position: { x: 0, y: 0, z: 0 },
+        rotation: Quaternion.Identity(),
+        scale: { x: 1, y: 1, z: 1 },
+        parent: 3,
+      };
+      const previews: RendererEvents['previewTransforms'][] = [];
+      events.on('previewTransforms', p => previews.push(p));
+
+      events.emit('gizmoCommit', {
+        transforms: [{ entity: 7 as never, position: { x: 4, y: 0, z: 0 } as never }],
+      });
+
+      const written = (operations.updateValue as ReturnType<typeof vi.fn>).mock.calls[0][2];
+      expect(previews).toEqual([{ transforms: [{ entity: 7, ...written }] }]);
+      expect(operations.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('should emit nothing when no committed entity has a Transform', () => {
+      transformValue = null;
+      const previews: RendererEvents['previewTransforms'][] = [];
+      events.on('previewTransforms', p => previews.push(p));
+
+      events.emit('gizmoCommit', {
+        transforms: [{ entity: 7 as never, position: { x: 4, y: 0, z: 0 } as never }],
+      });
+
+      expect(previews).toEqual([]);
+    });
+  });
+
   describe('when a live gizmo drag arrives (gizmoDrag)', () => {
     beforeEach(reconnectDelta);
 

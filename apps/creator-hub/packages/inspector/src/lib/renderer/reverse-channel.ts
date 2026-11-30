@@ -190,35 +190,47 @@ export function connectReverseChannel(
     };
   }
 
+  type PreviewTransform = RendererEvents['previewTransforms']['transforms'][number];
+
+  function toPreview(entity: PreviewTransform['entity'], m: TransformType): PreviewTransform {
+    return { entity, position: m.position, rotation: m.rotation, scale: m.scale, parent: m.parent };
+  }
+
+  function emitPreview(merged: PreviewTransform[]) {
+    if (merged.length > 0) context.rendererEvents.emit('previewTransforms', { transforms: merged });
+  }
+
+  // The merged result is also emitted as `previewTransforms`: the commit lands in
+  // the renderer's engine, which the inspector UI cannot read, and reaches the
+  // inspector's own engine only after the dispatch. The Transform panel shows the
+  // value from this event until then.
   function applyGizmoCommit(transforms: RendererEvents['gizmoCommit']['transforms']) {
+    const merged: PreviewTransform[] = [];
     for (const t of transforms) {
       const current = context.Transform.getOrNull(t.entity);
       if (!current) continue;
       pendingCommit = true;
-      operations.updateValue(context.Transform, t.entity, mergeTransform(current, t));
+      const m = mergeTransform(current, t);
+      operations.updateValue(context.Transform, t.entity, m);
+      merged.push(toPreview(t.entity, m));
     }
+    emitPreview(merged);
   }
 
   // Live (mid-drag) preview: merge the delta onto the current Transform exactly
   // like a commit, but emit the absolute result as `previewTransforms` instead of
   // writing the CRDT. An out-of-process renderer (Bevy) previews these in its
-  // engine directly, so the entity tracks the gizmo every frame WITHOUT a CRDT
-  // write / undo entry per frame — the authoritative write is the drag-end commit.
+  // engine directly, and the Transform panel shows them, so the entity tracks the
+  // gizmo every frame WITHOUT a CRDT write / undo entry per frame — the
+  // authoritative write is the drag-end commit.
   function applyGizmoPreview(transforms: RendererEvents['gizmoDrag']['transforms']) {
-    const merged: RendererEvents['previewTransforms']['transforms'] = [];
+    const merged: PreviewTransform[] = [];
     for (const t of transforms) {
       const current = context.Transform.getOrNull(t.entity);
       if (!current) continue;
-      const m = mergeTransform(current, t);
-      merged.push({
-        entity: t.entity,
-        position: m.position,
-        rotation: m.rotation,
-        scale: m.scale,
-        parent: m.parent,
-      });
+      merged.push(toPreview(t.entity, mergeTransform(current, t)));
     }
-    if (merged.length > 0) context.rendererEvents.emit('previewTransforms', { transforms: merged });
+    emitPreview(merged);
   }
 
   // Any pick mid-drag flushes the pending gizmo batch first, so its write can't

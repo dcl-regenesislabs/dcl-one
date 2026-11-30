@@ -38,9 +38,10 @@ export default withSdk<Props>(({ sdk, entities, initialOpen = true }) => {
   const getInputProps = useCallback(
     (path: Parameters<typeof getStoredInputProps>[0]) => {
       const props = getStoredInputProps(path);
+      const live = preview ? getValue(preview, path) : undefined;
       return {
         ...props,
-        value: preview ? (getValue(preview, path) || '').toString() : props.value,
+        value: live !== undefined ? String(live) : props.value,
         onFocus: (event: React.FocusEvent<HTMLElement>) => {
           clearPreview();
           props.onFocus?.(event);

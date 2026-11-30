@@ -123,8 +123,9 @@ export type RendererEvents = {
    * A LIVE (mid-drag) gizmo update — the same DELTA shape as `gizmoCommit`, but
    * emitted every frame the drag changes rather than once on release. The
    * inspector merges it and re-emits {@link RendererEvents.previewTransforms} for
-   * the renderer to preview, WITHOUT touching the CRDT / undo history. A renderer
-   * that previews a drag by moving its own meshes (Babylon) never emits this.
+   * the renderer to preview, WITHOUT touching the CRDT / undo history. Babylon
+   * moves its own meshes during a drag and emits this only from its position
+   * gizmo, so the Transform panel can follow that drag.
    */
   gizmoDrag: {
     transforms: Array<{
@@ -138,10 +139,11 @@ export type RendererEvents = {
   /**
    * LIVE (mid-drag) transforms, already merged into the entity's real Transform
    * (same absolute values a commit would write), derived by the inspector from a
-   * {@link RendererEvents.gizmoDrag}. A renderer that edits an out-of-process
-   * engine subscribes to preview the move WITHOUT a CRDT write / undo entry per
-   * frame — the authoritative write is the drag-end `gizmoCommit`. Renderers that
-   * move their own meshes during a drag (Babylon) ignore this.
+   * {@link RendererEvents.gizmoDrag} or a `gizmoCommit`. A renderer that edits an
+   * out-of-process engine subscribes to preview the move WITHOUT a CRDT write /
+   * undo entry per frame — the authoritative write is the drag-end `gizmoCommit`.
+   * Renderers that move their own meshes during a drag (Babylon) ignore this. The
+   * Transform panel shows these values until the dispatched commit reaches it.
    */
   previewTransforms: {
     transforms: Array<{

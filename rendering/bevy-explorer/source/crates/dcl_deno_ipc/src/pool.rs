@@ -260,6 +260,8 @@ pub(crate) struct HostCommand {
     pub args: Vec<OsString>,
     /// The whole environment; `None` inherits the engine's.
     pub env: Option<Vec<(OsString, OsString)>>,
+    #[cfg(target_os = "linux")]
+    pub prefer_oom_eviction: bool,
 }
 
 impl HostCommand {
@@ -283,7 +285,13 @@ impl HostCommand {
                 std::env::vars_os().filter(|(name, _)| scene_host_env_allows(name, true));
             env = Some(inherited.collect());
         }
-        Ok(Self { program, args, env })
+        Ok(Self {
+            program,
+            args,
+            env,
+            #[cfg(target_os = "linux")]
+            prefer_oom_eviction: placement == Placement::PerScene,
+        })
     }
 }
 
@@ -339,6 +347,7 @@ impl Launch for ProcessLauncher {
             #[cfg(target_os = "linux")]
             {
                 let engine = std::process::id();
+                let prefer_oom_eviction = command.prefer_oom_eviction;
                 // SAFETY: only async-signal-safe calls between fork and exec
                 unsafe {
                     process.pre_exec(move || {
@@ -348,11 +357,14 @@ impl Launch for ProcessLauncher {
                         if libc::getppid() as u32 != engine {
                             libc::_exit(1);
                         }
-                        // the kernel's OOM killer picks a host before the engine; best effort
-                        let adj = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY);
-                        if adj >= 0 {
-                            libc::write(adj, b"1000".as_ptr().cast(), 4);
-                            libc::close(adj);
+                        // Only an isolated scene host can be lost without ending its peers.
+                        if prefer_oom_eviction {
+                            let adj =
+                                libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY);
+                            if adj >= 0 {
+                                libc::write(adj, b"1000".as_ptr().cast(), 4);
+                                libc::close(adj);
+                            }
                         }
                         Ok(())
                     });

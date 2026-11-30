@@ -99,11 +99,12 @@ The reasons:
 - **Privilege.** The controller holds the authoritative key and the right to
   create and delete pods. The Catalyst node answers the public internet and
   runs dozens of unrelated routes; neither power belongs in that process. The controller's only
-  inbound route is the credentials endpoint, reachable only from scene pods.
+  inbound route besides its health and metrics listener is the credentials
+  endpoint, reachable only from scene pods.
 - **Availability.** Running pods renew credentials every few minutes. A release
   or crash of the Catalyst node must not interrupt that, and a controller
   release must not restart the node's APIs.
-- **Deployment shape.** A node can run without Kubernetes; hosting cannot.
+- **Deployment shape.** A node can run without Kubernetes; multiplayer cannot.
   Keeping the cluster client out of the Catalyst node keeps that option and
   keeps the Kubernetes dependencies out of its build.
 

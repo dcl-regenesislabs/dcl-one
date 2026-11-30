@@ -34,7 +34,6 @@ Each query also sends `max_result_bytes` (16 MiB): a log page over it is read ag
 rows. The reader's profile must let the client set `max_execution_time`, `max_result_bytes` and
 `log_queries_min_type` (`readonly = 2`); tail polls and the readiness probe log only failures.
 | `SCENE_INSIGHTS_METRICS_SERVICE_NAME` | unset | The `service.name` of scene metrics, when known: the metric tables sort by it first |
-| `SCENE_INSIGHTS_SOURCE` | `dcl-one` | The scene source served (`dcl-one`, or `org` for decentraland.org scenes): the network the access checks read. Every query binds `SceneSource` to it next to `SceneKey`, since a scene key is unique only within its source |
 | `SCENE_INSIGHTS_CATALYST_URL` | required | The node whose public routes the access check reads |
 | `SCENE_INSIGHTS_CONTENT_URL` | `<catalyst>/content` | Its content server |
 | `SCENE_INSIGHTS_WORLDS_URL` | `<catalyst>/worlds-content-server` | Its worlds content server |
@@ -51,6 +50,5 @@ rows. The reader's profile must let the client set `max_execution_time`, `max_re
 `cargo test -p catalyst-scene-insights` runs the unit tests and `tests/contract.rs`. The contract
 test serves the routes against a fake node and a fake store, with requests signed as the CLI
 signs them. `tests/clickhouse.rs` runs every query against a real ClickHouse that has the
-telemetry schema loaded, with the scene's key also stored under another source, which no query
-may return. It skips unless `SCENE_INSIGHTS_TEST_CLICKHOUSE_URL` is set, with
+telemetry schema loaded. It skips unless `SCENE_INSIGHTS_TEST_CLICKHOUSE_URL` is set, with
 `_USER`, `_PASSWORD` and `_DATABASE` for a user that may also insert.

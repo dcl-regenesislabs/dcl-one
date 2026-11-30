@@ -11,7 +11,7 @@
 //!   collaborator covering it, the Genesis base parcel's LAND rights), read from the node's
 //!   public content, worlds and LAND routes ([`upstream`]) and cached.
 //! - [`store`] and [`queries`]: parameterised ClickHouse HTTP queries, every one bound to the
-//!   deployment's scene source, the authorized scene key and a time range inside retention.
+//!   authorized scene key and a time range inside retention.
 //! - [`tail`]: the live tail as server-sent events, polled from the store by insertion order, so
 //!   any replica serves any stream and resumes from any other's event id.
 

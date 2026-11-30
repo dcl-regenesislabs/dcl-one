@@ -1,13 +1,11 @@
 //! The store's queries. Each is fixed SQL with ClickHouse query parameters (`{name:Type}`,
 //! sent as `param_<name>`): no value is ever spliced into the text. Every query takes the
-//! [`SceneScope`] first: this deployment's scene source and the authorized scene key, bound as
-//! `SceneSource = {scene_source:String} AND SceneKey = {scene_key:String}` on every table read
-//! (a scene key is unique only within its source). Every one is bounded in time: an explicit
-//! range clamped to retention, or the retention start.
+//! authorized scene key first and binds it as `SceneKey = {scene_key:String}`, and every one
+//! is bounded in time: an explicit range clamped to retention, or the retention start.
 //!
 //! Tables (the telemetry store schema): `scene_logs`, sorted by
-//! `(SceneSource, SceneKey, TimestampTime, Timestamp, Seq, EventId)`, and `otel_metrics_gauge` /
-//! `otel_metrics_sum`, sorted by `(ServiceName, SceneSource, SceneKey, MetricName, TimeUnix)`.
+//! `(SceneKey, TimestampTime, Timestamp, Seq, EventId)`, and `otel_metrics_gauge` /
+//! `otel_metrics_sum`, sorted by `(ServiceName, SceneKey, MetricName, TimeUnix)`.
 
 use serde::Deserialize;
 use uuid::Uuid;
@@ -17,17 +15,6 @@ use crate::range::Range;
 
 /// The metric names served: `dcl.scene.<group>.<field>`.
 pub const METRIC_NAME_PATTERN: &str = r"^dcl\.scene\.[a-z0-9_]+\.[a-z0-9_]+$";
-
-/// The scene a query reads: the source this deployment serves (`SCENE_INSIGHTS_SOURCE`) and
-/// the scene key access was checked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SceneScope<'a> {
-    pub source: &'a str,
-    pub key: &'a str,
-}
-
-/// The scene condition of every table read.
-const SCENE: &str = "SceneSource = {scene_source:String} AND SceneKey = {scene_key:String}";
 
 /// One statement and its parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,13 +26,10 @@ pub struct Query {
 }
 
 impl Query {
-    fn new(scene: SceneScope<'_>) -> Self {
+    fn new(scene_key: &str) -> Self {
         Self {
             sql: String::new(),
-            params: vec![
-                ("scene_source", scene.source.to_owned()),
-                ("scene_key", scene.key.to_owned()),
-            ],
+            params: vec![("scene_key", scene_key.to_owned())],
             quiet: false,
         }
     }
@@ -145,7 +129,7 @@ pub fn like_pattern(text: &str) -> String {
 /// A page of `/v1/logs`: `limit` rows (the caller asks one more to tell whether more match)
 /// in the sort key's order, after `cursor`.
 pub fn search_logs(
-    scene: SceneScope<'_>,
+    scene_key: &str,
     range: Range,
     filters: &LogFilters,
     order: Order,
@@ -153,9 +137,9 @@ pub fn search_logs(
     limit: u32,
     max_chars: u32,
 ) -> Query {
-    let mut q = Query::new(scene);
+    let mut q = Query::new(scene_key);
     let mut sql = format!(
-        "SELECT {} FROM scene_logs WHERE {SCENE} \
+        "SELECT {} FROM scene_logs WHERE SceneKey = {{scene_key:String}} \
 AND TimestampTime >= toDateTime({{from_s:Int64}}) AND TimestampTime <= toDateTime({{to_s:Int64}}) \
 AND Timestamp >= fromUnixTimestamp64Nano({{from_ns:Int64}}) AND Timestamp <= fromUnixTimestamp64Nano({{to_ns:Int64}})",
         entry_columns()
@@ -211,11 +195,11 @@ pub fn array_literal(values: &[String]) -> String {
 }
 
 /// The store's clock, minus the commit lag: where a new tail starts.
-pub fn tail_start(scene: SceneScope<'_>, commit_lag_ms: u32) -> Query {
-    let mut q = Query::new(scene);
+pub fn tail_start(scene_key: &str, commit_lag_ms: u32) -> Query {
+    let mut q = Query::new(scene_key);
     // Bound to the scene like every other statement, though it reads no table.
     q.sql = "SELECT toUnixTimestamp64Milli(now64(3)) - {lag_ms:UInt32} AS start_ms \
-WHERE {scene_source:String} != '' AND {scene_key:String} != ''"
+WHERE {scene_key:String} != ''"
         .into();
     q.bind("lag_ms", commit_lag_ms);
     q
@@ -228,15 +212,15 @@ pub struct StartRow {
 
 /// The newest `lines` rows inserted at or before `start_ms` (the tail's replay), newest first.
 pub fn tail_replay(
-    scene: SceneScope<'_>,
+    scene_key: &str,
     start_ms: i64,
     retention_start_s: i64,
     lines: u32,
     max_chars: u32,
 ) -> Query {
-    let mut q = Query::new(scene);
+    let mut q = Query::new(scene_key);
     q.sql = format!(
-        "SELECT {} FROM scene_logs WHERE {SCENE} \
+        "SELECT {} FROM scene_logs WHERE SceneKey = {{scene_key:String}} \
 AND TimestampTime >= toDateTime({{retention_s:Int64}}) \
 AND InsertedAt <= fromUnixTimestamp64Milli({{start_ms:Int64}}) \
 ORDER BY TimestampTime DESC, Timestamp DESC, Seq DESC, EventId DESC LIMIT {{lines:UInt32}}",
@@ -252,17 +236,17 @@ ORDER BY TimestampTime DESC, Timestamp DESC, Seq DESC, EventId DESC LIMIT {{line
 /// The rows inserted after `after`, in insertion order, up to the store's clock minus the
 /// commit lag (an insert still being committed is read on a later poll, never skipped).
 pub fn tail_poll(
-    scene: SceneScope<'_>,
+    scene_key: &str,
     after: TailPosition,
     retention_start_s: i64,
     commit_lag_ms: u32,
     batch: u32,
     max_chars: u32,
 ) -> Query {
-    let mut q = Query::new(scene);
+    let mut q = Query::new(scene_key);
     q.sql = format!(
         "SELECT {}, toUnixTimestamp64Milli(InsertedAt) AS inserted_ms FROM scene_logs \
-WHERE {SCENE} AND TimestampTime >= toDateTime({{retention_s:Int64}}) \
+WHERE SceneKey = {{scene_key:String}} AND TimestampTime >= toDateTime({{retention_s:Int64}}) \
 AND InsertedAt >= fromUnixTimestamp64Milli({{c_ins:Int64}}) \
 AND InsertedAt <= now64(3) - toIntervalMillisecond({{lag_ms:UInt32}}) \
 AND (toUnixTimestamp64Milli(InsertedAt), toUnixTimestamp64Nano(Timestamp), Seq, EventId) > \
@@ -304,15 +288,15 @@ const METRIC_RANGE: &str = "TimeUnix >= fromUnixTimestamp64Nano({from_ns:Int64})
 AND TimeUnix <= fromUnixTimestamp64Nano({to_ns:Int64})";
 
 /// The executions with logs or metrics in the range, newest first.
-pub fn executions(scene: SceneScope<'_>, range: Range, service: Option<&str>, limit: u32) -> Query {
-    let mut q = Query::new(scene);
+pub fn executions(scene_key: &str, range: Range, service: Option<&str>, limit: u32) -> Query {
+    let mut q = Query::new(scene_key);
     let svc = service_condition(&mut q, service);
     let metric = |table: &str| {
         format!(
             "SELECT ExecutionId AS execution_id, any(EntityId) AS entity_id, \
 toUnixTimestamp64Nano(min(TimeUnix)) AS first_ns, toUnixTimestamp64Nano(max(TimeUnix)) AS last_ns, \
 any(toString(InstanceId)) AS instance_id, toUInt64(0) AS lines FROM {table} \
-WHERE {svc}{SCENE} AND {METRIC_RANGE} AND ExecutionId != '' GROUP BY ExecutionId"
+WHERE {svc}SceneKey = {{scene_key:String}} AND {METRIC_RANGE} AND ExecutionId != '' GROUP BY ExecutionId"
         )
     };
     q.sql = format!(
@@ -321,7 +305,7 @@ max(last_ns) AS last_ns, any(instance_id) AS instance_id, sum(lines) AS lines FR
 SELECT ExecutionId AS execution_id, any(EntityId) AS entity_id, \
 toUnixTimestamp64Nano(min(Timestamp)) AS first_ns, toUnixTimestamp64Nano(max(Timestamp)) AS last_ns, \
 any(toString(InstanceId)) AS instance_id, count() AS lines FROM scene_logs \
-WHERE {SCENE} \
+WHERE SceneKey = {{scene_key:String}} \
 AND TimestampTime >= toDateTime({{from_s:Int64}}) AND TimestampTime <= toDateTime({{to_s:Int64}}) \
 AND Timestamp >= fromUnixTimestamp64Nano({{from_ns:Int64}}) AND Timestamp <= fromUnixTimestamp64Nano({{to_ns:Int64}}) \
 AND ExecutionId != '' GROUP BY ExecutionId \
@@ -345,18 +329,13 @@ pub struct ExecutionRow {
 }
 
 /// The `dcl.scene.*` metrics with data in the range, by name.
-pub fn metric_names(
-    scene: SceneScope<'_>,
-    range: Range,
-    service: Option<&str>,
-    limit: u32,
-) -> Query {
-    let mut q = Query::new(scene);
+pub fn metric_names(scene_key: &str, range: Range, service: Option<&str>, limit: u32) -> Query {
+    let mut q = Query::new(scene_key);
     let svc = service_condition(&mut q, service);
     let branch = |table: &str, kind: &str| {
         format!(
             "SELECT MetricName AS name, '{kind}' AS type, any(MetricUnit) AS unit FROM {table} \
-WHERE {svc}{SCENE} AND {METRIC_RANGE} \
+WHERE {svc}SceneKey = {{scene_key:String}} AND {METRIC_RANGE} \
 AND match(MetricName, {{name_pattern:String}}) GROUP BY MetricName"
         )
     };
@@ -400,7 +379,7 @@ pub struct Series<'a> {
 
 /// One metric's buckets of `step_s` seconds (aligned to the epoch): avg and max of a gauge,
 /// the total of a sum.
-pub fn metric_series(scene: SceneScope<'_>, series: &Series<'_>) -> Query {
+pub fn metric_series(scene_key: &str, series: &Series<'_>) -> Query {
     let Series {
         kind,
         metric,
@@ -410,7 +389,7 @@ pub fn metric_series(scene: SceneScope<'_>, series: &Series<'_>) -> Query {
         service,
         max_buckets,
     } = *series;
-    let mut q = Query::new(scene);
+    let mut q = Query::new(scene_key);
     let svc = service_condition(&mut q, service);
     let (table, values) = match kind {
         MetricKind::Gauge => ("otel_metrics_gauge", "avg(Value) AS a, max(Value) AS b"),
@@ -425,7 +404,7 @@ pub fn metric_series(scene: SceneScope<'_>, series: &Series<'_>) -> Query {
     q.sql = format!(
         "SELECT intDiv(toUnixTimestamp64Nano(TimeUnix), {{step_ns:Int64}}) AS bucket, {values}, \
 any(MetricUnit) AS unit FROM {table} \
-WHERE {svc}{SCENE} AND MetricName = {{metric:String}} AND {METRIC_RANGE}{exec} \
+WHERE {svc}SceneKey = {{scene_key:String}} AND MetricName = {{metric:String}} AND {METRIC_RANGE}{exec} \
 GROUP BY bucket ORDER BY bucket LIMIT {{max_buckets:UInt32}}"
     );
     q.bind("metric", metric);
@@ -457,11 +436,6 @@ mod tests {
     use super::*;
 
     const KEY: &str = "world:boedo.dcl.eth:0,0";
-    const SOURCE: &str = "org";
-    const SCOPE: SceneScope<'static> = SceneScope {
-        source: SOURCE,
-        key: KEY,
-    };
 
     fn range() -> Range {
         Range {
@@ -483,17 +457,9 @@ mod tests {
             event_id: Uuid::from_u128(1),
         };
         vec![
+            search_logs(KEY, range(), &filters, Order::Asc, Some(cursor), 101, 8192),
             search_logs(
-                SCOPE,
-                range(),
-                &filters,
-                Order::Asc,
-                Some(cursor),
-                101,
-                8192,
-            ),
-            search_logs(
-                SCOPE,
+                KEY,
                 range(),
                 &LogFilters::default(),
                 Order::Desc,
@@ -501,14 +467,14 @@ mod tests {
                 1,
                 8192,
             ),
-            tail_start(SCOPE, 2000),
-            tail_replay(SCOPE, 9, 1, 20, 8192),
-            tail_poll(SCOPE, TailPosition::after_inserted(9), 1, 2000, 500, 8192),
-            executions(SCOPE, range(), None, 1000),
-            executions(SCOPE, range(), Some("svc"), 1000),
-            metric_names(SCOPE, range(), None, 1000),
+            tail_start(KEY, 2000),
+            tail_replay(KEY, 9, 1, 20, 8192),
+            tail_poll(KEY, TailPosition::after_inserted(9), 1, 2000, 500, 8192),
+            executions(KEY, range(), None, 1000),
+            executions(KEY, range(), Some("svc"), 1000),
+            metric_names(KEY, range(), None, 1000),
             metric_series(
-                SCOPE,
+                KEY,
                 &Series {
                     kind: MetricKind::Gauge,
                     metric: "dcl.scene.cpu.run_ms",
@@ -520,7 +486,7 @@ mod tests {
                 },
             ),
             metric_series(
-                SCOPE,
+                KEY,
                 &Series {
                     kind: MetricKind::Sum,
                     metric: "dcl.scene.logs.lines",
@@ -535,26 +501,15 @@ mod tests {
     }
 
     #[test]
-    fn every_query_binds_the_scene_source_and_key_and_splices_no_value() {
+    fn every_query_binds_the_scene_key_and_splices_no_value() {
         for q in every_query() {
-            assert_eq!(q.param("scene_source"), Some(SOURCE), "{}", q.sql);
             assert_eq!(q.param("scene_key"), Some(KEY), "{}", q.sql);
             let tables = q.sql.matches(" FROM scene_logs").count()
                 + q.sql.matches(" FROM otel_metrics_").count();
             assert_eq!(
-                q.sql
-                    .matches(
-                        "SceneSource = {scene_source:String} AND SceneKey = {scene_key:String}"
-                    )
-                    .count(),
+                q.sql.matches("SceneKey = {scene_key:String}").count(),
                 tables,
-                "every table read is bound to the scene source and key: {}",
-                q.sql
-            );
-            assert_eq!(
-                q.sql.matches("SceneKey = ").count(),
-                tables,
-                "no scene key condition without its source: {}",
+                "every table read is bound to the scene: {}",
                 q.sql
             );
             for (_, value) in &q.params {
@@ -582,7 +537,7 @@ mod tests {
             event_id: Uuid::from_u128(1),
         };
         let asc = search_logs(
-            SCOPE,
+            KEY,
             range(),
             &LogFilters::default(),
             Order::Asc,
@@ -595,7 +550,7 @@ mod tests {
             "ORDER BY TimestampTime ASC, Timestamp ASC, Seq ASC, EventId ASC LIMIT {limit:UInt32}"
         ));
         let desc = search_logs(
-            SCOPE,
+            KEY,
             range(),
             &LogFilters::default(),
             Order::Desc,

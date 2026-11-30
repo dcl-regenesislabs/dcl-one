@@ -8,7 +8,7 @@ use std::time::Duration;
 use clap::Parser;
 
 use catalyst_scene_insights::access::Access;
-use catalyst_scene_insights::api::{self, AppState, Telemetry};
+use catalyst_scene_insights::api::{self, AppState};
 use catalyst_scene_insights::auth::Verifiers;
 use catalyst_scene_insights::config::{Cli, PASSWORD_ENV, secret_from_env};
 use catalyst_scene_insights::store::{Store, StoreConfig};
@@ -52,10 +52,7 @@ async fn main() -> anyhow::Result<()> {
         Verifiers::new(eip1654)?,
         Access::new(upstream, Duration::from_secs(cli.permission_cache_secs)),
         store,
-        Telemetry {
-            source: cli.source()?,
-            metrics_service: cli.metrics_service_name.clone().filter(|s| !s.is_empty()),
-        },
+        cli.metrics_service_name.clone().filter(|s| !s.is_empty()),
         TailSettings {
             recheck: Duration::from_secs(cli.tail_recheck_secs.max(1)),
             ..TailSettings::default()

@@ -5,11 +5,8 @@ Status: Proposed
 ## Context
 
 Multiplayer scene pods export logs and metrics to a telemetry collector, which writes them to a
-ClickHouse store under the scene source and scene key the hosting controller writes on each pod
-(`hosting.decentraland.org/source` and `hosting.decentraland.org/scene-key`). The source is the
-network the scene runs for: `dcl-one`, or `org` for a decentraland.org scene. A scene key is
-unique only within its source: a decentraland.org World and a dcl-one World of the same name have
-the same key. Creators read that data with
+ClickHouse store under the scene key the hosting controller writes on each pod
+(`hosting.decentraland.org/scene-key`). Creators read that data with
 `sdk-commands scene-insights` (`logs`, `tail`, `executions`, `metrics`). The CLI client is the API
 contract: its routes, signed requests, response fields and error statuses. The public docs page
 `docs/creator/sdk7/debugging/scene-insights` sets the permission rules, the 7-day retention, the
@@ -52,19 +49,15 @@ no database or LiveKit credentials.
   Scenes, World permissions and decisions are each cached for half the 60 s window, so no
   answer is older than 60 s. An unreachable node answers
   503 and is never cached as a refusal.
-- **Source.** A deployment serves one source, `SCENE_INSIGHTS_SOURCE` (default `dcl-one`): the
-  network whose node its access checks read. It reads no other source's rows.
 - **Store.** Queries go to ClickHouse over HTTP. Every one is fixed SQL with query parameters,
-  binds `SceneSource` to the deployment's source and `SceneKey` to the authorized key (the
-  leading sort key columns), and is bounded by a time range inside the retention.
+  binds `SceneKey` to the authorized key, and is bounded by a time range inside the retention.
   Pages are capped at 1000 rows and series at 1500 buckets, and each result at 16 MiB; a log page
   over it is read again with fewer rows. Each process caps how many queries it runs at once.
 - **Tail.** The tail polls the store in insertion order: `(InsertedAt, Timestamp, Seq, EventId)`.
   The schema adds `InsertedAt` for this, so a batch that arrives late is still delivered. Rows
   newer than a 2 s commit lag wait for the next poll. Event ids are positions derived from stored
   columns, so any replica resumes any stream, at most an hour back. Cursors carry a position only,
-  never a source or a scene: every query, tail polls and cursor pages included, binds both from
-  the deployment and the authorized metadata. Open tails are capped per process, per address and per client source.
+  never a scene. Open tails are capped per process, per address and per client source.
 
 ## Gaps in the contract and the choices made
 

@@ -585,6 +585,8 @@ export interface ShopState {
 export interface SkyboxState {
   open: boolean
   toggle: () => void
+  /** Close the menu alone, leaving the chat and the other panels as they are (an outside press). */
+  close: () => void
   /** Hour of day shown on the slider, 0–24. */
   hours: number
   /** The sky follows the engine's day cycle; the slider is locked while on. */
@@ -3556,6 +3558,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       .catch((e: unknown) => console.warn('[hud] /time failed:', e))
   }, [])
   const toggleSkybox = useCallback(() => exclusive(setSkyboxOpen), [exclusive])
+  const closeSkybox = useCallback(() => setSkyboxOpen(false), [])
   const setSkyboxHours = useCallback(
     (hours: number) => {
       setSkyboxHoursState(hours)
@@ -5633,6 +5636,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     skybox: {
       open: skyboxOpen,
       toggle: toggleSkybox,
+      close: closeSkybox,
       hours: skyboxHours,
       progressing: skyboxProgressing,
       sceneLocked: skyboxSceneLocked,

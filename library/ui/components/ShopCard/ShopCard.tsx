@@ -5,9 +5,15 @@ import {
   type AnchorHTMLAttributes,
   type ComponentType,
   type CSSProperties,
+  type MouseEventHandler,
   type ReactNode
 } from 'react'
-import { GeneralMana, GeneralPolygonMana } from '../../foundations/icons/general'
+import {
+  GeneralFavorites,
+  GeneralFavoritesFilled,
+  GeneralMana,
+  GeneralPolygonMana
+} from '../../foundations/icons/general'
 import { ShopCredits } from '../../foundations/icons/shop'
 import { imageSource } from '../../link.helpers'
 import styles from './ShopCard.module.css'
@@ -303,6 +309,42 @@ function FlapGlyph() {
         d="M0 36.3979V44.4899C0.0196031 41.6005 1.17997 38.8328 3.23252 36.7844L29.7931 10.2773C29.8292 10.2412 29.8655 10.2055 29.9021 10.17L0 36.3979Z"
       />
     </svg>
+  )
+}
+
+/** A separately focusable save action overlay for a catalogue or favorites card. */
+export function ShopCardFavorite({
+  saved,
+  label,
+  count,
+  onClick,
+  testId
+}: {
+  saved: boolean
+  label: string
+  count?: number
+  onClick: MouseEventHandler<HTMLButtonElement>
+  testId?: string
+}) {
+  const Heart = saved ? GeneralFavoritesFilled : GeneralFavorites
+  return (
+    <button
+      type="button"
+      className={styles.favorite}
+      data-on={saved || undefined}
+      data-count={count}
+      data-testid={testId}
+      aria-label={label}
+      aria-pressed={saved}
+      onClick={onClick}
+    >
+      <Heart size={16} aria-hidden="true" />
+      {count !== undefined && (
+        <span className={styles.favoriteCount} data-testid={testId && `${testId}-count`}>
+          {count.toLocaleString('en-US')}
+        </span>
+      )}
+    </button>
   )
 }
 

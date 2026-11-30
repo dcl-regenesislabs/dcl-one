@@ -25,8 +25,9 @@ export function ShopCollectionHero({ name, cover }: { name: string; cover?: stri
 }
 
 type CreatorBadgeProps = {
-  size?: 'md' | 'sm'
+  size?: 'md' | 'sm' | 'card'
   className?: string
+  accessibleLabel?: string
   prefix?: string
   name: string
   fallback?: { initial: string; color: string }
@@ -45,7 +46,8 @@ export function ShopCreatorBadge({
   fallback,
   size,
   className,
-  prefix
+  prefix,
+  accessibleLabel
 }: CreatorBadgeProps) {
   const Anchor = linkComponent ?? 'a'
   const [failedPicture, setFailedPicture] = useState<string | null>(null)
@@ -83,12 +85,17 @@ export function ShopCreatorBadge({
       >
         {prefix}
         {size ? (
-          <span className={detail.display} data-testid="creator-display">
+          <span
+            className={detail.display}
+            data-testid="creator-display"
+            aria-hidden={accessibleLabel ? true : undefined}
+          >
             {name}
           </span>
         ) : (
           name
         )}
+        {accessibleLabel && <span className={detail.srOnly}>{accessibleLabel}</span>}
       </span>
     </>
   )

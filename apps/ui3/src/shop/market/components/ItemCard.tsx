@@ -4,9 +4,8 @@
 import type { ReactNode } from "react";
 import { CardLink } from "../../discovery/components/CardLink";
 
-import { Coin } from "../../../atoms/icons";
 import { rarityDescription } from "@shop/discovery/lib/rarity";
-import { ShopCard, ShopThumbnailImage, useThumbnailPublicBase } from "@dcl/one-ui";
+import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase } from "@dcl/one-ui";
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import Icon from "../../discovery/components/Icon";
 import { CreditsAmount } from "../../discovery/components/PriceTag";
@@ -19,17 +18,7 @@ import "../../discovery/components/assetcard.css";
 import "../../discovery/components/pricetag.css";
 import "../pages/shopfavorites.css";
 
-export function CreditsPrice({ credits }: { credits: number }) {
-  return (
-    <span className="mk-mana">
-      <Coin size={14} />
-      <span>{credits.toLocaleString("en-US")}</span>
-      <span className="u-sr-only">{credits === 1 ? " credit" : " credits"}</span>
-    </span>
-  );
-}
-
-export function itemPrice(item: Pick<FavoriteItem, "isOnSale" | "priceCredits">) {
+function itemPrice(item: Pick<FavoriteItem, "isOnSale" | "priceCredits">) {
   if (!item.isOnSale)
     return (
       <span className="shop-price" data-kind="not-for-sale">
@@ -81,16 +70,7 @@ export default function ItemCard({
         price={<span data-testid="shop-item-price">{itemPrice(item)}</span>}
         favorite={
           onToggleSave ? (
-            <button
-              type="button"
-              className="shop-card__fav"
-              data-on={saved || undefined}
-              aria-pressed={!!saved}
-              aria-label={saved ? `Remove ${item.name} from favorites` : `Save ${item.name}`}
-              onClick={onToggleSave}
-            >
-              <Icon name={saved ? "heart-solid" : "heart"} size={16} />
-            </button>
+            <ShopCardFavorite saved={!!saved} label={saved ? `Remove ${item.name} from favorites` : `Save ${item.name}`} onClick={onToggleSave} />
           ) : null
         }
         artwork={

@@ -74,23 +74,35 @@
 }
 
 /* The cart line's creator: a small ringed avatar and the bare name in the line's ink. */
-.root[data-size='sm'] {
+.root:is([data-size='sm'], [data-size='card']) {
   font-size: 12px;
   font-weight: 400;
 }
-.root[data-size='sm'] .ava {
+.root:is([data-size='sm'], [data-size='card']) .ava {
   width: 20px;
   height: 20px;
   border-width: 1.43px;
 }
-.root[data-size='sm'] .ava[data-letter] {
+.root:is([data-size='sm'], [data-size='card']) .ava[data-letter] {
   font-size: 11px;
 }
-.root[data-size='sm'] .name {
+.root:is([data-size='sm'], [data-size='card']) .name {
   font-size: 12px;
   font-weight: 400;
   line-height: 1.2;
 }
-.root[data-size='sm'] .display {
+.root:is([data-size='sm'], [data-size='card']) .display {
   color: inherit;
+}
+
+.root[data-size='card']:hover .name {
+  text-decoration: none;
+}
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

@@ -380,6 +380,11 @@ impl DecentralandArguments {
 
     /// `--portables` / `?portables=`, else the default set.
     pub fn startup_scenes(&self) -> Vec<StartupScene> {
+        for source in self.launch.left_out_default_portables() {
+            warn!(
+                "the launch portables leave out the default {source}: the player walks only if one of them drives the movement"
+            );
+        }
         self.launch
             .portable_sources()
             .map(|source| StartupScene {

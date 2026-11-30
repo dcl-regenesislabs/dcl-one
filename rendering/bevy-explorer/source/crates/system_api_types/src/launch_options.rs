@@ -96,6 +96,18 @@ impl LaunchOptions {
             .unwrap_or(crate::web_params::DEFAULT_PORTABLES)
             .split(';')
     }
+
+    /// The sources of the default set that an explicit `portables` leaves out: with the movement
+    /// scene among them, the player walks only if one of the given portables drives it.
+    pub fn left_out_default_portables(&self) -> Vec<&'static str> {
+        let Some(portables) = self.portables.as_deref() else {
+            return Vec::new();
+        };
+        crate::web_params::DEFAULT_PORTABLES
+            .split(';')
+            .filter(|default| !portables.split(';').any(|source| source == *default))
+            .collect()
+    }
 }
 
 /// The options only a rendering client (native, web) has a use for.
@@ -284,6 +296,30 @@ mod tests {
         launch: LaunchOptions,
         #[command(flatten)]
         client: ClientOptions,
+    }
+
+    #[test]
+    fn an_explicit_portable_set_without_the_default_leaves_it_out() {
+        use crate::web_params::DEFAULT_PORTABLES;
+
+        let left_out = |portables: Option<String>| {
+            LaunchOptions {
+                portables,
+                ..Default::default()
+            }
+            .left_out_default_portables()
+        };
+        assert!(left_out(None).is_empty());
+        assert!(left_out(Some(DEFAULT_PORTABLES.to_owned())).is_empty());
+        assert!(left_out(Some(format!("other.dcl.eth;{DEFAULT_PORTABLES}"))).is_empty());
+        assert_eq!(
+            left_out(Some("other.dcl.eth".to_owned())),
+            DEFAULT_PORTABLES.split(';').collect::<Vec<_>>()
+        );
+        assert_eq!(
+            left_out(Some(String::new())),
+            DEFAULT_PORTABLES.split(';').collect::<Vec<_>>()
+        );
     }
 
     #[test]

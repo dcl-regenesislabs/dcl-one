@@ -440,6 +440,11 @@ fn main() -> AppExit {
         }
         // a client walks like the desktop one: the startup portables (the movement scene by
         // default) drive the player through the scene movement controller
+        for source in args.launch.left_out_default_portables() {
+            warn!(
+                "the launch portables leave out the default {source}: the player walks only if one of them drives the movement"
+            );
+        }
         app.add_plugins(AvatarMovementPlugin)
             .insert_resource(StartupScenes {
                 scenes: args

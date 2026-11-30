@@ -16223,7 +16223,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopBrowseLayout.tsx",
-      "sha256": "6fa390e3f03ea70e404c1b4fddf2cde9aff0c0251e1cc048e487f79f91bd290a"
+      "sha256": "bd46c58ccd80c27127cf241d9da1702e7519fa0223ca464be4975ea53f998778"
     },
     {
       "path": "library/ui/apps/shop/ShopBuyStatus.module.css",
@@ -18435,7 +18435,7 @@
     },
     {
       "path": "library/ui/components/Modal/Modal.tsx",
-      "sha256": "e8384bf9575f92b840a746e20bb8927d2b5505122fcb651c280ddd43ae6099ce"
+      "sha256": "b9fc3ceb7e58039005286e0d46ab641ba091883cc7079f64817aa9abac9f9e3e"
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.module.css",
@@ -55205,6 +55205,21 @@
     {
       "from": "library/ui/apps/shop/ShopBrowseLayout.tsx",
       "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopBrowseLayout.tsx",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopBrowseLayout.tsx",
+      "to": "library/ui/hooks/useMediaQuery.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopBrowseLayout.tsx",
+      "to": "library/ui/hooks/useMediaQuery.ts",
       "kind": "test:runtime"
     },
     {

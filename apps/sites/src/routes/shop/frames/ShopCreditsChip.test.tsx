@@ -1,12 +1,24 @@
-import { render, screen } from "@testing-library/react";
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(cleanup);
+
+vi.hoisted(() => {
+  Object.assign(window, {
+    __vite_plugin_react_preamble_installed__: true,
+    $RefreshSig$: () => (type: unknown) => type,
+    $RefreshReg$: () => {},
+  });
+});
 
 import ShopCreditsChip from "./ShopCreditsChip";
 
 const { balance } = vi.hoisted(() => ({ balance: vi.fn() }));
-vi.mock("../../credits/hooks", () => ({ useBalance: balance }));
-vi.mock("../../wallet/context", () => ({ useShopWallet: () => ({ account: "account" }) }));
+vi.mock("@ui/shop/credits/hooks", () => ({ useBalance: balance }));
+vi.mock("@ui/shop/wallet/context", () => ({ useShopWallet: () => ({ account: "account" }) }));
 
 describe("ShopCreditsChip", () => {
   beforeEach(() => { balance.mockReset(); });

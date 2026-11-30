@@ -78,3 +78,13 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.shop-chrome .shop-overview > .shop-overview__hero {
+  background-image: url("../frames/assets/hero-credits-outfits.webp");
+}
+
+@media (max-width: 768px) {
+  .shop-chrome .shop-overview > .shop-overview__hero {
+    background-image: url("../frames/assets/hero-credits-mobile.webp");
+  }
+}

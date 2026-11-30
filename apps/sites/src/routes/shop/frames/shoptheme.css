@@ -214,7 +214,6 @@ body[data-shop-scrolled] [data-site-layout]:has(.shop-chrome) [data-site-layout-
   padding: 0 calc(50cqw - 50%);
   border-radius: 0;
   background-color: #14161b;
-  background-image: url("./assets/hero-credits-outfits.webp");
   background-size: cover;
   background-position: center right;
   background-repeat: no-repeat;
@@ -262,8 +261,8 @@ body[data-shop-scrolled] [data-site-layout]:has(.shop-chrome) [data-site-layout-
   height: 18px;
   flex: none;
   background-color: currentColor;
-  -webkit-mask: url("../icons/credits.svg") center / contain no-repeat;
-  mask: url("../icons/credits.svg") center / contain no-repeat;
+  -webkit-mask: url("@/features/creators/assets/icons/credits.svg") center / contain no-repeat;
+  mask: url("@/features/creators/assets/icons/credits.svg") center / contain no-repeat;
 }
 .shop-chrome .shop-overview__cta::after,
 .shop-chrome .shop-buy-ring::after {
@@ -292,7 +291,6 @@ body[data-shop-scrolled] [data-site-layout]:has(.shop-chrome) [data-site-layout-
     align-items: flex-end;
     justify-content: center;
     padding-bottom: 43px;
-    background-image: url("./assets/hero-credits-mobile.webp");
     background-position: center;
   }
   .shop-chrome .shop-overview__hero-inner {

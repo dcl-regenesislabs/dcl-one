@@ -1,16 +1,27 @@
-
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+
+afterEach(cleanup);
+
+vi.hoisted(() => {
+  Object.assign(window, {
+    __vite_plugin_react_preamble_installed__: true,
+    $RefreshSig$: () => (type: unknown) => type,
+    $RefreshReg$: () => {},
+  });
+});
 
 import { NavBar } from "@dcl/one-ui";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { shopCartDrawer } from "@shop/cart/drawer";
-import { shopCart } from "../../cart/store";
+import { shopCart } from "@ui/shop/cart/store";
 import { itemAsset } from "@shop/model/asset";
 import { evmAddress } from "@shop/model/address";
-import { marketplaceOn } from "../../market/testing-flags";
-import { catalogTransport, ShopHarness, type SessionKind } from "../fixtures";
+import { marketplaceOn } from "@ui/shop/market/testing-flags";
+import { catalogTransport, ShopHarness, type SessionKind } from "@ui/shop/discovery/fixtures";
 import ShopChrome, { shopTabs } from "./ShopChrome";
 import ShopCreditsChip from "./ShopCreditsChip";
 import { formatCreditsBalance } from "@shop/credits/balance-query";

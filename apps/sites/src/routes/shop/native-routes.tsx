@@ -8,7 +8,7 @@ import {
   type RouteObject,
 } from "react-router";
 
-import ShopChrome from "@ui/shop/discovery/frames/ShopChrome";
+import ShopChrome from "./frames/ShopChrome";
 import type { ShopHost } from "./native-contract";
 import { nativeShopPages } from "./native-pages";
 import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";

@@ -1,6 +1,18 @@
-import { render, screen } from "@testing-library/react";
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+afterEach(cleanup);
+
+vi.hoisted(() => {
+  Object.assign(window, {
+    __vite_plugin_react_preamble_installed__: true,
+    $RefreshSig$: () => (type: unknown) => type,
+    $RefreshReg$: () => {},
+  });
+});
 
 import ShopFooter from "./ShopFooter";
 

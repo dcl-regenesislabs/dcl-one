@@ -7,12 +7,12 @@ import { NavCreditsBalance } from "@dcl/one-ui";
 import { Link } from "react-router";
 import { formatCreditsBalance } from "@shop/credits/balance-query";
 
-import { EnsureQueryClient } from "../../checkout/services";
-import HeldCredits from "../../credits/components/HeldCredits";
-import { useBalance } from "../../credits/hooks";
+import { EnsureQueryClient } from "@ui/shop/checkout/services";
+import HeldCredits from "@ui/shop/credits/components/HeldCredits";
+import { useBalance } from "@ui/shop/credits/hooks";
 import { SHOP_BASE } from "@shop/route-aliases";
-import { useShopWallet } from "../../wallet/context";
-import { isIapMode } from "../flags";
+import { useShopWallet } from "@ui/shop/wallet/context";
+import { isIapMode } from "@dcl/one-ui/apps/shop/flags";
 
 
 function Chip() {

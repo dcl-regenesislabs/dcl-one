@@ -10,8 +10,8 @@ import { useLocation } from "react-router";
 
 import { identitySigner } from "@web-core/auth/shopRequest";
 import { ShopServicesProvider, type ShopServices } from "@ui/shop/checkout/services";
-import ShopChrome from "@ui/shop/discovery/frames/ShopChrome";
-import ShopCreditsChip from "@ui/shop/discovery/frames/ShopCreditsChip";
+import ShopChrome from "./frames/ShopChrome";
+import ShopCreditsChip from "./frames/ShopCreditsChip";
 import { ShopWalletProvider, useShopWallet } from "@ui/shop/wallet/context";
 import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import type { AuthIdentity } from "@web-core/auth/identity";

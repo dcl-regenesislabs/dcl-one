@@ -119,20 +119,19 @@ pub async fn op_comms_recv_binary(
         }
         state.borrow::<BinaryBusReceiver>().0.admission.clone()
     };
-    if let Some(admission) = admission {
-        let result = admission.wait().await;
-        let mut state = state.borrow_mut();
-        if let Some(subscription) = state.try_borrow_mut::<BinaryBusReceiver>() {
-            if subscription.0.is_pending(&admission) {
-                if result.is_ok() {
-                    subscription.0.admission = None;
-                } else {
-                    state.try_take::<BinaryBusReceiver>();
-                }
-            }
-        }
-        result?;
-    }
+    crate::subscription::Subscription::settle(
+        &state,
+        admission,
+        |state| {
+            state
+                .try_borrow_mut::<BinaryBusReceiver>()
+                .map(|receiver| &mut receiver.0)
+        },
+        |state| {
+            state.try_take::<BinaryBusReceiver>();
+        },
+    )
+    .await?;
 
     let mut state = state.borrow_mut();
     let mut results = Vec::default();

@@ -10902,7 +10902,7 @@
     },
     {
       "path": "library/explorer-core/engine/mockBridge.ts",
-      "sha256": "f89e357143f04f23320046337cc5efb680176a23c3f08d379aec71188358360f"
+      "sha256": "f424ff52c9256e722eac9ac21eea5408791ef32b99b34097c14ceabab06f4759"
     },
     {
       "path": "library/explorer-core/engine/mockEvents.ts",
@@ -14166,7 +14166,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/photoMode/PhotoModeOverlay.tsx",
-      "sha256": "6f6fe4e599c5bc9e38809877c64c2d770e3389c1a60171db216163a2d6a91229"
+      "sha256": "933b28d469efd714cec64ad24ec3910353170a04e8916cd511638c6ffbcd2d0d"
     },
     {
       "path": "library/ui/apps/hud/features/places/PlaceActions.tsx",
@@ -15078,7 +15078,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/photoModeOverlay.test.tsx",
-      "sha256": "3280a91b35cdc13b8a05f7e7b73908a1ef52ffbc698d1c590d1aa37139bc1c5a"
+      "sha256": "fcc631d81926ff079e0131386f86aa18ac4c197e8683ba5fbc755acf196f3955"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/placeDetail.test.tsx",

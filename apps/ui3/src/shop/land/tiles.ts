@@ -6,7 +6,7 @@
 // (v2 serves it from its mirrored api.decentraland.org grid). A grid that is not mirrored yet answers
 // 503 "Not ready": that is an outage of the map, never an empty Genesis City.
 
-import { getJSON, serviceBase, CatalystError, type RequestOpts } from "../../data/catalyst/client";
+import { getJSON, serviceBase, CatalystError, type RequestOpts } from "@web-core/catalyst/client";
 
 export type TileKind = "owned" | "unowned" | "road" | "plaza" | "district";
 

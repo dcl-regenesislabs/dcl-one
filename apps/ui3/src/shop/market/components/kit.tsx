@@ -7,7 +7,7 @@ import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/
 import { useContext, useMemo, useState, type ReactNode } from "react";
 
 import { Button, EmptyState, ShopManaMark, Spinner } from "@dcl/one-ui";
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { chainLabel, isPolygon } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { useShopWallet } from "../../wallet/context";

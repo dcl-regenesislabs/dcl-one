@@ -76,7 +76,7 @@ import { useBuysInPlace, usePurchaseLauncher } from "./purchase";
 import { takeBuyNowReturn, type BuyNowReturn } from "../credits/returns";
 import { listingTypeFor } from "@shop/market/access-rule";
 import { landCategoryOf } from "@shop/land/contracts";
-import { serviceBase } from "../../data/catalyst/client";
+import { serviceBase } from "@web-core/catalyst/client";
 import { shopClient } from "../api/host";
 import { shopReads } from "../discovery/reads";
 import "./itemdetail.css";

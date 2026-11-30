@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import type { AuthIdentity } from "@web-core/auth/identity";
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { createCartStore } from "../cart/store";
 import { evmAddress } from "@shop/model/address";
 import { itemAsset } from "@shop/model/asset";

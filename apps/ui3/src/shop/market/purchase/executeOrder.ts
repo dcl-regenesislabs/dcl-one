@@ -7,7 +7,7 @@
 // inventory's forbidden credit path for EXECUTE_ORDER). The buyer allows the marketplace the MANA, then
 // accepts the signed trade, or executes the legacy on-chain order.
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import { withCapHeadroom, type ManaWei } from "@shop/model/money";
 import type { Order } from "../lib/api";

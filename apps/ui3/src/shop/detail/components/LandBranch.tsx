@@ -16,7 +16,7 @@ import { Link } from "react-router";
 import { QueryClientContext } from "@tanstack/react-query";
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
-import { landTokenId } from "../../../data/catalyst/landListing";
+import { landTokenId } from "@shop/land/contracts";
 import { EstateUpgradeWarning } from "../../land/LandSections";
 import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } from "../../land/api";
 import { landChainId } from "../../land/chain";

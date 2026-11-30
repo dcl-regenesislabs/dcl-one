@@ -4,7 +4,7 @@
 // signer, over the exact path sent, like every other Shop request. The builder UUID is NOT the on-chain
 // item id: a listing and a trade name `blockchainItemId`.
 
-import { catalystBase } from "../../../data/catalyst/client";
+import { catalystBase } from "@web-core/catalyst/client";
 import type { ShopSigner } from "@shop/api/signer";
 
 type RawCollection = {

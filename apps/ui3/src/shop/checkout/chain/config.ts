@@ -1,6 +1,6 @@
 // from: shop@94584a5c:app/src/config/index.ts (chainId, rpcUrl, ethereumChainId, ethereumRpcUrl, relayerUrl),
 //       app/src/config/env/{prod,dev}.json, app/src/lib/gasless-config.ts
-import { catalystBase } from "../../../data/catalyst/client";
+import { catalystBase } from "@web-core/catalyst/client";
 import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain/selection";
 import { CHAIN, type ChainId } from "@shop/model/chain";
 import { parseShopChainId, shopChainEnvironment } from "@web-core/shop-chain-env";

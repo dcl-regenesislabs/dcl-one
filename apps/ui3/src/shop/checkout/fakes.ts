@@ -5,7 +5,7 @@
 
 import { decodeFunctionData, encodeFunctionResult, type Hex } from "viem";
 
-import type { Eip1193Provider } from "../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { ENDPOINTS, SHOP_API_PREFIX, type EndpointName } from "@shop/api/endpoints";
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import type { ShopTransport, TransportRequest } from "@shop/api/signer";

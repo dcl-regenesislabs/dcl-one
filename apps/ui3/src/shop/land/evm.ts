@@ -8,8 +8,8 @@
 
 import { encodeFunctionData, erc20Abi, parseAbi, type Abi, type Hex } from "viem";
 
-import type { Eip1193Provider } from "../../data/auth/wallet";
-import { catalystBase } from "../../data/catalyst/client";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
+import { catalystBase } from "@web-core/catalyst/client";
 import { requireChain } from "../wallet/chain";
 import { readContract, type ChainReader } from "@shop/land/read";
 

@@ -7,7 +7,7 @@
 
 import { encodeFunctionData } from "viem";
 
-import type { Eip1193Provider } from "../../../data/auth/wallet";
+import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
 import { COLLECTION_V2_ABI, collectionV2 } from "@shop/market/lib/contracts";
 import { MetaTransactionError, sendMetaTransaction } from "../../market/lib/metaTx";

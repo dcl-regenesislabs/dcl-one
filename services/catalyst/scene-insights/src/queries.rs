@@ -139,7 +139,7 @@ pub enum Order {
     Desc,
 }
 
-/// The filters of `/v1/logs`, already validated.
+/// The logs filters, already validated.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LogFilters {
     /// Minimum level rank (0 debug .. 3 error).
@@ -163,7 +163,7 @@ pub fn like_pattern(text: &str) -> String {
     out
 }
 
-/// A page of `/v1/logs`: `limit` rows (the caller asks one more to tell whether more match)
+/// A logs page: `limit` rows (the caller asks one more to tell whether more match)
 /// in the sort key's order, after `cursor`.
 pub fn search_logs(
     scope: Scope<'_>,

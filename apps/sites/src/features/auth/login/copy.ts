@@ -6,6 +6,9 @@
 const COPY = {
   "common.try_again": "Try Again",
   "connection.title": "Log in or Sign up to Jump In",
+  "connection.title_new_user": "Create an Account to Jump In",
+  "login.already_have_account": "Already have an account?",
+  "login.sign_in": "Sign In",
   "connection.continue_with": "Continue with {provider}",
   "connection.more_options": "More Options",
   "connection.or_continue_with": "or continue with",

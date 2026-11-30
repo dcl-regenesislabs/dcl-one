@@ -1,6 +1,6 @@
 // The search box: recent and popular searches while empty, the suggestion sections and a facet while
 // typing, keyboard navigation over one flat list, Enter running the search on the grid, and the clear
-// button dropping only the query.
+// button clearing the query and resetting pagination.
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLocation } from "react-router";
@@ -109,10 +109,17 @@ describe("the search box", () => {
     fireEvent.focus(input);
   });
 
-  it("clearing on the results page drops the query and keeps the other filters", async () => {
-    box("/shop/items?q=hat&status=not_for_sale");
+  it("submitting a search on a later page returns to page one and keeps the other filters", async () => {
+    const { input } = box("/shop/items?page=3&rarities=epic&from=shared");
+    fireEvent.change(input, { target: { value: "hat" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/shop\/items\?rarities=epic&from=shared&q=hat$/));
+  });
+
+  it("clearing on the results page drops the query and page and keeps the other filters", async () => {
+    box("/shop/items?q=hat&page=5&status=not_for_sale");
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/shop/items?status=not_for_sale"));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/shop\/items\?status=not_for_sale$/));
   });
 
   it("a failed suggestion read says so and offers a retry", async () => {

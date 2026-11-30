@@ -1180,6 +1180,10 @@
           "kind": "directory"
         },
         {
+          "name": "hooks",
+          "kind": "directory"
+        },
+        {
           "name": "index.ts",
           "kind": "regular"
         },
@@ -9843,10 +9847,6 @@
         {
           "name": "typography",
           "kind": "directory"
-        },
-        {
-          "name": "useMediaQuery.ts",
-          "kind": "regular"
         }
       ]
     },
@@ -9983,6 +9983,15 @@
         },
         {
           "name": "typography.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/ui/hooks",
+      "entries": [
+        {
+          "name": "useMediaQuery.ts",
           "kind": "regular"
         }
       ]
@@ -17875,12 +17884,12 @@
       "sha256": "4224fd5c2c14a6e9858e6af7b34c21643b6611840a8dc6c06c621086f5822cd9"
     },
     {
-      "path": "library/ui/foundations/useMediaQuery.ts",
+      "path": "library/ui/hooks/useMediaQuery.ts",
       "sha256": "dab6984a4d0c4c20a7608af25b1162cc7a7eb1b2eae8cf4a58592e7cc4c8df2a"
     },
     {
       "path": "library/ui/index.ts",
-      "sha256": "3e1ae2d5e5a8eea2cf1e6d9bad7192758ede430afc863cae5017c6b71451d256"
+      "sha256": "fc659fe47c5a92575fe0ace8b207c866cbf0a0329b5fecd2bb28a4c3f2e4a762"
     },
     {
       "path": "library/ui/link.helpers.ts",
@@ -68273,17 +68282,17 @@
     },
     {
       "from": "library/ui/index.ts",
-      "to": "library/ui/foundations/useMediaQuery.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/index.ts",
-      "to": "library/ui/foundations/useMediaQuery.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
       "kind": "production:runtime"
     },
     {
       "from": "library/ui/index.ts",
-      "to": "library/ui/foundations/useMediaQuery.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
       "kind": "test:runtime"
     },
     {
@@ -73528,7 +73537,7 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/ui/foundations/useMediaQuery.ts",
+      "to": "library/ui/hooks/useMediaQuery.ts",
       "kind": "type"
     },
     {

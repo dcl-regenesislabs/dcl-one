@@ -228,4 +228,4 @@ export type {
 
 export * from './apps/sites'
 
-export { useMediaQuery } from './foundations/useMediaQuery'
+export { useMediaQuery } from './hooks/useMediaQuery'

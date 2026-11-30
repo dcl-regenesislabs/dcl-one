@@ -1,4 +1,3 @@
-import { parcelAtlasUrl } from '../../../shop/land/atlas'
 import styles from './ParcelAtlas.module.css'
 
 export function ParcelMapGrid() {
@@ -17,7 +16,7 @@ export function ParcelAtlasImage({
   return (
     <img
       className={className}
-      src={parcelAtlasUrl(mapBase, onSale)}
+      src={`${mapBase}/v1/map.png?width=2040&height=2040&size=6&center=-1,0&on-sale=${onSale}`}
       alt=""
       draggable={false}
       decoding="async"

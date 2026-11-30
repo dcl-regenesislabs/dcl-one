@@ -55,7 +55,15 @@ const config = {
   server: {
     fs: {
       strict: true,
-      allow: [searchForWorkspaceRoot(PACKAGE_ROOT), UI3_SRC, SHOP_SRC, WEB_CORE_SRC, TOOLTIP_SRC, ATLAS_SRC, CREATOR_UI],
+      allow: [
+        searchForWorkspaceRoot(PACKAGE_ROOT),
+        UI3_SRC,
+        SHOP_SRC,
+        WEB_CORE_SRC,
+        TOOLTIP_SRC,
+        ATLAS_SRC,
+        CREATOR_UI,
+      ],
     },
   },
   build: {

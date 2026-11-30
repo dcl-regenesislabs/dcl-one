@@ -1121,31 +1121,6 @@
       ]
     },
     {
-      "path": "library/shop/land",
-      "entries": [
-        {
-          "name": "atlas.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "contracts.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "read.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "redirects.test.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "redirects.ts",
-          "kind": "regular"
-        }
-      ]
-    },
-    {
       "path": "library/ui",
       "entries": [
         {
@@ -11669,10 +11644,6 @@
       "sha256": "731b638ac4feddb5b42807388c191bb7e0bc3311f215d5ee179943d9bbdc49f0"
     },
     {
-      "path": "library/shop/land/atlas.ts",
-      "sha256": "3087d5d99c0d80dca6e436b7d2d219801ad3d89ee88cda8bdba98c5df0892f72"
-    },
-    {
       "path": "library/ui/apps/hud/App.tsx",
       "sha256": "a56e84998359c02c345120591ad02fbdd2aa4a4443ff11b4d0af71846cfd5c56"
     },
@@ -17602,7 +17573,7 @@
     },
     {
       "path": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
-      "sha256": "d4d4761c6f79f0936c4645d0551140f14b650797146b130ff33d173cb7212c29"
+      "sha256": "a496267094e7abb21f0e780b66f23d051400485db25990c2f792c81b554ce312"
     },
     {
       "path": "library/ui/components/PlaceCard/PlaceCard.module.css",
@@ -66001,21 +65972,6 @@
     },
     {
       "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
-      "to": "library/shop/land/atlas.ts",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
-      "to": "library/shop/land/atlas.ts",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
-      "to": "library/shop/land/atlas.ts",
-      "kind": "test:runtime"
-    },
-    {
-      "from": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
       "to": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
       "kind": "native:runtime"
     },
@@ -70132,11 +70088,6 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/discovery/lib/rarity.ts",
-      "kind": "type"
-    },
-    {
-      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/shop/land/atlas.ts",
       "kind": "type"
     },
     {

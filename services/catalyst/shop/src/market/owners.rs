@@ -397,7 +397,7 @@ async fn indexed_owners(
         catalogue,
         &ChainNet::ALL,
         Rule::Fresh,
-        owned_items::Naming::Items(super::catalogue::Taking::of(state)),
+        owned_items::Naming::Items(state),
         now,
     )
     .await

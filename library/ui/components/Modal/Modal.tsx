@@ -18,14 +18,16 @@ export type ModalProps = Omit<
 > & {
   title: ReactNode
   /**
-   * `gallery` fills the screen on a phone and is a centered media surface on a desktop. `detail` is
+   * `gallery` fills the screen on a phone and is a centered media surface on a desktop. `drawer`
+   * is a side panel at the right edge, full height and up to 360px wide (85% of a phone), its
+   * title at the top beside the close button and the children below, start-aligned. `detail` is
    * an 880px card for an event or place detail: `image` is the cover, edge to edge on top, and the
    * children follow without padding; on a phone it is a full-height sheet below the 64px site
    * header. `scene` is the same card on the purple scene gradient with 24px corners and a glow,
    * 680px to 880px wide with the viewport (decentraland.org's place card). `gallery`, `detail` and
    * `scene` keep the title out of view, so the content draws its own visible heading.
    */
-  layout?: 'message' | 'gallery' | 'detail' | 'scene'
+  layout?: 'message' | 'gallery' | 'drawer' | 'detail' | 'scene'
   /**
    * `scene` only: the dialog is the page's main content, such as a place's own page. It is
    * server-rendered shown, so it paints before the page hydrates, its title is the page's `h1`, and
@@ -141,7 +143,7 @@ export function Modal({
     <Heading
       id={titleId}
       className={styles.title}
-      data-hidden={titleHidden || layout !== 'message' || undefined}
+      data-hidden={titleHidden || layout === 'gallery' || detailed || undefined}
     >
       {title}
     </Heading>

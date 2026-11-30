@@ -278,13 +278,14 @@ static ITEMS_STATE_SQL: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// What a read takes from the catalogue besides the nft index.
-#[derive(Clone, Copy, Debug)]
-pub enum Naming {
+#[derive(Clone, Copy)]
+pub enum Naming<'a> {
     /// Nothing: ownership only.
     Ownership,
-    /// The items' names, rarities and categories, on a node that takes the
-    /// networks in [`catalogue::Taking`] from the mirror.
-    Items(catalogue::Taking),
+    /// The items' names, rarities and categories, read on this node: the
+    /// networks it takes from the mirror
+    /// ([`catalogue::expects_projection`]) come from its own settings.
+    Items(&'a MarketplaceState),
 }
 
 /// `Err(NotReady)` unless `nets` meet `rule` at `now` and, when the read
@@ -298,7 +299,7 @@ pub async fn check(
     catalogue: Catalogue,
     nets: &[ChainNet],
     rule: Rule,
-    items: Naming,
+    items: Naming<'_>,
     now: DateTime<Utc>,
 ) -> Result<(), ReadError> {
     for &net in nets {
@@ -312,7 +313,7 @@ pub async fn check(
                 ),
             ));
         }
-        if let Naming::Items(taking) = items {
+        if let Naming::Items(node) = items {
             let row = sqlx::query(sqlx::AssertSqlSafe(ITEMS_STATE_SQL.as_str()))
                 .bind(net.db_name())
                 .fetch_one(&mut *conn)
@@ -323,7 +324,7 @@ pub async fn check(
                 Some(verdict) => {
                     verdict.map_err(|why| ReadError::NotReady(Source::CollectionsIndex, why))?;
                 }
-                None if taking.contains(net) => {
+                None if catalogue::expects_projection(node, net) => {
                     catalogue::takeover_proof(
                         net,
                         super::mirrors::Mirror::Items,
@@ -360,7 +361,7 @@ pub async fn snapshot(
     catalogue: Catalogue,
     nets: &[ChainNet],
     rule: Rule,
-    items: Naming,
+    items: Naming<'_>,
 ) -> Result<Transaction<'static, Postgres>, ReadError> {
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -404,7 +405,7 @@ pub async fn require_inventory(
             state.settings.catalogue(),
             category_networks(category),
             Rule::Fresh,
-            Naming::Items(catalogue::Taking::of(state)),
+            Naming::Items(state),
         )
         .await?;
         let publications = Publications::read(&mut tx, catalogue)
@@ -1050,17 +1051,26 @@ mod tests {
         use super::super::catalogue::owning;
         let nets = [ChainNet::Matic];
         test_support::publish(&pool, &nets, true, std::time::Duration::from_secs(60)).await;
-        let checked = |pool: PgPool| async move {
-            let mut conn = pool.acquire().await.unwrap();
-            check(
-                &mut conn,
-                Catalogue::Mainnet,
-                &nets,
-                Rule::Fresh,
-                Naming::Items(catalogue::Taking::default()),
-                Utc::now(),
-            )
-            .await
+        // A node that projects nothing: the mirror's rule off the index.
+        let node = MarketplaceState::new(
+            pool.clone(),
+            crate::http::Outbound::for_tests(),
+            super::super::Settings::for_tests(),
+        );
+        let checked = |pool: PgPool| {
+            let node = &node;
+            async move {
+                let mut conn = pool.acquire().await.unwrap();
+                check(
+                    &mut conn,
+                    Catalogue::Mainnet,
+                    &nets,
+                    Rule::Fresh,
+                    Naming::Items(node),
+                    Utc::now(),
+                )
+                .await
+            }
         };
         assert!(
             checked(pool.clone()).await.is_ok(),

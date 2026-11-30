@@ -7508,14 +7508,6 @@
       "path": "library/ui/apps/sites/places",
       "entries": [
         {
-          "name": "Dialog.module.css",
-          "kind": "regular"
-        },
-        {
-          "name": "Dialog.tsx",
-          "kind": "regular"
-        },
-        {
           "name": "ExploreBand.module.css",
           "kind": "regular"
         },
@@ -16680,20 +16672,12 @@
       "sha256": "128cce16a40f1c661743fd9b2dcc79a2b147cef5ed44d6327c9ae4eb3b1470b0"
     },
     {
-      "path": "library/ui/apps/sites/places/Dialog.module.css",
-      "sha256": "cdfb71904229b806ace079c7eaa62955d7bbae70c269f887c37c29efb1db65f8"
-    },
-    {
-      "path": "library/ui/apps/sites/places/Dialog.tsx",
-      "sha256": "64ed5b290b4d8724b5d9504f1ae8ed1a8ba8e5732ae1044154e9719befcb2ce2"
-    },
-    {
       "path": "library/ui/apps/sites/places/ExploreBand.module.css",
-      "sha256": "219b4b5ad4799880d83168841b542aa44a435bfd743d5596c1dcd96b81e8d456"
+      "sha256": "b984cabb10b6b15374426d3fc9c53cf6bafecbb2363ca21efed068d6ff7dd886"
     },
     {
       "path": "library/ui/apps/sites/places/ExploreBand.tsx",
-      "sha256": "71ebf667932cdff6cdec978017611eccfc954516bff32c52fa5921ddb1a724e3"
+      "sha256": "2dda3dbb050799161c4a433ce67819d1e02d543c130d61c833524d77648f0ac4"
     },
     {
       "path": "library/ui/apps/sites/places/JumpInModal.module.css",
@@ -17349,11 +17333,11 @@
     },
     {
       "path": "library/ui/components/Modal/Modal.module.css",
-      "sha256": "9e2d627928ca4fa20c1e7f6ca6da6b0052e04fff86917b7de6fa9388d2e65afc"
+      "sha256": "5328e382414f36d09b7ef4705dc537d4ee006f69fce0eecdb4c929f5fadfe690"
     },
     {
       "path": "library/ui/components/Modal/Modal.tsx",
-      "sha256": "beb24a8854847a1d50ee45adbd129fba185a1adea587c49d5f127c2978add73c"
+      "sha256": "5f0a16bd64aa90a9fe0df051f00ce9f1279fd5e6568711b836ba017ae410acbf"
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.module.css",
@@ -61497,21 +61481,6 @@
       "kind": "test:runtime"
     },
     {
-      "from": "library/ui/apps/sites/places/Dialog.tsx",
-      "to": "library/ui/apps/sites/places/Dialog.module.css",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/ui/apps/sites/places/Dialog.tsx",
-      "to": "library/ui/apps/sites/places/Dialog.module.css",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/ui/apps/sites/places/Dialog.tsx",
-      "to": "library/ui/apps/sites/places/Dialog.module.css",
-      "kind": "test:runtime"
-    },
-    {
       "from": "library/ui/apps/sites/places/ExploreBand.module.css",
       "to": "library/ui/foundations/typography/text-styles.module.css",
       "kind": "native:composes"
@@ -61528,21 +61497,6 @@
     },
     {
       "from": "library/ui/apps/sites/places/ExploreBand.tsx",
-      "to": "library/ui/apps/sites/places/Dialog.tsx",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
-      "to": "library/ui/apps/sites/places/Dialog.tsx",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
-      "to": "library/ui/apps/sites/places/Dialog.tsx",
-      "kind": "test:runtime"
-    },
-    {
-      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
       "to": "library/ui/apps/sites/places/ExploreBand.module.css",
       "kind": "native:runtime"
     },
@@ -61573,21 +61527,6 @@
     },
     {
       "from": "library/ui/apps/sites/places/ExploreBand.tsx",
-      "to": "library/ui/components/CloseButton/CloseButton.tsx",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
-      "to": "library/ui/components/CloseButton/CloseButton.tsx",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
-      "to": "library/ui/components/CloseButton/CloseButton.tsx",
-      "kind": "test:runtime"
-    },
-    {
-      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
       "to": "library/ui/components/Dropdown/Dropdown.tsx",
       "kind": "native:runtime"
     },
@@ -61614,6 +61553,21 @@
     {
       "from": "library/ui/apps/sites/places/ExploreBand.tsx",
       "to": "library/ui/components/InputWebCreatorTools/InputWebCreatorTools.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/sites/places/ExploreBand.tsx",
+      "to": "library/ui/components/Modal/Modal.tsx",
       "kind": "test:runtime"
     },
     {
@@ -72234,11 +72188,6 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/sites/legal/LegalPageLayout.tsx",
-      "kind": "type"
-    },
-    {
-      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/ui/apps/sites/places/Dialog.tsx",
       "kind": "type"
     },
     {

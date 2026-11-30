@@ -184,8 +184,8 @@
       },
       "account": {
         "sign_out": "Sign out of {provider}",
-        "sign_out_hint": "To switch accounts, sign out, then sign in again.",
-        "signing_out": "Signing out of {provider}…",
+        "sign_out_hint": "Also signs you out of {provider} everywhere else on this computer, including the terminal. To switch accounts, sign out, then sign in again.",
+        "signing_out": "Signing out of {provider} everywhere on this computer…",
         "terminal": "{provider} signs in from its own terminal. To sign out or switch accounts, run these one at a time:",
         "dismiss": "Dismiss"
       },

@@ -13,7 +13,7 @@ import { ai, misc } from '#preload';
 import { cliSetup, type AiProviderInfo } from '/shared/types/ai';
 import { t } from '/@/modules/store/translation/utils';
 import { ContentCopyIcon, KeyboardArrowDownIcon } from '@ui/atoms/icons-material';
-import { useCliSignIn } from '/@/hooks/useCliSignIn';
+import { signOutCli, useCliSignIn } from '/@/hooks/useCliSignIn';
 import { SignInCodeField } from '/@/components/SignInCodeField';
 import { ToggleRow } from '../../ToggleRow';
 import type { BaseTabProps } from '../../types';
@@ -111,8 +111,7 @@ function AgentConnect({
   const handleSignOut = useCallback(() => {
     setSignOutError(null);
     track(
-      ai
-        .signOutCli(info.id)
+      signOutCli(info.id, 'settings')
         .catch(e => setSignOutError(e instanceof Error ? e.message : String(e)))
         .then(onRecheck),
     );

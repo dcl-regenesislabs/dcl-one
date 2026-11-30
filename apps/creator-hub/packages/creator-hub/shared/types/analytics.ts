@@ -130,6 +130,12 @@ export type Events = {
   'AI Chat Opened': {
     project_id: string;
   };
+  'AI Sign Out': {
+    provider: string;
+    // Settings → AI, the chat panel's menu, or /login or /logout typed in the panel.
+    from: 'settings' | 'chat_menu' | 'chat_command';
+    ok: boolean;
+  };
   'AI Turn Started': {
     project_id: string;
     provider: string;

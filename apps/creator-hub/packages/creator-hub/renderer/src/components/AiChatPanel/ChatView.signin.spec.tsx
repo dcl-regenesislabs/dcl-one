@@ -1,6 +1,7 @@
+import type { ReactElement } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ai } from '#preload';
+import { ai, analytics } from '#preload';
 
 import { TestProviders } from '../../../tests/utils/TestProviders';
 import { ChatView, type ChatViewProps } from './ChatView';
@@ -42,12 +43,22 @@ function renderWith(provider: Partial<ChatViewProps['providers'][number]>) {
     onRemoveRecording: vi.fn(),
     onClose: vi.fn(),
   };
-  render(
+  rerenderView = render(view(props)).rerender;
+  return props;
+}
+
+let rerenderView: (ui: ReactElement) => void = () => {};
+
+function view(props: ChatViewProps) {
+  return (
     <TestProviders>
       <ChatView {...props} />
-    </TestProviders>,
+    </TestProviders>
   );
-  return props;
+}
+
+function rerenderWith(props: ChatViewProps) {
+  rerenderView(view(props));
 }
 
 function type(command: string) {
@@ -123,6 +134,31 @@ describe('AI chat panel account actions', () => {
       await waitFor(() => expect(props.onRecheck).toHaveBeenCalled());
     });
 
+    it('should say the sign-out reaches every copy of the agent on the computer', () => {
+      renderWith({ managedSignIn: true });
+
+      fireEvent.click(screen.getByRole('button', { name: 'editor.ai.new_chat' }));
+
+      expect(screen.getByText('editor.ai.account.sign_out_hint')).toBeTruthy();
+    });
+
+    it('should count a sign-out from the chat menu', async () => {
+      vi.spyOn(ai, 'signOutCli').mockResolvedValue();
+      const track = vi.spyOn(analytics, 'track').mockResolvedValue();
+      renderWith({ managedSignIn: true });
+
+      fireEvent.click(screen.getByRole('button', { name: 'editor.ai.new_chat' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: /editor\.ai\.account\.sign_out/ }));
+
+      await waitFor(() =>
+        expect(track).toHaveBeenCalledWith('AI Sign Out', {
+          provider: 'claude',
+          from: 'chat_menu',
+          ok: true,
+        }),
+      );
+    });
+
     it('should sign out on /logout without sending it to the agent', async () => {
       const signOut = vi.spyOn(ai, 'signOutCli').mockResolvedValue();
       const props = renderWith({ managedSignIn: true });
@@ -153,6 +189,40 @@ describe('AI chat panel account actions', () => {
       type('/logout');
 
       expect(await screen.findByText('claude sign-out timed out')).toBeTruthy();
+    });
+
+    it('should count a failed sign-out typed in the composer', async () => {
+      vi.spyOn(ai, 'signOutCli').mockRejectedValue(new Error('claude sign-out timed out'));
+      const track = vi.spyOn(analytics, 'track').mockResolvedValue();
+      renderWith({ managedSignIn: true });
+
+      type('/logout');
+
+      await waitFor(() =>
+        expect(track).toHaveBeenCalledWith('AI Sign Out', {
+          provider: 'claude',
+          from: 'chat_command',
+          ok: false,
+        }),
+      );
+    });
+
+    it('should not sign in to the old agent when another was picked during /login', async () => {
+      let finishSignOut = () => {};
+      vi.spyOn(ai, 'signOutCli').mockReturnValue(
+        new Promise<void>(resolve => (finishSignOut = resolve)),
+      );
+      const signIn = vi.spyOn(ai, 'signInCli').mockReturnValue(new Promise(() => {}));
+      const props = renderWith({ managedSignIn: true });
+      const codex = { id: 'codex' as const, label: 'Codex', available: true, managedSignIn: true };
+
+      type('/login');
+      rerenderWith({ ...props, providers: [...props.providers, codex], provider: 'codex' });
+      finishSignOut();
+
+      await waitFor(() => expect(props.onRecheck).toHaveBeenCalled());
+      expect(signIn).not.toHaveBeenCalled();
+      expect(screen.queryByRole('status')).toBeNull();
     });
   });
 

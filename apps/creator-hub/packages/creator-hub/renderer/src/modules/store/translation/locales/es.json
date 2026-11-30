@@ -184,8 +184,8 @@
       },
       "account": {
         "sign_out": "Cerrar sesión en {provider}",
-        "sign_out_hint": "Para cambiar de cuenta, cierra sesión y vuelve a iniciarla.",
-        "signing_out": "Cerrando sesión en {provider}…",
+        "sign_out_hint": "También cierra tu sesión de {provider} en el resto de esta computadora, incluida la terminal. Para cambiar de cuenta, cierra sesión y vuelve a iniciarla.",
+        "signing_out": "Cerrando sesión de {provider} en toda esta computadora…",
         "terminal": "{provider} inicia sesión desde su propia terminal. Para cerrar sesión o cambiar de cuenta, ejecuta estos comandos uno por uno:",
         "dismiss": "Cerrar"
       },

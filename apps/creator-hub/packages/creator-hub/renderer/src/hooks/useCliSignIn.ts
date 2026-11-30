@@ -2,7 +2,9 @@ import { useCallback, useRef, useState } from 'react';
 
 import type { AiProvider } from '/shared/types/ai';
 
-import { ai as aiPreload } from '#preload';
+import type { Events } from '/shared/types/analytics';
+
+import { ai as aiPreload, analytics } from '#preload';
 import { t } from '/@/modules/store/translation/utils';
 
 export interface CliSignInState {
@@ -70,4 +72,19 @@ export function useCliSignIn(provider: AiProvider, onSignedIn?: () => void) {
   }, []);
 
   return { signIn, start, cancel, submitCode };
+}
+
+// Signs the provider CLI out, for Settings → AI and the chat panel alike, and counts it. The CLI
+// keeps one shared sign-in, so this signs it out everywhere on the computer.
+export async function signOutCli(
+  provider: AiProvider,
+  from: Events['AI Sign Out']['from'],
+): Promise<void> {
+  try {
+    await aiPreload.signOutCli(provider);
+  } catch (e) {
+    void analytics.track('AI Sign Out', { provider, from, ok: false });
+    throw e;
+  }
+  void analytics.track('AI Sign Out', { provider, from, ok: true });
 }

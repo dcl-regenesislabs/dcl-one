@@ -663,14 +663,14 @@
   white-space: nowrap;
 }
 
-.clearMention.clearMention {
+.dismissButton.dismissButton {
   flex-shrink: 0;
   padding: 2px;
   color: var(--text-tone-primary);
   background-color: var(--fill-3);
 }
 
-.clearMention.clearMention:hover:not(:disabled) {
+.dismissButton.dismissButton:hover:not(:disabled) {
   background-color: var(--chip-fill);
 }
 
@@ -911,7 +911,7 @@
 }
 
 /* Icon sizes and places. Two classes outweigh the size rule of the icon. */
-.clearMentionIcon.clearMentionIcon {
+.dismissIcon.dismissIcon {
   font-size: 13px;
 }
 

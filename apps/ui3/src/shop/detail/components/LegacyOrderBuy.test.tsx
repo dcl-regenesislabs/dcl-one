@@ -51,6 +51,7 @@ async function buy() {
   expect(invalidated(balance)).toBe(false);
 
   // Enabled once the wallet's network is read.
+  expect(screen.getByRole("dialog", { name: "Buy Vintage Jacket" })).toHaveProperty("tagName", "DIALOG");
   await vi.waitFor(() => expect(screen.getByTestId("order-buy")).toBeEnabled());
   await act(async () => fireEvent.click(screen.getByTestId("order-buy")));
 }

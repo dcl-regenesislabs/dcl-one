@@ -14,8 +14,8 @@ import { useEffect, useState } from "react";
 import type { Hex } from "viem";
 
 import { invalidateAfterPurchase } from "../../checkout/lib/after-purchase";
-import { Button } from "@dcl/one-ui";
-import Modal from "../../../components/Modal";
+import { Button, Modal } from "@dcl/one-ui";
+import { createPortal } from "react-dom";
 import { chainLabel, type ChainId } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { purchaseFailure, type PurchaseFailure, type WaitOptions } from "../../market/lib/tx";
@@ -126,10 +126,9 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
     }
   }
 
-  return (
-    <Modal onClose={busy ? undefined : onClose} closeOnBackdrop={!busy} closeOnEsc={!busy} showClose={!busy} width={460} portal={portal} ariaLabel={title}>
-      <div className="shop-orderbuy" data-testid="legacy-order-buy">
-        <h2>{title}</h2>
+  const dialog = (
+    <Modal title={title} onClose={onClose} dismissible={!busy} closeButton={!busy} data-testid="legacy-order-buy">
+      <div className="shop-orderbuy">
         {phase.kind === "success" ? (
           <>
             <p role="status">Purchase complete. {name} is on its way to your wallet.</p>
@@ -193,4 +192,6 @@ export default function LegacyOrderBuy({ name, contractAddress, tokenId, order, 
       </div>
     </Modal>
   );
+  if (portal === false) return dialog;
+  return typeof document === "undefined" ? null : createPortal(dialog, document.body);
 }

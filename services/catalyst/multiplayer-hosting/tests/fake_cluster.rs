@@ -75,6 +75,8 @@ struct World {
     /// entity id -> the parcels the server holds it at (Genesis `pointers`, a world entry's
     /// `parcels`), when not the default
     footprints: HashMap<String, Vec<String>>,
+    /// The gatekeeper refuses the room adapter with this status.
+    adapter_refusal: Option<u16>,
 }
 
 impl World {
@@ -348,7 +350,10 @@ async fn world_about(State(w): State<Shared>, Path(name): Path<String>) -> Respo
     }
 }
 
-async fn server_adapter(headers: HeaderMap) -> Response {
+async fn server_adapter(State(w): State<Shared>, headers: HeaderMap) -> Response {
+    if let Some(code) = w.lock().adapter_refusal {
+        return status(code, "refused");
+    }
     let metadata: Value =
         serde_json::from_str(headers["x-identity-metadata"].to_str().unwrap()).unwrap();
     let signer: Value =
@@ -438,7 +443,7 @@ async fn harness_on(node_realm: &str) -> Harness {
         "--supervisor-image",
         SUPERVISOR,
         "--mint-url",
-        "http://controller.example/internal/multiplayer-hosting/mint/v1",
+        "http://controller.example/internal/multiplayer-hosting/v1/credentials",
         "--allowed-realms",
         "main,boedo.dcl.eth",
     ])
@@ -725,7 +730,10 @@ async fn unpinned_terminating_and_superseded_pods_are_refused() {
         pod["metadata"]["labels"]["app.kubernetes.io/managed-by"] = json!("multiplayer-hosting");
         pod["metadata"]["deletionTimestamp"] = json!("2026-11-28T12:00:00Z");
     });
-    assert_eq!(h.mint(&token, want.clone()).await.1["error"], "terminating");
+    assert_eq!(
+        h.mint(&token, want.clone()).await,
+        (StatusCode::CONFLICT, json!({"error": "terminating"}))
+    );
     h.edit_pod(SCENE_A, |pod| {
         pod["metadata"]
             .as_object_mut()
@@ -1479,7 +1487,7 @@ async fn stale_engine_names_the_expected_start() {
             json!({"v": 1, "want": ["room-adapter"], "engineStart": 1}),
         )
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(
         body,
         json!({"error": "stale-engine", "expectedEngineStart": 2})
@@ -1894,3 +1902,65 @@ async fn a_node_realm_that_cannot_name_a_room_is_refused_at_startup() {
             .is_err()
     );
 }
+
+/// The REST shape: the bearer before the body, the media type, the size, no caching.
+#[tokio::test]
+async fn the_endpoint_checks_the_bearer_first_and_is_never_cached() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    let send = |auth: Option<String>, content_type: Option<&'static str>, body: Vec<u8>| {
+        let minter = h.minter.clone();
+        async move {
+            let mut request = axum::http::Request::post(PATH);
+            if let Some(auth) = auth {
+                request = request.header("authorization", auth);
+            }
+            if let Some(content_type) = content_type {
+                request = request.header("content-type", content_type);
+            }
+            let response = minter
+                .router()
+                .oneshot(request.body(axum::body::Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            (response.status(), response.headers().clone())
+        }
+    };
+    let (status, headers) = send(None, Some("application/json"), b"not json".to_vec()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(headers["www-authenticate"], "Bearer");
+    assert_eq!(headers["cache-control"], "no-store");
+    let bearer = Some(format!("Bearer {token}"));
+    let body = everything(0).to_string().into_bytes();
+    let (status, _) = send(bearer.clone(), Some("text/plain"), body.clone()).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let (status, _) = send(bearer.clone(), Some("application/json"), vec![b' '; 5000]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, headers) = send(bearer, Some("application/json; charset=utf-8"), body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "no-store");
+}
+
+/// A gatekeeper that refuses the adapter is configuration, not an outage: fatal for the pod.
+#[tokio::test]
+async fn a_refused_room_adapter_is_fatal_and_an_outage_is_retried() {
+    let h = harness().await;
+    h.controller.handle_event(&join(SCENE_A)).await;
+    let token = h.token_for(SCENE_A);
+    let want = json!({"v": 1, "want": ["room-adapter"], "engineStart": 0});
+    h.world.lock().adapter_refusal = Some(401);
+    assert_eq!(
+        h.mint(&token, want.clone()).await,
+        (StatusCode::FORBIDDEN, json!({"error": "adapter-refused"}))
+    );
+    h.world.lock().adapter_refusal = Some(503);
+    assert_eq!(
+        h.mint(&token, want).await,
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": "upstream-unavailable"})
+        )
+    );
+}
+

@@ -519,7 +519,7 @@ pub(crate) mod tests {
             "--supervisor-image",
             SUPERVISOR,
             "--mint-url",
-            "http://multiplayer-hosting.hosting:5213/internal/multiplayer-hosting/mint/v1",
+            "http://multiplayer-hosting.hosting:5213/internal/multiplayer-hosting/v1/credentials",
         ];
         argv.extend_from_slice(args);
         Cli::try_parse_from(argv)

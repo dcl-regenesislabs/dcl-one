@@ -835,7 +835,7 @@ mod tests {
             "/run/scene-supervisor/engine-starts"
         );
         assert_eq!(env["SCENE_SUPERVISOR_BIND"], "0.0.0.0:9090");
-        assert!(env["MINT_URL"].ends_with("/internal/multiplayer-hosting/mint/v1"));
+        assert!(env["MINT_URL"].ends_with("/internal/multiplayer-hosting/v1/credentials"));
         assert!(!env.contains_key("OTEL_EXPORTER_OTLP_ENDPOINT"));
         let started = supervisor
             .startup_probe

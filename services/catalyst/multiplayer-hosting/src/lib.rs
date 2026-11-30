@@ -13,7 +13,7 @@
 //!   and denied realms, the verdict cache;
 //! - [`pods`]: the pod spec and the cluster calls;
 //! - [`controller`]: room events and reconciliation;
-//! - [`mint`]: `POST /internal/multiplayer-hosting/mint/v1`;
+//! - [`mint`]: `POST /internal/multiplayer-hosting/v1/credentials`;
 //! - [`grant`]: the Pulse scene-listener grant;
 //! - [`config`], [`metrics`].
 

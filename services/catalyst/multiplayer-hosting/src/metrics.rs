@@ -13,6 +13,8 @@
 //! - `multiplayer_hosting_reconcile_total{outcome}`: `ok` or `error`;
 //! - `multiplayer_hosting_token_reviews_total{source}`: mint tokens resolved by `review` or
 //!   `cache`;
+//! - `multiplayer_hosting_upstream_failures_total{kind}`: reads that failed: `roster`, `content`,
+//!   `occupied`, `adapter`, `adapter_refused`; a steady rate is a pod that cannot stop or join;
 //! - `multiplayer_hosting_scene_pods`: the managed pods seen by the last pass;
 //! - `multiplayer_hosting_occupied_failures_total`: pods found failed or stuck while their room
 //!   had players (or its roster could not be read), counted by the replica that stamped
@@ -75,6 +77,12 @@ const TOKEN_REVIEWS: CounterFamily<1> = CounterFamily::new(
     Some(Unit::Count),
     &["source"],
 );
+const UPSTREAM_FAILURES: CounterFamily<1> = CounterFamily::new(
+    "multiplayer_hosting_upstream_failures_total",
+    "Gatekeeper and content reads that failed, by kind.",
+    Some(Unit::Count),
+    &["kind"],
+);
 const PODS: GaugeFamily<0> = GaugeFamily::new(
     "multiplayer_hosting_scene_pods",
     "Managed scene pods seen by the last pass.",
@@ -103,6 +111,7 @@ const FAMILIES: &[Descriptor] = &[
     REFUSALS.descriptor,
     RECONCILE.descriptor,
     TOKEN_REVIEWS.descriptor,
+    UPSTREAM_FAILURES.descriptor,
     PODS.descriptor,
     OCCUPIED_FAILURES.descriptor,
     FAILING.descriptor,
@@ -138,6 +147,12 @@ pub fn reconcile(ok: bool) {
 
 pub fn token_review(source: &'static str) {
     TOKEN_REVIEWS.handle([source]).increment(1);
+}
+
+/// A gatekeeper or content read that failed: `roster`, `content`, `occupied`, `adapter`,
+/// `adapter_refused`.
+pub fn read_failure(kind: &'static str) {
+    UPSTREAM_FAILURES.handle([kind]).increment(1);
 }
 
 pub fn pods(count: usize) {

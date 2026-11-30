@@ -1,4 +1,4 @@
-//! `POST /internal/multiplayer-hosting/mint/v1` (channels contract "Mint endpoint"). The caller
+//! `POST /internal/multiplayer-hosting/v1/credentials` (channels contract "Mint endpoint"). The caller
 //! names no scene: its projected service account token is resolved by a TokenReview to a pod,
 //! and the controller mints only for the scene written on that pod, after checking the pod is
 //! one it created, not terminating, still specified with the digest-pinned images recorded on it
@@ -27,11 +27,14 @@
 //! parcel is `upstream-unavailable`, never `superseded`: a content server that lost its view must
 //! not end the scene.
 //!
-//! Errors not spelled out by the contract: a token that does not resolve to a pod of the scene
-//! service account in the scene namespace is 401 `unauthenticated`; a pod that is gone, has
-//! another UID, lacks the `managed-by` label or an assignment is 403 `not-assigned`; a body
-//! over 4 KiB, an unknown or repeated `want` or a missing `engineAddress` is 400 `bad-request`;
-//! a failing cluster API is 503 `upstream-unavailable`.
+//! Errors not spelled out by the contract: a missing bearer or a token that does not resolve to a
+//! pod of the scene service account in the scene namespace is 401 `unauthenticated` (checked
+//! before the body); a pod that is gone, has another UID, lacks the `managed-by` label or an
+//! assignment is 403 `not-assigned`; a gatekeeper that refuses the room adapter is 403
+//! `adapter-refused` (fatal: a refusal is configuration, never an outage); a body over 4 KiB is
+//! 413 `payload-too-large`, a body that is not `application/json` 415 `unsupported-media-type`;
+//! an unknown or repeated `want` or a missing `engineAddress` is 400 `bad-request`; a failing
+//! cluster API is 503 `upstream-unavailable`. Every answer is `Cache-Control: no-store`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -53,7 +56,7 @@ use crate::assignment::{Assignment, GenesisRoomRealm, LABEL_MANAGED_BY, MANAGED_
 use crate::config::pinned_image;
 use crate::content::{Activity, ContentClient};
 use crate::controller::Target;
-use crate::gatekeeper::Gatekeeper;
+use crate::gatekeeper::{Gatekeeper, GatekeeperError};
 use crate::guards::Realms;
 use crate::metrics;
 use crate::pods::{self, ENGINE, MINT_AUDIENCE, Pods, SUPERVISOR};
@@ -63,7 +66,7 @@ use crate::shared::authoritative_delegation::{
 };
 use crate::shared::limits::{RateLimitDenial, RateLimiter};
 
-pub const PATH: &str = "/internal/multiplayer-hosting/mint/v1";
+pub const PATH: &str = "/internal/multiplayer-hosting/v1/credentials";
 pub const MAX_REQUEST_BYTES: usize = 4 * 1024;
 pub const POD_NAME_KEY: &str = "authentication.kubernetes.io/pod-name";
 pub const POD_UID_KEY: &str = "authentication.kubernetes.io/pod-uid";
@@ -74,6 +77,8 @@ pub const STORAGE_INTERVAL: Duration = Duration::from_secs(30);
 pub const CREDITS_INTERVAL: Duration = Duration::from_secs(25);
 /// A renewal asked sooner than its interval reuses a delegation with more than this left.
 pub const REUSE_MIN_LEFT: chrono::Duration = chrono::Duration::minutes(5);
+/// `Retry-After` on a 503, in seconds: the supervisor's backoff starts at 1 s.
+pub const UPSTREAM_RETRY_AFTER: u64 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 pub enum Kind {
@@ -111,6 +116,8 @@ pub struct MintRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     BadRequest,
+    PayloadTooLarge,
+    UnsupportedMediaType,
     Unauthenticated,
     NotAssigned,
     /// A container image is not pinned by digest or differs from the one recorded at creation.
@@ -119,7 +126,11 @@ pub enum Refusal {
     /// Carries the engine container's restart count, the `engineStart` the pod should send.
     StaleEngine(i32),
     Superseded,
+    /// The gatekeeper refused the room adapter (a 4xx): fatal, unlike an outage.
+    AdapterRefused,
     RateLimited(u64),
+    /// The Pulse grant could not be signed.
+    Internal,
     Upstream,
 }
 
@@ -127,13 +138,17 @@ impl Refusal {
     pub fn code(self) -> &'static str {
         match self {
             Refusal::BadRequest => "bad-request",
+            Refusal::PayloadTooLarge => "payload-too-large",
+            Refusal::UnsupportedMediaType => "unsupported-media-type",
             Refusal::Unauthenticated => "unauthenticated",
             Refusal::NotAssigned => "not-assigned",
             Refusal::ImageNotPinned => "image-not-pinned",
             Refusal::Terminating => "terminating",
             Refusal::StaleEngine(_) => "stale-engine",
             Refusal::Superseded => "superseded",
+            Refusal::AdapterRefused => "adapter-refused",
             Refusal::RateLimited(_) => "rate-limited",
+            Refusal::Internal => "internal-error",
             Refusal::Upstream => "upstream-unavailable",
         }
     }
@@ -141,13 +156,17 @@ impl Refusal {
     pub fn status(self) -> StatusCode {
         match self {
             Refusal::BadRequest => StatusCode::BAD_REQUEST,
+            Refusal::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Refusal::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Refusal::Unauthenticated => StatusCode::UNAUTHORIZED,
-            Refusal::NotAssigned
-            | Refusal::ImageNotPinned
-            | Refusal::Terminating
-            | Refusal::StaleEngine(_) => StatusCode::FORBIDDEN,
-            Refusal::Superseded => StatusCode::CONFLICT,
+            Refusal::NotAssigned | Refusal::ImageNotPinned | Refusal::AdapterRefused => {
+                StatusCode::FORBIDDEN
+            }
+            Refusal::Terminating | Refusal::StaleEngine(_) | Refusal::Superseded => {
+                StatusCode::CONFLICT
+            }
             Refusal::RateLimited(_) => StatusCode::TOO_MANY_REQUESTS,
+            Refusal::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             Refusal::Upstream => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
@@ -162,16 +181,34 @@ impl IntoResponse for Refusal {
             }
             _ => json!({ "error": self.code() }),
         };
-        let mut response = (self.status(), axum::Json(body)).into_response();
-        if let Refusal::RateLimited(secs) = self {
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                HeaderValue::from_str(&secs.max(1).to_string())
-                    .unwrap_or(HeaderValue::from_static("5")),
-            );
+        let mut response = no_store((self.status(), axum::Json(body)).into_response());
+        let headers = response.headers_mut();
+        match self {
+            Refusal::RateLimited(secs) => {
+                headers.insert(
+                    header::RETRY_AFTER,
+                    HeaderValue::from_str(&secs.max(1).to_string())
+                        .unwrap_or(HeaderValue::from_static("5")),
+                );
+            }
+            Refusal::Upstream => {
+                headers.insert(header::RETRY_AFTER, HeaderValue::from(UPSTREAM_RETRY_AFTER));
+            }
+            Refusal::Unauthenticated => {
+                headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+            }
+            _ => {}
         }
         response
     }
+}
+
+/// Every mint answer carries credentials or reveals a pod's state: never stored.
+fn no_store(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// The last storage or credits delegation minted for a pod. It holds an ephemeral key: never
@@ -565,7 +602,16 @@ impl Minter {
                     .await
                     .map_err(|error| {
                         tracing::warn!(%error, "minting the room adapter");
-                        Refusal::Upstream
+                        match error {
+                            GatekeeperError::Refused(_) => {
+                                metrics::read_failure("adapter_refused");
+                                Refusal::AdapterRefused
+                            }
+                            GatekeeperError::Unavailable(_) => {
+                                metrics::read_failure("adapter");
+                                Refusal::Upstream
+                            }
+                        }
                     })?;
                 ("roomAdapter", json!(adapter))
             }
@@ -590,7 +636,10 @@ impl Minter {
                     &assignment.parcels,
                     now,
                 )
-                .map_err(|_| Refusal::BadRequest)?;
+                .map_err(|error| {
+                    tracing::error!(%error, "signing the Pulse grant");
+                    Refusal::Internal
+                })?;
                 ("pulseGrant", json!(grant))
             }
         })
@@ -628,7 +677,7 @@ pub fn images_as_recorded(pod: &Pod) -> bool {
 /// The request body, or `bad-request`.
 pub fn parse_request(body: &[u8]) -> Result<MintRequest, Refusal> {
     if body.len() > MAX_REQUEST_BYTES {
-        return Err(Refusal::BadRequest);
+        return Err(Refusal::PayloadTooLarge);
     }
     let request: MintRequest = serde_json::from_slice(body).map_err(|_| Refusal::BadRequest)?;
     let mut seen = std::collections::HashSet::new();
@@ -661,24 +710,36 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .filter(|t| !t.is_empty() && t.len() <= MAX_TOKEN_BYTES)
 }
 
+/// `application/json`, with or without parameters.
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
+}
+
 async fn handle(State(minter): State<Arc<Minter>>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
+    let Some(token) = bearer(&parts.headers) else {
+        return Refusal::Unauthenticated.into_response();
+    };
+    if !is_json(&parts.headers) {
+        return Refusal::UnsupportedMediaType.into_response();
+    }
     let Ok(bytes) = axum::body::to_bytes(Body::new(body), MAX_REQUEST_BYTES).await else {
-        return Refusal::BadRequest.into_response();
+        return Refusal::PayloadTooLarge.into_response();
     };
     let parsed = match parse_request(&bytes) {
         Ok(parsed) => parsed,
         Err(refusal) => return refusal.into_response(),
-    };
-    let Some(token) = bearer(&parts.headers) else {
-        return Refusal::Unauthenticated.into_response();
     };
     let peer = parts
         .extensions
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|c| c.0.ip());
     match minter.mint(token, peer, parsed).await {
-        Ok(body) => (StatusCode::OK, axum::Json(body)).into_response(),
+        Ok(body) => no_store((StatusCode::OK, axum::Json(body)).into_response()),
         Err(refusal) => refusal.into_response(),
     }
 }
@@ -713,25 +774,37 @@ mod tests {
         }
         let mut big = br#"{"v":1,"want":["room-adapter"],"engineStart":0,"x":""#.to_vec();
         big.resize(MAX_REQUEST_BYTES + 1, b'a');
-        assert_eq!(parse_request(&big).unwrap_err(), Refusal::BadRequest);
+        assert_eq!(parse_request(&big).unwrap_err(), Refusal::PayloadTooLarge);
     }
 
     #[test]
     fn refusals_carry_the_contract_status() {
         for (r, s, c) in [
             (Refusal::BadRequest, 400, "bad-request"),
+            (Refusal::PayloadTooLarge, 413, "payload-too-large"),
+            (Refusal::UnsupportedMediaType, 415, "unsupported-media-type"),
             (Refusal::Unauthenticated, 401, "unauthenticated"),
             (Refusal::NotAssigned, 403, "not-assigned"),
             (Refusal::ImageNotPinned, 403, "image-not-pinned"),
-            (Refusal::Terminating, 403, "terminating"),
-            (Refusal::StaleEngine(2), 403, "stale-engine"),
+            (Refusal::AdapterRefused, 403, "adapter-refused"),
+            (Refusal::Terminating, 409, "terminating"),
+            (Refusal::StaleEngine(2), 409, "stale-engine"),
             (Refusal::Superseded, 409, "superseded"),
             (Refusal::RateLimited(3), 429, "rate-limited"),
+            (Refusal::Internal, 500, "internal-error"),
             (Refusal::Upstream, 503, "upstream-unavailable"),
         ] {
             assert_eq!((r.status().as_u16(), r.code()), (s, c));
+            assert_eq!(
+                r.into_response().headers()[header::CACHE_CONTROL],
+                "no-store"
+            );
         }
         let response = Refusal::RateLimited(7).into_response();
         assert_eq!(response.headers()[header::RETRY_AFTER], "7");
+        let response = Refusal::Upstream.into_response();
+        assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+        let response = Refusal::Unauthenticated.into_response();
+        assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
     }
 }

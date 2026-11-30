@@ -45,6 +45,7 @@ http = { workspace = true }
 
 url = "2.4.0"
 futures-io = "0.3"
+crossbeam-channel = "0.5.15"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-fs = { workspace = true }

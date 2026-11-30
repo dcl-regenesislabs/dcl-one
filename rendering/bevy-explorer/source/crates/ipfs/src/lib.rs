@@ -17,7 +17,9 @@ pub use priority_gate::{PriorityGate, Ticket};
 #[cfg(feature = "ipfs_debug")]
 mod ipfs_debug;
 pub mod ipfs_path;
+mod many_watchers;
 pub mod partition;
+mod remote_watcher;
 mod request_metrics;
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod web_cache;
@@ -47,8 +49,8 @@ use async_std::io::WriteExt;
 use bevy::{
     asset::{
         io::{
-            AssetReader, AssetReaderError, AssetSource, AssetSourceId, AsyncSeekForward,
-            ErasedAssetReader, Reader, VecReader,
+            AssetReader, AssetReaderError, AssetSource, AssetSourceEvent, AssetSourceId,
+            AssetWatcher, AsyncSeekForward, ErasedAssetReader, Reader, VecReader,
         },
         meta::Settings,
         Asset, AssetLoader, AssetPath, LoadState, UntypedAssetId,
@@ -96,6 +98,7 @@ use platform::ReqwestBuilderExt;
 
 #[cfg(feature = "ipfs_debug")]
 use crate::ipfs_debug::{IpfsDebug, IpfsDebugReceiver, IpfsDebugStatus};
+use crate::{many_watchers::ManyWatchers, remote_watcher::RemoteWatcher};
 pub mod world_access;
 use common::structs::WorldPasswordPrompter;
 use world_access::WorldCommsSecret;
@@ -358,6 +361,7 @@ impl std::ops::Deref for IpfsResource {
 pub struct IpfsAssetServer<'w, 's> {
     server: Res<'w, AssetServer>,
     ipfs: Res<'w, IpfsResource>,
+    remote_watcher: Res<'w, RemoteWatcher>,
     _p: PhantomData<&'s ()>,
 }
 
@@ -512,6 +516,24 @@ impl IpfsAssetServer<'_, '_> {
     pub fn is_connected(&self) -> bool {
         self.ipfs.realm_config_receiver.borrow().is_some()
     }
+
+    pub fn report_modified_asset(&self, path: PathBuf) {
+        debug!("File {} was reported as modified.", path.display());
+        let _ = self
+            .remote_watcher
+            .watch
+            .borrow()
+            .send(AssetSourceEvent::ModifiedAsset(path));
+    }
+
+    pub fn report_removed_asset(&self, path: PathBuf) {
+        debug!("File {} was reported as removed.", path.display());
+        let _ = self
+            .remote_watcher
+            .watch
+            .borrow()
+            .send(AssetSourceEvent::RemovedAsset(path));
+    }
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -665,21 +687,38 @@ impl Plugin for IpfsIoPlugin {
         app.insert_resource(IpfsResource { inner: ipfs_io });
         app.insert_resource(RealmInitialLocation::BASE);
 
-        #[cfg(feature = "hot_reload")]
+        let default_watcher = if cfg!(feature = "hot_reload") {
+            let default_watcher: Box<
+                dyn FnMut(
+                        crossbeam_channel::Sender<AssetSourceEvent>,
+                    ) -> Option<Box<dyn AssetWatcher>>
+                    + Send
+                    + Sync,
+            > = Box::new(AssetSource::get_default_watcher(
+                file_path,
+                Duration::from_millis(300),
+            ));
+            Some(default_watcher)
+        } else {
+            None
+        };
+
+        // Dummy channel
+        let (channel_sender, _channel_receiver) = crossbeam_channel::bounded(0);
+        let (watch_sender, watch_receiver) = tokio::sync::watch::channel(channel_sender);
+
         app.register_asset_source(
             AssetSourceId::Default,
             AssetSource::build()
                 .with_reader(move || Box::new(passthrough.clone()))
-                .with_watcher(AssetSource::get_default_watcher(
-                    file_path,
-                    Duration::from_millis(300),
-                )),
+                .with_watcher(ManyWatchers::builder(vec![
+                    default_watcher,
+                    Some(Box::new(RemoteWatcher::builder(watch_sender))),
+                ])),
         );
-        #[cfg(not(feature = "hot_reload"))]
-        app.register_asset_source(
-            AssetSourceId::Default,
-            AssetSource::build().with_reader(move || Box::new(passthrough.clone())),
-        );
+        app.insert_resource(RemoteWatcher {
+            watch: watch_receiver,
+        });
 
         app.add_event::<ChangeRealmEvent>();
         app.init_resource::<WorldCommsSecret>();

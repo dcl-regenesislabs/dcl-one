@@ -7224,6 +7224,7 @@ dependencies = [
  "clap",
  "common",
  "console 0.1.0",
+ "crossbeam-channel",
  "futures-io",
  "futures-lite",
  "http 1.5.0",

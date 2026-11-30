@@ -140,6 +140,7 @@ fn main() -> Result<()> {
 }
 
 const DEFER_TIMEOUT: Duration = Duration::from_secs(2);
+const DEFER_DRAIN_BATCH: usize = 16;
 
 fn remove_endpoints(channels: impl Iterator<Item = u64>, overloaded: bool) {
     SCENE_IPC_CONTEXT.with_borrow_mut(|ctx| {
@@ -204,6 +205,41 @@ async fn publish_call(stream: &mut (impl AsyncWrite + Unpin), call: Call) -> std
     Ok(())
 }
 
+fn deferred_action(call: &Call) -> Option<Ready> {
+    if !is_scene_active(call.scene) || caller_cancelled(call) {
+        return Some(Ready::Cancel);
+    }
+    if call.channels.is_empty() {
+        return Some(Ready::Send);
+    }
+    if Instant::now() >= call.deadline {
+        return Some(Ready::Refuse);
+    }
+    let count = call.channels.end.saturating_sub(call.channels.start) as usize;
+    SCENE_CHANNELS.with_borrow(|channels| {
+        if channels.exceeds_scene_limit(call.scene, call.system, count) {
+            Some(Ready::Refuse)
+        } else {
+            channels
+                .fits_host(call.system, count)
+                .then_some(Ready::Send)
+        }
+    })
+}
+
+async fn settle_call(
+    stream: &mut (impl AsyncWrite + Unpin),
+    call: Call,
+    action: Ready,
+) -> std::io::Result<()> {
+    match action {
+        Ready::Send => publish_call(stream, call).await?,
+        Ready::Cancel => remove_endpoints(call.channels, false),
+        Ready::Refuse => remove_endpoints(call.channels, true),
+    }
+    Ok(())
+}
+
 async fn submit_call(
     stream: &mut (impl AsyncWrite + Unpin),
     pending: &mut Deferred,
@@ -244,6 +280,7 @@ async fn submit_call(
         publish_call(stream, call).await?;
     } else {
         let mut waiting = call;
+        let mut turns = DEFER_DRAIN_BATCH;
         while let Err(call) = pending.push(waiting) {
             if count != 0 {
                 remove_endpoints(call.channels, true);
@@ -251,27 +288,29 @@ async fn submit_call(
             }
             // A channel-free notification has no overload response. Make only enough
             // room in its own lane to preserve it in order, without touching any admitted call.
-            let Some((older, _)) =
-                pending.next(|queued| (queued.scene == scene).then_some(Ready::Refuse))
-            else {
+            // Use the same round-robin for eligible requests before refusing one.
+            if turns > 0 {
+                if let Some((ready, action)) = pending.next(deferred_action) {
+                    settle_call(stream, ready, action).await?;
+                    turns -= 1;
+                    waiting = call;
+                    continue;
+                }
+            }
+            let fallback = pending.next(|older| {
+                (older.scene == scene).then(|| match deferred_action(older) {
+                    Some(Ready::Cancel) => Ready::Cancel,
+                    Some(Ready::Send) if older.channels.is_empty() => Ready::Send,
+                    _ => Ready::Refuse,
+                })
+            });
+            if let Some((older, action)) = fallback {
+                settle_call(stream, older, action).await?;
+            } else {
                 if is_scene_active(scene) {
                     publish_call(stream, call).await?;
                 }
                 break;
-            };
-            let slots = older.channels.end.saturating_sub(older.channels.start) as usize;
-            let can_publish = is_scene_active(scene)
-                && !caller_cancelled(&older)
-                && (slots == 0
-                    || (Instant::now() < older.deadline
-                        && SCENE_CHANNELS.with_borrow(|channels| {
-                            !channels.exceeds_scene_limit(scene, older.system, slots)
-                                && channels.fits_host(older.system, slots)
-                        })));
-            if can_publish {
-                publish_call(stream, older).await?;
-            } else {
-                remove_endpoints(older.channels, true);
             }
             waiting = call;
         }
@@ -293,37 +332,12 @@ async fn scene_ipc_out(
     loop {
         let mut made_progress = false;
         // Bounded batch so normal traffic and close notices progress during bursts.
-        for _ in 0..16 {
-            let next = pending.next(|call| {
-                if !is_scene_active(call.scene) || caller_cancelled(call) {
-                    return Some(Ready::Cancel);
-                }
-                if call.channels.is_empty() {
-                    return Some(Ready::Send);
-                }
-                if Instant::now() >= call.deadline {
-                    return Some(Ready::Refuse);
-                }
-                let count = call.channels.end.saturating_sub(call.channels.start) as usize;
-                SCENE_CHANNELS.with_borrow(|channels| {
-                    if channels.exceeds_scene_limit(call.scene, call.system, count) {
-                        Some(Ready::Refuse)
-                    } else {
-                        channels
-                            .fits_host(call.system, count)
-                            .then_some(Ready::Send)
-                    }
-                })
-            });
-            let Some((call, action)) = next else {
+        for _ in 0..DEFER_DRAIN_BATCH {
+            let Some((call, action)) = pending.next(deferred_action) else {
                 break;
             };
             made_progress = true;
-            match action {
-                Ready::Send => publish_call(&mut stream, call).await?,
-                Ready::Cancel => remove_endpoints(call.channels, false),
-                Ready::Refuse => remove_endpoints(call.channels, true),
-            }
+            settle_call(&mut stream, call, action).await?;
         }
 
         let response = tokio::select! {

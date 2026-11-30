@@ -121,12 +121,13 @@ export function getSigninDeeplink(
   return `${deepLink || EXPLORER_DEEP_LINK}open?${params.toString()}`;
 }
 
-export function authApiUrlFor(host: string): string {
-  const bare = host.toLowerCase();
-  if (!bare || bare.includes(":") || bare === "localhost" || bare.endsWith(".localhost")) {
-    return "/auth-api";
-  }
-  return `https://auth-api.${bare}`;
+/**
+ * Where the browser reaches the sign-in relay: the site's own `/auth-api`, which the gateway serves on every host it
+ * fronts, so no `auth-api.<host>` name has to exist (dcl.dev has none) and no cross-origin request is made. The relay
+ * verifies a signed post over that public path (`/auth-api/identities`). `AUTH_API_URL` overrides it.
+ */
+export function authApiUrlFor(_host: string): string {
+  return "/auth-api";
 }
 
 export function resolveAuthApiUrl(configured: string | undefined, host: string): string {

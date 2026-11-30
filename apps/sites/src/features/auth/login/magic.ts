@@ -13,6 +13,7 @@ import { magicClient, markMagicSession } from "@/data/lib/auth/magic-session";
 import type { AuthIdentity } from "@/data/lib/auth/types";
 
 import type { ConnectionOption } from "./options";
+import { mobileCustomData, mobileSignInFromCustomData, type MobileSignIn } from "../mobile/mobile-flow";
 import { MAGIC_USER_EMAIL_KEY, SESSION_MS, THIRDWEB_USER_EMAIL_KEY } from "./remember";
 
 export { MAGIC_USER_EMAIL_KEY, rememberEmail, SESSION_MS, THIRDWEB_USER_EMAIL_KEY } from "./remember";
@@ -34,8 +35,17 @@ function forget(key: string): void {
   }
 }
 
-/** Ends any earlier Magic session, then hands the reader to the provider; Magic returns them to /auth/callback. */
-export async function startMagicSignIn(apiKey: string, option: ConnectionOption, returnTo: string): Promise<void> {
+/**
+ * Ends any earlier Magic session, then hands the reader to the provider; Magic returns them to /auth/callback. A mobile
+ * app's sign-in (`mobile`) rides along in the same customData, under upstream's names, so the callback hands its
+ * identity to the app instead of keeping it here.
+ */
+export async function startMagicSignIn(
+  apiKey: string,
+  option: ConnectionOption,
+  returnTo: string,
+  mobile: MobileSignIn | null = null,
+): Promise<void> {
   const client = await magicClient(apiKey);
   if (await client.user.isLoggedIn()) await client.user.logout();
   // A previous account's email must not follow this one into its profile setup.
@@ -47,7 +57,9 @@ export async function startMagicSignIn(apiKey: string, option: ConnectionOption,
   await client.oauth2.loginWithRedirect({
     provider: option === "x" ? "twitter" : option,
     redirectURI: `${window.location.origin}/auth/callback`,
-    customData: JSON.stringify({ redirectTo: returnTo, nonce }),
+    customData: JSON.stringify({ redirectTo: returnTo, nonce, ...(mobile ? mobileCustomData(mobile) : {}) }),
+    // On a phone the provider asks which account, as upstream does: the app's session is for the one the player picks.
+    ...(mobile ? { loginHint: "" } : {}),
   });
 }
 
@@ -60,6 +72,11 @@ function customData(state: string | null): { redirectTo?: unknown; nonce?: unkno
   } catch {
     return null;
   }
+}
+
+/** The mobile app's sign-in a Magic return carries, "malformed" for a damaged one, or null for the website's own. */
+export function mobileSignInFromState(state: string | null): MobileSignIn | "malformed" | null {
+  return mobileSignInFromCustomData(customData(state));
 }
 
 /** The return target Magic carried through the provider. */
@@ -98,11 +115,24 @@ function utf8ToHex(input: string): `0x${string}` {
   return hex as `0x${string}`;
 }
 
-/** Finishes the provider's sign-in and signs a one-month session with the account Magic holds for it. */
-export async function finishMagicSignIn(apiKey: string): Promise<AuthIdentity> {
+/**
+ * Finishes the provider's sign-in and signs a session with the account Magic holds for it: a month, unless told. With
+ * `requireRedirectResult` (the mobile app's sign-in) only this return's own result counts: a Magic session some other
+ * sign-in left meanwhile ("already signed in"), or a return with no OAuth result, is refused rather than handed to the
+ * app.
+ */
+export async function finishMagicSignIn(
+  apiKey: string,
+  expirationMs: number = SESSION_MS,
+  { requireRedirectResult = false }: { requireRedirectResult?: boolean } = {},
+): Promise<AuthIdentity> {
   const client = await magicClient(apiKey);
   try {
     const result = await client.oauth2.getRedirectResult();
+    // For the app, a return with no OAuth result of its own would sign whatever account Magic holds.
+    if (requireRedirectResult && !result?.oauth) {
+      throw new Error("The sign-in with your provider didn't complete. Please try again.");
+    }
     const email = result?.oauth?.userInfo?.email;
     if (email) {
       try {
@@ -112,8 +142,8 @@ export async function finishMagicSignIn(apiKey: string): Promise<AuthIdentity> {
       }
     }
   } catch (err) {
-    // Magic skips the OAuth check when its own session already exists; that session is the one to use.
-    if (!isAlreadySignedIn(err)) throw err;
+    // Magic skips the OAuth check when its own session already exists; on the site that session is the one to use.
+    if (requireRedirectResult || !isAlreadySignedIn(err)) throw err;
   }
   // Magic now holds a session, whether or not signing below succeeds: sign-out must end it
   // (data/lib/auth/magic-session.ts).
@@ -128,7 +158,7 @@ export async function finishMagicSignIn(apiKey: string): Promise<AuthIdentity> {
       if (typeof signature !== "string" || !signature.startsWith("0x")) throw new Error("The account returned no signature.");
       return signature;
     },
-    { expirationMs: SESSION_MS },
+    { expirationMs },
   );
   recordSignIn(identity.signer, "managed");
   return identity;

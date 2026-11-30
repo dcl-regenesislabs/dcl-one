@@ -10,11 +10,7 @@ use common::{
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 use dcl_types::{CommsMessageType, MAX_TOPIC_MESSAGE_BYTES};
 
-use crate::{
-    scene_messages::{SceneMessageTraffic, SceneMessagesDelivered},
-    scene_rooms::SceneRooms,
-    SceneRoom,
-};
+use crate::{scene_messages::SceneMessageTraffic, scene_rooms::SceneRooms, SceneRoom};
 
 pub struct SceneTopicsPlugin;
 
@@ -95,15 +91,20 @@ fn subscribe_scene_topics(mut commands: Commands, mut events: EventReader<RpcCal
 #[derive(SystemParam)]
 pub struct SceneTopicRouter<'w, 's> {
     inboxes: Query<'w, 's, (Entity, &'static SceneTopicInbox)>,
-    delivered: Query<'w, 's, &'static mut SceneMessagesDelivered>,
     traffic: ResMut<'w, SceneMessageTraffic>,
 }
 
 impl SceneTopicRouter<'_, '_> {
     /// For a message that arrived on the room carrying its scene. `payload` is the scene
     /// message after its type byte. A payload larger than any conforming publisher sends is
-    /// dropped. Only the first live inbox for the hash gets the message.
-    pub fn deliver(&mut self, scene_hash: &str, sender: String, payload: Vec<u8>) {
+    /// dropped. Only the first live inbox for the hash gets the message; returns the scene root
+    /// it was handed to.
+    pub fn deliver(
+        &mut self,
+        scene_hash: &str,
+        sender: String,
+        payload: Vec<u8>,
+    ) -> Option<Entity> {
         self.traffic.received += 1;
         // the type byte, already taken off, counts toward the limit
         let delivered_to = (payload.len() < MAX_TOPIC_MESSAGE_BYTES)
@@ -115,16 +116,10 @@ impl SceneTopicRouter<'_, '_> {
             .flatten()
             .filter(|(_, inbox)| inbox.sender.send((sender, payload)).is_ok())
             .map(|(scene, _)| scene);
-        match delivered_to {
-            Some(scene) => self.record_delivered(scene),
-            None => self.traffic.receive_dropped += 1,
+        if delivered_to.is_none() {
+            self.traffic.receive_dropped += 1;
         }
-    }
-
-    pub(crate) fn record_delivered(&mut self, scene: Entity) {
-        if let Ok(mut delivered) = self.delivered.get_mut(scene) {
-            delivered.0 += 1;
-        }
+        delivered_to
     }
 
     pub(crate) fn record_banned(&mut self, is_topic: bool) {

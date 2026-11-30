@@ -33,9 +33,8 @@ use common::{
     util::{dcl_assert, TryPushChildrenEx},
 };
 use comms::{
-    global_crdt::{CrdtContexts, GlobalCrdtState},
-    scene_messages::SceneMessagesDelivered,
-    SceneRoomConnection, SetCurrentScene,
+    global_crdt::GlobalCrdtState, scene_messages::SceneMessagesDelivered, SceneRoomConnection,
+    SetCurrentScene,
 };
 use dcl_component::{
     proto_components::{
@@ -121,7 +120,7 @@ pub struct SceneUpdates {
     /// The frame length `run_scene_loop` last targeted (vsync refresh rate or the fps target,
     /// with the session override); None when the target is uncapped (fps 0).
     pub frame_target: Option<Duration>,
-    pub scene_queue: VecDeque<(Entity, FloatOrd)>,
+    pub scene_queue: VecDeque<QueuedScene>,
     /// Engine frames since startup (one per `update_scene_priority` run).
     pub frames: u64,
     /// Scene-frames lost because the scene's previous job was still in flight when
@@ -143,6 +142,16 @@ pub struct SceneUpdates {
     pub priority_scenes: HashMap<&'static str, Entity>,
 }
 
+/// A scene due this frame.
+pub struct QueuedScene {
+    pub scene: Entity,
+    /// The queue key ([`scene_tick_key`]).
+    pub key: FloatOrd,
+    /// Whether it is due before its band allows, on unread global updates or peer messages
+    /// (`GLOBAL_UPDATE_BACKLOG_DUE`, `SCENE_MESSAGE_BACKLOG_DUE`).
+    pub due_on_backlog: bool,
+}
+
 impl SceneUpdates {
     pub fn receiver(&mut self) -> &mut SceneResponseReceiver {
         self.receiver.get()
@@ -152,7 +161,7 @@ impl SceneUpdates {
     /// thread limit (but still occupy slots, preventing non-priority scenes from
     /// running). Non-priority scenes respect the limit.
     fn next_scene_to_start(&self, scene_threads: usize) -> Option<Entity> {
-        let &(ent, _) = self.scene_queue.front()?;
+        let ent = self.scene_queue.front()?.scene;
         (self.jobs_in_flight.len() < scene_threads
             || self.priority_scenes.values().any(|&e| e == ent))
         .then_some(ent)
@@ -622,7 +631,6 @@ fn update_scene_priority(
     >,
     player: Query<Entity, With<PrimaryUser>>,
     rendering_camera: Query<(&GlobalTransform, &PrimaryCamera, Has<PhotoMode>), With<Camera>>,
-    crdt_context_ids: Res<CrdtContexts>,
     crdt_contexts: Query<&GlobalCrdtState>,
     imposter_scene: Res<CurrentImposterScene>,
     mut updates: ResMut<SceneUpdates>,
@@ -732,32 +740,33 @@ fn update_scene_priority(
                 return None;
             }
             let age = time.elapsed_secs_f64() - context.last_sent;
-            context.due_on_backlog = false;
+            let mut due_on_backlog = false;
             if let Some(rate) = context.tick_rate_cap {
                 if !tick_rate_allows(rate, age, time.delta_secs_f64()) {
-                    let unread_updates =
-                        global_updates_sent(&crdt_context_ids, &crdt_contexts, &context)
-                            .saturating_sub(context.global_updates_read);
-                    let unread_messages = delivered
-                        .map_or(0, |delivered| delivered.0)
-                        .saturating_sub(context.scene_messages_read);
+                    let (sent, delivered) = backlog_counts(&context, &crdt_contexts, delivered);
+                    let unread_updates = sent.saturating_sub(context.global_updates_read);
+                    let unread_messages = delivered.saturating_sub(context.scene_messages_read);
                     if unread_updates < GLOBAL_UPDATE_BACKLOG_DUE
                         && unread_messages < SCENE_MESSAGE_BACKLOG_DUE
                     {
                         skipped_rate_capped += 1;
                         return None;
                     }
-                    context.due_on_backlog = true;
+                    due_on_backlog = true;
                 }
             }
             updates.eligible_jobs += 1;
             let age = queue_age(
                 context.tick_rate_cap,
-                context.due_on_backlog,
+                due_on_backlog,
                 age,
                 time.delta_secs_f64(),
             );
-            Some((ent, scene_tick_key(partition, active, age)))
+            Some(QueuedScene {
+                scene: ent,
+                key: scene_tick_key(partition, active, age),
+                due_on_backlog,
+            })
         })
         .collect();
     updates.skipped_in_flight += skipped_in_flight;
@@ -766,7 +775,7 @@ fn update_scene_priority(
     updates
         .scene_queue
         .make_contiguous()
-        .sort_by_key(|(_, priority)| *priority);
+        .sort_by_key(|queued| queued.key);
 
     // remove any scenes we didn't see from the in-flight set
     updates.jobs_in_flight = &updates.jobs_in_flight - &missing_in_flight;
@@ -802,29 +811,32 @@ fn player_scenes(
     scenes
 }
 
-fn global_updates_sent(
-    crdt_context_ids: &CrdtContexts,
-    crdt_contexts: &Query<&GlobalCrdtState>,
+/// The global updates the scene's crdt context has sent and the peer messages `delivered` holds.
+fn backlog_counts(
     context: &RendererSceneContext,
-) -> u64 {
-    crdt_context_ids
-        .try_for_scene_hash(&context.hash)
+    crdt_contexts: &Query<&GlobalCrdtState>,
+    delivered: Option<&SceneMessagesDelivered>,
+) -> (u64, u64) {
+    let sent = context
+        .crdt_context
         .and_then(|crdt_context| crdt_contexts.get(crdt_context).ok())
-        .map_or(0, GlobalCrdtState::sent)
+        .map_or(0, GlobalCrdtState::sent);
+    (sent, delivered.map_or(0, |delivered| delivered.0))
 }
 
-/// Returns whether the dispatch was sent before the scene's band allowed, on an unread backlog.
+/// Marks the scene sent at `now`, with every global update and peer message counted so far
+/// ([`backlog_counts`]) read.
 fn record_dispatch(
     context: &mut RendererSceneContext,
     now: f64,
-    sent: u64,
-    delivered: u64,
-) -> bool {
+    crdt_contexts: &Query<&GlobalCrdtState>,
+    delivered: Option<&SceneMessagesDelivered>,
+) {
+    let (sent, delivered) = backlog_counts(context, crdt_contexts, delivered);
     context.set_in_flight(true);
     context.last_sent = now;
     context.global_updates_read = sent;
     context.scene_messages_read = delivered;
-    std::mem::take(&mut context.due_on_backlog)
 }
 
 /// The queue key of a scene due this frame: its distance over its queue age (`queue_age`), 0
@@ -1286,13 +1298,6 @@ mod player_scenes_tests {
 
     fn scene_loop_resources(world: &mut World) {
         world.insert_resource(crate::scene_spawn_slice::tests::scene_updates(None));
-        // the shared context every scene resolves to, unless the test registers its own
-        if !world.contains_resource::<CrdtContexts>() {
-            let shared = world.spawn_empty().id();
-            let mut contexts = CrdtContexts::default();
-            contexts.0.insert(String::new(), shared);
-            world.insert_resource(contexts);
-        }
         world.init_resource::<Time>();
         world.init_resource::<CurrentImposterScene>();
     }
@@ -1302,7 +1307,7 @@ mod player_scenes_tests {
             .resource::<SceneUpdates>()
             .scene_queue
             .iter()
-            .map(|(scene, _)| *scene)
+            .map(|queued| queued.scene)
             .collect()
     }
 
@@ -1539,9 +1544,10 @@ mod player_scenes_tests {
             other.update_time(TimeOfDay::default());
         }
         world.spawn(other);
-        let mut contexts = CrdtContexts::default();
-        contexts.0.insert(String::new(), crdt);
-        world.insert_resource(contexts);
+        world
+            .get_mut::<RendererSceneContext>(east)
+            .unwrap()
+            .crdt_context = Some(crdt);
         scene_loop_resources(&mut world);
         world
             .resource_mut::<Time>()
@@ -1555,16 +1561,13 @@ mod player_scenes_tests {
             .unwrap()
             .update_time(TimeOfDay::default());
         world.run_system_once(update_scene_priority).unwrap();
-        assert!(queued(&world).contains(&east));
-        // its dispatch counts the release and reads the backlog, so the next frame holds it again
-        let sent = world.get::<GlobalCrdtState>(crdt).unwrap().sent();
-        let now = world.resource::<Time>().elapsed_secs_f64();
-        let mut context = world.get_mut::<RendererSceneContext>(east).unwrap();
-        assert!(record_dispatch(&mut context, now, sent, 0));
+        // its dispatch is a release and reads the backlog, so the next frame holds it again
+        assert!(dispatch_queued(&mut world, east));
         // its reply arrives
-        context.set_in_flight(false);
-        assert!(!record_dispatch(&mut context, now, sent, 0));
-        context.set_in_flight(false);
+        world
+            .get_mut::<RendererSceneContext>(east)
+            .unwrap()
+            .set_in_flight(false);
         world
             .resource_mut::<Time>()
             .advance_by(Duration::from_secs_f32(0.1));
@@ -1606,18 +1609,48 @@ mod player_scenes_tests {
 
         world.get_mut::<SceneMessagesDelivered>(east).unwrap().0 += 1;
         world.run_system_once(update_scene_priority).unwrap();
-        assert!(queued(&world).contains(&east));
-        // its dispatch reads the backlog, so the next frame holds it again
-        let delivered = world.get::<SceneMessagesDelivered>(east).unwrap().0;
-        let now = world.resource::<Time>().elapsed_secs_f64();
-        let mut context = world.get_mut::<RendererSceneContext>(east).unwrap();
-        assert!(record_dispatch(&mut context, now, 0, delivered));
-        context.set_in_flight(false);
+        // its dispatch is a release and reads the backlog, so the next frame holds it again
+        assert!(dispatch_queued(&mut world, east));
+        world
+            .get_mut::<RendererSceneContext>(east)
+            .unwrap()
+            .set_in_flight(false);
         world
             .resource_mut::<Time>()
             .advance_by(Duration::from_secs_f32(0.1));
         world.run_system_once(update_scene_priority).unwrap();
         assert!(!queued(&world).contains(&east));
+    }
+
+    /// Takes `scene` from this frame's queue and records its dispatch (`record_dispatch`); returns
+    /// whether it was due on a backlog.
+    fn dispatch_queued(world: &mut World, scene: Entity) -> bool {
+        world
+            .run_system_once(
+                move |mut updates: ResMut<SceneUpdates>,
+                      mut scenes: Query<(
+                    &mut RendererSceneContext,
+                    Option<&SceneMessagesDelivered>,
+                )>,
+                      crdt_contexts: Query<&GlobalCrdtState>,
+                      time: Res<Time>| {
+                    let at = updates
+                        .scene_queue
+                        .iter()
+                        .position(|queued| queued.scene == scene)
+                        .expect("the scene is queued");
+                    let queued = updates.scene_queue.remove(at).unwrap();
+                    let (mut context, delivered) = scenes.get_mut(scene).unwrap();
+                    record_dispatch(
+                        &mut context,
+                        time.elapsed_secs_f64(),
+                        &crdt_contexts,
+                        delivered,
+                    );
+                    queued.due_on_backlog
+                },
+            )
+            .unwrap()
     }
 
     fn wakes(world: &World, scene: Entity) -> bool {
@@ -1988,10 +2021,9 @@ fn send_scene_updates(
     scene_realms: Res<comms::global_crdt::SceneRealms>,
     screen_areas: ScreenAreas,
     preview_mode: Res<PreviewMode>,
-    (mut buf, mut realm_info_cache, crdt_context_ids, crdt_contexts): (
+    (mut buf, mut realm_info_cache, crdt_contexts): (
         Local<Vec<u8>>,
         Local<RealmInfoCache>,
-        Res<CrdtContexts>,
         Query<&GlobalCrdtState>,
     ),
 ) {
@@ -2063,7 +2095,10 @@ fn send_scene_updates(
         return;
     };
 
-    updates.scene_queue.pop_front();
+    let due_on_backlog = updates
+        .scene_queue
+        .pop_front()
+        .is_some_and(|queued| queued.due_on_backlog);
 
     let (_, mut context, scene_transform, is_super, traffic, delivered) =
         scenes.get_mut(ent).unwrap();
@@ -2247,9 +2282,8 @@ fn send_scene_updates(
         );
         context.state = SceneState::Broken;
     } else {
-        let sent = global_updates_sent(&crdt_context_ids, &crdt_contexts, &context);
-        let delivered = delivered.map_or(0, |delivered| delivered.0);
-        if record_dispatch(&mut context, now, sent, delivered) {
+        record_dispatch(&mut context, now, &crdt_contexts, delivered);
+        if due_on_backlog {
             updates.released_by_backlog += 1;
         }
         dcl_assert!(!updates.jobs_in_flight.contains(&ent));

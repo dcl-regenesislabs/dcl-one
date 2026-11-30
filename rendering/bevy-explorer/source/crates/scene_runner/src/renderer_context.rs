@@ -73,9 +73,8 @@ pub struct RendererSceneContext {
     /// The most ticks a second the scene loop sends this scene (`scene_tick_rate`), refreshed
     /// each frame; `None` at the full rate.
     pub(crate) tick_rate_cap: Option<f32>,
-    /// Whether this frame's queue holds the scene before its band allows, on unread global
-    /// updates or peer messages (`GLOBAL_UPDATE_BACKLOG_DUE`, `SCENE_MESSAGE_BACKLOG_DUE`).
-    pub(crate) due_on_backlog: bool,
+    /// The crdt context the scene subscribed to at spawn.
+    pub(crate) crdt_context: Option<Entity>,
     /// `GlobalCrdtState::sent` of the scene's crdt context at its last dispatch.
     pub(crate) global_updates_read: u64,
     /// The scene's `SceneMessagesDelivered` at its last dispatch.
@@ -166,6 +165,8 @@ pub const SCENE_JS_SPAWN_TICK: u32 = 1;
 pub const SCENE_FIRST_DISPATCH_TICK: u32 = 2;
 /// The reply to the scene's first `onUpdate`.
 pub const SCENE_FIRST_UPDATE_TICK: u32 = 3;
+/// The tick from which a scene counts as loaded: the fourth after its first `onUpdate` reply
+/// ([`SCENE_FIRST_UPDATE_TICK`]).
 pub(crate) const SCENE_LOADED_TICK: u32 = 7;
 
 pub const SCENE_LOG_BUFFER_SIZE: usize = 100;
@@ -289,7 +290,7 @@ impl RendererSceneContext {
             state: SceneState::Init,
             priority,
             tick_rate_cap: None,
-            due_on_backlog: false,
+            crdt_context: None,
             global_updates_read: 0,
             scene_messages_read: 0,
             crdt_store: Default::default(),

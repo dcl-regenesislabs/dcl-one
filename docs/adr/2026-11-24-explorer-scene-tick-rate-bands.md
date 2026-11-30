@@ -34,8 +34,8 @@ and main-thread time each frame there is spare time, whether or not the player c
   dropped with no resynchronization: a lost join or leave shows a missing or ghost player when
   the player returns. A busy island can send more than that in two seconds, so a rate alone
   does not bound the loss. `GlobalCrdtState::sent` counts the updates sent to the context's
-  hosts. Each dispatch records the count of the scene's own context
-  (`CrdtContexts::try_for_scene_hash`) on the scene (`global_updates_read`), and a capped
+  hosts. Each dispatch records the count of the context the scene subscribed to at spawn
+  (`RendererSceneContext::crdt_context`) on the scene (`global_updates_read`), and a capped
   scene with `GLOBAL_UPDATE_BACKLOG_DUE` (250) or more delivered since is due whatever its band.
   Only that scene is released. An update is lost only after more than 1,024 arrive before the
   scene ticks, 774 more than the 250 that make it due. The scene is due
@@ -49,10 +49,10 @@ and main-thread time each frame there is spare time, whether or not the player c
   global state when it starts loading, and its receiver is taken when it spawns, after its
   script has downloaded, with the store brought to the global state of that moment: the players
   who left meanwhile removed, newer components taken (`refresh_global_state`). The time of day
-  and the camera FOV travel only as updates, not in the global state, so the context keeps the
-  last of each and sends them again at the subscription
+  and the camera FOV travel only as updates, not in the global state, so the spawn subscription
+  sends the current ones (`TimeOfDay`, the primary camera's projection) again
   (`GlobalCrdtState::subscribe_with_time_and_fov`): the new scene starts with both, and the
-  scenes already live receive the same values again. The native
+  scenes already live receive the same values again, two updates on the count above. The native
   forwarder, which swaps one receiver per context and forwards what the new one holds to every
   scene of the context, then has only the updates sent between the subscription and its swap to
   forward again, which the scenes apply idempotently. Subscribing at load start would hold every
@@ -60,8 +60,10 @@ and main-thread time each frame there is spare time, whether or not the player c
   second time, past the count above.
 - **Unread peer messages make a scene due too.** A scene's inbound message queues, the string
   and binary buses (1,024 each) and the topic inbox (630, `TOPIC_INBOX_CAPACITY`), also drain
-  only at a tick, and drop new messages when full. `SceneMessagesDelivered`, on the scene root,
-  counts the peer messages handed to the scene's queues; each dispatch records it
+  only at a tick, and drop new messages when full. Each queue's sender is a component on the
+  scene root (`SceneStringBus`, `SceneBinaryBus`, `SceneTopicInbox`), and
+  `SceneMessagesDelivered`, beside them, counts the peer messages handed to any of the three;
+  each dispatch records it
   (`scene_messages_read`), and a capped scene with `SCENE_MESSAGE_BACKLOG_DUE` (157, a quarter of
   the topic inbox) or more since is due whatever its band. The count is summed over the three
   queues, so the release comes no later than any one queue's quarter.
@@ -74,8 +76,9 @@ and main-thread time each frame there is spare time, whether or not the player c
   the interval counts as passed within a quarter of a frame of it: jitter cannot miss an
   interval of whole frames, and one of a frame and a half always waits for the second frame. A
   rate is therefore rounded to whole frames and can be passed by up to a quarter of a frame: at
-  60 fps the 40 and 30 bands both tick every other frame, and between 45 and 50 fps the 40 band
-  ticks every frame, 45 to 50 times a second.
+  60 fps the 40 and 30 bands both tick every other frame; above 40 and up to 50 fps the 40 band
+  ticks every frame, up to 50 times a second, and above 30 and up to 37.5 fps the 30 band does,
+  up to 37.5 times a second.
 - **Full rate.** The player's scenes, the scenes at the player's position while out of world,
   portable and global scenes, the named priority scenes, the system scene, a scene under the
   inspector, the scene being baked into an imposter, and every scene before
@@ -105,7 +108,8 @@ and main-thread time each frame there is spare time, whether or not the player c
   which two runs cannot attribute to the catch-up; on web no frame passed 80 ms.
 - Walking through a busy area, the global-update release can take back part of the saving. At
   Genesis Plaza and at 100,100 it released no tick.
-- **Measured at Genesis Plaza** (2026-11-27): release builds of `main` and this change, native
+- **Measured at Genesis Plaza** (2026-11-27): release builds of `main` (65a515b76) and of the
+  change (9df7a358f), native
   and web, two runs each, a guest with fetch and websocket permissions preset. Three scenes run
   there, the player's scene and two exempt scenes 18 to 22 m away, all at the full rate (the
   panel reads `full` 3 and no capped scene); the plaza's neighbours do not start. The change
@@ -119,7 +123,7 @@ and main-thread time each frame there is spare time, whether or not the player c
     542 ms single frames on `main`, too few runs to attribute;
   - walking 17 to 52 m through the plaza, `released` stayed 0 and `skipped` reached 224
     scene-frames, from one scene that started on the way.
-- **Measured at 100,100** (2026-11-27): one release build of this change, the caps on and
+- **Measured at 100,100** (2026-11-27): one release build of the change (b2a566879), the caps on and
   turned off (`/scene_tick_rate_caps false`), native and web, two runs each and a third with
   the caps on web, as above. Eleven scenes run: four under 16 m, five from 16 to 32 m, and two
   exempt scenes 80 m or more away; eight start capped. With the caps on:

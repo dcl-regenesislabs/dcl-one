@@ -20,7 +20,7 @@ use common::{
     structs::{
         server_mode, AppConfig, AppError, CurrentRealm, EditorMode, IVec2Arg, NearbyVoiceDisabled,
         PlayerParcelChanged, PreviewMode, PrimaryCamera, ReadsMapPins, SceneJsFile,
-        SceneLoadDistance, SceneMeta, SceneTime, StartupScenes, WorldHold,
+        SceneLoadDistance, SceneMeta, SceneTime, StartupScenes, TimeOfDay, WorldHold,
     },
     terrain::{Occupancy, TerrainChange, TerrainTargets, BORDER_PADDING},
     util::{TaskExt, TryPushChildrenEx},
@@ -498,7 +498,7 @@ pub(crate) fn load_scene_javascript(
             debug!("{root:?} waiting for crdt context");
             continue;
         };
-        let (mut initial_crdt, _) = global_scene.subscribe(scene_origin);
+        let mut initial_crdt = global_scene.snapshot(scene_origin);
         let global_entities = store_entities(&initial_crdt);
 
         // set initial realm info
@@ -753,7 +753,12 @@ pub(crate) fn initialize_scene(
     portable_scenes: Res<PortableScenes>,
     mobile_ui: Res<MobileUiEmulation>,
     mut crdt_contexts: Query<&mut GlobalCrdtState>,
+    (time_of_day, camera): (Res<TimeOfDay>, Query<&Projection, With<PrimaryCamera>>),
 ) {
+    let camera_fov = match camera.single() {
+        Ok(Projection::Perspective(perspective)) => Some(perspective.fov),
+        _ => None,
+    };
     for (root, mut state, initial_data, mut context, super_user) in loading_scenes.iter_mut() {
         if !matches!(state.as_mut(), SceneLoading::Javascript { .. })
             || context.tick_number != SCENE_JS_SPAWN_TICK
@@ -800,8 +805,10 @@ pub(crate) fn initialize_scene(
             fail("the scene's crdt context is gone");
             continue;
         };
-        let (global_state, global_updates) = global_scene.subscribe_with_time_and_fov(scene_origin);
+        let (global_state, global_updates) =
+            global_scene.subscribe_with_time_and_fov(scene_origin, *time_of_day, camera_fov);
         refresh_global_state(&mut context.crdt_store, &global_entities, global_state);
+        context.crdt_context = Some(crdt_context);
 
         let crdt_component_interfaces = CrdtComponentInterfaces(HashMap::from_iter(
             crdt_component_interfaces

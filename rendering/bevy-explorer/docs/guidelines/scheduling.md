@@ -174,8 +174,8 @@ On top of the queue, each scene has a maximum tick rate from its partition (`sce
 frame's queue until `1 / rate` seconds have passed since it was last sent. The time since it was
 last sent grows a frame at a time, so the interval counts as passed within a quarter of a frame
 of it (`tick_rate_allows`). The effective rate is a whole number of frames per tick: at 60 fps
-the 40 and 30 bands both tick every other frame, 30 times a second; at 30 fps or below they tick
-every frame. A capped scene its band let through ranks by the time since its interval passed,
+the 40 and 30 bands both tick every other frame, 30 times a second; up to 50 fps the 40 band and
+up to 37.5 fps the 30 band tick every frame, so either can pass its rate by up to a quarter. A capped scene its band let through ranks by the time since its interval passed,
 at least a frame, instead of the time since it was last sent (`queue_age`), so holding it back
 does not rank it as starved; a scene released on an unread backlog keeps the time since it was
 last sent.
@@ -196,11 +196,11 @@ most `SCENE_GLOBAL_UPDATE_CAPACITY` of them between its ticks, so a capped scene
 `GLOBAL_UPDATE_BACKLOG_DUE` (a quarter of the capacity) delivered since its last dispatch
 (`GlobalCrdtState::sent` against the count it recorded then) is due whatever its band. A scene
 subscribes to global updates when it spawns, not when it starts loading, so the native
-forwarder's swap forwards no backlog to the other scenes of its context; the context sends its
-last time of day and camera FOV again at that subscription, so the new scene starts with both. Its inbound message queues (string and binary buses,
-topic inbox) are bounded too, so a capped scene with `SCENE_MESSAGE_BACKLOG_DUE` peer messages
-handed to them since its last dispatch (`SceneMessagesDelivered`, on the scene root) is due as
-well.
+forwarder's swap forwards no backlog to the other scenes of its context; that subscription
+sends the current time of day and camera FOV again, so the new scene starts with both. Its
+inbound message queues (`SceneStringBus`, `SceneBinaryBus` and `SceneTopicInbox` on the scene
+root) are bounded too, so a capped scene with `SCENE_MESSAGE_BACKLOG_DUE` peer messages handed to
+them since its last dispatch (`SceneMessagesDelivered`, beside them) is due as well.
 The behind cap applies from 16 m on, since nearer the
 player can back into a scene's colliders and hears its audio, and only while the camera is near
 level (`behind_cap_applies`), because the behind test ignores pitch. A

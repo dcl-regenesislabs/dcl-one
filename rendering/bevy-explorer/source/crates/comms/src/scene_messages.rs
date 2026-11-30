@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use alloy_core::primitives::Address;
 use bevy::prelude::*;
+use common::rpc::{RpcEventSender, RpcStreamSender};
 use dcl_types::{scene_message_fits, CommsMessageType};
 
 use crate::{scene_crdt::filter_scene_crdt, SceneRoomModeration};
@@ -23,6 +24,20 @@ pub struct SceneMessageTraffic {
 /// bus, topic inbox) since the component was inserted.
 #[derive(Component, Default)]
 pub struct SceneMessagesDelivered(pub u64);
+
+/// On a scene root: where the scene's string message bus messages go.
+#[derive(Component)]
+pub(crate) struct SceneStringBus {
+    pub(crate) hash: String,
+    pub(crate) sender: RpcEventSender,
+}
+
+/// On a scene root: where the scene's binary message bus messages go.
+#[derive(Component)]
+pub(crate) struct SceneBinaryBus {
+    pub(crate) hash: String,
+    pub(crate) sender: RpcStreamSender<(String, Vec<u8>)>,
+}
 
 impl SceneMessageTraffic {
     /// Topic publishes (sent, dropped).

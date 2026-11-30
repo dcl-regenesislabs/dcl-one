@@ -1,11 +1,14 @@
 use std::{cell::RefCell, collections::HashMap, collections::VecDeque, rc::Rc, time::Duration};
 
 use bevy::{log::debug, platform::time::Instant};
-use common::rpc::{RpcCall, RpcResultSender, RpcStreamReceiver, RpcStreamSender};
+use common::rpc::{RpcCall, RpcResultSender, RpcStreamSender};
 use dcl_component::proto_components::kernel::apis::VideoTracksActiveStreamsResponse;
 use serde::Serialize;
 
-use crate::State;
+use crate::{
+    subscription::{self, Subscription},
+    State,
+};
 use dcl_types::{CommsMessageType, RpcCalls, SceneResourceCounters};
 pub use dcl_types::{MAX_TOPIC_BYTES, MAX_TOPIC_MESSAGE_BYTES};
 
@@ -23,7 +26,7 @@ pub async fn op_get_active_video_streams(
             .push(RpcCall::ActiveVideoStreams { response: sx })?;
     }
 
-    Ok(rx.await.unwrap_or_default())
+    Ok(rx.recv_checked().await?.unwrap_or_default())
 }
 
 pub const MAX_TOPIC_MESSAGES_PER_WINDOW: u32 = 10;
@@ -64,7 +67,7 @@ pub struct SceneTopics {
     queued_bytes: usize,
     rate_windows: HashMap<String, (u32, Instant)>,
     prune_rate_windows_at: usize,
-    inbox: Option<RpcStreamReceiver<(String, Vec<u8>)>>,
+    inbox: Option<Subscription<(String, Vec<u8>)>>,
 }
 
 impl SceneTopics {
@@ -192,11 +195,15 @@ pub fn drain_topic_inbox(state: &mut impl State) {
     let Some(topics) = state.try_borrow_mut::<SceneTopics>() else {
         return;
     };
-    let Some(inbox) = topics.inbox.as_mut() else {
+    let Some(inbox) = topics
+        .inbox
+        .as_mut()
+        .filter(|inbox| inbox.admission.is_none())
+    else {
         return;
     };
     let mut received = Vec::new();
-    while let Ok(message) = inbox.try_recv() {
+    while let Ok(message) = inbox.receiver.try_recv() {
         received.push(message);
     }
     let (mut messages, mut bytes) = (0u64, 0u64);
@@ -224,16 +231,43 @@ pub async fn op_comms_subscribe_topic(
     topic: Option<String>,
 ) -> Result<(), anyhow::Error> {
     let topic = topic.ok_or_else(|| anyhow::anyhow!("topic is required"))?;
-    let mut state = state.borrow_mut();
-    drain_topic_inbox(&mut *state);
-    if scene_topics(&mut *state).inbox.is_none() {
-        let (sx, rx) = RpcStreamSender::channel_with_capacity(TOPIC_INBOX_CAPACITY);
-        state
-            .borrow_mut::<RpcCalls>()
-            .push(RpcCall::SubscribeSceneTopics { sender: sx })?;
-        scene_topics(&mut *state).inbox = Some(rx);
+    let admission = {
+        let mut state = state.borrow_mut();
+        drain_topic_inbox(&mut *state);
+        if scene_topics(&mut *state).inbox.is_none() {
+            let (sender, receiver) = RpcStreamSender::channel_with_capacity(TOPIC_INBOX_CAPACITY);
+            let inbox = subscription::register(&mut *state, sender, receiver, |sender| {
+                RpcCall::SubscribeSceneTopics { sender }
+            })?;
+            scene_topics(&mut *state).inbox = Some(inbox);
+        }
+        let topics = scene_topics(&mut *state);
+        topics.subscribe(topic)?;
+        topics
+            .inbox
+            .as_ref()
+            .and_then(|inbox| inbox.admission.clone())
+    };
+
+    if let Some(admission) = admission {
+        let result = admission.wait().await;
+        let mut state = state.borrow_mut();
+        let topics = scene_topics(&mut *state);
+        if let Some(inbox) = topics.inbox.as_mut() {
+            if inbox.is_pending(&admission) {
+                if result.is_ok() {
+                    inbox.admission = None;
+                } else {
+                    topics.inbox = None;
+                    topics.queues.clear();
+                    topics.queued_bytes = 0;
+                }
+            }
+        }
+        result?;
     }
-    scene_topics(&mut *state).subscribe(topic)
+
+    Ok(())
 }
 
 pub async fn op_comms_unsubscribe_topic(

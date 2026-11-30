@@ -73,7 +73,7 @@ pub async fn op_portable_list(
         .borrow_mut::<RpcCalls>()
         .push(RpcCall::ListPortables { response: sx })?;
 
-    let res = rx.await.unwrap_or_default();
+    let res = rx.recv_checked().await?.unwrap_or_default();
     bevy::log::debug!("portable list res: {res:?}");
     Ok(res)
 }

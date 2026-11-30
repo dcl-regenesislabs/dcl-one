@@ -1,75 +1,13 @@
 // from: shop@94584a5c:app/src/hooks/useAccountWatcher.ts, app/src/hooks/useWalletChain.ts, app/src/store/wallet.ts
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 
-import { useWalletAccount } from "@dcl/one-ui/apps/shop/wallet-account";
-import type { Eip1193Provider } from "@web-core/auth/eip1193";
+import { useWalletAccount, useWalletChain, type WalletChain } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sessionAccount, SIGNED_OUT, type Session } from "@shop/model/settlement";
 import { shopCart, type CartStore } from "../cart/store";
-import { isUserRejection, readChainId, requestChainSwitch, subscribeWallet } from "./chain";
 import { applyWalletReturn } from "./returnTo";
 import { shopSession, type ShopWalletHost } from "./session";
 
-export type WalletChain = {
-  chainId: number | null;
-  pendingChainId: number | null;
-  switchTo(chainId: number): Promise<void>;
-};
-
-export function useWalletChain(provider: Eip1193Provider | null): WalletChain {
-  const [chainId, setChainId] = useState<number | null>(null);
-  const [pendingChainId, setPending] = useState<number | null>(null);
-  const pending = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!provider) {
-      setChainId(null);
-      return;
-    }
-    let live = true;
-    const refresh = () => {
-      readChainId(provider).then(
-        (next) => live && setChainId(next),
-        () => {
-        },
-      );
-    };
-    refresh();
-    const off = subscribeWallet(provider, {
-      onChainChanged: () => {
-        pending.current = null;
-        setPending(null);
-        refresh();
-      },
-      onAccountsChanged: refresh,
-    });
-    return () => {
-      live = false;
-      off();
-    };
-  }, [provider]);
-
-  const switchTo = useCallback(
-    async (target: number) => {
-      if (!provider || target === chainId || pending.current !== null) return;
-      pending.current = target;
-      setPending(target);
-      try {
-        await requestChainSwitch(provider, target);
-        setChainId(await readChainId(provider));
-      } catch (e) {
-        if (!isUserRejection(e)) console.warn("[shop/wallet] network switch failed", e);
-      } finally {
-        pending.current = null;
-        setPending(null);
-      }
-    },
-    [provider, chainId],
-  );
-
-  return { chainId, pendingChainId, switchTo };
-}
-
-export { useWalletAccount };
+export { useWalletAccount, useWalletChain, type WalletChain };
 
 export type ShopWalletState = WalletChain & {
   host: ShopWalletHost | null;

@@ -14,7 +14,7 @@ import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { RentalListing } from "@catalyst-api/market/RentalListing";
 import type { RentalListingPeriod } from "@catalyst-api/market/RentalListingPeriod";
 import { type ShopClient } from "@shop/api/shop";
-import { requireChain } from "../wallet/chain";
+import { requireChain } from "@shop/checkout/chain/network";
 import { landCategoryOf, landNetwork, RENTALS_DOMAIN } from "@shop/land/contracts";
 import { readEstateFingerprint, ZERO_FINGERPRINT } from "./estate";
 import {

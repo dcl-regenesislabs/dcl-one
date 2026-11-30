@@ -33,8 +33,7 @@ import { selectEthereumChain, selectSettlementChain } from "@shop/checkout/chain
 import { shopChainEnvironment } from "@web-core/shop-chain-env";
 import { manaWeiToNumber } from "@shop/checkout/lib/mana-format";
 import { useManaBalance } from "@ui/shop/credits/hooks";
-import { useWalletAccount } from "@dcl/one-ui/apps/shop/wallet-account";
-import { useWalletChain } from "@ui/shop/wallet/context";
+import { useWalletAccount, useWalletChain } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import {
   categoryForType,

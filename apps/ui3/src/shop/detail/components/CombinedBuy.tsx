@@ -75,7 +75,7 @@ import { itemRoute, tokenRoute } from "../../discovery/lib/routes";
 import { formatMana } from "@shop/model/money";
 import type { CartLine, PurchaseOffer } from "@shop/model/purchase";
 import type { MixedPayment } from "@shop/payment/present";
-import { subscribeWallet } from "../../wallet/chain";
+import { subscribeWallet } from "@web-core/auth/wallet-events";
 import { useShopWallet } from "../../wallet/context";
 import "./legacyorderbuy.css";
 

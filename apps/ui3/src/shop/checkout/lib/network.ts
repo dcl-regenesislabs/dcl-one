@@ -11,7 +11,7 @@ export {
   requestChainSwitch as switchChain,
   requireChain,
   WrongNetworkError,
-} from "../../wallet/chain";
+} from "@shop/checkout/chain/network";
 
 /**
  * Did the WALLET refuse the request as unauthorized (-32006 / 4100, or an HTTP 401 inside a provider

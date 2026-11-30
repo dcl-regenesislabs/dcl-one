@@ -9,7 +9,7 @@ import { numberToHex, type Hex } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { CHAIN, type ChainId } from "@shop/model/chain";
-import { requireChain } from "../../wallet/chain";
+import { requireChain } from "@shop/checkout/chain/network";
 import { waitForReceipt, type ChainReader, type TxReceipt, type WaitOptions } from "./rpc";
 
 /** Amoy enforces a ~25 gwei minimum priority fee that wallets often undershoot (upstream `amoyGasOverrides`). */

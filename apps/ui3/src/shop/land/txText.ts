@@ -4,8 +4,8 @@
 
 import { isShopApiError } from "@shop/api/client";
 import { chainLabel } from "@shop/model/chain";
-import type { WrongNetworkError } from "../wallet/chain";
-import { isUserRejection, isWrongNetworkError } from "../wallet/chain";
+import type { WrongNetworkError } from "@shop/checkout/chain/network";
+import { isUserRejection, isWrongNetworkError } from "@shop/checkout/chain/network";
 import { AccountChangedError, TxPendingError, TxRevertedError } from "./evm";
 import { RentalIndexLagError, RentalInputError } from "./rentals";
 

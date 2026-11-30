@@ -1388,6 +1388,9 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   refused operations. In the composite legacy `CommunicationsController.sendBinary` call, sends
   already queued before a receive error may still run, so a caller must not blindly replay the
   whole operation. Web keeps its existing relay limit and subscription behavior.
+  For `SceneCredits.grantCredits`, refusal before dispatch raises the overload error. If a
+  dispatched payment loses its reply, the API still returns `Unavailable`. The payment may
+  have gone through, so retry the same program, recipient, and outcome ID.
   Deferred RPCs stay in order within a scene's pending lane. Tick data can advance independently,
   and a native subscription submitted directly to the writer can arrive ahead of an RPC that has
   yet to leave the scene's tick buffer. See [security.md](security.md) for the host guarantees.

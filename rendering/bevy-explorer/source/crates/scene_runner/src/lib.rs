@@ -78,6 +78,7 @@ use dcl_component::ComponentNameRegistry;
 pub mod asset_preload;
 pub mod automatic_testing;
 mod loop_pacing;
+mod refused_scene_players;
 pub mod visible_content_bytes;
 mod voice_block;
 /// Region decomposition, in `common` so `comms` can reach it too; re-exported here because this is
@@ -495,6 +496,7 @@ impl Plugin for SceneRunnerPlugin {
             Update,
             (
                 update_scene_room,
+                refused_scene_players::mark_players_in_refused_scenes,
                 voice_block::update_scene_voice_block,
                 permissions::publish_permissions_in_force
                     .after(update_world::camera_mode_area::update_camera_mode_area)

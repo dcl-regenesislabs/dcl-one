@@ -30,6 +30,12 @@ impl SceneBanGate<'_> {
                     .is_scene_banned(&self.realm.about_url, address, scene_id)
             })
     }
+
+    /// Whether a scene or world refusal is retained at all: false means [`Self::is_banned`]
+    /// answers false for every scene, so a caller with many lookups can skip them.
+    pub fn any_retained(&self) -> bool {
+        self.admission.retained_refusals().next().is_some()
+    }
 }
 
 /// A retry may predate the latest metadata ban for this wallet.

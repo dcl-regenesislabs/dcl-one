@@ -622,7 +622,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   A ban here takes from both clients: Unity Explorer's minimap mark and closed scene room, and
   an unloaded scene, which Unity Explorer keeps on screen. Unloading is the deliberate
   divergence: an owner who bans a player keeps the place from them, and refused scene scripts
-  do not run while the player is nearby. The ban is learnt only from the refusal of the scene
+  do not run while the player is nearby. The place goes whole: a refused scene has no near or
+  far stand-in (`scene_lod`), which would otherwise show its models and block the player for as
+  long as the ban stands, and the remote players standing on its parcels are hidden
+  (`InRefusedScene`, read into `BlockedOrBanned`), since they reach the client through the
+  island and not through the room that refused it; Unity Explorer shows both. A player who
+  walks out of the scene shows again. Imposter tiles, drawn from 100 m, still include a refused
+  scene: they are baked across scenes. The ban is learnt only from the refusal of the scene
   the player stands on, so a banned player still sees the scene from a neighbouring parcel until
   they first step onto it in each wallet and realm session. A later platform refusal is
   reported independently of the retained scene/world ban, so device bans reach platform status

@@ -58,7 +58,7 @@ use wallet::Wallet;
 
 use crate::global_crdt::ChannelControl;
 pub use moderation::{
-    AdmissionView, BanScope, BlockedOrBanned, SceneAdmission, SceneRoomModeration,
+    AdmissionView, BanScope, BlockedOrBanned, InRefusedScene, SceneAdmission, SceneRoomModeration,
 };
 pub use scene_bans::SceneBanGate;
 

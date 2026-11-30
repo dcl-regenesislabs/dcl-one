@@ -26,8 +26,11 @@ same problems remain within a world.
 
 **One pod per scene.** Each hosted scene runs in its own pod, keyed by the
 canonical room and the scene's entity hash, running the headless engine with
-`--orchestrated` and exactly one scene. Each scene gets its own CPU and memory
-limits and its own failure and compromise boundary. A redeploy is a new entity
+`--orchestrated` and exactly one scene. A Genesis City room carries the node's
+realm name (`scene:<REALM_NAME>:<hash>`, the realm players sign); `main` stays
+Genesis City's id for the allow list, storage and the gatekeeper's routes.
+Each scene gets its own CPU and memory limits and its own failure and
+compromise boundary. A redeploy is a new entity
 hash and therefore a new pod; the old one drains.
 
 **Controller.** A controller deployment with two replicas creates and deletes

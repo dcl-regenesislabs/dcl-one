@@ -1027,6 +1027,36 @@
       ]
     },
     {
+      "path": "library/shop/checkout",
+      "entries": [
+        {
+          "name": "chain",
+          "kind": "directory"
+        },
+        {
+          "name": "lib",
+          "kind": "directory"
+        },
+        {
+          "name": "purchase",
+          "kind": "directory"
+        }
+      ]
+    },
+    {
+      "path": "library/shop/checkout/lib",
+      "entries": [
+        {
+          "name": "currency.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "ownership.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
       "path": "library/shop/discovery",
       "entries": [
         {
@@ -1116,6 +1146,55 @@
         },
         {
           "name": "urlFilters.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/shop/model",
+      "entries": [
+        {
+          "name": "address.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "asset.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "asset.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "chain.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "decimal.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "money.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "money.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "purchase.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "settlement.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "wire.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "wire.ts",
           "kind": "regular"
         }
       ]
@@ -5884,6 +5963,22 @@
         },
         {
           "name": "ShopChrome.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopCreditMark.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopCurrencyAmount.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopCurrencyAmount.test.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopCurrencyAmount.tsx",
           "kind": "regular"
         },
         {
@@ -11611,12 +11706,28 @@
       "sha256": "ef127eabccc61e88b4dcb2bfcc60d89bca3709bec2f74c0fffdb5c15a492258f"
     },
     {
+      "path": "library/shop/checkout/lib/currency.ts",
+      "sha256": "3d1fcf9c504a28f6c842587c41250d21011d2827ce1ddc01c68b2966e08903d0"
+    },
+    {
       "path": "library/shop/discovery/intl.ts",
       "sha256": "2d32d5a5dc9f95ed67393f9572d06f89935223ea9d2d3b1795ff1cbb64d132e5"
     },
     {
       "path": "library/shop/discovery/lib/rarity.ts",
       "sha256": "731b638ac4feddb5b42807388c191bb7e0bc3311f215d5ee179943d9bbdc49f0"
+    },
+    {
+      "path": "library/shop/model/chain.ts",
+      "sha256": "ee760324f036a8080bf5156a064db76f2d9382585b1d06b26c74e5f14ce42001"
+    },
+    {
+      "path": "library/shop/model/decimal.ts",
+      "sha256": "51324b3f11fff16a439e45da2a72853bf7a07ec415b66f134432e7144470991d"
+    },
+    {
+      "path": "library/shop/model/money.ts",
+      "sha256": "cb6c1a3962b072dd8fcf73832e3afbfe0cc206bb81ae5616bbabc2f845a3a4c0"
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
@@ -15419,6 +15530,18 @@
       "sha256": "833527b3eeb72e4d8224019fe7e3facc3af478e4e0887b5fa202a7d19997ec85"
     },
     {
+      "path": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "sha256": "5d95bf73a31d29bef4ab7df9aebc410cf4913529f801018ab19008e1ca870ce5"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopCurrencyAmount.module.css",
+      "sha256": "965190cd1e41653320a10518825f7c8a49814176caddcec39a618503184eff24"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "sha256": "4814180e4752b56d7b065d40c295aa5fddde2ee243354a587b92f7fdbb9aa295"
+    },
+    {
       "path": "library/ui/apps/shop/ShopFooter.module.css",
       "sha256": "4344bb05c2d1f6a923a820b9bcecf93fc7988d6334dfcb7cdedab5798ae6acf8"
     },
@@ -15468,7 +15591,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "093a99b0b729dcc66e1ff4d09ca1c6c824c9f45ae92f436d8426579e1fbfe901"
+      "sha256": "7f2944cf29dbb1bbdfd27f6b204e6318a59eeb6a83d3b05a9348f2a7ec3dd8a7"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -20758,6 +20881,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/shop/checkout/lib/currency.ts",
+      "to": "library/shop/model/money.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/shop/checkout/lib/currency.ts",
+      "to": "library/shop/model/money.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/shop/checkout/lib/currency.ts",
+      "to": "library/shop/model/money.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/shop/discovery/lib/rarity.ts",
       "to": "library/shop/discovery/intl.ts",
       "kind": "native:runtime"
@@ -20770,6 +20908,21 @@
     {
       "from": "library/shop/discovery/lib/rarity.ts",
       "to": "library/shop/discovery/intl.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/shop/model/money.ts",
+      "to": "library/shop/model/decimal.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/shop/model/money.ts",
+      "to": "library/shop/model/decimal.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/shop/model/money.ts",
+      "to": "library/shop/model/decimal.ts",
       "kind": "test:runtime"
     },
     {
@@ -54133,6 +54286,96 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopFooter.tsx",
       "to": "library/ui/apps/shop/ShopFooter.module.css",
       "kind": "native:runtime"
@@ -54340,6 +54583,36 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopChrome.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
       "kind": "test:runtime"
     },
     {
@@ -70019,12 +70292,32 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/discovery/intl.ts",
       "kind": "type"
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/discovery/lib/rarity.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/model/chain.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/model/decimal.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/model/money.ts",
       "kind": "type"
     },
     {
@@ -72235,6 +72528,16 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopChrome.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopCreditMark.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
       "kind": "type"
     },
     {

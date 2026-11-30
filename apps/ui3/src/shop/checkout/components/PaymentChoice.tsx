@@ -1,5 +1,6 @@
 // from: shop@94584a5c:app/src/components/PaymentMethodStep/PaymentMethodStep.tsx, app/src/components/PaymentCtas/PaymentCtas.tsx;
 //       supersedes v2 ui3/src/marketplace/components/MkPaymentSection.tsx
+import { ShopCreditsAmount, ShopManaAmount } from "@dcl/one-ui";
 import { useId } from "react";
 
 import { outageText, reasonText } from "@shop/payment/copy";
@@ -7,7 +8,7 @@ import type { PaymentOptionView, PaymentPresentation } from "@shop/payment/prese
 import type { PaymentMethod } from "@shop/model/settlement";
 import { chainLabel } from "@shop/model/chain";
 import { creditsCeil, creditsFloor, mulCents, mulMana } from "@shop/model/money";
-import { CreditsAmount, ManaAmount } from "../../credits/components/Amount";
+
 import "./paymentchoice.css";
 
 function stateNote(option: PaymentOptionView): string | null {
@@ -33,11 +34,11 @@ function Price({ option, quantity, chainId }: { option: PaymentOptionView; quant
   if (option.method === "credits") {
     const each = option.charge;
     const total = each === null ? null : mulCents(each, quantity);
-    return total === null ? <span className="shop-paychoice__na">Price unavailable</span> : <CreditsAmount credits={creditsFloor(total)} />;
+    return total === null ? <span className="shop-paychoice__na">Price unavailable</span> : <ShopCreditsAmount credits={creditsFloor(total)} />;
   }
   const q = option.quote?.method === "mana" ? option.quote.amount : null;
   const total = q === null ? null : mulMana(q, quantity);
-  return total === null ? <span className="shop-paychoice__na">Price unavailable</span> : <ManaAmount wei={total} chainId={chainId} />;
+  return total === null ? <span className="shop-paychoice__na">Price unavailable</span> : <ShopManaAmount wei={total} chainId={chainId} />;
 }
 
 export type PaymentChoiceProps = {

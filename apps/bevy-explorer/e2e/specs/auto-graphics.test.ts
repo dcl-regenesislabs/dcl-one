@@ -9,7 +9,6 @@
 //
 // | Scenario                                                       | Class |
 // | the message offers Settings, which opens the Performance tab   | New   |
-import assert from 'node:assert/strict'
 import { spec, until, type Explorer, type Selector } from '../driver/index.ts'
 import { closePage, openWithKey } from './pages.ts'
 
@@ -77,7 +76,7 @@ scenario('the message offers Settings, which opens the Performance tab', async (
   await explorer.hud.waitActionable(TOAST_SETTINGS, TIMEOUT_MS)
   await explorer.hud.click(TOAST_SETTINGS)
   await explorer.hud.waitHidden(TOAST_SETTINGS, TIMEOUT_MS)
-  // the page opened on Performance, where the setting is, not on the tab last used
+  // the page opened on Performance, where the setting is, not on Graphics, the tab last used:
+  // the Auto Graphics switch shows only on Performance
   await explorer.hud.wait(AUTO_GRAPHICS, { timeoutMs: TIMEOUT_MS })
-  assert.ok(await explorer.hud.isVisible(PERFORMANCE_TAB), 'the Performance tab should be on the Settings page')
 })

@@ -64,7 +64,8 @@ const CLIMB_SECONDS: f64 = 5.0;
 const HEADROOM: f32 = 0.9;
 /// Where the display's refresh is not known (the web), frames pinned at one of these periods
 /// (60, 75, 90, 100, 120, 144, 165 and 240 Hz), within [`REFRESH_TOLERANCE`] and with a spread
-/// of at most [`PINNED_SPREAD`] of the median, are taken to be at the display's rate.
+/// of at most [`PINNED_SPREAD`] of the median, are taken to be at the display's rate once a full
+/// descent of the ladder in which no rung shortened the frame has left them there.
 const REFRESH_PERIODS_HZ: [f32; 8] = [60.0, 75.0, 90.0, 100.0, 120.0, 144.0, 165.0, 240.0];
 const REFRESH_TOLERANCE: f32 = 0.05;
 const PINNED_SPREAD: f32 = 0.12;
@@ -122,6 +123,8 @@ struct Controller {
     display_ms: f32,
     /// The spread of the reading a lowering trial started from.
     trial_spread: f32,
+    /// A rung of the descent in progress shortened the frame at least once.
+    descent_helped: bool,
 }
 
 impl Controller {
@@ -140,6 +143,7 @@ impl Controller {
             higher_hold_seconds: FIRST_HOLD_SECONDS,
             display_ms: 0.0,
             trial_spread: 0.0,
+            descent_helped: false,
         }
     }
 
@@ -205,6 +209,7 @@ impl Controller {
                         from_ms: frame_ms,
                     };
                     self.trial_spread = spread;
+                    self.descent_helped = false;
                     self.set_steps(self.steps - 1, now);
                 } else if self.steps < limits.ceiling_steps && now >= self.higher_hold_until {
                     self.phase = Phase::TryingHigher { from_ms: frame_ms };
@@ -216,11 +221,15 @@ impl Controller {
                 from_ms,
             } => {
                 if helped(from_ms, frame_ms) || at_target {
+                    self.descent_helped = true;
                     self.phase = Phase::Confirming {
                         from_steps,
                         from_ms,
                     };
-                } else if self.lower_further(now, from_steps, from_ms) && !limits.refresh_known {
+                } else if self.lower_further(now, from_steps, from_ms)
+                    && !limits.refresh_known
+                    && !self.descent_helped
+                {
                     self.learn_display_rate(from_ms, limits.target_ms);
                 }
             }
@@ -237,7 +246,10 @@ impl Controller {
                         self.higher_hold_seconds
                     };
                     self.higher_hold_until = now + hold;
-                } else if self.lower_further(now, from_steps, from_ms) && !limits.refresh_known {
+                } else if self.lower_further(now, from_steps, from_ms)
+                    && !limits.refresh_known
+                    && !self.descent_helped
+                {
                     self.learn_display_rate(from_ms, limits.target_ms);
                 }
             }
@@ -723,6 +735,46 @@ mod tests {
             assert_eq!(controller.frame(now, 16.67, 8.0, web), 10, "at {now:.1} s");
             assert_eq!(controller.phase(), Phase::Steady);
         }
+    }
+
+    #[test]
+    fn a_descent_in_which_a_rung_helped_once_learns_no_display_rate() {
+        // a 120 Hz display at a steady 16.67 ms: the lowest rung reads 8.4 ms once, then 16.67 ms
+        // again, so the descent fails, but the period is not the display's and later trials go on
+        let web = Limits {
+            target_ms: 1000.0 / 120.0,
+            refresh_known: false,
+            ..LIMITS
+        };
+        let mut controller = Controller::new(10);
+        let mut now = 0.0;
+        let mut at_lowest = 0.0;
+        let mut back_at_top = None;
+        let mut tried_again = false;
+        while now < 200.0 {
+            let frame_ms = if controller.steps() == 0 && at_lowest < 3.5 {
+                8.4
+            } else {
+                16.67
+            };
+            if controller.steps() == 0 {
+                at_lowest += f64::from(frame_ms) / 1000.0;
+            }
+            now += f64::from(frame_ms) / 1000.0;
+            let steps = controller.frame(now, frame_ms, 4.0, web);
+            if at_lowest > 0.0 && steps == 10 && back_at_top.is_none() {
+                back_at_top = Some(now);
+            }
+            if back_at_top.is_some() && steps < 10 {
+                tried_again = true;
+            }
+        }
+        assert!(at_lowest > 0.0, "the descent reached the lowest rung");
+        assert!(
+            back_at_top.is_some(),
+            "the failed descent went back to the top"
+        );
+        assert!(tried_again, "a later trial lowered graphics again");
     }
 
     #[test]

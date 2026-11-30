@@ -123,11 +123,33 @@ describe("usePageView", () => {
 
   it("sends nothing on surfaces the legacy site never served, the Shop included", async () => {
     const router = setup(undefined, "/shop/items");
-    for (const path of ["/marketplace/browse", "/builder/collections", "/play", "/auth/callback", "/creator-hub/x", "/SHOP/items", "/docs/sdk/intro"]) {
+    for (const path of ["/marketplace/browse", "/builder/collections", "/play", "/creator-hub/x", "/SHOP/items", "/docs/sdk/intro"]) {
       await act(() => router.navigate(path));
     }
     await act(() => router.navigate("/create"));
     await waitFor(() => expect(names()).toEqual(["/create"]));
+  });
+
+  it("sends the sign-in pages' views to the auth source, never to the Sites one", async () => {
+    const router = setup({ sid: "sid-1", analyticsUserId: "0xabc" }, "/auth/login");
+    await waitFor(() => expect(page).toHaveBeenCalledTimes(1));
+    await act(() => router.navigate("/AUTH/requests/123"));
+    await act(() => router.navigate("/create"));
+    await waitFor(() => expect(page).toHaveBeenCalledTimes(3));
+    // The auth source sends the anonymous id only, even for a signed-in visitor.
+    expect(page.mock.calls).toEqual([
+      ["/auth/login", {}, { sid: "sid-1", source: "auth" }],
+      ["/AUTH/requests/123", {}, { sid: "sid-1", source: "auth" }],
+      ["/create", {}, { sid: "sid-1", userId: "0xabc" }],
+    ]);
+  });
+
+  it("does not take a look-alike path for a sign-in page", async () => {
+    const router = setup(undefined, "/authors");
+    await waitFor(() => expect(page).toHaveBeenCalledTimes(1));
+    await act(() => router.navigate("/create"));
+    await waitFor(() => expect(page).toHaveBeenCalledTimes(2));
+    expect(page.mock.calls.map(([, , ctx]) => (ctx as { source?: string }).source)).toEqual([undefined, undefined]);
   });
 
   it("sends a page again after leaving through a suppressed path and coming back", async () => {

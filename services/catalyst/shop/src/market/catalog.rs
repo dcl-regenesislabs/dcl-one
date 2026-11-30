@@ -2891,8 +2891,9 @@ mod tests {
     }
 
     /// The listing rank never runs with a concrete contract, item or price
-    /// filter: its fenced live-order scan takes none of them, and those
-    /// pages keep the scoped full query.
+    /// filter: those pages keep the scoped full query. (`live` would carry
+    /// the contract and price predicates into the rank's fenced scan; only
+    /// `listing_rank_sort` keeps them out.)
     #[test]
     fn the_listing_rank_runs_only_without_contract_item_or_price_filters() {
         let shallow = || CatalogFilters {
@@ -2950,7 +2951,10 @@ mod tests {
     /// Every Polygon listing rank reads the live orders once, behind the
     /// `OFFSET 0` fence, and joins the candidates on the item ID that
     /// subquery computes. Without the fence the planner may rescan a
-    /// contract's open book per candidate (#2896).
+    /// contract's open book per candidate (#2896). The live predicates (open,
+    /// unexpired, in a Polygon mainnet collection) stay inside the fence: out
+    /// of it, the scan would read the whole book, or rank filled and expired
+    /// orders.
     #[test]
     fn the_listing_rank_joins_candidates_to_one_fenced_scan_of_the_live_orders() {
         let fenced = "div(o.token_id, $SHIFT::numeric) AS item_id \
@@ -2982,6 +2986,20 @@ mod tests {
                     .join(" ");
                 assert!(sql.contains(&fenced), "{nets:?} {sort:?}: {sql}");
                 assert!(sql.contains(joined), "{nets:?} {sort:?}: {sql}");
+                let start = sql.find("AS item_id FROM shop.legacy_order o").unwrap();
+                let end = start + sql[start..].find(joined).unwrap();
+                let inside = &sql[start..end];
+                for predicate in [
+                    "o.network = 'matic'",
+                    "c.chain_id = 137",
+                    "o.status = 'open'",
+                    "o.expires_at >",
+                ] {
+                    assert!(
+                        inside.contains(predicate),
+                        "{nets:?} {sort:?}: {predicate} left the fence: {sql}"
+                    );
+                }
             }
         }
     }

@@ -17373,7 +17373,7 @@
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.module.css",
-      "sha256": "e07b16e7ba7f4c20df8c083074fc7c865bea30ddf7c13460ca66790d0932283c"
+      "sha256": "f03406ec396f2a28c8e0530d24200694f9cd834ca56aa7a015b80d37117e5b6b"
     },
     {
       "path": "library/ui/components/ModalCard/ModalCard.tsx",

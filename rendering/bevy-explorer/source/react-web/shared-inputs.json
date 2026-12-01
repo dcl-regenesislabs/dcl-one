@@ -5474,6 +5474,10 @@
           "kind": "regular"
         },
         {
+          "name": "backpackRarityPanels.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "backpackRules.test.tsx",
           "kind": "regular"
         },
@@ -10358,7 +10362,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/passportPreview.tsx",
-      "sha256": "86ad8244705bd2da486bc47a4942cb3f50859939f4a2abc6df188f2e91a271cc"
+      "sha256": "577a447e3eb46e3fcf4db5a116cd7b5d51c0e55a377628668729c4d0c5167e7f"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/bridge-scene/src/domains/permissions.ts",
@@ -10654,7 +10658,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgePassportPreview.test.ts",
-      "sha256": "bda9b0f1a77f11f756671a89c511a160621b0a5b046d7fc6f205a9c3b6eb36ff"
+      "sha256": "f4b1110fc3410692d16ff24a07dcee79da395e3be121c6c5021c1f7110242edf"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bridgePermissionsInForce.test.ts",
@@ -11689,7 +11693,7 @@
     },
     {
       "path": "library/shop/discovery/intl.ts",
-      "sha256": "2d32d5a5dc9f95ed67393f9572d06f89935223ea9d2d3b1795ff1cbb64d132e5"
+      "sha256": "8ef7e7371cb721846f803b1359bf6a1c0c48a134180b233d75cdaf885dd778bf"
     },
     {
       "path": "library/shop/discovery/lib/rarity.ts",
@@ -13285,7 +13289,7 @@
     },
     {
       "path": "library/ui/apps/hud/design/Avatar.tsx",
-      "sha256": "74ad9558329ab32da818f6cb790cb68d931bf98764a49cc36d242eb1932335e2"
+      "sha256": "3f9fc96f8950459909ec9d42f81140f25cebfbbd9877f7d86976fbc45d900103"
     },
     {
       "path": "library/ui/apps/hud/design/Chip.tsx",
@@ -13369,7 +13373,7 @@
     },
     {
       "path": "library/ui/apps/hud/design/ShowcaseIndex.ts",
-      "sha256": "793853052bb70a49eeb63de2dbf6abf5e6758ca7572692bd41dc8ce01ab63af1"
+      "sha256": "2fa64f14157b75d854866a212db0e5e57c5cd5a3e0361520ab60587b5038a83b"
     },
     {
       "path": "library/ui/apps/hud/design/Submenu.tsx",
@@ -13409,7 +13413,7 @@
     },
     {
       "path": "library/ui/apps/hud/design/index.ts",
-      "sha256": "1af0520d3a19f61206085c095a11894c442c20e787d81247ac62707dcdd8b94c"
+      "sha256": "c3447279b64b3e0c87ea325abdc8b1e95cd6b31fb1b1e097f3f3b241b117fdb0"
     },
     {
       "path": "library/ui/apps/hud/design/popups.tsx",
@@ -13417,7 +13421,7 @@
     },
     {
       "path": "library/ui/apps/hud/design/rarityArt.ts",
-      "sha256": "aa055200b6c83567a8274b7a17e7e4ffb0b877f0e14cba5b45e5d886006ee4a7"
+      "sha256": "2784d194ef5d5e816633f544079d8816fcacb53993caa9572f59769b93621db1"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackModal.module.css",
@@ -13433,7 +13437,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
-      "sha256": "158fbc21b95f1b4f7893ddd6ff88d9415e9743e7a60121e8c588ac73b76312d3"
+      "sha256": "b2e34513da17046f83f8337dc35bf2b7d79baefc98ef475e73aa47261665f71a"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/OutfitSlotCard.tsx",
@@ -14785,7 +14789,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/avatar.test.tsx",
-      "sha256": "c35940a7047483aab02a0a5dff17ffda78c764bab27f095b25d8418ebdf5ef38"
+      "sha256": "d024539f13718fca54b0177c7f4bd021795e0abe4fe3217c9c1ebd1d7c8cf6bf"
     },
     {
       "path": "library/ui/apps/hud/test/avatarDragSurface.test.tsx",
@@ -14934,6 +14938,10 @@
     {
       "path": "library/ui/apps/hud/test/hosted/backpackRandomize.test.tsx",
       "sha256": "eb04a302b28fbb0015e8305e563c39986b46cf8956392f73af1f6d4ee48d5544"
+    },
+    {
+      "path": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "sha256": "ab5d3fd2702caf482bc24a942e79a8ba73ead0b35cb9b3b4adc4d46220a5cc7e"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/backpackRules.test.tsx",
@@ -47414,6 +47422,51 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "native:dynamic"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "production:dynamic"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "test:dynamic"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
+      "kind": "native:dynamic"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
+      "kind": "production:dynamic"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
+      "kind": "test:dynamic"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/hud/test/hosted/backpackRules.test.tsx",
       "to": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
       "kind": "native:runtime"
@@ -72221,6 +72274,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/test/hosted/backpackRandomize.test.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/test/hosted/backpackRarityPanels.test.tsx",
       "kind": "type"
     },
     {

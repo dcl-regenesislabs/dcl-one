@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -166,6 +167,8 @@ class PruneTest(unittest.TestCase):
             'release/.fingerprint/openssl-sys-4d/run-build-script-build-script-build', 'release/.fingerprint/bevy-mtimes.json',
             'ci-test/deps/libbevy_app-5e.rlib', 'ci-test/.fingerprint/bevy_app-5e/lib-bevy_app',
             'x86_64-unknown-linux-gnu/release/deps/libcc-6f.rlib', 'x86_64-unknown-linux-gnu/release/.fingerprint/cc-6f/lib-cc',
+            'release/gn_out/obj/librusty_v8.a', 'release/gn_out/obj/librusty_v8.sum',
+            'x86_64-pc-windows-msvc/release/gn_out/obj/rusty_v8.lib', 'x86_64-pc-windows-msvc/release/deps/libv8-5f.rlib',
             'CACHEDIR.TAG', '.rustc_info.json')
     # The workspace crates' artifacts, build script outputs and fingerprints stay: a later run reuses them.
     WORKSPACE = ('release/deps/libwebgpu_build-7a.rlib', 'release/deps/webgpu_build-7a.d', 'release/deps/benchmark-8b',
@@ -426,6 +429,154 @@ class GenerationTest(unittest.TestCase):
         self.assertFalse((self.target / f'release/deps/libbevy_ecs-{self.STALE}.rmeta').exists())
 
 
+class V8GuardTest(unittest.TestCase):
+    """A restore that is not exact may bring v8's fresh build script records without the gn_out library they link."""
+    URL = 'https://github.com/denoland/rusty_v8/releases/download/v{0}/librusty_v8_release_x86_64-unknown-linux-gnu.a.gz'
+    RUN, SCRIPT, LIB = unit('a1'), unit('b2'), unit('c3')
+    BYSTANDERS = ('build/v8.fslock', f'.fingerprint/deno_v8-{unit("d4")}/lib-deno_v8',
+                  f'.fingerprint/serde_v8-{unit("e5")}/lib-serde_v8', f'deps/libv8-{unit("c3")}.rlib')
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.target = Path(temporary.name).resolve() / 'target'
+
+    def write(self, name, text='x'):
+        path = self.target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def v8(self, profile='release', host=None, library='librusty_v8.a', checksum=True, version='150.4.0', search=None,
+           directive='cargo:'):
+        """The layout v8's build script and Cargo leave; with --target the script's compile records go to the host profile."""
+        url = self.URL.format(version)
+        if version == '150.4.0':
+            line, sum_text = f'static lib URL: {url}', url
+        else:
+            line, sum_text = f'static lib URLs: ["{url}"]', f'url {url}\narchive-sha256 0abc\nsha256 1def\n'
+        search = self.target / profile / 'gn_out/obj' if search is None else search
+        output = f'{line}\n' + (f'{directive}rustc-link-search={search}\n' if search else '') + f'{directive}rustc-link-lib=static=rusty_v8\n'
+        self.write(f'{profile}/build/v8-{self.RUN}/output', output)
+        self.write(f'{profile}/.fingerprint/v8-{self.RUN}/run-build-script-build-script-build')
+        self.write(f'{profile}/.fingerprint/v8-{self.LIB}/lib-v8')
+        self.write(f'{host or profile}/build/v8-{self.SCRIPT}/build-script-build')
+        self.write(f'{host or profile}/.fingerprint/v8-{self.SCRIPT}/build-script-build-script-build')
+        if library:
+            self.write(f'{profile}/gn_out/obj/{library}')
+        if checksum:
+            self.write(f'{profile}/gn_out/obj/{Path(library or "librusty_v8.a").with_suffix(".sum")}', sum_text)
+        for name in self.BYSTANDERS:
+            self.write(f'{profile}/{name}')
+
+    def records(self, profile='release'):
+        return sorted((self.target / profile / 'build').glob('v8-*')) + sorted((self.target / profile / '.fingerprint').glob('v8-*'))
+
+    def assert_kept(self, *profiles):
+        lines = cache.guard_v8(self.target)
+        self.assertCountEqual(lines, [f'{self.target / profile}: v8 library present, records kept' for profile in profiles])
+        for profile in profiles:
+            self.assertTrue((self.target / profile / 'gn_out/obj').is_dir(), profile)
+            self.assertTrue(self.records(profile), profile)
+
+    def assert_cleared(self, reason, profile='release'):
+        lines = cache.guard_v8(self.target)
+        self.assertEqual(len(lines), 1)
+        self.assertIn(f': {reason}; removed gn_out and the v8 script, run and library records', lines[0])
+        self.assertEqual(self.records(profile), [])
+        self.assertFalse((self.target / profile / 'gn_out').exists())
+        for name in self.BYSTANDERS:
+            self.assertTrue((self.target / profile / name).exists(), name)
+
+    def test_a_full_miss_restores_no_target_and_the_guard_does_nothing(self):
+        self.assertEqual(cache.guard_v8(self.target), [])
+        with patch('sys.argv', ['bevy-target-cache.py', 'v8-guard', str(self.target)]), \
+                patch('sys.stdout', new_callable=io.StringIO) as stdout:
+            self.assertEqual(cache.main(), 0)
+        self.assertEqual(stdout.getvalue(), f'no v8 build script output in {self.target}\n')
+
+    def test_the_library_its_outputs_link_keeps_the_records_whatever_the_v8_version_or_checksum(self):
+        self.v8()
+        self.v8(profile='ci-test', version='152.2.0')
+        self.v8(profile='x86_64-pc-windows-msvc/release', library='rusty_v8.lib', checksum=False)
+        self.assert_kept('ci-test', 'release', 'x86_64-pc-windows-msvc/release')
+
+    def test_the_cargo_double_colon_directive_links_the_library_too(self):
+        self.v8(version='152.2.0', directive='cargo::')
+        self.assert_kept('release')
+
+    def test_a_cross_build_judges_the_target_profile_and_leaves_the_host_compile_records(self):
+        self.v8(profile='x86_64-unknown-linux-gnu/release', host='release')
+        self.assert_kept('x86_64-unknown-linux-gnu/release')
+        (self.target / 'x86_64-unknown-linux-gnu/release/gn_out/obj/librusty_v8.a').unlink()
+        self.assert_cleared('no library in gn_out', 'x86_64-unknown-linux-gnu/release')
+        self.assertEqual([path.name for path in self.records()], [f'v8-{self.SCRIPT}', f'v8-{self.SCRIPT}'])
+
+    def test_a_profile_without_gn_out_loses_its_records(self):
+        self.v8(library=None, checksum=False)
+        self.assert_cleared('no library in gn_out')
+
+    def test_a_checksum_without_its_library_goes_with_the_records(self):
+        # v8's build script skips the download while the checksum matches, library or not.
+        self.v8(library=None)
+        self.assert_cleared('no library in gn_out')
+
+    def test_an_output_linking_from_another_directory_loses_the_records(self):
+        self.v8(search=self.target.parent / 'moved/target/release/gn_out/obj')
+        self.assert_cleared('the build script output links from another directory')
+
+    def test_an_output_without_a_link_search_path_loses_the_records(self):
+        self.v8(search='')
+        self.assert_cleared('no link search path in the build script output')
+
+    def test_a_record_that_cannot_be_removed_warns_instead_of_failing(self):
+        self.v8(library=None)
+        with patch.object(cache, 'remove', side_effect=PermissionError(13, 'Access is denied')), \
+                patch('sys.argv', ['bevy-target-cache.py', 'v8-guard', str(self.target)]), \
+                patch('sys.stdout', new_callable=io.StringIO) as stdout:
+            self.assertEqual(cache.main(), 0)
+        self.assertRegex(stdout.getvalue(), r'^::warning::could not repair the v8 build records in \S+: .*Access is denied\n$')
+
+    def test_a_gn_out_that_cannot_be_removed_leaves_no_fresh_record(self):
+        self.v8(search=self.target.parent / 'moved/target/release/gn_out/obj')
+        remove = cache.remove
+
+        def refuse_gn_out(path, removed):
+            if path.name == 'gn_out':
+                raise PermissionError(13, 'Access is denied')
+            remove(path, removed)
+        with patch.object(cache, 'remove', side_effect=refuse_gn_out):
+            lines = cache.guard_v8(self.target)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith('::warning::could not repair the v8 build records in '), lines)
+        self.assertEqual(self.records(), [])
+
+    def test_a_linked_build_or_fingerprint_folder_is_not_walked(self):
+        outside = self.target.parent / 'outside'
+        (outside / f'v8-{self.LIB}').mkdir(parents=True)
+        (outside / f'v8-{self.LIB}/lib-v8').write_text('x')
+        self.v8(library=None)
+        shutil.rmtree(self.target / 'release/.fingerprint')
+        os.symlink(outside, self.target / 'release/.fingerprint', target_is_directory=True)
+        cache.guard_v8(self.target)
+        self.assertTrue((outside / f'v8-{self.LIB}/lib-v8').exists())
+        self.assertFalse(list((self.target / 'release/build').glob('v8-*')))
+        self.v8(profile='ci-test', library=None)
+        linked = self.target.parent / 'ci-test-build'
+        shutil.move(str(self.target / 'ci-test/build'), str(linked))
+        os.symlink(linked, self.target / 'ci-test/build', target_is_directory=True)
+        cache.guard_v8(self.target)
+        self.assertEqual(len(list(linked.glob('v8-*'))), 2)
+
+    def test_a_profile_without_a_v8_build_script_output_is_left_alone(self):
+        self.write('release/deps/libbevy_ecs-0123456789abcdef.rlib')
+        self.write('release/.fingerprint/bevy_ecs-0123456789abcdef/lib-bevy_ecs')
+        self.write('release/build/v8.fslock')
+        self.write(f'release/build/v8-{self.SCRIPT}/build-script-build')
+        self.assertEqual(cache.guard_v8(self.target), [])
+        self.assertTrue((self.target / 'release/build/v8.fslock').exists())
+        self.assertTrue((self.target / f'release/build/v8-{self.SCRIPT}').exists())
+
+
 class WorkflowTest(unittest.TestCase):
     """The native jobs key after their tool steps, build after the restore and save from main's first attempts;
     a pull request saves only when the restored entry was not built for its dependencies."""
@@ -473,6 +624,18 @@ class WorkflowTest(unittest.TestCase):
                     self.assertLess(job.rindex('actions/upload-artifact@'), prune)
                 self.assertEqual(job.count(self.GUARD), 2)
                 self.assertEqual(job.count(self.PATHS), 2)
+
+    def test_jobs_that_link_v8_guard_its_library_between_a_partial_restore_and_the_build(self):
+        step = ('      - name: Let the v8 build script restore its library after a partial cache match\n'
+                "        if: steps.target-cache.outputs.cache-hit != 'true'\n"
+                '        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-target-cache.py" v8-guard target\n')
+        for name in ('test', 'headless-smoke'):
+            with self.subTest(job=name):
+                job = self.job(name)
+                self.assertEqual(job.count(step), 1)
+                guard = job.index(step)
+                self.assertLess(job.index('actions/cache/restore@', job.index('bevy-target-cache.py" key')), guard)
+                self.assertLess(guard, job.index('bevy-mtimes.py" restore target'))
 
     # A Cargo call in shell or in a script's argument list, with global flags and aliases; `metadata` builds nothing.
     CALL = re.compile(r"""\bcargo['"]?,?\s*['"]?(\+\S+\s+)?(-\S+\s+([^-\s]\S*\s+)?)*(build|test|check|clippy|run|doc|nextest|rustc|bench|[btcrd])\b""")

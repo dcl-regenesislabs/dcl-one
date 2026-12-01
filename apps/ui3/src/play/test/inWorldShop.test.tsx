@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import InWorldShop, { type InWorldShopProps } from '@dcl/one-ui/apps/shop/InWorldShop'
+import { ShopManaMark } from '@dcl/one-ui'
 import { tryOnUrn, webShopUrl } from '@dcl/one-ui/apps/shop/itemLinks'
 import { primeRemoteFlags } from '../../shop/discovery/lib/remoteFlags'
 import { defaultFilters, pageCount, readsListings, serverSort, SHOP_PAGE_SIZE, shopQueries, statusOf, type CatalogueFilters } from '@dcl/one-ui/apps/shop/catalogueQuery'
@@ -626,6 +627,40 @@ describe('in-world shop', () => {
     await openTab('Wearables')
     await findCard()
     expect(screen.queryByRole('button', { name: 'TRY ON' })).toBeNull()
+  })
+
+  it("marks a MANA price with its network's MANA mark, on the card and in the open item", async () => {
+    const markOf = (network: 'ethereum' | 'polygon'): string => {
+      const { container, unmount } = render(<ShopManaMark network={network} />)
+      const svg = container.querySelector('svg')!.innerHTML
+      unmount()
+      return svg
+    }
+    const ethereum = markOf('ethereum')
+    const polygon = markOf('polygon')
+    const marks = (root: Element): string[] =>
+      [...root.querySelectorAll('svg')].flatMap((svg) => (svg.innerHTML === ethereum ? ['ethereum'] : svg.innerHTML === polygon ? ['polygon'] : []))
+    // an Ethereum wearable, priced in MANA at checkout, and a Polygon resale priced in MANA
+    serve({
+      listings: [
+        [
+          listingRow({ chainId: 1, network: 'ETHEREUM' }),
+          listingRow({ itemId: '2', name: 'Silver Armor', listingType: 'secondary', tokenId: '7', tradeId: 'trade-7', priceCredits: 0, manaWei: '2000000000000000000' })
+        ]
+      ]
+    })
+    renderShop()
+    await openTab('Wearables')
+    await findCard()
+    await findCard('Silver Armor')
+    const card = (name: string): Element => screen.getByRole('button', { name }).closest('article')!
+    expect(marks(card('Golden Armor'))).toEqual(['ethereum'])
+    expect(marks(card('Silver Armor'))).toEqual(['polygon'])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Golden Armor' }))
+    expect(marks(screen.getByRole('complementary', { name: 'Golden Armor' }))).toEqual(['ethereum'])
+    await userEvent.click(screen.getByRole('button', { name: 'Silver Armor' }))
+    expect(marks(screen.getByRole('complementary', { name: 'Silver Armor' }))).toEqual(['polygon'])
   })
 
   it('leaves the preview avatar alone when nothing was tried on, and restores it on unmount when something was', async () => {

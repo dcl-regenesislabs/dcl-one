@@ -1565,7 +1565,39 @@ unmapped bans do not require it, and Genesis bans have their own release ("Scene
 new stable ban keys. A binary-only rollback is not supported after rekeying;
 restore the matching pre-migration database backup. Do not reset a database.
 
+Scene-host connections retain the access revision read before and after their
+admission policy check. A changing revision refuses that attempt; shared-secret
+verification is never retried under a second charge. Recovery carries a prior
+secret grant only while its revision still matches. An edit to a title or another
+unrelated setting leaves that revision unchanged. `worlds_host_access_change`
+advances the Social-owned retained revision, cutoff and retry schedule when an
+existing world's access type, secret hash or NFT changes; supported SQL, mirror
+and import writers take the same trigger. The host reads only `world_name` and
+`revision`, never claims or removes Comms' retry work. A completed infinity
+schedule still supplies its revision.
+
+Every active host runs `scene-host-authority`, including fleet-disabled replicas
+and `SCENE_HOST_SWEEP_INTERVAL_SECS=0`. A pass snapshots local clients and checks
+at most 64, with eight concurrent decisions and a two-second budget per decision.
+It advances a stable room/connection cursor even after a failure. The normal wake
+is one second; hints coalesce into one permit, and passes are spaced by at least
+250 ms after completion. Each World decision adds two indexed revision reads to
+its existing policy reads. The host keeps existing clients when authority is
+unknown and removes a denied client only by its exact local connection ID.
+Complete-pass latency grows with connected clients and authority latency; the
+wake interval is not a propagation guarantee. Source snapshots use O(clients)
+memory and O(clients log clients) sorting, and pending hints use O(1) memory. Production cost is not yet
+measured. The optional scene sweep retains reload and idle-unload work.
+
 ### World admission SQL and completed access checks
+
+`worlds.scene_host_access_revision` reads the retained revision with a
+function-local 500 ms lock timeout, restoring the caller's setting. A one-second
+client deadline includes pool acquisition; the pool's statement timeout remains
+the server execution bound. Missing functions and failed reads are unavailable,
+never an empty revision. Migration `0102_fleet_host_authority` installs the
+functions; the canonical object pass installs their additive trigger without
+changing existing world or retry rows.
 
 World admission stamps and shared-secret refunds each use one versioned SQL
 function. The function names include their signature, settings and body hash.
@@ -5773,10 +5805,10 @@ room was deployed again or removed, or when its minter lost the place. The
 gatekeeper checks a key on each use and in its key job
 (`comms-streaming-key-recheck`: 20 keys each 600 s in place order, so every
 key in `ceil(keys / 20) * 10` minutes; its cursor moves with each key and
-lives in the process, and the expiry of keys is a job of its own). Its listener
-(`gatekeeper::streaming::cast::listen`, the leased job
-`comms-streaming-key-listener`, so one `serve` process) runs that check at once
-for the place a write names, on two channels:
+lives in the process, and the expiry of keys is a job of its own). Root
+`serve_authority` subscribes on every configured serve and queues hints for the
+leased `comms-streaming-key-listener` worker. It also wakes the local scene host.
+The subscription performs no external effects. The two channels are:
 
 - `new_deployment`, payload `<entity type>:<entity id>`: each
   `content.deployments` insert and `content.unpublish_scene_*`. The listener
@@ -5786,12 +5818,14 @@ for the place a write names, on two channels:
   on a local scene inserted in or deleted from `worlds.world_scenes`, an owner
   change in `worlds.worlds`, a `worlds.world_permissions` delete and a
   `worlds.world_permission_parcels` insert (a grant narrowed to parcels no
-  longer holds the world's key). The listener checks the keys of the world's
-  scene rooms.
+  longer holds the world's key). `worlds.queue_host_access_change` also emits
+  this hint when access type, secret hash or NFT changes. The leased worker
+  checks the keys of the world's scene rooms.
 
 Workload: a synced node sends hundreds to a few thousand scene messages a day,
-thousands in a burst during a first sync; world writes are tens a day and the
-world mirror sends none. One message is one read of the active keys of its
+thousands in a burst during a first sync; world access changes, including
+mirror writes, also produce hints. These are workload estimates, not measured
+production rates. One message is one read of the active keys of its
 place (`split_part(room_id, ':', 3)` or `starts_with(room_id, ...)` over the
 active rows, hundreds at most) and one authority decision for each key found,
 usually none. The check of every key at a subscription is one authority
@@ -5800,18 +5834,21 @@ read, each bounded by its own timeout.
 
 Invariants:
 
-- `LISTEN` belongs to a session: the listener holds one connection of the
-  serve pool.
+- `LISTEN` belongs to a session: each configured serve holds one connection
+  of its shared pool. With a single-slot pool, the subscriber stays off and
+  mandatory host recovery plus the existing key job supply recovery.
 - A payload names a public place: no address, no secret. Every role may
   `LISTEN` and `NOTIFY`; a payload only selects keys for the check, which reads
   the authority again. The world payload is cut at 1000 characters, so
   `pg_notify` (8000 bytes) never fails the write.
 - PostgreSQL keeps no message for a session that is away: each subscription
-  starts with a check of every active key, and the key job stays.
-- The payloads that wait are a set: the messages for one place that arrive
-  during a check are one more check, not one for each message.
-- Two listeners during a lease change are safe: a revocation is one
-  conditional update of the key row.
+  queues a complete recheck, as does acquiring the worker lease. The key job
+  stays for lost hints; host recovery is independent of this lease.
+- Waiting Comms payloads form a set capped at 1,024 keys. Overflow collapses
+  to one complete recheck; a host retains only one wake permit. Payloads longer
+  than 4,096 bytes or without the existing scene/world prefix are ignored.
+- All replicas receive hints, but destructive key effects retain their fleet
+  lease and LiveKit configuration gate.
 - An existing database gains the function and its triggers from the object
   pass of `catalyst schema migrate`; no step exists.
 

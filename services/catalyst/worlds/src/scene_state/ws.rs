@@ -119,6 +119,58 @@ pub async fn admit(
     }
 }
 
+/// The grant and the access revision observed on both sides of its policy read.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Admission {
+    pub grant: Option<AccessGrant>,
+    pub revision: Option<uuid::Uuid>,
+}
+
+pub(crate) async fn access_revision(
+    state: &SceneHostState,
+    scene: &SceneIdentity,
+) -> Result<Option<uuid::Uuid>, AdmissionRefused> {
+    let SceneKey::World(world) = &scene.key else {
+        return Ok(None);
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        sqlx::query_scalar("SELECT worlds.scene_host_access_revision($1)")
+            .bind(world.key())
+            .fetch_one(&state.pool),
+    )
+    .await
+    .map_err(|_| AdmissionRefused::Undetermined("access revision timed out".into()))?
+    .map_err(|e| AdmissionRefused::Undetermined(e.to_string()))
+}
+
+pub(crate) async fn admit_current(
+    state: &SceneHostState,
+    scene: &SceneIdentity,
+    address: &Address,
+    secret: Option<&str>,
+    prior: Option<Admission>,
+    now: NaiveDateTime,
+) -> Result<Admission, AdmissionRefused> {
+    let before = access_revision(state, scene).await?;
+    let carried = prior.and_then(|prior| {
+        prior
+            .grant
+            .filter(|grant| *grant != AccessGrant::SharedSecret || prior.revision == before)
+    });
+    let grant = admit(state, scene, address, secret, carried, now).await?;
+    let after = access_revision(state, scene).await?;
+    if before != after {
+        return Err(AdmissionRefused::Undetermined(
+            "access changed during admission".into(),
+        ));
+    }
+    Ok(Admission {
+        grant,
+        revision: after,
+    })
+}
+
 pub async fn ws_upgrade(
     ws: WebSocketUpgrade,
     Path(scene_name): Path<String>,
@@ -238,7 +290,7 @@ async fn handle_socket(
     let now = chrono::Utc::now().naive_utc();
     // Resolve authority without a secret first. Store failures close below, and a
     // world that changes to shared-secret access cannot skip its attempt budget.
-    let mut admission = admit(state, &identity, &authed.signer, None, None, now).await;
+    let mut admission = admit_current(state, &identity, &authed.signer, None, None, now).await;
     if matches!(admission, Err(AdmissionRefused::InvalidSecret))
         || (matches!(admission, Err(AdmissionRefused::Undetermined(_)))
             && authed.presented_secret().is_some())
@@ -260,7 +312,7 @@ async fn handle_socket(
                 return;
             }
         };
-        admission = admit(
+        admission = admit_current(
             state,
             &identity,
             &authed.signer,
@@ -276,8 +328,8 @@ async fn handle_socket(
             )
             .await;
     }
-    let grant = match admission {
-        Ok(grant) => grant,
+    let admission = match admission {
+        Ok(admission) => admission,
         Err(reason) => {
             tracing::info!(scene = %name, address = %authed.signer, %reason, "ws admission refused");
             let _ = sink.close().await;
@@ -289,7 +341,7 @@ async fn handle_socket(
     let address = authed.signer.as_str().to_string();
     let joined = state
         .join(&identity, |scene| {
-            scene.add_client_admitted(address, tx, grant)
+            scene.add_client_admitted(address, tx, admission.grant, admission.revision)
         })
         .await;
     let (scene, (client, init)) = match joined {
@@ -320,7 +372,7 @@ async fn handle_socket(
         scene.remove_connection(index, client.id);
         return;
     }
-    tracing::info!(scene = %scene.name, index, address = %authed.signer, ?grant, "ws authenticated");
+    tracing::info!(scene = %scene.name, index, address = %authed.signer, grant = ?admission.grant, "ws authenticated");
 
     loop {
         tokio::select! {

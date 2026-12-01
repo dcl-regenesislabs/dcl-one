@@ -50,9 +50,11 @@ mod jobs;
 
 #[path = "streaming_cast.rs"]
 pub(super) mod cast;
+pub use cast::listen as listen_authority_changes;
 /// For the Cast presenter, which replaces a room's presentation only for a
 /// bot of the room's active credential.
 pub(crate) use cast::publisher_credential_current;
+pub(crate) use jobs::AuthorityHints;
 pub(super) use jobs::spawn_jobs;
 
 /// The durable cleanup of one intent, for tests that retry it after a failure.

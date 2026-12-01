@@ -73,6 +73,7 @@
 //! skips the place permission check for them when that setting is on.
 
 use parking_lot::Mutex;
+use sqlx::postgres::PgListener;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -86,7 +87,6 @@ use chrono::NaiveDateTime;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
-use sqlx::postgres::PgListener;
 use uuid::Uuid;
 
 use super::super::admission::scene::{self, PlaceLookup};
@@ -467,14 +467,23 @@ const CHANNELS: [&str; 2] = ["new_deployment", "world_authority"];
 /// [`CHANNELS`], and with an empty one at each subscription: PostgreSQL keeps
 /// no notification for a session that is away. The subscription holds one
 /// connection of `pool` and is read while a check runs. The payloads that
-/// wait are a set: those that repeat during a check are one check. A session
+/// wait are a set capped at 1,024 keys: repeats coalesce, and overflow requests
+/// one complete recheck. Root starts the sole production subscription; its
+/// callback only queues local hints, while a separate leased worker owns effects. A session
 /// that is idle for a minute is asked a statement: one that ended with no
 /// error fails there, and the listener subscribes again.
-pub(crate) async fn listen<F: Future<Output = ()>>(pool: &PgPool, check: impl Fn(String) -> F) {
+pub async fn listen<F: Future<Output = ()>>(pool: &PgPool, check: impl Fn(String) -> F) {
     let waiting = Mutex::new(BTreeSet::new());
     let ready = tokio::sync::Notify::new();
     let wake = |payload: &str| {
-        waiting.lock().insert(payload.to_owned());
+        let mut queued = waiting.lock();
+        if payload.is_empty() || queued.len() >= 1024 {
+            queued.clear();
+            queued.insert(String::new());
+        } else if !queued.contains("") {
+            queued.insert(payload.to_owned());
+        }
+        drop(queued);
         ready.notify_one();
     };
     let subscription = async {
@@ -490,7 +499,8 @@ pub(crate) async fn listen<F: Future<Output = ()>>(pool: &PgPool, check: impl Fn
                             let Some(message) = message? else {
                                 return Ok(());
                             };
-                            if let Some(("scene" | "world", _)) = message.payload().split_once(':')
+                            if message.payload().len() <= 4096
+                                && matches!(message.payload().split_once(':'), Some(("scene" | "world", key)) if !key.is_empty())
                             {
                                 wake(message.payload());
                             }

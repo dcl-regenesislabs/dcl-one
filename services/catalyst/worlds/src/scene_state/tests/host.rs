@@ -530,7 +530,7 @@ async fn closed(ws: &mut Ws) -> bool {
 /// With the name authority down, re-admission keeps a client whose answer
 /// depends on it (the stored owner) and still removes a refused stranger.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_authority_outage_keeps_undetermined_clients_through_the_sweep() {
+async fn an_authority_outage_keeps_undetermined_clients_through_authority_recovery() {
     let Some(h) = host_with_names_down().await else {
         return;
     };
@@ -568,7 +568,7 @@ async fn an_authority_outage_keeps_undetermined_clients_through_the_sweep() {
         .await
         .unwrap();
     assert_eq!(
-        h.state.sweep().await,
+        h.state.recheck_authority().await,
         SweepSummary {
             kicked: 1,
             errors: 1,
@@ -582,7 +582,7 @@ async fn an_authority_outage_keeps_undetermined_clients_through_the_sweep() {
         .map(|c| Address::parse(&c.address).unwrap())
         .collect();
     assert_eq!(left, vec![owner]);
-    assert_eq!(h.state.readmit_world(&world, true).await, 0);
+    assert_eq!(h.state.readmit_world(&world).await, 0);
     assert_eq!(scene.clients().len(), 1);
 }
 
@@ -591,7 +591,7 @@ async fn an_authority_outage_keeps_undetermined_clients_through_the_sweep() {
 /// still the previous holder) is undetermined; a rotated secret still voids
 /// the secret grant.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_authority_outage_keeps_secret_and_owner_grants_through_the_sweep() {
+async fn an_authority_outage_keeps_secret_and_owner_grants_through_authority_recovery() {
     let Some(h) = host_with_names_down().await else {
         return;
     };
@@ -628,11 +628,12 @@ async fn an_authority_outage_keeps_secret_and_owner_grants_through_the_sweep() {
         holder.as_str().to_string(),
         tx,
         Some(crate::policy::AccessGrant::Owner),
+        None,
     );
     assert_eq!(scene.clients().len(), 2);
 
     assert_eq!(
-        h.state.sweep().await,
+        h.state.recheck_authority().await,
         SweepSummary {
             errors: 1,
             ..Default::default()
@@ -640,8 +641,19 @@ async fn an_authority_outage_keeps_secret_and_owner_grants_through_the_sweep() {
         "the secret client is carried; the owner-admitted holder is undetermined"
     );
     assert_eq!(scene.clients().len(), 2);
-    assert_eq!(h.state.readmit_world(&world, false).await, 0);
-    assert_eq!(h.state.readmit_world(&world, true).await, 1);
+    assert_eq!(h.state.readmit_world(&world).await, 0);
+    assert_eq!(
+        h.state.readmit_world(&world).await,
+        0,
+        "a delayed advisory alone does not void a current secret"
+    );
+    sqlx::query("UPDATE worlds.worlds SET access_secret_hash=$2 WHERE name=$1")
+        .bind(world.key())
+        .bind(bcrypt::hash("replacement", 4).unwrap())
+        .execute(&h.state.pool)
+        .await
+        .unwrap();
+    assert_eq!(h.state.readmit_world(&world).await, 1);
     assert!(closed(&mut visitor_ws).await);
     let left: Vec<String> = scene.clients().iter().map(|c| c.address.clone()).collect();
     assert_eq!(left, vec![holder.as_str().to_string()]);
@@ -787,13 +799,13 @@ async fn the_socket_admits_by_policy_and_the_sweep_enforces_revocation_and_redep
     assert_eq!(relayed[0], MessageType::Crdt as u8);
     assert_eq!(decode_batch(&relayed[1..]), vec![put(1100, &[1, 2, 3])]);
 
-    // Revocation: a block lands in the database; the sweep closes the socket.
+    // Revocation: a block lands in the database; mandatory recovery closes the socket.
     sqlx::query("INSERT INTO worlds.blocked_wallets (wallet) VALUES ($1)")
         .bind(&visitor)
         .execute(&h.state.pool)
         .await
         .unwrap();
-    let summary = h.state.sweep().await;
+    let summary = h.state.recheck_authority().await;
     assert_eq!(
         summary,
         SweepSummary {
@@ -1022,8 +1034,8 @@ async fn a_shared_secret_world_reads_the_secret_from_the_signed_metadata() {
     let (mut ws, _) = join(addr, &world, VISITOR_KEY, r#"{"secret":"open sesame"}"#)
         .await
         .expect("the right secret admits");
-    // The sweep re-checks without the secret and keeps a client admitted by it.
-    assert_eq!(h.state.sweep().await, SweepSummary::default());
+    // Recovery re-checks without the secret and keeps a client admitted by it.
+    assert_eq!(h.state.recheck_authority().await, SweepSummary::default());
     // A rotated secret reaches the running room through the access-setting
     // hook: the prior grant is void, the client must present the new secret.
     let rotated = bcrypt::hash("new words", 4).unwrap();
@@ -1059,9 +1071,9 @@ async fn a_shared_secret_world_reads_the_secret_from_the_signed_metadata() {
         .await
         .expect("the new secret admits after the charged window expires");
     assert_eq!(
-        h.state.sweep().await,
+        h.state.recheck_authority().await,
         SweepSummary::default(),
-        "the sweep still carries a secret-admitted client"
+        "recovery still carries a secret-admitted client"
     );
     // Until the access type changes underneath it.
     sqlx::query("UPDATE worlds.worlds SET access_type = 'nft-ownership', access_secret_hash = NULL, access_nft = 'urn:x' WHERE name = $1")
@@ -1070,7 +1082,7 @@ async fn a_shared_secret_world_reads_the_secret_from_the_signed_metadata() {
         .await
         .unwrap();
     assert_eq!(
-        h.state.sweep().await,
+        h.state.recheck_authority().await,
         SweepSummary {
             kicked: 1,
             ..Default::default()
@@ -1629,4 +1641,114 @@ async fn a_stopped_runtime_closes_its_clients_and_is_reloaded_on_join() {
     assert!(err.to_string().contains("not reloaded again yet"), "{err}");
     let hosted = h.state.scenes.get(world.key()).expect("hosted");
     assert!(Arc::ptr_eq(&hosted, &reloaded), "nothing was reloaded");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mandatory_host_authority_recovers_remote_secret_rotation_with_optional_sweep_off() {
+    let Some(h) = host_tuned(false, None, |raw| raw.sweep_interval_secs = 0).await else {
+        return;
+    };
+    let writer = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*h.state.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let world = world_name();
+    sqlx::query("INSERT INTO worlds.worlds(name,access_type,access_secret_hash) VALUES($1,'shared-secret',$2)")
+        .bind(world.key()).bind(bcrypt::hash("before",4).unwrap()).execute(&writer).await.unwrap();
+    seed_scene(
+        &h.state,
+        &world,
+        "bafyMandatoryAuthority",
+        "",
+        None,
+        "0,0",
+        &["0,0"],
+        false,
+    )
+    .await;
+    let addr = serve(h.state.clone()).await;
+    let (mut old, _) = join(addr, &world, VISITOR_KEY, r#"{"secret":"before"}"#)
+        .await
+        .unwrap();
+    let jobs = crate::jobs::Jobs::new().with_fleet_jobs(false);
+    h.state.spawn_jobs(&jobs);
+    sqlx::query("UPDATE worlds.worlds SET access_secret_hash=$2 WHERE name=$1")
+        .bind(world.key())
+        .bind(bcrypt::hash("after", 4).unwrap())
+        .execute(&writer)
+        .await
+        .unwrap();
+    // No local RevocationSink callback or notification is supplied to this host.
+    assert!(
+        closed(&mut old).await,
+        "mandatory recovery must run on an API replica without the optional sweep"
+    );
+    let (_current, _) = join(addr, &world, STRANGER_KEY, r#"{"secret":"after"}"#)
+        .await
+        .unwrap();
+    let scene = h.state.scenes.get(world.key()).unwrap();
+    assert_eq!(scene.clients().len(), 1);
+    h.state
+        .revoke(&Revocation::AccessSetting {
+            world: world.clone(),
+        })
+        .await;
+    assert_eq!(
+        scene.clients().len(),
+        1,
+        "a delayed old notification cannot evict the replacement-secret admission"
+    );
+    sqlx::query("UPDATE worlds.worlds SET title='changed title' WHERE name=$1")
+        .bind(world.key())
+        .execute(&writer)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.state.recheck_authority().await.kicked,
+        0,
+        "unrelated settings cannot invalidate a secret grant"
+    );
+    jobs.shutdown(Duration::from_secs(2)).await;
+    writer.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mandatory_host_authority_recovers_a_remote_allowlist_removal() {
+    let Some(h) = host_tuned(false, None, |raw| raw.sweep_interval_secs = 0).await else {
+        return;
+    };
+    let writer = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*h.state.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let world = world_name();
+    seed_world(&writer, &world, None, AccessType::AllowList).await;
+    let wallet = Wallet::from_hex(VISITOR_KEY).unwrap();
+    sqlx::query("INSERT INTO worlds.world_permissions(world_name,permission,address) VALUES($1,'access',$2)")
+        .bind(world.key()).bind(wallet.address()).execute(&writer).await.unwrap();
+    seed_scene(
+        &h.state,
+        &world,
+        "bafyMandatoryAllowlist",
+        "",
+        None,
+        "0,0",
+        &["0,0"],
+        false,
+    )
+    .await;
+    let addr = serve(h.state.clone()).await;
+    let (mut client, _) = join(addr, &world, VISITOR_KEY, "{}").await.unwrap();
+    let jobs = crate::jobs::Jobs::new().with_fleet_jobs(false);
+    h.state.spawn_jobs(&jobs);
+    sqlx::query("DELETE FROM worlds.world_permissions WHERE world_name=$1 AND permission='access'")
+        .bind(world.key())
+        .execute(&writer)
+        .await
+        .unwrap();
+    assert!(closed(&mut client).await);
+    jobs.shutdown(Duration::from_secs(2)).await;
+    writer.close().await;
 }

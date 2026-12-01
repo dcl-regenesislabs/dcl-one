@@ -273,6 +273,34 @@ CREATE TRIGGER world_permission_parcels_authority_notify
     AFTER INSERT ON worlds.world_permission_parcels
     FOR EACH ROW EXECUTE FUNCTION worlds.notify_world_authority();
 
+-- Scene-host admission reads the retained revision without claiming Comms work.
+CREATE FUNCTION worlds.scene_host_access_revision(world_key text) RETURNS uuid
+LANGUAGE plpgsql SET lock_timeout = '500ms' AS $$
+DECLARE current_revision uuid;
+BEGIN
+    SELECT revision INTO current_revision FROM social.world_access_rechecks WHERE world_name = world_key;
+    RETURN current_revision;
+END;
+$$;
+
+-- Direct SQL and mirror changes invalidate secret admissions in the same commit.
+CREATE FUNCTION worlds.queue_host_access_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO social.world_access_rechecks(world_name, changed_at)
+        VALUES (NEW.name, timezone('UTC', clock_timestamp()))
+        ON CONFLICT(world_name) DO UPDATE SET revision = gen_random_uuid(),
+            changed_at = timezone('UTC', clock_timestamp()), next_attempt_at = timezone('UTC', now());
+    PERFORM pg_notify('world_authority', 'world:' || left(NEW.name, 1000));
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER worlds_host_access_change
+    AFTER UPDATE OF access_type, access_secret_hash, access_nft ON worlds.worlds
+    FOR EACH ROW WHEN (OLD.access_type IS DISTINCT FROM NEW.access_type
+        OR OLD.access_secret_hash IS DISTINCT FROM NEW.access_secret_hash
+        OR OLD.access_nft IS DISTINCT FROM NEW.access_nft)
+    EXECUTE FUNCTION worlds.queue_host_access_change();
+
 -- The communities an allow-list world admits (the old access.communities).
 -- No FK to social.communities (different lifecycle); reconciled on read.
 CREATE TABLE worlds.world_access_communities (

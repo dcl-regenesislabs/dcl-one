@@ -13,6 +13,33 @@ use crate::gatekeeper::removed_places::{PlaceContext, RemovedPlaces};
 use crate::interfaces::{StreamingNotification, StreamingNotificationKind};
 use crate::jobs::{Jobs, PeriodicCfg};
 
+/// Bounded hints from serve's shared subscription. The leased worker alone
+/// rechecks credentials; overflow and each lease acquisition request a full pass.
+#[derive(Default)]
+pub(crate) struct AuthorityHints {
+    waiting: parking_lot::Mutex<std::collections::BTreeSet<String>>,
+    ready: tokio::sync::Notify,
+}
+
+impl AuthorityHints {
+    pub(crate) fn changed(&self, payload: &str) {
+        let mut waiting = self.waiting.lock();
+        if payload.is_empty() || waiting.len() >= 1024 {
+            waiting.clear();
+            waiting.insert(String::new());
+        } else if !waiting.contains("") {
+            waiting.insert(payload.to_owned());
+        }
+        drop(waiting);
+        self.ready.notify_one();
+    }
+
+    async fn take(&self) -> std::collections::BTreeSet<String> {
+        self.ready.notified().await;
+        std::mem::take(&mut *self.waiting.lock())
+    }
+}
+
 const BATCH: i64 = 20;
 const RECONCILE_BATCH: i64 = 20;
 
@@ -67,21 +94,23 @@ pub fn spawn_jobs(state: &Arc<CommsState>, jobs: &Jobs) {
             },
         );
     }
-    // Stale keys at once: the writes PostgreSQL announces. The recheck job
-    // above stays for the notifications no session received.
+    // Notifications only queue hints. Destructive effects retain this fleet lease.
     let state = state.clone();
     jobs.spawn_leased("comms-streaming-key-listener", move |ctx| {
         let state = state.clone();
         async move {
-            if state.livekit.configured {
-                let state = &state;
-                let check =
-                    |wake: String| async move { super::cast::recheck_notified(state, &wake).await };
-                tokio::select! {
-                    _ = ctx.cancel.cancelled() => {}
-                    _ = super::cast::listen(&state.pool, check) => {}
-                }
+            if !state.livekit.configured {
+                return Ok(());
             }
+            state.authority_hints.changed("");
+            let work = async {
+                loop {
+                    for payload in state.authority_hints.take().await {
+                        super::cast::recheck_notified(&state, &payload).await;
+                    }
+                }
+            };
+            tokio::select! { _ = ctx.cancel.cancelled() => {}, _ = work => {} }
             Ok(())
         }
     });
@@ -1094,6 +1123,27 @@ async fn clear_stale(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn authority_hint_overflow_requests_one_full_recheck() {
+        let hints = AuthorityHints::default();
+        for i in 0..2048 {
+            hints.changed(&format!("world:{i}.dcl.eth"));
+        }
+        assert_eq!(
+            hints.take().await,
+            std::collections::BTreeSet::from([String::new()])
+        );
+        hints.changed("world:one.dcl.eth");
+        hints.changed("world:one.dcl.eth");
+        assert_eq!(hints.take().await.len(), 1);
+        hints.changed("world:pending.dcl.eth");
+        hints.changed("");
+        assert_eq!(
+            hints.take().await,
+            std::collections::BTreeSet::from([String::new()])
+        );
+    }
 
     /// A world scene key's notice names the world under the key's place,
     /// with the footprint of the scene of the key's room; a resolver that

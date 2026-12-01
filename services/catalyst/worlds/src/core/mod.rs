@@ -221,8 +221,8 @@ impl Settings {
 /// the moment the row changed (DATABASE.md: "Permission revocation must
 /// also take effect in the running room"). The scene host closes the
 /// sockets and comms evicts the LiveKit participants; the periodic
-/// `scene-host-sweep` remains the safety net for changes made outside these
-/// routes (comms' scene bans, an operator's SQL).
+/// `scene-host-authority` remains mandatory recovery for changes made outside
+/// these routes (Comms scene bans or direct SQL), even with scene maintenance off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Revocation {
     /// One wallet lost its admission to the world (`DELETE

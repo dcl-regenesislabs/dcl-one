@@ -220,13 +220,14 @@ impl Presence {
     /// Genesis presence comes from Pulse islands, so other rooms are ignored.
     pub fn apply_room_event(&self, event: &crate::protocol::bus::room_events::RoomEvent) {
         use crate::protocol::bus::room_events::{RoomEventKind, RoomType};
-        let Some(topology) = self.topology.get() else {
-            return;
-        };
         let joined = match RoomEventKind::try_from(event.kind) {
             Ok(RoomEventKind::Joined) => true,
             Ok(RoomEventKind::Left) => false,
             _ => return,
+        };
+        self.invalidate_room(&event.room);
+        let Some(topology) = self.topology.get() else {
+            return;
         };
         if event.room_type == RoomType::World as i32 && counts_as_player(&event.identity) {
             topology.apply_world_event(&event.participant_sid, &event.identity, joined);

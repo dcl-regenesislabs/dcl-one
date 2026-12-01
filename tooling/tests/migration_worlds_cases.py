@@ -143,6 +143,22 @@ class WorldsMigrationCases:
         self.assertEqual(self.sql(db, "SELECT address FROM worlds.world_permissions WHERE world_name = 'kept.dcl.eth';")
                          .strip(), x)
 
+    def test_world_import_access_changes_advance_host_revision_only_for_access(self):
+        db = self.world_fixture('worlds_host_access_revision')
+        load = self.migration_sql('worlds-content-server', 'world', 'load')
+        self.sql(db, """INSERT INTO public.worlds(name, access, title, settings_version, created_at, updated_at)
+            VALUES ('revision.dcl.eth', null, 'initial', 1, '2026-01-01', '2026-01-01');""")
+        self.sql(db, self.world_stage() + load)
+        self.assertEqual(self.sql(db, 'SELECT count(*) FROM social.world_access_rechecks;').strip(), '0')
+        self.sql(db, """UPDATE public.worlds SET access='{"type":"allow-list","wallets":[]}',
+            settings_version=2, updated_at='2026-02-01';""")
+        self.sql(db, self.world_stage() + load)
+        revision = self.sql(db, "SELECT revision FROM social.world_access_rechecks WHERE world_name='revision.dcl.eth';").strip()
+        self.assertTrue(revision)
+        self.sql(db, "UPDATE public.worlds SET title='changed', settings_version=3, updated_at='2026-03-01';")
+        self.sql(db, self.world_stage() + load)
+        self.assertEqual(self.sql(db, "SELECT revision FROM social.world_access_rechecks WHERE world_name='revision.dcl.eth';").strip(), revision)
+
     def test_worlds_with_unknown_access_settings_are_reported(self):
         import contextlib
         import io

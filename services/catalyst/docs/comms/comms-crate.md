@@ -111,8 +111,11 @@ skipping local-admin enrichment. No admin authority is inferred from overlapping
 parcels.
 
 A stream key is checked again at once when PostgreSQL announces a deployment
-or a change of a world's scenes, owner or grants (`streaming::cast::listen`;
-`DATABASE.md`, "Stream key notifications"). The key job stays for lost messages.
+or a change of a world's scenes, owner, grants or access setting. Root
+`serve_authority` owns the per-serve subscription and queues bounded hints;
+the leased Comms worker still owns key effects. The same callback wakes Worlds'
+mandatory host authority loop. Single-slot pools use periodic recovery alone
+(`DATABASE.md`, "Stream key notifications").
 
 `comms = 8` in `docs/module-layers.toml` (above explore, below worlds, social and shop), enforced by
 the repository structure checks. Comms links no Explore code: it reads Explore's tables by shared SQL and the root adapts its participants to Explore. Higher crates implement comms' traits, keeping V8 and worlds out of comms builds.
@@ -690,6 +693,16 @@ as `authoritative-server`):
 - The runtime is upstream bevy-explorer `headless --orchestrated`, unpatched and keyless, one engine per world. The one engine change left, as an upstream PR: report a room joined only once LiveKit confirms it.
 - Presence, world capacity and the room-empty rule exclude `authoritative-server`.
 - Pulse scene listeners must chain to the authoritative address, scoped to their parcels. Pulse admits a listener handshake only from `AUTHORITATIVE_SERVER_ADDRESS` and any `PULSE_SCENE_LISTENER_WALLETS` (`catalyst secrets init` copies the address into Pulse's file), and refuses every listener with neither; the parcel scope is not yet enforced. Verify this requirement through the private acceptance review.
+
+The current socket host independently rechecks bounded batches of local
+connections even when its optional scene-maintenance sweep is disabled. It reads
+Social's retained `world_access_rechecks` revision before and after admission and
+on recovery, without claiming Comms' queue. A changed access revision invalidates
+an old carried secret grant; a delayed hint cannot invalidate a connection
+admitted under the replacement revision. Unknown authority keeps existing
+connections and refuses fresh admission. Every serve also invalidates occupancy
+when it receives a recognized room join/leave, before any optional topology
+lookup. Complete presence reads remain the lost-event recovery path.
 
 ## Acceptance evidence
 

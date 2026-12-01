@@ -60,3 +60,4 @@ export {
 export { ShopSaleTag } from './ShopSaleTag'
 export { ShopCartSummary, type CartSummaryProps } from './ShopCartSummary'
 export type { FlowTone } from './ShopFlowBanner'
+export { ShopPaymentCtas, type PaymentCtasProps } from './ShopPaymentCtas'

@@ -9,7 +9,6 @@ $env:DCL_ONE_ROOT = Split-Path -Parent $PSScriptRoot
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
 $env:PATH = "$(Join-Path $cargoHome 'bin');$env:PATH"
 
-# Prints the command, runs it after a yes, and stops the script on a no or a failure.
 function Install-Missing([string] $What, [string] $Command) {
     Write-Host "windoctor needs $What, which is not installed.`n  Command: $Command"
     if ((Read-Host 'Run it? [y/N]') -notmatch '^(y|yes)$') {

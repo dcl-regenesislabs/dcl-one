@@ -3,9 +3,8 @@
 # (docs/adr/2026-12-01-tool-versions-manifest.md). Library dependencies stay in each workspace's
 # own manifest and lockfile; component source pins stay beside their components.
 #
-# tooling/windoctor.rs checks and installs these tools on Windows; Linux and macOS take them from
-# the Nix development shells. Workflows, build scripts, Nix files and guides still repeat some of
-# these versions; a version change updates them in the same change.
+# Workflows, build scripts, Nix files and guides still repeat some of these versions; a version
+# change updates them in the same change.
 #
 # [tools.<name>]
 #   areas      the areas that need the tool (described in [areas])
@@ -55,7 +54,6 @@ match = "at-least"
 probe = "python --version"
 install = "winget install --id Python.Python.{version} -e"
 
-# The Nix development shells carry Node 26, outside this pin.
 [tools.node]
 areas = ["core", "sites", "e2e"]
 version = "24.16.0"
@@ -76,11 +74,10 @@ version = "12.21.0"
 # Inside a project that pins pnpm, so corepack answers with that pin.
 probe = "pnpm --version"
 probe_dir = "apps/ui3"
-# `enable` writes the shims; `install` fetches the pinned pnpm, which a probe never downloads.
+# `enable` writes the shims; `install` fetches the pinned pnpm.
 install = "corepack enable pnpm && cd apps/ui3 && corepack install"
 hint = "corepack runs the pnpm each package.json pins; remove another pnpm earlier on PATH"
 
-# The wrapper (windoctor.ps1) installs this version to run windoctor.
 [tools.rust-script]
 areas = ["core"]
 version = "0.35.0"
@@ -197,7 +194,6 @@ match = "at-least"
 probe = "wasm-opt --version"
 hint = "download binaryen version_{version} from https://github.com/WebAssembly/binaryen/releases and put its bin on PATH"
 
-# The Linux CI lanes take protoc from the Nix flake, which must share this major.
 [tools.protoc]
 areas = ["explorer", "explorer-web"]
 version = "36.2"
@@ -205,8 +201,7 @@ match = "major"
 probe = "protoc --version"
 hint = "download protoc-{version}-win64.zip from https://github.com/protocolbuffers/protobuf/releases and put its bin on PATH, or set PROTOC"
 
-# The CEF build the `cef` crates in the Explorer's Cargo.lock bind. Found in CEF_PATH, else
-# %USERPROFILE%\.local\share\cef.
+# The CEF build the `cef` crates in the Explorer's Cargo.lock bind.
 [tools.cef]
 areas = ["explorer"]
 version = "139.0.40+g465474a+chromium-139.0.7258.139"

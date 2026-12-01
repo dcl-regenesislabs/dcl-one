@@ -19,7 +19,7 @@ else
 endif
 
 # windoctor (tooling/windoctor.ps1 help): on Windows, each tool tooling/versions.toml pins, checked
-# on this machine. Linux and macOS use the Nix development shells (nix develop) instead.
+# on this machine.
 WINDOCTOR = powershell -NoProfile -ExecutionPolicy Bypass -File tooling/windoctor.ps1
 
 windoctor:

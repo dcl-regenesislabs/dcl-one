@@ -34,7 +34,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Everything windoctor does; it compiles on Windows only.
 #[cfg(windows)]
 mod doctor {
     use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -48,13 +47,11 @@ mod doctor {
 
     const MANIFEST: &str = "tooling/versions.toml";
 
-    /// Check and install, on Windows, the tools this repository builds and tests with, at the
-    /// versions tooling/versions.toml pins. Linux and macOS use the Nix development shells instead
-    /// (nix develop; see docs/development.md).
+    /// Check and install the tools this repository builds and tests with, at the versions
+    /// tooling/versions.toml pins.
     #[derive(Parser)]
     #[command(name = "windoctor", bin_name = r"tooling\windoctor.ps1")]
     struct Cli {
-        /// No command prints this help.
         #[command(subcommand)]
         command: Option<Subcommand>,
     }
@@ -62,7 +59,7 @@ mod doctor {
     #[derive(clap::Subcommand)]
     enum Subcommand {
         /// Print each tool's required version, the version found, its status and how to install
-        /// it. Exits 1 when a checked tool is missing or broken.
+        /// it.
         Check {
             /// Areas or tool names to check; an area includes the core tools. All when empty.
             selection: Vec<String>,
@@ -92,10 +89,8 @@ ToolStatus:
   broken     present but at another version, or its version probe fails
 
 Exit codes: 0 every checked tool is installed, 1 a tool is missing or broken or an install
-failed, 2 usage or manifest error, or not Windows.";
+failed, 2 usage or manifest error.";
 
-    /// 0: every checked tool is installed (or the command had nothing to check); 1: a tool is
-    /// missing or broken, or an install failed or was declined; 2: any error (usage, the manifest).
     pub(super) fn exit_code(result: Result<ExitCode>) -> ExitCode {
         result.unwrap_or_else(|error| {
             eprintln!("windoctor: {error:#}");
@@ -106,7 +101,7 @@ failed, 2 usage or manifest error, or not Windows.";
     pub(super) fn run() -> Result<ExitCode> {
         let root = repository_root();
         let manifest = root.as_deref().map(Manifest::load);
-        // The help lists the manifest's areas when it loads; it is printed without one too.
+        // A manifest that does not load must not break the help.
         let areas = match &manifest {
             Some(Ok(manifest)) => areas_text(manifest),
             _ => String::new(),
@@ -234,7 +229,7 @@ failed, 2 usage or manifest error, or not Windows.";
         Version(String),
     }
 
-    /// A tool's status in the table: its probe result compared with the pin.
+    /// A tool's ProbeResult judged against its pin.
     #[derive(Clone, Copy, PartialEq)]
     enum ToolStatus {
         Installed,
@@ -332,7 +327,6 @@ failed, 2 usage or manifest error, or not Windows.";
                 );
             };
             let Some(dir) = env::var_os(variable).filter(|dir| !dir.is_empty()) else {
-                // On PATH but not named by the variable the build reads.
                 let on_path = self
                     .probe
                     .as_deref()
@@ -494,7 +488,7 @@ failed, 2 usage or manifest error, or not Windows.";
                     add_cargo_bin_to_path();
                     let (after, found) = tool.status(root);
                     println!("  {}: {} ({found})", tool.name, after.label());
-                    // Later tools may run this one (cargo, npm, corepack), so stop here.
+                    // A later install may need this tool (cargo, npm, corepack).
                     match after {
                         ToolStatus::Installed => {}
                         ToolStatus::Missing => {
@@ -528,7 +522,7 @@ failed, 2 usage or manifest error, or not Windows.";
         })
     }
 
-    /// The manifest's areas and their tools, for the help.
+    /// The manifest's areas, each with its tools.
     fn areas_text(manifest: &Manifest) -> String {
         let mut text = format!("\n\nAreas ({MANIFEST}):");
         for (area, description) in &manifest.areas {
@@ -615,7 +609,7 @@ failed, 2 usage or manifest error, or not Windows.";
     }
 
     /// The command's stdout (stderr when stdout is empty), or None when it cannot start or fails.
-    /// Probes never download: rustup, corepack and pnpm stay offline.
+    /// rustup, corepack and pnpm run offline.
     fn output(command: &[&str], dir: &Path) -> Option<String> {
         let result = Command::new(program(command[0]))
             .args(&command[1..])
@@ -699,7 +693,7 @@ failed, 2 usage or manifest error, or not Windows.";
 
     fn cef_directory() -> Option<PathBuf> {
         if let Some(path) = env::var_os("CEF_PATH").filter(|path| !path.is_empty()) {
-            // Absolute, so the check and the install (run from the repository root) name one place.
+            // Absolute: one directory whatever the working directory.
             let path = PathBuf::from(path);
             return Some(std::path::absolute(&path).unwrap_or(path));
         }
@@ -756,8 +750,7 @@ failed, 2 usage or manifest error, or not Windows.";
         ProbeResult::Version(version.unwrap_or_else(|| "present".into()))
     }
 
-    /// Git for Windows' bash: `bash` on a Windows PATH is often WSL's launcher, so it is found
-    /// beside Git instead (as apps/bevy-explorer/build-web.py finds it).
+    /// Git for Windows' bash, found beside Git: `bash` on a Windows PATH is often WSL's launcher.
     fn git_bash() -> Option<PathBuf> {
         let exec_path = output(&["git", "--exec-path"], Path::new("."))?;
         Path::new(exec_path.trim())
@@ -873,8 +866,8 @@ failed, 2 usage or manifest error, or not Windows.";
     // ---------------------------------------------------------------------------------------------
     // Platform helpers
 
-    /// The repository root: DCL_ONE_ROOT from the wrapper, else the parent of this script's folder,
-    /// else the nearest ancestor of the working directory that holds the manifest.
+    /// The repository root: DCL_ONE_ROOT, else the parent of this script's folder, else the nearest
+    /// ancestor of the working directory that holds the manifest.
     fn repository_root() -> Option<PathBuf> {
         let is_root = |dir: &Path| dir.join(MANIFEST).is_file();
         if let Some(root) = env::var_os("DCL_ONE_ROOT")
@@ -908,8 +901,8 @@ failed, 2 usage or manifest error, or not Windows.";
         shell
     }
 
-    /// Puts cargo's bin directory on this process's PATH when it exists, so tools that a rustup or
-    /// `cargo install` just installed start in the same run.
+    /// Puts cargo's bin directory on this process's PATH when it exists: rustup and
+    /// `cargo install` put tools there without changing a running process's PATH.
     fn add_cargo_bin_to_path() {
         let cargo_home = env::var_os("CARGO_HOME")
             .map(PathBuf::from)

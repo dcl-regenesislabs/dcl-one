@@ -634,8 +634,10 @@ fn resolve_content(
 #[derive(Component, Default)]
 pub(crate) struct PendingSystemNametags(HashMap<SceneEntityId, Option<AvatarShapeNametag>>);
 
-/// The system scenes' words on their avatars' tags that never reached a scene: the scene that
-/// sent one was gone (or no system scene) when the engine read it. Read by `/nametag_state`.
+/// The system scenes' words on their avatars' tags that the engine found no system scene for as
+/// they arrived: the scene that sent one was gone (or isn't a system scene). A word already
+/// waiting on its scene ([`PendingSystemNametags`]) goes with that scene without being counted.
+/// Read by `/nametag_state`.
 #[derive(Resource, Default)]
 pub(crate) struct DroppedSystemNametags(pub u64);
 

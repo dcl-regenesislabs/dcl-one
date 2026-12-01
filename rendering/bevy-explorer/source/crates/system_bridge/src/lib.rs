@@ -313,6 +313,25 @@ pub struct NativeUi {
     pub loading_scene: bool,
 }
 
+impl SystemApi {
+    /// The message as the engine takes it from the scene whose root is `root`: a word that names
+    /// the scene it comes from (`SetAvatarShapeNametag`) is stamped with `root`, whatever the
+    /// scene wrote. A relay between a scene and the engine, which knows which scene its channel
+    /// serves, passes every message through this, so one system scene can't speak for another.
+    pub fn from_scene(self, root: Entity) -> Self {
+        match self {
+            SystemApi::SetAvatarShapeNametag {
+                entity, nametag, ..
+            } => SystemApi::SetAvatarShapeNametag {
+                scene: root,
+                entity,
+                nametag,
+            },
+            other => other,
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct SystemBridge {
     pub sender: tokio::sync::mpsc::UnboundedSender<SystemApi>,

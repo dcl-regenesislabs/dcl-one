@@ -542,10 +542,11 @@ pub fn relay_pump() -> u32 {
                     relay.forward(response);
                 }
                 Ok(ToEngine::SystemApi(api)) => match relay.super_user.as_ref() {
-                    // only the scene the engine made super-user may reach the system api
+                    // only the scene the engine made super-user may reach the system api, and a
+                    // word that names its scene is stamped with the one this channel serves
                     Some(sender) => {
                         count(|s| s.system_api += 1.0);
-                        if sender.send(api).is_err() {
+                        if sender.send(api.from_scene(relay.scene_id.0)).is_err() {
                             count(|s| s.failures += 1.0);
                         }
                     }

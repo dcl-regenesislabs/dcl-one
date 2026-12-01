@@ -365,8 +365,10 @@ State, in every build:
   tags with a scene's `AvatarNametag` plate) and `hidden` (the tags that
   don't show), `atlas` (the glyph atlas' distance-field and colour page sizes, in
   pixels), `bubbles` (the chat bubble setting), `systemWaiting` (the system scenes' words on
-  a tag still waiting for their entity), `systemDropped` (the words dropped since start because
-  the scene that sent them was gone) and `tags`, one per shown tag: `player` (an
+  a tag still waiting for their entity), `systemDropped` (the words turned away on arrival since
+  start, as no system scene was there to take them: the scene that sent them was gone; a word
+  already waiting goes with its scene without being counted) and `tags`, one per shown tag:
+  `player` (an
   address, `local`, or null for an avatar with no wallet), `sceneAvatar` (the tag is over an
   avatar a scene made with `AvatarShape`), `nameShown` (false for a tag that is its plate alone:
   the avatar has no name, or a scene's area hides it), `plate` (null, or the plate's `label` and

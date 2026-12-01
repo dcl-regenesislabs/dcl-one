@@ -744,6 +744,42 @@ fn a_word_reaches_only_the_system_scene_that_sent_it() {
 }
 
 #[test]
+fn a_word_through_a_scenes_channel_cant_speak_for_another_scene() {
+    // two system scenes, each numbering its own avatar as its entity 600
+    let mut app = scene_avatar_app();
+    let a = app.world_mut().spawn_empty().id();
+    let a_avatar = spawn_preview(&mut app, a);
+    let id = number_avatar(&mut app, a, a_avatar, true);
+    let b = app.world_mut().spawn_empty().id();
+    let b_avatar = spawn_preview(&mut app, b);
+    number_avatar(&mut app, b, b_avatar, true);
+    set_system_tag(&mut app, b, id, Some(system_tag("Bob", true)));
+    app.update();
+    assert_eq!(name_of(&app, b_avatar).as_deref(), Some("Bob"));
+
+    // a word that came through A's channel naming B, as the relay hands it on: it is A's
+    let through_a = |nametag| {
+        SystemApi::SetAvatarShapeNametag {
+            scene: b,
+            entity: id.as_proto_u32().unwrap(),
+            nametag,
+        }
+        .from_scene(a)
+    };
+    app.world_mut()
+        .send_event(through_a(Some(system_tag("Mallory", true))));
+    app.update();
+    assert_eq!(name_of(&app, b_avatar).as_deref(), Some("Bob"));
+    assert_eq!(name_of(&app, a_avatar).as_deref(), Some("Mallory"));
+
+    // nor can it take B's tag away
+    app.world_mut().send_event(through_a(None));
+    app.update();
+    assert_eq!(name_of(&app, b_avatar).as_deref(), Some("Bob"));
+    assert_eq!(name_of(&app, a_avatar), None);
+}
+
+#[test]
 fn a_word_from_a_scene_that_is_gone_is_dropped_and_counted() {
     let mut app = scene_avatar_app();
     let root = app.world_mut().spawn_empty().id();

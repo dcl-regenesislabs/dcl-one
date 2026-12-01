@@ -42,7 +42,7 @@ const HOST_FRAME_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// handed on. Smaller reservations may bypass a waiter for one read-timeout interval. The largest
 /// frame measured is about 120 KiB. The budget leaves room for one frame at `MAX_FRAME_BYTES`, such as a
 /// scene's whole CRDT snapshot, beside everything else.
-pub const HOST_FRAME_BUDGET_BYTES: u64 = 3 * MAX_FRAME_BYTES;
+const HOST_FRAME_BUDGET_BYTES: u64 = 3 * MAX_FRAME_BYTES;
 // the budget is counted in KiB, so it fits a semaphore's permits
 static HOST_FRAME_BUDGET: Lazy<FrameBudget> =
     Lazy::new(|| FrameBudget::new((HOST_FRAME_BUDGET_BYTES / 1024) as usize));
@@ -213,7 +213,8 @@ impl SceneChannels {
 /// Messages dropped from scene hosts: a scene response for a scene the host was not given, a
 /// `SystemApi` message from a host that runs no system scene, IPC data (the engine takes only
 /// `Closed` from a host).
-pub fn rejected_host_messages() -> u64 {
+#[cfg(test)]
+fn rejected_host_messages() -> u64 {
     REJECTED_HOST_MESSAGES.load(Ordering::Relaxed)
 }
 

@@ -17,7 +17,7 @@ How this lands on each platform:
 
 | | Native | Web |
 |---|---|---|
-| Scene isolation | V8 isolates inside `dcl_deno_ipc` sidecar processes: one process for all scenes by default; one process per scene with the headless server's `--scene-hosts per-scene`. A sidecar's stdin is empty and its output goes to the engine's log line by line, never to the engine's stdout, which carries the headless server's control channel | One sandbox worker per scene, each with its own wasm memory |
+| Scene isolation | V8 isolates inside `dcl_deno_ipc` sidecar processes: one process for all scenes by default; one process per scene with the headless server's `--scene-hosts per-scene`. The launcher gives the sidecar an empty stdin and routes its stdout and stderr to the engine log. The engine's own standard streams carry the headless control channel | One sandbox worker per scene, each with its own wasm memory |
 | Engine boundary | Process boundary; the sidecar talks to the engine over a pipe | The `dcl_wasm` relay runs in the engine's memory and copies messages wasm to wasm |
 | Signing key | Engine process (`wallet`) | The shell page, a separate process from the app page; the engine asks it for each signature through `wallet::remote_signer` |
 | SystemApi sender | Given to the scene the engine marks `is_super`; the engine forwards `SystemApi` only from the sidecar running that scene, while it runs. On the desktop every scene shares the sidecar that runs the system scene, so this separates nothing there; it does where scenes get their own sidecar | Held by the engine-side relay for the one scene the engine marked super; any other scene that sends a `SystemApi` message is ended |
@@ -25,7 +25,8 @@ How this lands on each platform:
 The engine validates every frame the native sidecar sends: a frame it cannot read ends that
 sidecar, and a sidecar speaks only for the scenes the engine gave it. Scenes that share a sidecar
 rely on V8 isolation between them. With `--scene-hosts per-scene` no two scenes share one, and
-losing a sidecar ends only its scene (`crates/dcl_deno_ipc/src/pool.rs`).
+losing a sidecar ends only its scene (`crates/dcl_deno_ipc/src/pool.rs`). Both processes run
+under the same OS identity. Restricting arbitrary native code also requires OS sandbox policy.
 
 ## Rules
 
@@ -71,9 +72,12 @@ ineligible for dispatch after two seconds in the deferred queue. A blocked pipe 
 the writer's next check. The queue holds at most 32 RPCs and 1 MiB of encoded requests per scene, and
 1024 RPCs and 8 MiB across ordinary scenes in each host. The system scene has a separate
 queue allowance of 64 RPCs and 2 MiB, subject to the same per-scene queue limits, and first
-access to the reserved reply capacity. Each engine connection limits its reply registry to
-65,536 channels, including 4,096 reserved for the system scene. The host reclaims capacity
-when the engine acknowledges dropping the sender. These bounds cover deferred calls. The ordinary and system subscription ingress queues
+access to reserved reply capacity. The renderer limits each host connection to 65,536 reply
+channels. The bundled host limits ordinary scenes to the first 61,440 slots so 4,096 remain
+available for the system scene. The system scene may use any otherwise available slot.
+The host reclaims capacity when the renderer acknowledges dropping the sender.
+
+The byte and call bounds cover deferred calls. The ordinary and system registration queues
 hold up to 1,024 and 64 registrations respectively. Their separate tick queues stay available
 when registration ingress is full. System API submissions and channel-close notices use
 separate unbounded ingress queues.

@@ -169,8 +169,8 @@ answers each.
   - The measured runs show no hitch caused by the cap. In 15 native runs of the change (10
     with capped scenes), with scenes 16 to 32 m behind the camera held at about 1 tick a second
     while turning, no frame took over 100 ms, as in the 15 of `main`. On web, frames over 100 ms
-    came at the same rate on `main` and with the change, and each traced one was a long call in the engine, with no scene worker busy
-    (measured, below).
+    came at the same rate on `main` and with the change, and each traced one was a long call in
+    the engine, with no scene worker busy (measured, below).
   - The cap keeps the nearest band at its rate behind the camera, applies only while the camera
     is near level, and gives way to unread global updates and peer messages, which bound how
     much a scene can deliver in one reply.

@@ -1478,11 +1478,12 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   size request. An unrelated closed channel keeps its existing return value, such as an empty
   player list or `false`.
   Native subscriptions use bounded registration queues separate from tick responses and reject
-  with overload if their queue is full. A successful receipt means the writer sent the registration. The renderer still
-  decides whether it can install the subscription, and events arrive through the stream.
-  A closed response before receipt returns `scene subscription closed before admission`. A failed
-  registration can be retried. Trusted system stream
-  factories still return a handle and report overload on the first read. A scene that awaits
+  with overload if their queue is full. A successful receipt confirms the host wrote the
+  registration to the pipe. Renderer validation, delivery through the renderer's bounded
+  queue, and event delivery follow separately. Per-scene hosts wait for space in the renderer
+  queue. Shared placement uses nonblocking delivery. A closed response before receipt
+  returns `scene subscription closed before admission`. A failed registration can be retried.
+  Trusted system stream factories return a handle and report overload on the first read. A scene that awaits
   binary receive can wait for the deadline before the SDK call settles. The host does not replay
   refused operations. In the composite legacy `CommunicationsController.sendBinary` call, sends
   already queued before a receive error may still run, so a caller must not blindly replay the

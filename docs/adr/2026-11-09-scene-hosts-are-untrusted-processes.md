@@ -18,7 +18,8 @@ it is lost, so that its orchestrator restarts the engine and re-adds every scene
   and `SystemApi` messages from a host it gave a system scene
   (`rendering/bevy-explorer/docs/guidelines/security.md`). It takes a host's connection only from
   the process it started, on an endpoint name another process cannot guess. Every host's responses
-  share one bounded renderer queue. Each host waits for its turn to enqueue a response. Readers
+  share one bounded renderer queue. A per-scene host waits for room. If the shared queue fills,
+  shared headless drops the affected response and desktop ends the connection. Readers
   also share a budget charged at twice each inbound frame’s wire size. Smaller frames can use
   available capacity for 10 s before a waiting reader takes a FIFO place. Progress depends on
   earlier holders releasing their frames. The charge estimates decoding cost and does not cap

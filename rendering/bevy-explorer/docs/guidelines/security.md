@@ -62,8 +62,9 @@ new immediate RPCs and snapshot comparisons for that scene. It counts responses 
 scenes, unauthorized `SystemApi` messages, and IPC data from hosts in
 `dcl_deno_ipc::rejected_host_messages`, with one warning per connection.
 
-Each host's reader waits for room in the shared bounded response queue. That wait stalls its
-own reader. The engine also ends a host that takes more than 10 seconds to read a frame.
+A per-scene host waits for space in the renderer's bounded response queue. Shared headless drops
+a response when the queue is full. Desktop ends the shared connection. The engine also ends a
+host that takes more than 10 seconds to read a frame.
 `crates/dcl_deno_ipc/src/engine_ipc_tests.rs` checks the engine side of the connection.
 
 Opening more reply channels than the connection can hold ends the connection. When the
@@ -87,9 +88,13 @@ preserves each scene's deferred RPC order. Tick updates proceed while RPCs wait.
 channel-free call needs room in a full queue, the host can refuse still-unpublished calls
 in that scene's queue to keep the channel-free call in order. On timeout or queue overflow,
 the host reports overload before dispatch. It discards queued calls whose scene unloads
-or whose caller cancels. A native subscription receipt confirms a successful write to the
-renderer pipe. The receipt precedes renderer permission checks, execution and stream delivery.
-Trusted system streams report overload when first read.
+or whose caller cancels. An already deferred request can be refused if its scene reaches
+the per-scene reply limit while it waits. Trusted system streams report overload when first read.
+
+A native subscription receipt confirms the host wrote the registration to the renderer
+pipe. The engine validates and delivers that frame separately. Its response channel uses
+the shared or per-scene delivery policy above. Permission checks, subscription installation,
+and stream delivery follow those steps.
 
 **On web, the HUD never touches `localStorage`.** The app page and the sandbox workers share an
 origin with the shell page that holds the key. The first `localStorage` read loads the origin's

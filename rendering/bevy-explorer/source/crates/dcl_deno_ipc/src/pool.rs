@@ -696,6 +696,7 @@ impl HostThread {
             link.outbound,
             new_scene,
             self.host.scenes.clone(),
+            self.placement,
             super::MAX_HOST_IPC_CHANNELS,
         );
         let retired = retired(&self.host.scenes, self.retire_after);

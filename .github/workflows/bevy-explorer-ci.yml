@@ -643,7 +643,7 @@ jobs:
           echo "ok: ticks advanced $first -> $last"
       - name: Test the headless client on the movement scene it ships
         # A client run (no --server-mode) takes the movement scene beside its executable as its
-        # startup portable (src/launch.rs). The checkout's own export is removed first and the run
+        # startup portable (src/bundled.rs). The checkout's own export is removed first and the run
         # starts elsewhere, so only the distribution's copy can be found.
         run: |
           set -o pipefail

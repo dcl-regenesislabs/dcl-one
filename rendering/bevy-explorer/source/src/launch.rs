@@ -12,8 +12,6 @@
 //! destructures its struct without `..`, so a new field fails to compile until it is given a
 //! meaning here (or, for the destination and scene set, explicitly left to the binary).
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use bevy::{
@@ -168,51 +166,6 @@ pub fn apply_client(
     }
 }
 
-/// A client run's startup portables when `--portables` is absent: the movement scene its build
-/// ships, the static export `assets/movement-scene/MovementScene` under the first of `roots` that
-/// holds one (`pnpm run export-native` in movement-scene writes it). Without one, `portables`
-/// stays absent and the engine's default stands (`DEFAULT_PORTABLES`, the movement scene's world).
-/// The desktop binary and the headless client call it; a scene server runs no startup scenes.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn default_portables(launch: &mut LaunchOptions, roots: impl IntoIterator<Item = PathBuf>) {
-    if launch.portables.is_none() {
-        launch.portables = bundled_realm(
-            roots,
-            &Path::new("assets/movement-scene")
-                .join(system_api_types::web_params::MOVEMENT_SCENE_REALM),
-        );
-    }
-}
-
-/// Where a native binary finds the scenes and pages it ships in `assets/`: the working directory,
-/// the checkout (`cargo run` from any directory) and the executable's directory (packaged
-/// layouts), in that order.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn bundle_roots() -> Vec<PathBuf> {
-    let mut roots = vec![
-        PathBuf::from("."),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-    ];
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-    {
-        roots.push(dir);
-    }
-    roots
-}
-
-/// A static scene export the build ships, `realm` under the first of `roots` that has one: a file
-/// realm, loaded with no server.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn bundled_realm(roots: impl IntoIterator<Item = PathBuf>, realm: &Path) -> Option<String> {
-    roots
-        .into_iter()
-        .map(|root| root.join(realm))
-        .find(|realm| realm.join("about").is_file())
-        .map(|realm| realm.to_string_lossy().into_owned())
-}
-
 /// Where the Bevy variants start in a session.
 #[derive(Debug, PartialEq)]
 struct BevyVariantsRouting {
@@ -295,42 +248,6 @@ mod tests {
             (unpinned.base.as_str(), unpinned.flag_may_route),
             (CDN, true)
         );
-    }
-
-    #[test]
-    fn a_client_without_portables_runs_the_movement_scene_its_build_ships_else_the_world() {
-        use system_api_types::web_params::{DEFAULT_PORTABLES, MOVEMENT_SCENE_REALM};
-        let base = std::env::temp_dir().join(format!("bundled_movement_{}", std::process::id()));
-        let (empty, bundled, later) =
-            (base.join("empty"), base.join("bundled"), base.join("later"));
-        let realm = Path::new("assets/movement-scene").join(MOVEMENT_SCENE_REALM);
-        for root in [&bundled, &later] {
-            std::fs::create_dir_all(root.join(&realm)).unwrap();
-            std::fs::write(root.join(&realm).join("about"), "{}").unwrap();
-        }
-        // a realm directory without its `about` is no export
-        std::fs::create_dir_all(empty.join(&realm)).unwrap();
-        let sources = |portables: Option<&str>, roots: &[&PathBuf]| {
-            let mut launch = LaunchOptions {
-                portables: portables.map(str::to_owned),
-                ..Default::default()
-            };
-            default_portables(&mut launch, roots.iter().map(|root| root.to_path_buf()));
-            launch
-                .portable_sources()
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        };
-        let shipped = sources(None, &[&empty, &bundled, &later]);
-        let world = sources(None, &[&empty]);
-        let given = sources(Some("http://127.0.0.1:8000"), &[&bundled]);
-        std::fs::remove_dir_all(&base).unwrap();
-        assert_eq!(
-            shipped,
-            [bundled.join(&realm).to_string_lossy().into_owned()]
-        );
-        assert_eq!(world, [DEFAULT_PORTABLES]);
-        assert_eq!(given, ["http://127.0.0.1:8000"]);
     }
 
     /// The headless binary's service flags are latched with the shared ones. A mirror of its

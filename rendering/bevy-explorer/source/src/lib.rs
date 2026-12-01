@@ -83,7 +83,7 @@ use scene_runner::{
 use social::SocialPlugin;
 use system_api_types::launch_options::{
     help_heading::{DEBUG, SETTINGS, SYSTEM_SCENES},
-    ClientOptions, LaunchOptions, MOVEMENT_SCENE_LEFT_OUT,
+    ClientOptions, LaunchOptions,
 };
 use system_bridge::{settings::NewCameraEvent, NativeUi, SystemBridgePlugin};
 #[cfg(not(target_arch = "wasm32"))]
@@ -156,6 +156,7 @@ fn read_config_file(config_file: &std::path::Path) -> Option<Vec<u8>> {
     None
 }
 
+pub mod bundled;
 pub mod headless;
 pub mod launch;
 #[cfg(not(target_arch = "wasm32"))]
@@ -380,13 +381,7 @@ impl DecentralandArguments {
 
     /// `--portables` / `?portables=`, else the default set.
     pub fn startup_scenes(&self) -> Vec<StartupScene> {
-        if self.launch.leaves_out_movement_scene() {
-            warn!("{MOVEMENT_SCENE_LEFT_OUT}");
-        }
-        self.launch
-            .portable_sources()
-            .map(|source| StartupScene::new(source.to_owned(), false, self.startup_scenes_preview))
-            .collect()
+        bundled::startup_portables(&self.launch, self.startup_scenes_preview)
     }
 }
 

@@ -102,7 +102,7 @@ jobs:
         shell: bash
       - name: Export the movement scene (-> assets/movement-scene)
         # The engine's default portable, found in assets/ beside the exe like the bridge scene
-        # (src/launch.rs), so a release runs the movement scene of its own commit.
+        # (src/bundled.rs), so a release runs the movement scene of its own commit.
         run: |-
           cd movement-scene && corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts
           corepack pnpm@12.21.0 run export-native

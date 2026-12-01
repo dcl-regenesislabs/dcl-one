@@ -13,9 +13,7 @@ use bevy::tasks::IoTaskPool;
 use bevy::{app::ScheduleRunnerPlugin, log::LogPlugin, prelude::*};
 use clap::Parser;
 use common::{
-    structs::{
-        AppConfig, AppError, IVec2Arg, PreviewMode, SceneLoadDistance, StartupScene, StartupScenes,
-    },
+    structs::{AppConfig, AppError, IVec2Arg, PreviewMode, SceneLoadDistance, StartupScenes},
     util::{TaskCompat, TaskExt},
 };
 use comms::{
@@ -34,7 +32,7 @@ use scene_runner::{
     renderer_context::RendererSceneContext,
 };
 use system_api_types::{
-    launch_options::{help_heading::HEADLESS, LaunchOptions, MOVEMENT_SCENE_LEFT_OUT},
+    launch_options::{help_heading::HEADLESS, LaunchOptions},
     services::HeadlessServiceOverrides,
 };
 use user_input::avatar_movement::AvatarMovementPlugin;
@@ -199,9 +197,9 @@ fn parse_args() -> Args {
     }
     // a client runs the movement scene its build ships, as the desktop one does
     if !args.server_mode {
-        webgpu_build::launch::default_portables(
+        webgpu_build::bundled::default_portables(
             &mut args.launch,
-            webgpu_build::launch::bundle_roots(),
+            webgpu_build::bundled::bundle_roots(),
         );
     }
     args
@@ -410,9 +408,7 @@ fn main() -> AppExit {
         // KEY-3 style structural gate: a process-level credential in multi-scene mode
         // would be a wildcard — delegations must arrive per scene over the control channel
         if args.storage_delegation.is_some() {
-            println!(
-                "[headless] refusing --storage-delegation/PROCESS_STORAGE_DELEGATION in orchestrated mode; pass storageDelegation per add-scene"
-            );
+            println!("[headless] refusing --storage-delegation/PROCESS_STORAGE_DELEGATION in orchestrated mode; pass storageDelegation per add-scene");
         }
     } else if let Some(encoded) = &args.storage_delegation {
         match StorageDelegation::parse(encoded, &map_realm_name(&args.realm)) {
@@ -455,16 +451,9 @@ fn main() -> AppExit {
         }
         // a client walks like the desktop one: the startup portables (the movement scene by
         // default) drive the player through the scene movement controller
-        if args.launch.leaves_out_movement_scene() {
-            warn!("{MOVEMENT_SCENE_LEFT_OUT}");
-        }
         app.add_plugins(AvatarMovementPlugin)
             .insert_resource(StartupScenes {
-                scenes: args
-                    .launch
-                    .portable_sources()
-                    .map(|source| StartupScene::new(source.to_owned(), false, false))
-                    .collect(),
+                scenes: webgpu_build::bundled::startup_portables(&args.launch, false),
             })
             .add_systems(Update, process_startup_scenes);
     }

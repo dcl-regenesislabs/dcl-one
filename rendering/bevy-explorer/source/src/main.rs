@@ -275,7 +275,10 @@ fn decentraland_app_arguments() -> Result<DecentralandArguments, UserError> {
     if args.client.system_scene.is_none() {
         args.client.system_scene = default_ui_scene();
     }
-    webgpu_build::launch::default_portables(&mut args.launch, webgpu_build::launch::bundle_roots());
+    webgpu_build::bundled::default_portables(
+        &mut args.launch,
+        webgpu_build::bundled::bundle_roots(),
+    );
     Ok(args)
 }
 
@@ -310,8 +313,8 @@ fn apply_place_link(
 fn default_ui_scene() -> Option<String> {
     #[cfg(feature = "react-hud-cef")]
     {
-        webgpu_build::launch::bundled_realm(
-            webgpu_build::launch::bundle_roots(),
+        webgpu_build::bundled::bundled_realm(
+            webgpu_build::bundled::bundle_roots(),
             std::path::Path::new("assets/bridge-scene/BevyExplorerUI"),
         )
     }

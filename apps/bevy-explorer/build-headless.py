@@ -26,7 +26,7 @@ def pnpm(*args):
 
 def movement_scene():
     """Export the movement scene into assets/movement-scene: a client run's default portable, found
-    beside the executable (src/launch.rs) as the desktop bundle's is."""
+    beside the executable (src/bundled.rs) as the desktop bundle's is."""
     pnpm('--dir', 'movement-scene', 'install', '--frozen-lockfile', '--ignore-scripts')
     pnpm('--dir', 'movement-scene', 'run', 'export-native')
     export = SOURCE / 'assets/movement-scene'

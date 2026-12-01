@@ -1,0 +1,115 @@
+//! The scenes a build ships beside its engine, static exports the engine loads with no server: the
+//! bridge scene (the react HUD's ui scene) and the movement scene (the default startup portable).
+//! The web pages name theirs to the engine; a native binary finds them under `assets/` in its
+//! [`bundle_roots`].
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+
+use bevy::log::warn;
+use common::structs::StartupScene;
+use system_api_types::launch_options::{LaunchOptions, MOVEMENT_SCENE_LEFT_OUT};
+
+/// The startup portables, `--portables` / `?portables=` else the default set, previewed when
+/// `preview`. Warns when an explicit set leaves out the movement scene.
+pub fn startup_portables(launch: &LaunchOptions, preview: bool) -> Vec<StartupScene> {
+    if launch.leaves_out_movement_scene() {
+        warn!("{MOVEMENT_SCENE_LEFT_OUT}");
+    }
+    launch
+        .portable_sources()
+        .map(|source| StartupScene::new(source.to_owned(), false, preview))
+        .collect()
+}
+
+/// A client run's startup portables when `--portables` is absent: the movement scene its build
+/// ships, the static export `assets/movement-scene/MovementScene` under the first of `roots` that
+/// holds one (`pnpm run export-native` in movement-scene writes it). Without one, `portables`
+/// stays absent and the engine's default stands (`DEFAULT_PORTABLES`, the movement scene's world).
+/// The desktop binary and the headless client call it; a scene server runs no startup scenes.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn default_portables(launch: &mut LaunchOptions, roots: impl IntoIterator<Item = PathBuf>) {
+    if launch.portables.is_none() {
+        launch.portables = bundled_realm(
+            roots,
+            &Path::new("assets/movement-scene")
+                .join(system_api_types::web_params::MOVEMENT_SCENE_REALM),
+        );
+    }
+}
+
+/// Where a native binary finds the scenes and pages it ships in `assets/`: the executable's
+/// directory first, so a packaged build runs its own, then the working directory and the checkout
+/// (a `cargo run`, whose executable sits in `target/` without them).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn bundle_roots() -> Vec<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .into_iter()
+        .chain([
+            PathBuf::from("."),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        ])
+        .collect()
+}
+
+/// A static scene export the build ships, `realm` under the first of `roots` that has one: a file
+/// realm, loaded with no server.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn bundled_realm(roots: impl IntoIterator<Item = PathBuf>, realm: &Path) -> Option<String> {
+    roots
+        .into_iter()
+        .map(|root| root.join(realm))
+        .find(|realm| realm.join("about").is_file())
+        .map(|realm| realm.to_string_lossy().into_owned())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_without_portables_runs_the_movement_scene_its_build_ships_else_the_world() {
+        use system_api_types::web_params::{DEFAULT_PORTABLES, MOVEMENT_SCENE_REALM};
+        let base = std::env::temp_dir().join(format!("bundled_movement_{}", std::process::id()));
+        let (empty, bundled, later) =
+            (base.join("empty"), base.join("bundled"), base.join("later"));
+        let realm = Path::new("assets/movement-scene").join(MOVEMENT_SCENE_REALM);
+        for root in [&bundled, &later] {
+            std::fs::create_dir_all(root.join(&realm)).unwrap();
+            std::fs::write(root.join(&realm).join("about"), "{}").unwrap();
+        }
+        // a realm directory without its `about` is no export
+        std::fs::create_dir_all(empty.join(&realm)).unwrap();
+        let sources = |portables: Option<&str>, roots: &[&PathBuf]| {
+            let mut launch = LaunchOptions {
+                portables: portables.map(str::to_owned),
+                ..Default::default()
+            };
+            default_portables(&mut launch, roots.iter().map(|root| root.to_path_buf()));
+            launch
+                .portable_sources()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let shipped = sources(None, &[&empty, &bundled, &later]);
+        let world = sources(None, &[&empty]);
+        let given = sources(Some("http://127.0.0.1:8000"), &[&bundled]);
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!(
+            shipped,
+            [bundled.join(&realm).to_string_lossy().into_owned()]
+        );
+        assert_eq!(world, [DEFAULT_PORTABLES]);
+        assert_eq!(given, ["http://127.0.0.1:8000"]);
+    }
+
+    /// The scenes beside the executable come first: an export in the working directory, or at
+    /// the path the build was compiled from, does not replace the ones the build ships.
+    #[test]
+    fn the_executables_directory_is_searched_first() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(bundle_roots().first().map(PathBuf::as_path), exe.parent());
+    }
+}

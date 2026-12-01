@@ -26,7 +26,11 @@ esac
 if ! command -v rust-script > /dev/null 2>&1; then
   if ! command -v cargo > /dev/null 2>&1; then
     case $(uname -s) in
-      MINGW* | MSYS* | CYGWIN*) rustup_install='winget install --id Rustlang.Rustup -e' ;;
+      MINGW* | MSYS* | CYGWIN*)
+        rustup_install='winget install --id Rustlang.Rustup -e'
+        echo 'Rust on Windows links with the Visual Studio C++ Build Tools; without them, install them first:'
+        echo '  winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
+        ;;
       *) rustup_install="curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y" ;;
     esac
     if ! ask 'doctor-dcl needs rust-script, which needs cargo; rustup and cargo are not installed.' "$rustup_install"; then

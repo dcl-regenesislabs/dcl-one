@@ -33,10 +33,12 @@ if (-not (Test-Command 'rust-script')) {
             "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"
         }
         if (-not (Confirm-Step 'doctor-dcl needs rust-script, which needs cargo; rustup and cargo are not installed.' $rustupInstall)) {
-            Write-Error 'doctor-dcl: rustup not installed; see https://rustup.rs'
+            [Console]::Error.WriteLine('doctor-dcl: rustup not installed; see https://rustup.rs')
             exit 1
         }
         if ($onWindows) {
+            Write-Host 'Rust on Windows links with the Visual Studio C++ Build Tools; without them, install them first:'
+            Write-Host '  winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
             winget install --id Rustlang.Rustup -e
         } else {
             sh -c $rustupInstall
@@ -44,12 +46,12 @@ if (-not (Test-Command 'rust-script')) {
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $env:PATH = "$cargoBin$separator$env:PATH"
         if (-not (Test-Command 'cargo')) {
-            Write-Error 'doctor-dcl: cargo is still not on PATH; open a new shell and run this again'
+            [Console]::Error.WriteLine('doctor-dcl: cargo is still not on PATH; open a new shell and run this again')
             exit 1
         }
     }
     if (-not (Confirm-Step 'doctor-dcl needs rust-script, which is not installed.' 'cargo install rust-script --locked')) {
-        Write-Error 'doctor-dcl: rust-script not installed'
+        [Console]::Error.WriteLine('doctor-dcl: rust-script not installed')
         exit 1
     }
     cargo install rust-script --locked

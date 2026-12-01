@@ -40,9 +40,11 @@ jobs:
         with:
           toolchain: 1.99.1
       # The doctor uses only the standard library, so rustc alone builds it.
-      - name: Validate the tool version copies against tooling/versions.toml
+      - name: Test the dependency doctor and check the tool version copies
         if: success() || failure()
         run: |
+          rustc +1.99.1 --edition 2021 --test -o "$RUNNER_TEMP/doctor-dcl-tests" tooling/doctor-dcl.rs
+          "$RUNNER_TEMP/doctor-dcl-tests"
           rustc +1.99.1 --edition 2021 -o "$RUNNER_TEMP/doctor-dcl" tooling/doctor-dcl.rs
           "$RUNNER_TEMP/doctor-dcl" pins
       - name: Validate backend module layers

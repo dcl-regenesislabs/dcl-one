@@ -37,7 +37,7 @@ e2e = "the Explorer end-to-end suite (apps/bevy-explorer/e2e)"
 areas = ["core"]
 version = "any"
 probe = "git --version"
-install.macos = "xcode-select --install"
+install.macos = "brew install git"
 install.linux = "sudo apt-get install -y git"
 install.windows = "winget install --id Git.Git -e"
 hint = "install Git from https://git-scm.com"
@@ -65,7 +65,7 @@ version = "3.12"
 match = "at-least"
 probe = "python3 --version"
 probe_windows = "python --version"
-install.macos = "brew install python@{version}"
+install.macos = "brew install python"
 install.linux = "sudo apt-get install -y python3"
 install.windows = "winget install --id Python.Python.{version} -e"
 hint = "a distribution's python3 may be older than the pin; use a newer release then"
@@ -75,7 +75,8 @@ areas = ["core", "sites", "e2e"]
 version = "24.16.0"
 match = "major"
 probe = "node --version"
-install.macos = "brew install node@{major}"
+# node@{major} is keg-only, so it is linked onto PATH.
+install.macos = "brew install node@{major} && brew link --overwrite --force node@{major}"
 install.windows = "winget install --id OpenJS.NodeJS.LTS -e"
 hint = "with nvm: `nvm install {major} && nvm use {major}`"
 
@@ -91,8 +92,9 @@ version = "12.21.0"
 # Inside a project that pins pnpm, so corepack answers with that pin.
 probe = "pnpm --version"
 probe_dir = "apps/ui3"
-install.any = "corepack enable pnpm"
-hint = "corepack then runs the pnpm each package.json pins; remove another pnpm earlier on PATH"
+# `enable` writes the shims; `install` fetches the pinned pnpm, which a probe never downloads.
+install.any = "corepack enable pnpm && cd apps/ui3 && corepack install"
+hint = "corepack runs the pnpm each package.json pins; remove another pnpm earlier on PATH. With a system Node on Linux, corepack enable needs sudo"
 
 [tools.rustup]
 areas = ["core"]

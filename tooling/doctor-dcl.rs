@@ -567,6 +567,7 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
         .into_iter()
         .filter(|tool| everything || names.contains(&tool.name))
     {
+        add_cargo_bin_to_path();
         let (status, found) = tool.status(root);
         if status == Status::Installed {
             if !everything {
@@ -609,11 +610,15 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
             .status()
         {
             Ok(exit) if exit.success() => {
+                add_cargo_bin_to_path();
                 let (after, found) = tool.status(root);
                 println!("  {}: {} ({found})", tool.name, after.label());
                 if after != Status::Installed {
-                    println!("  A new shell may be needed for PATH changes to apply.");
-                    failed = true;
+                    // Later tools may run this one (cargo, npm, corepack), so stop here.
+                    println!(
+                        "  Open a new shell so its PATH changes apply, then run the install again."
+                    );
+                    return ExitCode::from(1);
                 }
             }
             Ok(exit) => {
@@ -955,15 +960,19 @@ fn cef_build() -> Found {
     let Ok(archive) = fs::read_to_string(dir.join("archive.json")) else {
         return Found::Failed(format!("{} has no archive.json", dir.display()));
     };
-    // archive.json names the distribution: cef_binary_<build>_<platform>_minimal.tar.bz2.
-    let marker = "\"name\": \"cef_binary_";
-    let name = archive
-        .find(marker)
-        .and_then(|at| archive[at + marker.len()..].split('"').next());
-    match name {
-        Some(name) => Found::Version(name.rsplitn(3, '_').nth(2).unwrap_or(name).to_string()),
+    match cef_archive_build(&archive) {
+        Some(build) => Found::Version(build.to_string()),
         None => Found::Failed("archive.json names no CEF build".into()),
     }
+}
+
+/// The build in archive.json's distribution name: cef_binary_<build>_<platform>_minimal.tar.bz2.
+fn cef_archive_build(archive: &str) -> Option<&str> {
+    let marker = "\"name\": \"cef_binary_";
+    let name = archive[archive.find(marker)? + marker.len()..]
+        .split('"')
+        .next()?;
+    name.rsplitn(3, '_').nth(2)
 }
 
 fn debian_packages(packages: &[String]) -> Found {
@@ -1071,6 +1080,27 @@ fn repository_root() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Puts cargo's bin directory on this process's PATH when it exists, so tools that a rustup or
+/// `cargo install` just installed start in the same run.
+fn add_cargo_bin_to_path() {
+    let cargo_home = env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".cargo")));
+    let Some(bin) = cargo_home
+        .map(|dir| dir.join("bin"))
+        .filter(|bin| bin.is_dir())
+    else {
+        return;
+    };
+    let path = env::var_os("PATH").unwrap_or_default();
+    if env::split_paths(&path).any(|dir| dir == bin) {
+        return;
+    }
+    if let Ok(joined) = env::join_paths(std::iter::once(bin).chain(env::split_paths(&path))) {
+        env::set_var("PATH", joined);
+    }
+}
+
 fn home() -> Option<PathBuf> {
     env::var_os(if env::consts::OS == "windows" {
         "USERPROFILE"
@@ -1112,4 +1142,114 @@ fn numbers(version: &str) -> Vec<u64> {
 
 fn major(version: &str) -> u64 {
     numbers(version).first().copied().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_manifest_subset() {
+        let text = "[areas]\ncore = \"every area\" # trailing\n\n[tools.x]\nversion = '1.2'\ninstall.macos = \"brew install x\"\n\n[[copies]]\nfiles = [\n  \"a/*.yml\", # one\n  'b',\n]\npattern = \"name = \\\"x\\\"\\nversion = {version}\"\n";
+        let tables = parse_toml(text).unwrap();
+        let names: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["areas", "tools.x", "[copies]"]);
+        assert!(
+            matches!(&tables[1].1[1], (key, Value::String(v)) if key == "install.macos" && v == "brew install x")
+        );
+        assert!(matches!(&tables[2].1[0].1, Value::Array(files) if files == &["a/*.yml", "b"]));
+        assert!(
+            matches!(&tables[2].1[1].1, Value::String(p) if p == "name = \"x\"\nversion = {version}")
+        );
+        assert!(parse_toml("[t]\nkey = 1\n").is_err());
+    }
+
+    #[test]
+    fn finds_each_copy_of_a_version() {
+        let found = |text, before, after| {
+            occurrences(text, before, after)
+                .into_iter()
+                .map(|(_, v)| v)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            found(
+                "toolchain: 1.99.1\n  toolchain: nightly-2026-04-15\n",
+                "toolchain: ",
+                "\n"
+            ),
+            ["1.99.1", "nightly-2026-04-15"]
+        );
+        assert_eq!(
+            found(
+                "\"packageManager\": \"pnpm@12.21.0+sha512.abc\"",
+                "\"packageManager\": \"pnpm@",
+                ""
+            ),
+            ["12.21.0"]
+        );
+        assert_eq!(
+            found(
+                "BUILD = '139.0.40+g465474a+chromium-139.0.7258.139'",
+                "BUILD = '",
+                "'"
+            ),
+            ["139.0.40+g465474a+chromium-139.0.7258.139"]
+        );
+        assert_eq!(found("need Node 24. Scenes", "need Node ", "."), ["24"]);
+        assert_eq!(found("Python 3.12+, Rust", "Python ", "+"), ["3.12"]);
+        assert_eq!(found("24.16.0\n", "", ""), ["24.16.0"]);
+        assert!(found("node-version: ${{ matrix.node }}\n", "node-version: ", "\n").is_empty());
+    }
+
+    #[test]
+    fn compares_versions() {
+        assert!(agrees("24", "24.16.0") && agrees("24.16.0", "24") && agrees("1.99.1", "1.99.1"));
+        assert!(
+            !agrees("22", "24.16.0")
+                && !agrees("1.99", "1.9")
+                && !agrees("nightly-2026-05-01", "nightly-2026-04-15")
+        );
+        assert_eq!(numbers("3.14.5"), [3, 14, 5]);
+        assert_eq!(major("v24.1.0"), 24);
+    }
+
+    #[test]
+    fn reads_the_cef_build() {
+        let archive = r#"{"type": "minimal", "name": "cef_binary_139.0.40+g465474a+chromium-139.0.7258.139_macosarm64_minimal.tar.bz2"}"#;
+        assert_eq!(
+            cef_archive_build(archive),
+            Some("139.0.40+g465474a+chromium-139.0.7258.139")
+        );
+        assert_eq!(cef_archive_build("{}"), None);
+    }
+
+    #[test]
+    fn matches_globs() {
+        assert!(glob_match(
+            ".github/workflows/*.yml",
+            ".github/workflows/structure.yml"
+        ));
+        assert!(!glob_match(
+            ".github/workflows/*.yml",
+            ".github/workflows/x/structure.yml"
+        ));
+        assert!(glob_match("**/package.json", "package.json"));
+        assert!(glob_match("**/package.json", "apps/ui3/package.json"));
+        assert!(glob_match(
+            "**/fixtures/**",
+            "library/ui/figma/test/fixtures/library/package.json"
+        ));
+        assert!(!glob_match("**/Makefile", "apps/Makefile.inc"));
+    }
+
+    #[test]
+    fn the_manifest_loads() {
+        let root = repository_root().expect("run the tests inside the checkout");
+        let manifest = Manifest::load(&root).unwrap();
+        assert!(manifest
+            .tools
+            .iter()
+            .all(|tool| tool.areas.iter().all(|area| manifest.is_area(area))));
+    }
 }

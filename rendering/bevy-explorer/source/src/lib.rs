@@ -387,14 +387,7 @@ impl DecentralandArguments {
         }
         self.launch
             .portable_sources()
-            .map(|source| StartupScene {
-                source: source.to_owned(),
-                super_user: false,
-                preview: self.startup_scenes_preview,
-                hot_reload: None,
-                hash: None,
-                failed: false,
-            })
+            .map(|source| StartupScene::new(source.to_owned(), false, self.startup_scenes_preview))
             .collect()
     }
 }
@@ -585,14 +578,11 @@ impl DecentralandApp {
             });
             startup_scenes.insert(
                 0,
-                StartupScene {
-                    source: source.to_owned(),
-                    super_user: true,
-                    preview: decentraland_app_config.arguments.startup_scenes_preview,
-                    hot_reload: None,
-                    hash: None,
-                    failed: false,
-                },
+                StartupScene::new(
+                    source.to_owned(),
+                    true,
+                    decentraland_app_config.arguments.startup_scenes_preview,
+                ),
             );
         } else {
             app.insert_resource(NativeUi {

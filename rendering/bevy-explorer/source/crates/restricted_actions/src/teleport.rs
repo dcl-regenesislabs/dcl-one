@@ -929,12 +929,8 @@ mod tests {
         let scene = app.world_mut().spawn(context).id();
         app.insert_resource(StartupScenes {
             scenes: vec![StartupScene {
-                source: String::new(),
-                super_user,
-                preview: false,
-                hot_reload: None,
                 hash: Some("scene".to_owned()),
-                failed: false,
+                ..StartupScene::new(String::new(), super_user, false)
             }],
         });
         let (response, answer) = RpcResultSender::channel();

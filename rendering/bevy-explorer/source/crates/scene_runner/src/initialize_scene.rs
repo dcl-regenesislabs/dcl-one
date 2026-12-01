@@ -2217,7 +2217,7 @@ pub fn process_scene_lifecycle(
     // loading too
     startup_loading |= startup_scenes.as_ref().is_some_and(|startup| {
         startup.scenes.iter().any(|scene| match &scene.hash {
-            None => !scene.failed,
+            None => !scene.failed(),
             Some(hash) => portables.contains_key(hash) && !existing_ids.contains(hash),
         })
     });

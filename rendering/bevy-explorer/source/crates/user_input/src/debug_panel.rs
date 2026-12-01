@@ -222,7 +222,7 @@ fn movement_state(
     let startup_failed: Vec<&str> = startup
         .iter()
         .flat_map(|startup| startup.scenes.iter())
-        .filter(|scene| scene.failed)
+        .filter(|scene| scene.failed())
         .map(|scene| scene.source.as_str())
         .collect();
     let setting_reason = if loc.is_some() {
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn the_controller_names_the_startup_scenes_that_failed_to_load() {
-        use common::structs::{StartupScene, StartupScenes};
+        use common::structs::{StartupAttempt, StartupScene, StartupScenes};
 
         let mut app = App::new();
         app.add_event::<ConsoleCommandEntered>()
@@ -303,12 +303,12 @@ mod tests {
                 scenes: ["movecontroller.dcl.eth", "other.dcl.eth"]
                     .into_iter()
                     .map(|source| StartupScene {
-                        source: source.to_owned(),
-                        super_user: false,
-                        preview: false,
-                        hot_reload: None,
-                        hash: None,
-                        failed: source == "movecontroller.dcl.eth",
+                        attempt: if source == "movecontroller.dcl.eth" {
+                            StartupAttempt::Failed
+                        } else {
+                            default()
+                        },
+                        ..StartupScene::new(source.to_owned(), false, false)
                     })
                     .collect(),
             })

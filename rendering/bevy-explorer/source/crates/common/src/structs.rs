@@ -2228,9 +2228,50 @@ pub struct StartupScene {
     pub preview: bool,
     pub hot_reload: Option<tokio::sync::mpsc::UnboundedSender<PreviewCommand>>,
     pub hash: Option<String>,
-    /// the source did not resolve, or its content did not load, at every attempt: the scene is
-    /// never coming
-    pub failed: bool,
+    pub attempt: StartupAttempt,
+}
+
+impl StartupScene {
+    pub fn new(source: String, super_user: bool, preview: bool) -> Self {
+        Self {
+            source,
+            super_user,
+            preview,
+            hot_reload: None,
+            hash: None,
+            attempt: default(),
+        }
+    }
+
+    /// The source did not resolve, or its content did not load, at every attempt: the scene is
+    /// never coming.
+    pub fn failed(&self) -> bool {
+        matches!(self.attempt, StartupAttempt::Failed)
+    }
+}
+
+/// Where a startup scene's load is. An attempt resolves its source, then loads its content; after
+/// a failed attempt the next one starts over, up to the last.
+pub enum StartupAttempt {
+    /// Attempt `n` starts at `at`, in seconds of real time.
+    Waiting { n: u32, at: f64 },
+    /// Attempt `n` resolves the source to the scene's hash and portable id.
+    Resolving {
+        n: u32,
+        lookup: bevy::tasks::Task<Result<(String, String), String>>,
+    },
+    /// Attempt `n` loads the scene's content.
+    Loading { n: u32 },
+    /// The content loaded, or the scene left the portables while it loaded.
+    Done,
+    /// Every attempt failed.
+    Failed,
+}
+
+impl Default for StartupAttempt {
+    fn default() -> Self {
+        Self::Waiting { n: 1, at: 0.0 }
+    }
 }
 
 #[derive(Resource)]

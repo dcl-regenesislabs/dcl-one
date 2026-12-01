@@ -450,14 +450,7 @@ fn main() -> AppExit {
                 scenes: args
                     .launch
                     .portable_sources()
-                    .map(|source| StartupScene {
-                        source: source.to_owned(),
-                        super_user: false,
-                        preview: false,
-                        hot_reload: None,
-                        hash: None,
-                        failed: false,
-                    })
+                    .map(|source| StartupScene::new(source.to_owned(), false, false))
                     .collect(),
             })
             .add_systems(Update, process_startup_scenes);

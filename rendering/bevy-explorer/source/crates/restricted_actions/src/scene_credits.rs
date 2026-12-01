@@ -319,6 +319,18 @@ fn recipient_connected(
         .any(|player| player.address == recipient)
 }
 
+async fn send_grant_if_requested(
+    response: RpcResultSender<GrantCreditsAnswer>,
+    send: impl std::future::Future<Output = GrantCreditsAnswer>,
+) -> GrantCreditsAnswer {
+    // Check again on the I/O executor. Once the payment begins, a lost reply is
+    // ambiguous and must follow the existing outcome-ID retry contract.
+    if response.is_cancelled() {
+        return GrantCreditsAnswer::refused(GrantCreditsError::Unavailable);
+    }
+    send.await
+}
+
 pub(crate) fn handle_grant_credits(
     mut commands: Commands,
     mut events: EventReader<RpcCallEvent>,
@@ -339,6 +351,9 @@ pub(crate) fn handle_grant_credits(
         let RpcCall::GrantCredits(request) = &ev.call else {
             continue;
         };
+        if request.response.is_cancelled() {
+            continue;
+        }
         let refuse = |error| request.response.send(GrantCreditsAnswer::refused(error));
         let RpcOrigin::Scene { entity, hash } = &ev.origin else {
             refuse(GrantCreditsError::NotAvailable);
@@ -379,7 +394,10 @@ pub(crate) fn handle_grant_credits(
 
         let connected = recipient_connected(&valid.recipient, *entity, &players, &presence);
         let body = remote::request_body(&valid, connected);
-        let task = IoTaskPool::get().spawn_compat(remote::send(url, body, delegation.clone()));
+        let task = IoTaskPool::get().spawn_compat(send_grant_if_requested(
+            request.response.clone(),
+            remote::send(url, body, delegation.clone()),
+        ));
         commands.spawn((
             PendingGrantCredits {
                 scene: *entity,
@@ -417,6 +435,19 @@ mod lifecycle_tests {
     };
 
     use super::{answer_grant_credits, PendingGrantCredits};
+
+    #[tokio::test]
+    async fn canceled_grant_does_not_start_its_outbound_future() {
+        let (response, reply) = RpcResultSender::channel();
+        let queued = super::send_grant_if_requested(response, async {
+            panic!("a canceled grant must not start the payment")
+        });
+        drop(reply);
+        assert_eq!(
+            queued.await,
+            GrantCreditsAnswer::refused(super::GrantCreditsError::Unavailable)
+        );
+    }
 
     fn app() -> App {
         IoTaskPool::get_or_init(TaskPool::new);

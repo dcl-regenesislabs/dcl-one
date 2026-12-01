@@ -3,6 +3,7 @@
    layers sit where the design's Item frame puts them; the flap's insets are its percentages of the art. The
    ring is the shop card's: 4px off the card, 4px wide, on hover and focus. */
 .card {
+  composes: palette from './ShopNameArt.module.css';
   position: relative;
   display: flex;
   flex-direction: column;
@@ -53,7 +54,7 @@
   margin-bottom: -14px;
   overflow: hidden;
   border-radius: var(--dcl-radius-lg);
-  background: var(--name-card-base, #604cb0);
+  background: var(--name-card-base);
 }
 .art > img,
 .art > span {
@@ -83,13 +84,13 @@
   border-radius: inherit;
   background: conic-gradient(
     from 220.7deg at 52.74% 52.49%,
-    var(--name-card-shine, #d3d3d3) 0deg,
+    var(--name-card-shine) 0deg,
     transparent 131.44deg,
     transparent 154.86deg,
-    var(--name-card-shine, #d3d3d3) 180deg,
+    var(--name-card-shine) 180deg,
     transparent 218.62deg,
-    color-mix(in srgb, var(--name-card-shine, #d3d3d3) 85.88%, transparent) 308.73deg,
-    var(--name-card-shine, #d3d3d3) 360deg
+    color-mix(in srgb, var(--name-card-shine) 85.88%, transparent) 308.73deg,
+    var(--name-card-shine) 360deg
   );
   mask:
     linear-gradient(var(--dcl-neutrals-black) 0 0) content-box,

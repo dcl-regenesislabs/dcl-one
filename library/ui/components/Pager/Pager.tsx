@@ -50,8 +50,8 @@ const chevron = (
 )
 
 /**
- * Previous and next arrows around a window of up to five page numbers. In the HUD variants the arrows wrap: previous on
- * the first page goes to the last.
+ * The HUD wraps at the ends and shows up to five page numbers. The catalogue keeps the first and last page in a
+ * seven-slot window and disables the arrows at the ends.
  */
 export function Pager({
   page,

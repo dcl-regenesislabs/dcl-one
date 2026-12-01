@@ -26,6 +26,7 @@ export function ShopCollectionHero({ name, cover }: { name: string; cover?: stri
 
 type CreatorBadgeProps = {
   size?: 'md' | 'sm' | 'card'
+  textOnly?: boolean
   className?: string
   accessibleLabel?: string
   prefix?: string
@@ -45,6 +46,7 @@ export function ShopCreatorBadge({
   linkComponent,
   fallback,
   size,
+  textOnly = false,
   className,
   prefix,
   accessibleLabel
@@ -57,20 +59,18 @@ export function ShopCreatorBadge({
   const rootClass = [size ? detail.root : styles.badge, className].filter(Boolean).join(' ')
   const body = (
     <>
-      {showPicture ? (
+      {textOnly ? null : showPicture ? (
         <img
           className={avatarClass}
           src={source}
           alt=""
           loading="lazy"
-          data-creator-avatar
           data-testid={size ? 'creator-ava' : undefined}
           onError={() => setFailedPicture(source)}
         />
       ) : (
         <span
           className={avatarClass}
-          data-creator-avatar
           data-letter={fallback ? true : undefined}
           data-testid={size ? 'creator-ava-letter' : undefined}
           style={fallback ? { backgroundColor: fallback.color } : undefined}
@@ -81,7 +81,6 @@ export function ShopCreatorBadge({
       )}
       <span
         className={size ? detail.name : styles.name}
-        data-creator-name
         data-testid={size ? 'creator-name' : undefined}
       >
         {prefix}
@@ -103,7 +102,7 @@ export function ShopCreatorBadge({
   const attrs = {
     className: rootClass,
     'data-size': size,
-    'data-creator-badge': true,
+    'data-text-only': textOnly || undefined,
     'data-testid': size ? 'creator' : 'creator-badge'
   }
   return href ? (

@@ -6,12 +6,36 @@ describe('ShopOutfitItemPicker', () => {
   it('leaves a selected item removable when another item would exceed the selection limit', () => {
     const remove = vi.fn()
     const add = vi.fn()
-    render(<ShopOutfitItemPicker category="wearable" query="" onQuery={() => {}} onCategory={() => {}}
-      choices={[
-        { key: '1', name: 'Jacket', price: '10 credits', selected: true, disabled: false, onSelect: remove },
-        { key: '2', name: 'Boots', price: '15 credits', selected: false, disabled: true, onSelect: add }
-      ]}
-      loading={false} loadingMore={false} hasMore={false} onMore={() => {}} />)
+    render(
+      <ShopOutfitItemPicker
+        category="wearable"
+        query=""
+        onQuery={() => {}}
+        onCategory={() => {}}
+        choices={[
+          {
+            key: '1',
+            name: 'Jacket',
+            price: '10 credits',
+            selected: true,
+            disabled: false,
+            onSelect: remove
+          },
+          {
+            key: '2',
+            name: 'Boots',
+            price: '15 credits',
+            selected: false,
+            disabled: true,
+            onSelect: add
+          }
+        ]}
+        loading={false}
+        loadingMore={false}
+        hasMore={false}
+        onMore={() => {}}
+      />
+    )
     const jacket = screen.getByRole('button', { name: 'Jacket' })
     expect(jacket).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(jacket)

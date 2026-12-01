@@ -61,6 +61,10 @@
   font-weight: 600;
   min-width: 0;
 }
+.badge[data-text-only] {
+  color: var(--dcl-neutrals-gray);
+  font-size: 13px;
+}
 .avatar {
   object-fit: cover;
   width: 28px;

@@ -204,7 +204,7 @@ export function ShopCard({
       data-compact={compactAction != null || undefined}
     >
       {hit}
-      {favorite}
+      {favorite != null && <span className={styles.favoriteSlot}>{favorite}</span>}
       <span className={styles.thumb} data-testid={testId && `${testId}-media`}>
         {artwork ??
           (thumbnail && !failed ? (

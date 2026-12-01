@@ -44,7 +44,7 @@ export function takeResumeIntent<T extends ResumeIntent["type"]>(type: T, now: n
     return null;
   }
   if (!parsed || parsed.type !== type || typeof parsed.at !== "number" || now - parsed.at > MAX_AGE_MS) return null;
-  if (parsed.type === "item-buy" && (typeof parsed.path !== "string" || !parsed.path.startsWith("/") || parsed.path.startsWith("//"))) return null;
+  if (parsed.type === "item-buy" && (typeof parsed.path !== "string" || !parsed.path.startsWith("/") || parsed.path.startsWith("//") || parsed.path.startsWith("/\\"))) return null;
   const intent: ResumeIntent = parsed.type === "cart-checkout" ? { type: "cart-checkout" } : { type: "item-buy", path: parsed.path };
   return intent as Extract<ResumeIntent, { type: T }>;
 }

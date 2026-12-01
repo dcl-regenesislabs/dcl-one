@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { takeResumeIntent } from "./shop-auth-return";
+import { stashResumeIntent, takeResumeIntent } from "./shop-auth-return";
 
 const key = "shop:resume_after_signin";
 afterEach(() => sessionStorage.clear());
@@ -17,5 +17,12 @@ describe("an existing sign-in return intent", () => {
     expect(takeResumeIntent("cart-checkout", 901_001)).toBeNull();
     sessionStorage.setItem(key, '{"type":"item-buy","path":"//external.example","at":1000}');
     expect(takeResumeIntent("item-buy", 1000)).toBeNull();
+  });
+
+  describe("when a stored path starts with a slash and backslash", () => {
+    it("should discard the intent", () => {
+      stashResumeIntent({ type: "item-buy", path: "/\\external.example" }, 1000);
+      expect(takeResumeIntent("item-buy", 1000)).toBeNull();
+    });
   });
 });

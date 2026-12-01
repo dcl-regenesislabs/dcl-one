@@ -7,6 +7,7 @@ use bevy::{
     ecs::entity::Entity,
     log::{error, info, warn},
 };
+use common::token_bucket::TokenBucket;
 use dcl_types::{SceneId, SceneResponse};
 use futures_util::future::BoxFuture;
 use interprocess::local_socket::{
@@ -359,7 +360,14 @@ fn peer_pid(
 pub(crate) async fn log_host_output(output: impl AsyncRead + Unpin, pid: u32) {
     let mut output = tokio::io::BufReader::new(output);
     let mut line = Vec::with_capacity(256);
-    let mut window = (tokio::time::Instant::now(), 0u32, 0u64);
+    let mut budget = StreamLogBudget {
+        start: Instant::now(),
+        lines: TokenBucket::new(
+            HOST_LOG_LINES_PER_SECOND.into(),
+            HOST_LOG_LINES_PER_SECOND.into(),
+        ),
+        dropped: 0,
+    };
     loop {
         let (consumed, complete) = match output.fill_buf().await {
             Ok([]) | Err(_) => (0, false),
@@ -373,35 +381,46 @@ pub(crate) async fn log_host_output(output: impl AsyncRead + Unpin, pid: u32) {
         };
         if consumed == 0 {
             if !line.is_empty() {
-                emit_host_line(pid, &line, &mut window);
+                emit_host_line(pid, &line, &mut budget);
             }
-            if window.2 > 0 {
-                warn!(target: "scene_host", "[scene host {pid}] {} output lines dropped", window.2);
-            }
+            budget.report_dropped(pid);
             return;
         }
         output.consume(consumed);
         if complete {
-            emit_host_line(pid, &line, &mut window);
+            emit_host_line(pid, &line, &mut budget);
             line.clear();
         }
     }
 }
 
-// `window`: when the current second started, the lines logged in it, the lines dropped in it
-fn emit_host_line(pid: u32, line: &[u8], window: &mut (tokio::time::Instant, u32, u64)) {
-    let now = tokio::time::Instant::now();
-    if now.duration_since(window.0) >= Duration::from_secs(1) {
-        if window.2 > 0 {
-            warn!(target: "scene_host", "[scene host {pid}] {} output lines dropped", window.2);
+struct StreamLogBudget {
+    start: Instant,
+    lines: TokenBucket,
+    dropped: u64,
+}
+
+impl StreamLogBudget {
+    fn report_dropped(&mut self, pid: u32) {
+        if self.dropped > 0 {
+            warn!(target: "scene_host", "[scene host {pid}] {} output lines dropped", self.dropped);
+            self.dropped = 0;
         }
-        *window = (now, 0, 0);
     }
-    if window.1 >= HOST_LOG_LINES_PER_SECOND || !ALL_HOSTS_LOG_LINES.take(now) {
-        window.2 += 1;
+}
+
+fn emit_host_line(pid: u32, line: &[u8], budget: &mut StreamLogBudget) {
+    // Refill in whole seconds to retain the per-second output limits.
+    let second = budget.start.elapsed().as_secs() as f64;
+    let global_second = LOG_CLOCK.elapsed().as_secs() as f64;
+    if !budget.lines.has_token(second)
+        || !ALL_HOSTS_LOG_LINES.lock().unwrap().try_spend(global_second)
+    {
+        budget.dropped += 1;
         return;
     }
-    window.1 += 1;
+    budget.lines.try_spend(second);
+    budget.report_dropped(pid);
     let text: String = String::from_utf8_lossy(line)
         .chars()
         .map(|c| {
@@ -415,23 +434,11 @@ fn emit_host_line(pid: u32, line: &[u8], window: &mut (tokio::time::Instant, u32
     info!(target: "scene_host", "[scene host {pid}] {text}");
 }
 
-// The lines every host together may log in the current second.
-struct LogBudget(Mutex<Option<(tokio::time::Instant, u32)>>);
-
-impl LogBudget {
-    fn take(&self, now: tokio::time::Instant) -> bool {
-        let mut window = self.0.lock().unwrap();
-        let (start, used) = window.get_or_insert((now, 0));
-        if now.duration_since(*start) >= Duration::from_secs(1) {
-            *start = now;
-            *used = 0;
-        }
-        *used += 1;
-        *used <= ALL_HOSTS_LOG_LINES_PER_SECOND
-    }
-}
-
-static ALL_HOSTS_LOG_LINES: LogBudget = LogBudget(Mutex::new(None));
+static LOG_CLOCK: Lazy<Instant> = Lazy::new(Instant::now);
+static ALL_HOSTS_LOG_LINES: Mutex<TokenBucket> = Mutex::new(TokenBucket::new(
+    ALL_HOSTS_LOG_LINES_PER_SECOND as f64,
+    ALL_HOSTS_LOG_LINES_PER_SECOND as f64,
+));
 
 struct LoggedHostProcess {
     child: tokio::process::Child,

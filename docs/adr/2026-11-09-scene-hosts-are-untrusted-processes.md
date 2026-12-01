@@ -23,11 +23,12 @@ it is lost, so that its orchestrator restarts the engine and re-adds every scene
   available capacity for 10 s before a waiting reader takes a FIFO place. Progress depends on
   earlier holders releasing their frames. The charge estimates decoding cost and does not cap
   process RSS. A host that takes over 10 s to read an engine frame is ended.
-- **A host never reaches the server's control channel.** The headless server's stdin and stdout
-  carry the orchestrator protocol. A host gets an empty stdin, and its stdout and stderr are read
-  by the engine and logged a line at a time, cut at 4 KiB, at 200 lines a second per host stream
-  and 1000 for every host together, with the host's pid; nothing a host prints reaches the
-  engine's stdout. On Linux a host starts with no descriptor of the engine's beyond those three.
+- **The host and the orchestrator have separate standard streams.** The server receives
+  orchestrator commands on stdin and sends events on stdout. A host inherits an empty stdin.
+  The engine logs its stdout and stderr separately, with the host PID, up to 4 KiB per line,
+  200 lines per second per stream and 1,000 per second across hosts. On Linux the launcher
+  closes inherited engine descriptors. The processes still share an OS identity. Containment
+  of arbitrary native code requires host sandbox enforcement in addition to this IPC boundary.
 - **The server can place each scene in its own host.** The engine starts scene hosts through a
   pool (`crates/dcl_deno_ipc/src/pool.rs`). The placement is `shared`, one host for every scene,
   or `per-scene`, a host for each scene that is never given another one. The headless server

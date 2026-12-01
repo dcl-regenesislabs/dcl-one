@@ -13,11 +13,13 @@
 //!
 //! [dependencies]
 //! anyhow = "=1.0.104"
+//! clap = { version = "=4.6.7", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 //! serde = { version = "=1.0.229", features = ["derive"] }
 //! toml = { version = "=1.1.8", default-features = false, features = ["parse", "serde", "std", "preserve_order"] }
 //! ```
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
+use clap::{CommandFactory, FromArgMatches, Parser};
 use serde::Deserialize;
 use std::env;
 use std::fs;
@@ -27,17 +29,37 @@ use std::process::{Command, ExitCode, Stdio};
 
 const MANIFEST: &str = "tooling/versions.toml";
 
-const HELP: &str = "\
-windoctor: check and install, on Windows, the tools this repository builds and tests with, at
-the versions tooling/versions.toml pins. Linux and macOS use the Nix development shells instead
-(nix develop; see docs/development.md).
+/// Check and install, on Windows, the tools this repository builds and tests with, at the
+/// versions tooling/versions.toml pins. Linux and macOS use the Nix development shells instead
+/// (nix develop; see docs/development.md).
+#[derive(Parser)]
+#[command(name = "windoctor", bin_name = r"tooling\windoctor.ps1")]
+struct Cli {
+    /// No command prints this help.
+    #[command(subcommand)]
+    command: Option<Subcommand>,
+}
 
-Usage:
-  tooling\\windoctor.ps1 check [<area>|<tool>]...
-  tooling\\windoctor.ps1 install [<tool>...|all]
-  tooling\\windoctor.ps1 help
-  (under the default execution policy:
-  powershell -ExecutionPolicy Bypass -File tooling\\windoctor.ps1 ...)
+#[derive(clap::Subcommand)]
+enum Subcommand {
+    /// Print each tool's required version, the version found, its status and how to install
+    /// it. Exits 1 when a checked tool is missing or broken.
+    Check {
+        /// Areas or tool names to check; an area includes the core tools. All when empty.
+        selection: Vec<String>,
+    },
+    /// Install the named tools. Each install prints its exact command and runs it only after
+    /// you answer yes.
+    Install {
+        /// Tool names, or `all` for every missing or broken one. None lists the names and
+        /// installs nothing.
+        tools: Vec<String>,
+    },
+}
+
+const AFTER_HELP: &str = "\
+Under the default execution policy:
+  powershell -ExecutionPolicy Bypass -File tooling\\windoctor.ps1 ...
 
 Make targets (Git Bash):
   make windoctor                        check every tool
@@ -45,20 +67,13 @@ Make targets (Git Bash):
   make windoctor-install DEPS=all       install every missing or broken tool
   make windoctor-install                list the tool names, install nothing
 
-Commands:
-  check     Print each tool's required version, the version found, its status and how to
-            install it. With areas or tool names, check only those; an area includes the core
-            tools. Exits 1 when a checked tool is missing or broken.
-  install   Install the named tools; `all` installs every missing or broken one; with no
-            argument, list the names and install nothing. Each install prints its exact
-            command and runs it only after you answer yes.
-  help      This text (also --help, -h).
-
 Status:
   installed  present at the required version
   missing    not found
   broken     present but at another version, or its version probe fails
-";
+
+Exit codes: 0 every checked tool is installed, 1 a tool is missing or broken or an install
+failed, 2 usage or manifest error, or not Windows.";
 
 fn main() -> ExitCode {
     exit_code(run())
@@ -75,27 +90,30 @@ fn exit_code(result: Result<ExitCode>) -> ExitCode {
 }
 
 fn run() -> Result<ExitCode> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    let command = args.first().map(String::as_str).unwrap_or("help");
-    let rest = args.get(1..).unwrap_or_default();
     let root = repository_root();
-    if matches!(command, "help" | "--help" | "-h") {
-        print!("{HELP}");
-        if let Some(manifest) = root.as_deref().and_then(|root| Manifest::load(root).ok()) {
-            print_areas(&manifest);
-        }
+    let manifest = root.as_deref().map(Manifest::load);
+    // The help lists the manifest's areas when it loads; it is printed without one too.
+    let areas = match &manifest {
+        Some(Ok(manifest)) => areas_text(manifest),
+        _ => String::new(),
+    };
+    let mut command = Cli::command().after_help(format!("{AFTER_HELP}{areas}"));
+    let cli = Cli::from_arg_matches(&command.get_matches_mut())?;
+    let Some(subcommand) = cli.command else {
+        command.print_help()?;
         return Ok(ExitCode::SUCCESS);
-    }
+    };
     ensure!(
         cfg!(windows),
         "it is for Windows; on Linux and macOS use nix develop (docs/development.md)"
     );
-    let root = root.context("cannot find the repository root; run it from inside the checkout")?;
-    let manifest = Manifest::load(&root)?;
-    match command {
-        "check" => check(&root, &manifest, rest),
-        "install" => install(&root, &manifest, rest),
-        other => bail!("unknown command `{other}`; see `tooling\\windoctor.ps1 help`"),
+    let (Some(root), Some(manifest)) = (root, manifest) else {
+        bail!("cannot find the repository root; run it from inside the checkout");
+    };
+    let manifest = manifest?;
+    match subcommand {
+        Subcommand::Check { selection } => check(&root, &manifest, &selection),
+        Subcommand::Install { tools } => install(&root, &manifest, &tools),
     }
 }
 
@@ -495,8 +513,9 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCod
     })
 }
 
-fn print_areas(manifest: &Manifest) {
-    println!("\nAreas ({MANIFEST}):");
+/// The manifest's areas and their tools, for the help.
+fn areas_text(manifest: &Manifest) -> String {
+    let mut text = format!("\n\nAreas ({MANIFEST}):");
     for (area, description) in &manifest.areas {
         let names: Vec<&str> = manifest
             .tools
@@ -504,12 +523,13 @@ fn print_areas(manifest: &Manifest) {
             .filter(|t| t.areas.contains(area))
             .map(|t| t.name.as_str())
             .collect();
-        println!(
-            "  {area:<18} {description}\n  {:<18} {}",
+        text.push_str(&format!(
+            "\n  {area:<18} {description}\n  {:<18} {}",
             "",
             names.join(", ")
-        );
+        ));
     }
+    text
 }
 
 fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N]]) {

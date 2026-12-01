@@ -1421,7 +1421,7 @@ export const SECTIONS: FlowSection[] = [
           }),
           click("toggle / slider"),
           outcome("setSetting \u{2192} engine", {
-            sub: "Target Frame Rate \u{B7} Anti-aliasing \u{B7} Shadows \u{B7} Fog \u{B7} Scene Load Distance \u{B7} volumes \u{B7} \u{201C}Receive direct messages from\u{201D}",
+            sub: "Target Frame Rate \u{B7} Anti-aliasing \u{B7} Shadows \u{B7} Fog \u{B7} Live Scene Ring \u{B7} volumes \u{B7} \u{201C}Receive direct messages from\u{201D}",
           }),
         ],
       },

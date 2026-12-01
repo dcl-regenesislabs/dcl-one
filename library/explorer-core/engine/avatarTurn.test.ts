@@ -1,6 +1,6 @@
-// How the passport's avatar turns under a drag and coasts after it (bridge-scene/src/domains/passportTurn).
+// How a preview avatar turns under a drag and coasts after it (avatarTurn).
 import { describe, expect, it } from 'vitest'
-import { MAX_ANGULAR_VELOCITY, dragTurn, restingTurn, stepTurn } from '../../bridge-scene/src/domains/passportTurn'
+import { MAX_ANGULAR_VELOCITY, dragTurn, restingTurn, stepTurn } from './avatarTurn'
 
 const FRAME = 1 / 60
 

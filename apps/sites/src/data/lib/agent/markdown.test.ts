@@ -270,6 +270,11 @@ describe("placesIndexToMarkdown", () => {
     expect(md).toContain("[View](/places/abc-123)");
     expect(md).not.toMatch(NO_HTML);
   });
+
+  it("links a World to its World page by name", () => {
+    const md = placesIndexToMarkdown([makePlace({ id: "party.dcl.eth", title: "Party", world: true, world_name: "Party.dcl.eth" })]);
+    expect(md).toContain("[View](/places/world/party.dcl.eth)");
+  });
 });
 
 describe("discoverToMarkdown", () => {

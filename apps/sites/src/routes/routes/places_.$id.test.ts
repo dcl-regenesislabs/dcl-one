@@ -56,15 +56,44 @@ describe("/places/:id", () => {
   });
 
   it("answers 404 for an id nothing resolves", async () => {
-    vi.mocked(loadPlace).mockRejectedValueOnce(new CatalystError("not found", "/api/places/x", 404));
-    const result = (await run("/places/x", "x")) as unknown as { init: { status: number }; data: { place: unknown } };
+    vi.mocked(loadPlace).mockRejectedValueOnce(new CatalystError("not found", `/api/places/${CANONICAL}`, 404));
+    const result = (await run(`/places/${CANONICAL}`, CANONICAL)) as unknown as { init: { status: number }; data: { place: unknown } };
     expect(result.init.status).toBe(404);
     expect(result.data.place).toBeNull();
   });
 
   it("answers 503 when the places service is unreachable", async () => {
     vi.mocked(loadPlace).mockRejectedValueOnce(new Error("connect ECONNREFUSED"));
-    const result = (await run("/places/x", "x")) as unknown as { init: { status: number } };
+    const result = (await run(`/places/${CANONICAL}`, CANONICAL)) as unknown as { init: { status: number } };
     expect(result.init.status).toBe(503);
+  });
+
+  it("serves a World scene under its own id, not the World's page", async () => {
+    vi.mocked(loadPlace).mockResolvedValueOnce({ ...place(CANONICAL), world: true, world_name: "shroomzoom.dcl.eth" } as never);
+    const result = (await run(`/places/${CANONICAL}`, CANONICAL)) as unknown as { init: { status: number }; data: { place: { id: string } } };
+    expect(result.init.status).toBe(200);
+    expect(result.data.place.id).toBe(CANONICAL);
+  });
+
+  describe("when the id is not a place id", () => {
+    it("redirects it as a World name to the World page, keeping the query", async () => {
+      const response = (await run("/places/shroomzoom.dcl.eth?from=browse", "shroomzoom.dcl.eth")) as Response;
+      expect(response.status).toBe(301);
+      expect(response.headers.get("Location")).toBe("/places/world/shroomzoom.dcl.eth?from=browse");
+      expect(loadPlace).not.toHaveBeenCalled();
+    });
+
+    it("lowercases a mixed-case World name", async () => {
+      const response = (await run("/places/ShroomZoom.dcl.eth", "ShroomZoom.dcl.eth")) as Response;
+      expect(response.status).toBe(301);
+      expect(response.headers.get("Location")).toBe("/places/world/shroomzoom.dcl.eth");
+    });
+
+    it("encodes a name that is not a valid World so the World page answers its 404", async () => {
+      const response = (await run("/places/a%20b", "a b")) as Response;
+      expect(response.status).toBe(301);
+      expect(response.headers.get("Location")).toBe("/places/world/a%20b");
+      expect(loadPlace).not.toHaveBeenCalled();
+    });
   });
 });

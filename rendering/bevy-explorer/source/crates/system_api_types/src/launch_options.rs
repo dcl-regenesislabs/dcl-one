@@ -131,11 +131,27 @@ impl LaunchOptions {
             .filter(|source| !source.is_empty())
     }
 
-    /// Whether the startup portables are the engine's own, the set the build ships or the default
-    /// set, rather than the ones a link or a flag names (`portables`): only its own are pinned,
-    /// out of the player's list, never stopped and never paused by a scene.
-    pub fn engine_picks_portables(&self) -> bool {
-        self.portables.is_none()
+    /// The [`portable_sources`](Self::portable_sources), each with whether it is the engine's own:
+    /// one of the set the build ships (`bundled_portables`) or of the default set
+    /// ([`DEFAULT_PORTABLES`]), whichever list names it. Only its own are pinned, out of the
+    /// player's list, never stopped and never paused by a scene; a link that lists the movement
+    /// scene beside another portable keeps it pinned. Any other source is the player's, whatever
+    /// its realm is called.
+    ///
+    /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
+    pub fn startup_portable_sources(&self) -> impl Iterator<Item = (&str, bool)> {
+        let trimmed = |source: &str| source.trim_end_matches('/').to_owned();
+        let own = self
+            .bundled_portables
+            .as_deref()
+            .into_iter()
+            .chain([crate::web_params::DEFAULT_PORTABLES])
+            .flat_map(|set| set.split(';'))
+            .filter(|source| !source.is_empty())
+            .map(trimmed)
+            .collect::<Vec<_>>();
+        self.portable_sources()
+            .map(move |source| (source, own.contains(&trimmed(source))))
     }
 
     /// Whether an explicit `portables` leaves out the movement scene, so the player walks only if
@@ -415,45 +431,52 @@ mod tests {
         assert!(leaves_out(Some("")));
     }
 
-    /// The set the build ships runs unless a link or a flag names its own, and only the engine's
-    /// own set, shipped or default, is pinned: a given one, even the same scene, is not.
+    /// The set the build ships runs unless a link or a flag names its own. Whatever list names
+    /// them, the engine's own scenes, the shipped set and the default set, are pinned: a link that
+    /// adds a portable to the movement scene does not make the movement scene the player's to stop
+    /// or pause. Any other scene a link names is not pinned, whatever its realm is called.
     #[test]
-    fn only_the_shipped_or_default_portables_are_the_engines_own() {
+    fn the_engines_own_portables_are_pinned_whatever_list_names_them() {
         use crate::web_params::DEFAULT_PORTABLES;
 
         const SHIPPED: &str = "https://cdn.example/movement-scene/static/MovementScene";
         let startup = |portables: Option<&str>, bundled: Option<&str>| {
-            let launch = LaunchOptions {
+            LaunchOptions {
                 portables: portables.map(str::to_owned),
                 bundled_portables: bundled.map(str::to_owned),
                 ..Default::default()
-            };
-            let sources = launch
-                .portable_sources()
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            (sources, launch.engine_picks_portables())
+            }
+            .startup_portable_sources()
+            .map(|(source, pinned)| (source.to_owned(), pinned))
+            .collect::<Vec<_>>()
         };
-        assert_eq!(
-            startup(None, Some(SHIPPED)),
-            (vec![SHIPPED.to_owned()], true)
-        );
-        assert_eq!(
-            startup(None, None),
-            (vec![DEFAULT_PORTABLES.to_owned()], true)
-        );
+        let own = |source: &str| (source.to_owned(), true);
+        let given = |source: &str| (source.to_owned(), false);
+        assert_eq!(startup(None, Some(SHIPPED)), [own(SHIPPED)]);
+        assert_eq!(startup(None, None), [own(DEFAULT_PORTABLES)]);
         assert_eq!(
             startup(Some("other.dcl.eth"), Some(SHIPPED)),
-            (vec!["other.dcl.eth".to_owned()], false)
+            [given("other.dcl.eth")]
         );
         assert_eq!(
-            startup(Some(SHIPPED), None),
-            (vec![SHIPPED.to_owned()], false)
+            startup(Some(&format!("{SHIPPED}/;other.dcl.eth")), Some(SHIPPED)),
+            [own(&format!("{SHIPPED}/")), given("other.dcl.eth")]
         );
         assert_eq!(
-            startup(Some(DEFAULT_PORTABLES), None),
-            (vec![DEFAULT_PORTABLES.to_owned()], false)
+            startup(Some(&format!("other.dcl.eth;{DEFAULT_PORTABLES}")), None),
+            [given("other.dcl.eth"), own(DEFAULT_PORTABLES)]
         );
+        // another server's export of a realm of the same name is not the build's
+        assert_eq!(
+            startup(
+                Some("https://elsewhere.example/movement-scene/static/MovementScene"),
+                Some(SHIPPED)
+            ),
+            [given(
+                "https://elsewhere.example/movement-scene/static/MovementScene"
+            )]
+        );
+        assert_eq!(startup(Some(SHIPPED), None), [given(SHIPPED)]);
     }
 
     /// Natively no flag names the shipped set: the binary finds it beside itself. A page still

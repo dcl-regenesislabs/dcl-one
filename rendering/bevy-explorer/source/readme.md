@@ -220,9 +220,10 @@ Console commands:
 - `/live_scenes` marks their scenes `, portable, smart wearable`; `/list_portables` prints every
   entry of `PortableScenes` with its kind (`scene`, `startup` or `smart wearable`), the engine's
   own startup portables included: a debug listing, where `/portables` and the scenes' own
-  `getPortableExperiencesLoaded` hide them. Startup portables a link or a flag names
+  `getPortableExperiencesLoaded` hide them. Other startup portables a link or a flag names
   (`--portables`, `?portables=`) are not the engine's own: listed, stoppable, and paused by a scene
-  that disables portable experiences.
+  that disables portable experiences. The engine's own (the movement scene the build ships, or
+  `movecontroller.dcl.eth`) stay pinned when a link names them.
 
 A scene loaded as a portable experience whose scene.json also declares
 `isPortableExperience: true` can place map pins (`MapPin`); no other scene's pins are read. The

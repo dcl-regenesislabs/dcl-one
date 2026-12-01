@@ -11,31 +11,31 @@ use common::structs::StartupScene;
 use system_api_types::launch_options::{LaunchOptions, MOVEMENT_SCENE_LEFT_OUT};
 
 /// The startup portables, `--portables` / `?portables=` else the set the build ships else the
-/// default set, previewed when `preview`. Only the engine's own, shipped or default, are pinned: a
-/// given set is the player's to see and stop. Warns when a given set leaves out the movement
-/// scene.
+/// default set, previewed when `preview`. Only the engine's own, shipped or default, are pinned,
+/// whichever list names them: any other scene is the player's to see and stop. Warns when a given
+/// set leaves out the movement scene.
 pub fn startup_portables(launch: &LaunchOptions, preview: bool) -> Vec<StartupScene> {
     if launch.leaves_out_movement_scene() {
         warn!("{MOVEMENT_SCENE_LEFT_OUT}");
     }
-    let pinned = launch.engine_picks_portables();
     launch
-        .portable_sources()
-        .map(|source| StartupScene {
+        .startup_portable_sources()
+        .map(|(source, pinned)| StartupScene {
             pinned,
             ..StartupScene::new(source.to_owned(), false, preview)
         })
         .collect()
 }
 
-/// A client run's shipped portables (`bundled_portables`), run when `--portables` is absent: the
-/// movement scene its build ships, the static export `assets/movement-scene/MovementScene` under
-/// the first of `roots` that holds one (`pnpm run export-native` in movement-scene writes it).
-/// Without one the engine's default stands (`DEFAULT_PORTABLES`, the movement scene's world).
-/// The desktop binary and the headless client call it; a scene server runs no startup scenes.
+/// A client run's shipped portables (`bundled_portables`): the movement scene its build ships, the
+/// static export `assets/movement-scene/MovementScene` under the first of `roots` that holds one
+/// (`pnpm run export-native` in movement-scene writes it). They run when `--portables` is absent,
+/// and stay pinned when it names them. Without one the engine's default stands
+/// (`DEFAULT_PORTABLES`, the movement scene's world). The desktop binary and the headless client
+/// call it; a scene server runs no startup scenes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn default_portables(launch: &mut LaunchOptions, roots: impl IntoIterator<Item = PathBuf>) {
-    if launch.portables.is_none() && launch.bundled_portables.is_none() {
+    if launch.bundled_portables.is_none() {
         launch.bundled_portables = bundled_realm(
             roots,
             &Path::new("assets/movement-scene")
@@ -102,14 +102,20 @@ mod tests {
         let shipped = sources(None, &[&empty, &bundled, &later]);
         let world = sources(None, &[&empty]);
         let given = sources(Some("http://127.0.0.1:8000"), &[&bundled]);
-        std::fs::remove_dir_all(&base).unwrap();
-        // the engine's own are pinned, a given one is not
-        assert_eq!(
-            shipped,
-            [(bundled.join(&realm).to_string_lossy().into_owned(), true)]
+        let export = bundled.join(&realm).to_string_lossy().into_owned();
+        let given_with_the_export = sources(
+            Some(&format!("{export};http://127.0.0.1:8000")),
+            &[&bundled],
         );
+        std::fs::remove_dir_all(&base).unwrap();
+        // the engine's own are pinned, whichever list names them; any other is not
+        assert_eq!(shipped, [(export.clone(), true)]);
         assert_eq!(world, [(DEFAULT_PORTABLES.to_owned(), true)]);
         assert_eq!(given, [("http://127.0.0.1:8000".to_owned(), false)]);
+        assert_eq!(
+            given_with_the_export,
+            [(export, true), ("http://127.0.0.1:8000".to_owned(), false)]
+        );
     }
 
     /// The scenes beside the executable come first: an export in the working directory, or at

@@ -136,7 +136,10 @@ mod tests {
     #[test]
     fn a_release_build_searches_only_beside_its_executable() {
         let exe = PathBuf::from("beside-the-executable");
-        assert_eq!(search_roots(Some(exe.clone()), false), [exe.clone()]);
+        assert_eq!(
+            search_roots(Some(exe.clone()), false),
+            std::slice::from_ref(&exe)
+        );
         assert_eq!(
             search_roots(Some(exe.clone()), true),
             [

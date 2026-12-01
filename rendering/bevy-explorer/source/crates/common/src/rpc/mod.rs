@@ -416,6 +416,59 @@ pub enum RpcCall {
     GrantCredits(GrantCreditsRequest),
 }
 
+impl RpcCall {
+    /// Whether this call occupies one IPC reply channel when written by a native host.
+    pub fn carries_reply(&self) -> bool {
+        match self {
+            Self::MovePlayer { response, .. } => response.is_some(),
+            Self::MoveCamera { .. }
+            | Self::SendMessageBus { .. }
+            | Self::PublishSceneTopic { .. }
+            | Self::TestPlan { .. }
+            | Self::TestResult { .. }
+            | Self::TriggerEmote { .. }
+            | Self::StopEmote => false,
+            Self::ChangeRealm { .. }
+            | Self::ExternalUrl { .. }
+            | Self::WalkPlayer { .. }
+            | Self::TeleportPlayer { .. }
+            | Self::SpawnPortable { .. }
+            | Self::KillPortable { .. }
+            | Self::ListPortables { .. }
+            | Self::ExitPortable { .. }
+            | Self::GetUserData { .. }
+            | Self::GetCompactProfiles { .. }
+            | Self::GetConnectedPlayers { .. }
+            | Self::GetPlayersInScene { .. }
+            | Self::OpenNftDialog { .. }
+            | Self::OpenExplorerUi { .. }
+            | Self::SubscribePlayerConnected { .. }
+            | Self::SubscribePlayerDisconnected { .. }
+            | Self::SubscribePlayerEnteredScene { .. }
+            | Self::SubscribePlayerLeftScene { .. }
+            | Self::SubscribeSceneReady { .. }
+            | Self::SubscribePlayerExpression { .. }
+            | Self::SubscribeProfileChanged { .. }
+            | Self::SubscribeRealmChanged { .. }
+            | Self::SubscribePlayerClicked { .. }
+            | Self::SubscribeMessageBus { .. }
+            | Self::SubscribeBinaryBus { .. }
+            | Self::SubscribeSceneTopics { .. }
+            | Self::TestSnapshot(_)
+            | Self::SendAsync { .. }
+            | Self::GetTextureSize { .. }
+            | Self::RequestGenericPermission { .. }
+            | Self::UiFocus { .. }
+            | Self::CopyToClipboard { .. }
+            | Self::SignRequest(_)
+            | Self::ReadFile { .. }
+            | Self::EntityDefinition { .. }
+            | Self::ActiveVideoStreams { .. }
+            | Self::GrantCredits(_) => true,
+        }
+    }
+}
+
 /// A scene asks its authoritative server to pay `recipient` Credits from the Credits program
 /// `program_id` for `outcome_id` (`~system/SceneCredits.grantCredits`). Only an orchestrated headless
 /// server holding the scene's Credits delegation can; anywhere else the answer is `NotAvailable`.

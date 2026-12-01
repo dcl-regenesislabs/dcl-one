@@ -83,9 +83,11 @@ hold up to 1,024 and 64 registrations respectively. Each scene can have at most 
 registrations waiting in ingress. A scene at its limit leaves room for other scenes, and
 tick queues use separate capacity. System API submissions and channel-close notices use
 separate unbounded ingress queues.
-The host serves queued scenes in turn and
-preserves each scene's deferred RPC order. Tick updates proceed while RPCs wait. If a
-channel-free call needs room in a full queue, the host can refuse still-unpublished calls
+The host serves queued scenes in turn and preserves each scene's deferred RPC order. Tick
+frames retain their channel-free RPCs in order and can carry the earliest reply-bearing RPCs
+that fit. The host queues surplus reply-bearing calls separately. Notifications in a tick can
+reach the renderer before an earlier call held in that queue. If a standalone channel-free
+call needs room in a full queue, the host can refuse still-unpublished calls
 in that scene's queue to keep the channel-free call in order. On timeout or queue overflow,
 the host reports overload before dispatch. It discards queued calls whose scene unloads
 or whose caller cancels. An already deferred request can be refused if its scene reaches

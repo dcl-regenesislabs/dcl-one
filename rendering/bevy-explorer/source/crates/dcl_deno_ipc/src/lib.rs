@@ -146,17 +146,35 @@ impl SceneChannels {
         self.scene_limit
     }
 
-    pub fn exceeds_scene_limit(&self, scene: u64, system: bool, count: usize) -> bool {
-        !system && self.open.get(&scene).copied().unwrap_or(0) + count > self.scene_limit
+    fn remaining_for_scene(&self, scene: u64, system: bool) -> usize {
+        if system {
+            usize::MAX
+        } else {
+            self.scene_limit
+                .saturating_sub(self.open.get(&scene).copied().unwrap_or(0))
+        }
     }
 
-    pub fn fits_host(&self, system: bool, count: usize) -> bool {
+    fn remaining_for_host(&self, system: bool) -> usize {
         let limit = if system {
             self.host_limit
         } else {
             self.scene_share
         };
-        count == 0 || self.owners.len() + count <= limit
+        limit.saturating_sub(self.owners.len())
+    }
+
+    pub fn exceeds_scene_limit(&self, scene: u64, system: bool, count: usize) -> bool {
+        count > self.remaining_for_scene(scene, system)
+    }
+
+    pub fn fits_host(&self, system: bool, count: usize) -> bool {
+        count <= self.remaining_for_host(system)
+    }
+
+    pub fn available_replies(&self, scene: u64, system: bool) -> usize {
+        self.remaining_for_scene(scene, system)
+            .min(self.remaining_for_host(system))
     }
 
     pub fn is_published(&self, id: u64) -> bool {

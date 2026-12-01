@@ -408,11 +408,7 @@ async fn submit_call(
                 }
             }
             let fallback = pending.next(|older| {
-                (older.scene == scene).then(|| match deferred_action(older) {
-                    Some(Ready::Cancel) => Ready::Cancel,
-                    Some(Ready::Send) if older.channels.is_empty() => Ready::Send,
-                    _ => Ready::Refuse,
-                })
+                (older.scene == scene).then(|| deferred_action(older).unwrap_or(Ready::Refuse))
             });
             if let Some((older, action)) = fallback {
                 settle_call(stream, older, action).await?;
@@ -528,55 +524,65 @@ async fn scene_ipc_out(
                 .await?;
             }
             SceneResponse::Ok(_, _, _, _, rpc_calls) => {
-                // A scene call has at most one reply channel. Keep the normal tick frame
-                // intact when its calls all fit and cannot overtake any deferred calls.
-                let max_channels = rpc_calls.len();
-                let fits = SCENE_CHANNELS.with_borrow(|channels| {
-                    !channels.exceeds_scene_limit(scene, system, max_channels)
-                        && channels.fits_host(system, max_channels)
-                });
-                if fits
-                    && !pending.contains(scene)
-                    && !pending.has_waiters(system)
-                    && is_scene_active(scene)
-                {
-                    if let Some(frame) = prepare_scene_frame(
-                        &mut stream,
-                        scene_id,
-                        system,
-                        SceneToEngine::SceneResponse(scene_id, response),
-                        max_bytes,
-                    )
-                    .await?
-                    {
-                        publish_call(&mut stream, frame).await?;
-                    }
-                    continue;
+                let active = is_scene_active(scene);
+                if !active {
+                    rpc_calls.clear();
                 }
-                let calls = std::mem::take(rpc_calls);
-                write_scene_frame(
+                let earlier_waiting = pending.contains(scene) || pending.has_waiters(system);
+                let mut available = if active && !earlier_waiting {
+                    SCENE_CHANNELS.with_borrow(|channels| channels.available_replies(scene, system))
+                } else {
+                    0
+                };
+
+                // Keep notifications in the tick to avoid amplifying one tick into many
+                // renderer messages. Retain the earliest reply-bearing calls that fit.
+                let deferred: Vec<_> = rpc_calls
+                    .extract_if(.., |call| {
+                        if !call.carries_reply() {
+                            return false;
+                        }
+                        if available == 0 {
+                            return true;
+                        }
+                        available -= 1;
+                        false
+                    })
+                    .collect();
+                let Some(tick) = prepare_scene_frame(
                     &mut stream,
                     scene_id,
+                    system,
                     SceneToEngine::SceneResponse(scene_id, response),
                     max_bytes,
                 )
-                .await?;
-                if !is_scene_active(scene) {
+                .await?
+                else {
                     continue;
-                }
-                for call in calls {
-                    submit_call(
-                        &mut stream,
-                        &mut pending,
+                };
+                publish_call(&mut stream, tick).await?;
+
+                // Capacity can return while the tick is written. Keep the overflow queued
+                // for round-robin draining instead of sending it as an unbounded burst.
+                for call in deferred {
+                    if !is_scene_active(scene) {
+                        break;
+                    }
+                    let message = SceneToEngine::SceneResponse(
                         scene_id,
-                        system,
-                        SceneToEngine::SceneResponse(
-                            scene_id,
-                            SceneResponse::ImmediateRpcCall(call),
-                        ),
-                        max_bytes,
-                    )
-                    .await?;
+                        SceneResponse::ImmediateRpcCall(call),
+                    );
+                    let frame =
+                        prepare_scene_frame(&mut stream, scene_id, system, message, max_bytes)
+                            .await?;
+                    let Some(call) = frame else {
+                        break;
+                    };
+                    if caller_cancelled(&call) {
+                        remove_endpoints(call.channels, false);
+                    } else if let Err(call) = pending.push(call) {
+                        remove_endpoints(call.channels, true);
+                    }
                 }
             }
             _ => {

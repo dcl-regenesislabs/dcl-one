@@ -219,16 +219,29 @@ async fn deferred_calls_leave_ticks_live_and_follow_engine_acknowledgement() {
         calls
             .push(RpcCall::GetConnectedPlayers { response: sender })
             .unwrap();
+        calls.push(RpcCall::TestPlan { plan: Vec::new() }).unwrap();
+        calls.push(RpcCall::StopEmote).unwrap();
         scene_sx.send((waiting, tick(calls))).await.unwrap();
         scene_sx
             .send((independent, tick(Default::default())))
             .await
             .unwrap();
-        for expected in [waiting, independent] {
-            assert!(matches!(read_message(&mut reader).await,
-                SceneToEngine::SceneResponse(id, SceneResponse::Ok(_, _, _, _, calls))
-                if id == expected && calls.is_empty()));
+        let (renderer, mut delivered) = tokio::sync::mpsc::channel(2);
+        for _ in 0..2 {
+            let SceneToEngine::SceneResponse(id, response) = read_message(&mut reader).await else {
+                panic!("expected a scene response");
+            };
+            renderer.try_send((id, response)).unwrap();
         }
+        assert!(matches!(
+            delivered.try_recv().unwrap(),
+            (id, SceneResponse::Ok(_, _, _, _, calls))
+                if id == waiting && matches!(calls.as_slice(), [RpcCall::TestPlan { .. }, RpcCall::StopEmote])
+        ));
+        assert!(matches!(
+            delivered.try_recv().unwrap(),
+            (id, SceneResponse::Ok(_, _, _, _, calls)) if id == independent && calls.is_empty()
+        ));
 
         acknowledge_close(1, &notify);
         assert!(matches!(read_message(&mut reader).await,

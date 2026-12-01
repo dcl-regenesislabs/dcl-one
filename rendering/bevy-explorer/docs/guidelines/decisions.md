@@ -1478,7 +1478,9 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   size request. An unrelated closed channel keeps its existing return value, such as an empty
   player list or `false`.
   Native subscriptions use bounded registration queues separate from tick responses and reject
-  with overload if their queue is full. A successful receipt confirms the host wrote the
+  with overload if their queue is full. A scene can await registration during startup before
+  it flushes its tick buffer, so registration needs a path that proceeds before the flush.
+  A successful receipt confirms the host wrote the
   registration to the pipe. Renderer validation, delivery through the renderer's bounded
   queue, and event delivery follow separately. Per-scene hosts wait for space in the renderer
   queue. Shared placement uses nonblocking delivery. A closed response before receipt
@@ -1491,9 +1493,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   For `SceneCredits.grantCredits`, refusal before dispatch raises the overload error. If a
   dispatched payment loses its reply, the API still returns `Unavailable`. The payment may
   have gone through, so retry the same program, recipient, and outcome ID.
-  Deferred RPCs stay in order within a scene's pending lane. Tick data can advance independently,
-  and a native subscription submitted directly to the writer can arrive ahead of an RPC that has
-  yet to leave the scene's tick buffer. See [security.md](security.md) for the host guarantees.
+  Deferred RPCs stay in order within a scene's pending lane. Tick data and channel-free calls
+  can advance while earlier reply-bearing calls wait. Keeping those calls in the tick prevents
+  one response from becoming a burst of renderer messages. A native subscription can arrive
+  ahead of an RPC still in the scene's tick buffer. See [security.md](security.md) for limits.
 
 - **Fog does not hide the loading edge.** The fog is the sky preset's: one exponential density
   (0.0005 per metre) and a colour by time of day, as the Unity client renders it. It does not

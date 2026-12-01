@@ -55,6 +55,7 @@ import { registerMapPins } from './domains/mapPins'
 import { registerPortables } from './domains/portables'
 import { registerWorldAccess } from './domains/worldAccess'
 import { registerItemPurchase } from './domains/itemPurchase'
+import { registerShopRequest } from './domains/shopRequest'
 import { registerPlatformBan } from './domains/platformBan'
 import { registerAutoGraphics } from './domains/autoGraphics'
 import { registerEditor } from './domains/editor'
@@ -109,6 +110,7 @@ export function main(): void {
     registerMapPins(ctx)
     registerWorldAccess(ctx)
     registerItemPurchase(ctx)
+    registerShopRequest(ctx)
     registerPlatformBan(ctx)
     registerAutoGraphics(ctx)
     registerEditor(ctx)

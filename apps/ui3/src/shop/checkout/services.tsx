@@ -10,8 +10,7 @@ import { type OfferFetcher } from "@shop/cart/revalidate";
 import { shopCart, type CartStore } from "../cart/store";
 import { shopChainReader, type ChainReader } from "./chain/rpc";
 import { pageLocks } from "./lib/web-lock";
-import { liveResolvers, type SettlementResolvers } from "./purchase/cart";
-import type { RailContext } from "./purchase/rail";
+import { liveResolvers, type SettlementResolvers, type ReceiptWaitOptions } from "@shop/checkout/settlement-resolvers";
 import { shopClient } from "../api/host";
 
 export type ShopServices = {
@@ -24,7 +23,7 @@ export type ShopServices = {
   relayerUrl?: string;
   fetchImpl?: typeof fetch;
   gasless?: boolean;
-  wait?: RailContext["wait"];
+  wait?: ReceiptWaitOptions;
   /** Leaves the page for Stripe or a card provider. The Explorer opens its own browser instead. */
   openExternal: (url: string) => void;
   /** Signs the credits balance stream; without one the balance polls while credits are held. */

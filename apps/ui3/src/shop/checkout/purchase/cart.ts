@@ -7,6 +7,9 @@
 // silently charged; a line whose settlement this cart cannot build (a NAME registration, a rental, a
 // legacy order: single-asset calls) is `unsupported` and finishes on its own page.
 
+import { itemIdOf, type SettlementResolvers } from "@shop/checkout/settlement-resolvers";
+export { liveResolvers } from "@shop/checkout/settlement-resolvers";
+export type { TradeResolver, StoreResolver, CouponResolver, SettlementResolvers } from "@shop/checkout/settlement-resolvers";
 import { type ShopClient } from "@shop/api/shop";
 import type { CreditLineRequest } from "@shop/api/types";
 import { tokenRefId } from "@shop/model/asset";
@@ -15,7 +18,7 @@ import { offerQuote, offerSettlementKey, type CartLine, type PurchaseOffer } fro
 import type { PaymentMethod, Quote, Session } from "@shop/model/settlement";
 import { presentPayment } from "@shop/payment/present";
 import { lineUnits } from "@shop/cart/partition";
-import { fetchStoreMintState, isTradeNotFound, resolveLiveCoupon, resolveLiveTrade, usdWeiToCents } from "../lib/api";
+import { fetchStoreMintState, isTradeNotFound, resolveLiveTrade, usdWeiToCents } from "@shop/checkout/lib/api";
 import { getCouponManagerForTrade, getMarketplaceForTrade } from "../lib/marketplace";
 import { isOwnTrade } from "@shop/checkout/lib/ownership";
 import { ASSET_TYPE, type ListingCoupon, type SignedTrade } from "./encoding";
@@ -67,10 +70,6 @@ export function classifyStoreMint(state: { priceWei: string; available: number }
   } catch {
     return "unavailable";
   }
-}
-
-function itemIdOf(line: CartLine): string | null {
-  return line.asset.token.kind === "item" ? line.asset.token.itemId : null;
 }
 
 /** A line's availability through the same resolvers checkout uses. Network failures propagate (stay optimistic). */
@@ -179,23 +178,7 @@ export function couponForTrade(coupon: ListingCoupon | undefined, trade: SignedT
   return sent.length > 0 && sent.every((a) => Number(a.assetType) === ASSET_TYPE.COLLECTION_ITEM) ? coupon : undefined;
 }
 
-export type TradeResolver = (line: CartLine) => Promise<SignedTrade | null>;
-export type StoreResolver = (line: CartLine) => Promise<{ priceWei: string; available: number } | null>;
-export type CouponResolver = (line: CartLine) => Promise<ListingCoupon | undefined>;
 
-export type SettlementResolvers = { trade: TradeResolver; store: StoreResolver; coupon?: CouponResolver };
-
-/** The live resolvers over the one client. */
-export function liveResolvers(client: ShopClient = shopClient()): SettlementResolvers {
-  return {
-    trade: (line) => resolveLiveTrade({ tradeId: line.listing.tradeId, contractAddress: line.asset.contract, itemId: itemIdOf(line) }, client),
-    store: async (line) => {
-      const itemId = itemIdOf(line);
-      return itemId ? fetchStoreMintState(line.asset.contract, itemId, client) : null;
-    },
-    coupon: (line) => resolveLiveCoupon({ contractAddress: line.asset.contract, itemId: itemIdOf(line) }, client),
-  };
-}
 
 /** Why a line cannot be charged now. */
 export type LineUnbuyable = "gone" | "own" | "no-price" | "stale" | "unsupported";

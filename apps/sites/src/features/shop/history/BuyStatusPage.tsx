@@ -10,7 +10,7 @@ import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { settlementChainId } from "@ui/shop/checkout/chain/config";
 import { SHOP_QUERY_KEYS } from "@ui/shop/checkout/lib/after-purchase";
-import { fetchAssetDisplay } from "@ui/shop/checkout/lib/api";
+import { fetchAssetDisplay } from "@shop/checkout/lib/api";
 import { showsWalletConfirmations } from "@ui/shop/checkout/lib/wallet-kind";
 import { EnsureQueryClient, useShopServices } from "@ui/shop/checkout/services";
 import { myItemsRouteFor } from "@shop/discovery/lib/routes";

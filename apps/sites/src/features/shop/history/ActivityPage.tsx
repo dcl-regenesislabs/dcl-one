@@ -18,7 +18,7 @@ import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { SHOP_QUERY_KEYS } from "@ui/shop/checkout/lib/after-purchase";
 import { fetchUserActivity, fetchUserSales } from "@shop/market/activityReads";
-import { fetchAssetDisplay, fetchTradeDisplay } from "@ui/shop/checkout/lib/api";
+import { fetchAssetDisplay, fetchTradeDisplay } from "@shop/checkout/lib/api";
 import { formatAmount } from "@shop/checkout/lib/currency";
 import { EnsureQueryClient, useShopServices } from "@ui/shop/checkout/services";
 import { creditOrderPill, fetchUserCreditOrders, fetchUserPurchases, resumeCreditOrder, type CreditOrder } from "@shop/credits/credits";

@@ -3,6 +3,7 @@
 // ethers Signer and read the session from a zustand store; here it is one explicit value, so a rail
 // can run in the Explorer, in sites, or against fakes in a test with the same code.
 
+import type { ReceiptWaitOptions } from "@shop/checkout/settlement-resolvers";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ShopClient } from "@shop/api/shop";
 import type { WalletKind } from "../../wallet/session";
@@ -34,5 +35,5 @@ export type RailContext = {
    */
   live?: () => boolean;
   /** Receipt/nonce wait tuning, for tests. */
-  wait?: { timeoutMs?: number; pollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> };
+  wait?: ReceiptWaitOptions;
 };

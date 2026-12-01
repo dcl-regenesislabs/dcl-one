@@ -19,7 +19,7 @@ import { useBalance, useManaBalance } from "@ui/shop/credits/hooks";
 import { bindTopUpReturn, stashTopUpReturn } from "@ui/shop/credits/returns";
 import { settlementChainId } from "@ui/shop/checkout/chain/config";
 import { stashResumeIntent, takeResumeIntent } from "@web-core/shop-auth-return";
-import { invalidateAfterPurchase } from "@ui/shop/checkout/lib/after-purchase";
+import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
 import { setAuthorization, type ShopAuthorization } from "@ui/shop/checkout/lib/authorizations";
 import { RESUME_CART_KEY, reviewCart, type CartReview, type ResolvedLine } from "@ui/shop/checkout/purchase/cart";
 import { releaseAuthorizing, resumeCheckout, runGroups, watchGroup, type ApprovalRequest, type CheckoutDeps, type GroupResult } from "@ui/shop/checkout/purchase/executor";

@@ -9,7 +9,7 @@ import { encodeFunctionData, type Abi } from "viem";
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import type { ChainId } from "@shop/model/chain";
-import { isUserRejection, requireChain } from "@shop/checkout/chain/network";
+import { isUserRejection, requireChain } from "@shop/checkout/chain/wallet-network";
 import { rpc } from "./rpc";
 
 export class TxRevertedError extends Error {

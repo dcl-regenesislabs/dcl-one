@@ -11,7 +11,7 @@ import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { chainLabel, isPolygon } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { isWrongNetworkError } from "@shop/checkout/chain/network";
+import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import { dataUnavailable } from "@shop/market/lib/api";
 import { declined, isTxPending, isTxReverted } from "@ui/shop/market/lib/tx";
 import "../market.css";

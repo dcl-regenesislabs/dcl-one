@@ -19,7 +19,7 @@ import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardEligibility, cardPrice } from "@shop/discovery/cardPrice";
 import { assetOf, cartInputFor } from "@ui/shop/discovery/components/AssetCard";
 
-import PriceTag from "@ui/shop/discovery/components/PriceTag";
+import { ShopCataloguePrice as PriceTag } from "@dcl/one-ui";
 import { indexUnavailable } from "@shop/discovery/freshness";
 import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useSeo } from "../catalogue-document";

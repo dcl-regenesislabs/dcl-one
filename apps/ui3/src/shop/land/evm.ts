@@ -10,7 +10,7 @@ import { encodeFunctionData, erc20Abi, parseAbi, type Abi, type Hex } from "viem
 
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import { catalystBase } from "@web-core/catalyst/client";
-import { requireChain } from "@shop/checkout/chain/network";
+import { requireChain } from "@shop/checkout/chain/wallet-network";
 import { readContract, type ChainReader } from "@shop/land/read";
 
 export { readContract };

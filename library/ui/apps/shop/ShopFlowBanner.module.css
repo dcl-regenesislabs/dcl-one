@@ -1,0 +1,50 @@
+@layer dcl.components {
+  .root {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--line, var(--dcl-border-default));
+    border-left: 3px solid var(--info, var(--dcl-feedback-info));
+    border-radius: var(--r-control, var(--dcl-radius-md));
+    background: var(--fill-2, var(--dcl-bg-hover));
+    color: var(--text, var(--dcl-text-primary));
+    font-size: var(--fs-13, 13px);
+    line-height: 1.45;
+  }
+
+  .root[data-tone='warning'],
+  .root[data-tone='outage'] {
+    border-left-color: var(--warning, var(--dcl-feedback-warning));
+  }
+
+  .root[data-tone='error'] {
+    border-left-color: var(--error, var(--dcl-feedback-error));
+  }
+
+  .root[data-tone='success'] {
+    border-left-color: var(--success, var(--dcl-feedback-success));
+  }
+
+  .body {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 240px;
+  }
+
+  .title {
+    margin: 0;
+    font-weight: 700;
+  }
+
+  .text p {
+    margin: 0;
+  }
+
+  .text {
+    color: var(--ink-85, var(--dcl-text-secondary));
+  }
+}

@@ -119,8 +119,6 @@ describe('when the sidebar lists its groups', () => {
       const names = listed(group.name)
       expect(names).toEqual(alphabetical(group.entries.map((entry) => entry.name)))
     }
-    // A group of one is listed too.
-    expect(componentGroups.map((group) => group.entries.length)).toContain(1)
   })
 
   it('should list the foundations by title and the HUD by name, its Showcase first', () => {

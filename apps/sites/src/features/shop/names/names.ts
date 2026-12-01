@@ -24,7 +24,7 @@ import { type ShopClient } from "@shop/api/shop";
 import type { AuthorizedCredit, CreditAuthorization } from "@shop/api/types";
 import { CHAIN, type ChainId } from "@shop/model/chain";
 import { manaUsdCentsCeil, type ManaUsdRate, type ManaWei, type UsdCents } from "@shop/model/money";
-import { requireChain } from "@shop/checkout/chain/network";
+import { requireChain } from "@shop/checkout/chain/wallet-network";
 import { requireContracts } from "@ui/shop/checkout/chain/contracts";
 import { isGaslessUnavailable, relayMetaTransaction } from "@ui/shop/checkout/chain/metatx";
 import { shopChainReader, type ChainReader as ShopChainReader } from "@ui/shop/checkout/chain/rpc";

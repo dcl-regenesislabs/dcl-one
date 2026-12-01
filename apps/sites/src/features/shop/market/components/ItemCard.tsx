@@ -7,14 +7,13 @@ import { ShopRouteLink } from "../../components/ShopRouteLink";
 import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase, ShopGlyph as Icon } from "@dcl/one-ui";
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
-import { CreditsAmount } from "@ui/shop/discovery/components/PriceTag";
+import { ShopCatalogueCreditsAmount as CreditsAmount } from "@dcl/one-ui";
 import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
 import { categoryIcon } from "@ui/shop/discovery/lib/itemIcons";
 import { shopPath } from "@shop/route-pages";
 import type { FavoriteItem } from "@shop/market/lib/catalog";
 import "@ui/shop/discovery/components/assetcard.css";
-import "@ui/shop/discovery/components/pricetag.css";
 import "../pages/shopfavorites.css";
 
 function itemPrice(item: Pick<FavoriteItem, "isOnSale" | "priceCredits">) {

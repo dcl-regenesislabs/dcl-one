@@ -27,7 +27,7 @@ import { BOOK, creatorOrder, storeMint } from "@shop/payment/fixtures";
 import type { ManaWei } from "@shop/model/money";
 import type { PurchaseOffer } from "@shop/model/purchase";
 import { ASSET_TYPE } from "../../checkout/purchase/encoding";
-import { SHOP_QUERY_KEYS } from "../../checkout/lib/after-purchase";
+import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { readSplitHold, readSplitHoldRecord, SPLIT_EXPIRY_CONFIRM_MS, SPLIT_HOLD_MS, splitHoldLine, type SplitHold } from "../../checkout/purchase/splitHold";
 import { splitEnvelope, type SplitSale } from "../../checkout/purchase/splitEvidence";
 import CombinedBuy from "./CombinedBuy";

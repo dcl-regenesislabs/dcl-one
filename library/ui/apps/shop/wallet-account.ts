@@ -3,7 +3,7 @@ import { createElement, useMemo, useSyncExternalStore, type ReactNode, createCon
 import { shopSession, type ShopWalletHost } from "./session";
 import { SIGNED_OUT, sessionAccount, type Session } from "@shop/model/settlement";
 import type { Eip1193Provider } from "../../../web-core/auth/eip1193";
-import { isUserRejection, readChainId, requestChainSwitch } from "@shop/checkout/chain/network";
+import { isUserRejection, readChainId, requestChainSwitch } from "@shop/checkout/chain/wallet-network";
 import { subscribeWallet } from "../../../web-core/auth/wallet-events";
 
 import { pageLocalStorage, pageSessionStorage } from "../../../web-core/pageStorage";

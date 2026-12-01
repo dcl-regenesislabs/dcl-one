@@ -27,10 +27,10 @@ import {
   setAuthorization,
   type ShopAuthorizationDescriptor,
 } from "@ui/shop/checkout/lib/authorizations";
-import { friendlyError, isRejection } from "@ui/shop/checkout/lib/errors";
-import { isWrongNetworkError } from "@ui/shop/checkout/lib/network";
-import { showsWalletConfirmations } from "@ui/shop/checkout/lib/wallet-kind";
-import FlowBanner from "@ui/shop/checkout/components/FlowBanner";
+import { friendlyError, isRejection } from "@shop/checkout/lib/errors";
+import { isWrongNetworkError } from "@shop/checkout/chain/wallet-network";
+import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
+import { ShopFlowBanner as FlowBanner } from "@dcl/one-ui";
 import Blockie from "@ui/shop/checkout/settings/Blockie";
 import { EnsureQueryClient, useShopServices } from "./services";
 import "./settingspage.css";

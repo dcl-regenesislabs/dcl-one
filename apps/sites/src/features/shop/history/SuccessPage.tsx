@@ -9,7 +9,7 @@ import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { explorerTxUrl } from "@shop/checkout/chain/explorer";
 import { CreatorBadge } from "../discovery/components/Hero";
 import { myItemsRouteFor } from "@shop/discovery/lib/routes";
-import { showsWalletConfirmations } from "@ui/shop/checkout/lib/wallet-kind";
+import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 import { EnsureQueryClient } from "../checkout/services";
 import { isIapMode } from "@ui/shop/credits/iap";
 import { backpackDeepLink, jumpUrl } from "../detail/lib/jump";

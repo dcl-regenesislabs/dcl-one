@@ -12,7 +12,7 @@ import { CHAIN } from "@shop/model/chain";
 import { manaFromWhole } from "@shop/model/money";
 import { presentPayment } from "@shop/payment/present";
 import { BOOK, parcelResale, rental, SIGNED_OUT, web2 } from "@shop/payment/fixtures";
-import { readChainId, requestChainSwitch, requireChain, WrongNetworkError } from "@shop/checkout/chain/network";
+import { readChainId, requestChainSwitch, requireChain, WrongNetworkError } from "@shop/checkout/chain/wallet-network";
 import ManaGuidance from "./ManaGuidance";
 import { shopSession } from "./session";
 

@@ -27,7 +27,7 @@ import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { DetailCollection, DetailCreator } from "@ui/shop/detail/components/DetailBadges";
 
 import Rail from "@/features/shop/discovery/components/Rail";
-import SaleTag from "@ui/shop/discovery/components/SaleTag";
+import { ShopSaleTag as SaleTag } from "@dcl/one-ui";
 import SuggestedForYouRow, { RAIL_SIZE as SUGGESTED_RAIL_SIZE, useSuggestedForYou } from "@/features/shop/discovery/components/SuggestedForYouRow";
 import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 import { indexUnavailable } from "@shop/discovery/freshness";

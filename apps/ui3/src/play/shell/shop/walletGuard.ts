@@ -32,7 +32,7 @@ import { chainIdSalt, DOMAIN_TYPE, metaTxType } from '../../../shop/checkout/cha
 import { RefusedBeforeWallet } from '../../../shop/checkout/chain/wallet'
 import { ASSET_TYPE } from '../../../shop/checkout/purchase/encoding'
 import type { ChainId } from '@shop/model/chain'
-import { AMOY_ADD_PARAMS } from '@shop/checkout/chain/network'
+import { AMOY_ADD_PARAMS } from '@shop/checkout/chain/wallet-network'
 import type { TrustedManager } from './config'
 
 /**

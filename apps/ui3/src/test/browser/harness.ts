@@ -1,5 +1,8 @@
 // The *.browser.test files drive Chrome or Chromium over the DevTools protocol, on a page that Vite serves from an
 // entry in this folder: jsdom has no top layer, no focus return and no input that reaches the browser as input.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, loadConfigFromFile, type ViteDevServer } from "vite";
 import { findBrowser, openSession } from "../../../../../library/ui/figma/review/scripts/capture-browser.mjs";
@@ -30,6 +33,7 @@ type PageOptions = {
  * window. Give `open` to beforeAll and `close` to afterAll.
  */
 export function browserPage(entry: string, { aliases = false, dedupe = [], prebundle = [] }: PageOptions = {}) {
+  let cacheDir: string | undefined;
   let server: ViteDevServer | undefined;
   let session: Awaited<ReturnType<typeof openSession>> | undefined;
 
@@ -63,7 +67,10 @@ export function browserPage(entry: string, { aliases = false, dedupe = [], prebu
       const ui3 = aliases
         ? await loadConfigFromFile({ command: "serve", mode: "development" }, fileURLToPath(new URL("../../../vitest.config.ts", import.meta.url)))
         : null;
+      // Each fixture starts a Vite server and can prebundle a different dependency set.
+      cacheDir = await mkdtemp(join(tmpdir(), "ui3-browser-vite-"));
       server = await createServer({
+        cacheDir,
         configFile: false,
         root: fileURLToPath(new URL("../../..", import.meta.url)),
         appType: "custom",
@@ -85,7 +92,11 @@ export function browserPage(entry: string, { aliases = false, dedupe = [], prebu
       try {
         await session?.close();
       } finally {
-        await server?.close();
+        try {
+          await server?.close();
+        } finally {
+          if (cacheDir) await rm(cacheDir, { recursive: true, force: true });
+        }
       }
     },
   };

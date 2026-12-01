@@ -6,7 +6,7 @@
 
 import { CHAIN, chainLabel } from "../../model/chain";
 
-type WalletProvider = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
+type WalletRequests = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
 
 export const USER_REJECTED = 4001;
 const UNKNOWN_CHAIN = 4902;
@@ -41,7 +41,7 @@ export function isUserRejection(e: unknown): boolean {
 }
 
 /** The chain the wallet is on right now (`eth_chainId`, never a cached network). Throws on a bad answer. */
-export async function readChainId(provider: WalletProvider): Promise<number> {
+export async function readChainId(provider: WalletRequests): Promise<number> {
   const raw = (await provider.request({ method: "eth_chainId" })) as string | number;
   const parsed = typeof raw === "string" ? Number.parseInt(raw, 16) : Number(raw);
   if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new Error(`Wallet answered eth_chainId with an unusable value: ${String(raw)}`);
@@ -49,13 +49,13 @@ export async function readChainId(provider: WalletProvider): Promise<number> {
 }
 
 /** Refuses to continue unless the wallet is already on `chainId`. Never prompts, never switches. */
-export async function requireChain(provider: WalletProvider, chainId: number): Promise<void> {
+export async function requireChain(provider: WalletRequests, chainId: number): Promise<void> {
   const current = await readChainId(provider);
   if (current !== chainId) throw new WrongNetworkError(current, chainId);
 }
 
 /** Asks the wallet to change networks. Call ONLY from the buyer's click. */
-export async function requestChainSwitch(provider: WalletProvider, chainId: number): Promise<void> {
+export async function requestChainSwitch(provider: WalletRequests, chainId: number): Promise<void> {
   try {
     await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: `0x${chainId.toString(16)}` }] });
   } catch (e) {
@@ -65,4 +65,17 @@ export async function requestChainSwitch(provider: WalletProvider, chainId: numb
     }
     throw e;
   }
+}
+
+/**
+ * Did the WALLET refuse the request as unauthorized (-32006 / 4100, or an HTTP 401 inside a provider
+ * error)? Never a contract problem, though providers dress it up as a revert. Matched on codes only,
+ * walking the nested errors wallets stack up; a message match would also catch our own API's 401s.
+ */
+export function isWalletUnauthorizedError(e: unknown, depth = 0): boolean {
+  if (!e || typeof e !== "object" || depth > 4) return false;
+  const err = e as { code?: unknown; data?: { httpStatus?: number }; error?: unknown; cause?: unknown };
+  if (err.code === -32006 || err.code === 4100) return true;
+  if (err.data?.httpStatus === 401) return true;
+  return isWalletUnauthorizedError(err.error, depth + 1) || isWalletUnauthorizedError(err.cause, depth + 1);
 }

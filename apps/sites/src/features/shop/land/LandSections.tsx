@@ -11,7 +11,7 @@ import { shortAddress } from "@shop/model/address";
 import type { ShopClient } from "@shop/api/shop";
 import { nodeMapImage } from "@web-core/thumbnail";
 import { landData, landParcels } from "@shop/land/api";
-import { isEstateListingAffectedByUpgrade } from "@ui/shop/land/estate";
+import { isEstateListingAffectedByUpgrade } from "@shop/land/estate";
 import { dateText, epochMs, Mana } from "./format";
 import LandMap from "./LandMap";
 import MapGridAge from "./MapGridAge";

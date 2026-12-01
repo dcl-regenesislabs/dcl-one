@@ -3,9 +3,8 @@
 // listing and availability, the buyer's holdings and history. `item` scopes the per-item keys when
 // exactly one thing was bought; a basket invalidates them broadly.
 
-import type { QueryClient } from "@tanstack/react-query";
-import { MANA_BALANCE_QUERY_KEY } from "@shop/credits/mana-balance-query";
-import { CREDITS_BALANCE_QUERY_KEY } from "@shop/credits/balance-query";
+import { MANA_BALANCE_QUERY_KEY } from "../../credits/mana-balance-query";
+import { CREDITS_BALANCE_QUERY_KEY } from "../../credits/balance-query";
 
 export const SHOP_QUERY_KEYS = {
   balance: CREDITS_BALANCE_QUERY_KEY,
@@ -15,7 +14,9 @@ export const SHOP_QUERY_KEYS = {
   activity: "shop-activity",
 } as const;
 
-export function invalidateAfterPurchase(qc: QueryClient, item?: { contractAddress: string; tokenId?: string; itemId?: string | null }): void {
+type ShopQueryInvalidator = { invalidateQueries(options: { queryKey: readonly unknown[] }): unknown };
+
+export function invalidateAfterPurchase(qc: ShopQueryInvalidator, item?: { contractAddress: string; tokenId?: string; itemId?: string | null }): void {
   const scoped = (key: string, ...parts: (string | null | undefined)[]) => void qc.invalidateQueries({ queryKey: item ? [key, ...parts] : [key] });
   void qc.invalidateQueries({ queryKey: [SHOP_QUERY_KEYS.balance] });
   void qc.invalidateQueries({ queryKey: [SHOP_QUERY_KEYS.manaBalance] });

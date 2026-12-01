@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { shopCampaignQuery } from "./shop-campaign";
+import { campaignHero, shopCampaignQuery, type Campaign } from "./shop-campaign";
 
 const [, fetchCampaign] = shopCampaignQuery;
 const config = { url: "https://cms.example", spaceId: "shop", environment: "live", adminEntryId: "home" };
@@ -31,5 +31,29 @@ describe("the campaign shown in Shop navigation", () => {
     for (const locale of ["en-US", "es"]) {
       expect(fetch).toHaveBeenCalledWith(`https://cms.example/spaces/shop/environments/live/entries/home/?locale=${locale}`, { signal });
     }
+  });
+});
+
+describe("a seasonal campaign banner", () => {
+  const asset = { sys: { type: "Link", linkType: "Asset", id: "art" } } as const;
+  const campaign: Campaign = {
+    name: "Winter", mainTag: "winter", tags: ["winter"], collections: [], items: [], tabName: null,
+    assets: { art: { sys: { id: "art" }, fields: { title: {}, description: {}, file: { "en-US": { url: "//images.example/art" } } } } },
+    banners: { hero: { id: "hero", desktopTitle: { "en-US": "Winter" }, mobileTitle: {}, desktopText: {}, mobileText: {},
+      showButton: { "en-US": true }, buttonLink: { "en-US": "/shop/items" }, buttonsText: { "en-US": "Browse" },
+      fullSizeBackground: { "en-US": asset }, mobileBackground: {} } }
+  };
+
+  it("falls back to the desktop art and default locale when mobile content is absent", () => {
+    expect(campaignHero(campaign, "hero", "es")).toMatchObject({
+      title: "Winter", desktopImage: "https://images.example/art", mobileImage: "https://images.example/art",
+      cta: { href: "/shop/items", label: "Browse" }
+    });
+  });
+
+  it("omits slots that have neither a title nor usable art", () => {
+    expect(campaignHero(null, "hero")).toBeNull();
+    expect(campaignHero(campaign, "missing")).toBeNull();
+    expect(campaignHero({ ...campaign, assets: {}, banners: { hero: { ...campaign.banners.hero!, desktopTitle: {} } } }, "hero")).toBeNull();
   });
 });

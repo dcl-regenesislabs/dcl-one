@@ -16,7 +16,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 0))
+const settle = () => new Promise<void>((r) => setTimeout(r, 0))
 
 afterEach(() => invalidateShopQueries())
 

@@ -90,7 +90,7 @@ export function ShopOutfitItemPicker({
               selected={choice.selected}
               selectDisabled={choice.disabled}
               onSelect={choice.onSelect}
-              data-testid="outfit-picker-item"
+              selectTestId="outfit-picker-item"
             />
           ))}
         </div>

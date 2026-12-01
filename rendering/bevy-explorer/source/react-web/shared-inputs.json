@@ -12556,7 +12556,7 @@
     },
     {
       "path": "library/shop/discovery/queryCache.ts",
-      "sha256": "71ca989d367fdbe1694e10232665a810f66b8818b9b26bb9e1287e57424a7f26"
+      "sha256": "55fce2dce1c1e2f1690e48278dd3bf40a6dbe5e04581bb6b85c8bd37f4f79a6a"
     },
     {
       "path": "library/shop/land/atlas.ts",
@@ -16556,7 +16556,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopOutfitItemPicker.tsx",
-      "sha256": "766ba7b77486d359a4a9efcc69aac74ddb52ab71cd0edf640bfe8b1487908561"
+      "sha256": "42f876fe15776ce74ceb4c97b7e7d705b7e1f30be2ef15ff849ad29c10641e67"
     },
     {
       "path": "library/ui/apps/shop/ShopOutfitStudioList.module.css",
@@ -16656,7 +16656,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "fc259403a079328f54da40e9d7d5eea047ab584218e70b0deadadaf50db01ffb"
+      "sha256": "7c442ef5d8cca6f8f9c298584a0c955af61df135f43882d031919ffc9cea0c49"
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameArt.module.css",
@@ -16672,7 +16672,7 @@
     },
     {
       "path": "library/ui/apps/shop/useShopQuery.ts",
-      "sha256": "efa99cb77ed7cf6f5b19b15f4db1f6afa8fc442dd93a99d2711f0a0b3c287707"
+      "sha256": "1012eb07d40728fd3d7687ce57c57910d50973288b294aabd8f18f07497b5ea0"
     },
     {
       "path": "library/ui/apps/sites/CopyAddress.module.css",
@@ -18756,7 +18756,7 @@
     },
     {
       "path": "library/ui/components/ParcelAtlas/ParcelAtlas.module.css",
-      "sha256": "7eddbbdeaffa2f476ffe0b9d1500d6da9c080599dfb1e78d1bb58016290277ff"
+      "sha256": "f219c0f378a3c77a31cb88ca77cf29ec2aee63d380f2c9efdf642614bb68d021"
     },
     {
       "path": "library/ui/components/ParcelAtlas/ParcelAtlas.tsx",
@@ -18824,11 +18824,11 @@
     },
     {
       "path": "library/ui/components/ShopCard/ShopCard.module.css",
-      "sha256": "3f1fb58200f263987c1e4a34da712bb6a52236a767a3faf5e095aa1a4e79bc20"
+      "sha256": "71b3c76ecfdb3384633ddc9c1e8334f5a5a0954abfbc4d139fa625aa115b8c53"
     },
     {
       "path": "library/ui/components/ShopCard/ShopCard.tsx",
-      "sha256": "997ef06fb4bdff9d04dff1a697bd002f00650132fa4d88c30500556971325481"
+      "sha256": "311c380fc5a41a546aabceff453bd6e405cbcf9d6fcf1acc4169fe629897b3ab"
     },
     {
       "path": "library/ui/components/Skeleton/Skeleton.module.css",

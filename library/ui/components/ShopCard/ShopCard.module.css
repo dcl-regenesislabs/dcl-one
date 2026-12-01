@@ -82,12 +82,12 @@
 
   .card:hover::after,
   .card:has(:focus-visible)::after,
-  .card[data-disabled] {
-    opacity: 0.5;
-  }
-
   .selected::after {
     opacity: 1;
+  }
+
+  .card[data-disabled] {
+    opacity: 0.5;
   }
 
   /* The whole card opens or selects for the pointer; the name (the keyboard's and assistive
@@ -453,6 +453,10 @@
 
     .catalogue[data-compact] .info > * {
       grid-column: 1 / -1;
+    }
+
+    .catalogue[data-compact] .creator {
+      opacity: 1;
     }
 
     .catalogue[data-compact] .meta {

@@ -4,7 +4,7 @@
 
 import { useEffect, useState, type MouseEvent } from "react";
 import { Link } from "react-router";
-import { rarityDescription } from "@shop/discovery/lib/rarity";
+import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { ShopCard, ShopCardFavorite, ShopCreatorBadge, useShopQuery, useThumbnailPublicBase } from "@dcl/one-ui";
 
 import { CardLink, DetailItem } from "./CardLink";
@@ -288,6 +288,7 @@ export default function AssetCard({ item, mode = "shop", source = "grid", positi
           )
         }
         rarity={item.rarity}
+        rarityLabel={rarityLabel(item.rarity)}
         rarityDescription={rarityDescription(item.rarity)}
         badges={
           <>

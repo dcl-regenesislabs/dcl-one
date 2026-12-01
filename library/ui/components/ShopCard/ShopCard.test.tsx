@@ -39,6 +39,12 @@ describe('ShopCard', () => {
     })
   })
 
+  it('tints mixed-case feed values and uses the supplied rarity label', () => {
+    setup({ rarity: 'Epic', rarityLabel: 'Épico' })
+    expect(screen.getByRole('article')).toHaveAttribute('data-rarity', 'epic')
+    expect(screen.getByText('Épico')).toBeVisible()
+  })
+
   it('exposes the catalogue title, slots and host attributes without duplicating artwork or creators', () => {
     setup({
       variant: 'catalogue',

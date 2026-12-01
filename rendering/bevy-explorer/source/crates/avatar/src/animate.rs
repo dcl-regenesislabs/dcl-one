@@ -1496,33 +1496,48 @@ impl ScenePreloads<'_, '_> {
 
     /// The props of the loaded GLBs that `scenes` preload, by scene and content hash: the GLBs of
     /// an emote with an animated prop (a prop scene and a clip named for the prop, which
-    /// `resolve_playback` plays), up to `PRELOADED_PROPS_PER_SCENE` of each scene. An animated
-    /// model with no prop clip, a door or a character, gets none.
+    /// `resolve_playback` plays), the first `PRELOADED_PROPS_PER_SCENE` of each scene by content
+    /// hash. A GLB still loading holds its place, and one preloaded twice takes one, so a load or
+    /// a preload of a later GLB leaves the copies made as they are. An animated model with no prop
+    /// clip, a door or a character, gets none and holds no place once loaded.
     fn props(&self, scenes: &HashSet<Entity>) -> HashMap<(String, String), Handle<Scene>> {
-        let mut per_scene: HashMap<&str, usize> = HashMap::new();
-        let mut props = HashMap::new();
+        // each scene's places by content hash: the prop, or `None` while the GLB loads
+        let mut per_scene: HashMap<&str, std::collections::BTreeMap<&str, Option<Handle<Scene>>>> =
+            HashMap::new();
         for preload in &self.preloads {
             if !self.in_scenes(scenes, preload) {
                 continue;
             }
-            let Some(gltf) = self.gltfs.get(preload.handle.id()) else {
-                continue;
+            let prop = match self.gltfs.get(preload.handle.id()) {
+                None => None,
+                Some(gltf) => match (Emote::prop_scene_of(gltf), Emote::prop_anim_of(gltf)) {
+                    (Some(scene), Some(_)) => Some(scene),
+                    _ => continue,
+                },
             };
-            let (Some(scene), Some(_)) = (Emote::prop_scene_of(gltf), Emote::prop_anim_of(gltf))
-            else {
-                continue;
-            };
-            let count = per_scene.entry(&preload.scene_hash).or_default();
-            if *count == PRELOADED_PROPS_PER_SCENE {
+            let place = per_scene
+                .entry(preload.scene_hash.as_str())
+                .or_default()
+                .entry(preload.content_hash.as_str())
+                .or_default();
+            if place.is_none() {
+                *place = prop;
+            }
+        }
+        let mut props = HashMap::new();
+        for (scene_hash, places) in per_scene {
+            let mut places = places.into_iter();
+            for (content_hash, prop) in places.by_ref().take(PRELOADED_PROPS_PER_SCENE) {
+                if let Some(prop) = prop {
+                    props.insert((scene_hash.to_owned(), content_hash.to_owned()), prop);
+                }
+            }
+            if places.any(|(_, prop)| prop.is_some()) {
                 warn_once!(
                     "a scene preloads more than {PRELOADED_PROPS_PER_SCENE} emote props; \
                      the others spawn when asked for"
                 );
-                continue;
             }
-            *count += 1;
-            let key = (preload.scene_hash.clone(), preload.content_hash.clone());
-            props.insert(key, scene);
         }
         props
     }

@@ -1703,20 +1703,38 @@ fn prop_wrappers(world: &mut World, player: Entity) -> Vec<(Entity, Visibility)>
 
 /// The player's hidden prop copies: the hidden wrappers that go with it, under it or not.
 #[cfg(feature = "explorer")]
-fn hidden_copies(world: &mut World, player: Entity) -> usize {
+fn copy_wrappers(world: &mut World, player: Entity) -> Vec<Entity> {
     world
         .query::<(
+            Entity,
             &Visibility,
             Option<&ChildOf>,
             Option<&common::util::DespawnWith>,
         )>()
         .iter(world)
-        .filter(|(visibility, parent, with)| {
+        .filter(|(_, visibility, parent, with)| {
             **visibility == Visibility::Hidden
                 && (parent.is_some_and(|parent| parent.parent() == player)
                     || with.is_some_and(|with| with.0 == player))
         })
-        .count()
+        .map(|(wrapper, ..)| wrapper)
+        .collect()
+}
+
+/// How many hidden prop copies the player has.
+#[cfg(feature = "explorer")]
+fn hidden_copies(world: &mut World, player: Entity) -> usize {
+    copy_wrappers(world, player).len()
+}
+
+/// `PROP_SCENE` preloading a loaded emote GLB with a prop as each of its files `contents`.
+#[cfg(feature = "explorer")]
+fn preload_props(world: &mut World, contents: impl IntoIterator<Item = String>) {
+    for content in contents {
+        let gltf = prop_emote_gltf(world, "Glide_Avatar");
+        let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+        preload_prop(world, &content, gltf);
+    }
 }
 
 /// The first entity named `name` under `root`, depth first, in any case: the walk the IK rigs
@@ -2091,16 +2109,75 @@ fn a_preloaded_gltf_without_a_prop_clip_gets_no_copy() {
 #[test]
 fn a_scene_gets_at_most_sixteen_prop_copies() {
     let (mut app, player, _) = app_with_prop_emote_player();
-    for prop in 0..20 {
-        let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
-        let gltf = app.world_mut().resource_mut::<Assets<Gltf>>().add(gltf);
-        preload_prop(app.world_mut(), &format!("glider{prop}"), gltf);
-    }
+    preload_props(
+        app.world_mut(),
+        (0..20).map(|prop| format!("glider{prop:02}")),
+    );
     for _ in 0..3 {
         app.update();
     }
 
     assert_eq!(hidden_copies(app.world_mut(), player), 16);
+}
+
+/// the sixteen a scene keeps are its first by content hash, and a GLB still loading holds its
+/// place: when one that sorts first loads late, the copies already made stay, so a clip asked for
+/// on that frame still starts on it
+#[cfg(feature = "explorer")]
+#[test]
+fn a_late_load_of_a_prop_that_sorts_first_leaves_the_copies_made() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    let late = app.world().resource::<Assets<Gltf>>().reserve_handle();
+    preload_prop(app.world_mut(), "glider00", late.clone());
+    preload_props(
+        app.world_mut(),
+        (1..=16).map(|prop| format!("glider{prop:02}")),
+    );
+    for _ in 0..3 {
+        app.update();
+    }
+    let made = copy_wrappers(app.world_mut(), player);
+
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    app.world_mut()
+        .resource_mut::<Assets<Gltf>>()
+        .insert(late.id(), gltf);
+    for _ in 0..2 {
+        app.update();
+    }
+
+    let now = copy_wrappers(app.world_mut(), player);
+    assert!(
+        made.iter().all(|copy| now.contains(copy)),
+        "the copies made stay: {made:?}, now {now:?}"
+    );
+    assert_eq!(
+        (made.len(), now.len()),
+        (15, 16),
+        "the late GLB held its place, and has its copy"
+    );
+}
+
+/// a GLB a scene preloads twice takes one of its sixteen places
+#[cfg(feature = "explorer")]
+#[test]
+fn a_prop_preloaded_twice_takes_one_of_the_sixteen_places() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    let world = app.world_mut();
+    let gltf = prop_emote_gltf(world, "Glide_Avatar");
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    preload_prop(world, "glider00", gltf.clone());
+    preload_prop(world, "glider00", gltf);
+    preload_props(world, (1..16).map(|prop| format!("glider{prop:02}")));
+    for _ in 0..3 {
+        app.update();
+    }
+
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        16,
+        "a copy of each of the sixteen GLBs"
+    );
 }
 
 /// the copies are rebuilt when a GLB that the player's scenes preload loads, not when another

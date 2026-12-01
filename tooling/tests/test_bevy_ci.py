@@ -806,6 +806,18 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {'web'})
 
+    def test_movement_scene_changes_rebuild_the_outputs_that_carry_it_not_the_engines(self):
+        # The web app and the headless distribution export the scene beside the engine; no Rust
+        # lane compiles it.
+        for name in ('movement-scene/src/index.ts', 'movement-scene/assets/clip.glb',
+                     'scripts/movement-scene-export.mjs'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write('rendering/bevy-explorer/source/' + name, 'changed')
+                selected = ci.select(before, self.commit())
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
+                                  if selected[lane]}, {'web', 'headless'})
+
     def test_avatar_preview_changes_build_and_publish_it_with_the_web_app(self):
         # The web lane compiles, packages and publishes the preview (play-artifact.py); the native
         # lanes never build it. Its prose selects nothing.

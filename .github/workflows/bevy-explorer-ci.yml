@@ -1188,7 +1188,8 @@ jobs:
       - name: Restore the avatar preview's path dependencies' cached file times
         if: steps.preview-cache.outputs.cache-matched-key == ''
         run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore ../../avatar-preview/target
-      # The pnpm store is kept between runs, keyed on the two lockfiles; only main saves it.
+      # The pnpm store is kept between runs, keyed on the three lockfiles (the CDN package job restores it
+      # under the same key); only main saves it.
       - name: Restore the pnpm store
         id: pnpm-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1324,7 +1325,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/pnpm-store
-          key: bevy-web-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rendering/bevy-explorer/source/react-web/pnpm-lock.yaml', 'rendering/bevy-explorer/source/react-web/bridge-scene/pnpm-lock.yaml') }}
+          key: bevy-web-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rendering/bevy-explorer/source/react-web/pnpm-lock.yaml', 'rendering/bevy-explorer/source/react-web/bridge-scene/pnpm-lock.yaml', 'rendering/bevy-explorer/source/movement-scene/pnpm-lock.yaml') }}
           restore-keys: |
             bevy-web-pnpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Install the HUD and bridge scene dependencies

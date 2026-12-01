@@ -102,9 +102,11 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
         # tracked copy with the ones it built.
         if path.startswith((SOURCE + 'deploy/headless/', BINDINGS + '/')):
             return False
-        # The movement scene is a scene the engine loads, exported beside it, not compiled into it.
+        # The movement scene is a scene the engine loads, exported beside it (by its export script),
+        # not compiled into it.
         if engine_only and (path.startswith((SOURCE + 'react-web/', SOURCE + 'movement-scene/')) or path in (
-                SOURCE + 'deploy/web/package.json', SOURCE + 'deploy/web/package-lock.json')):
+                SOURCE + 'deploy/web/package.json', SOURCE + 'deploy/web/package-lock.json',
+                SOURCE + 'scripts/movement-scene-export.mjs')):
             # Web npm metadata still invalidates the assembled artifact, not WASM.
             return False
         if path.startswith(PREVIEW):

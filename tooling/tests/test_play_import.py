@@ -762,10 +762,12 @@ class PlayImportTests(unittest.TestCase):
     def test_movement_scene_edits_rebuild_the_artifact_but_not_the_engine(self):
         # The engine loads the scene's export (scripts/movement-scene-export.mjs); it compiles none of it.
         engine = contract.engine_inputs(self.root)
-        self.write(contract.SOURCE + 'movement-scene/src/index.ts', 'export const step = 2;\n')
-        with self.assertRaisesRegex(ValueError, 'inputs differ'):
-            play.install(self.build)
-        self.assertEqual(engine, contract.engine_inputs(self.root))
+        for name in ('movement-scene/src/index.ts', 'scripts/movement-scene-export.mjs'):
+            with self.subTest(name=name):
+                self.write(contract.SOURCE + name, 'export const step = 2;\n')
+                with self.assertRaisesRegex(ValueError, 'inputs differ'):
+                    play.install(self.build)
+                self.assertEqual(engine, contract.engine_inputs(self.root))
 
     def test_an_lfs_input_is_its_object_whether_pulled_or_a_pointer(self):
         # The web build pulls the movement scene's Git LFS files before it packs; Sites checks out

@@ -193,6 +193,13 @@ fn parse_args() -> Args {
     if args.server_mode && args.launch.portables.is_some() {
         usage_error("--portables is for a client run: --server-mode runs no startup scenes");
     }
+    // a client runs the movement scene its build ships, as the desktop one does
+    if !args.server_mode {
+        webgpu_build::launch::default_portables(
+            &mut args.launch,
+            webgpu_build::launch::bundle_roots(),
+        );
+    }
     args
 }
 
@@ -399,7 +406,9 @@ fn main() -> AppExit {
         // KEY-3 style structural gate: a process-level credential in multi-scene mode
         // would be a wildcard — delegations must arrive per scene over the control channel
         if args.storage_delegation.is_some() {
-            println!("[headless] refusing --storage-delegation/PROCESS_STORAGE_DELEGATION in orchestrated mode; pass storageDelegation per add-scene");
+            println!(
+                "[headless] refusing --storage-delegation/PROCESS_STORAGE_DELEGATION in orchestrated mode; pass storageDelegation per add-scene"
+            );
         }
     } else if let Some(encoded) = &args.storage_delegation {
         match StorageDelegation::parse(encoded, &map_realm_name(&args.realm)) {

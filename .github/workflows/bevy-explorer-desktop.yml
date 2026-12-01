@@ -102,7 +102,7 @@ jobs:
         shell: bash
       - name: Export the movement scene (-> assets/movement-scene)
         # The engine's default portable, found in assets/ beside the exe like the bridge scene
-        # (src/main.rs), so a release runs the movement scene of its own commit.
+        # (src/launch.rs), so a release runs the movement scene of its own commit.
         run: |-
           cd movement-scene && corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts
           corepack pnpm@12.21.0 run export-native
@@ -259,7 +259,7 @@ jobs:
           # install-cef.py FLATTENS the distribution: everything is at the export root.
           cef="$HOME/.local/share/cef"
           cp ../../target/release/decentra-bevy-cef BevyExplorer.AppDir/usr/bin
-          # HUD page, bridge scene and movement scene resolve assets/ against the exe dir (native_hud_roots)
+          # HUD page, bridge scene and movement scene resolve assets/ against the exe dir (bundle_roots)
           cp -r ../../assets BevyExplorer.AppDir/usr/bin/assets
           cp "$cef"/*.bin "$cef"/*.pak "$cef"/*.dat "$cef"/*.json BevyExplorer.AppDir/usr/lib/
           cp -r "$cef/locales" BevyExplorer.AppDir/usr/lib/locales

@@ -275,9 +275,7 @@ fn decentraland_app_arguments() -> Result<DecentralandArguments, UserError> {
     if args.client.system_scene.is_none() {
         args.client.system_scene = default_ui_scene();
     }
-    if args.launch.portables.is_none() {
-        args.launch.portables = bundled_movement_scene(native_hud_roots());
-    }
+    webgpu_build::launch::default_portables(&mut args.launch, webgpu_build::launch::bundle_roots());
     Ok(args)
 }
 
@@ -312,37 +310,13 @@ fn apply_place_link(
 fn default_ui_scene() -> Option<String> {
     #[cfg(feature = "react-hud-cef")]
     {
-        bundled_realm(
-            native_hud_roots(),
+        webgpu_build::launch::bundled_realm(
+            webgpu_build::launch::bundle_roots(),
             std::path::Path::new("assets/bridge-scene/BevyExplorerUI"),
         )
     }
     #[cfg(not(feature = "react-hud-cef"))]
     None
-}
-
-/// The movement scene this build ships, the default portable when `--portables` is absent: its
-/// static export in `assets/movement-scene` (`pnpm run export-native` in movement-scene writes it).
-/// Absent there, the engine's default stands (`DEFAULT_PORTABLES`, the movement scene's world).
-fn bundled_movement_scene(roots: impl IntoIterator<Item = std::path::PathBuf>) -> Option<String> {
-    bundled_realm(
-        roots,
-        &std::path::Path::new("assets/movement-scene")
-            .join(system_api_types::web_params::MOVEMENT_SCENE_REALM),
-    )
-}
-
-/// A static scene export the build ships, `realm` under the first of `roots` that has one: a file
-/// realm, loaded with no server.
-fn bundled_realm(
-    roots: impl IntoIterator<Item = std::path::PathBuf>,
-    realm: &std::path::Path,
-) -> Option<String> {
-    roots
-        .into_iter()
-        .map(|root| root.join(realm))
-        .find(|realm| realm.join("about").is_file())
-        .map(|realm| realm.to_string_lossy().into_owned())
 }
 
 #[inline(always)]
@@ -418,49 +392,11 @@ impl Display for UserError {
 
 impl Error for UserError {}
 
-// Roots to search for the bundled native HUD files and movement scene: cwd, the executable's
-// directory (packaged layouts), and the dev checkout (`cargo run` from any directory).
-fn native_hud_roots() -> Vec<std::path::PathBuf> {
-    let mut roots = vec![
-        std::path::PathBuf::from("."),
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
-    ];
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
-    {
-        roots.push(dir);
-    }
-    roots
-}
-
 #[cfg(test)]
 mod tests {
     use std::{ffi::OsString, path::Path};
 
     use super::*;
-
-    #[test]
-    fn the_first_root_with_an_exported_movement_scene_is_the_default_portable() {
-        let base = std::env::temp_dir().join(format!("bundled_movement_{}", std::process::id()));
-        let (empty, bundled, later) =
-            (base.join("empty"), base.join("bundled"), base.join("later"));
-        let realm = std::path::Path::new("assets/movement-scene")
-            .join(system_api_types::web_params::MOVEMENT_SCENE_REALM);
-        for root in [&bundled, &later] {
-            std::fs::create_dir_all(root.join(&realm)).unwrap();
-            std::fs::write(root.join(&realm).join("about"), "{}").unwrap();
-        }
-        std::fs::create_dir_all(empty.join(&realm)).unwrap();
-        let found = bundled_movement_scene([empty.clone(), bundled.clone(), later]);
-        let none = bundled_movement_scene([empty]);
-        std::fs::remove_dir_all(&base).unwrap();
-        assert_eq!(
-            found.map(std::path::PathBuf::from),
-            Some(bundled.join(realm))
-        );
-        assert_eq!(none, None);
-    }
 
     fn spelled(args: &[&str]) -> Vec<OsString> {
         harness_spellings(args.iter().map(OsString::from)).collect()

@@ -5610,6 +5610,10 @@
           "kind": "regular"
         },
         {
+          "name": "friendsPanel.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "gallery.page.test.tsx",
           "kind": "regular"
         },
@@ -13825,7 +13829,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/friends/FriendsPanel.tsx",
-      "sha256": "d71dcc9750b988747f60d00c5952632e045e4109fb61b53e7a715f3047fc7229"
+      "sha256": "aa88bd0da385e796a674c9596f6fb7f943d3ad975fb0f9f703503a1b9003419a"
     },
     {
       "path": "library/ui/apps/hud/features/friends/MutualFriends.module.css",
@@ -14449,7 +14453,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "8e77c3ac8fd7d7122ef18702f3b2cc6c88349b4f4b0f2fe8ee90e5d1753c2cd7"
+      "sha256": "4364385ba638acd090855c6251ecd45f309bd698a65292e3acb8abae72886476"
     },
     {
       "path": "library/ui/apps/hud/features/settings/KeyBindingsTab.module.css",
@@ -14493,7 +14497,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/sidebar/Sidebar.tsx",
-      "sha256": "397d614dee8d3a44eb717090677f7dc9c940548e6610f246571300e27dd32844"
+      "sha256": "0ac31fe1a3fc422fdfba6560dcdad1298901b4feaa9e2784634c8e0c6dd00f00"
     },
     {
       "path": "library/ui/apps/hud/features/sidebar/inviteLink.ts",
@@ -14821,7 +14825,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/harness.tsx",
-      "sha256": "c96cf8b42d6d8ab6f9082e27ea27bd5d4792c3bbaafa149cefb083ba32028e46"
+      "sha256": "32006777c0fd1896bd03d24cd5e9bb7ef781eee488ad74efb39dbf1d07013024"
     },
     {
       "path": "library/ui/apps/hud/test/hintsButton.test.tsx",
@@ -15042,6 +15046,10 @@
     {
       "path": "library/ui/apps/hud/test/hosted/friends.test.tsx",
       "sha256": "677fb5bbb43e7a3ea60df7385d7e1966b012846741af2a22e1b90b69b437f9af"
+    },
+    {
+      "path": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "sha256": "d1f0d8b5f1f85238132a612d23573430cb6b42fed4a68bfd41897c2bf146be94"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/gallery.page.test.tsx",
@@ -49267,6 +49275,66 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/friends/FriendsPanel.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/friends/FriendsPanel.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/friends/FriendsPanel.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/session/useEngineSession.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/sidebar/Sidebar.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/sidebar/Sidebar.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/sidebar/Sidebar.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
+      "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/hud/test/hosted/gallery.page.test.tsx",
       "to": "library/explorer-core/lib/cancelLayers.ts",
       "kind": "native:runtime"
@@ -72109,6 +72177,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/test/hosted/friends.test.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/test/hosted/friendsPanel.test.tsx",
       "kind": "type"
     },
     {

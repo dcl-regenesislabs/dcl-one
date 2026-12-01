@@ -49,6 +49,7 @@ impl Host {
                 engine_out,
                 new_scene_rx,
                 engine_scenes,
+                Placement::PerScene,
             ));
             let _ = ended_sx.send(());
         });
@@ -435,6 +436,25 @@ async fn reply_channels_close_when_the_host_connection_ends() {
 
     assert!(host.connection_ends().await);
     assert!(sender.is_closed());
+}
+
+#[tokio::test]
+async fn a_full_renderer_queue_uses_the_host_placement_policy() {
+    let (sender, mut inbox) = tokio::sync::mpsc::channel(1);
+    let response = |label: &str| (SceneId::DUMMY, SceneResponse::Error(label.to_owned()));
+    sender.try_send(response("first")).unwrap();
+
+    deliver_scene_response(&sender, response("headless"), Placement::Shared, true)
+        .await
+        .unwrap();
+    let desktop = deliver_scene_response(&sender, response("desktop"), Placement::Shared, false);
+    assert!(desktop.await.is_err());
+    let waiting = deliver_scene_response(&sender, response("separate"), Placement::PerScene, true);
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    assert!(matches!(inbox.try_recv().unwrap().1, SceneResponse::Error(s) if s == "first"));
+    waiting.await.unwrap();
+    assert!(matches!(inbox.try_recv().unwrap().1, SceneResponse::Error(s) if s == "separate"));
 }
 
 #[tokio::test]

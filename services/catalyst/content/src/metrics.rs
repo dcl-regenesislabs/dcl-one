@@ -25,6 +25,13 @@ pub(crate) const MANIFEST_REJECTIONS: CounterFamily<1> = CounterFamily::new(
     &["reason"],
 );
 
+pub(crate) const EVICTION_LOCK_TIMEOUTS: CounterFamily<1> = CounterFamily::new(
+    "content_entity_eviction_lock_timeouts_total",
+    "Entity-file evictions that kept the file because the store lock stayed busy, by eviction.",
+    None,
+    &["eviction"],
+);
+
 pub(crate) const SYNC_HEARTBEAT: GaugeFamily<0> = GaugeFamily::new(
     "content_sync_last_heartbeat_timestamp_seconds",
     "Unix timestamp of the last content sync heartbeat persisted by this process.",
@@ -37,6 +44,7 @@ pub const FAMILIES: &[Descriptor] = &[
     SYNC_HEARTBEAT.descriptor,
     OVERSIZED_POINTER_CHANGES.descriptor,
     MANIFEST_REJECTIONS.descriptor,
+    EVICTION_LOCK_TIMEOUTS.descriptor,
     Descriptor::summary(
         REFUSED_BYTES,
         "Payload bytes received before upload budget refusal.",

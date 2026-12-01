@@ -175,9 +175,23 @@ take that lock's shared side in their write transaction and re-check every
 file they name, so an unlink batch never removes a file such a deployment
 references; a content deploy waits at most 5 s for it and answers 503 past
 that. The peer-sync flush (read-through's too) takes the shared side in its
-batch transaction and probes the batch's distinct files there; an entity
-whose file is gone is left out and recorded in `content.failed_deployments`
-for the retry worker, and the rest commits. So the unlinks that skip the age
+batch transaction and probes the batch's distinct files there. A missing
+entity file is stored again from the bytes the buffered entity was validated
+from, unless the denylist withholds the entity; an entity whose file stays
+gone is left out and recorded in `content.failed_deployments` for the retry
+worker, and the rest commits.
+Content's two entity-file evictions run in any `serve` process under the
+exclusive lock, waiting at most 1 s and keeping the file past that: a
+refused or undecided read-through copy is unlinked only if no reference
+names it (its own `content.failed_deployments` rows aside, since a retry
+fetches the entity again), and a corrupt entity file is moved aside and its
+moved bytes re-verified there before they are unlinked (a valid moved copy
+goes back unless a newer one took the path), so a valid copy another
+process stores without the lock meanwhile stays. After a corrupt-file
+eviction finds the lock busy, its process leaves that entity's file for 5
+minutes. So neither removes a valid entity
+file of a deployment another process committed, and a sync leader that buffered
+the entity stores it again in its flush. So the unlinks that skip the age
 floor never remove a file a content deployment commits: the history prune
 and content's partial-upload cleanup, which deletes up to 20 expired
 uploads' `content.pending_deployments` rows and unlinks the files they wrote
@@ -196,8 +210,13 @@ writers that commit a row naming a blob do the same through
 unless present, in the row's transaction): the asset-pack catalogue build
 (which re-checks every walked file and stores a removed one again), the
 camera-reel import, community thumbnails and contents, MLS blobs, cached
-profile images, worlds settings thumbnails, event posters and outfit
-thumbnails. A worlds mirror pass re-checks the blobs its rows name under
+profile images, worlds settings thumbnails, event posters, outfit
+thumbnails and the snapshot generator's window files (stored first, then
+checked again with the `content.snapshots` row, the shared side taken after
+the snapshot rows lock so a wait behind the deleter repair holds no store
+lock). One collector run at a time
+holds the run lock across the fleet; `POST /gc` answers busy and
+`catalyst storage gc` exits with an error while another run holds it. A worlds mirror pass re-checks the blobs its rows name under
 the shared side and fails when one is gone, for the next pass to fetch
 again. Camera-reel uploads and player report evidence commit their row
 before storing the blob, so an unlink batch's reference read keeps it.

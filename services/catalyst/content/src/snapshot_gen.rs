@@ -130,6 +130,8 @@ pub enum GenerationError {
     Db(#[from] sqlx::Error),
     #[error("storage: {0}")]
     Storage(#[from] crate::storage::StorageError),
+    #[error("store lock: {0}")]
+    StoreLock(#[from] crate::storage::gc::GcError),
     #[error("{0}")]
     Invalid(String),
     #[error("cancelled")]
@@ -827,13 +829,20 @@ async fn generate_window(
             .await
             .map_err(|e| GenerationError::Invalid(format!("hashing task: {e}")))?;
     let size = bytes.len() as u64;
-    storage.store(&hash, Bytes::from(bytes)).await?;
+    let bytes = Bytes::from(bytes);
+    storage.store(&hash, bytes.clone()).await?;
 
     let mut tx = pool.begin().await?;
+    // The rows lock first: the deleter repair holds it exclusive for a long scan, and the store
+    // lock's shared side held across that wait would keep unlink batches and evictions out.
     sqlx::query("SELECT pg_advisory_xact_lock_shared($1)")
         .bind(SNAPSHOT_ROWS_LOCK)
         .execute(&mut *tx)
         .await?;
+    // As a deploy does: under the shared store lock until the row commits, the file is stored
+    // again if an unlink batch removed an old orphan with this hash since the store above; a
+    // later batch sees the row.
+    crate::storage::gc::store_for_row(&mut tx, storage, &hash, bytes).await?;
     // A repair that committed since the read may have superseded rows the file lists: keep its mark.
     let outdated = deleter_repair_runs(&mut *tx).await? != repairs_before;
     let gone: Vec<Option<String>> = sqlx::query_scalar(
@@ -1159,5 +1168,113 @@ mod tests {
         let t = naive(1_577_836_800_123).unwrap();
         assert_eq!(t.to_string(), "2020-01-01 00:00:00.123");
         assert_eq!(t.and_utc().timestamp_millis(), 1_577_836_800_123);
+    }
+
+    /// A window waiting behind the deleter repair's rows lock holds no store lock: an unlink batch
+    /// takes the exclusive side meanwhile, and the window is written once the repair ends.
+    #[tokio::test]
+    async fn a_window_waiting_for_the_rows_lock_leaves_the_store_lock_free() {
+        use crate::db::scratch::{OwnedDatabase, Schema};
+        crate::tests::support::require_test_db!(
+            Some(db) = OwnedDatabase::new("snapshot-rows", Schema::Full, 4).await
+        );
+        let (storage, root) = crate::sync_test_support::temp_storage("snapshot-rows").await;
+        let _root = crate::sync_test_support::RemoveOnDrop(root);
+        let window = TimeRange {
+            init_timestamp: 0,
+            end_timestamp: 86_400_000,
+        };
+
+        let mut repair = db.pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(SNAPSHOT_ROWS_LOCK)
+            .execute(&mut *repair)
+            .await
+            .unwrap();
+        let generating = tokio::spawn({
+            let (pool, storage) = (db.pool.clone(), storage.clone());
+            async move { generate_window(&pool, &storage, window, None).await }
+        });
+        let waiting = || async {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks
+                 WHERE locktype = 'advisory' AND mode = 'ShareLock' AND NOT granted
+                   AND (classid::bigint << 32 | objid::bigint) = $1)",
+            )
+            .bind(SNAPSHOT_ROWS_LOCK)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap()
+        };
+        while !waiting().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let unlinking =
+            crate::storage::gc::lock_store_exclusive_within(&db.pool, Duration::from_secs(1))
+                .await
+                .expect("the waiting window holds no store lock");
+        unlinking.rollback().await.unwrap();
+
+        repair.rollback().await.unwrap();
+        let written = generating.await.unwrap().unwrap();
+        assert!(storage.exist(&written.hash).await.unwrap());
+    }
+
+    /// A window's file is checked again under the shared store lock with its row: an unlink batch
+    /// holding the exclusive side when the file was stored (removing an old orphan with the same
+    /// hash) holds the row back, and the file is stored again once the batch ends.
+    #[tokio::test]
+    async fn a_window_file_an_unlink_batch_removed_is_stored_again_with_its_row() {
+        use crate::db::scratch::{OwnedDatabase, Schema};
+        // Its own database: the store lock is per database, and no other test may hold it.
+        crate::tests::support::require_test_db!(
+            Some(db) = OwnedDatabase::new("snapshot-lock", Schema::Full, 4).await
+        );
+        let (storage, root) = crate::sync_test_support::temp_storage("snapshot-lock").await;
+        let _root = crate::sync_test_support::RemoveOnDrop(root);
+        let window = TimeRange {
+            init_timestamp: 0,
+            end_timestamp: 86_400_000,
+        };
+
+        let unlinking = crate::storage::gc::lock_store_exclusive(&db.pool)
+            .await
+            .unwrap();
+        let generating = tokio::spawn({
+            let (pool, storage) = (db.pool.clone(), storage.clone());
+            async move { generate_window(&pool, &storage, window, None).await }
+        });
+        while crate::tests::support::store_lock_waiters(&db.pool, "ShareLock")
+            .await
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM content.snapshots")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0, "no row while the batch holds the lock");
+        let mut stored = Vec::new();
+        let mut ids = storage.all_file_ids(None);
+        while let Some(id) = ids.next().await.unwrap() {
+            stored.push(id);
+        }
+        let [hash] = stored.as_slice() else {
+            panic!("one window file: {stored:?}");
+        };
+        storage.delete_strict(hash).await.unwrap();
+        unlinking.rollback().await.unwrap();
+
+        let written = generating.await.unwrap().unwrap();
+        assert_eq!(&written.hash, hash);
+        assert!(storage.exist(hash).await.unwrap(), "stored again");
+        let named: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM content.snapshots WHERE hash = $1")
+                .bind(hash)
+                .fetch_one(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(named, 1);
     }
 }

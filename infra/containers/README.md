@@ -300,6 +300,11 @@ lets it walk from block 15,202,000. Polygon accounts and creator rankings return
 until the collections and sales indexes publish their required history. Polygon accounts also require
 a fresh committee fold covering the published sales block. To warm the walks ahead of the API upgrade,
 enable the switches on the index worker and wait for the required publications before rolling out the sales readers.
+On a mainnet node with `MARKETPLACE_SALES_INDEX_ENABLED`, `/v1/trendings`, `/v3/catalog/trending`, `/v3/catalog/creators`
+and `/v3/catalog/suggested` take their sales signal from the sales index. They return HTTP 503 `sales-index` until both
+networks' sales publications are fresh, and whenever either goes stale; `/v3/catalog/suggest` answers without its
+collection tiebreak meanwhile. Wait for both publications before enabling the switch on the API. A node with the sales
+index off, or on Sepolia, keeps reading these routes from the collections subgraphs, as before.
 On a populated ledger, prebuild `collection_event_creatorship_position_idx` with
 `CREATE INDEX CONCURRENTLY` before running `catalyst schema migrate`. See the sales-read
 index procedure in `DATABASE.md`.
@@ -309,11 +314,17 @@ when upgrading an existing writer. During warming, set
 `MARKETPLACE_COLLECTIONS_INDEX_OWNS=` on every writer and align the
 readers' ownership settings. Enable `MARKETPLACE_MIRRORS_ENABLED=true`
 on the mirror workers. The mirrors skip each network once its index
-publishes ownership. The runbook lists the direct reads that still
-use the collections subgraph URLs. A start or stop block override
-excludes the network from the default ownership list. Existing database
-ownership stays in place until hand-back. Sepolia and Amoy keep their
-collections mirrors.
+publishes ownership. With both networks owned, the mainnet posture leaves
+the mirrors and `MARKETPLACE_SUBGRAPH_URL` off. It keeps both collections
+subgraphs for the Builder's on-chain routes (Builder and the web Shop's Sell
+page) until they read the collections index (#2806). `serve` logs one
+"mainnet subgraph fallbacks" line naming any still on and why. An explicit
+value wins over these defaults, including an inherited
+`MARKETPLACE_MIRRORS_ENABLED=false` or blank URL. The runbook lists the
+direct reads that still use the collections subgraph URLs. A start or stop
+block override excludes the network from the default ownership list.
+Existing database ownership stays in place until hand-back. Sepolia and
+Amoy keep their collections mirrors and subgraphs.
 On Ethereum mainnet the same switch walks the 42 collections-v1 contracts over the `TRADE_RPC_URLS`
 entry for chain 1 (else `ETH_RPC_URL`), from block 8,828,687. Its first walk is a one-time catch-up:
 on an endpoint that takes 10,000 blocks per `eth_getLogs`, it measured 18 passes, about 7,100 RPC

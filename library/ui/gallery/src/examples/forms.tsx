@@ -15,6 +15,7 @@ import {
   CodeInput,
   ColorPicker,
   DateField,
+  FieldError,
   FieldLabel,
   SubmitField,
   Slider
@@ -459,6 +460,46 @@ export const formEntries: GalleryEntry[] = [
           <div className={layout.stack}>
             <WebTextarea label="Description" hint="Up to 500 characters." rows={3} />
             <WebTextarea label="Details" error="Add a few words" rows={3} />
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'FieldError',
+    group: 'Forms',
+    summary: 'The shared fields’ error line, for a control without a shared field around it.',
+    components: ['FieldError'],
+    examples: [
+      {
+        id: 'surfaces',
+        title: 'Web and Explorer, on one line and wrapping',
+        render: () => (
+          <div className={`${layout.stack} ${layout.narrow}`}>
+            <FieldError>Please upload the evidence of your issue</FieldError>
+            <FieldError>
+              You must confirm this information is accurate before you submit the report
+            </FieldError>
+            <FieldError surface="explorer">Name taken</FieldError>
+            <FieldError surface="explorer">
+              This name is already claimed by another player in this world
+            </FieldError>
+          </div>
+        )
+      },
+      {
+        id: 'checkbox',
+        title: 'Under a checkbox that it describes',
+        render: () => (
+          <div className={`${layout.stack} ${layout.narrow}`}>
+            <CheckboxLabel
+              label="I confirm this report is accurate."
+              aria-invalid
+              aria-describedby="gallery-confirm-error"
+            />
+            <FieldError id="gallery-confirm-error">
+              You must confirm this information is accurate
+            </FieldError>
           </div>
         )
       }

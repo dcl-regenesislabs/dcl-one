@@ -20,7 +20,9 @@ import type { EngineSession } from '../../features/session/useEngineSession'
 import { fakeSession } from '../harness'
 import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { openCommunityModal } from '../../features/communities/CommunityModal'
-import { profilePictureStyle } from '../../features/lobby/LobbyCards'
+import { ConnectedFriends, FriendCard } from '../../features/lobby/LobbyCards'
+import cardStyles from '../../features/lobby/LobbyCards.module.css'
+import menuStyles from '../../features/lobby/LobbyProfileMenu.module.css'
 
 vi.mock('../../features/communities/CommunityModal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../features/communities/CommunityModal')>()),
@@ -801,15 +803,16 @@ describe('lobby layout editor', () => {
     session.friends.list = [{ address: '0xf1', name: 'Mojito', status: 'online', claimed: true, nameColor: { r: 1, g: 0, b: 0 } }]
     render(lobby(session))
     const card = (await screen.findByRole('button', { name: "Mojito's profile" })).parentElement as HTMLElement
-    const picture = card.querySelector('[style*="background-image"]') as HTMLElement
-    expect(picture.style.backgroundColor).toBe('rgb(255, 0, 0)')
+    const picture = card.querySelector(`.${cardStyles.friendPictureLarge}`) as HTMLElement
+    expect(picture.style.background).toBe('rgb(255, 0, 0)')
+    expect(picture.style.borderColor).toBe('color-mix(in srgb, rgb(255, 0, 0) 80%, white)')
   })
 
   it('colours the pictures of the friends at a place the same way', () => {
-    const style = profilePictureStyle('rgb(1, 2, 3)', null)
-    expect(style.backgroundColor).toBe('rgb(1, 2, 3)')
-    expect(style.borderColor).toBe('color-mix(in srgb, rgb(1, 2, 3) 80%, white)')
-    expect(String(style.backgroundImage)).toMatch(/^url\(/)
+    const { container } = render(<ConnectedFriends friends={[{ address: '0xa', name: 'Ana', color: 'rgb(1, 2, 3)', picture: null }]} />)
+    const picture = container.querySelector(`.${cardStyles.friendPicture}`) as HTMLElement
+    expect(picture.style.background).toBe('rgb(1, 2, 3)')
+    expect(picture.style.borderColor).toBe('color-mix(in srgb, rgb(1, 2, 3) 80%, white)')
   })
 
   it('opens a community from anywhere on its card', () => {
@@ -926,8 +929,8 @@ describe('lobby profile menu and visit', () => {
     session.profile.data = { address: '0xme', name: 'Tester', hasClaimedName: true, nameColor: { r: 0, g: 1, b: 0 }, isGuest: false }
     render(lobby(session))
     const button = screen.getByRole('button', { name: /tester/i, expanded: false })
-    const picture = button.querySelector('[style*="background-image"]') as HTMLElement
-    expect(picture.style.backgroundColor).toBe('rgb(0, 255, 0)')
+    const picture = button.querySelector(`.${lobbyStyles.profilePicture}`) as HTMLElement
+    expect(picture.style.background).toBe('rgb(0, 255, 0)')
   })
 
   it('reports the visit opened and closed, and idles the avatar while up', () => {
@@ -940,5 +943,87 @@ describe('lobby profile menu and visit', () => {
     unmount()
     expect(track).toHaveBeenCalledWith('lobby_closed', expect.objectContaining({ source: 'lobby', is_startup: false }))
     expect(session.lobbyStage.set).toHaveBeenCalledWith({ idleEmotes: false })
+  })
+})
+
+// A picture that fails to load (a fresh profile's snapshot is published before the server renders it, #2054) shows
+// the initial on the name colour and is probed again, as the HUD's Avatar does everywhere else. The failure store is
+// module state shared by URL: each test uses its own URLs.
+describe('lobby profile pictures', () => {
+  class FakeImage {
+    static probes: FakeImage[] = []
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    set src(_: string) {
+      FakeImage.probes.push(this)
+    }
+  }
+  const pictureOf = (root: HTMLElement): HTMLImageElement | null => root.querySelector('img')
+
+  it("shows a friend's initial on their colour when the picture fails to load", async () => {
+    const session = fakeSession()
+    session.friends.loading = false
+    session.friends.list = [{ address: '0xf1', name: 'Mojito', status: 'online', claimed: true, nameColor: { r: 1, g: 0, b: 0 }, picture: 'https://faces/lobby-card.png' }]
+    render(lobby(session))
+    const card = (await screen.findByRole('button', { name: "Mojito's profile" })).parentElement as HTMLElement
+    const picture = card.querySelector(`.${cardStyles.friendPictureLarge}`) as HTMLElement
+    fireEvent.error(pictureOf(picture)!)
+    expect(pictureOf(picture)).toBeNull()
+    expect(picture).toHaveTextContent('M')
+    expect(picture.style.background).toBe('rgb(255, 0, 0)')
+  })
+
+  it('keeps the default thumbnail for a friend with no picture', () => {
+    const { container } = render(
+      <>
+        <FriendCard name="Ana" walletTag={null} verified={false} color="red" picture={null} presence="online" location="Lobby" joinable={false} onOpen={vi.fn()} onJoin={vi.fn()} />
+        <ConnectedFriends friends={[{ address: '0xb', name: 'Bo', color: 'blue', picture: '' }]} />
+      </>
+    )
+    const pictures = [...container.querySelectorAll(`.${cardStyles.friendPictureLarge}, .${cardStyles.friendPicture}`)]
+    expect(pictures).toHaveLength(2)
+    for (const picture of pictures) expect(pictureOf(picture as HTMLElement)?.getAttribute('src')).toMatch(/default-profile-thumbnail/)
+  })
+
+  it('shows a question mark when a friend has no name for an initial and the picture fails', () => {
+    const { container } = render(<ConnectedFriends friends={[{ address: '0xc', name: '', color: 'green', picture: 'https://faces/lobby-nameless.png' }]} />)
+    const picture = container.querySelector(`.${cardStyles.friendPicture}`) as HTMLElement
+    fireEvent.error(pictureOf(picture)!)
+    expect(picture).toHaveTextContent('?')
+  })
+
+  it("shows the player's initial in the top bar and the profile menu, and keeps the button's name", () => {
+    const session = fakeSession()
+    session.profile.data = { address: '0xme', name: 'Tester', picture: 'https://faces/lobby-me.png', hasClaimedName: true, nameColor: { r: 0, g: 1, b: 0 }, isGuest: false }
+    render(lobby(session))
+    const button = screen.getByRole('button', { name: 'Tester', expanded: false })
+    const bar = button.querySelector(`.${lobbyStyles.profilePicture}`) as HTMLElement
+    fireEvent.error(pictureOf(bar)!)
+    expect(bar).toHaveTextContent('T')
+    expect(screen.getByRole('button', { name: 'Tester', expanded: false })).toBe(button)
+    fireEvent.click(button)
+    const menu = screen.getByRole('menu', { name: 'Profile menu' })
+    const inMenu = menu.querySelector(`.${menuStyles.picture}`) as HTMLElement
+    expect(pictureOf(inMenu)).toBeNull()
+    expect(inMenu).toHaveTextContent('T')
+    expect(inMenu.style.background).toBe('rgb(0, 255, 0)')
+  })
+
+  it('puts the picture back once a retry loads it', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('Image', FakeImage)
+    try {
+      FakeImage.probes = []
+      const { container } = render(<ConnectedFriends friends={[{ address: '0xd', name: 'Di', color: 'red', picture: 'https://faces/lobby-retry.png' }]} />)
+      const picture = container.querySelector(`.${cardStyles.friendPicture}`) as HTMLElement
+      fireEvent.error(pictureOf(picture)!)
+      expect(picture).toHaveTextContent('D')
+      act(() => vi.advanceTimersByTime(60_000))
+      act(() => FakeImage.probes.shift()?.onload?.())
+      expect(pictureOf(picture)?.getAttribute('src')).toBe('https://faces/lobby-retry.png')
+    } finally {
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+    }
   })
 })

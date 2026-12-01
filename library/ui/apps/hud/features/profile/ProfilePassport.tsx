@@ -14,6 +14,7 @@ import callIcon from '../../assets/voice/call.png'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { fetchCreations, marketplaceUrl, type CreationItem, type Creations } from '@explorer-core/features/shop/shopApi'
 import { nativeProfileImage } from '@hud-host'
+import { useRetriedPicture } from '../../design/Avatar'
 import { CategoryIcon } from '../backpack/categoryIcons'
 import { catalystThumbUrl, shortWallet, splitName, userColor } from '@explorer-core/lib/identity'
 import type { Badge, Emote, PassportBackground, Profile, ProfileEdit, Wearable } from '@explorer-core/engine/protocol'
@@ -576,11 +577,16 @@ export function ProfilePassport({
   const showsBadge = tab === 'badges' && !editMode && selectedBadge != null
   // the live avatar is hidden on the Badges tab, badge picked or not
   const showsAvatar = !showsBadge && !(avatar != null && tab === 'badges' && !editMode)
-  const picture = profile.bodyImage ? (
-    <img className={styles.avatarImg} src={nativeProfileImage(profile.bodyImage)} alt={base} />
-  ) : (
-    <Avatar src={profile.picture} name={base} color={nameColor} size={180} />
-  )
+  // The full-body snapshot, or the 2D picture while there is none or it fails to load; a failed snapshot is
+  // retried as the Avatar retries a picture.
+  const body = nativeProfileImage(profile.bodyImage) || undefined
+  const bodyPicture = useRetriedPicture(body)
+  const picture =
+    body && !bodyPicture.failed ? (
+      <img className={styles.avatarImg} src={body} alt={base} onLoad={bodyPicture.onLoad} onError={bodyPicture.onError} />
+    ) : (
+      <Avatar src={profile.picture} name={base} color={nameColor} size={180} />
+    )
 
   return (
     // The dimmed scrim + click-outside-to-close are owned by the popup layer (openPassport →

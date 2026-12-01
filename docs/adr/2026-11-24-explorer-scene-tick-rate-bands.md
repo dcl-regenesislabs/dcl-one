@@ -125,8 +125,10 @@ answers each.
 - On the client every scene shares one crdt context, so the global-update release follows the
   island's update rate: at about 500 updates a second every capped scene is due about every
   half second, and the 1/s and 0.5/s caps act as about 2/s where the island is busiest. A scene
-  receiving peer messages is likewise due at least every 157 of them. The panel's `released`
-  next to `skipped` shows how much of the cap a spot keeps.
+  receiving peer messages is likewise due at least every 157 of them. Each spawn also sends the
+  time and the FOV to every scene of the context, so a teleport that spawns about 100 scenes
+  counts 100 to 200 updates toward every capped scene and can release the 2 s scenes once. The
+  panel's `released` next to `skipped` shows how much of the cap a spot keeps.
 - A capped scene loses peer messages only when more than the remaining room in a queue (at
   least 473 topic messages, or 867 bus messages) arrive between its release and its dispatch.
 - The photo and cinematic exemptions lift every cap, not just the scenes the camera frames. A

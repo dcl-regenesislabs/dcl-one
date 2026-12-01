@@ -467,9 +467,10 @@ impl GlobalCrdtState {
         store
     }
 
-    /// As [`Self::subscribe`], then sends `time` and, when given, `camera_fov`, which the store
-    /// does not hold, so the returned receiver starts with them. Every other receiver of this
-    /// context gets them too.
+    /// Clones the current store localized to `scene_origin` and opens a receiver of this
+    /// context's updates, then sends `time` and, when given, `camera_fov`, which the store does
+    /// not hold, so the returned receiver starts with them. Every other receiver of this context
+    /// gets them too.
     pub fn subscribe_with_time_and_fov(
         &mut self,
         scene_origin: bevy::prelude::Vec3,
@@ -1526,18 +1527,20 @@ impl SceneMessageBus<'_, '_> {
                     .iter()
                     .map(|(root, bus)| (root, bus.hash.as_str(), &bus.sender)),
                 &scene.scene_id,
-                json!({
-                    "message": String::from_utf8(scene.data).unwrap_or_default(),
-                    "sender": address,
-                })
-                .to_string(),
+                || {
+                    json!({
+                        "message": String::from_utf8(scene.data).unwrap_or_default(),
+                        "sender": address,
+                    })
+                    .to_string()
+                },
             ),
             CommsMessageType::Binary => deliver_to_first_open(
                 self.binary_buses
                     .iter()
                     .map(|(root, bus)| (root, bus.hash.as_str(), &bus.sender)),
                 &scene.scene_id,
-                (address, scene.data),
+                || (address, scene.data),
             ),
             CommsMessageType::CommsData => {
                 self.scene_topics

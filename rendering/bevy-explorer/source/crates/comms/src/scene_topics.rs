@@ -139,7 +139,7 @@ impl SceneTopicRouter<'_, '_> {
                         .iter()
                         .map(|(scene, inbox)| (scene, inbox.hash.as_str(), &inbox.sender)),
                     scene_hash,
-                    (sender, payload),
+                    || (sender, payload),
                 )
             })
             .flatten();

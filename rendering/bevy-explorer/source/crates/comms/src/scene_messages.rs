@@ -39,18 +39,18 @@ pub(crate) struct SceneBinaryBus {
     pub(crate) sender: RpcStreamSender<(String, Vec<u8>)>,
 }
 
-/// Sends `message` to the first queue in `queues` (scene root, scene hash, sender) whose hash is
-/// `hash` and whose receiver is open; returns that scene root, or `None` when no such queue
-/// takes it.
+/// Sends the message `message` builds to the first queue in `queues` (scene root, scene hash,
+/// sender) whose hash is `hash` and whose receiver is open; returns that scene root, or `None`
+/// when no such queue takes it. `message` runs only once such a queue is found.
 pub(crate) fn deliver_to_first_open<'a, T: serde::Serialize + 'a>(
     queues: impl IntoIterator<Item = (Entity, &'a str, &'a RpcStreamSender<T>)>,
     hash: &str,
-    message: T,
+    message: impl FnOnce() -> T,
 ) -> Option<Entity> {
     queues
         .into_iter()
         .find(|(_, queue_hash, sender)| *queue_hash == hash && !sender.is_closed())
-        .filter(|(_, _, sender)| sender.send(message).is_ok())
+        .filter(|(_, _, sender)| sender.send(message()).is_ok())
         .map(|(root, _, _)| root)
 }
 

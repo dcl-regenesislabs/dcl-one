@@ -326,6 +326,7 @@ library/ui/
 - **Components:** use React and colocated CSS Modules, export public components
   from `index.ts`, and declare React and React DOM as peer dependencies. Each
   consumer bundles the shared source it imports.
+- **Hooks:** keep framework-level React hooks that more than one surface uses, such as `useMediaQuery`, in `hooks/` and export them from `index.ts`.
 - **App-specific UI:** keep components used by a single app in
   `apps/<app>/`, built from the shared foundations and components; only that
   app imports them. See [App-specific UI](#app-specific-ui).

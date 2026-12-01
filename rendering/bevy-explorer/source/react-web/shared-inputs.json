@@ -10888,7 +10888,7 @@
     },
     {
       "path": "library/ui/tsconfig.json",
-      "sha256": "15597d3b37fc19ffc4376a874ed693a3d86c0370415a7a994a7281fffa2b2124"
+      "sha256": "4e9dba4a93297098dd57ce31eaea0c7259b9c0569f62611f79a311aa87deaa2c"
     },
     {
       "path": "library/web-core/tsconfig.json",

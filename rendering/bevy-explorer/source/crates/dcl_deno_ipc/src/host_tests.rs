@@ -156,13 +156,21 @@ async fn deferred_calls_leave_ticks_live_and_follow_engine_acknowledgement() {
     let (scene_sx, scene_rx) = tokio::sync::mpsc::channel(8);
     let (_hud_sx, hud_rx) = tokio::sync::mpsc::channel(8);
     let (_api_sx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_registration_sx, registration_rx) = tokio::sync::mpsc::channel(1);
+    let (_hud_registration_sx, hud_registration_rx) = tokio::sync::mpsc::channel(1);
     let notify = Arc::new(tokio::sync::Notify::new());
     let output = scene_ipc_out(
         writer,
         scene_rx,
         hud_rx,
         close_rx,
-        api_rx,
+        RpcIngress {
+            registrations: RegistrationLanes {
+                ordinary: registration_rx,
+                system: hud_registration_rx,
+            },
+            system_api: api_rx,
+        },
         notify.clone(),
         MAX_FRAME_BYTES,
     );

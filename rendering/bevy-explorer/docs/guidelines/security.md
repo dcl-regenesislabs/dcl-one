@@ -73,8 +73,10 @@ the writer's next check. The queue holds at most 32 RPCs and 1 MiB of encoded re
 queue allowance of 64 RPCs and 2 MiB, subject to the same per-scene queue limits, and first
 access to the reserved reply capacity. Each engine connection limits its reply registry to
 65,536 channels, including 4,096 reserved for the system scene. The host reclaims capacity
-when the engine acknowledges dropping the sender. These bounds cover deferred calls.
-System API submissions and channel-close notices use separate unbounded ingress queues.
+when the engine acknowledges dropping the sender. These bounds cover deferred calls. The ordinary and system subscription ingress queues
+hold up to 1,024 and 64 registrations respectively. Their separate tick queues stay available
+when registration ingress is full. System API submissions and channel-close notices use
+separate unbounded ingress queues.
 The host serves queued scenes in turn and
 preserves each scene's deferred RPC order. Tick updates proceed while RPCs wait. If a
 channel-free call needs room in a full queue, the host can refuse still-unpublished calls

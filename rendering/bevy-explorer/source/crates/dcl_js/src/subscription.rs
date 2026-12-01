@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use common::rpc::{RpcCall, RpcOverloaded, RpcStreamReceiver, RpcStreamSender};
-use dcl_types::{RpcCalls, SceneResponse, SceneResponseSender};
+use dcl_types::{RpcCalls, SceneResponseSender};
 use tokio::sync::{oneshot, Mutex};
 
 use crate::State;
@@ -84,12 +84,10 @@ pub(crate) fn register<T: serde::Serialize + serde::de::DeserializeOwned + Send 
 ) -> anyhow::Result<Subscription<T>> {
     let ipc_sender = state
         .try_borrow::<SceneResponseSender>()
-        .filter(|sender| sender.native_rpc_liveness().is_some());
+        .filter(|sender| sender.supports_native_rpc_admission());
     let admission = if let Some(ipc_sender) = ipc_sender {
         let ack = sender.track_admission().expect("local scene subscription");
-        ipc_sender
-            .try_send(SceneResponse::ImmediateRpcCall(call(sender)))
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        ipc_sender.try_send_registration(call(sender))?;
         Some(Rc::new(Admission(Mutex::new(AdmissionState::Waiting(ack)))))
     } else {
         state.borrow_mut::<RpcCalls>().push(call(sender))?;
@@ -105,7 +103,7 @@ pub(crate) fn register<T: serde::Serialize + serde::de::DeserializeOwned + Send 
 mod tests {
     use super::*;
     use common::rpc::{rmp_encode, RequestContext, SCENE_IPC_CONTEXT};
-    use dcl_types::{scene_response_channel, SceneId};
+    use dcl_types::{scene_response_channel, SceneId, SceneResponse};
     use futures_lite::future::poll_once;
     use std::{cell::RefCell, pin::pin};
 
@@ -117,13 +115,15 @@ mod tests {
     };
 
     fn set_up() -> (Rc<RefCell<TestState>>, dcl_types::SceneResponseReceiver) {
-        let (sender, responses) = scene_response_channel();
+        let (sender, _ticks) = scene_response_channel();
+        let (registrations, responses) = scene_response_channel();
         let mut state = TestState::default();
         state.put(RpcCalls::default());
         let live = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         state.put(SceneResponseSender::for_native_ipc(
             SceneId::DUMMY,
             sender,
+            registrations,
             live,
         ));
         let (close_sender, _) = tokio::sync::mpsc::unbounded_channel();
@@ -161,6 +161,44 @@ mod tests {
         assert!(poll_once(query.as_mut()).await.is_none());
         drop(state.borrow_mut().borrow_mut::<RpcCalls>().pop().unwrap());
         assert!(query.await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_full_registration_lane_rejects_without_using_a_tick_slot() {
+        let (tick_tx, mut ticks) = tokio::sync::mpsc::channel(1);
+        let (registration_tx, mut registrations) = tokio::sync::mpsc::channel(1);
+        let live = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let sender = SceneResponseSender::for_native_ipc(
+            SceneId::DUMMY,
+            tick_tx,
+            registration_tx,
+            live,
+        );
+        let mut state = TestState::default();
+        state.put(sender.clone());
+
+        let register_player = |state: &mut TestState| {
+            let (sender, receiver) = RpcStreamSender::channel();
+            register(state, sender, receiver, |sender| {
+                RpcCall::SubscribePlayerConnected { sender }
+            })
+        };
+        let _pending = register_player(&mut state).unwrap();
+        let error = register_player(&mut state).err().unwrap();
+        assert!(error.is::<RpcOverloaded>());
+
+        sender.try_send(SceneResponse::WaitingForInspector).unwrap();
+        assert!(matches!(
+            ticks.try_recv(),
+            Ok((_, SceneResponse::WaitingForInspector))
+        ));
+        assert!(matches!(
+            registrations.try_recv(),
+            Ok((
+                _,
+                SceneResponse::ImmediateRpcCall(RpcCall::SubscribePlayerConnected { .. })
+            ))
+        ));
     }
 
     #[test]

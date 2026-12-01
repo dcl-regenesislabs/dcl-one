@@ -1474,13 +1474,14 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   `scene host RPC capacity exhausted; retry later`. The deadline governs dispatch eligibility.
   A blocked pipe can delay when the writer checks it and when the caller receives the error.
   Admitted calls keep running. The affected reads and actions include player queries, movement,
-  realm and external URL requests, portable listing, active video streams, and the legacy texture
+  realm and external URL requests, portable listing, `readFile`, active video streams, and the legacy texture
   size request. An unrelated closed channel keeps its existing return value, such as an empty
   player list or `false`.
-  Native subscriptions wait for the writer to send the registration and reject if it cannot be
-  admitted. A successful receipt means the writer sent the registration. The renderer still
+  Native subscriptions use bounded registration queues separate from tick responses and reject
+  with overload if their queue is full. A successful receipt means the writer sent the registration. The renderer still
   decides whether it can install the subscription, and events arrive through the stream.
-  Failure clears that registration so the scene can try again. Trusted system stream
+  A closed response before receipt returns `scene subscription closed before admission`. A failed
+  registration can be retried. Trusted system stream
   factories still return a handle and report overload on the first read. A scene that awaits
   binary receive can wait for the deadline before the SDK call settles. The host does not replay
   refused operations. In the composite legacy `CommunicationsController.sendBinary` call, sends

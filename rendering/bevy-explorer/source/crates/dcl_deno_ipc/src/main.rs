@@ -81,6 +81,16 @@ fn acknowledge_close(id: u64, wake_writer: &tokio::sync::Notify) {
 #[cfg(test)]
 mod host_tests;
 
+struct RegistrationLanes<T> {
+    ordinary: T,
+    system: T,
+}
+
+struct RpcIngress {
+    registrations: RegistrationLanes<SceneResponseReceiver>,
+    system_api: UnboundedReceiver<(SceneId, SystemApi)>,
+}
+
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or(EnvFilter::new("info")))
@@ -110,6 +120,8 @@ fn main() -> Result<()> {
     let (close_sx, close_rx) = tokio::sync::mpsc::unbounded_channel();
     let (scene_sx, scene_rx) = tokio::sync::mpsc::channel(1000);
     let (hud_sx, hud_rx) = tokio::sync::mpsc::channel(1000);
+    let (registration_sx, registration_rx) = tokio::sync::mpsc::channel(1024);
+    let (hud_registration_sx, hud_registration_rx) = tokio::sync::mpsc::channel(64);
     let (system_api_sx, system_api_rx) = tokio::sync::mpsc::unbounded_channel();
     SCENE_IPC_CONTEXT.set(Some(RequestContext {
         registry: Default::default(),
@@ -122,6 +134,10 @@ fn main() -> Result<()> {
         recv_half,
         scene_sx,
         hud_sx,
+        RegistrationLanes {
+            ordinary: registration_sx,
+            system: hud_registration_sx,
+        },
         system_api_sx,
         wake_writer.clone(),
     );
@@ -130,7 +146,13 @@ fn main() -> Result<()> {
         scene_rx,
         hud_rx,
         close_rx,
-        system_api_rx,
+        RpcIngress {
+            registrations: RegistrationLanes {
+                ordinary: registration_rx,
+                system: hud_registration_rx,
+            },
+            system_api: system_api_rx,
+        },
         wake_writer,
         MAX_FRAME_BYTES,
     );
@@ -414,7 +436,7 @@ async fn scene_ipc_out(
     mut scene_rx: SceneResponseReceiver,
     mut hud_rx: SceneResponseReceiver,
     mut close_rx: tokio::sync::mpsc::UnboundedReceiver<u64>,
-    mut system_api_rx: tokio::sync::mpsc::UnboundedReceiver<(SceneId, SystemApi)>,
+    mut rpc: RpcIngress,
     wake_writer: Arc<tokio::sync::Notify>,
     max_bytes: u64,
 ) -> std::io::Result<()> {
@@ -448,7 +470,7 @@ async fn scene_ipc_out(
                 }
                 continue;
             }
-            system_api = system_api_rx.recv() => {
+            system_api = rpc.system_api.recv() => {
                 let Some((scene_id, system_api)) = system_api else { return Ok(()); };
                 submit_call(&mut stream, &mut pending, scene_id, true, SceneToEngine::SystemApi(system_api), max_bytes).await?;
                 continue;
@@ -462,6 +484,8 @@ async fn scene_ipc_out(
                 });
                 continue;
             }
+            registration = rpc.registrations.system.recv() => registration,
+            registration = rpc.registrations.ordinary.recv() => registration,
             response = hud_rx.recv() => response,
             () = wake_writer.notified() => continue,
             _ = expiry.tick(), if pending.has_waiters(true) || pending.has_waiters(false) => continue,
@@ -575,6 +599,7 @@ async fn scene_ipc_in(
     mut stream: RecvHalf,
     scene_sx: TaggedSceneResponseSender,
     hud_sx: TaggedSceneResponseSender,
+    registrations: RegistrationLanes<TaggedSceneResponseSender>,
     system_api_sx: tokio::sync::mpsc::UnboundedSender<(SceneId, SystemApi)>,
     wake_writer: Arc<tokio::sync::Notify>,
 ) {
@@ -611,10 +636,10 @@ async fn scene_ipc_in(
                     });
                     sender
                 });
-                let responses = if new_scene_info.is_super {
-                    &hud_sx
+                let (responses, registration_lane) = if new_scene_info.is_super {
+                    (&hud_sx, &registrations.system)
                 } else {
-                    &scene_sx
+                    (&scene_sx, &registrations.ordinary)
                 };
                 let global_sx = global_senders
                     .entry(new_scene_info.presence_context)
@@ -624,7 +649,12 @@ async fn scene_ipc_in(
                     new_scene_info.scene_context,
                     common::structs::SceneJsFile(Arc::new(new_scene_info.scene_js)),
                     new_scene_info.crdt_component_interfaces,
-                    SceneResponseSender::for_native_ipc(scene_id, responses.clone(), live.clone()),
+                    SceneResponseSender::for_native_ipc(
+                        scene_id,
+                        responses.clone(),
+                        registration_lane.clone(),
+                        live.clone(),
+                    ),
                     global_sx.subscribe(),
                     new_scene_info.storage_root,
                     new_scene_info.inspect,

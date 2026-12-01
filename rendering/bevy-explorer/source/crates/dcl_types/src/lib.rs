@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use bevy::{platform::collections::HashSet, prelude::Entity};
-use common::rpc::{CompareSnapshot, RpcCall};
+use common::rpc::{CompareSnapshot, RpcCall, RpcOverloaded};
 
 use dcl_component::{SceneComponentId, SceneEntityId};
 use serde::{Deserialize, Serialize};
@@ -146,7 +146,13 @@ pub use response_channel::*;
 pub struct SceneResponseSender {
     scene_id: SceneId,
     channel: TaggedSceneResponseSender,
-    native_rpc_liveness: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    native_rpc: Option<NativeRpcTransport>,
+}
+
+#[derive(Clone)]
+struct NativeRpcTransport {
+    registrations: TaggedSceneResponseSender,
+    live: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl SceneResponseSender {
@@ -154,24 +160,47 @@ impl SceneResponseSender {
         Self {
             scene_id,
             channel,
-            native_rpc_liveness: None,
+            native_rpc: None,
         }
     }
 
     pub fn for_native_ipc(
         scene_id: SceneId,
         channel: TaggedSceneResponseSender,
+        registrations: TaggedSceneResponseSender,
         live: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         Self {
             scene_id,
             channel,
-            native_rpc_liveness: Some(live),
+            native_rpc: Some(NativeRpcTransport {
+                registrations,
+                live,
+            }),
         }
     }
 
     pub fn native_rpc_liveness(&self) -> Option<&std::sync::Arc<std::sync::atomic::AtomicBool>> {
-        self.native_rpc_liveness.as_ref()
+        self.native_rpc.as_ref().map(|transport| &transport.live)
+    }
+
+    pub fn supports_native_rpc_admission(&self) -> bool {
+        self.native_rpc.is_some()
+    }
+
+    /// The native writer receives subscription registrations on a dedicated bounded lane.
+    pub fn try_send_registration(&self, call: RpcCall) -> anyhow::Result<()> {
+        let transport = self
+            .native_rpc
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("scene response sender has no registration lane"))?;
+        transport
+            .registrations
+            .try_send((self.scene_id, SceneResponse::ImmediateRpcCall(call)))
+            .map_err(|error| match error {
+                TrySendError::Full(_) => RpcOverloaded.into(),
+                _ => anyhow::anyhow!("scene subscription closed before admission"),
+            })
     }
 
     pub fn channel(&self) -> &TaggedSceneResponseSender {

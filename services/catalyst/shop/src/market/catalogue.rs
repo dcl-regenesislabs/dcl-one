@@ -129,6 +129,14 @@ impl CatalogueRead {
             })
     }
 
+    /// Whether the read takes any network's catalogue from the mirrors. A
+    /// mirror commits its pages one by one, while [`Self::key`] names only
+    /// its completed passes, so such a read names no exact copy of its rows.
+    /// An owned network's rows commit with the publication the key names.
+    pub(super) fn reads_mirrors(&self) -> bool {
+        self.mirror.is_some()
+    }
+
     /// Include the collection copy the order leg uses in the answer's stamp.
     pub(super) fn note_collection_copy(&mut self, net: ChainNet, at: NaiveDateTime) {
         self.mirror

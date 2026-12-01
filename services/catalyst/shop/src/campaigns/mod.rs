@@ -563,9 +563,10 @@ const TAG_WRITE_ATTEMPTS: u32 = 3;
 
 /// The pause after a conflicting tag write's `attempt`, before the next:
 /// half of 20 ms doubled per attempt, plus a random share of the other half
-/// ("equal jitter"). Two writers that conflicted never start again in step,
-/// and the one that lost waits long enough for the other to commit: 10–20 ms
-/// after the first attempt and 20–40 ms after the second.
+/// ("equal jitter"). Two writers that conflicted rarely start again in step
+/// (their windows overlap, so they still can), and the one that lost waits
+/// long enough for the other to commit: 10–20 ms after the first attempt and
+/// 20–40 ms after the second.
 fn retry_pause(attempt: u32) -> std::time::Duration {
     let full = std::time::Duration::from_millis(20) * 2u32.pow(attempt.saturating_sub(1).min(8));
     let half = full / 2;
@@ -792,25 +793,28 @@ mod tests {
         pool.close().await;
     }
 
-    /// Each pause is within its attempt's bounds, so the writers never start
-    /// again in step, and a write that conflicts on every attempt pauses
-    /// 60 ms at most in all.
+    /// Each pause is within its attempt's bounds, and a write that conflicts
+    /// on every attempt pauses 60 ms at most in all: the longest pause drawn
+    /// after each of [`TAG_WRITE_ATTEMPTS`]' retries, summed, so more
+    /// attempts or a longer base fail it.
     #[test]
     fn a_conflicting_tag_writes_pauses_are_bounded() {
         use std::time::Duration;
-        let mut most = Duration::ZERO;
+        let mut longest = Duration::ZERO;
         for attempt in 1..TAG_WRITE_ATTEMPTS {
             let full = Duration::from_millis(20 << (attempt - 1));
+            let mut most = Duration::ZERO;
             for _ in 0..200 {
                 let pause = retry_pause(attempt);
                 assert!(
                     pause >= full / 2 && pause <= full,
                     "attempt {attempt}: {pause:?}"
                 );
+                most = most.max(pause);
             }
-            most += full;
+            longest += most;
         }
-        assert_eq!(most, Duration::from_millis(60));
+        assert!(longest <= Duration::from_millis(60), "{longest:?}");
     }
 
     #[test]

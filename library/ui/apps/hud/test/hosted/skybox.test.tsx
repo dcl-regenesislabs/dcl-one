@@ -1,9 +1,58 @@
 import { describe, it, expect, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Sidebar } from '../../features/sidebar/Sidebar'
 import { SkyboxMenu, formatHours } from '../../features/skybox/SkyboxMenu'
-import { enterAsGuest, fakeSession, renderSession } from '../harness'
+import { useEngineSession, type EngineSession } from '../../features/session/useEngineSession'
+import { enterAsGuest, FakeDriver, fakeSession, renderSession, renderSettled, type Harness } from '../harness'
+
+// the bar draws the Shop panel where the host runs the in-world Shop
+vi.mock('@hud-host', async (original) => ({ ...(await original<object>()), IN_WORLD_SHOP: true }))
+// the Map button shows the minimap, which reads the map's layers and the place under the player
+vi.mock('@explorer-core/features/map/mapApi', async (original) => ({
+  ...await original<typeof import('@explorer-core/features/map/mapApi')>(),
+  fetchLiveEvents: vi.fn(async () => []),
+  fetchPoiParcels: vi.fn(async () => []),
+  fetchPeers: vi.fn(async () => []),
+  fetchPlaceAt: vi.fn(async () => null)
+}))
+
+/** The bar and the Skybox menu on the real session, in the world, as App draws them beside each other. */
+async function barWithSkybox(): Promise<Harness> {
+  const driver = new FakeDriver()
+  let current: EngineSession | undefined
+  function Hud(): React.JSX.Element {
+    current = useEngineSession(() => driver)
+    return (
+      <>
+        <Sidebar session={current} />
+        <SkyboxMenu skybox={current.skybox} />
+        <div data-testid="world" />
+      </>
+    )
+  }
+  const { unmount } = await renderSettled(<Hud />)
+  const h = { driver, session: () => current!, unmount } as Harness
+  await enterAsGuest(h)
+  return h
+}
+
+const barButton = (name: string): HTMLElement => within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name })
+const press = (name: string): Promise<void> => userEvent.click(barButton(name))
+const dialog = (name: string): HTMLElement | null => screen.queryByRole('dialog', { name })
+
+/** The panels the bar opens beside itself, by button, with the name of the dialog each opens. */
+const RAIL_PANELS: [string, string][] = [
+  ['Me', 'Me'],
+  ['Discover', 'Discover'],
+  ['Shop', 'Shop'],
+  ['System', 'System'],
+  ['Volume', 'Volume'],
+  ['Camera', 'Camera'],
+  ['Scene permissions', 'Scene permissions'],
+  ['Nearby Voice', 'Nearby voice'],
+  ['Sidebar settings', 'Sidebar settings']
+]
 
 describe('skybox', () => {
   it('sidebar has Skybox after Scene permissions, before Volume, and it toggles the menu', async () => {
@@ -47,20 +96,96 @@ describe('skybox', () => {
     expect(h.driver.sentOf('watchSkyTime')).toEqual([{ kind: 'watchSkyTime', on: true }, { kind: 'watchSkyTime', on: false }])
   })
 
-  it('closes on a click outside it, but not on itself or the rail', async () => {
-    const skybox = { ...fakeSession().skybox, open: true }
-    render(
-      <>
-        <nav aria-label="Main navigation"><button type="button">Skybox</button></nav>
-        <SkyboxMenu skybox={skybox} />
-        <div data-testid="world" />
-      </>
-    )
-    await userEvent.click(screen.getByRole('switch'))
-    await userEvent.click(screen.getByRole('button', { name: 'Skybox' }))
-    expect(skybox.toggle).not.toHaveBeenCalled()
+  it.each(RAIL_PANELS)('opening %s from the bar closes the Skybox menu', async (button, name) => {
+    await barWithSkybox()
+    await press('Skybox')
+    expect(dialog('Skybox')).not.toBeNull()
+    await press(button)
+    expect(dialog(name)).not.toBeNull()
+    expect(dialog('Skybox')).toBeNull()
+    expect(barButton('Skybox')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it.each(RAIL_PANELS)('opening the Skybox menu closes %s', async (button, name) => {
+    await barWithSkybox()
+    await press(button)
+    expect(dialog(name)).not.toBeNull()
+    await press('Skybox')
+    expect(dialog(name)).toBeNull()
+    expect(dialog('Skybox')).not.toBeNull()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  })
+
+  it('Map, pressed with the Skybox menu open, closes it and shows the minimap', async () => {
+    await barWithSkybox()
+    await press('Skybox')
+    await press('Map')
+    expect(dialog('Skybox')).toBeNull()
+    expect(barButton('Map')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it.each([
+    ['Notifications', 'notifications'],
+    ['Emotes', 'emotes'],
+    ['Friends', 'friends'],
+    ['Chat', 'chat']
+  ] as const)('%s, pressed with the Skybox menu open, closes it and opens its own panel', async (button, slice) => {
+    const h = await barWithSkybox()
+    await press('Skybox')
+    await press(button)
+    expect(dialog('Skybox')).toBeNull()
+    expect(h.session().skybox.open).toBe(false)
+    expect(h.session()[slice].open).toBe(true)
+  })
+
+  it('Chat, pressed while Enter left the chat open beside the Skybox menu, closes both', async () => {
+    const h = await barWithSkybox()
+    await press('Skybox')
+    h.driver.emit({ kind: 'focusChat' })
+    expect(h.session().chat.open).toBe(true)
+    expect(h.session().skybox.open).toBe(true)
+    await press('Chat')
+    expect(h.session().chat.open).toBe(false)
+    expect(h.session().skybox.open).toBe(false)
+  })
+
+  it('a press outside the Skybox menu closes only the menu', async () => {
+    const h = await barWithSkybox()
+    await press('Skybox')
+    h.driver.emit({ kind: 'focusChat' })
     await userEvent.click(screen.getByTestId('world'))
-    expect(skybox.toggle).toHaveBeenCalledTimes(1)
+    expect(h.session().skybox.open).toBe(false)
+    expect(h.session().chat.open).toBe(true)
+  })
+
+  it('the Skybox button opens the menu and a second press closes it, once each', async () => {
+    await barWithSkybox()
+    await press('Skybox')
+    expect(dialog('Skybox')).not.toBeNull()
+    expect(barButton('Skybox')).toHaveAttribute('aria-pressed', 'true')
+    await press('Skybox')
+    expect(dialog('Skybox')).toBeNull()
+    expect(barButton('Skybox')).toHaveAttribute('aria-pressed', 'false')
+    await press('Skybox')
+    expect(dialog('Skybox')).not.toBeNull()
+  })
+
+  it('stays open on a press on its own controls; a press on the world closes it', async () => {
+    await barWithSkybox()
+    await press('Skybox')
+    await userEvent.click(within(dialog('Skybox')!).getByRole('switch'))
+    expect(dialog('Skybox')).not.toBeNull()
+    await userEvent.click(screen.getByTestId('world'))
+    expect(dialog('Skybox')).toBeNull()
+  })
+
+  it("the Cancel action closes the open Skybox menu", async () => {
+    const h = renderSession()
+    await enterAsGuest(h)
+    act(() => h.session().skybox.toggle())
+    expect(h.session().skybox.open).toBe(true)
+    h.driver.emit({ kind: 'systemAction', action: 'Cancel', pressed: true })
+    expect(h.session().skybox.open).toBe(false)
   })
 
   it('is off, with the reason, where the scene holds the time of day', () => {

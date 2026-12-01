@@ -8,7 +8,6 @@
 
 export type ConnectionOption =
   | "metamask"
-  | "fortmatic"
   | "coinbase"
   | "wallet-connect"
   | "google"
@@ -23,7 +22,6 @@ export type OptionSet = { primary: ConnectionOption; secondary?: ConnectionOptio
 
 export const OPTION_TITLES: Record<ConnectionOption, string> = {
   metamask: "MetaMask",
-  fortmatic: "Fortmatic",
   coinbase: "Coinbase",
   "wallet-connect": "WalletConnect",
   google: "Google",
@@ -35,10 +33,11 @@ export const OPTION_TITLES: Record<ConnectionOption, string> = {
 
 export const SOCIAL_OPTIONS: readonly ConnectionOption[] = ["google", "apple", "discord", "x"];
 
+// Upstream also lists Fortmatic, which this site has never wired: offering it only led to an error, so it is left out.
 const DEFAULT_SET: OptionSet = {
   primary: "email",
   secondary: "metamask",
-  extra: ["google", "discord", "apple", "x", "fortmatic", "coinbase", "wallet-connect"],
+  extra: ["google", "discord", "apple", "x", "coinbase", "wallet-connect"],
 };
 // On a phone the OS decides: no extension wallets, the platform's own sign-in first.
 const IOS_SET: OptionSet = { primary: "apple", secondary: "google", extra: ["metamask", "wallet-connect"] };
@@ -86,6 +85,14 @@ export function layoutOptions(set: OptionSet, mode: SignInOptionsMode, hasInject
   if (hasInjectedWallet && metamask) return { first: metamask, more: all.filter((o) => o !== metamask) };
   const rest = all.filter((o) => o !== google && o !== metamask);
   return { more: [google, metamask, ...rest].filter((o): o is ConnectionOption => o !== undefined) };
+}
+
+// The spellings upstream accepts for a link meant for someone without an account yet (auth@e081cc6 LoginPage.tsx).
+const NEW_USER_PARAMS = ["newUser", "newuser", "new-user", "new_user"];
+
+/** Whether the sign-in link is for someone without an account yet: the page then asks them to create one. */
+export function isNewUserLink(params: URLSearchParams): boolean {
+  return NEW_USER_PARAMS.some((name) => params.has(name));
 }
 
 /** A `?loginMethod=` the Explorer passes when the player picked a method there: one of the options, or null. */

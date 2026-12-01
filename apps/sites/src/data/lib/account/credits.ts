@@ -19,16 +19,21 @@ export const NOT_REGISTERED: CreditsStatus = { status: "not_registered", optedOu
 type CreditsOptions = { signal?: AbortSignal; mode?: ShopApiMode };
 
 /**
- * The node serves the credits user routes under `/shop-api` or, in legacy mode, under `/credits`. The
- * Shop API's endpoint table owns that mapping; only the path is taken from it, the request is signed here.
+ * The path the node serves `endpoint` at: under `/shop-api`, or its legacy alias in legacy mode. The Shop API's endpoint
+ * table owns that mapping; only the path is taken from it, and the caller signs the request.
  */
-function creditsPath(endpoint: Endpoint, identity: AuthIdentity, mode: ShopApiMode = shopApiMode()) {
+export function shopEndpointPath(endpoint: Endpoint, params: Record<string, string>, mode: ShopApiMode = shopApiMode()): string {
   const paths = createShopApi({
     base: "",
     mode,
-    transport: () => Promise.reject(new Error("credits paths are resolved, not requested, here")),
+    transport: () => Promise.reject(new Error("Shop API paths are resolved, not requested, here")),
   });
-  return paths.path(endpoint, { address: identity.signer.toLowerCase() });
+  return paths.path(endpoint, params);
+}
+
+/** The credits user routes, for the signed-in account. */
+function creditsPath(endpoint: Endpoint, identity: AuthIdentity, mode: ShopApiMode = shopApiMode()) {
+  return shopEndpointPath(endpoint, { address: identity.signer.toLowerCase() }, mode);
 }
 
 const isNotFound = (error: unknown) => error instanceof CatalystError && error.status === 404;

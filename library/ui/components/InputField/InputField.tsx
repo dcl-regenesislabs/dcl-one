@@ -238,12 +238,9 @@ export function FieldChrome({
         <div className={styles.status}>
           {counterId ? <span id={counterId}>{counter}</span> : null}
           {errorId ? (
-            <div className={styles.errorRow}>
-              <InputErrorIcon surface={surface} />
-              <div id={errorId} className={styles.error}>
-                {error}
-              </div>
-            </div>
+            <FieldError id={errorId} surface={surface}>
+              {error}
+            </FieldError>
           ) : null}
           {hintId ? (
             <div className={styles.hint}>
@@ -257,6 +254,31 @@ export function FieldChrome({
           ) : null}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+export type FieldErrorProps = {
+  /** The message. A missing, empty or blank message renders nothing. */
+  children?: string
+  /** The message's id, for the `aria-describedby` of the control it belongs to. */
+  id?: string
+  /** The field look it matches: the web fields' (the default) or the Explorer fields'. */
+  surface?: 'explorer' | 'web'
+}
+
+/**
+ * A field's error line, the warning icon beside the message, as every shared field draws its own. It is for a
+ * control without a shared field around it, such as a file picker or a checkbox, so its error reads as theirs.
+ */
+export function FieldError({ children, id, surface = 'web' }: FieldErrorProps) {
+  if (!children?.trim()) return null
+  return (
+    <div className={styles.errorRow} data-surface={surface}>
+      <InputErrorIcon surface={surface} className={styles.errorIcon} />
+      <div id={id} className={styles.error}>
+        {children}
+      </div>
     </div>
   )
 }

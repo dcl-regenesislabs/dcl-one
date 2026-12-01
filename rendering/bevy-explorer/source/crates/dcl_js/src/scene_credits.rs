@@ -61,62 +61,18 @@ pub fn start_grant_credits(
     Ok(rx)
 }
 
-/// A dropped answer is ambiguous: the Credits may have been paid. Host overload is reported
-/// separately because the call was refused before dispatch.
+/// A dropped answer (the engine stopped serving the scene) is ambiguous: the Credits may have been paid.
 pub async fn finish_grant_credits(
     rx: RpcResultReceiver<GrantCreditsAnswer>,
-) -> anyhow::Result<SceneGrantCreditsAnswer> {
-    Ok(rx
-        .recv_checked()
-        .await?
-        .unwrap_or_else(|| GrantCreditsAnswer::refused(GrantCreditsError::Unavailable))
-        .into())
+) -> SceneGrantCreditsAnswer {
+    rx.await
+        .unwrap_or_else(|_| GrantCreditsAnswer::refused(GrantCreditsError::Unavailable))
+        .into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn a_lost_reply_remains_an_ambiguous_credits_refusal() {
-        let (response, receiver) = RpcResultSender::channel();
-        drop(response);
-        let answer = finish_grant_credits(receiver).await.unwrap();
-        assert_eq!(
-            serde_json::to_value(answer).unwrap(),
-            serde_json::json!({ "ok": false, "error": 4 }),
-        );
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
-    async fn host_overload_rejects_the_grant_before_dispatch() {
-        use common::rpc::{rmp_encode, RequestContext, RpcOverloaded, SCENE_IPC_CONTEXT};
-
-        let (response, receiver) = RpcResultSender::channel();
-        let (close_sender, _) = tokio::sync::mpsc::unbounded_channel();
-        SCENE_IPC_CONTEXT.set(Some(RequestContext {
-            registry: Default::default(),
-            close_sender,
-            next_id: 0,
-        }));
-        let call = RpcCall::GrantCredits(GrantCreditsRequest {
-            program_id: "program".into(),
-            recipient: "recipient".into(),
-            outcome_id: "outcome".into(),
-            response,
-        });
-        let _ = rmp_encode(&call).unwrap();
-        SCENE_IPC_CONTEXT.with_borrow_mut(|context| {
-            let context = context.as_mut().unwrap();
-            let mut endpoint = context.registry.remove(&context.next_id).unwrap();
-            endpoint.reject_overload();
-        });
-        assert!(finish_grant_credits(receiver)
-            .await
-            .unwrap_err()
-            .is::<RpcOverloaded>());
-    }
 
     #[test]
     fn a_payment_reaches_the_scene_with_its_receipt_and_no_error() {

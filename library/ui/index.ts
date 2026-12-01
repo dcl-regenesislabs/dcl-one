@@ -77,6 +77,9 @@ export type { InputExplorerNamesProps } from './components/InputExplorerNames/In
 export { InputWebCreatorTools } from './components/InputWebCreatorTools/InputWebCreatorTools'
 export type { InputWebCreatorToolsProps } from './components/InputWebCreatorTools/InputWebCreatorTools'
 
+export { FieldError } from './components/InputField/InputField'
+export type { FieldErrorProps } from './components/InputField/InputField'
+
 export { WebSelect, WebTextarea } from './components/InputField/InputFieldWebControls'
 export type {
   WebSelectProps,
@@ -154,6 +157,8 @@ export { PagedRail } from './components/PagedRail/PagedRail'
 export type { PagedRailProps } from './components/PagedRail/PagedRail'
 export { Pager } from './components/Pager/Pager'
 export type { PagerProps } from './components/Pager/Pager'
+export { PaginationDots } from './components/PaginationDots/PaginationDots'
+export type { PaginationDotsProps } from './components/PaginationDots/PaginationDots'
 export { Panel } from './components/Panel/Panel'
 export type { PanelProps } from './components/Panel/Panel'
 export { RailButton } from './components/RailButton/RailButton'

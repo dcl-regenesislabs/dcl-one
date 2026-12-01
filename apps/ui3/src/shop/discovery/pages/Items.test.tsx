@@ -1,11 +1,11 @@
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useLocation } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { marketplaceOn } from "../../market/testing-flags";
-import { catalogClient, catalogTransport, COLLECTION, CREATOR, ShopHarness, type CatalogScenario, type SessionKind } from "../fixtures";
+import { catalogClient, catalogTransport, COLLECTION, CREATOR, PRIMARY_WEARABLE, ShopHarness, catalogRow, type CatalogScenario, type SessionKind } from "../fixtures";
 import { invalidateShopQueries } from "../query";
 import Items from "./Items";
 
@@ -17,16 +17,23 @@ afterEach(() => vi.unstubAllGlobals());
 
 function Where() {
   const { pathname, search } = useLocation();
-  return <output data-testid="where">{pathname + search}</output>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="where">{pathname + search}</output>
+      <button type="button" onClick={() => navigate(-1)}>Back</button>
+      <button type="button" onClick={() => navigate(1)}>Forward</button>
+    </>
+  );
 }
 
 // `marketplace`: the grid as a web3 session with the Marketplace on sees it, resales mixed in (market/access.tsx).
-function items(entry = "/shop/items", opts: { scenario?: CatalogScenario; session?: SessionKind; client?: ShopClient; marketplace?: boolean } = {}) {
+function items(entry = "/shop/items", opts: { scenario?: CatalogScenario; session?: SessionKind; client?: ShopClient; marketplace?: boolean; paginated?: boolean } = {}) {
   if (opts.marketplace) onTestFinished(marketplaceOn());
   return render(
     <ShopHarness path="/shop/*" entry={entry} scenario={opts.scenario} session={opts.session ?? (opts.marketplace ? "web3" : undefined)} client={opts.client}>
       <>
-        <Items />
+        <Items paginated={opts.paginated} />
         <Where />
       </>
     </ShopHarness>,
@@ -39,6 +46,71 @@ function lastUrl(client: ShopClient & { calls: { url: string }[] }): URL {
 }
 
 describe("the collectibles grid", () => {
+  it("restores a numbered page, pushes page changes and resets the page when filtering", async () => {
+    const client = catalogClient("ok", {
+      "/v3/catalog/unified": (url: URL) => {
+        const skip = Number(url.searchParams.get("skip"));
+        return { data: [{ ...PRIMARY_WEARABLE, name: `Item at offset ${skip}` }], total: 120 };
+      },
+    });
+    items("/shop/items?page=2&smart=true&from=shared", { client });
+    expect(await screen.findByText("Item at offset 48")).toBeTruthy();
+    const pager = screen.getByRole("navigation", { name: "Collectibles pages" });
+    expect(within(pager).getByRole("button", { name: "2" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(within(pager).getByRole("button", { name: "3" }));
+    expect(await screen.findByText("Item at offset 96")).toBeTruthy();
+    expect(screen.getByTestId("where")).toHaveTextContent("page=3");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByText("Item at offset 48")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    expect(await screen.findByText("Item at offset 96")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Smart filter" }));
+    expect(await screen.findByText("Item at offset 0")).toBeTruthy();
+    expect(screen.getByTestId("where")).toHaveTextContent("/shop/items?from=shared");
+  });
+
+  it("clears the previous page's freshness notice while the next page is loading", async () => {
+    const client = catalogClient("ok", {
+      "/v3/catalog/items": (url: URL) => {
+        if (Number(url.searchParams.get("skip")) > 0) return new Promise<never>(() => {});
+        return { data: [catalogRow(PRIMARY_WEARABLE)], total: 60, freshness: { complete: false, source: "previous index" } };
+      },
+    });
+    items("/shop/items?status=all", { client });
+    expect(await screen.findByTestId("index-notice")).toHaveTextContent("previous index");
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Collectibles pages" })).getByRole("button", { name: "2" }));
+    expect(await screen.findByTestId("browse-count-skeleton")).toBeTruthy();
+    expect(screen.queryByTestId("index-notice")).toBeNull();
+  });
+
+  it("replaces an out-of-range page with the final available page", async () => {
+    const client = catalogClient("ok", {
+      "/v3/catalog/unified": (url: URL) => {
+        const skip = Number(url.searchParams.get("skip"));
+        return { data: skip < 60 ? [{ ...PRIMARY_WEARABLE, name: `Item at offset ${skip}` }] : [], total: 60 };
+      },
+    });
+    items("/shop/items?page=8", { client });
+    expect(await screen.findByText("Item at offset 48")).toBeTruthy();
+    expect(screen.getByTestId("where")).toHaveTextContent("/shop/items?page=2");
+  });
+
+  it("keeps incremental loading for the campaign grid", async () => {
+    const client = catalogClient("ok", {
+      "/v3/catalog/unified": (url: URL) => {
+        const skip = Number(url.searchParams.get("skip"));
+        return { data: [{ ...PRIMARY_WEARABLE, itemId: String(skip + 1), name: `Campaign item ${skip + 1}` }], total: 2 };
+      },
+    });
+    items("/shop/events?page=2", { client, paginated: false });
+    expect(await screen.findByText("Campaign item 1")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Collectibles pages" })).toBeNull();
+    fireEvent.click(screen.getByTestId("load-more"));
+    expect(await screen.findByText("Campaign item 2")).toBeTruthy();
+    expect(screen.getByText("Campaign item 1")).toBeTruthy();
+    expect(screen.getByTestId("where")).toHaveTextContent("/shop/events?page=2");
+  });
+
   it("loading: skeleton cards and a count shimmer, never zero", () => {
     items("/shop/items", { scenario: "loading" });
     expect(screen.getAllByTestId("skeleton-card").length).toBe(15);

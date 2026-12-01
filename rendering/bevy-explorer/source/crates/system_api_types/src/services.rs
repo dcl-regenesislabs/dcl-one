@@ -32,7 +32,7 @@ pub enum Service {
     /// Asset-bundle generator CDN: Bevy variants, the scenes' near-LOD descriptors and far-LOD
     /// meshes
     AbgenCdn,
-    /// World storage (storage delegation signing)
+    /// World storage (storage delegation signing) — headless server only
     Storage,
     /// Credits server: scene Credits payments, signed with a scene's Credits delegation — headless
     /// server only
@@ -125,8 +125,9 @@ impl Service {
         }
     }
 
-    /// The [`ServiceOverrides`] field (= the native flag in kebab-case, the web param in
-    /// camelCase) that overrides it.
+    /// The [`ServiceOverrides`] field, or for a [headless-only](Self::headless_only) service the
+    /// [`HeadlessServiceOverrides`] one (= the native flag in kebab-case, the web param in
+    /// camelCase), that overrides it.
     pub const fn field(self) -> &'static str {
         match self {
             Service::RealmProvider => "realm_provider",
@@ -167,15 +168,19 @@ impl Service {
         Service::iter()
     }
 
+    /// Whether only the headless server uses the service: the storage and Credits delegations
+    /// it signs with are handed to an orchestrated server alone. Its override is a flag of the
+    /// headless binary only ([`HeadlessServiceOverrides`]).
+    pub const fn headless_only(self) -> bool {
+        matches!(self, Service::Storage | Service::Credits)
+    }
+
     /// Whether the web build can point the service elsewhere. The web page signs in at its own
     /// origin's `/auth` and hands the engine the identity, so the browser sign-in services are
     /// not the wasm's to redirect: they have no web param and no row in the HUD's table.
-    /// The web build never pays scene Credits, so Credits has no web side either.
+    /// Nor have the headless-only services.
     pub const fn has_web_param(self) -> bool {
-        !matches!(
-            self,
-            Service::AuthApi | Service::AuthPage | Service::Credits
-        )
+        !matches!(self, Service::AuthApi | Service::AuthPage) && !self.headless_only()
     }
 
     pub fn flag(self) -> String {
@@ -259,17 +264,6 @@ pub struct ServiceOverrides {
     /// meshes); absent = `https://abgen-cdn.<base>`
     #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
     pub abgen_cdn: Option<String>,
-
-    /// World storage; absent = `https://storage.<base>`. https only: an http instance is never
-    /// signed for (the delegation claim must not go out in cleartext)
-    #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
-    pub storage: Option<String>,
-
-    /// Credits server, which a headless server asks to pay scene Credits; absent =
-    /// `https://credits.<base>`. https only: a request carrying the Credits claim never goes out in
-    /// cleartext
-    #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
-    pub credits: Option<String>,
 
     /// Ethereum json-rpc websocket; absent = `wss://rpc.<base>`
     #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
@@ -358,8 +352,8 @@ impl ServiceOverrides {
             Service::AuthApi => &self.auth_api,
             Service::AuthPage => &self.auth_page,
             Service::AbgenCdn => &self.abgen_cdn,
-            Service::Storage => &self.storage,
-            Service::Credits => &self.credits,
+            // headless only: `HeadlessServiceOverrides`
+            Service::Storage | Service::Credits => return None,
             Service::EthereumRpc => &self.ethereum_rpc,
             Service::SocialRpc => &self.social_rpc,
             Service::SocialApi => &self.social_api,
@@ -378,6 +372,39 @@ impl ServiceOverrides {
             Service::BuilderApi => &self.builder_api,
             Service::FeatureFlags => &self.feature_flags,
             Service::PulseServer => &self.pulse_server,
+        }
+        .as_deref()
+        .filter(|url| !url.is_empty())
+    }
+
+    /// The overrides that were given.
+    pub fn iter(&self) -> impl Iterator<Item = (Service, &str)> {
+        Service::all().filter_map(|service| self.get(service).map(|url| (service, url)))
+    }
+}
+
+/// The overrides of the [headless-only](Service::headless_only) services, as
+/// [`ServiceOverrides`]: flags of the headless binary alone, so the rendering clients refuse them.
+#[derive(clap::Args, Default, Debug)]
+pub struct HeadlessServiceOverrides {
+    /// World storage; absent = `https://storage.<base>`. https only: an http instance is never
+    /// signed for (the delegation claim must not go out in cleartext)
+    #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
+    pub storage: Option<String>,
+
+    /// Credits server, which a headless server asks to pay scene Credits; absent =
+    /// `https://credits.<base>`. https only: a request carrying the Credits claim never goes out in
+    /// cleartext
+    #[arg(long, value_name = "url", help_heading = HELP_HEADING)]
+    pub credits: Option<String>,
+}
+
+impl HeadlessServiceOverrides {
+    fn get(&self, service: Service) -> Option<&str> {
+        match service {
+            Service::Storage => &self.storage,
+            Service::Credits => &self.credits,
+            _ => return None,
         }
         .as_deref()
         .filter(|url| !url.is_empty())
@@ -431,7 +458,6 @@ pub fn service_table() -> Vec<ServiceDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Args as _;
     use std::collections::BTreeSet;
 
     /// Writes the service table next to the ts-rs types (`TS_RS_EXPORT_DIR`, set by
@@ -450,15 +476,25 @@ mod tests {
         std::fs::write(std::path::Path::new(&dir).join("serviceTable.ts"), ts).unwrap();
     }
 
-    /// Every variant's field is a real flag of the struct, and every flag is some variant's.
-    #[test]
-    fn fields_match_the_variants() {
-        let flags: BTreeSet<_> = ServiceOverrides::augment_args(clap::Command::new("x"))
+    fn flags<T: clap::Args>() -> BTreeSet<String> {
+        T::augment_args(clap::Command::new("x"))
             .get_arguments()
             .map(|a| a.get_id().as_str().to_owned())
-            .collect();
-        let fields: BTreeSet<_> = Service::all().map(|s| s.field().to_owned()).collect();
-        assert_eq!(flags, fields);
+            .collect()
+    }
+
+    /// Every variant's field is a real flag of its struct, and every flag is some variant's: the
+    /// headless-only services' of `HeadlessServiceOverrides`, the rest of `ServiceOverrides`.
+    #[test]
+    fn fields_match_the_variants() {
+        let fields = |headless: bool| -> BTreeSet<_> {
+            Service::all()
+                .filter(|s| s.headless_only() == headless)
+                .map(|s| s.field().to_owned())
+                .collect()
+        };
+        assert_eq!(flags::<ServiceOverrides>(), fields(false));
+        assert_eq!(flags::<HeadlessServiceOverrides>(), fields(true));
         let overrides = ServiceOverrides {
             catalyst: Some("http://localhost:3000".into()),
             reels: Some(String::new()),
@@ -473,14 +509,42 @@ mod tests {
         assert_eq!(Service::Catalyst.value(), ServiceValue::Http);
         assert_eq!(Service::SocialRpc.value(), ServiceValue::Websocket);
         assert_eq!(Service::PulseServer.value(), ServiceValue::Authority);
+        let headless = HeadlessServiceOverrides {
+            credits: Some("https://credits.example".into()),
+            storage: Some(String::new()),
+        };
+        assert_eq!(
+            headless.iter().collect::<Vec<_>>(),
+            vec![(Service::Credits, "https://credits.example")]
+        );
     }
 
-    /// The sign-in services are native flags only: no row in the HUD's table.
+    /// Each headless-only service's flag reaches `get`, whose catch-all arm would drop a new
+    /// service it does not list.
     #[test]
-    fn auth_services_have_no_web_side() {
+    fn headless_overrides_answer_every_headless_service() {
+        let headless: Vec<_> = Service::all().filter(|s| s.headless_only()).collect();
+        let url = |s: Service| format!("https://{}.example", s.field());
+        let argv = std::iter::once("x".to_owned())
+            .chain(headless.iter().flat_map(|&s| [s.flag(), url(s)]));
+        let matches =
+            <HeadlessServiceOverrides as clap::Args>::augment_args(clap::Command::new("x"))
+                .try_get_matches_from(argv)
+                .unwrap();
+        let overrides =
+            <HeadlessServiceOverrides as clap::FromArgMatches>::from_arg_matches(&matches).unwrap();
+        for s in headless {
+            assert_eq!(overrides.get(s), Some(url(s).as_str()));
+        }
+    }
+
+    /// The sign-in services are native flags only and the headless-only services headless flags
+    /// only: no row in the HUD's table.
+    #[test]
+    fn auth_and_headless_services_have_no_web_side() {
         let table: BTreeSet<_> = service_table().into_iter().map(|d| d.name).collect();
         assert!(!table.contains("authApi") && !table.contains("authPage"));
-        assert!(!table.contains("credits"));
+        assert!(!table.contains("storage") && !table.contains("credits"));
         assert!(table.contains("catalyst"));
     }
 }

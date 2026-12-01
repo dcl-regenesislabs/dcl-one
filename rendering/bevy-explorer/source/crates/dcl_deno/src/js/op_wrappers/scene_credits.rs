@@ -19,6 +19,6 @@ async fn op_grant_credits(
 ) -> Result<JsPlain<SceneGrantCreditsAnswer>, OpError> {
     let rx = dcl_js::scene_credits::start_grant_credits(state, program_id, recipient, outcome_id)?;
     Ok(JsPlain(
-        dcl_js::scene_credits::finish_grant_credits(rx).await?,
+        dcl_js::scene_credits::finish_grant_credits(rx).await,
     ))
 }

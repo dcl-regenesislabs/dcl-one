@@ -10,10 +10,7 @@ import type { PreviewComponents } from '../types'
 import { sceneUpdateClients } from './routes'
 import type { ProjectUnion } from '../../../logic/project-validations'
 import { b64HashingFunction } from '../../../logic/project-files'
-import {
-  WsSceneMessage,
-  UpdateModelType
-} from '../../../generated/decentraland/sdk/development/local_development.gen'
+import { WsSceneMessage, UpdateModelType } from '../../../generated/decentraland/sdk/development/local_development.gen'
 import { debounce } from '../../../logic/debounce'
 
 /**

@@ -29,6 +29,7 @@ fn item(contract: &str, id: &str) -> OutfitItemRef {
     OutfitItemRef {
         contract_address: contract.to_string(),
         item_id: id.to_string(),
+        network: None,
     }
 }
 
@@ -75,6 +76,39 @@ fn the_creator_allowlist_parses_like_the_flag_variant_and_fails_closed() {
         Some(vec![]),
         "set but unparsable: an empty override, not the flag"
     );
+}
+
+/// An item can name its network, so the two networks' items at a shared
+/// address stay apart. An outfit saved without one reads and writes as it was.
+#[test]
+fn an_outfit_item_names_its_network_when_it_knows_it() {
+    let ok = request("2f1c8d1e-9a6b-4c0d-8e2f-1a2b3c4d5e6f");
+    let contract = "0xabcdef0000000000000000000000000000000001";
+    let on = |network: &str| OutfitItemRef {
+        network: Some(network.to_string()),
+        ..item(contract, "7")
+    };
+    let mut named = ok.clone();
+    named.items = vec![on("ETHEREUM"), on("MATIC")];
+    assert!(validate_request(&named).is_ok());
+    assert!(has_unique_items(&named.items), "the twins are two items");
+    assert!(!has_unique_items(&[on("MATIC"), on("MATIC")]));
+    let mut bad = ok.clone();
+    bad.items = vec![on("POLYGON")];
+    assert!(validate_request(&bad).unwrap_err().contains("network"));
+
+    let wire = serde_json::to_value(&named.items).unwrap();
+    assert_eq!(wire[0]["network"], "ETHEREUM");
+    let legacy = serde_json::to_value(item(contract, "7")).unwrap();
+    assert!(
+        legacy.get("network").is_none(),
+        "an item without one is stored as before"
+    );
+    let read: OutfitItemRef = serde_json::from_str(&format!(
+        r#"{{"contractAddress":"{contract}","itemId":"7"}}"#
+    ))
+    .unwrap();
+    assert_eq!(read.network, None);
 }
 
 #[test]

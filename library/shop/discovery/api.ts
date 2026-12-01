@@ -306,18 +306,27 @@ export async function fetchSuggestedItems(
   };
 }
 
-export async function fetchCatalogByIds(ids: string[], opts: Opts): Promise<CatalogItem[]> {
+/**
+ * Every catalogue row for these `contract-itemId` ids. Ethereum and Polygon contracts can share an address, so one id can
+ * have a row on each network: a caller that has to tell them apart reads them all here.
+ */
+export async function fetchCatalogRowsByIds(ids: string[], opts: Opts): Promise<CatalogItem[]> {
   if (ids.length === 0) return [];
   const CHUNK = 50;
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
   const pages = await Promise.all(
     chunks.map(async (chunk) => {
-      const json = await opts.client.catalog.items<DataTotal<RawCollectionItem>>({ first: chunk.length, id: chunk }, o(opts));
+      // Room for both networks' rows of each id.
+      const json = await opts.client.catalog.items<DataTotal<RawCollectionItem>>({ first: chunk.length * 2, id: chunk }, o(opts));
       return (json.data ?? []).map(toCatalogItem);
     }),
   );
-  const byId = new Map(pages.flat().map((item) => [item.id, item]));
+  return pages.flat();
+}
+
+export async function fetchCatalogByIds(ids: string[], opts: Opts): Promise<CatalogItem[]> {
+  const byId = new Map((await fetchCatalogRowsByIds(ids, opts)).map((item) => [item.id, item]));
   return ids.map((id) => byId.get(id)).filter((item): item is CatalogItem => !!item);
 }
 

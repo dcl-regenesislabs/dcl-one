@@ -26,6 +26,7 @@
 
 import { cardPrice } from "../discovery/cardPrice";
 import type { CatalogItem } from "../discovery/lib/catalogItem";
+import { isPolygon } from "../model/chain";
 import { SIGNED_OUT } from "../model/settlement";
 import { ADDRESS, MAX_PURCHASE_UNITS, sameItem, UINT, unitsOf, type ShopLine } from "./lines";
 
@@ -543,10 +544,14 @@ export function createInWorldCart(host: InWorldCartHost): InWorldCart {
   return cart;
 }
 
-/** What ADD TO CART keeps of a listing: a primary sale in Credits only (anything else is bought on the web). */
+/**
+ * What ADD TO CART keeps of a listing: a primary sale in Credits only (anything else is bought on the web). Credits settle
+ * on Polygon, so every line is a Polygon item: its line names it by contract and item ID, and the purchase reads it back
+ * on Polygon only (an Ethereum item at the same address is another item, never this line's).
+ */
 export function inWorldCartInputFor(item: CatalogItem): InWorldCartInput | null {
   const price = cardPrice(item, SIGNED_OUT);
-  if (price.kind !== "credits" || item.itemId == null || !isAddress(item.contractAddress.toLowerCase())) return null;
+  if (price.kind !== "credits" || !isPolygon(item.chainId) || item.itemId == null || !isAddress(item.contractAddress.toLowerCase())) return null;
   return {
     contract: item.contractAddress.toLowerCase(),
     itemId: String(item.itemId),

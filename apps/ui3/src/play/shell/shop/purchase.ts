@@ -394,13 +394,15 @@ function defaultStorage(): Storage | null {
 
 /**
  * The listing BUY settles an item through, read as the in-world grid reads its card: the unified feed grouped by item,
- * whose one row is the server's pick (a native trade first, then the lowest price, a trade before a store mint). So BUY
- * settles the listing the card shows, a creator's MANA-priced (legacy) trade included, which the listings feed alone
- * lacks. Never a resale. A failed read (the feed needs a current MANA/USD rate) rejects: it is not "not on sale".
+ * whose one row per network is the server's pick (a native trade first, then the lowest price, a trade before a store
+ * mint). So BUY settles the listing the card shows, a creator's MANA-priced (legacy) trade included, which the listings
+ * feed alone lacks. Never a resale. Only the settlement chain's row: an in-world line names its item by contract and item
+ * ID, and Ethereum and Polygon contracts can share an address. A failed read (the feed needs a current MANA/USD rate)
+ * rejects: it is not "not on sale".
  */
-export async function fetchBuyListing(contract: string, itemId: string, client: ShopClient, creatorSales: () => boolean): Promise<CatalogItem | null> {
-  const { items } = await fetchShopItems({ contractAddress: contract, itemId, listingType: 'primary', first: 1 }, { client, creatorSales })
-  const row = items[0]
+export async function fetchBuyListing(contract: string, itemId: string, client: ShopClient, creatorSales: () => boolean, chainId: ChainId = settlementChainId()): Promise<CatalogItem | null> {
+  const { items } = await fetchShopItems({ contractAddress: contract, itemId, listingType: 'primary', first: 5 }, { client, creatorSales })
+  const row = items.find((r) => r.chainId === chainId)
   return row && !isResale(row) ? row : null
 }
 

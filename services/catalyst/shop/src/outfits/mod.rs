@@ -360,6 +360,13 @@ pub fn validate_request(req: &OutfitRequest) -> Result<(), String> {
                 item.item_id
             ));
         }
+        if let Some(network) = &item.network
+            && !matches!(network.as_str(), "ETHEREUM" | "MATIC")
+        {
+            return Err(format!(
+                "items[].network {network:?} must be ETHEREUM or MATIC"
+            ));
+        }
     }
     if !matches!(req.body_shape.as_str(), "male" | "female" | "unisex") {
         return Err("bodyShape must be male, female or unisex".into());
@@ -376,10 +383,18 @@ pub fn validate_request(req: &OutfitRequest) -> Result<(), String> {
 }
 
 /// Duplicate pairs make an outfit lie about its size; ajv could not express this check.
+/// The network is part of the pair: the two networks' items at a shared address are two items.
 pub fn has_unique_items(items: &[OutfitItemRef]) -> bool {
     let mut keys: Vec<String> = items
         .iter()
-        .map(|i| format!("{}-{}", i.contract_address.to_ascii_lowercase(), i.item_id))
+        .map(|i| {
+            format!(
+                "{}-{}-{}",
+                i.network.as_deref().unwrap_or(""),
+                i.contract_address.to_ascii_lowercase(),
+                i.item_id
+            )
+        })
         .collect();
     let n = keys.len();
     keys.sort();

@@ -9,7 +9,8 @@ import { Button } from "@dcl/one-ui";
 import { isShopApiError } from "@shop/api/client";
 import { shopCart } from "../../cart/store";
 import { SHOP_BASE } from "../../routes";
-import { fetchCatalogByIds } from "@shop/discovery/api";
+import { fetchCatalogRowsByIds } from "@shop/discovery/api";
+import { resolveOutfitItem, type OutfitItemRef } from "./outfits";
 import { cartInputFor } from "../components/AssetCard";
 import { formatCredits, formatCreditsFull } from "../components/PriceTag";
 import Icon from "../components/Icon";
@@ -33,7 +34,7 @@ type OutfitSummary = {
   id: string;
   name: string;
   thumbnailHash: string;
-  items: { contractAddress: string; itemId: string }[];
+  items: OutfitItemRef[];
   gradientFrom: string;
   gradientTo: string;
   createdAt: number;
@@ -54,7 +55,9 @@ function parseOutfits(body: unknown): OutfitSummary[] {
       id: raw.id,
       name: raw.name,
       thumbnailHash: raw.thumbnailHash ?? "",
-      items: raw.items.filter((i) => i && typeof i.contractAddress === "string" && typeof i.itemId === "string"),
+      items: raw.items
+        .filter((i) => i && typeof i.contractAddress === "string" && typeof i.itemId === "string")
+        .map((i) => ({ contractAddress: i.contractAddress, itemId: i.itemId, ...(i.network === "ETHEREUM" || i.network === "MATIC" ? { network: i.network } : {}) })),
       gradientFrom: raw.gradientFrom ?? "",
       gradientTo: raw.gradientTo ?? "",
       createdAt: typeof raw.createdAt === "number" ? raw.createdAt : 0,
@@ -110,11 +113,11 @@ export function orderOutfitsByRecency<T extends { createdAt: number }>(outfits: 
   return shuffle(outfits).sort((a, b) => bucket(a) - bucket(b));
 }
 
-function OutfitCard({ outfit, byKey, resolving }: { outfit: OutfitSummary; byKey: Map<string, CatalogItem>; resolving: boolean }) {
+function OutfitCard({ outfit, itemFor, resolving }: { outfit: OutfitSummary; itemFor: (ref: OutfitItemRef) => CatalogItem | null; resolving: boolean }) {
   const [added, setAdded] = useState(false);
   const { from, to } = stops(outfit);
   const thumb = outfit.thumbnailHash ? shopClient().outfits.thumbnailUrl(outfit.thumbnailHash) : null;
-  const items = outfit.items.map((ref) => byKey.get(itemKey(ref))).filter((i): i is CatalogItem => !!i);
+  const items = outfit.items.map(itemFor).filter((i): i is CatalogItem => !!i);
   const credits = items.reduce((sum, i) => sum + (i.priceCredits > 0 ? i.priceCredits : 0), 0);
   const priced = items.length === outfit.items.length && items.every((i) => i.priceCredits > 0);
 
@@ -175,21 +178,25 @@ export default function OverviewOutfitsRow() {
   const outfits = useMemo(() => orderOutfitsByRecency(outfitsQ.data ?? []), [outfitsQ.data]);
   // From the feed's order, not the shuffled one, so the lookup's cache key is the same on every visit.
   const ids = useMemo(() => Array.from(new Set((outfitsQ.data ?? []).flatMap((o) => o.items.map(itemKey)))).sort(), [outfitsQ.data]);
-  const itemsQ = useShopQuery(ids.length ? ["overview-outfit-items", ...ids] : null, (signal) => fetchCatalogByIds(ids, shopReads(signal)), { staleMs: 60_000 });
-  const byKey = useMemo(() => {
-    const m = new Map<string, CatalogItem>();
-    for (const item of itemsQ.data ?? []) if (item.itemId != null) m.set(itemKey({ contractAddress: item.contractAddress, itemId: item.itemId }), item);
-    return m;
-  }, [itemsQ.data]);
+  // Every network's row: a reference names its own, or, saved without a network, the only one; one with rows on both
+  // networks names none (resolveOutfitItem), so its outfit isn't offered.
+  const itemsQ = useShopQuery(ids.length ? ["overview-outfit-item-rows", ...ids] : null, (signal) => fetchCatalogRowsByIds(ids, shopReads(signal)), { staleMs: 60_000 });
+  const itemFor = useCallback(
+    (ref: OutfitItemRef): CatalogItem | null => {
+      const item = resolveOutfitItem(ref, itemsQ.data ?? []);
+      return item === "ambiguous" ? null : item;
+    },
+    [itemsQ.data],
+  );
   const resolving = ids.length > 0 && itemsQ.isLoading;
 
   const visible = useMemo(() => {
     if (resolving || itemsQ.error) return outfits;
     return outfits.filter((o) => o.items.length > 0 && o.items.every((ref) => {
-      const item = byKey.get(itemKey(ref));
+      const item = itemFor(ref);
       return !!item && isBuyableFromCreator(item);
     }));
-  }, [outfits, byKey, resolving, itemsQ.error]);
+  }, [outfits, itemFor, resolving, itemsQ.error]);
 
   const trackRef = useRef<HTMLDivElement>(null);
   const [pageCount, setPageCount] = useState(1);
@@ -254,7 +261,7 @@ export default function OverviewOutfitsRow() {
         ) : null}
         <div className="shop-outfits-row__track" ref={trackRef} data-testid="outfits-row-track">
           {visible.map((o) => (
-            <OutfitCard key={o.id} outfit={o} byKey={byKey} resolving={resolving} />
+            <OutfitCard key={o.id} outfit={o} itemFor={itemFor} resolving={resolving} />
           ))}
         </div>
         {showControls ? (

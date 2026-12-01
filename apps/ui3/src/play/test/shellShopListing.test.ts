@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { catalogTransport, COLLECTION, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE } from '../../shop/discovery/fixtures'
 import { createShopClient } from '@shop/api/shop'
 import { fetchBuyListing } from '../shell/shop/purchase'
+import { inWorldCartInputFor } from '@shop/cart/inWorld'
+import { unifiedListingToItem } from '@shop/discovery/api'
 
 const OFF = (): boolean => false
 
@@ -36,8 +38,17 @@ describe("the in-world shell's BUY listing", () => {
     expect(await fetchBuyListing(COLLECTION, ITEM_ID, client, OFF)).toMatchObject({ tradeId: 'trade-native-7' })
     const reads = unifiedReads(transport)
     expect(reads).toHaveLength(1)
-    expect(Object.fromEntries(reads[0].searchParams)).toMatchObject({ groupBy: 'item', listingType: 'primary', first: '1', contractAddress: COLLECTION, itemId: ITEM_ID })
+    // Room for one grouped row per network: Ethereum and Polygon contracts can share an address.
+    expect(Object.fromEntries(reads[0].searchParams)).toMatchObject({ groupBy: 'item', listingType: 'primary', first: '5', contractAddress: COLLECTION, itemId: ITEM_ID })
     expect(transport.calls.some((c) => new URL(c.url, 'http://shop.test').pathname.endsWith('/v3/catalog/shop'))).toBe(false)
+  })
+
+  it("is the settlement chain's row: an Ethereum item at the same address is another item, never this line's", async () => {
+    const ETHEREUM_TWIN = { ...DISCOUNTED_NATIVE, chainId: 1, network: 'ETHEREUM', tradeId: 'trade-ethereum-7' }
+    const { client } = shop(feed([ETHEREUM_TWIN, DISCOUNTED_NATIVE]))
+    expect(await fetchBuyListing(COLLECTION, ITEM_ID, client, OFF)).toMatchObject({ tradeId: 'trade-native-7', chainId: 137 })
+    const twinOnly = shop(feed([ETHEREUM_TWIN]))
+    expect(await fetchBuyListing(COLLECTION, ITEM_ID, twinOnly.client, OFF)).toBeNull()
   })
 
   it("finds a creator's MANA-priced (legacy) trade when that is the card's row", async () => {
@@ -62,5 +73,13 @@ describe("the in-world shell's BUY listing", () => {
     const transport = catalogTransport('outage')
     const client = createShopClient({ base: 'http://shop.test', mode: 'canonical', transport, signer: null })
     await expect(fetchBuyListing(COLLECTION, ITEM_ID, client, OFF)).rejects.toBeTruthy()
+  })
+})
+
+describe("the in-world cart's lines", () => {
+  it('are Polygon items: Credits settle there, so an Ethereum item at the same address never becomes a line', () => {
+    const polygon = unifiedListingToItem(PRIMARY_WEARABLE, false)
+    expect(inWorldCartInputFor(polygon)).toMatchObject({ contract: COLLECTION.toLowerCase(), itemId: ITEM_ID })
+    expect(inWorldCartInputFor({ ...polygon, chainId: 1, network: 'ETHEREUM' })).toBeNull()
   })
 })

@@ -11,7 +11,7 @@ import AvatarStage from "../../detail/components/AvatarStage";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { SHOP_BASE } from "../../routes";
 import { useShopWallet } from "../../wallet/context";
-import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
+import { fetchCatalogRowsByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardPrice } from "@shop/discovery/cardPrice";
 import Icon from "../components/Icon";
 import PriceTag, { formatCreditsFull } from "../components/PriceTag";
@@ -36,6 +36,7 @@ import {
   parseOutfitImport,
   saveOutfit,
   thumbnailUrl,
+  resolveOutfitItem,
   toggleOutfitItem,
   uploadThumbnail,
   type Outfit,
@@ -372,8 +373,17 @@ function StudioEditor({ outfitId }: { outfitId: string | null }) {
   );
 
   const keys = useMemo(() => [...new Set((draft?.items ?? []).map(outfitItemKey))].sort(), [draft]);
-  const itemsQ = useShopQuery(keys.length ? ["outfit-items", ...keys] : null, (signal) => fetchCatalogByIds(keys, shopReads(signal)), { staleMs: 60_000 });
-  const byKey = useMemo(() => new Map((itemsQ.data ?? []).map((item) => [item.id.toLowerCase(), item])), [itemsQ.data]);
+  const itemsQ = useShopQuery(keys.length ? ["outfit-item-rows", ...keys] : null, (signal) => fetchCatalogRowsByIds(keys, shopReads(signal)), { staleMs: 60_000 });
+  // Each reference's own item (resolveOutfitItem): one saved without its network, at an address with an item on both
+  // networks, has none.
+  const byKey = useMemo(() => {
+    const m = new Map<string, CatalogItem>();
+    for (const ref of draft?.items ?? []) {
+      const item = resolveOutfitItem(ref, itemsQ.data ?? []);
+      if (item && item !== "ambiguous") m.set(outfitItemKey(ref), item);
+    }
+    return m;
+  }, [draft, itemsQ.data]);
   const resolving = keys.length > 0 && itemsQ.isLoading && !itemsQ.data;
   const selectedKeys = useMemo(() => new Set(keys), [keys]);
 

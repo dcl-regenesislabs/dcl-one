@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../test-setup";
 // The fitting room draws the ticked items on a mannequin in the wearable-preview iframe, and a change of items reloads
 // the scene in place, not the iframe.
 

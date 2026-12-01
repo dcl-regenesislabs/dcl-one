@@ -3,7 +3,7 @@ import { shortAddress } from '@shop/model/address'
 import { t } from '@shop/discovery/intl'
 import { SHOP_BASE } from '@shop/route-aliases'
 import { useProfile } from '@ui/shop/discovery/hooks'
-import { ShopRouteLink } from '@/features/shop/components/ShopRouteLink'
+import { ShopRouteLink } from '../../components/ShopRouteLink'
 
 export function CreatorBadge({ address, link = true, prefix = false, textOnly = false }: { address: string; link?: boolean; prefix?: boolean; textOnly?: boolean }) {
   const profile = useProfile(address)

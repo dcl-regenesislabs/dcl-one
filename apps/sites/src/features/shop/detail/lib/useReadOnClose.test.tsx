@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../test-setup";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 

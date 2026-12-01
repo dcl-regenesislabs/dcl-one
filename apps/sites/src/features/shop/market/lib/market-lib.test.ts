@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../test-setup";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CHAIN } from "@shop/model/chain";

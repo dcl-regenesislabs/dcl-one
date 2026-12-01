@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../test-setup";
 // from: shop@94584a5c:app/src/lib/dead-listings.spec.ts (ported with its module)
 import { describe, it, expect, beforeEach } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'

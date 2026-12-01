@@ -7,7 +7,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { ShopPurchaseReceipt } from "@dcl/one-ui";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { explorerTxUrl } from "@shop/checkout/chain/explorer";
-import { CreatorBadge } from "@/features/shop/discovery/components/Hero";
+import { CreatorBadge } from "../discovery/components/Hero";
 import { myItemsRouteFor } from "@shop/discovery/lib/routes";
 import { showsWalletConfirmations } from "@ui/shop/checkout/lib/wallet-kind";
 import { EnsureQueryClient } from "@ui/shop/checkout/services";

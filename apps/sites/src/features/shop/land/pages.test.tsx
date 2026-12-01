@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../test-setup";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLocation, useNavigate } from "react-router";

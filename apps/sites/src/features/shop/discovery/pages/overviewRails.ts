@@ -1,10 +1,10 @@
 // The overview's rail reads, apart from the page so a client navigation's loader can send them without loading it.
 
 import { RAIL_KEYS, readDeals, readListings, readTrending } from "@shop/discovery/overviewRails";
-import { shopFlags } from "../flags";
-import { remoteFlagsPrimed } from "../lib/remoteFlags";
+import { shopFlags } from "@dcl/one-ui/apps/shop/flags";
+import { remoteFlagsPrimed } from "@dcl/one-ui/apps/shop/remote-flags";
 import { prefetchShopQuery } from "@dcl/one-ui";
-import { shopReadsAfter } from "../reads";
+import { shopReadsAfter } from "@/data/lib/shop/reads";
 
 /**
  * Sends the rails' reads before the page mounts, under the keys it reads: a client navigation's loader calls it with

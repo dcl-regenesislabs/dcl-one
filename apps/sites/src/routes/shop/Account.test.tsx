@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "./shop-test-setup";
+import "@/features/shop/test-setup";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../test-setup";
 import { hashTypedData, recoverTypedDataAddress, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 

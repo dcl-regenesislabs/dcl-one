@@ -9,7 +9,7 @@ import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from
 
 import { Button, ShopFavoriteLists, ShopFavoritesView, ShopSavedItems } from "@dcl/one-ui";
 import SuggestedForYouRow from "@ui/shop/discovery/components/SuggestedForYouRow";
-import { useSeo } from "@ui/shop/discovery/hooks";
+import { useSeo } from "../../discovery/catalogue-document";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
@@ -20,7 +20,7 @@ import ItemCard from "../components/ItemCard";
 import { ListEditor } from "../components/ListEditor";
 import SaveToLists from "../components/SaveToLists";
 import { EnsureQueryClient, LoadFailure } from "../components/kit";
-import "@/features/shop/discovery/components/browselayout.css";
+import "../../discovery/components/browselayout.css";
 
 const PAGE_SIZE = 24;
 

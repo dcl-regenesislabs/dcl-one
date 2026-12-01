@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import { Button, EmptyState, Modal, ShopOutfitItemPicker, ShopOutfitStudioList, Spinner } from "@dcl/one-ui";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
+import { ShopRouteLink } from "../../components/ShopRouteLink";
 import { isShopApiError } from "@shop/api/client";
 import { BASE_FEMALE, BASE_MALE } from "@shop/detail/lib/bodyShape";
 import AvatarStage from "@ui/shop/detail/components/AvatarStage";
@@ -16,7 +16,7 @@ import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { fetchCatalogByIds, fetchShopItems } from "@shop/discovery/api";
 import { cardPrice } from "@shop/discovery/cardPrice";
 import PriceTag, { formatCreditsFull } from "@ui/shop/discovery/components/PriceTag";
-import { useSeo } from "@ui/shop/discovery/hooks";
+import { useSeo } from "../catalogue-document";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { isWearable, playingEmote } from "@shop/discovery/lib/outfit";
 import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";

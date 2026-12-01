@@ -4,7 +4,7 @@
 // resale, so the price shown is the MANA the order signed (or "USD-pegged, paid in MANA"), never credits.
 
 import type { ReactNode } from "react";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
+import { ShopRouteLink } from "../../components/ShopRouteLink";
 
 import { ShopCard, ShopCardPrice } from "@dcl/one-ui";
 import { shopPath } from "@shop/route-pages";

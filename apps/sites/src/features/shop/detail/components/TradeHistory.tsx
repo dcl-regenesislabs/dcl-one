@@ -21,7 +21,7 @@ import { dateText, epochMs, relativeText } from "../../land/format";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { fetchOwners, fetchSales } from "@shop/market/lib/api";
 import { shopPath } from "@shop/route-pages";
-import styles from "@/features/shop/detail/components/TradeHistory.module.css";
+import styles from "./TradeHistory.module.css";
 
 export const HISTORY_PAGE = 5;
 

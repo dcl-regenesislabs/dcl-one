@@ -3,15 +3,11 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { applyShopDocumentMeta, type ShopSeoOptions } from "@web-core/shop-document";
 import { fetchCommunityProfiles } from "@web-core/catalyst/memberProfiles";
 import { shortAddress } from "@shop/model/address";
-import { readMirrorFreshness, type IndexFreshness } from "@shop/discovery/freshness";
-import { shopCampaignQuery, type Campaign } from "@web-core/shop-campaign";
 import { isSaleActive, saleTimeLeft, type SaleInfo } from "@shop/discovery/lib/sale";
 import { useShopQuery } from "@dcl/one-ui";
 import { cachedProfile, rememberProfiles } from "./lib/profileCache";
-import { shopClient } from "../api/host";
 
 export function useSaleActive(sale: SaleInfo): boolean {
   const [now, setNow] = useState(() => Date.now());
@@ -113,20 +109,4 @@ export function useCreatorName(address: string | null | undefined): string | und
   const name = profile?.name?.trim();
   if (!name) return shortAddress(addr);
   return name.charAt(0).toUpperCase() + name.slice(1);
-}
-
-export function useSeo({ title, description, noindex, image }: ShopSeoOptions): void {
-  useEffect(() => applyShopDocumentMeta({ title, description, noindex, image }), [title, description, noindex, image]);
-}
-
-export function useCampaign(): { campaign: Campaign | null; isPending: boolean; error: unknown } {
-  const { data, isLoading, error } = useShopQuery(...shopCampaignQuery);
-  return { campaign: data ?? null, isPending: isLoading, error };
-}
-
-export function useListingsFreshness(enabled = true): IndexFreshness | null {
-  const { data } = useShopQuery(enabled ? ["trades-mirror"] : null, (signal) => shopClient().market.tradesMirror(undefined, { signal }).then(readMirrorFreshness, () => null), {
-    staleMs: 60_000,
-  });
-  return data ?? null;
 }

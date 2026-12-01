@@ -25,7 +25,7 @@ import { creditOrderPill, fetchUserCreditOrders, fetchUserPurchases, resumeCredi
 import { buildActivityFeed, filterActivity, type ActivityEntry, type ActivityFilter, type SaleRecord } from "@shop/market/activity";
 import { foldOrderLines, purchaseOrderPill, type OrderLineItem, type PurchaseOrder } from "@shop/credits/purchases";
 import signInIllustration from "./assets/signin-empty.svg";
-import salesEmptyIllustration from "@/features/shop/components/empty-art/sales-empty.svg";
+import salesEmptyIllustration from "../components/empty-art/sales-empty.svg";
 import creditsProduct from "./assets/credits-product.svg";
 import nameGlyph from "./assets/name-glyph.svg";
 import "./activitypage.css";

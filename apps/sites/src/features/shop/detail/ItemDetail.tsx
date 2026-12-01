@@ -32,7 +32,8 @@ import SaleTag from "@ui/shop/discovery/components/SaleTag";
 import SuggestedForYouRow, { RAIL_SIZE as SUGGESTED_RAIL_SIZE, useSuggestedForYou } from "@ui/shop/discovery/components/SuggestedForYouRow";
 import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 import { indexUnavailable } from "@shop/discovery/freshness";
-import { useSaleActive, useSeo } from "@ui/shop/discovery/hooks";
+import { useSaleActive } from "@ui/shop/discovery/hooks";
+import { useSeo } from "../discovery/catalogue-document";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { categoryHref, rarityHref, smartHref } from "@shop/discovery/lib/chip-links";
@@ -45,7 +46,7 @@ import { saleDiscountPct, saleUnitsHint } from "@shop/discovery/lib/sale";
 import { mergeSuggestions, SUGGESTIONS_TARGET } from "@shop/discovery/lib/suggestions";
 
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
-import { useReadOnClose } from "@/features/shop/detail/lib/useReadOnClose";
+import { useReadOnClose } from "./lib/useReadOnClose";
 import {
   fetchClassicItemOrders,
   fetchItemMeta,
@@ -58,15 +59,15 @@ import {
   itemListingKey,
 } from "@shop/detail/api";
 import type { LegacyOrderRef } from "@shop/detail/api";
-import { fetchItemVideoUrl, fetchSmartWearableRequiredPermissions } from "@/features/shop/detail/builder";
+import { fetchItemVideoUrl, fetchSmartWearableRequiredPermissions } from "./builder";
 import ItemPreview from "@ui/shop/detail/components/ItemPreview";
-import NotifyMe from "@/features/shop/detail/components/NotifyMe";
+import NotifyMe from "./components/NotifyMe";
 import { pdpText } from "@ui/shop/detail/copy";
 import PaymentPanel from "@ui/shop/detail/components/PaymentPanel";
-import ResaleOffers from "@/features/shop/detail/components/ResaleOffers";
+import ResaleOffers from "./components/ResaleOffers";
 import { ItemOwners, LatestSales } from "./components/TradeHistory";
 import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
-import { DialogBoundary, preloadable } from "@/features/shop/detail/lib/preloadable";
+import { DialogBoundary, preloadable } from "./lib/preloadable";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchVrmExportBlocked } from "@ui/shop/detail/lib/wearable-rules";
 import { offerQueryKey, offersRevalidation, useOffers, type OfferQuery } from "@ui/shop/detail/offers";
@@ -79,7 +80,7 @@ import { landCategoryOf } from "@shop/land/contracts";
 import { serviceBase } from "@web-core/catalyst/client";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import { shopReads } from "@/data/lib/shop/reads";
-import "@/features/shop/detail/itemdetail.css";
+import "./itemdetail.css";
 
 // The purchase dialogs and the LAND page carry the checkout and LAND code: a visitor needs them only after a buy click
 // or on a LAND token, so they load on demand and the item page hydrates without them.

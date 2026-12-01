@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../test-setup";
 import { expect, test } from "vitest";
 import itemDetailCss from "./itemdetail.css?raw";
 import paymentPanelCss from "@ui/shop/detail/components/paymentpanel.css?raw";

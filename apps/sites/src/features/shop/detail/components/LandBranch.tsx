@@ -43,7 +43,8 @@ import { sameAddress, shortAddress } from "@shop/model/address";
 import { parseManaWei, type ManaWei } from "@shop/model/money";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { shopPath } from "@shop/route-pages";
-import { useProfile, useSeo } from "@ui/shop/discovery/hooks";
+import { useProfile } from "@ui/shop/discovery/hooks";
+import { useSeo } from "../../discovery/catalogue-document";
 
 import { useManaRate } from "@ui/shop/credits/hooks";
 import { manaWeiToUsdCents } from "@shop/checkout/lib/currency";
@@ -51,16 +52,16 @@ import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import LegacyOrderBuy from "@ui/shop/detail/components/LegacyOrderBuy";
 import LandAtlas from "./LandAtlas";
 import LandTradeBuy from "@ui/shop/detail/components/LandTradeBuy";
-import { useReadOnClose } from "@/features/shop/detail/lib/useReadOnClose";
-import backIcon from "@/features/shop/detail/components/landbranch-assets/onBack.png";
-import pinIcon from "@/features/shop/detail/components/landbranch-assets/pin-land.svg";
-import jumpIcon from "@/features/shop/detail/components/landbranch-assets/jump_in.svg";
-import offerIcon from "@/features/shop/detail/components/landbranch-assets/make_offer.svg";
-import plazaIcon from "@/features/shop/detail/components/landbranch-assets/plaza.svg";
-import roadIcon from "@/features/shop/detail/components/landbranch-assets/road.svg";
-import districtIcon from "@/features/shop/detail/components/landbranch-assets/district.svg";
+import { useReadOnClose } from "../lib/useReadOnClose";
+import backIcon from "./landbranch-assets/onBack.png";
+import pinIcon from "./landbranch-assets/pin-land.svg";
+import jumpIcon from "./landbranch-assets/jump_in.svg";
+import offerIcon from "./landbranch-assets/make_offer.svg";
+import plazaIcon from "./landbranch-assets/plaza.svg";
+import roadIcon from "./landbranch-assets/road.svg";
+import districtIcon from "./landbranch-assets/district.svg";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
-import "@/features/shop/detail/components/landbranch.css";
+import "./landbranch.css";
 
 export function isLandToken(contractAddress: string | null | undefined, tokenId: string | null | undefined): boolean {
   return !!tokenId && !!contractAddress && !!landCategoryOf(contractAddress);

@@ -1,6 +1,6 @@
 // from: shop@2d3bf62:app/src/components/CollectionCard/CollectionCard.tsx, app/src/components/CollectionThumb/CollectionThumb.tsx (CollectionMosaic, useCollectionPreview), app/src/components/CreatorBadge/CreatorBadge.tsx
 import { ShopCollectionCard, useShopQuery } from "@dcl/one-ui";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
+import { ShopRouteLink } from "../../components/ShopRouteLink";
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "@shop/route-aliases";
 import type { CollectionSummary } from "@shop/discovery/api";

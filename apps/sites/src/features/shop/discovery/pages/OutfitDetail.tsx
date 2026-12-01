@@ -3,7 +3,7 @@
 
 import { ShopIndexNotice as IndexNotice, ShopOutfitDetail, ShopGlyph as Icon, useShopQuery } from "@dcl/one-ui";
 import { useEffect, useMemo, useState } from "react";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
+import { ShopRouteLink } from "../../components/ShopRouteLink";
 import { Link, useParams } from "react-router";
 
 import { isShopApiError } from "@shop/api/client";
@@ -22,7 +22,8 @@ import { assetOf, cartInputFor } from "@ui/shop/discovery/components/AssetCard";
 
 import PriceTag from "@ui/shop/discovery/components/PriceTag";
 import { indexUnavailable } from "@shop/discovery/freshness";
-import { useCreatorName, useSeo } from "@ui/shop/discovery/hooks";
+import { useCreatorName } from "@ui/shop/discovery/hooks";
+import { useSeo } from "../catalogue-document";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { categoryIcon, genderIcon } from "@ui/shop/discovery/lib/itemIcons";

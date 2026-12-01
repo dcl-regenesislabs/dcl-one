@@ -9,9 +9,9 @@ import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from
 import { EmptyState, ShopMyItemsView, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, ShopOpenFilters, ShopCategoryFilter as CategoryFilter, ShopFilterSidebar, ShopInventoryFilters, ShopInventoryBids, ShopInventoryGrid, ShopInventorySearch, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink } from "@dcl/one-ui";
 import type { SortOption } from "@shop/discovery/lib/itemsGrid";
 import { CATEGORIES, SUBCAT_MAP, subCategoryLabel } from "@shop/discovery/lib/categories";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
-import itemsEmptyIllustration from "@/features/shop/components/empty-art/items-empty.svg?url";
-import salesEmptyIllustration from "@/features/shop/components/empty-art/sales-empty.svg?url";
+import { ShopRouteLink } from "../../components/ShopRouteLink";
+import itemsEmptyIllustration from "../../components/empty-art/items-empty.svg?url";
+import salesEmptyIllustration from "../../components/empty-art/sales-empty.svg?url";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { useMyStoreAccess, useMarketplace, useMarketplaceAccess } from "@dcl/one-ui/apps/shop/capabilities";

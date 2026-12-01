@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+import "../../test-setup";
 // The home page's states: skeleton rails while loading, the rails and their cards priced under the
 // payment rule, the empty state, a failed read with a retry, and an index without a complete pass shown
 // as catching up rather than as "no drops".
@@ -8,11 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
 import { fetchShopItems } from "@shop/discovery/api";
-import { setShopClient } from "../../api/host";
-import { catalogClient, PRIMARY_WEARABLE, RESALE_WEARABLE, saleWearable, ShopHarness, type CatalogAnswers, type CatalogScenario, type SessionKind } from "../fixtures";
-import { primeRemoteFlags } from "../lib/remoteFlags";
+import { setShopClient } from "@shop/api/document-client";
+import { catalogClient, PRIMARY_WEARABLE, RESALE_WEARABLE, saleWearable, ShopHarness, type CatalogAnswers, type CatalogScenario, type SessionKind } from "@ui/shop/discovery/fixtures";
+import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
-import { shopReadsAfter } from "../reads";
+import { shopReadsAfter } from "@/data/lib/shop/reads";
 import Overview from "./Overview";
 import { prefetchOverviewRails } from "./overviewRails";
 

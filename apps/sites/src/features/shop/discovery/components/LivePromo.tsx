@@ -5,8 +5,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { LivePromo as Promo, type LivePromoProps } from "@dcl/one-ui/apps/shop/preview";
-import { decidePreviewDevice } from "../../detail/lib/previewDevice";
-import { REMOTE_FLAG, useRemoteFlagState } from "../lib/remoteFlags";
+import { decidePreviewDevice } from "@ui/shop/detail/lib/previewDevice";
+import { REMOTE_FLAG, useRemoteFlagState } from "@dcl/one-ui/apps/shop/remote-flags";
 
 // The module path, not the "@dcl/one-ui" barrel: import() of the barrel keeps its whole namespace, which loses this
 // lazy chunk and pulls every icon into the chunk the root route loads.

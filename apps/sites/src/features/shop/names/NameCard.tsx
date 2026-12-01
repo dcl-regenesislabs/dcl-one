@@ -1,5 +1,5 @@
 import { ShopNameCard, ShopCardPrice } from "@dcl/one-ui";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
+import { ShopRouteLink } from "../components/ShopRouteLink";
 import { manaText } from "../land/format";
 
 export type NameCardProps = {

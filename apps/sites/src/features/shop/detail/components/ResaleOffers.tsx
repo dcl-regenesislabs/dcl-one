@@ -12,7 +12,7 @@ import { ManaAmount } from "@ui/shop/discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
 import { tokenRoute } from "@shop/discovery/lib/routes";
 
-import { useListingsFreshness } from "@ui/shop/discovery/hooks";
+import { useListingsFreshness } from "../../discovery/catalogue-document";
 import { fetchResaleTokenInfos, type ClassicOrder } from "@shop/detail/api";
 import { shopReads } from "@/data/lib/shop/reads";
 import "./resaleoffers.css";

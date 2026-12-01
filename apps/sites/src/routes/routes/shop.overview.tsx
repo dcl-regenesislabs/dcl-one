@@ -1,5 +1,5 @@
-import { prefetchOverviewRails } from "@ui/shop/discovery/pages/overviewRails";
-import Page from "@ui/shop/discovery/pages/Overview";
+import { prefetchOverviewRails } from "@/features/shop/discovery/pages/overviewRails";
+import Page from "@/features/shop/discovery/pages/Overview";
 
 import { installSitesShopClient } from "@/data/lib/auth/shop-client";
 import { primeDappsFlags } from "@/data/lib/feature-flags.browser";

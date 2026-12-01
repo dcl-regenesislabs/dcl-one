@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../test-setup";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { cartPicturesScript, PRIORITY_LINE_COUNT } from "./pictures";

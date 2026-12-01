@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../test-setup";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 

@@ -3,7 +3,7 @@
 // of the browse card)
 // Copyright 2020 Metaverse Holdings Ltd. Licensed under the Apache License, Version 2.0.
 import { ShopLandCard } from "@dcl/one-ui";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
+import { ShopRouteLink } from "../components/ShopRouteLink";
 
 import type { NftResult } from "@catalyst-api/market/NftResult";
 import { nodeMapImage } from "@web-core/thumbnail";

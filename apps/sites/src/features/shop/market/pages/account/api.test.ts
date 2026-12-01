@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../../test-setup";
 import { describe, expect, it } from "vitest";
 
 import { fakeShop } from "@ui/shop/market/testing";

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../test-setup";
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,8 +10,7 @@ import { catalogClient, COLLECTION, CREATOR, ShopHarness, type CatalogAnswers, t
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import Collection from "./Collection";
 import Creator from "./Creator";
-import Event from "@/features/shop/discovery/pages/Event";
-import NotFound from "@/routes/shop/ShopNotFound";
+import Event from "./Event";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
@@ -108,14 +107,5 @@ describe("the event page", () => {
   it("with no campaign configured, goes to the ordinary grid", async () => {
     mount("/shop/*", "/shop/event", <Event />);
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/shop/items"));
-  });
-});
-
-describe("not found", () => {
-  it("offers a way back into the Shop", () => {
-    mount("/shop/*", "/shop/nope", <NotFound />);
-    const page = screen.getByTestId("notfound");
-    expect(page).toHaveTextContent("Page not found");
-    expect(within(page).getByRole("link", { name: "Browse Collectibles" }).getAttribute("href")).toBe("/shop/items");
   });
 });

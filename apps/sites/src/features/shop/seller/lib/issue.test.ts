@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../test-setup";
 // from: shop@94584a5c:app/src/lib/issue.spec.ts (ported with its module)
 import { describe, it, expect, vi } from 'vitest'
 

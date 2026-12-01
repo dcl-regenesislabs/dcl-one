@@ -9,7 +9,8 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { Button, ShopSkeletonCards, ShopGlyph as Icon } from "@dcl/one-ui";
-import { useCreatorName, useSeo } from "@ui/shop/discovery/hooks";
+import { useCreatorName } from "@ui/shop/discovery/hooks";
+import { useSeo } from "../../discovery/catalogue-document";
 import { shopPath } from "@shop/route-pages";
 import { MarketSignIn } from "../../seller/pages/SellerSignIn";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
@@ -22,7 +23,7 @@ import { EnsureQueryClient, shortAddr } from "../components/kit";
 import couldNotLoad from "./could-not-load-list.svg?url";
 import emptyList from "./empty-list.svg?url";
 import notFound from "./list-not-found.svg?url";
-import "@/features/shop/discovery/components/browselayout.css";
+import "../../discovery/components/browselayout.css";
 import "./shopfavorites.css";
 
 function Panel({ icon, title, subtitle, children, testId }: { icon: string; title: string; subtitle?: string; children?: ReactNode; testId?: string }) {

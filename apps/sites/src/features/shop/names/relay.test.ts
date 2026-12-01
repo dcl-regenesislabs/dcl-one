@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../test-setup";
 // A managed (web2) session registers a NAME with credits: its in-app wallet only signs, so useCredits
 // goes out as a relayed meta-transaction on the CreditsManager and the wallet itself sends nothing.
 

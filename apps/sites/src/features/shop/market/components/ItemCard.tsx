@@ -2,7 +2,7 @@
 //       (the favorites grid's card: artwork on the rarity wash, name, "By {creator}", price, rarity and category chips, heart)
 
 import type { ReactNode } from "react";
-import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
+import { ShopRouteLink } from "../../components/ShopRouteLink";
 
 import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase, ShopGlyph as Icon } from "@dcl/one-ui";

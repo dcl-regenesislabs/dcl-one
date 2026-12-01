@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import "@/routes/shop/shop-test-setup";
+import "../../../test-setup";
 // from: shop@2d3bf62:app/src/lib/avatarColor.spec.ts (the display-name vectors)
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";

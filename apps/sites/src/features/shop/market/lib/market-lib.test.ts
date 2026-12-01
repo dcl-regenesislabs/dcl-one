@@ -7,7 +7,8 @@ import { BOOK } from "@shop/payment/fixtures";
 import { LISTS, MANA, OWNED_NAMES, OWNED_WEARABLES, RECEIVED_BIDS, MADE_BIDS, SALES, list } from "@ui/shop/market/fixtures";
 import { setShopClient } from "@shop/api/document-client";
 import { fakeShop } from "@ui/shop/market/testing";
-import { dataUnavailable, fetchBidsByAddress, fetchMyAssets, fetchOwnedToken, fetchUserSales, fetchVolume, fetchRankings } from "@shop/market/lib/api";
+import { fetchUserSales } from "@shop/market/activityReads";
+import { dataUnavailable, fetchBidsByAddress, fetchMyAssets, fetchOwnedToken, fetchVolume, fetchRankings } from "@shop/market/lib/api";
 import { fetchFavoriteStats } from "@ui/shop/market/lib/favoriteStats";
 import {
   bulkPick,
@@ -167,8 +168,8 @@ describe("owned assets and sales", () => {
         reply: ({ url }) => ({ body: { ok: true, data: { results: url.searchParams.get("bidder") ? MADE_BIDS : RECEIVED_BIDS, total: 2, page: 0, pages: 1, limit: 1000 } } }),
       },
     ]);
-    const sales = await fetchUserSales(shop.client, BOOK.creator, { role: "seller" });
-    expect(sales.items[0]!.manaWei).toBe(BigInt(MANA(3)));
+    const sales = await fetchUserSales(BOOK.creator, { role: "seller" }, shop.client);
+    expect(sales.items[0]!.manaWei).toBe(SALES[0]!.price);
     expect(shop.requests[0]!.url.searchParams.get("seller")).toBe(BOOK.creator);
     const bids = await fetchBidsByAddress(shop.client, BOOK.buyer);
     expect(bids.received).toHaveLength(2);

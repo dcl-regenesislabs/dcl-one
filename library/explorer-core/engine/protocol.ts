@@ -2374,8 +2374,8 @@ export interface PreviewNametag {
   color?: { r: number; g: number; b: number }
 }
 
-/** Play an emote on the preview avatar once (the Shop trying one on); asked again, it plays again.
- *  `null` stops it. */
+/** Play an emote on the preview avatar (the Shop trying one on, the Backpack showing the selected one);
+ *  asked again, it plays again. `null` stops it. */
 export interface PreviewEmoteRequest {
   kind: 'previewEmote'
   urn: string | null

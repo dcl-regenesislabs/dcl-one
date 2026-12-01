@@ -22,7 +22,6 @@ vi.mock('/@/lib/creatorFundApi', () => ({
   getEnrollment: vi.fn(),
   getTerms: vi.fn(),
   getCycles: vi.fn(),
-  getPayouts: vi.fn(),
   getPayoutWallet: vi.fn(),
   getPlaces: vi.fn(),
 }));
@@ -125,7 +124,6 @@ describe('JoinedPage', () => {
     vi.mocked(api.getEnrollment).mockResolvedValue({ ok: true, status: 200, data: JOINED });
     vi.mocked(api.getTerms).mockReturnValue(new Promise(() => {}));
     vi.mocked(api.getCycles).mockResolvedValue(ok(CYCLES));
-    vi.mocked(api.getPayouts).mockReturnValue(new Promise(() => {}));
     vi.mocked(api.getPayoutWallet).mockReturnValue(new Promise(() => {}));
   });
 
@@ -155,7 +153,6 @@ describe('JoinedPage', () => {
         }),
       ).toBeTruthy();
       expect(within(container).queryByText('payouts panel')).toBeNull();
-      expect(api.getPayouts).not.toHaveBeenCalled();
       expect(api.getPayoutWallet).not.toHaveBeenCalled();
     });
   });
@@ -168,7 +165,6 @@ describe('JoinedPage', () => {
         within(within(container).getByRole('tabpanel')).getByText('payouts panel'),
       ).toBeTruthy();
       expect(within(container).queryByText(PAYOUTS_LOCKED)).toBeNull();
-      expect(api.getPayouts).toHaveBeenCalled();
       expect(api.getPayoutWallet).toHaveBeenCalled();
     });
   });
@@ -458,6 +454,20 @@ describe('JoinedPage', () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Home' }));
 
       expect(tracked('Creator Fund Tab Viewed')).toEqual([{ tab: 'home' }]);
+    });
+
+    it('should read and report Home, filling the window, while no closed cycle has its leaderboard out', async () => {
+      vi.mocked(api.getCycles).mockResolvedValue(
+        ok({
+          cycles: CYCLES.cycles.map(cycle => ({ ...cycle, leaderboard_published_at: null })),
+        }),
+      );
+      const { container } = await renderPage('my_places');
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Home' }));
+
+      expect(tracked('Creator Fund Tab Viewed')).toEqual([{ tab: 'home' }]);
+      expect(container.querySelector('[data-bottom]')?.getAttribute('data-bottom')).toBe('flush');
     });
 
     it('should report Read Terms and Contact Support from the menu', async () => {

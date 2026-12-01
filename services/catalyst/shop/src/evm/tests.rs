@@ -6684,3 +6684,520 @@ async fn relayer_sql_deadlines_release_backends_and_preserve_pool_settings() {
     pool.close().await;
     db.drop().await;
 }
+
+/// The economy state over a scripted chain with the escrow configured.
+async fn scripted_escrow_state(pool: &PgPool, chain: Arc<ScriptedChain>) -> SharedState {
+    let url = spawn_scripted_chain(chain).await;
+    let relayer = PrivateKeySigner::random();
+    let settings = Settings {
+        polygon_rpc_url: Some(url.clone()),
+        eth_rpc_url: Some(url),
+        meta_tx_broadcast_enabled: true,
+        relayer_private_key: Some(hex::encode(relayer.to_bytes())),
+        admin_token: Some(ADMIN.into()),
+        landiler_escrow_address: Some(ESCROW.into()),
+        ..Settings::for_tests()
+    };
+    state(pool.clone(), settings)
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct RecordedAction {
+    status: String,
+    tx_hash: Option<String>,
+    signed_tx: Option<String>,
+    dead_seen: bool,
+    released_tx_hashes: Option<Vec<String>>,
+}
+
+async fn recorded_action(pool: &PgPool, table: &str, key: &str) -> RecordedAction {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT status, tx_hash, signed_tx, dead_seen_at IS NOT NULL AS dead_seen, \
+         released_tx_hashes FROM shop.{table} WHERE idempotency_key = $1"
+    )))
+    .bind(key)
+    .fetch_one(pool)
+    .await
+    .expect("recorded row")
+}
+
+/// Moves a row's first dead look more than ten minutes into the past.
+async fn age_action_dead_look(pool: &PgPool, table: &str, key: &str) {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE shop.{table} SET dead_seen_at = timezone('UTC', now()) - interval '11 minutes' \
+         WHERE idempotency_key = $1"
+    )))
+    .bind(key)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A reconciler pass whose clock puts every row past the settle grace.
+async fn escrow_pass(state: &SharedState) -> u64 {
+    let signer = state.transaction.direct_signer().unwrap();
+    crate::checkout::reconcile::reconcile_escrow_actions_once(
+        state,
+        signer,
+        now() + chrono::Duration::minutes(3),
+    )
+    .await
+    .unwrap()
+}
+
+/// A released usage grant the release worker sent under
+/// `release:grant:{id}`. Its collection keeps the mixed case a grant may
+/// be written with; the escrow row's is lowercase.
+async fn released_grant(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO shop.usage_grants (grantee_address, urn, token_id, collection, category, \
+         unlock_at, status) VALUES ($1, 'urn:test:dead-release', '7', $2, 'wearable', \
+         timezone('UTC', now()) - interval '1 hour', 'released') RETURNING id",
+    )
+    .bind(BUYER)
+    .bind(CLAIM_COLLECTION.replace("ffc", "FFC"))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn grant_status(pool: &PgPool, id: i64) -> String {
+    sqlx::query_scalar("SELECT status FROM shop.usage_grants WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Makes every recorded transaction of the scripted relayer look dead: a
+/// finalized transaction of another sender holds its nonce.
+fn take_the_recorded_nonce(chain: &ScriptedChain) {
+    chain
+        .taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    chain
+        .finalized_taken_nonces
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// An escrow release records its signed transaction before it is sent: a
+/// send that never reached the node leaves the row `sent` with the bytes,
+/// and the reconciler re-sends exactly those bytes and settles the row. A
+/// keyless action is inserted `pending` and recorded the same way.
+#[tokio::test]
+async fn an_escrow_release_is_recorded_before_its_send_and_resent_by_the_reconciler() {
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_recorded").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+    let key = format!("release:{}", Uuid::new_v4());
+    let body = json!({ "collection": CLAIM_COLLECTION, "tokenId": "7", "buyer": BUYER });
+
+    let (status, reply) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 504, "recorded, but its send failed: {reply}");
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(row.status, "sent", "{row:?}");
+    let recorded = row.tx_hash.clone().unwrap();
+    assert_eq!(hash_of_hex(row.signed_tx.as_deref().unwrap()), recorded);
+    assert!(
+        chain.accepted_hashes().is_empty(),
+        "nothing reached the node"
+    );
+
+    let (status, reply) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(
+        (status, reply["txHash"].as_str()),
+        (200, Some(recorded.as_str())),
+        "a replay answers the recorded hash and signs nothing"
+    );
+
+    assert_eq!(escrow_pass(&state).await, 1);
+    assert_eq!(
+        chain.accepted_hashes(),
+        vec![recorded.clone()],
+        "the recorded bytes, re-sent"
+    );
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (row.status.as_str(), row.tx_hash.as_deref()),
+        ("confirmed", Some(recorded.as_str()))
+    );
+
+    let bearer = format!("Bearer {ADMIN}");
+    let (status, text) = send(
+        &app,
+        "POST",
+        "/v1/escrow/reclaim",
+        Some(json!({ "collection": CLAIM_COLLECTION, "tokenId": "8" }).to_string()),
+        &[("authorization", &bearer)],
+    )
+    .await;
+    assert_eq!(status, 200, "{text}");
+    let keyless: Value = serde_json::from_str(&text).unwrap();
+    let keyless = keyless["txHash"].as_str().unwrap();
+    let (status, raw): (String, Option<String>) =
+        sqlx::query_as("SELECT status, signed_tx FROM shop.escrow_actions WHERE tx_hash = $1")
+            .bind(keyless)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "sent");
+    assert_eq!(hash_of_hex(raw.as_deref().unwrap()), keyless);
+    db.drop().await;
+}
+
+/// A caller whose claim another caller re-armed since records and sends
+/// nothing, and a pass holding a receipt for a hash the row no longer holds
+/// settles nothing.
+#[tokio::test]
+async fn a_superseded_escrow_claim_records_and_sends_nothing() {
+    use crate::checkout::recorded::{self, Ledger};
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_fenced").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let key = format!("release:{}", Uuid::new_v4());
+    let claim = |at| {
+        let pool = db.pool.clone();
+        let key = key.clone();
+        async move {
+            claim_escrow_action(
+                &pool,
+                &EscrowActionClaim {
+                    key: &key,
+                    action: "release",
+                    collection: CLAIM_COLLECTION,
+                    token_id: "7",
+                    buyer: Some(BUYER),
+                    escrow_address: ESCROW,
+                    chain_id: 137,
+                },
+                at,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let stalled_at = now() - chrono::Duration::minutes(5);
+    assert!(claim(stalled_at).await.claimed);
+    sqlx::query("UPDATE shop.escrow_actions SET status = 'error' WHERE idempotency_key = $1")
+        .bind(&key)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert!(claim(now()).await.rearmed, "another caller re-arms it");
+
+    let id = recorded::id_of(&db.pool, Ledger::EscrowActions, &key)
+        .await
+        .unwrap();
+    let signer = state.transaction.direct_signer().unwrap();
+    let call = crate::checkout::calls::BrokerCall {
+        to: ESCROW.parse().unwrap(),
+        data: Bytes::new(),
+    };
+    let late = recorded::send_recorded(
+        &db.pool,
+        signer,
+        Ledger::EscrowActions,
+        id,
+        stalled_at,
+        call,
+    )
+    .await;
+    assert!(matches!(late, Err(ApiError::Conflict(_))), "{late:?}");
+    assert!(chain.accepted_hashes().is_empty(), "nothing was sent");
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (row.status.as_str(), row.tx_hash),
+        ("pending", None),
+        "the current claimant's row is untouched"
+    );
+
+    let (read, holds) = (
+        format!("{:#x}", B256::repeat_byte(0x77)),
+        format!("{:#x}", B256::repeat_byte(0x78)),
+    );
+    sqlx::query(
+        "UPDATE shop.escrow_actions SET status = 'sent', tx_hash = $2, \
+         updated_at = timezone('UTC', now()) - interval '1 hour' WHERE idempotency_key = $1",
+    )
+    .bind(&key)
+    .bind(&holds)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert!(
+        !recorded::settle(&db.pool, Ledger::EscrowActions, id, &read, "confirmed")
+            .await
+            .unwrap(),
+        "a receipt for a hash the row no longer holds settles nothing"
+    );
+    assert_eq!(
+        recorded_action(&db.pool, "escrow_actions", &key)
+            .await
+            .status,
+        "sent"
+    );
+    assert!(
+        recorded::settle(&db.pool, Ledger::EscrowActions, id, &holds, "confirmed")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        recorded_action(&db.pool, "escrow_actions", &key)
+            .await
+            .status,
+        "confirmed"
+    );
+    db.drop().await;
+}
+
+/// A recorded escrow release that can never mine is released by the
+/// reconciler only after two dead looks ten minutes apart. The release puts
+/// the usage grant the worker marked `released` back to `active`, so the
+/// worker's next call with the same key sends one new release, which
+/// settles; a pass still holding the dead transaction changes nothing.
+#[tokio::test]
+async fn a_dead_escrow_release_is_released_after_two_looks_and_its_grant_released_again() {
+    use crate::checkout::recorded::{self, Ledger, Recheck};
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_dead").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+    let grant = released_grant(&db.pool).await;
+    let key = format!("release:grant:{grant}");
+    let body = json!({ "collection": CLAIM_COLLECTION, "tokenId": "7", "buyer": BUYER });
+
+    let (status, _) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 504);
+    let dead = recorded_action(&db.pool, "escrow_actions", &key).await;
+    let (dead_hash, dead_raw) = (dead.tx_hash.unwrap(), dead.signed_tx.unwrap());
+    take_the_recorded_nonce(&chain);
+
+    assert_eq!(escrow_pass(&state).await, 0);
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!((row.status.as_str(), row.dead_seen), ("sent", true));
+    assert_eq!(
+        escrow_pass(&state).await,
+        0,
+        "a second look right after is not enough"
+    );
+    assert_eq!(grant_status(&db.pool, grant).await, "released");
+
+    age_action_dead_look(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(escrow_pass(&state).await, 1);
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (
+            row.status.as_str(),
+            row.tx_hash,
+            row.signed_tx,
+            row.dead_seen
+        ),
+        ("error", None, None, false)
+    );
+    assert_eq!(row.released_tx_hashes, Some(vec![dead_hash.clone()]));
+    assert_eq!(
+        grant_status(&db.pool, grant).await,
+        "active",
+        "the item is still in escrow, so the grant is due again"
+    );
+    assert!(chain.accepted_hashes().is_empty());
+
+    let (status, reply) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 200, "the worker's retry re-arms and sends: {reply}");
+    let fresh = reply["txHash"].as_str().unwrap().to_string();
+    assert_ne!(fresh, dead_hash);
+    assert_eq!(chain.accepted_hashes(), vec![fresh.clone()]);
+
+    let id = recorded::id_of(&db.pool, Ledger::EscrowActions, &key)
+        .await
+        .unwrap();
+    let signer = state.transaction.direct_signer().unwrap();
+    assert_eq!(
+        recorded::recheck(
+            &db.pool,
+            signer,
+            Ledger::EscrowActions,
+            id,
+            &dead_hash,
+            &dead_raw
+        )
+        .await
+        .unwrap(),
+        Recheck::Moved
+    );
+
+    assert_eq!(escrow_pass(&state).await, 1);
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (row.status.as_str(), row.tx_hash.as_deref()),
+        ("confirmed", Some(fresh.as_str()))
+    );
+    assert_eq!(chain.accepted_hashes().len(), 1, "one release mined");
+    db.drop().await;
+}
+
+/// A released escrow transaction that mined after all is found when the
+/// claim is re-armed: it is recorded again and nothing new is signed.
+#[tokio::test]
+async fn a_released_escrow_release_that_mined_after_all_is_restored_not_resent() {
+    let Some(db) = crate::test_db::OwnDatabase::create("escrow_late").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let state = scripted_escrow_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+    let grant = released_grant(&db.pool).await;
+    let key = format!("release:grant:{grant}");
+    let body = json!({ "collection": CLAIM_COLLECTION, "tokenId": "7", "buyer": BUYER });
+    let (status, _) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 504);
+    let dead = recorded_action(&db.pool, "escrow_actions", &key)
+        .await
+        .tx_hash
+        .unwrap();
+    take_the_recorded_nonce(&chain);
+    escrow_pass(&state).await;
+    age_action_dead_look(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(escrow_pass(&state).await, 1);
+    assert_eq!(grant_status(&db.pool, grant).await, "active");
+
+    chain.mined_elsewhere.lock().unwrap().push(dead.clone());
+    let (status, reply) = keyed_post(&app, "/v1/escrow/release", &key, &body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(
+        reply["txHash"],
+        dead.as_str(),
+        "the late receipt settles it"
+    );
+    let row = recorded_action(&db.pool, "escrow_actions", &key).await;
+    assert_eq!(
+        (row.status.as_str(), row.tx_hash.as_deref()),
+        ("sent", Some(dead.as_str()))
+    );
+    assert_eq!(row.released_tx_hashes, Some(vec![]));
+    assert!(
+        chain.accepted_hashes().is_empty(),
+        "nothing new was signed or sent"
+    );
+    assert_eq!(escrow_pass(&state).await, 1);
+    assert_eq!(
+        recorded_action(&db.pool, "escrow_actions", &key)
+            .await
+            .status,
+        "confirmed"
+    );
+    db.drop().await;
+}
+
+/// A NAME transfer records its transaction before the send, and the retry
+/// with the same key re-sends the recorded bytes rather than signing another
+/// transfer. A recorded transfer that can never mine is released by the
+/// reconciler after two dead looks, and the next request transfers again.
+#[tokio::test]
+async fn a_recorded_name_transfer_is_resent_and_a_dead_one_released_for_a_new_transfer() {
+    let Some(db) = crate::test_db::OwnDatabase::create("name_transfer_recorded").await else {
+        return;
+    };
+    let chain = Arc::new(ScriptedChain::default());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let (state, _) = scripted_state(&db.pool, chain.clone()).await;
+    let app = router(state.clone());
+    let key = format!("transfer-{}", Uuid::new_v4());
+    let body = json!({ "tokenId": "7", "toAddress": BUYER });
+
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/transfer", &key, &body).await;
+    assert_eq!(status, 504, "{reply}");
+    let row = recorded_action(&db.pool, "name_transfers", &key).await;
+    let recorded = row.tx_hash.unwrap();
+    assert_eq!(hash_of_hex(row.signed_tx.as_deref().unwrap()), recorded);
+    assert!(chain.accepted_hashes().is_empty());
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/transfer", &key, &body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["txHash"], recorded.as_str());
+    assert_eq!(chain.accepted_hashes(), vec![recorded]);
+    assert_eq!(
+        recorded_action(&db.pool, "name_transfers", &key)
+            .await
+            .status,
+        "confirmed"
+    );
+
+    let key = format!("transfer-{}", Uuid::new_v4());
+    chain
+        .drop_sends
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let (status, _) = keyed_post(&app, "/v1/broker/names/transfer", &key, &body).await;
+    assert_eq!(status, 504);
+    let dead = recorded_action(&db.pool, "name_transfers", &key)
+        .await
+        .tx_hash
+        .unwrap();
+    take_the_recorded_nonce(&chain);
+    let signer = state.eth_signer.as_ref().unwrap();
+    let clock = now() + chrono::Duration::minutes(3);
+    let pass = || crate::checkout::reconcile::reconcile_name_transfers_once(&state, signer, clock);
+    assert_eq!(pass().await.unwrap(), 0);
+    assert!(
+        recorded_action(&db.pool, "name_transfers", &key)
+            .await
+            .dead_seen
+    );
+    age_action_dead_look(&db.pool, "name_transfers", &key).await;
+    // The age that counts is the transaction's record, not the claim's: an
+    // old key whose transaction was recorded just now is still released.
+    sqlx::query(
+        "UPDATE shop.name_transfers SET created_at = timezone('UTC', now()) - interval '30 days' \
+         WHERE idempotency_key = $1",
+    )
+    .bind(&key)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(pass().await.unwrap(), 1);
+    let row = recorded_action(&db.pool, "name_transfers", &key).await;
+    assert_eq!((row.status.as_str(), row.tx_hash), ("error", None));
+    assert_eq!(row.released_tx_hashes, Some(vec![dead.clone()]));
+
+    // The released key is never re-armed for another recipient.
+    let elsewhere = json!({ "tokenId": "7", "toAddress": ESCROW });
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/transfer", &key, &elsewhere).await;
+    assert_eq!(status, 409, "{reply}");
+    assert!(reply.to_string().contains("another"), "{reply}");
+    assert_eq!(
+        recorded_action(&db.pool, "name_transfers", &key)
+            .await
+            .status,
+        "error"
+    );
+    assert_eq!(chain.accepted_hashes().len(), 1, "nothing was sent");
+
+    let (status, reply) = keyed_post(&app, "/v1/broker/names/transfer", &key, &body).await;
+    assert_eq!(status, 200, "the released transfer is sent again: {reply}");
+    assert_ne!(reply["txHash"].as_str().unwrap(), dead);
+    assert_eq!(chain.accepted_hashes().len(), 2, "one new transfer mined");
+    assert_eq!(
+        recorded_action(&db.pool, "name_transfers", &key)
+            .await
+            .status,
+        "confirmed"
+    );
+    db.drop().await;
+}

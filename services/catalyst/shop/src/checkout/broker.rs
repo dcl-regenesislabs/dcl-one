@@ -14,6 +14,7 @@ use crate::checkout::calls::{
 use crate::checkout::claims::{
     BROKER_PENDING_TAKEOVER_SECS, BrokerPurchaseClaim, checkout_frozen, claim_broker_purchase,
 };
+use crate::checkout::recorded::{DEAD_CONFIRM_SECS, DEAD_RELEASE_MAX_AGE_DAYS};
 use crate::checkout::trade::{
     TradeDelivery, TradeExpectations, TradeIn, ValidatedTrade, build_trade_accept,
     transferred_token_id_from_logs, validate_trade,
@@ -934,19 +935,12 @@ async fn mined_released(
     .await?
     .flatten();
     // a confirmed receipt anywhere in the list wins over an earlier revert
-    let mut reverted = None;
-    for hash in released.unwrap_or_default() {
-        let (outcome, _) = signer.fetch_receipt_once(&hash).await?;
-        if outcome != ReceiptOutcome::Pending {
-            tracing::error!(idempotency_key = %key, tx_hash = %hash, ?outcome, "a broker transaction released as dead has a receipt after all");
-        }
-        match outcome {
-            ReceiptOutcome::Confirmed => return Ok(Some((hash, outcome))),
-            ReceiptOutcome::Reverted if reverted.is_none() => reverted = Some((hash, outcome)),
-            _ => {}
-        }
-    }
-    Ok(reverted)
+    super::recorded::first_mined(
+        signer,
+        released.unwrap_or_default(),
+        &format!("broker buy {key}"),
+    )
+    .await
 }
 
 /// A forward released as dead that mined successfully after all delivered
@@ -1124,16 +1118,6 @@ pub(crate) async fn release_dead_buy(
     }
     Ok(released.rows_affected() > 0)
 }
-
-/// How long apart two dead looks at a recorded leg must be before it is
-/// released: one lookup can be wrong (a lagging load-balanced backend), two
-/// minutes apart agreeing are taken as final.
-const DEAD_CONFIRM_SECS: u32 = 600;
-
-/// The oldest claim a dead look may release. Nodes may prune the lookup
-/// index of old transactions, so for an older claim a missing receipt is
-/// not evidence: it is logged and left for manual reconciliation.
-const DEAD_RELEASE_MAX_AGE_DAYS: i32 = 7;
 
 /// Records a dead look at the recorded leg `tx_hash` and decides: `Ok` when
 /// an earlier look at least [`DEAD_CONFIRM_SECS`] ago agrees (release it);

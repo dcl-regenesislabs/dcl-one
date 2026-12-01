@@ -6184,6 +6184,58 @@ hashes. Both indexes contain only pending and sent rows. The partial index adds 
 work when revocations enter or leave those states. See [the measured query
 plans](METRICS.md#credit-revocation-sweep).
 
+### Recorded escrow actions and NAME transfers
+
+`shop.escrow_actions` and `shop.name_transfers` record each transaction
+before it is broadcast (`shop/src/checkout/recorded.rs`), as
+`shop.broker_purchases` does. Workload: one row per escrow reclaim or
+release and per NAME transfer out of custody, written by the admin routes,
+the credits escrow release worker and the admin grant routes; the reconciler
+reads the due `sent` rows (the sweep above, through the existing
+`*_unsettled_idx` partial indexes) and updates them by primary key.
+
+Invariants:
+
+- The record (`status` `pending` to `sent`, with `tx_hash` and `signed_tx`)
+  is fenced on the row still being `pending` with no `tx_hash` and its
+  `updated_at` still the caller's claim time. A caller whose row another
+  caller re-armed since records nothing and sends nothing. A failure before
+  the record marks the row `error` under the same fence; after it, the row
+  stays `sent`.
+- An action without an idempotency key is inserted `pending` first, so it is
+  recorded before its send too.
+- The reconciler re-sends a `sent` row's `signed_tx` and never signs a new
+  transaction for it. A look that finds the transaction can never mine (a
+  finalized transaction holds its nonce, and neither its receipt nor the
+  transaction is found) sets `dead_seen_at` once, from the database clock;
+  a look that finds it alive clears it. When a look at least ten minutes
+  after the first agrees (both timed by the database clock, so replica clock
+  skew cannot shorten the gap), and the transaction was recorded
+  (`recorded_at`, set with each record) at most seven days earlier, the row
+  goes back to `error` with `tx_hash`, `signed_tx` and `recorded_at` cleared
+  and the hash appended to `released_tx_hashes`. A row without `signed_tx` (recorded before these
+  columns) is settled from its receipt alone and never released.
+- Every reconciler transition is fenced on `status = 'sent'` and the
+  `tx_hash` the pass read, so an overlapping pass during a lease takeover
+  never settles or releases a row that now holds another transaction.
+- The re-armed claim checks `released_tx_hashes` before signing: a released
+  transaction with a successful receipt is recorded again (`sent`) instead
+  of sending another.
+- A NAME transfer's `error` row is re-armed only by a request for the same
+  `registrar`, `token_id` and `to_address`; another request with that key
+  is refused.
+
+Checkout writes `shop.usage_grants` on one more edge. The credits release
+worker (key `release:grant:{id}`) and the admin grant release (key
+`admin:release:{escrow_ref}`) mark a grant `released` once its release is
+sent, fenced on that `shop.escrow_actions` row still being `sent` or
+`confirmed`: a release released as dead between the send and the mark leaves
+the grant `active`. The statement that releases a dead escrow `release` row also sets
+that grant (matched by that key and by its `collection` and `token_id`) from
+`released` back to `active`, so the worker releases the item again under the
+same key. A dead reclaim leaves its grant `revoked`; the admin reclaim
+resumes from there with its own key.
+
 The object pass creates the index in the migration transaction, which blocks
 writes to `credits.revocations` until commit. On a busy database it can be
 built before migration using the schema definition:

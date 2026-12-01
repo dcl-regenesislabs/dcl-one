@@ -16975,6 +16975,15 @@ CREATE INDEX broker_purchases_unsettled_idx
     ON shop.broker_purchases (id) WHERE status IN ('sent', 'bought', 'forwarding');
 
 -- LandilerEscrow lifecycle calls (reclaim before unlock, release at/after).
+-- As on shop.broker_purchases, the signed transaction (`signed_tx`) is
+-- recorded with its hash before it is broadcast, fenced on the claim still
+-- being `pending`, and the reconciler re-sends those bytes. Two looks at
+-- least ten minutes apart (the first kept in `dead_seen_at`) that find it can
+-- never mine release the row to `error`, keeping its hash in
+-- `released_tx_hashes`, unless the transaction was recorded (`recorded_at`)
+-- more than seven days ago; the same statement puts a usage grant marked
+-- `released` by this release back to `active`. A row recorded before these
+-- columns has no `signed_tx` and is settled from its receipt alone.
 CREATE TABLE shop.escrow_actions (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     action text NOT NULL,
@@ -16988,6 +16997,10 @@ CREATE TABLE shop.escrow_actions (
     chain_id bigint,
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    signed_tx text,
+    dead_seen_at timestamp without time zone,
+    released_tx_hashes text[],
+    recorded_at timestamp without time zone,
     CONSTRAINT escrow_actions_action_known CHECK (action IN ('reclaim', 'release')),
     CONSTRAINT escrow_actions_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );
@@ -16998,6 +17011,8 @@ CREATE UNIQUE INDEX escrow_actions_idempotency_key_uidx
 CREATE INDEX escrow_actions_unsettled_idx ON shop.escrow_actions (id) WHERE status = 'sent';
 
 -- Relayer-custodied NAME transfers (the manage/release leg of the NAME lease).
+-- `signed_tx`, `dead_seen_at`, `released_tx_hashes` and `recorded_at` follow
+-- shop.escrow_actions.
 CREATE TABLE shop.name_transfers (
     id bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
     idempotency_key text NOT NULL UNIQUE,
@@ -17010,6 +17025,10 @@ CREATE TABLE shop.name_transfers (
     status text NOT NULL DEFAULT 'pending',
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    signed_tx text,
+    dead_seen_at timestamp without time zone,
+    released_tx_hashes text[],
+    recorded_at timestamp without time zone,
     CONSTRAINT name_transfers_status_known CHECK (status IN ('pending', 'sent', 'confirmed', 'reverted', 'error'))
 );
 

@@ -379,6 +379,14 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
         "transaction hashes",
     ),
     ("shop.escrow_actions.tx_hash", "a transaction hash"),
+    (
+        "shop.escrow_actions.released_tx_hashes",
+        "transaction hashes",
+    ),
+    (
+        "shop.name_transfers.released_tx_hashes",
+        "transaction hashes",
+    ),
     ("shop.name_transfers.tx_hash", "a transaction hash"),
     ("shop.rental_event.tx_hash", "a transaction hash"),
     ("shop.executions.tx_hash", "a transaction hash"),

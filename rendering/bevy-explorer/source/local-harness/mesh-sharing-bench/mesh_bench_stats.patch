@@ -20,16 +20,16 @@ index fead197f3a..8fcd6ec2dd 100644
          }
 diff --git a/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs b/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs
 new file mode 100644
-index 0000000000..42268198bd
+index 0000000000..a37bfc04f7
 --- /dev/null
 +++ b/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,177 @@
 +//! `/mesh_bench_stats`: the mesh, collision shape and memory readings of the mesh-sharing
 +//! benchmark (`local-harness/mesh-sharing-bench`), as one JSON object. The benchmark applies this
 +//! module as a patch to each build it compares; it is not part of the engine.
 +
 +use std::{
-+    collections::HashSet,
++    collections::{HashMap, HashSet},
 +    sync::atomic::{AtomicU64, Ordering},
 +};
 +
@@ -59,7 +59,36 @@ index 0000000000..42268198bd
 +
 +impl Plugin for MeshBenchStatsPlugin {
 +    fn build(&self, app: &mut App) {
-+        app.add_console_command::<MeshBenchStatsCommand, _>(mesh_bench_stats);
++        app.init_resource::<MeshBytes>()
++            .add_systems(Last, record_mesh_bytes)
++            .add_console_command::<MeshBenchStatsCommand, _>(mesh_bench_stats);
++    }
++}
++
++/// Each mesh's bytes, recorded when the mesh is added or changed. A mesh used only by the render
++/// world hands its data to the render world when it is extracted, after `Last`, and can no longer
++/// be measured.
++#[derive(Resource, Default)]
++struct MeshBytes(HashMap<AssetId<Mesh>, u64>);
++
++/// Mesh events are sent in `PostUpdate`; in `Last` the mesh still holds its data.
++fn record_mesh_bytes(
++    mut events: EventReader<AssetEvent<Mesh>>,
++    meshes: Res<Assets<Mesh>>,
++    mut recorded: ResMut<MeshBytes>,
++) {
++    for event in events.read() {
++        match *event {
++            AssetEvent::Added { id } | AssetEvent::Modified { id } => {
++                if let Some(mesh) = meshes.get(id) {
++                    recorded.0.insert(id, mesh_bytes(mesh));
++                }
++            }
++            AssetEvent::Removed { id } => {
++                recorded.0.remove(&id);
++            }
++            _ => {}
++        }
 +    }
 +}
 +
@@ -90,6 +119,7 @@ index 0000000000..42268198bd
 +fn mesh_bench_stats(
 +    mut input: ConsoleCommand<MeshBenchStatsCommand>,
 +    meshes: Res<Assets<Mesh>>,
++    recorded: Res<MeshBytes>,
 +    live: Res<LiveScenes>,
 +    scenes: Query<Has<SceneLoading>, With<RendererSceneContext>>,
 +    containers: Query<Has<GltfProcessed>, With<GltfDefinition>>,
@@ -105,8 +135,9 @@ index 0000000000..42268198bd
 +
 +    let (mut uploaded_meshes, mut mesh_gpu_bytes) = (0u64, 0u64);
 +    let (mut main_world_meshes, mut main_world_mesh_bytes) = (0u64, 0u64);
-+    for (_, mesh) in meshes.iter() {
-+        let bytes = mesh_bytes(mesh);
++    for (id, mesh) in meshes.iter() {
++        // every mesh is added after the plugin is, so its bytes are recorded
++        let bytes = recorded.0.get(&id).copied().unwrap_or(0);
 +        if mesh.asset_usage.contains(RenderAssetUsages::RENDER_WORLD) {
 +            uploaded_meshes += 1;
 +            mesh_gpu_bytes += bytes;

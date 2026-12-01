@@ -8,7 +8,7 @@ import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
 import { shortAddress } from "@shop/model/address";
 import { fetchCollection, searchCollections, searchCreators } from "@shop/discovery/api";
-import { useProfiles } from "@ui/shop/discovery/hooks";
+import { useProfiles } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
 import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
 import { loadTopCreators } from "@ui/shop/discovery/components/TopCreators";

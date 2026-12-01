@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 
 import { useLocation } from "react-router";
 
 import { identitySigner } from "@web-core/auth/shopRequest";
-import { ShopServicesProvider, useShopServices, type ShopServices } from "@ui/shop/checkout/services";
+import { ShopServicesProvider, useShopServices, type ShopServices } from "@/features/shop/checkout/services";
 import ShopChrome from "./frames/ShopChrome";
 import ShopCreditsChip from "./frames/ShopCreditsChip";
 import { ShopWalletProvider, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";

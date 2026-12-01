@@ -12,7 +12,7 @@ import { Link } from "react-router";
 
 import { pdpText } from "@ui/shop/detail/copy";
 
-import { useProfiles } from "@ui/shop/discovery/hooks";
+import { useProfiles } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { shortAddress } from "@shop/model/address";
 import { shopPath } from "@shop/route-pages";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";

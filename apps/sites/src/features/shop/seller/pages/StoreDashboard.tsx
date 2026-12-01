@@ -8,7 +8,7 @@ import { formatMana, type ManaWei } from "@shop/model/money";
 import { shopPath } from "@shop/route-pages";
 import { LoadFailure, Loading } from "../../market/components/kit";
 import { ShopGlyph as Icon } from "@dcl/one-ui";
-import { useProfile } from "@ui/shop/discovery/hooks";
+import { useProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import CreatorSales from "../components/CreatorSales";
 import ImportListings from "../components/ImportListings";
 import { useCreatorSales, useStore, useStoreStats, type StorePeriod } from "../hooks";

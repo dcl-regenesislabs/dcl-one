@@ -3,11 +3,11 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { fetchCommunityProfiles } from "@web-core/catalyst/memberProfiles";
-import { shortAddress } from "@shop/model/address";
-import { isSaleActive, saleTimeLeft, type SaleInfo } from "@shop/discovery/lib/sale";
-import { useShopQuery } from "@dcl/one-ui";
-import { cachedProfile, rememberProfiles } from "./lib/profileCache";
+import { fetchCommunityProfiles, type MemberProfile } from "../../../web-core/catalyst/memberProfiles";
+import { shortAddress } from "../../../shop/model/address";
+import { isSaleActive, saleTimeLeft, type SaleInfo } from "../../../shop/discovery/lib/sale";
+import { useShopQuery } from "./useShopQuery";
+import { cachedProfile, rememberProfiles } from "../../../web-core/catalyst/shopProfileCache";
 
 export function useSaleActive(sale: SaleInfo): boolean {
   const [now, setNow] = useState(() => Date.now());
@@ -30,7 +30,7 @@ export function useAfterHydration(): boolean {
   return useSyncExternalStore(noSubscription, () => true, () => false);
 }
 
-export type CreatorProfile = { name: string; picture: string | null; claimed: boolean | null };
+export type CreatorProfile = MemberProfile;
 
 export function useProfiles(addresses: Array<string | null | undefined>): Record<string, CreatorProfile> {
   const wanted = useMemo(() => [...new Set(addresses.filter((a): a is string => !!a && /^0x[0-9a-fA-F]{40}$/.test(a)).map((a) => a.toLowerCase()))].sort(), [addresses]);

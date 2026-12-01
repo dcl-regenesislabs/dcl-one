@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { useShopServices } from "@ui/shop/checkout/services";
+import { useShopServices } from "../checkout/services";
 import { defaultSleep, waitForReceipt } from "@ui/shop/checkout/chain/rpc";
 import { fetchOwnsItem } from "@shop/market/activityReads";
 

@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const profile = vi.hoisted(() => ({ state: { profile: null as null | { name: string; picture: string | null; claimed: boolean | null }, loading: true } }));
-vi.mock("../../discovery/hooks", () => ({ useCreatorProfile: () => profile.state }));
+vi.mock("@dcl/one-ui/apps/shop/useShopProfiles", () => ({ useCreatorProfile: () => profile.state }));
 
 import { DetailCreator } from "./DetailBadges";
 

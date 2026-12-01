@@ -15,7 +15,7 @@ import AssetCard from "@ui/shop/discovery/components/AssetCard";
 import Filters from "../components/Filters";
 import { SORTS, STATUSES, type FilterStatus } from "@shop/discovery/lib/itemsGrid";
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
-import { useProfile } from "@ui/shop/discovery/hooks";
+import { useProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useSeo } from "../catalogue-document";
 import { useScrollTopOnChange, useUrlFilters } from "../navigation";
 import { t } from "@shop/discovery/intl";

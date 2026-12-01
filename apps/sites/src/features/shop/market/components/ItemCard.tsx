@@ -8,7 +8,7 @@ import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase, ShopGlyph as Icon } from "@dcl/one-ui";
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import { CreditsAmount } from "@ui/shop/discovery/components/PriceTag";
-import { useCreatorName } from "@ui/shop/discovery/hooks";
+import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
 import { categoryIcon } from "@ui/shop/discovery/lib/itemIcons";
 import { shopPath } from "@shop/route-pages";

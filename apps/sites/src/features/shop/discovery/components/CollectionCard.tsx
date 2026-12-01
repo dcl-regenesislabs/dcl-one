@@ -4,7 +4,7 @@ import { ShopRouteLink } from "../../components/ShopRouteLink";
 import { shortAddress } from "@shop/model/address";
 import { SHOP_BASE } from "@shop/route-aliases";
 import type { CollectionSummary } from "@shop/discovery/api";
-import { useCreatorProfile } from "@ui/shop/discovery/hooks";
+import { useCreatorProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { shopReads } from "@/data/lib/shop/reads";
 import { collectionPreviewQuery } from "@shop/discovery/lib/collectionPreview";

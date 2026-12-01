@@ -14,7 +14,7 @@ import { ManaAmount } from "@ui/shop/discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
 import { tokenRoute } from "@shop/discovery/lib/routes";
 import { useShopQuery, Pager } from "@dcl/one-ui";
-import { useProfiles, type CreatorProfile } from "@ui/shop/discovery/hooks";
+import { useProfiles, type CreatorProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 
 import { addressAvatarColor, avatarInitial } from "@web-core/profile/avatarColor";
 import { dateText, epochMs, relativeText } from "../../land/format";

@@ -32,7 +32,7 @@ import { isWrongNetworkError } from "@ui/shop/checkout/lib/network";
 import { showsWalletConfirmations } from "@ui/shop/checkout/lib/wallet-kind";
 import FlowBanner from "@ui/shop/checkout/components/FlowBanner";
 import Blockie from "@ui/shop/checkout/settings/Blockie";
-import { EnsureQueryClient, useShopServices } from "@ui/shop/checkout/services";
+import { EnsureQueryClient, useShopServices } from "./services";
 import "@ui/shop/checkout/settingspage.css";
 
 /** `revokeOnly`: never granted from this page, listed only while the chain holds it, so it can be revoked. */

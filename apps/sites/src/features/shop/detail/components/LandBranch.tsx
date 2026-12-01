@@ -43,7 +43,7 @@ import { sameAddress, shortAddress } from "@shop/model/address";
 import { parseManaWei, type ManaWei } from "@shop/model/money";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { shopPath } from "@shop/route-pages";
-import { useProfile } from "@ui/shop/discovery/hooks";
+import { useProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useSeo } from "../../discovery/catalogue-document";
 
 import { useManaRate } from "@ui/shop/credits/hooks";

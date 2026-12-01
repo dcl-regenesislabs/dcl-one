@@ -2,12 +2,12 @@
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("./profileCache", () => ({
+vi.mock("@web-core/catalyst/shopProfileCache", () => ({
   cachedProfile: () => ({ name: "Doki3D", picture: null, claimed: true }),
   rememberProfiles: () => {},
 }));
 
-const { useCreatorProfile } = await import("../hooks");
+const { useCreatorProfile } = await import("@dcl/one-ui/apps/shop/useShopProfiles");
 
 function Name({ address }: { address: string }) {
   const { profile, loading } = useCreatorProfile(address);

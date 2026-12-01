@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/react";
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import { resetProfileCache } from "../shop/discovery/lib/profileCache";
+import { resetProfileCache } from "@web-core/catalyst/shopProfileCache";
 import { primeRemoteFlags } from "../shop/discovery/lib/remoteFlags";
 import { FIXTURE_NOW } from "../shop/market/fixtureNow";
 

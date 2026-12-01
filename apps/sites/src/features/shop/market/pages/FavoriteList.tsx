@@ -9,7 +9,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import { Button, ShopSkeletonCards, ShopGlyph as Icon } from "@dcl/one-ui";
-import { useCreatorName } from "@ui/shop/discovery/hooks";
+import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useSeo } from "../../discovery/catalogue-document";
 import { shopPath } from "@shop/route-pages";
 import { MarketSignIn } from "../../seller/pages/SellerSignIn";

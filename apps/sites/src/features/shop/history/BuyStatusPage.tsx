@@ -12,7 +12,7 @@ import { settlementChainId } from "@ui/shop/checkout/chain/config";
 import { SHOP_QUERY_KEYS } from "@ui/shop/checkout/lib/after-purchase";
 import { fetchAssetDisplay } from "@shop/checkout/lib/api";
 import { showsWalletConfirmations } from "@ui/shop/checkout/lib/wallet-kind";
-import { EnsureQueryClient, useShopServices } from "@ui/shop/checkout/services";
+import { EnsureQueryClient, useShopServices } from "../checkout/services";
 import { myItemsRouteFor } from "@shop/discovery/lib/routes";
 import { fetchUserPurchases } from "@shop/credits/credits";
 import { useSettlement } from "./useSettlement";

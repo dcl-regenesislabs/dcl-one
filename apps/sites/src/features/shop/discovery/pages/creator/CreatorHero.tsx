@@ -8,7 +8,7 @@ import { SHOP_BASE } from "@shop/route-aliases";
 import { LINK_TYPES, type LinkType } from "@shop/market/creatorStore";
 import { fetchStore } from "../../../seller/lib/store";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { useProfile } from "@ui/shop/discovery/hooks";
+import { useProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useShopQuery } from "@dcl/one-ui";
 import { getAvatarBackgroundColor, getDisplayName } from "@web-core/profile/avatarColor";
 import defaultCover from "./default-cover.jpeg?url";

@@ -6483,6 +6483,10 @@
           "kind": "regular"
         },
         {
+          "name": "checkout-services.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "creditsProtocol.ts",
           "kind": "regular"
         },
@@ -6553,6 +6557,10 @@
         {
           "name": "ui",
           "kind": "directory"
+        },
+        {
+          "name": "useShopProfiles.ts",
+          "kind": "regular"
         },
         {
           "name": "useShopQuery.test.tsx",

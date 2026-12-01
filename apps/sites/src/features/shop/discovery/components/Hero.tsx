@@ -2,7 +2,7 @@ import { ShopCreatorBadge } from '@dcl/one-ui'
 import { shortAddress } from '@shop/model/address'
 import { t } from '@shop/discovery/intl'
 import { SHOP_BASE } from '@shop/route-aliases'
-import { useProfile } from '@ui/shop/discovery/hooks'
+import { useProfile } from '@dcl/one-ui/apps/shop/useShopProfiles'
 import { ShopRouteLink } from '../../components/ShopRouteLink'
 
 export function CreatorBadge({ address, link = true, prefix = false, textOnly = false }: { address: string; link?: boolean; prefix?: boolean; textOnly?: boolean }) {

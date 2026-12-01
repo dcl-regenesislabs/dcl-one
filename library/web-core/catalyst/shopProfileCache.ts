@@ -3,7 +3,7 @@
 // The request still runs in the background and refreshes what is kept. Bounded and short-lived: a week, at most
 // MAX entries, newest kept; anything unreadable is treated as empty, and a face is only ever an http(s) URL.
 
-import type { CreatorProfile } from "../hooks";
+import type { MemberProfile as CreatorProfile } from "./memberProfiles";
 
 export const PROFILE_CACHE_KEY = "dcl:shop:profiles:v1";
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;

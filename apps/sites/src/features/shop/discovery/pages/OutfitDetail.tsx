@@ -21,7 +21,7 @@ import { assetOf, cartInputFor } from "@ui/shop/discovery/components/AssetCard";
 
 import PriceTag from "@ui/shop/discovery/components/PriceTag";
 import { indexUnavailable } from "@shop/discovery/freshness";
-import { useCreatorName } from "@ui/shop/discovery/hooks";
+import { useCreatorName } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { useSeo } from "../catalogue-document";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";

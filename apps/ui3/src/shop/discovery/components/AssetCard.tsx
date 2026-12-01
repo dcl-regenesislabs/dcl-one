@@ -20,7 +20,7 @@ import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress } from "@shop/model/address";
 import { formatMana } from "@shop/model/money";
 import { cardPrice, type CardPrice } from "@shop/discovery/cardPrice";
-import { useAfterHydration, useCreatorProfile, useSaleActive } from "../hooks";
+import { useAfterHydration, useCreatorProfile, useSaleActive } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { genderIcon } from "../lib/itemIcons";

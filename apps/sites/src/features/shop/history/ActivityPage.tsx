@@ -20,7 +20,7 @@ import { SHOP_QUERY_KEYS } from "@ui/shop/checkout/lib/after-purchase";
 import { fetchUserActivity, fetchUserSales } from "@shop/market/activityReads";
 import { fetchAssetDisplay, fetchTradeDisplay } from "@shop/checkout/lib/api";
 import { formatAmount } from "@shop/checkout/lib/currency";
-import { EnsureQueryClient, useShopServices } from "@ui/shop/checkout/services";
+import { EnsureQueryClient, useShopServices } from "../checkout/services";
 import { creditOrderPill, fetchUserCreditOrders, fetchUserPurchases, resumeCreditOrder, type CreditOrder } from "@shop/credits/credits";
 import { buildActivityFeed, filterActivity, type ActivityEntry, type ActivityFilter, type SaleRecord } from "@shop/market/activity";
 import { foldOrderLines, purchaseOrderPill, type OrderLineItem, type PurchaseOrder } from "@shop/credits/purchases";

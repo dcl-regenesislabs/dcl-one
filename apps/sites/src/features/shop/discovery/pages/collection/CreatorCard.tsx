@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { copyText } from "@web-core/clipboard";
 import { shortAddress } from "@shop/model/address";
 import { ShopGlyph as Icon } from "@dcl/one-ui";
-import { useProfile } from "@ui/shop/discovery/hooks";
+import { useProfile } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { getAvatarBackgroundColor, getDisplayName } from "@web-core/profile/avatarColor";
 
 const COPY = "Copy account";

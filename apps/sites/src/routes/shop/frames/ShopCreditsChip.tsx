@@ -7,7 +7,7 @@ import { NavCreditsBalance } from "@dcl/one-ui";
 import { Link } from "react-router";
 import { formatCreditsBalance } from "@shop/credits/balance-query";
 
-import { EnsureQueryClient } from "@ui/shop/checkout/services";
+import { EnsureQueryClient } from "@/features/shop/checkout/services";
 import HeldCredits from "@/features/shop/credits/components/HeldCredits";
 import { useBalance } from "@ui/shop/credits/hooks";
 import { SHOP_BASE } from "@shop/route-aliases";

@@ -36,7 +36,6 @@ vi.mock("../lib/wearable-rules", async (importOriginal) => ({
     reads.rulesBase = base;
     return new Promise((resolve) => (reads.rules = resolve));
   },
-  keepEquipped: () => [],
 }));
 
 const URN = "urn:decentraland:matic:collections-v2:0x0768847951fddd4e73e670800da26d953a77059b:0";

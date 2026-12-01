@@ -140,3 +140,77 @@ describe("returning from Magic", () => {
     expect(replace).toHaveBeenCalledWith("/auth/login?redirectTo=%2Fshop");
   });
 });
+
+describe("returning from Magic in the mobile app's sign-in", () => {
+  const REQUEST = "123e4567-e89b-42d3-a456-426614174000";
+  const mobileState = (extra: Record<string, unknown> = {}) =>
+    btoa(
+      JSON.stringify({
+        customData: JSON.stringify({
+          redirectTo: "/",
+          nonce: NONCE,
+          isMobileFlow: true,
+          authRequestId: REQUEST,
+          mobileUserId: "user-1",
+          mobileSessionId: "session-1",
+          ...extra,
+        }),
+      }),
+    );
+
+  it("signs a three-month session for the app, keeps nothing here, and hands it to the mobile view", async () => {
+    finish.mockResolvedValueOnce(IDENTITY);
+    at(`?state=${encodeURIComponent(mobileState())}`);
+    const handoff = vi.fn(() => <p>handing over</p>);
+    await act(async () => {
+      render(<MagicCallback magicApiKey="pk_example123" mobileHandoff={handoff} />);
+    });
+    expect(finish).toHaveBeenCalledWith("pk_example123", 3 * 30 * 24 * 60 * 60 * 1000, { requireRedirectResult: true });
+    expect(getIdentity()).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(handoff).toHaveBeenLastCalledWith(IDENTITY, { authRequestId: REQUEST, userId: "user-1", sessionId: "session-1" });
+    expect(screen.getByText("handing over")).toBeTruthy();
+  });
+
+  it("goes back to the mobile sign-in for the same request when the player cancelled or the return isn't this tab's", async () => {
+    at(`?error=access_denied&state=${encodeURIComponent(mobileState())}`);
+    await act(async () => {
+      render(<MagicCallback magicApiKey="pk_example123" mobileHandoff={() => null} />);
+    });
+    expect(replace).toHaveBeenCalledWith(`/auth/mobile?authRequestId=${REQUEST}&u=user-1&s=session-1`);
+    expect(finish).not.toHaveBeenCalled();
+  });
+
+  it("finishes nothing for a return whose request id is damaged", async () => {
+    at(`?state=${encodeURIComponent(mobileState({ authRequestId: "not-a-uuid" }))}`);
+    const handoff = vi.fn(() => <p>handing over</p>);
+    await act(async () => {
+      render(<MagicCallback magicApiKey="pk_example123" mobileHandoff={handoff} />);
+    });
+    expect(finish).not.toHaveBeenCalled();
+    expect(handoff).not.toHaveBeenCalled();
+    expect(screen.getByTestId("connection-error-detail").textContent).toMatch(/damaged/);
+  });
+
+  it("finishes nothing inside another page's frame", async () => {
+    at(`?state=${encodeURIComponent(mobileState())}`);
+    vi.stubGlobal("top", {});
+    const handoff = vi.fn(() => <p>handing over</p>);
+    await act(async () => {
+      render(<MagicCallback magicApiKey="pk_example123" mobileHandoff={handoff} />);
+    });
+    expect(finish).not.toHaveBeenCalled();
+    expect(handoff).not.toHaveBeenCalled();
+    expect(screen.getByTestId("connection-error-detail").textContent).toMatch(/its own tab/);
+  });
+
+  it("is the site's own sign-in where the route offers no mobile view", async () => {
+    finish.mockResolvedValueOnce(IDENTITY);
+    at(`?state=${encodeURIComponent(mobileState())}`);
+    await act(async () => {
+      render(<MagicCallback magicApiKey="pk_example123" />);
+    });
+    expect(finish).toHaveBeenCalledWith("pk_example123");
+    expect(getIdentity()?.signer).toBe(SIGNER);
+  });
+});

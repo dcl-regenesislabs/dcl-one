@@ -10,12 +10,17 @@ import { dclLogoUrl as logo, DesktopLogin, Button } from "@dcl/one-ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 
 
+import { checkClockSync } from "@/data/lib/auth/clock-sync";
 import { useAuth } from "@/data/lib/auth/context";
 import { isIdentityExpired } from "@/data/lib/auth/expiry";
 import { beginShellBrowserSignIn, isDesktopShell } from "@/data/lib/auth/native-shell";
 import { getIdentity, getSuspendedWalletSigner, setBrowserWalletIdentity } from "@/data/lib/auth/session";
 import { browserWalletRdnsFor } from "@/data/lib/auth/signin-kind";
+import type { AuthIdentity } from "@/data/lib/auth/types";
 import { browserWalletProvider, getConnectedAddress, selectWallet } from "@/data/lib/auth/wallet";
+
+import type { MobileSignIn } from "../mobile/mobile-flow";
+import { isTestAuthEmail, sendTestAuthCode, verifyTestAuthCode, type TestAuthConfig } from "../mobile/test-auth";
 
 import appleIcon from "./assets/apple.svg?url";
 import coinbaseIcon from "./assets/coinbase.svg?url";
@@ -32,7 +37,7 @@ import walletConnectIcon from "./assets/wallet-connect.png?url";
 import xIcon from "./assets/x.svg?url";
 import { t } from "./copy";
 import { failureState, hasMetaMask, signInWithBrowserWallet, walletFor, type ConnectionState } from "./flow";
-import { ConnectionModal, EmailLoginModal, type PairingCode } from "./LoginModals";
+import { ClockSyncModal, ConnectionModal, EmailLoginModal, type PairingCode } from "./LoginModals";
 import { rememberEmail, SESSION_MS, startMagicSignIn } from "./magic";
 import styles from "./LoginPage.module.css";
 import {
@@ -223,6 +228,25 @@ export type LoginPageProps = {
   walletSwitch?: boolean;
   /** A link for someone without an account yet: the title asks them to create one, until they say they have one. */
   newUser?: boolean;
+  /**
+   * The mobile app's sign-in (/auth/mobile): the page signs the player in as usual, with a session of `sessionMs`, then
+   * hands it to `onSignedIn` instead of going on to the site. A signed-in visitor is not sent on, and a social sign-in
+   * carries `mobile` through the provider so /auth/callback hands its session over the same way.
+   */
+  handoff?: LoginHandoff;
+  /**
+   * The sign-in relay (`/auth-api` or `AUTH_API_URL`), whose clock a new session's is checked against before going on.
+   * Without it the check is skipped.
+   */
+  authApiUrl?: string | null;
+};
+
+export type LoginHandoff = {
+  mobile: MobileSignIn;
+  sessionMs: number;
+  /** The mobile BFF's test accounts, or null where there are none. */
+  testAuth: TestAuthConfig | null;
+  onSignedIn: (identity: AuthIdentity) => void;
 };
 
 export default function LoginPage({
@@ -232,7 +256,10 @@ export default function LoginPage({
   loginMethod = null,
   walletSwitch = false,
   newUser = false,
+  handoff,
+  authApiUrl = null,
 }: LoginPageProps) {
+  const sessionMs = handoff?.sessionMs ?? SESSION_MS;
   const [isNewUser, setIsNewUser] = useState(newUser);
   const auth = useAuth();
   const [client, setClient] = useState<Client | null>(null);
@@ -242,6 +269,8 @@ export default function LoginPage({
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [otpEmail, setOtpEmail] = useState<string | null>(null);
+  // Whether the code was sent by the mobile BFF for a test account, so it is answered there too.
+  const [testAuthEmail, setTestAuthEmail] = useState(false);
   const walletConnect = useRef<AbortController | null>(null);
   // Each sign-in attempt's number; closing the modal or starting another makes an older attempt's answers stale.
   const attempt = useRef(0);
@@ -264,6 +293,8 @@ export default function LoginPage({
   // A reader who is already signed in goes straight on, as upstream sends them.
   // The store is read directly: during hydration `useAuth` still reports the server's empty session.
   useEffect(() => {
+    // The mobile app's sign-in wants a session of its own, whatever this browser holds.
+    if (handoff) return;
     const identity = getIdentity();
     if (identity && !isIdentityExpired(identity)) {
       window.location.replace(safeRedirectTarget(redirectTo, new URL(window.location.href)));
@@ -284,10 +315,53 @@ export default function LoginPage({
   const target = useCallback(() => safeRedirectTarget(redirectTo, new URL(window.location.href)), [redirectTo]);
   const returnToSite = useCallback(() => window.location.assign(target()), [target]);
   const metamask = client?.metamask ?? false;
-  const finish = useCallback(() => {
-    setModal({ state: "redirecting", detail: null, pairing: null });
-    returnToSite();
-  }, [returnToSite]);
+  // A session made, but the device's clock is off from the relay's: what would have happened next waits on the warning.
+  const [clockWarning, setClockWarning] = useState<{ proceed: () => void } | null>(null);
+
+  const goOn = useCallback(
+    (identity: AuthIdentity | null) => {
+      if (handoff) {
+        // Every sign-in here makes a session of its own, so there is always one to hand over.
+        if (!identity) {
+          setModal({ state: "error-generic", detail: null, pairing: null });
+          return;
+        }
+        setModal(null);
+        handoff.onSignedIn(identity);
+        return;
+      }
+      setModal({ state: "redirecting", detail: null, pairing: null });
+      returnToSite();
+    },
+    [handoff, returnToSite],
+  );
+
+  // As upstream's sign-in does once a session is made: a clock the relay would disagree with is said before going on,
+  // since every signed request after this would fail without a word. The check is best-effort (checkClockSync).
+  const finish = useCallback(
+    // `mine`: the attempt this sign-in belongs to, taken before whatever it awaited. A finish for one the reader has
+    // since left (closed the wait, started another way in, left the page) does nothing.
+    (identity: AuthIdentity | null, mine: number = attempt.current) => {
+      if (attempt.current !== mine) return;
+      if (!authApiUrl || !identity) {
+        goOn(identity);
+        return;
+      }
+      setModal({ state: "validating", detail: null, pairing: null });
+      // Closing the wait, or starting another way in, moves the attempt on: this check's answer is then dropped.
+      void checkClockSync(authApiUrl).then((inSync) => {
+        if (attempt.current !== mine) return;
+        // Only a clock the relay disagrees with is said; one it couldn't check for (null) goes on.
+        if (inSync !== false) {
+          goOn(identity);
+          return;
+        }
+        setModal(null);
+        setClockWarning({ proceed: () => goOn(identity) });
+      });
+    },
+    [authApiUrl, goOn],
+  );
 
   const connect = useCallback(
     async (option: ConnectionOption | null, walletRdns?: string) => {
@@ -309,7 +383,7 @@ export default function LoginPage({
         }
         setModal({ state: "redirecting", detail: null, pairing: null });
         try {
-          await startMagicSignIn(magicApiKey, option, target());
+          await startMagicSignIn(magicApiKey, option, target(), handoff?.mobile ?? null);
         } catch (err) {
           if (live()) setModal({ state: "error-generic", detail: err instanceof Error ? err.message : null, pairing: null });
         }
@@ -322,23 +396,24 @@ export default function LoginPage({
         try {
           const signIn = async () => {
             if (!live()) return;
-            const active = walletRdns && getIdentity();
+            // Never in a handoff: the app gets a session signed for it, not one this browser already holds.
+            const active = !handoff && walletRdns && getIdentity();
             if (active && !isIdentityExpired(active) && browserWalletProvider(browserWallet)) {
               selectWallet(browserWallet);
               if ((await getConnectedAddress()) === active.signer) {
-                if (live()) finish();
+                if (live()) finish(active);
                 return;
               }
               if (!live()) return;
             }
-            const identity = await signInWithBrowserWallet(browserWallet, SESSION_MS, (phase) => {
+            const identity = await signInWithBrowserWallet(browserWallet, sessionMs, (phase) => {
               askedToSign = phase === "signing";
               if (live()) setModal({ state: phase, detail: null, pairing: null });
             });
             if (!live()) return;
             setBrowserWalletIdentity(identity, browserWallet);
             rememberEmail(null);
-            finish();
+            finish(identity);
           };
           // Tabs on this origin wait for the signing tab to publish its session before asking the wallet again.
           if (walletRdns && navigator.locks) {
@@ -358,7 +433,7 @@ export default function LoginPage({
       walletConnect.current = request;
       setModal({ state: "connecting", detail: null, pairing: null });
       try {
-        const session = await auth.connectWalletConnect({ signal: request.signal, expirationMs: SESSION_MS });
+        const session = await auth.connectWalletConnect({ signal: request.signal, expirationMs: sessionMs });
         if (request.signal.aborted) {
           session.cancel();
           return;
@@ -369,13 +444,13 @@ export default function LoginPage({
         if (request.signal.aborted) return;
         if (identity) {
           rememberEmail(null);
-          finish();
+          finish(identity);
         } else setModal({ state: "error-connection-failed", detail: null, pairing: null });
       } catch (err) {
         if (!request.signal.aborted) setModal({ ...failureState(err, false), pairing: null });
       }
     },
-    [auth, finish, magicApiKey, target],
+    [auth, finish, handoff, magicApiKey, sessionMs, target],
   );
 
   // The method picked in the Explorer, started once, as its button would; one the layout doesn't offer, or
@@ -403,7 +478,11 @@ export default function LoginPage({
       setEmailBusy(true);
       setEmailError(null);
       try {
-        await auth.startEmailSignIn(email);
+        // A test account of the mobile app gets its code from the mobile BFF, unless the BFF refuses the address.
+        const viaTestAuth =
+          !!handoff?.testAuth && isTestAuthEmail(email, handoff.testAuth) && (await sendTestAuthCode(email, handoff.testAuth));
+        if (!viaTestAuth) await auth.startEmailSignIn(email);
+        setTestAuthEmail(viaTestAuth);
         setOtpEmail(email);
       } catch (err) {
         const message = err instanceof Error ? err.message : "";
@@ -414,21 +493,42 @@ export default function LoginPage({
         setEmailBusy(false);
       }
     },
-    [auth],
+    [auth, handoff],
   );
 
   const verifyCode = useCallback(
     async (code: string) => {
       if (!otpEmail) return;
+      // Taken before the verification: a page left meanwhile does nothing with its answer.
+      const mine = attempt.current;
+      if (testAuthEmail && handoff?.testAuth) {
+        // The BFF answers the code with the test account's identity, signed on its side; nothing is kept here.
+        const identity = await verifyTestAuthCode(otpEmail, code, handoff.testAuth);
+        if (attempt.current !== mine) return;
+        setOtpEmail(null);
+        finish(identity, mine);
+        return;
+      }
       // The failure itself reaches the modal, which words a network drop or a refused code apart.
-      const identity = await auth.verifyEmailSignIn(otpEmail, code, { expirationMs: SESSION_MS, rethrow: true });
+      const identity = await auth.verifyEmailSignIn(otpEmail, code, { expirationMs: sessionMs, rethrow: true });
+      if (attempt.current !== mine) return;
       if (!identity) throw new Error(t("email_login_modal.invalid_or_expired"));
       rememberEmail(otpEmail);
       setOtpEmail(null);
-      finish();
+      finish(identity, mine);
     },
-    [auth, finish, otpEmail],
+    [auth, finish, handoff, otpEmail, sessionMs, testAuthEmail],
   );
+
+  const resendCode = useCallback(async () => {
+    if (!otpEmail) return;
+    // A test account's code comes from the BFF, which is also what checks it.
+    if (testAuthEmail && handoff?.testAuth) {
+      if (!(await sendTestAuthCode(otpEmail, handoff.testAuth))) throw new Error(t("email_login_modal.failed_resend"));
+      return;
+    }
+    await auth.startEmailSignIn(otpEmail);
+  }, [auth, handoff, otpEmail, testAuthEmail]);
 
   const busy = pending !== null && modal !== null;
 
@@ -486,6 +586,17 @@ export default function LoginPage({
           </div>
         </div>
       </div>
+      {clockWarning ? (
+        <ClockSyncModal
+          continueLabel={t(handoff ? "clock_sync_modal.continue" : "clock_sync_modal.continue_to_site")}
+          onContinue={() => {
+            const { proceed } = clockWarning;
+            setClockWarning(null);
+            proceed();
+          }}
+          onClose={() => setClockWarning(null)}
+        />
+      ) : null}
       {modal ? (
         <ConnectionModal
           state={modal.state}
@@ -503,7 +614,7 @@ export default function LoginPage({
         <EmailLoginModal
           email={otpEmail}
           verify={verifyCode}
-          resend={() => auth.startEmailSignIn(otpEmail)}
+          resend={resendCode}
           onBack={() => setOtpEmail(null)}
           onClose={() => setOtpEmail(null)}
         />

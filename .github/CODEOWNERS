@@ -149,9 +149,8 @@
 # uuav-native
 /library/uuav/ @decentraland/client
 /tooling/uuav/ @decentraland/client
-/tooling/native-lock/ @decentraland/client
-/.github/workflows/uuav-native.yml @decentraland/client
-/.github/workflows/uuav-verify.yml @decentraland/client
+/infra/packages/uuav.nix @decentraland/client
+/.github/workflows/uuav.yml @decentraland/client
 
 # avatar-preview
 /rendering/avatar-preview/ @decentraland/client

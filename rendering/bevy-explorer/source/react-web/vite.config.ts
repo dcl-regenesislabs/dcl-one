@@ -146,6 +146,17 @@ export function serveStatic(prefix: string, dirFromConfig: string): Plugin {
   }
 }
 
+// The exported scenes the engine loads under `?bundled` (lib/systemScene.ts, lib/engineLaunch.ts),
+// where the package has them: our headless super-user bridge scene, the trusted --system-scene,
+// and the movement scene, the default portable (`pnpm --dir ../movement-scene run export-web`
+// writes its export).
+export function bundledScenes(): Plugin[] {
+  return [
+    serveStatic('/bridge-scene/static/', './bridge-scene/static'),
+    serveStatic('/movement-scene/static/', '../deploy/web/movement-scene/static')
+  ]
+}
+
 // Dev-only: the scene editor package (a dcl-editor checkout's packages/web/dist, named by
 // WEB_EDITOR_DIR) served same-origin under /editor/, where `?editor` loads it from on localhost
 // (library/ui/apps/hud/features/editorHost). Without the variable nothing is mounted.
@@ -411,9 +422,7 @@ export default defineConfig(({ command, mode }) => ({
     serveStatic('/service_worker.js', '../deploy/web/service_worker.js'),
     // importScripts'd by the service worker (the editor's preview realm), so it sits beside it.
     serveStatic('/preview_realm.js', '../deploy/web/preview_realm.js'),
-    // Our headless super-user bridge scene (exported deployable). Pointed at by
-    // the engine's systemScene so it loads as the trusted --system-scene scene.
-    serveStatic('/bridge-scene/static/', './bridge-scene/static'),
+    ...bundledScenes(),
     ...editorPackage()
   ],
   build: {

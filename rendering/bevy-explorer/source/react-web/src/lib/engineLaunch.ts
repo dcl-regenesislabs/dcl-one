@@ -31,8 +31,8 @@ export function entryEngineOptions(
 
 /** The movement scene this package ships (`deploy/web/movement-scene`, exported by the web build),
  *  from the same base as the bridge scene, so the engine runs the scene of its own build. The dev
- *  server has no export unless `?bundled`: there the engine keeps its own default, the scene's
- *  world. */
+ *  server serves it only under `?bundled`, once `pnpm --dir ../movement-scene run export-web` has
+ *  written it (vite.config.ts); otherwise the engine keeps its own default, the scene's world. */
 export const MOVEMENT_SCENE: string | undefined =
   import.meta.env.PROD || new URLSearchParams(location.search).has('bundled')
     ? new URL('movement-scene/static/MovementScene', new URL(import.meta.env.BASE_URL, PAGE_DIR)).href

@@ -71,7 +71,7 @@ Useful URLs once the dev server is up:
 
 - `http://localhost:5173/` — real engine + live bridge-scene preview on :8100
 - `http://localhost:5173/?mock=1` — full HUD on a fake bridge, **no engine build needed**
-- `http://localhost:5173/?bundled=1` — engine loads the exported static bridge scene, i.e. exactly what ships
+- `http://localhost:5173/?bundled=1` — engine loads the exported static bridge scene and movement scene, i.e. exactly what ships; export the movement scene first (`corepack pnpm@12.21.0 --dir movement-scene run export-web`), or the engine gives it up after three attempts and the player stands still
 
 Requires a WebGPU-capable browser. Deployment topology (versioned CDN base, same-origin rules, COEP service worker) is documented in [`react-web/README.md`](react-web/README.md).
 

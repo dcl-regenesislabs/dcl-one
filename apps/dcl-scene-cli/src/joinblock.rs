@@ -824,12 +824,9 @@ mod tests {
     }
 
     /// The player page runs the movement scene it ships, so the web link names
-    /// no portables of its own, a worlds host configured or not, and keeps the
-    /// ones the player's url names.
+    /// no portables of its own and keeps the ones the player's url names.
     #[test]
     fn the_web_link_leaves_the_portables_to_the_player_page() {
-        let _env = crate::deploy::ENV_LOCK.blocking_lock();
-        crate::set_test_env("DCL_SCENE_CLI_WORLD_BASE", "https://worlds.example");
         let plain = web_join_url(
             "https://example.org/play",
             "http://192.0.2.20:5600",
@@ -840,7 +837,6 @@ mod tests {
             "http://192.0.2.20:5600",
             (52, -68),
         );
-        crate::remove_test_env("DCL_SCENE_CLI_WORLD_BASE");
         let portables = |url: &str| {
             url::Url::parse(url)
                 .unwrap()

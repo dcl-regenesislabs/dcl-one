@@ -96,24 +96,20 @@ fn valid_region(region: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// The request body, exactly these fields. `satellite` is false: this node's
-/// content is not the canonical map source, so the function skips its map
-/// record.
+/// The request body, exactly these fields.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Payload<'a> {
     entity_id: &'a str,
     content_server_url: &'a str,
-    satellite: bool,
 }
 
 pub fn payload(entity_id: &str, content_server_url: &str) -> String {
     serde_json::to_string(&Payload {
         entity_id,
         content_server_url,
-        satellite: false,
     })
-    .expect("a struct of two strings and a bool serializes")
+    .expect("a struct of two strings serializes")
 }
 
 #[derive(Clone)]
@@ -493,7 +489,7 @@ mod tests {
             got,
             "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/lambda/aws4_request, \
              SignedHeaders=content-type;host;x-amz-date;x-amz-invocation-type, \
-             Signature=2dc49a10b737eecaa07e019037c8bf898bdd2470bf32bb8433094d79c1cff1f0"
+             Signature=e22535384ee720c6159860adc9c496757c3fd0d8935ad8c7ccc167126658ec27"
         );
         // A session token is signed too.
         headers.push(("x-amz-security-token", "session-token-example"));
@@ -511,15 +507,15 @@ mod tests {
             got,
             "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/lambda/aws4_request, \
              SignedHeaders=content-type;host;x-amz-date;x-amz-invocation-type;x-amz-security-token, \
-             Signature=197353eb49f8d127d5290b9edea5a9914dd290d6beaa764bfbeed2a45b62d978"
+             Signature=a11a465caa1612bfa3696c0f6af460923015e2a218ed945f5a277ff44178b956"
         );
     }
 
     #[test]
-    fn the_body_is_exactly_the_three_fields() {
+    fn the_body_is_exactly_the_two_fields() {
         assert_eq!(
             payload("bafyexample", "https://node.example.org/worlds-content-server"),
-            r#"{"entityId":"bafyexample","contentServerUrl":"https://node.example.org/worlds-content-server","satellite":false}"#
+            r#"{"entityId":"bafyexample","contentServerUrl":"https://node.example.org/worlds-content-server"}"#
         );
     }
 

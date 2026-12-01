@@ -30,7 +30,7 @@ reconciles every minute: a notification only wakes it, and the reconcile reads t
 synced from other catalysts and mirrored worlds are never queued.
 
 **One send is one asynchronous Lambda invocation.** A signed `POST` (AWS Signature Version 4,
-`X-Amz-Invocation-Type: Event`) carries `{"entityId", "contentServerUrl", "satellite": false}`:
+`X-Amz-Invocation-Type: Event`) carries `{"entityId", "contentServerUrl"}`:
 `<PUBLIC_URL>/content` for a Genesis entity and `<PUBLIC_URL>/worlds-content-server` for a world
 scene. Lambda answers 202 once it queued the event. The node sends one request at a time. 429, 5xx,
 a timeout and a transport error retry with a doubling delay up to 12 attempts; any other answer
@@ -40,14 +40,10 @@ else from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
 **The node publishes to no message bus.** Delivery is a call to the function that converts.
 
-**The job asks abgen to skip its map record (`satellite: false`).** This node's content is not the
-canonical map source, so an entity it converts must not write the map's satellite record.
-
 ## Consequences
 
 - The invoking role needs permission to invoke the function, and the function must allow it. Both
   are deployment configuration.
-- The function must honor `satellite: false` before the setting is turned on anywhere.
 - A terminal row is kept, since deleting a sent row would queue the entity again. The table is at
   most the node's local entity count. An operator requeues a `failed` row by updating it.
 - A deploy to the write API records `content.local_entities` provenance for a scene only, so a

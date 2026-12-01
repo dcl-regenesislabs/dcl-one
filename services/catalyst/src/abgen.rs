@@ -11,7 +11,7 @@
 //! a notification on `new_deployment` or `world_authority`, which is only a
 //! wake-up. One leased job (`abgen-conversion`, so one `serve` process)
 //! reconciles, listens and sends. It claims a due row, sends the function
-//! `{"entityId", "contentServerUrl", "satellite": false}` and records the
+//! `{"entityId", "contentServerUrl"}` and records the
 //! answer: 202 `sent`; 429, 5xx, a timeout or a transport error retry with a
 //! doubling delay until [`MAX_ATTEMPTS`] (then `failed`); any other answer
 //! `failed`, its body kept. One send is in flight at a time. A shutdown gives

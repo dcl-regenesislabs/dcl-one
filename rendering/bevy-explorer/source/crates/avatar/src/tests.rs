@@ -1529,7 +1529,6 @@ fn prop_emote_gltf(world: &mut World, avatar_clip: &str) -> Gltf {
 }
 
 /// An emote GLB without a prop: an avatar clip and nothing else.
-#[cfg(feature = "explorer")]
 fn plain_emote_gltf(world: &mut World) -> Gltf {
     let mut clip = AnimationClip::default();
     clip.set_duration(1.0);
@@ -1597,32 +1596,51 @@ fn set_in_prop_scene(world: &mut World, inside: bool) {
     }
 }
 
-/// The play systems and the player's prop copies, in their frame order.
-#[cfg(feature = "explorer")]
+/// The play systems.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-struct PropPlay;
+struct Play;
 
-/// The play systems in their frame order, and the player in `PROP_SCENE`, with a body animation
-/// player and no emote yet.
+/// The play systems in their frame order, and the player with a body animation player and no
+/// emote yet.
+fn app_with_emote_player() -> (App, Entity, Entity) {
+    let mut app = app_with_avatar_scenes();
+    app.init_asset::<AnimationClip>()
+        .init_asset::<bevy_kira_audio::AudioSource>()
+        .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
+        .register_type::<AnimationPlayer>()
+        .add_systems(Update, animate::play_systems().in_set(Play));
+    let world = app.world_mut();
+    let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
+    let graph = world
+        .resource_mut::<Assets<AnimationGraph>>()
+        .add(AnimationGraph::new());
+    let body = world
+        .spawn((
+            AnimationPlayer::default(),
+            AnimationTransitions::new(),
+            common::structs::Clips::default(),
+            AnimationGraphHandle(graph),
+            ChildOf(player),
+        ))
+        .id();
+    world
+        .entity_mut(player)
+        .insert((Transform::default(), AvatarAnimPlayer(body)));
+    (app, player, body)
+}
+
+/// `app_with_emote_player` with the player's prop copies kept after the play, as the explorer
+/// does, and the player in `PROP_SCENE`.
 #[cfg(feature = "explorer")]
 fn app_with_prop_emote_player() -> (App, Entity, Entity) {
     use dcl_types::SceneId;
     use scene_runner::initialize_scene::{LiveScenes, PortableScenes, ScenePointers};
 
-    let mut app = app_with_avatar_scenes();
-    app.init_asset::<AnimationClip>()
-        .init_asset::<bevy_kira_audio::AudioSource>()
-        .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
-        .init_resource::<LiveScenes>()
+    let (mut app, player, body) = app_with_emote_player();
+    app.init_resource::<LiveScenes>()
         .init_resource::<PortableScenes>()
         .init_resource::<ScenePointers>()
-        .register_type::<AnimationPlayer>()
-        .add_systems(
-            Update,
-            (animate::play_systems(), animate::keep_preloaded_props)
-                .chain()
-                .in_set(PropPlay),
-        );
+        .add_systems(Update, animate::keep_preloaded_props.after(Play));
     let world = app.world_mut();
     let scene = world.spawn_empty().id();
     let context = RendererSceneContext::new(
@@ -1650,22 +1668,6 @@ fn app_with_prop_emote_player() -> (App, Entity, Entity) {
         .scenes
         .insert(PROP_SCENE.to_owned(), scene);
     set_in_prop_scene(world, true);
-    let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
-    let graph = world
-        .resource_mut::<Assets<AnimationGraph>>()
-        .add(AnimationGraph::new());
-    let body = world
-        .spawn((
-            AnimationPlayer::default(),
-            AnimationTransitions::new(),
-            common::structs::Clips::default(),
-            AnimationGraphHandle(graph),
-            ChildOf(player),
-        ))
-        .id();
-    world
-        .entity_mut(player)
-        .insert((Transform::default(), AvatarAnimPlayer(body)));
     (app, player, body)
 }
 
@@ -1738,7 +1740,6 @@ fn preload_props(world: &mut World, contents: impl IntoIterator<Item = String>) 
 }
 
 /// Whether the body runs `urn`'s clip as its main animation.
-#[cfg(feature = "explorer")]
 fn body_plays(world: &World, body: Entity, urn: &EmoteUrn) -> bool {
     let node = world
         .get::<common::structs::Clips>(body)
@@ -2023,7 +2024,7 @@ fn an_avatar_that_becomes_the_player_gets_the_prop_copies() {
 fn an_upper_body_clip_takes_the_preloaded_prop() {
     let (mut app, player, body) = app_with_prop_emote_player();
     app.add_event::<common::structs::EmoteLifecycleEvent>()
-        .add_systems(Update, animate::animate.before(PropPlay));
+        .add_systems(Update, animate::animate.before(Play));
     app.world_mut()
         .entity_mut(player)
         .insert(common::structs::AvatarDynamicState::default());
@@ -2060,31 +2061,34 @@ fn an_upper_body_clip_takes_the_preloaded_prop() {
 
 /// a scene animation whose transition time no `Duration` holds (NaN, negative, infinite) plays
 /// with a sane one: the default for NaN, a cut for a negative one, the cap for an infinite one
-#[cfg(feature = "explorer")]
 #[test]
 fn a_scene_animation_with_an_unusable_transition_time_plays_with_a_sane_one() {
+    let walk = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:4").unwrap();
     for (asked, expected) in [
         (f32::NAN, 0.2),
         (-1.0, 0.0),
         (f32::NEG_INFINITY, 0.0),
         (f32::INFINITY, 10.0),
     ] {
-        let (mut app, player, body) = app_with_prop_emote_player();
+        let (mut app, player, body) = app_with_emote_player();
         app.add_event::<common::structs::EmoteLifecycleEvent>()
-            .add_systems(Update, animate::animate.before(PropPlay));
-        app.world_mut()
+            .add_systems(Update, animate::animate.before(Play));
+        let world = app.world_mut();
+        let gltf = plain_emote_gltf(world);
+        let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+        register_test_emote_gltf(world, walk.as_str(), gltf);
+        world
             .entity_mut(player)
             .insert(common::structs::AvatarDynamicState::default());
-        let gltf = plain_emote_gltf(app.world_mut());
-        preloaded_and_up(&mut app, "walk", gltf);
+        // the avatar's animation state is set up
+        app.update();
 
-        let urn = prop_scene_emote("walk");
         app.world_mut()
             .entity_mut(player)
             .insert(common::structs::SceneDrivenAnim {
                 active: Some(common::structs::SceneDrivenAnimationRequest {
                     src: "assets/walk.glb".to_owned(),
-                    urn: urn.as_str().to_owned(),
+                    urn: walk.as_str().to_owned(),
                     r#loop: true,
                     speed: 1.0,
                     transition_seconds: asked,
@@ -2094,7 +2098,7 @@ fn a_scene_animation_with_an_unusable_transition_time_plays_with_a_sane_one() {
         app.update();
 
         let world = app.world_mut();
-        assert!(body_plays(world, body, &urn), "{asked}: the clip plays");
+        assert!(body_plays(world, body, &walk), "{asked}: the clip plays");
         let active = world.get::<animate::ActiveEmote>(player).unwrap();
         assert_eq!(active.transition_seconds(), expected, "{asked}");
     }

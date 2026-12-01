@@ -99,10 +99,9 @@ pub const LOWER_BODY_BONES: [&str; 9] = [
     "avatar_righttoebase",
 ];
 
-/// Upper-body emote crossfade, in and out: the triggered-emote transition time.
-const MASKED_FADE_SECS: f32 = 0.2;
-/// Full-body crossfade when nothing asks for another, and for a scene's NaN one.
-const DEFAULT_TRANSITION_SECONDS: f32 = 0.2;
+/// A triggered emote's crossfade: the full-body one when nothing asks for another (and for a
+/// scene's NaN one), and the upper-body one, in and out.
+const EMOTE_TRANSITION_SECONDS: f32 = 0.2;
 /// Longest full-body crossfade a scene can ask for; an infinite one gets this.
 const MAX_SCENE_TRANSITION_SECONDS: f32 = 10.0;
 
@@ -110,7 +109,7 @@ const MAX_SCENE_TRANSITION_SECONDS: f32 = 10.0;
 /// one cuts, and the rest is capped.
 fn scene_transition_seconds(seconds: f32) -> f32 {
     if seconds.is_nan() {
-        DEFAULT_TRANSITION_SECONDS
+        EMOTE_TRANSITION_SECONDS
     } else {
         seconds.clamp(0.0, MAX_SCENE_TRANSITION_SECONDS)
     }
@@ -645,7 +644,7 @@ impl Default for ActiveEmote {
         Self {
             playback: EmotePlayback::default(),
             speed: 1.0,
-            transition_seconds: DEFAULT_TRANSITION_SECONDS,
+            transition_seconds: EMOTE_TRANSITION_SECONDS,
             initial_audio_mark: None,
             overridable: true,
             pending_seek: None,
@@ -2561,7 +2560,7 @@ fn play_masked_emote(
 
         // drive the fade; a fully faded-out clip is stopped
         if let Some((clip_ix, share)) = playing.as_mut() {
-            let step = params.time.delta_secs() / MASKED_FADE_SECS;
+            let step = params.time.delta_secs() / EMOTE_TRANSITION_SECONDS;
             *share = if target_share > *share {
                 (*share + step).min(target_share)
             } else {

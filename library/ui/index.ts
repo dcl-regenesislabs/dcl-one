@@ -230,6 +230,9 @@ export type {
 export * from './apps/sites'
 
 export { ParcelAtlasImage, ParcelMapGrid } from './components/ParcelAtlas/ParcelAtlas'
-export { InteractiveParcelMap, type InteractiveParcelMapProps } from './components/ParcelAtlas/InteractiveParcelMap'
+export {
+  InteractiveParcelMap,
+  type InteractiveParcelMapProps
+} from './components/ParcelAtlas/InteractiveParcelMap'
 export type { MapLayer, MapViewport } from './components/ParcelAtlas/mapView'
 export { useMediaQuery } from './hooks/useMediaQuery'

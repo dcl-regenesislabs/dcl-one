@@ -14,9 +14,10 @@ doctor:
 	sh tooling/doctor-dcl.sh check
 
 # Installs the named dependencies, each after a confirmation: DEPS="a b", or DEPS=all for every
-# missing or broken one. Without DEPS it lists the names and installs nothing.
+# missing or broken one. Without DEPS it lists the names and installs nothing; a DEPS exported
+# in the environment is ignored, so only the command line names what to install.
 doctor-install:
-	sh tooling/doctor-dcl.sh install $(DEPS)
+	sh tooling/doctor-dcl.sh install $(if $(filter command line,$(origin DEPS)),$(DEPS))
 
 # Fails when a copy of a tool version elsewhere in the tree differs from tooling/versions.toml.
 doctor-pins:

@@ -24,6 +24,10 @@ if ((Test-Path $cargoBin) -and -not (($env:PATH -split [regex]::Escape($separato
     $env:PATH = "$cargoBin$separator$env:PATH"
 }
 
+# The rust-script version tooling/versions.toml pins.
+$manifest = Get-Content -Raw (Join-Path $here 'versions.toml')
+$rustScriptVersion = [regex]::Match($manifest, '(?ms)^\[tools\.rust-script\].*?^version = "([^"]+)"').Groups[1].Value
+
 if (-not (Test-Command 'rust-script')) {
     if (-not (Test-Command 'cargo')) {
         $onWindows = [System.Environment]::OSVersion.Platform -eq 'Win32NT'
@@ -32,13 +36,15 @@ if (-not (Test-Command 'rust-script')) {
         } else {
             "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"
         }
+        if ($onWindows) {
+            Write-Host 'Rust on Windows links with the Visual Studio C++ Build Tools; without them, install them first:'
+            Write-Host '  winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
+        }
         if (-not (Confirm-Step 'doctor-dcl needs rust-script, which needs cargo; rustup and cargo are not installed.' $rustupInstall)) {
             [Console]::Error.WriteLine('doctor-dcl: rustup not installed; see https://rustup.rs')
             exit 1
         }
         if ($onWindows) {
-            Write-Host 'Rust on Windows links with the Visual Studio C++ Build Tools; without them, install them first:'
-            Write-Host '  winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
             winget install --id Rustlang.Rustup -e
         } else {
             sh -c $rustupInstall
@@ -50,11 +56,11 @@ if (-not (Test-Command 'rust-script')) {
             exit 1
         }
     }
-    if (-not (Confirm-Step 'doctor-dcl needs rust-script, which is not installed.' 'cargo install rust-script --locked')) {
+    if (-not (Confirm-Step 'doctor-dcl needs rust-script, which is not installed.' "cargo install rust-script --version $rustScriptVersion --locked")) {
         [Console]::Error.WriteLine('doctor-dcl: rust-script not installed')
         exit 1
     }
-    cargo install rust-script --locked
+    cargo install rust-script --version $rustScriptVersion --locked
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

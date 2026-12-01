@@ -11,7 +11,8 @@
 #   match      how a found version is compared: "exact" (default), "at-least" or "major"
 #   probe      the command that prints the version; probe_windows overrides it on Windows,
 #              probe_dir names the directory it runs in. `kind` replaces the command for a tool
-#              found another way: rustup, cef, chrome, apt, git-bash.
+#              found another way: rustup (with components and targets), cef, chrome,
+#              pkg-config (with modules), git-bash.
 #   os         the platforms that need the tool (default: all)
 #   install    the command per platform (macos, linux, windows, or any), run by sh -c, or by
 #              cmd /C on Windows; {version}, {major}, {components}, {targets}, {packages}
@@ -20,10 +21,12 @@
 #
 # [[copies]] lists the files that still repeat a version. `pins` reads every occurrence of
 # `pattern` in the tracked files matching `files` (`*` within a path segment, `**` across
-# segments) and fails when the text at {version} is no version of `tools`, or when the pattern
-# matches nothing. A version and a shorter one agree when one extends the other by dotted parts
-# (24 and 24.16.0). With no text after {version}, it ends at the first character outside
-# letters, digits, '.', '_' and '-'.
+# segments) and fails when the text at {version} is no version of `tools` or no version at all,
+# when a file named without a wildcard holds no match, or when a glob matches nothing. A
+# pattern starting with `^` matches at the start of a line only, after its indentation; one
+# quote after the text before {version} is skipped. With no text after {version}, the version
+# ends at the first character outside letters, digits, '.', '_' and '-'. A version and a
+# shorter one agree when one extends the other by dotted parts (24 and 24.16.0).
 
 [areas]
 core = "every area: Git, Python, Node, pnpm, rustup"
@@ -77,7 +80,7 @@ match = "major"
 probe = "node --version"
 # node@{major} is keg-only, so it is linked onto PATH.
 install.macos = "brew install node@{major} && brew link --overwrite --force node@{major}"
-install.windows = "winget install --id OpenJS.NodeJS.LTS -e"
+install.windows = "winget install --id OpenJS.NodeJS.LTS -e --version {version}"
 hint = "with nvm: `nvm install {major} && nvm use {major}`"
 
 [tools.corepack]
@@ -95,6 +98,13 @@ probe_dir = "apps/ui3"
 # `enable` writes the shims; `install` fetches the pinned pnpm, which a probe never downloads.
 install.any = "corepack enable pnpm && cd apps/ui3 && corepack install"
 hint = "corepack runs the pnpm each package.json pins; remove another pnpm earlier on PATH. With a system Node on Linux, corepack enable needs sudo"
+
+# The wrappers (doctor-dcl.sh, doctor-dcl.ps1) install this version to run the doctor.
+[tools.rust-script]
+areas = ["core"]
+version = "0.35.0"
+probe = "rust-script --version"
+install.any = "cargo install rust-script --version {version} --locked"
 
 [tools.rustup]
 areas = ["core"]
@@ -164,19 +174,21 @@ hint = "download protoc {version} from https://github.com/protocolbuffers/protob
 areas = ["explorer"]
 version = "139.0.40+g465474a+chromium-139.0.7258.139"
 kind = "cef"
-install.macos = "python3 apps/bevy-explorer/install-cef.py {cef_dir}"
-install.linux = "python3 apps/bevy-explorer/install-cef.py {cef_dir}"
-install.windows = "python apps/bevy-explorer/install-cef.py {cef_dir}"
+install.macos = "python3 apps/bevy-explorer/install-cef.py \"{cef_dir}\""
+install.linux = "python3 apps/bevy-explorer/install-cef.py \"{cef_dir}\""
+install.windows = "python apps/bevy-explorer/install-cef.py \"{cef_dir}\""
 hint = "`just setup-cef` in rendering/bevy-explorer/source also exports it; set CEF_PATH for another directory"
 
 [tools.linux-libs]
 areas = ["explorer"]
 os = ["linux"]
 version = "any"
-kind = "apt"
-packages = ["libasound2-dev", "libudev-dev"]
-install.linux = "sudo apt-get install -y --no-install-recommends {packages}"
-hint = "Debian and Ubuntu package names; other distributions need their equivalents"
+# Probed through pkg-config, which their -sys crates build with; installed as Debian packages.
+kind = "pkg-config"
+modules = ["alsa", "libudev"]
+packages = ["pkg-config", "libasound2-dev", "libudev-dev"]
+install.linux = "sudo apt-get update && sudo apt-get install -y --no-install-recommends {packages}"
+hint = "Debian and Ubuntu package names; other distributions install their alsa and libudev development packages and pkg-config"
 
 [tools.chrome]
 areas = ["explorer-web", "e2e"]
@@ -196,17 +208,22 @@ pattern = 'channel = "{version}"'
 [[copies]]
 tools = ["rust", "rust-nightly-wasm"]
 files = [".github/workflows/*.yml"]
-pattern = "toolchain: {version}\n"
+pattern = "^toolchain: {version}"
 
 [[copies]]
 tools = ["rust"]
 files = [".github/workflows/*.yml"]
-pattern = "RUSTUP_TOOLCHAIN: {version}\n"
+pattern = "^RUSTUP_TOOLCHAIN: {version}"
 
 [[copies]]
 tools = ["rust"]
 files = [".github/workflows/*.yml"]
-pattern = "cargo +{version} "
+pattern = "cargo +{version}"
+
+[[copies]]
+tools = ["rust"]
+files = [".github/workflows/*.yml"]
+pattern = "rustc +{version}"
 
 [[copies]]
 tools = ["rust"]
@@ -251,7 +268,6 @@ files = [
   ".github/workflows/*.yml",
   "**/Makefile",
   "rendering/bevy-explorer/source/justfile",
-  "apps/bevy-explorer/build-web.py",
   "library/js-sdk-toolchain/scripts/helpers.ts",
   "rendering/bevy-explorer/docs/guidelines/running.md",
 ]
@@ -273,7 +289,7 @@ pattern = "PNPM_VERSION = '{version}'"
 tools = ["node"]
 files = [".github/workflows/*.yml"]
 exclude = [".github/workflows/social-captures.yml"]
-pattern = "node-version: {version}\n"
+pattern = "^node-version: {version}"
 
 [[copies]]
 tools = ["node"]
@@ -288,7 +304,7 @@ pattern = "Node {version}+"
 [[copies]]
 tools = ["node"]
 files = ["rendering/bevy-explorer/docs/guidelines/running.md"]
-pattern = "need Node {version}."
+pattern = "need Node {version}"
 
 [[copies]]
 tools = ["node"]
@@ -298,7 +314,7 @@ pattern = "Needs Node {version},"
 [[copies]]
 tools = ["python"]
 files = [".github/workflows/*.yml"]
-pattern = "python-version: '{version}'"
+pattern = "^python-version: {version}"
 
 [[copies]]
 tools = ["python"]

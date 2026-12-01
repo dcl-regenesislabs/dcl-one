@@ -25,7 +25,8 @@ Usage:
   tooling/doctor-dcl.sh install [<tool>...|all]
   tooling/doctor-dcl.sh pins
   tooling/doctor-dcl.sh help
-  (PowerShell: tooling/doctor-dcl.ps1 with the same arguments)
+  (PowerShell: tooling/doctor-dcl.ps1 with the same arguments; under the default execution
+  policy, powershell -ExecutionPolicy Bypass -File tooling/doctor-dcl.ps1 ...)
 
 Make targets:
   make doctor                        check every tool
@@ -112,6 +113,7 @@ struct Tool {
     components: Vec<String>,
     targets: Vec<String>,
     packages: Vec<String>,
+    modules: Vec<String>,
 }
 
 struct Copy {
@@ -201,6 +203,7 @@ impl Manifest {
                     components: list("components")?,
                     targets: list("targets")?,
                     packages: list("packages")?,
+                    modules: list("modules")?,
                 });
             } else {
                 return Err(format!("unknown table [{header}]"));
@@ -434,7 +437,7 @@ impl Tool {
             Some("rustup") => rust_toolchain(self),
             Some("cef") => cef_build(),
             Some("chrome") => chrome(),
-            Some("apt") => debian_packages(&self.packages),
+            Some("pkg-config") => pkg_config(&self.modules),
             Some("git-bash") => match git_bash() {
                 Some(path) => version_of(&[&path.to_string_lossy(), "--version"], root),
                 None => Found::Missing,
@@ -613,12 +616,21 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
                 add_cargo_bin_to_path();
                 let (after, found) = tool.status(root);
                 println!("  {}: {} ({found})", tool.name, after.label());
-                if after != Status::Installed {
-                    // Later tools may run this one (cargo, npm, corepack), so stop here.
-                    println!(
-                        "  Open a new shell so its PATH changes apply, then run the install again."
-                    );
-                    return ExitCode::from(1);
+                // Later tools may run this one (cargo, npm, corepack), so stop here.
+                match after {
+                    Status::Installed => {}
+                    Status::Missing => {
+                        println!("  Open a new shell so its PATH changes apply, then run the install again.");
+                        return ExitCode::from(1);
+                    }
+                    Status::Broken => {
+                        println!(
+                            "  It installed {found}, but {} is required. {}",
+                            tool.required(),
+                            tool.fill(&tool.hint)
+                        );
+                        return ExitCode::from(1);
+                    }
                 }
             }
             Ok(exit) => {
@@ -656,42 +668,59 @@ fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
             .filter(|tool| copy.tools.contains(&tool.name))
             .map(|tool| tool.version.as_str())
             .collect();
-        let Some((before, after)) = copy.pattern.split_once("{version}") else {
-            problems.push(format!(
-                "the pattern `{}` has no {{version}}",
-                copy.pattern.escape_debug()
-            ));
+        let pattern = copy.pattern.escape_debug();
+        if !copy.pattern.contains("{version}") {
+            problems.push(format!("the pattern `{pattern}` has no {{version}}"));
             continue;
-        };
-        let files = tracked.iter().filter(|path| {
+        }
+        let mut found_in: BTreeMap<&str, usize> = BTreeMap::new();
+        for path in tracked.iter().filter(|path| {
             copy.files.iter().any(|glob| glob_match(glob, path))
                 && !copy.exclude.iter().any(|glob| glob_match(glob, path))
-        });
-        let mut found = 0;
-        for path in files {
+        }) {
             let Ok(text) = fs::read_to_string(root.join(path)) else {
                 continue;
             };
             let text = text.replace("\r\n", "\n");
-            for (offset, value) in occurrences(&text, before, after) {
-                found += 1;
-                if versions.iter().any(|version| agrees(&value, version)) {
-                    agreeing += 1;
-                } else {
-                    let line = text[..offset].matches('\n').count() + 1;
-                    let pinned = versions.join(" or ");
-                    problems.push(format!(
-                        "{path}:{line}: `{value}`; {MANIFEST} pins {pinned}"
-                    ));
+            for (offset, value) in occurrences(&text, &copy.pattern) {
+                *found_in.entry(path).or_default() += 1;
+                let line = text[..offset].matches('\n').count() + 1;
+                match value {
+                    Some(value) if versions.iter().any(|version| agrees(&value, version)) => {
+                        agreeing += 1
+                    }
+                    Some(value) => {
+                        let pinned = versions.join(" or ");
+                        problems.push(format!(
+                            "{path}:{line}: `{value}`; {MANIFEST} pins {pinned}"
+                        ));
+                    }
+                    None => problems.push(format!(
+                        "{path}:{line}: no version where `{pattern}` expects one"
+                    )),
                 }
             }
         }
-        if found == 0 {
-            problems.push(format!(
-                "no copy of {} matches `{}` in {}; update [[copies]] in {MANIFEST}",
-                copy.tools.join(", "),
-                copy.pattern.escape_debug(),
+        // A file named without a wildcard has to keep its copy; a glob has to match one somewhere.
+        let literal: Vec<&String> = copy
+            .files
+            .iter()
+            .filter(|file| !file.contains('*'))
+            .collect();
+        let lost: Vec<&str> = literal
+            .iter()
+            .filter(|file| !found_in.contains_key(file.as_str()))
+            .map(|file| file.as_str())
+            .collect();
+        if !lost.is_empty() || found_in.is_empty() {
+            let files = if lost.is_empty() {
                 copy.files.join(", ")
+            } else {
+                lost.join(", ")
+            };
+            problems.push(format!(
+                "no copy of {} matches `{pattern}` in {files}; update [[copies]] in {MANIFEST}",
+                copy.tools.join(", ")
             ));
         }
     }
@@ -710,15 +739,30 @@ fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
     }
 }
 
-/// Each occurrence of `before`{version}`after` with the offset of its version. With `after`
-/// empty, the version ends at the first character outside letters, digits, '.', '_' and '-';
-/// otherwise it is the shortest run of those characters and '+' that `after` follows. An empty
-/// `before` matches the start of the text only.
-fn occurrences(text: &str, before: &str, after: &str) -> Vec<(usize, String)> {
+/// Each occurrence of the pattern's text before `{version}`, with the version found there, or
+/// None when none fits. A pattern starting with `^` matches only at the start of a line, after
+/// its indentation. One quote right after the leading text is skipped. With no text after
+/// `{version}`, the version ends at the first character outside letters, digits, '.', '_' and
+/// '-', without a trailing '.', '_' or '-'; otherwise it is the shortest run of those
+/// characters and '+' that the text after follows. With no leading text, the pattern matches
+/// the start of the file only.
+fn occurrences(text: &str, pattern: &str) -> Vec<(usize, Option<String>)> {
+    let (anchored, pattern) = match pattern.strip_prefix('^') {
+        Some(rest) => (true, rest),
+        None => (false, pattern),
+    };
+    let (before, after) = pattern.split_once("{version}").unwrap_or((pattern, ""));
     let starts: Vec<usize> = if before.is_empty() {
         vec![0]
     } else {
         text.match_indices(before)
+            .filter(|(at, _)| {
+                !anchored
+                    || text[..*at]
+                        .rsplit('\n')
+                        .next()
+                        .is_some_and(|indent| indent.trim().is_empty())
+            })
             .map(|(at, _)| at + before.len())
             .collect()
     };
@@ -727,16 +771,24 @@ fn occurrences(text: &str, before: &str, after: &str) -> Vec<(usize, String)> {
     };
     let mut found = vec![];
     for start in starts {
-        let rest = &text[start..];
+        let mut rest = &text[start..];
+        if !before.ends_with(['"', '\'']) {
+            rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
+        }
         let end = rest.find(|c: char| !in_version(c)).unwrap_or(rest.len());
         let version = if after.is_empty() {
-            Some(end)
+            Some(rest[..end].trim_end_matches(['.', '_', '-']))
         } else {
-            (1..=end).find(|&at| rest.is_char_boundary(at) && rest[at..].starts_with(after))
+            (1..=end)
+                .find(|&at| rest.is_char_boundary(at) && rest[at..].starts_with(after))
+                .map(|at| &rest[..at])
         };
-        if let Some(at) = version.filter(|&at| at > 0) {
-            found.push((start, rest[..at].to_string()));
-        }
+        found.push((
+            start,
+            version
+                .filter(|version| !version.is_empty())
+                .map(str::to_string),
+        ));
     }
     found
 }
@@ -975,29 +1027,20 @@ fn cef_archive_build(archive: &str) -> Option<&str> {
     name.rsplitn(3, '_').nth(2)
 }
 
-fn debian_packages(packages: &[String]) -> Found {
-    if find_program("dpkg-query").is_none() {
-        return Found::Failed(
-            "no dpkg-query: check the packages with this distribution's tools".into(),
-        );
+/// Every module through pkg-config, which the -sys crates that link them build with.
+fn pkg_config(modules: &[String]) -> Found {
+    if find_program("pkg-config").is_none() {
+        return Found::Missing;
     }
-    let missing: Vec<&str> = packages
+    let missing: Vec<&str> = modules
         .iter()
-        .filter(|package| {
-            output(
-                &["dpkg-query", "-W", "-f=${Status}", package],
-                Path::new("."),
-            )
-            .is_none_or(|status| !status.contains("install ok installed"))
-        })
+        .filter(|module| output(&["pkg-config", "--exists", module], Path::new(".")).is_none())
         .map(String::as_str)
         .collect();
     if missing.is_empty() {
-        Found::Version(packages.join(" "))
-    } else if missing.len() == packages.len() {
-        Found::Missing
+        Found::Version(modules.join(" "))
     } else {
-        Found::Failed(format!("without {}", missing.join(" ")))
+        Found::Failed(format!("pkg-config finds no {}", missing.join(", ")))
     }
 }
 
@@ -1114,9 +1157,21 @@ fn home() -> Option<PathBuf> {
 fn find_program(name: &str) -> Option<PathBuf> {
     let extensions: Vec<String> = if env::consts::OS == "windows" {
         let pathext = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-        std::iter::once(String::new())
-            .chain(pathext.split(';').map(str::to_ascii_lowercase))
-            .collect()
+        // Only the executable extensions: npm and corepack put extensionless sh shims beside
+        // their .cmd files, and Windows cannot start those.
+        let extensions: Vec<String> = pathext
+            .split(';')
+            .filter(|e| !e.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        if extensions
+            .iter()
+            .any(|extension| name.to_ascii_lowercase().ends_with(extension.as_str()))
+        {
+            vec![String::new()]
+        } else {
+            extensions
+        }
     } else {
         vec![String::new()]
     };
@@ -1166,40 +1221,63 @@ mod tests {
 
     #[test]
     fn finds_each_copy_of_a_version() {
-        let found = |text, before, after| {
-            occurrences(text, before, after)
+        let found = |text: &str, pattern: &str| {
+            occurrences(text, pattern)
                 .into_iter()
-                .map(|(_, v)| v)
+                .map(|(_, version)| version)
                 .collect::<Vec<_>>()
         };
+        let some = |version: &str| Some(version.to_string());
+        let workflow = "  # the build's toolchain: shared memory\n  toolchain: 1.99.1\n  toolchain: nightly-2026-04-15\n";
+        assert_eq!(
+            found(workflow, "^toolchain: {version}"),
+            [some("1.99.1"), some("nightly-2026-04-15")]
+        );
+        assert_eq!(
+            found("  toolchain: 1.98.0 # older\n", "^toolchain: {version}"),
+            [some("1.98.0")]
+        );
+        assert_eq!(
+            found("  toolchain: '1.97.0'\n", "^toolchain: {version}"),
+            [some("1.97.0")]
+        );
+        assert_eq!(
+            found("python-version: \"3.10\"\n", "python-version: {version}"),
+            [some("3.10")]
+        );
         assert_eq!(
             found(
-                "toolchain: 1.99.1\n  toolchain: nightly-2026-04-15\n",
-                "toolchain: ",
-                "\n"
+                "node-version: ${{ matrix.node }}\n",
+                "node-version: {version}"
             ),
-            ["1.99.1", "nightly-2026-04-15"]
+            [None]
         );
         assert_eq!(
             found(
                 "\"packageManager\": \"pnpm@12.21.0+sha512.abc\"",
-                "\"packageManager\": \"pnpm@",
-                ""
+                "\"packageManager\": \"pnpm@{version}"
             ),
-            ["12.21.0"]
+            [some("12.21.0")]
+        );
+        let cef = "BUILD = '139.0.40+g465474a+chromium-139.0.7258.139'";
+        assert_eq!(
+            found(cef, "BUILD = '{version}'"),
+            [some("139.0.40+g465474a+chromium-139.0.7258.139")]
+        );
+        assert_eq!(found("BUILD = '139.0.40\n", "BUILD = '{version}'"), [None]);
+        assert_eq!(
+            found("need Node 24. Scenes", "need Node {version}"),
+            [some("24")]
         );
         assert_eq!(
-            found(
-                "BUILD = '139.0.40+g465474a+chromium-139.0.7258.139'",
-                "BUILD = '",
-                "'"
-            ),
-            ["139.0.40+g465474a+chromium-139.0.7258.139"]
+            found("need Node 24.9.0. Scenes", "need Node {version}"),
+            [some("24.9.0")]
         );
-        assert_eq!(found("need Node 24. Scenes", "need Node ", "."), ["24"]);
-        assert_eq!(found("Python 3.12+, Rust", "Python ", "+"), ["3.12"]);
-        assert_eq!(found("24.16.0\n", "", ""), ["24.16.0"]);
-        assert!(found("node-version: ${{ matrix.node }}\n", "node-version: ", "\n").is_empty());
+        assert_eq!(
+            found("Python 3.12+, Rust", "Python {version}"),
+            [some("3.12")]
+        );
+        assert_eq!(found("24.16.0\n", "{version}"), [some("24.16.0")]);
     }
 
     #[test]

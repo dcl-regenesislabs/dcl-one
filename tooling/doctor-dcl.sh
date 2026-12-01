@@ -23,6 +23,10 @@ case ":$PATH:" in
   *) if [ -d "$cargo_bin" ]; then PATH=$cargo_bin:$PATH; fi ;;
 esac
 
+# The rust-script version tooling/versions.toml pins.
+rust_script_version=$(awk '/^\[/ { in_tool = ($0 == "[tools.rust-script]") }
+  in_tool && $1 == "version" { gsub(/"/, "", $3); print $3; exit }' "$DCL_ONE_ROOT/tooling/versions.toml")
+
 if ! command -v rust-script > /dev/null 2>&1; then
   if ! command -v cargo > /dev/null 2>&1; then
     case $(uname -s) in
@@ -44,11 +48,12 @@ if ! command -v rust-script > /dev/null 2>&1; then
       exit 1
     }
   fi
-  if ! ask 'doctor-dcl needs rust-script, which is not installed.' 'cargo install rust-script --locked'; then
+  rust_script_install="cargo install rust-script --version $rust_script_version --locked"
+  if ! ask 'doctor-dcl needs rust-script, which is not installed.' "$rust_script_install"; then
     echo 'doctor-dcl: rust-script not installed' >&2
     exit 1
   fi
-  cargo install rust-script --locked
+  $rust_script_install
 fi
 
 exec rust-script "$here/doctor-dcl.rs" "$@"

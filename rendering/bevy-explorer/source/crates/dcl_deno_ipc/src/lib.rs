@@ -477,6 +477,8 @@ pub fn spawn_scene(
     inspect: bool,
     super_user: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
     scene_origin: bevy::prelude::Vec3,
+    // The web relay uses this to wake on engine sends.
+    _wake: dcl_types::SceneWake,
 ) -> (
     tokio::sync::mpsc::UnboundedSender<RendererResponse>,
     Option<tokio::sync::oneshot::Sender<()>>,

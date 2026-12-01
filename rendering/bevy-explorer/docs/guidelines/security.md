@@ -25,9 +25,11 @@ How this lands on each platform:
 The native sidecar is one trust domain: the engine trusts it as a whole and relies on V8
 isolation between scenes inside it.
 
-The native IPC connection ends if a frame is truncated, exceeds its size limit, or fails to
-decode. The bundled host checks outbound frame size and open reply channels per scene and
-ends the scene that exceeds either limit.
+The native IPC connection ends if a frame from the scene host is truncated, exceeds its size
+limit, or fails to decode. A full renderer response queue ends the desktop connection. The
+orchestrated headless server drops the response to keep the shared host running. The bundled
+scene host checks outbound frame size and open reply channels per scene and ends the scene that
+exceeds either limit.
 
 ## Rules
 

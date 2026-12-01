@@ -103,4 +103,5 @@ corepack pnpm@12.21.0 exec sdk-commands deploy --target-content https://worlds-c
 ```
 
 To try a change without exporting, serve the scene (`corepack pnpm@12.21.0 run start`) and pass
-its address with `--portables` or `?portables=`.
+its address with `--portables` or `?portables=`. The engine then warns at start that the launch
+portables leave out the movement scene: it cannot tell a served scene by its address.

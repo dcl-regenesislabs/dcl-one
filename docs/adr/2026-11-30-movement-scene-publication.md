@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-30
+- Amends: [Keep the Explorer's movement scene in the Explorer tree](2026-11-16-explorer-movement-scene-in-tree.md), its World item
 
 ## Context
 
@@ -43,17 +44,20 @@ world (`DEFAULT_PORTABLES`), for hosts that ship no export.
 - The web pages pass `portables` when the entry url has none: /play
   (`apps/ui3/src/play/lib/engineLaunch.ts`) the realm under its own directory, beside the bridge
   scene Sites serves; the standalone web app (`react-web/src/lib/engineLaunch.ts`) the realm under
-  its versioned base, beside its bridge scene. Its dev server has no export, so there the engine
-  keeps the world unless `?bundled` is given. The page's url sync (`deploy/web/engine/boot.js`)
-  omits this default from the address bar, as it omits its default ui scene.
+  its versioned base, beside its bridge scene. Its dev server serves the export only under
+  `?bundled`, once the scene's `export-web` has written it; otherwise the engine keeps the world.
+  The page's url sync (`deploy/web/engine/boot.js`) omits this default from the address bar, as it
+  omits its default ui scene.
 - The native binary uses `assets/movement-scene/MovementScene` when `--portables` is absent and
   one of its HUD roots (the working directory, the checkout, the executable's directory) holds it,
   as it finds the bridge scene (`src/main.rs`). Otherwise it loads the world.
 
 An explicit `--portables` / `?portables=` still replaces the default, so a scene under development
-is tried with its preview server as before. When that set has no movement scene, neither a source of
-`DEFAULT_PORTABLES` nor a realm named `MovementScene`, the engine warns at start that the player
-walks only if one of the given scenes drives the movement.
+is tried with its preview server as before. When that set has no movement scene, neither a world of
+`DEFAULT_PORTABLES`, by name or by its url on a worlds server, nor a realm named `MovementScene`,
+the engine warns at start that the player walks only if one of the given scenes drives the
+movement. A preview server's address carries no such name, so the warning also comes when it
+serves the movement scene.
 
 ## Alternatives
 
@@ -74,6 +78,7 @@ walks only if one of the given scenes drives the movement.
   no engine input (`tooling/play-artifact.py`).
 - The web package and the desktop bundle are about 20 MB larger, mostly the scene's animations.
 - The world `movecontroller.dcl.eth` remains for clients that name it or ship no export: desktop
-  releases built before this change and the Creator Hub scene editor's own engine page, which takes
-  the engine from npm. It is deployed by hand, separately from releases. The `dcl` CLI's web join
+  releases built before this change, the Creator Hub scene editor's own engine page, which takes
+  the engine from npm, and the headless client (`src/bin/headless.rs`), whose package carries no
+  scenes. It is deployed by hand, separately from releases. The `dcl` CLI's web join
   link names no portables, so the player page runs the scene it ships.

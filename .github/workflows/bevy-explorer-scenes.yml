@@ -8,6 +8,7 @@ on:
       - rendering/bevy-explorer/**
       - library/protocol/proto/**
       - apps/bevy-explorer/**
+      - '!apps/bevy-explorer/src/play/**'
       - library/vendor/rusty_enet/**
       - tooling/dev-regressions*
       - tooling/bevy-ci.py

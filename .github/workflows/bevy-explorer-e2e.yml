@@ -36,6 +36,7 @@ name: Bevy Explorer / E2E
     types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - 'apps/bevy-explorer/**'
+      - '!apps/bevy-explorer/src/play/**'
       - 'rendering/bevy-explorer/**'
       - 'library/protocol/**'
       - '.cargo/**'

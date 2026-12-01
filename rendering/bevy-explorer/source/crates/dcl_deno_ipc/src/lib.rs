@@ -316,6 +316,7 @@ async fn run_host_connection(
     outbound: impl AsyncWrite + Unpin + Send + 'static,
     new_scene: tokio::sync::mpsc::UnboundedReceiver<NewSceneCommand>,
     scenes: Arc<Mutex<HostScenes>>,
+    placement: Placement,
 ) -> ConnectionEnd {
     let (router_sx, router_rx) = tokio::sync::mpsc::unbounded_channel();
     let channels_open = CancellationToken::new();
@@ -333,7 +334,7 @@ async fn run_host_connection(
         router_rx,
         scenes.clone(),
     ));
-    let mut f_in = tokio::spawn(renderer_ipc_in(inbound, scenes));
+    let mut f_in = tokio::spawn(renderer_ipc_in(inbound, scenes, placement));
 
     let ended = tokio::select! {
         ended = &mut f_out => {
@@ -553,9 +554,30 @@ async fn read_frame<'a>(
     Ok(Some((buffer, charge)))
 }
 
+async fn deliver_scene_response(
+    sender: &TaggedSceneResponseSender,
+    response: (SceneId, SceneResponse),
+    placement: Placement,
+    exit_on_sidecar_loss: bool,
+) -> anyhow::Result<()> {
+    if placement == Placement::PerScene {
+        if sender.send(response).await.is_err() {
+            bail!("renderer channel closed");
+        }
+    } else if let Err(error) = sender.try_send(response) {
+        if exit_on_sidecar_loss {
+            warn!("dropping scene response: renderer channel unavailable ({error})");
+        } else {
+            bail!("renderer channel unavailable ({error})");
+        }
+    }
+    Ok(())
+}
+
 async fn renderer_ipc_in(
     mut stream: impl AsyncRead + Unpin,
     scenes: Arc<Mutex<HostScenes>>,
+    placement: Placement,
 ) -> anyhow::Result<()> {
     // `_charge` lasts until the frame's message has been handed on
     while let Some((buffer, _charge)) =
@@ -584,13 +606,14 @@ async fn renderer_ipc_in(
                         ) || scenes.accepts_rpc(id.0.to_bits())
                     })
                 };
-                // Every host's responses share one bounded channel. Waiting for room stalls only
-                // this host's reader (each host has its own thread), and waiting senders are
-                // served in turn, so a host that floods it cannot crowd out another's.
                 let Some(sender) = sender else { continue };
-                if sender.send((id, scene_response)).await.is_err() {
-                    bail!("renderer channel closed");
-                }
+                deliver_scene_response(
+                    &sender,
+                    (id, scene_response),
+                    placement,
+                    EXIT_ON_SIDECAR_LOSS.load(Ordering::SeqCst),
+                )
+                .await?;
             }
             SceneToEngine::IpcMessage(id, ipc_message) => {
                 let IpcMessage::Closed = ipc_message else {

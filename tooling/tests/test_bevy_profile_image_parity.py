@@ -1,0 +1,289 @@
+"""The profile picture parity check: PNG decoding, the silhouette fit, edge figures, tolerances, payloads."""
+import argparse
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+import zlib
+
+SPEC = importlib.util.spec_from_file_location(
+    "profile_image_parity", Path(__file__).parents[2] / "apps/bevy-explorer/profile-image-parity.py")
+parity = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(parity)
+
+FACE = (256, 256)
+
+
+def shape(x, y):
+    """A lopsided figure in a 256 px frame: a head, shoulders and one raised hand."""
+    head = ((x - 120) / 40) ** 2 + ((y - 90) / 50) ** 2 <= 1
+    shoulders = 60 <= x <= 190 and 130 <= y <= 200
+    hand = 190 <= x <= 215 and 90 <= y <= 150
+    return head or shoulders or hand
+
+
+def figure(size, factor, scale=1.0, dx=0.0, dy=0.0, colour=(200, 120, 40)):
+    """RGBA of `shape` drawn at `factor` pixels per unit, enlarged by `scale` and moved by (dx, dy) units."""
+    width, height = size[0] * factor, size[1] * factor
+    out = bytearray()
+    for py in range(height):
+        for px in range(width):
+            x = ((px + 0.5) / factor - dx) / scale
+            y = ((py + 0.5) / factor - dy) / scale
+            out += bytes(colour) + b"\xff" if shape(x, y) else b"\x00\x00\x00\x00"
+    return width, height, bytes(out)
+
+
+def filtered_png(width, height, rgba, kinds):
+    """A PNG whose scanline i uses filter kinds[i % len(kinds)], encoded here independently of the module."""
+    stride, bpp, raw, prior = width * 4, 4, b"", bytes(width * 4)
+    for y in range(height):
+        row = rgba[y * stride:(y + 1) * stride]
+        kind = kinds[y % len(kinds)]
+        out = bytearray()
+        for i, value in enumerate(row):
+            a = row[i - bpp] if i >= bpp else 0
+            b = prior[i]
+            c = prior[i - bpp] if i >= bpp else 0
+            p = a + b - c
+            pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+            paeth = a if pa <= pb and pa <= pc else b if pb <= pc else c
+            guess = (0, a, b, (a + b) // 2, paeth)[kind]
+            out.append((value - guess) & 255)
+        raw += bytes([kind]) + bytes(out)
+        prior = row
+
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def square(premultiplied, size=40):
+    """An opaque grey square with a one pixel ring of alpha 128 around it, RGB as the encoding says."""
+    rgba = bytearray(size * size * 4)
+    for y in range(size):
+        for x in range(size):
+            inside = 10 <= x < 30 and 10 <= y < 30
+            ring = 9 <= x < 31 and 9 <= y < 31 and not inside
+            if inside:
+                rgba[(y * size + x) * 4:(y * size + x) * 4 + 4] = bytes((200, 200, 200, 255))
+            elif ring:
+                grey = 100 if premultiplied else 200
+                rgba[(y * size + x) * 4:(y * size + x) * 4 + 4] = bytes((grey, grey, grey, 128))
+    return parity.Picture(size, size, rgba)
+
+
+class PngTest(unittest.TestCase):
+    def test_every_filter_decodes_to_the_original(self):
+        width, height, rgba = figure((32, 16), 1)
+        for kinds in ((0,), (1,), (2,), (3,), (4,), (0, 1, 2, 3, 4)):
+            with self.subTest(kinds=kinds):
+                picture = parity.decode_png(filtered_png(width, height, rgba, kinds))
+                self.assertEqual(picture, (width, height, rgba))
+                self.assertEqual(parity.decode_png(filtered_png(width, height, rgba, kinds), alpha_only=True),
+                                 (width, height, rgba[3::4]))
+
+    def test_encoder_round_trips(self):
+        width, height, rgba = figure((20, 20), 1)
+        self.assertEqual(parity.decode_png(parity.encode_png(width, height, rgba)), (width, height, rgba))
+
+    def test_rgb_grey_and_palette_pictures(self):
+        def png(kind, depth_bytes, rows, extra=b""):
+            def chunk(name, body):
+                return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+            width = len(rows[0]) // depth_bytes
+            raw = b"".join(b"\x00" + r for r in rows)
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, len(rows), 8, kind, 0, 0, 0))
+                    + extra + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+        self.assertEqual(parity.decode_png(png(2, 3, [bytes((1, 2, 3, 4, 5, 6))])), (2, 1, bytes((1, 2, 3, 255, 4, 5, 6, 255))))
+        self.assertEqual(parity.decode_png(png(0, 1, [bytes((7, 9))]))[2], bytes((7, 7, 7, 255, 9, 9, 9, 255)))
+        self.assertEqual(parity.decode_png(png(4, 2, [bytes((7, 80))]))[2], bytes((7, 7, 7, 80)))
+        palette = struct.pack(">I", 6) + b"PLTE" + bytes((9, 8, 7, 1, 2, 3)) + struct.pack(">I", zlib.crc32(b"PLTE" + bytes((9, 8, 7, 1, 2, 3))))
+        self.assertEqual(parity.decode_png(png(3, 1, [bytes((1, 0))], palette))[2], bytes((1, 2, 3, 255, 9, 8, 7, 255)))
+
+    def test_what_is_not_supported_is_refused(self):
+        with self.assertRaises(ValueError):
+            parity.decode_png(b"not a png at all")
+        with self.assertRaises(ValueError):
+            parity.decode_png(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">IIBBBBB", 1, 1, 16, 6, 0, 0, 0) + bytes(4))
+
+
+class SilhouetteTest(unittest.TestCase):
+    def test_rows_and_runs_follow_the_alpha(self):
+        rows = parity.threshold_rows(bytes((0, 255, 255, 0, 200, 0, 0, 255)), 4, 2)
+        self.assertEqual(rows, [0b0110, 0b1001])
+        self.assertEqual(parity.runs_of(0b1011), [(0, 2), (3, 4)])
+
+    def test_closing_joins_a_gap_and_keeps_a_cut_edge(self):
+        width = 12
+        rows = [0] * 5 + [0b000111100111, 0b000111100111] + [0] * 5
+        closed = parity.close_rows(rows, width, 2)
+        self.assertEqual(closed[5], 0b000111111111)
+        cut = [0b111111111111] * 6
+        self.assertEqual(parity.close_rows(cut, width, 2), cut)
+
+
+class FitTest(unittest.TestCase):
+    def silhouettes(self, scale, dx, dy, factor=4):
+        _, _, reference = figure(FACE, 1, scale, dx, dy)
+        w, h, source = figure(FACE, factor)
+        prod = parity.Silhouette.from_alpha(reference[3::4], *FACE)
+        return prod, parity.Silhouette.from_alpha(source[3::4], w, h, k=factor)
+
+    def test_a_known_scale_and_shift_are_recovered(self):
+        for scale, dx, dy in ((1.0, 0.0, 0.0), (1.2, -10.0, 6.0), (0.85, 20.0, -4.5)):
+            with self.subTest(scale=scale, dx=dx, dy=dy):
+                prod, bevy = self.silhouettes(scale, dx, dy)
+                fit = parity.best_fit(prod, bevy, FACE)
+                self.assertAlmostEqual(fit["scale"], scale, delta=0.01)
+                self.assertAlmostEqual(fit["dx"], dx, delta=1.0)
+                self.assertAlmostEqual(fit["dy"], dy, delta=1.0)
+                self.assertGreater(fit["overlap_after"], 0.97)
+
+    def test_a_source_at_one_pixel_per_pixel_fits_too(self):
+        prod, bevy = self.silhouettes(1.1, 5.0, 3.0, factor=1)
+        fit = parity.best_fit(prod, bevy, FACE)
+        self.assertAlmostEqual(fit["scale"], 1.1, delta=0.02)
+
+    def test_overlap_of_identical_and_disjoint_masks(self):
+        self.assertEqual(parity.overlap([0b1111], [0b1111]), 1.0)
+        self.assertEqual(parity.overlap([0b0011], [0b1100]), 0.0)
+        self.assertAlmostEqual(parity.overlap([0b0111], [0b1110]), 0.5)
+
+    def test_an_empty_silhouette_is_an_error(self):
+        empty = parity.Silhouette([0] * 8, 8)
+        full = parity.Silhouette([255] * 8, 8)
+        with self.assertRaises(ValueError):
+            parity.best_fit(empty, full, (8, 8))
+
+
+class EdgeTest(unittest.TestCase):
+    def test_ring_figures_and_encoding(self):
+        for premultiplied, name, ratio in ((True, "premultiplied", 0.5), (False, "straight", 1.0)):
+            with self.subTest(name=name):
+                stats = parity.edge_stats(square(premultiplied))
+                self.assertEqual(stats["partial_pixels"], 84)
+                self.assertEqual(stats["edge_pixels"], 84)
+                self.assertEqual(stats["partial_per_edge"], 1.0)
+                self.assertEqual(stats["transparent_rgb_nonzero"], 0.0)
+                self.assertAlmostEqual(stats["colour_ratio"]["86-170"]["colour_ratio"], ratio, places=2)
+                self.assertEqual(parity.encoding_of(stats["colour_ratio"]), name)
+
+    def test_neither_encoding_is_called_other(self):
+        ratios = {"86-170": {"pixels": 50, "mean_alpha": 0.5, "colour_ratio": 0.8}}
+        self.assertEqual(parity.encoding_of(ratios), "other")
+        self.assertIsNone(parity.encoding_of({}))
+
+    def test_a_hard_edge_has_no_partial_pixels(self):
+        picture = square(False)
+        rgba = bytearray(picture.rgba)
+        for i in range(3, len(rgba), 4):
+            rgba[i] = 255 if rgba[i] == 128 else rgba[i]
+        stats = parity.edge_stats(parity.Picture(40, 40, rgba))
+        self.assertEqual(stats["partial_pixels"], 0)
+        self.assertEqual(stats["partial_per_edge"], 0.0)
+
+
+class ToleranceTest(unittest.TestCase):
+    def limits(self, **given):
+        values = dict(max_scale_error=None, max_offset=None, min_overlap_before=None, min_overlap_after=None,
+                      max_edge_delta=None, expect_encoding=None, max_encoding_error=0.03)
+        values.update(given)
+        return argparse.Namespace(**values)
+
+    def entry(self):
+        edges = {"partial_per_edge": 0.8, "colour_ratio": {"a": {"pixels": 30, "mean_alpha": 0.5, "colour_ratio": 0.8}}}
+        return {"fit": {"scale": 1.04, "dx": 1.0, "dy": -4.0, "overlap_before": 0.9, "overlap_after": 0.95},
+                "edges": {"prod": {"partial_per_edge": 2.9, "colour_ratio": {}}, "bevy": edges, "bevy_encoding": "other"}}
+
+    def test_nothing_is_checked_unless_stated(self):
+        self.assertEqual(parity.violations(self.entry(), self.limits()), [])
+
+    def test_each_tolerance_trips_alone(self):
+        for option, value in (("max_scale_error", 0.02), ("max_offset", 3), ("min_overlap_before", 0.95),
+                              ("min_overlap_after", 0.99), ("max_edge_delta", 1.0), ("expect_encoding", "premultiplied")):
+            with self.subTest(option=option):
+                self.assertEqual(len(parity.violations(self.entry(), self.limits(**{option: value}))), 1)
+
+    def test_values_inside_the_tolerance_pass(self):
+        self.assertEqual(parity.violations(self.entry(), self.limits(max_scale_error=0.05, max_offset=4, min_overlap_after=0.95,
+                                                                    max_edge_delta=2.2)), [])
+
+
+class PayloadTest(unittest.TestCase):
+    def test_payload_has_an_entry_per_profile_and_size(self):
+        profiles = [{"label": "a", "entity": "entity-a", "avatar": {"wearables": []}},
+                    {"label": "b", "entity": "entity-b", "avatar": {"bodyShape": "x"}}]
+        payload = parity.build_payload(profiles, "https://catalyst.example/", {1: Path("one"), 4: Path("four")})
+        self.assertEqual(payload["baseUrl"], "https://catalyst.example/content")
+        self.assertEqual(len(payload["payload"]), 4)
+        big = [e for e in payload["payload"] if e["entity"] == "entity-b" and e["width"] == 1024][0]
+        self.assertEqual((big["height"], big["faceWidth"], big["faceHeight"]), (2048, 1024, 1024))
+        self.assertEqual(Path(big["destPath"]), Path("four") / "b_body.png")
+        self.assertEqual(Path(big["faceDestPath"]), Path("four") / "b_face.png")
+        self.assertEqual(big["avatar"], {"bodyShape": "x"})
+
+    def test_the_avatar_is_the_first_avatars_avatar(self):
+        entity = {"id": "id-1", "metadata": {"avatars": [{"avatar": {"a": 1}}, {"avatar": {"a": 2}}]}}
+        self.assertEqual(parity.profile_from_entity(entity), ("id-1", {"a": 1}))
+        with self.assertRaises(ValueError):
+            parity.profile_from_entity({"id": "id-2", "metadata": {"avatars": []}})
+
+    def test_profile_files_and_labels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lines = Path(folder) / "list.txt"
+            lines.write_text("# comment\n0xAAA\n\n0xBBB # second\n")
+            self.assertEqual(parity.read_profile_list(lines), [{"address": "0xAAA"}, {"address": "0xBBB"}])
+            data = Path(folder) / "list.json"
+            data.write_text(json.dumps([{"entity": "e", "avatar": {}, "label": "x"}]))
+            self.assertEqual(parity.read_profile_list(data), [{"label": "x", "entity": "e", "avatar": {}}])
+        self.assertEqual([p["label"] for p in parity.assign_labels([{}, {"label": "z"}, {}])], ["p1", "z", "p3"])
+        with self.assertRaises(ValueError):
+            parity.assign_labels([{"label": "q"}, {"label": "q"}])
+
+
+class CommandTest(unittest.TestCase):
+    """The whole command on synthetic pictures, no network and no renderer."""
+
+    def folders(self, root, scale):
+        for name, factor, size_scale in (("prod", 1, 1.0), ("bevy", 1, 1 / scale), ("bevy-4x", 4, 1 / scale)):
+            (root / name).mkdir()
+            w, h, rgba = figure(FACE, factor, size_scale, 0.0, 0.0)
+            (root / name / "t_face.png").write_bytes(parity.encode_png(w, h, rgba))
+
+    def run_command(self, root, *extra):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return self.invoke(root, extra)
+
+    def invoke(self, root, extra):
+        return parity.main(["--out", str(root / "out"), "--prod", str(root / "prod"), "--bevy", str(root / "bevy"),
+                            "--bevy-4x", str(root / "bevy-4x"), "--shots", "face", *extra])
+
+    def test_a_matching_renderer_passes_and_writes_the_result_and_a_sheet(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.folders(root, 1.0)
+            self.assertEqual(self.run_command(root, "--max-scale-error", "0.02", "--max-offset", "1"), 0)
+            result = json.loads((root / "out/result.json").read_text())
+            self.assertAlmostEqual(result["t/face"]["fit"]["scale"], 1.0, delta=0.01)
+            self.assertEqual(result["t/face"]["violations"], [])
+            width, height, _ = parity.decode_png((root / "out/t.png").read_bytes())
+            self.assertEqual((width, height), (3 * 512 + 2 * 6, 512))
+
+    def test_a_renderer_that_draws_smaller_fails_a_stated_tolerance_unless_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.folders(root, 1.25)
+            self.assertEqual(self.run_command(root), 0)
+            self.assertEqual(self.run_command(root, "--max-scale-error", "0.05", "--ignore", "t/face"), 0)
+            self.assertEqual(self.run_command(root, "--max-scale-error", "0.05"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -249,6 +249,44 @@ Web: port 8080, UID/GID 101; serves the app at `/` (a gateway must keep engine, 
 service-worker paths same-origin). Headless: UID/GID 1000, writable `/data` and `/tmp`; supply realm,
 scene, admission and deployment settings explicitly (no Catalyst or LiveKit included).
 
+## Profile picture parity
+
+`profile-image-parity.py` compares the pictures `avatar_render` writes with the ones production's profile
+image service wrote for the same profile entity. It is a check to run by hand after a change to the
+renderer's cameras, pose or sampling: it needs a GPU for the renderer and the network for production's
+pictures, so CI does not run it. It uses the Python standard library only.
+
+```sh
+python3 profile-image-parity.py --out /tmp/parity --avatar-render dist/avatar_render \
+    --address 0x... --address 0x... --max-scale-error 0.02 --max-offset 3
+```
+
+For each wallet it fetches the active profile entity from `--catalyst` (default
+`https://peer.decentraland.org`) and takes `avatars[0].avatar` of the raw content entity, as production does.
+It fetches `face.png` and `body.png` of that entity id from `--reference` (default
+`https://profile-images.decentraland.org`), writes the payload and runs the binary at 1x and at 4x per side
+(the 4x pictures are the fit's source, so scaling does not blur the silhouette). `--profiles` takes a file
+of addresses, one per line, or a JSON list of `{"entity", "avatar"}` objects. Without `--avatar-render` it
+compares existing folders: `--prod`, `--bevy` and `--bevy-4x` hold `<label>_face.png` and `<label>_body.png`.
+The renderer takes its engine cache from `DCL_PROFILE_DIR`.
+
+Measured for each shot, in `result.json`, with a sheet per profile (production, renderer, silhouette overlap
+as red, cyan and white; face above body):
+
+- **fit**: the uniform scale and shift, in picture pixels, that map the renderer's silhouette (alpha above 0.5)
+  onto production's with the largest overlap, and the overlap before and after. Scale 1 and shift 0 mean the
+  framing is production's. The search is coarse to fine and takes a few seconds per picture. Where several
+  placements overlap almost equally (a flat maximum, common on face shots) the reported scale can vary by about
+  0.01 and the shift by a pixel. `--close PX` closes gaps first, for wireframe avatars.
+- **edges**: pixels with 0 < alpha < 255 per edge pixel, and the colour of those pixels divided by the opaque
+  pixels beside them: about the alpha when RGB is premultiplied, 1 when straight.
+
+Brightness and colour are not compared, because the renderer's pictures are lit as the Backpack preview, not as
+production's. The command exits 1 when a tolerance given on the command line is exceeded
+(`--max-scale-error`, `--max-offset`, `--min-overlap-before`, `--min-overlap-after`, `--max-edge-delta`,
+`--expect-encoding`), and 2 when a fetch or the renderer fails; `--ignore p1/face` measures a picture without
+gating it. Its tests run with the rest of `tooling/tests`.
+
 ## Headless scene metrics
 
 The native scene runtime samples counters and memory after completed updates, at

@@ -6723,6 +6723,10 @@
           "kind": "regular"
         },
         {
+          "name": "ManaPill.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "PriceTag.tsx",
           "kind": "regular"
         },

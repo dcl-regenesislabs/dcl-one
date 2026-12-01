@@ -230,6 +230,24 @@ class CheckedGraphTests(unittest.TestCase):
             os.utime(source / 'movement-scene' / path, (time.time() - 60, time.time() - 60))
         self.assertEqual(rebuilt(), (0, False))
 
+    def test_native_pointer_check_matches_the_export_and_runs_on_busybox_grep(self):
+        source, calls, tools, recipe, env = self.native_recipe()
+        run = lambda: subprocess.run(['sh', '-c', recipe], cwd=source, env=env, capture_output=True, text=True)
+        rebuilt = lambda: (run().returncode, calls.exists() and calls.read_text().strip())
+        scene = source.relative_to(self.root) / 'movement-scene'
+        (source / 'assets/movement-scene/MovementScene/about').unlink()
+        # BusyBox grep (Alpine) refuses GNU options such as --exclude-dir with status 2
+        grep = shutil.which('grep')
+        (tools / 'grep').write_text(f'#!/bin/sh\ncase "$*" in *--exclude-dir*) exit 2;; esac\nexec {shlex.quote(grep)} "$@"\n')
+        (tools / 'grep').chmod(0o755)
+        self.write(str(scene / 'assets/clip.glb'),
+                   'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a' * 64 + '\nsize 1\n')
+        self.assertEqual(rebuilt(), (0, False))
+        # the export refuses only a file that starts with the pointer line, so neither does this check
+        self.write(str(scene / 'assets/clip.glb'), 'pulled clip')
+        self.write(str(scene / 'README.md'), 'Publication\nversion https://git-lfs.github.com/spec/v1 marks a pointer\n')
+        self.assertEqual(rebuilt(), (0, 'bundle-native'))
+
     def test_native_bundle_goes_on_without_the_movement_scene_when_its_lfs_files_are_pointers(self):
         source, calls, tools, recipe, env = self.native_recipe()
         bundle = (Path(__file__).parents[2] / 'rendering/bevy-explorer/source/justfile').read_text()

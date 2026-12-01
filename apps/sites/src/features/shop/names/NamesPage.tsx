@@ -19,7 +19,7 @@ import { quoteNameCredits } from "@shop/names/api";
 import { readBannedNames } from "@ui/shop/names/reads";
 import NameBuyModal, { type NameBuyModalProps } from "./NameBuyModal";
 import { NAME_CHECK_DEBOUNCE_MS, NAME_INVALID_TEXT, NAME_MAX_LENGTH, NAME_MIN_LENGTH, sanitizeNameInput, validateName } from "./names";
-import { useOfferSource } from "@ui/shop/detail/offers";
+import { useOfferSource } from "@/features/shop/detail/offers";
 import { interimNameOffer, NameAlreadyRegisteredError, nameLabel, seamNameOffer, type NameOfferSource } from "./offer";
 import { takeNameResume } from "./resume";
 import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";

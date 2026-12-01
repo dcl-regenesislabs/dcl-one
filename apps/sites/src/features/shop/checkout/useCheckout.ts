@@ -26,7 +26,7 @@ import { releaseAuthorizing, resumeCheckout, runGroups, watchGroup, type Approva
 import type { RailContext } from "@ui/shop/checkout/purchase/rail";
 import { createSpendGuard } from "@shop/checkout/purchase/spend-guard";
 import { useShopServices } from "./services";
-import { cartOfferFetcher, useOfferSource } from "@ui/shop/detail/offers";
+import { cartOfferFetcher, useOfferSource } from "@/features/shop/detail/offers";
 import { useCreditsManaSplit } from "@dcl/one-ui/apps/shop/flags";
 import { needsMarketplace } from "@shop/market/access-rule";
 import { useMarketplaceAccess } from "@dcl/one-ui/apps/shop/capabilities";

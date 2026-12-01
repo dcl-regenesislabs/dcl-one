@@ -14,7 +14,8 @@ import { createShopClient, type ShopClient } from "@shop/api/shop";
 import { shopCart, ShopWalletProvider } from "@dcl/one-ui/apps/shop/wallet-account";
 import { type CartStore } from "@shop/cart/store";
 import type { EvmAddress } from "@shop/model/address";
-import { ShopOfferProvider, missingOfferRoute, type OfferSource } from "../detail/offers";
+import { ShopServicesProvider } from "../checkout/services";
+import { missingOfferRoute, type OfferSource } from "@shop/checkout/offer-source";
 import type { ShopWalletHost } from "../wallet/session";
 import type { ShopTransport, TransportRequest } from "@shop/api/signer";
 import { BOOK, ITEM, TOKEN } from "@shop/payment/fixtures";
@@ -360,7 +361,7 @@ export function ShopHarness({ children, path = "*", entry = "/", session = "sign
   const [walletHost] = useState(() => host ?? fixtureHost(session));
   if (!installed) return null;
   const routes = createElement(Routes, null, createElement(Route, { path, element: children }));
-  const withOffers = createElement(ShopOfferProvider, { source: offers, children: routes });
+  const withOffers = createElement(ShopServicesProvider, { value: { offerSource: offers }, children: routes });
   const withWallet = createElement(ShopWalletProvider, { host: walletHost, cart: store, children: withOffers });
   return createElement(MemoryRouter, { initialEntries: [entry] }, withWallet);
 }

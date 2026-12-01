@@ -1050,6 +1050,10 @@
           "kind": "directory"
         },
         {
+          "name": "offer-source.ts",
+          "kind": "regular"
+        },
+        {
           "name": "pendingGrant.ts",
           "kind": "regular"
         },

@@ -8,7 +8,7 @@
 // registrar) re-checks it, and a credits quote the server cannot give is shown as unavailable, never
 // replaced by MANA.
 
-import { missingOfferRoute, type OfferSource } from "@ui/shop/detail/offers";
+import { missingOfferRoute, type OfferSource } from "@shop/checkout/offer-source";
 import { type ShopClient } from "@shop/api/shop";
 import { evmAddress } from "@shop/model/address";
 import { nameAsset, parseNameLabel, type NameLabel } from "@shop/model/asset";
@@ -45,7 +45,7 @@ export function serverNameOffer(fetch: (label: NameLabel, signal: AbortSignal) =
 }
 
 /**
- * The Shop's one offer seam (detail/offers `ShopOfferProvider`) asked for a NAME registration: the query
+ * The Shop's one offer seam (checkout services) asked for a NAME registration: the query
  * names the registrar token and the label. A null answer is a NAME that cannot be registered (it
  * exists). Null when no host installed a source, so the caller falls back to `interimNameOffer`.
  */

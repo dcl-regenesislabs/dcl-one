@@ -39,9 +39,9 @@
   align-items: center;
   gap: 8px;
   padding: 12px 20px;
-  border-radius: var(--r-control, 10px);
+  border-radius: 10px;
   background: var(--ui-action);
-  color: var(--on-brand, #fff);
+  color: var(--dcl-text-on-action);
   font-weight: 700;
   text-decoration: none;
 }

@@ -1,8 +1,31 @@
-import type { OfferSource } from "../detail/offers";
-import { sameAsset } from "@shop/model/asset";
-import { decodePurchaseOffer } from "@shop/model/wire";
-import { ENDPOINTS } from "@shop/api/endpoints";
-import type { ShopClient } from "@shop/api/shop";
+import { sameAsset, type AssetId } from "../model/asset";
+import { decodePurchaseOffer } from "../model/wire";
+import { ENDPOINTS } from "../api/endpoints";
+import type { ShopClient } from "../api/shop";
+
+import type { CartListingRef, PurchaseOffer } from "../model/purchase";
+import type { Session } from "../model/settlement";
+
+export type OfferQuery = {
+  /** The caller's key for the answer (a cart line id, a listing key). */
+  key: string;
+  asset: AssetId;
+  listing: CartListingRef;
+  quantity?: number;
+};
+
+/** Answers the server's offer per query key; null for a listing that no longer exists. */
+export type OfferSource = (queries: OfferQuery[], session: Session, signal: AbortSignal) => Promise<Record<string, PurchaseOffer | null>>;
+
+export class OfferRouteMissing extends Error {
+  override name = "OfferRouteMissing";
+}
+
+export const missingOfferRoute: OfferSource = async () => {
+  throw new OfferRouteMissing("No purchase-offer route is mounted on this node yet.");
+};
+
+export type OffersStatus = "idle" | "loading" | "ready" | "routeMissing" | "failed";
 
 /** The node quotes each line in request order; prices and eligibility never come from the cart. */
 export function purchaseOfferSource(client: ShopClient): OfferSource {

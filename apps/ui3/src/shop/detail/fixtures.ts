@@ -7,7 +7,7 @@
 import type { PurchaseOffer } from "@shop/model/purchase";
 import type { Session } from "@shop/model/settlement";
 import { creatorOrder, nameRegistration, parcelResale, storeMint, wearableResale } from "@shop/payment/fixtures";
-import type { OfferSource } from "./offers";
+import type { OfferSource } from "@shop/checkout/offer-source";
 
 export type OfferKind = "storeMint" | "creatorOrder" | "resale" | "parcel" | "name";
 
@@ -35,7 +35,7 @@ export function fixtureOfferSource(scenario: OfferScenario): OfferSource & { cal
       if (scenario === "loading") return new Promise<never>(() => {});
       if (scenario === "failed") throw new Error("quote route answered 500");
       if (scenario === "routeMissing") {
-        const { OfferRouteMissing } = await import("./offers");
+        const { OfferRouteMissing } = await import("@shop/checkout/offer-source");
         throw new OfferRouteMissing("no route");
       }
       const offer = BUILD[scenario.kind](session);

@@ -325,7 +325,7 @@ describe("the NAME registration offer", () => {
 describe("the offer seam", () => {
   it("asks the host's offer source for the registrar token and the label, and reads null as registered", async () => {
     const { seamNameOffer } = await import("./offer");
-    const { missingOfferRoute } = await import("@ui/shop/detail/offers");
+    const { missingOfferRoute } = await import("@shop/checkout/offer-source");
     expect(seamNameOffer(missingOfferRoute)).toBeNull();
     const label = parseNameLabel("Nacho")!;
     const asked: unknown[] = [];

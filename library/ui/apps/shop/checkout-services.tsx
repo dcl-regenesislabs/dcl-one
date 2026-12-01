@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, useState, type Context, type Compon
 
 import type { ShopClient } from "../../../shop/api/shop";
 import type { ShopSigner } from "../../../shop/api/signer";
+import type { OfferSource } from "../../../shop/checkout/offer-source";
 import type { OfferFetcher } from "../../../shop/cart/revalidate";
 import type { CartStore } from "../../../shop/cart/store";
 import { liveResolvers, type SettlementResolvers, type ReceiptWaitOptions } from "../../../shop/checkout/settlement-resolvers";
@@ -15,6 +16,7 @@ export type ShopServices = {
   cart: CartStore;
   /** Override cart quoting; undefined uses the shared live offer source, null explicitly disables it. */
   fetchOffers: OfferFetcher | null | undefined;
+  offerSource?: OfferSource;
   resolvers: SettlementResolvers;
   relayerUrl?: string;
   fetchImpl?: typeof fetch;
@@ -45,6 +47,7 @@ function defaults(partial: Partial<ShopServices>, getClient: () => ShopClient): 
     reader: partial.reader ?? shopChainReader(),
     cart: partial.cart ?? shopCart,
     fetchOffers: partial.fetchOffers,
+    offerSource: partial.offerSource,
     resolvers: partial.resolvers ?? liveResolvers(client),
     relayerUrl: partial.relayerUrl,
     fetchImpl: partial.fetchImpl,

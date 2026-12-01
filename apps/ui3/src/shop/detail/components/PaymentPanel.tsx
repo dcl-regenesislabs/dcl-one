@@ -18,7 +18,7 @@ import { SHOP_BASE } from "@shop/route-aliases";
 import ManaGuidance, { type GuidanceRevalidation } from "../../wallet/ManaGuidance";
 import { CreditsAmount, ManaAmount } from "../../discovery/components/PriceTag";
 import { t } from "@shop/discovery/intl";
-import type { OffersStatus } from "../offers";
+import type { OffersStatus } from "@shop/checkout/offer-source";
 import "./paymentpanel.css";
 
 export type ListingPrice = {

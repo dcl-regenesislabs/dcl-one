@@ -69,7 +69,7 @@ import { itemIdFromTokenId } from "@shop/detail/lib/token-id";
 import { DialogBoundary, preloadable } from "./lib/preloadable";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchVrmExportBlocked } from "@ui/shop/detail/lib/wearable-rules";
-import { offerQueryKey, offersRevalidation, useOffers, type OfferQuery } from "@ui/shop/detail/offers";
+import { offerQueryKey, offersRevalidation, useOffers, type OfferQuery } from "@/features/shop/detail/offers";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
 import { useManaBalance } from "@ui/shop/credits/hooks";
 import { useBuysInPlace, usePurchaseLauncher } from "@ui/shop/detail/purchase";

@@ -1,45 +1,20 @@
 // Detail pages and checkout share the node's PurchaseOffer source. The server decides price and
 // eligibility; failed quotes keep the payment choices visible but unavailable, with a retry.
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { OfferFetcher } from "@shop/cart/revalidate";
-import { purchaseOfferSource } from "../api/offers";
+import { OfferRouteMissing, purchaseOfferSource, type OfferQuery, type OfferSource, type OffersStatus } from "@shop/checkout/offer-source";
+export type { OfferQuery } from "@shop/checkout/offer-source";
 import { useShopServices } from "../checkout/services";
 import { assetKey, type AssetId } from "@shop/model/asset";
 import type { CartLine, CartListingRef, PurchaseOffer } from "@shop/model/purchase";
 import type { Session } from "@shop/model/settlement";
-import type { GuidanceRevalidation } from "../wallet/ManaGuidance";
-
-export type OfferQuery = {
-  /** The caller's key for the answer (a cart line id, a listing key). */
-  key: string;
-  asset: AssetId;
-  listing: CartListingRef;
-  quantity?: number;
-};
-
-/** Answers the server's offer per query key; null for a listing that no longer exists. */
-export type OfferSource = (queries: OfferQuery[], session: Session, signal: AbortSignal) => Promise<Record<string, PurchaseOffer | null>>;
-
-export class OfferRouteMissing extends Error {
-  override name = "OfferRouteMissing";
-}
-
-export const missingOfferRoute: OfferSource = async () => {
-  throw new OfferRouteMissing("No purchase-offer route is mounted on this node yet.");
-};
-
-const OfferSourceContext = createContext<OfferSource | null>(null);
-
-export function ShopOfferProvider({ source, children }: { source: OfferSource; children: ReactNode }) {
-  return <OfferSourceContext.Provider value={source}>{children}</OfferSourceContext.Provider>;
-}
+import type { GuidanceRevalidation } from "@ui/shop/wallet/ManaGuidance";
 
 export function useOfferSource(): OfferSource {
-  const override = useContext(OfferSourceContext);
-  const { client } = useShopServices();
-  return useMemo(() => override ?? purchaseOfferSource(client), [override, client]);
+  const { client, offerSource } = useShopServices();
+  return useMemo(() => offerSource ?? purchaseOfferSource(client), [offerSource, client]);
 }
 
 /** The same source as cart/revalidate's fetcher: one query per cart line, keyed by its id. */
@@ -51,8 +26,6 @@ export function cartOfferFetcher(source: OfferSource, session: Session): OfferFe
       signal,
     );
 }
-
-export type OffersStatus = "idle" | "loading" | "ready" | "routeMissing" | "failed";
 
 export type OffersState = {
   status: OffersStatus;

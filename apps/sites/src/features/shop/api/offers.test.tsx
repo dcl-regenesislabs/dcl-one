@@ -7,11 +7,11 @@ import { describe, expect, it, vi } from "vitest";
 import { createDemo, DemoShell } from "@ui/shop/checkout/demo";
 import { ShopServicesProvider } from "../checkout/services";
 import { useCheckout } from "../checkout/useCheckout";
-import { useOffers, type OfferQuery } from "@ui/shop/detail/offers";
+import { useOffers, type OfferQuery } from "@/features/shop/detail/offers";
 import type { Session } from "@shop/model/settlement";
 import { encodePurchaseOffer } from "@shop/model/wire";
 import { BOOK, SIGNED_OUT, storeMint, web2, web3 } from "@shop/payment/fixtures";
-import { purchaseOfferSource } from "@ui/shop/api/offers";
+import { purchaseOfferSource } from "@shop/checkout/offer-source";
 import { createShopClient } from "@shop/api/shop";
 import type { ShopSigner, TransportRequest } from "@shop/api/signer";
 

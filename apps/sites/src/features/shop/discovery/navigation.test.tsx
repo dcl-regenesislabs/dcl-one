@@ -1,8 +1,11 @@
+// @vitest-environment jsdom
+import "@/routes/shop/shop-test-setup";
+
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { expect, it } from "vitest";
 
-import { useUrlFilters } from "./hooks";
+import { useUrlFilters } from "./navigation";
 
 function Filters() {
   const [, patch] = useUrlFilters({ rarities: [] as string[], sort: "newest" });

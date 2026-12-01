@@ -16,7 +16,8 @@ import { useCollectionName, useCreatorNames } from "../components/PickerFilters"
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { useShopFlags } from "@dcl/one-ui/apps/shop/flags";
-import { useListingsFreshness, useScrollTopOnChange, useSeo, useUrlFilters } from "@ui/shop/discovery/hooks";
+import { useListingsFreshness, useSeo } from "@ui/shop/discovery/hooks";
+import { useScrollTopOnChange, useUrlFilters } from "../navigation";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { dealsRequestedIn, defaultSortFor, emoteFilterBindings, ITEMS_PAGE_SIZE, itemsFilterDefaults, itemsGrid, itemsQuery } from "../lib/itemsGrid";

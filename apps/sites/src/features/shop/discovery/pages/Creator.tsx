@@ -13,7 +13,8 @@ import CollectionCard from "@/features/shop/discovery/components/CollectionCard"
 import Filters from "@/features/shop/discovery/components/Filters";
 import { SORTS, STATUSES, type FilterStatus } from "@shop/discovery/lib/itemsGrid";
 import { indexUnavailable, type IndexFreshness } from "@shop/discovery/freshness";
-import { useProfile, useScrollTopOnChange, useSeo, useUrlFilters } from "@ui/shop/discovery/hooks";
+import { useProfile, useSeo } from "@ui/shop/discovery/hooks";
+import { useScrollTopOnChange, useUrlFilters } from "../navigation";
 import { t } from "@shop/discovery/intl";
 import { SUBCAT_MAP } from "@shop/discovery/lib/categories";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";

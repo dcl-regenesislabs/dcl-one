@@ -1,65 +1,17 @@
 // from: shop@94584a5c:app/src/hooks/useUrlFilters.ts, shop@2d3bf62:app/src/components/CreatorName/CreatorName.tsx, app/src/lib/avatarColor.ts (getDisplayName), app/src/hooks/useScrollTopOnChange.ts, app/src/hooks/useSaleActive.ts,
 //       app/src/hooks/useProfile.ts, app/src/hooks/useSeo.ts, app/src/hooks/useCampaign.ts, app/src/hooks/useCampaignContracts.ts
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useSearchParams } from "react-router";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { applyShopDocumentMeta, type ShopSeoOptions } from "@web-core/shop-document";
 import { fetchCommunityProfiles } from "@web-core/catalyst/memberProfiles";
 import { shortAddress } from "@shop/model/address";
-import { readUrlFilters, type FilterValue } from "@shop/discovery/lib/urlFilters";
 import { readMirrorFreshness, type IndexFreshness } from "@shop/discovery/freshness";
 import { shopCampaignQuery, type Campaign } from "@web-core/shop-campaign";
 import { isSaleActive, saleTimeLeft, type SaleInfo } from "@shop/discovery/lib/sale";
 import { useShopQuery } from "@dcl/one-ui";
 import { cachedProfile, rememberProfiles } from "./lib/profileCache";
 import { shopClient } from "../api/host";
-
-export { readUrlFilters, type FilterValue };
-
-function encode(value: FilterValue | undefined): string | null {
-  if (value === null || value === undefined || value === false || value === "") return null;
-  if (Array.isArray(value)) return value.length ? value.join(",") : null;
-  if (value === true) return "true";
-  return String(value);
-}
-
-export function useUrlFilters<T extends Record<string, FilterValue>>(defaults: T): [T, (patch: Partial<T>) => void] {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const pending = useRef({ observed: searchParams, value: searchParams });
-  if (pending.current.observed !== searchParams) pending.current = { observed: searchParams, value: searchParams };
-  const values = useMemo(() => readUrlFilters(searchParams, defaults), [searchParams, defaults]);
-  const setFilters = useCallback(
-    (patch: Partial<T>) => {
-      const next = new URLSearchParams(pending.current.value);
-      for (const [key, value] of Object.entries(patch) as [string, FilterValue][]) {
-        const encoded = encode(value);
-        if (encoded === null || encoded === encode(defaults[key])) next.delete(key);
-        else next.set(key, encoded);
-      }
-      pending.current.value = next;
-      setSearchParams(next, { replace: true });
-    },
-    [setSearchParams, defaults],
-  );
-  return [values, setFilters];
-}
-
-export function useScrollTopOnChange(key: string): void {
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
-      try {
-        window.scrollTo({ top: 0 });
-      } catch {
-      }
-    }
-  }, [key]);
-}
 
 export function useSaleActive(sale: SaleInfo): boolean {
   const [now, setNow] = useState(() => Date.now());

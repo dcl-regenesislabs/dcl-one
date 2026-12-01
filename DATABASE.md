@@ -5469,6 +5469,12 @@ Invariants:
 - An existing database gains the function and its triggers from the object
   pass of `catalyst schema migrate`; no step exists.
 
+A second listener holds one more connection of the serve pool on the same two
+channels: the asset-bundle conversion job (`abgen-conversion`, see
+"Asset-bundle conversion queue"), which wakes its reconcile for a `scene`,
+`wearable`, `emote` or `world` payload and ignores the others. Its notice is
+only a wake-up; its reconcile reads the tables.
+
 Not announced: a LAND owner or operator change, a NAME transfer until the
 owner reconcile writes `worlds.worlds.owner`, a ban. The key job and the check
 on each use cover them. A scene admin removal checks the key in its own
@@ -5533,6 +5539,61 @@ an existing scalar value alone never marks the snapshot complete.
 Credential issuance has no per-place limit, as upstream; historical imports
 preserve creation times. Whether to bound it is open next work in the
 [streaming notification ADR](docs/adr/2026-11-21-streaming-notification-recipients.md).
+
+## Asset-bundle conversion queue
+
+`ops.abgen_conversion` (`schemas/60_ops.sql`, owned by the root crate, since
+its job reads the content and worlds tables) is the queue of the hand-off of
+this node's own publishes to the abgen function named by
+`ABGEN_LAMBDA_FUNCTION`. One row per entity (`entity_id` is the primary key),
+`kind` `content` or `world`, `status` `queued`, `sending` (leased), `sent` (the
+function answered 202) or `failed`, `attempts`, `next_attempt_at`, a capped
+`last_error` and the timestamps. The leased `abgen-conversion` job
+(`services/catalyst/src/abgen.rs`, one `serve` process) fills the queue, claims
+and sends; with the setting empty it does not run.
+
+Filling is a reconcile, never a write in the publish path. A pass inserts, with
+`INSERT ... SELECT ... ON CONFLICT DO NOTHING`, at most 100 entities for each
+source that have no row yet, newest first:
+
+- Genesis: `content.local_entities` rows with `tombstoned_at IS NULL`, joined
+  to `content.deployments` by `entity_id` with `deleter_deployment IS NULL` and
+  `entity_type` `scene`, `wearable` or `emote`. A deploy to this node's write
+  API records provenance for a scene only, so a wearable or emote reaches the
+  queue only once its deploy records provenance too. A synced entity has no
+  `local_entities` row and is never queued.
+- Worlds: `worlds.world_scenes` rows with `mirror_source IS NULL`: a replaced or
+  undeployed scene has no row and a mirrored one has a source.
+
+Workload (expected, not measured): local publishes are tens a day; the first
+pass on a node with a backlog queues 100 entities a pass, a pass each five
+seconds while a source fills its bound, then one every 60 seconds and one soon
+after each wake-up (at most one every two seconds). Sends are serial, one
+Lambda request each, so the function sees at most the rate of one in-flight
+request. A pass reads `content.local_entities` and its deployments by primary
+key and anti-joins the queue's primary key: a table of at most the node's local
+entity count. The claim reads `abgen_conversion_due_idx`, which holds only
+`queued` and `sending` rows, and the open-row gauges read the same rows.
+
+Invariants:
+
+- An entity has at most one row, ever: terminal rows are kept, never swept,
+  because the reconcile inserts only an entity without a row and a deleted
+  `sent` row would send it again. The table grows with local entities.
+- A claim sets `sending`, counts the attempt and moves `next_attempt_at` to the
+  lease end (five minutes); a worker that died is retried then. `attempts`
+  fences a late finish and a shutdown gives the claim back with its attempt
+  uncounted.
+- 202 is `sent`; 429, 5xx, a timeout and a transport error are `queued` again
+  with a delay of 5 s doubling to five minutes, until 12 attempts, then
+  `failed`; any other status is `failed` with the answer's body.
+- A `failed` row is not retried by itself. An operator requeues it with
+  `UPDATE ops.abgen_conversion SET status = 'queued', attempts = 0,
+  next_attempt_at = timezone('UTC', now()) WHERE entity_id = $1`.
+- The row carries no credential and no URL; the content address is derived at
+  send time from `PUBLIC_URL` and the row's `kind`.
+- An existing database gains the table and its index from the object pass of
+  `catalyst schema migrate`; no step exists.
 
 ## Stream state reconciliation
 

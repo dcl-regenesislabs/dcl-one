@@ -78,6 +78,16 @@ pub struct AdminConfig {
     #[arg(long, env = "ABGEN_ADMIN_URL")]
     pub abgen_admin_url: Option<String>,
 
+    /// The abgen asset-bundle function's full ARN
+    /// (`arn:aws:lambda:<region>:<account>:function:<name>`). Set, every
+    /// scene this node published itself is queued in `ops.abgen_conversion`
+    /// and handed to that function by an asynchronous invocation
+    /// (src/abgen.rs); it needs `PUBLIC_URL`, which the function reads the
+    /// entity from, and AWS credentials in the environment. Unset or empty,
+    /// nothing is queued or invoked.
+    #[arg(long, env = "ABGEN_LAMBDA_FUNCTION")]
+    pub abgen_lambda_function: Option<String>,
+
     /// abgen's admin bearer (or `_FILE`) for its queue and denylist controls.
     #[arg(long, env = "AB_REGISTRY_ADMIN_TOKEN", hide_env_values = true)]
     pub ab_registry_admin_token: Option<String>,
@@ -115,6 +125,10 @@ mod tests {
         );
         assert_eq!(c.admin.admin_session_ttl_secs, 43_200);
         assert!(c.admin.abgen_admin_url.is_none() && c.admin.ab_registry_admin_token.is_none());
+        assert!(
+            Config::non_empty(&c.admin.abgen_lambda_function).is_none(),
+            "no asset-bundle function is invoked until an operator names one"
+        );
 
         let c = parse(&[
             "x",

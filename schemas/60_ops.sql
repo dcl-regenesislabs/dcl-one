@@ -772,6 +772,40 @@ CREATE TABLE credits.usage_index_cursor (
 -- ==== section: ops ====
 -- (ops agent: a persisted job report or sync-control row if a restart must
 -- keep them; both are process state today)
+
+-- The asset-bundle conversion queue (src/abgen.rs): one row per entity this
+-- node published itself, handed once to the abgen function named by
+-- ABGEN_LAMBDA_FUNCTION. The leased `abgen-conversion` job inserts the rows
+-- (a reconcile over content.local_entities with content.deployments, and
+-- worlds.world_scenes; the publish path is untouched), claims one due row at
+-- a time and invokes the function; `attempts` fences a late finish. `kind`
+-- picks the content address the function receives: 'content' for a Genesis
+-- entity, 'world' for a world scene. No FK: the entity lives in the content
+-- or worlds schema and the row outlives its overwrite. A terminal row is
+-- kept, never swept: the reconcile inserts an entity only while it has no
+-- row, so deleting a sent row would send it again. A `failed` row waits for
+-- an operator's UPDATE back to 'queued' with attempts 0.
+CREATE TABLE ops.abgen_conversion (
+    entity_id text NOT NULL,
+    kind text NOT NULL,
+    status text NOT NULL DEFAULT 'queued',
+    attempts integer NOT NULL DEFAULT 0,
+    next_attempt_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    last_error text,
+    created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    CONSTRAINT abgen_conversion_pkey PRIMARY KEY (entity_id),
+    CONSTRAINT abgen_conversion_kind_check CHECK (kind IN ('content', 'world')),
+    CONSTRAINT abgen_conversion_status_check CHECK (status IN ('queued', 'sending', 'sent', 'failed')),
+    CONSTRAINT abgen_conversion_attempts_check CHECK (attempts >= 0)
+);
+
+-- The claim (status IN ('queued', 'sending') AND next_attempt_at <= $now ORDER
+-- BY next_attempt_at, entity_id LIMIT 1 FOR UPDATE SKIP LOCKED) and the open
+-- rows' count and oldest age: only the open rows are indexed, so the index is
+-- the size of the backlog while sent rows accumulate.
+CREATE INDEX abgen_conversion_due_idx ON ops.abgen_conversion USING btree (next_attempt_at, entity_id)
+    WHERE status IN ('queued', 'sending');
 -- ==== end section: ops ====
 
 -- Seasonal goal rewards are MANA wei, independent of the paid USD ledger.

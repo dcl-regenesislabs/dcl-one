@@ -34,6 +34,8 @@ camera_reel = 12
 shop = 13
 presence = 15
 ops = 16
+# the asset-bundle conversion queue: its job reads the content and worlds tables by shared SQL
+abgen = 16
 # end-to-end scenarios against a running comms stack: a tool above every module, so the
 # check refuses any module that would use it
 comms_e2e = 17

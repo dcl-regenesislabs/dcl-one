@@ -6,6 +6,7 @@ pub use catalyst_db as db;
 pub use catalyst_fed as fed;
 pub use catalyst_jobs as jobs;
 pub use dcl_http as http;
+pub mod abgen;
 pub mod ops;
 pub mod presence;
 pub mod scene_proxy;

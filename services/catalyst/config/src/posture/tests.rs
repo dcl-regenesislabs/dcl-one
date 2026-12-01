@@ -1005,6 +1005,25 @@ fn island_sets_every_upstream_empty_and_every_follower_switch_off() {
     );
 }
 
+/// The asset-bundle function is invoked only where an operator names it, under every posture.
+#[test]
+fn the_asset_bundle_function_is_off_under_every_posture() {
+    for posture in Posture::ALL {
+        assert_eq!(
+            expanded(posture, &[])["ABGEN_LAMBDA_FUNCTION"],
+            "",
+            "{}",
+            posture.name()
+        );
+        let c = parsed(&[("DATABASE_URL", "postgres:///catalyst"), (ENV, posture.name())]);
+        assert!(
+            Config::non_empty(&c.admin.abgen_lambda_function).is_none(),
+            "{}",
+            posture.name()
+        );
+    }
+}
+
 /// Only a mirror fetches the disposable email list or names SendGrid; an island's empty
 /// SendGrid URL leaves email unconfigured.
 #[test]

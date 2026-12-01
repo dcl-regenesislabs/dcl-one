@@ -272,6 +272,11 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
          from it is superseded, never sent",
     ),
     (
+        "ops.abgen_conversion.entity_id",
+        "a conversion record: content.deployments or worlds.world_scenes holds the reference; \
+         a row never keeps a blob alive",
+    ),
+    (
         "worlds.forward_outbox.entity_id",
         "a forwarding record: worlds.world_scenes holds the reference, and a scene gone from \
          it is superseded, never sent",

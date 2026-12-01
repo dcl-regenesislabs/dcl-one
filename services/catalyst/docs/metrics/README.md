@@ -8,6 +8,8 @@ what the node emits:
 - [Content server](content.md);
 - [Sync](sync.md): the snapshots fetcher and the deployments-to-SQS series;
 - [Lambdas](lambdas.md): lamb2.
+- [Asset-bundle conversion](abgen.md): the hand-off of locally published entities to the
+  abgen function, which has no legacy series.
 
 ## Endpoint and scraping
 

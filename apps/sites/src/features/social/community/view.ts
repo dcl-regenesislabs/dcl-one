@@ -1,5 +1,5 @@
 import { profileFaceUrl } from "@/data/lib/auth/profile-face-url";
-import { siteUrl } from "@/data/lib/catalyst/bases";
+import { siteBase, siteUrl } from "@/data/lib/catalyst/bases";
 import { catalystBase } from "@/data/lib/catalyst/client";
 import type { CommunityInfo, JoinRequest } from "@/data/lib/catalyst/social/community-detail";
 
@@ -55,20 +55,27 @@ export function thumbnailUrl(community: { id: string; thumbnailUrl: string | nul
 /** Paths of this site that serve profile faces: the profile image cache and the node's content store. */
 const FACE_PATH = /^\/(profile-images\/entities|content\/contents)\//;
 
-/** The origin the profile reads prefix their faces with (`profileFaceUrl`), http on a local node. */
-function profileBaseOrigin(): string | undefined {
+function originOf(base: string): string | undefined {
   try {
-    return new URL(catalystBase()).origin;
+    return new URL(base).origin;
   } catch {
     return undefined;
   }
 }
 
 /**
+ * The origins faces arrive prefixed with, http on a local node: the node's own (the social API names
+ * member pictures under its public profile-images URL) and this site's public base (`profileFaceUrl`).
+ */
+function isFaceOrigin(origin: string): boolean {
+  return origin === originOf(catalystBase()) || origin === originOf(siteBase());
+}
+
+/**
  * A member's or owner's face as a path on this site, or undefined (the initial shows instead). Faces
  * come from profile data anyone can write, so no other host is ever requested: an https URL, or one on
- * the origin the profile read itself prefixed, counts only for its path on this site's profile image
- * cache or content store.
+ * an origin faces arrive prefixed with, counts only for its path on this site's profile image cache or
+ * content store.
  */
 export function faceUrl(value: string | undefined | null): string | undefined {
   const local = profileFaceUrl(value ?? undefined, "");
@@ -81,7 +88,7 @@ export function faceUrl(value: string | undefined | null): string | undefined {
     return undefined;
   }
   const relative = url.origin === "https://site.invalid" && local.startsWith("/") && !local.startsWith("//");
-  const trusted = relative || url.protocol === "https:" || url.origin === profileBaseOrigin();
+  const trusted = relative || url.protocol === "https:" || isFaceOrigin(url.origin);
   // Through siteUrl, as the thumbnail, so a page served under PUBLIC_CATALYST_URL reads it there.
   return trusted && FACE_PATH.test(url.pathname) ? siteUrl(url.pathname) : undefined;
 }

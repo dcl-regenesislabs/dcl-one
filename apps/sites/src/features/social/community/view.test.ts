@@ -243,9 +243,10 @@ describe("faceUrl", () => {
   });
 
   describe("when the node's own origin is http", () => {
-    // The creator profile read prefixes faces with the node's origin, which is http on a local node.
+    // The social API names member pictures under the node's own origin, which is http on a local node.
     beforeEach(() => {
       vi.stubEnv("CATALYST_URL", "http://localhost:5414");
+      vi.stubEnv("PUBLIC_CATALYST_URL", "");
     });
 
     afterEach(() => {
@@ -253,7 +254,7 @@ describe("faceUrl", () => {
     });
 
     describe("and the face is prefixed with that origin", () => {
-      it("should accept it as its path", () => {
+      it("should accept it as its path on this site, without that origin", () => {
         expect(faceUrl(`http://localhost:5414/profile-images/entities/${entity}/face.png`)).toBe(`/profile-images/entities/${entity}/face.png`);
       });
     });
@@ -265,6 +266,36 @@ describe("faceUrl", () => {
     });
 
     describe("and the face is on another port", () => {
+      it("should reject it", () => {
+        expect(faceUrl(`http://localhost:5415/profile-images/entities/${entity}/face.png`)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("when the site's public origin is http and differs from the node's", () => {
+    // The profile reads prefix faces with the site's public origin.
+    beforeEach(() => {
+      vi.stubEnv("CATALYST_URL", "http://catalyst.internal:5210");
+      vi.stubEnv("PUBLIC_CATALYST_URL", "http://localhost:5414");
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    describe("and the face is prefixed with the public origin", () => {
+      it("should accept it as its path under that origin", () => {
+        expect(faceUrl(`http://localhost:5414/profile-images/entities/${entity}/face.png`)).toBe(`http://localhost:5414/profile-images/entities/${entity}/face.png`);
+      });
+    });
+
+    describe("and the face is prefixed with the node's origin", () => {
+      it("should accept it as its path under the public origin", () => {
+        expect(faceUrl(`http://catalyst.internal:5210/profile-images/entities/${entity}/face.png`)).toBe(`http://localhost:5414/profile-images/entities/${entity}/face.png`);
+      });
+    });
+
+    describe("and the face is on neither origin", () => {
       it("should reject it", () => {
         expect(faceUrl(`http://localhost:5415/profile-images/entities/${entity}/face.png`)).toBeUndefined();
       });

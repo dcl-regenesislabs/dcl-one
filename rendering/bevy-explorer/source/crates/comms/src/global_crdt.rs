@@ -437,8 +437,8 @@ impl GlobalCrdtState {
 
     /// Get a clone of the current CRDT store (with position data localized for the given
     /// scene origin) and a channel from which future updates can be received. The time of day
-    /// and camera FOV are not in the store: the receiver gets them from the next
-    /// [`Self::send_time_and_fov`].
+    /// and camera FOV are not in the store: the receiver gets them from the next time or FOV
+    /// update sent to this context.
     pub fn subscribe(
         &self,
         scene_origin: bevy::prelude::Vec3,

@@ -86,7 +86,7 @@ Make targets (Git Bash):
   make windoctor-install DEPS=all       install every missing or broken tool
   make windoctor-install                list the tool names, install nothing
 
-Status:
+ToolStatus:
   installed  present at the required version
   missing    not found
   broken     present but at another version, or its version probe fails
@@ -226,26 +226,28 @@ failed, 2 usage or manifest error, or not Windows.";
     // ---------------------------------------------------------------------------------------------
     // Probing a tool
 
-    enum Found {
-        Missing,
+    /// What a probe sees on this machine, before the pin is applied.
+    enum ProbeResult {
+        Absent,
         /// Present, but its probe failed or it lacks a required part.
-        Failed(String),
+        Unusable(String),
         Version(String),
     }
 
+    /// A tool's status in the table: its probe result compared with the pin.
     #[derive(Clone, Copy, PartialEq)]
-    enum Status {
+    enum ToolStatus {
         Installed,
         Missing,
         Broken,
     }
 
-    impl Status {
+    impl ToolStatus {
         fn label(self) -> &'static str {
             match self {
-                Status::Installed => "installed",
-                Status::Missing => "missing",
-                Status::Broken => "broken",
+                ToolStatus::Installed => "installed",
+                ToolStatus::Missing => "missing",
+                ToolStatus::Broken => "broken",
             }
         }
     }
@@ -278,39 +280,41 @@ failed, 2 usage or manifest error, or not Windows.";
             }
         }
 
-        fn status(&self, root: &Path) -> (Status, String) {
+        fn status(&self, root: &Path) -> (ToolStatus, String) {
             match self.probe(root) {
-                Found::Missing => (Status::Missing, "-".into()),
-                Found::Failed(reason) => (Status::Broken, reason),
-                Found::Version(version) if self.accepts(&version) => (Status::Installed, version),
-                Found::Version(version) => (Status::Broken, version),
+                ProbeResult::Absent => (ToolStatus::Missing, "-".into()),
+                ProbeResult::Unusable(reason) => (ToolStatus::Broken, reason),
+                ProbeResult::Version(version) if self.accepts(&version) => {
+                    (ToolStatus::Installed, version)
+                }
+                ProbeResult::Version(version) => (ToolStatus::Broken, version),
             }
         }
 
-        fn probe(&self, root: &Path) -> Found {
+        fn probe(&self, root: &Path) -> ProbeResult {
             match self.kind.as_deref() {
                 Some("rustup") => rust_toolchain(self),
                 Some("cef") => cef_build(),
                 Some("chrome") => chrome(),
                 Some("git-bash") => match git_bash() {
                     Some(path) => version_of(&[&path.to_string_lossy(), "--version"], root),
-                    None => Found::Missing,
+                    None => ProbeResult::Absent,
                 },
                 Some("vswhere") => match &self.requires {
                     Some(component) => visual_studio(component),
-                    None => Found::Failed("no `requires` in the manifest".into()),
+                    None => ProbeResult::Unusable("no `requires` in the manifest".into()),
                 },
                 Some("windows-sdk") => windows_sdk(),
                 Some("env-dir") => self.env_dir(root),
                 Some("cargo-target-dir") => cargo_target_dir(root),
-                Some(other) => Found::Failed(format!("unknown probe kind `{other}`")),
+                Some(other) => ProbeResult::Unusable(format!("unknown probe kind `{other}`")),
                 None => self.run_probe(root),
             }
         }
 
-        fn run_probe(&self, root: &Path) -> Found {
+        fn run_probe(&self, root: &Path) -> ProbeResult {
             let Some(probe) = &self.probe else {
-                return Found::Failed("no probe in the manifest".into());
+                return ProbeResult::Unusable("no probe in the manifest".into());
             };
             let dir = self
                 .probe_dir
@@ -321,9 +325,11 @@ failed, 2 usage or manifest error, or not Windows.";
 
         /// The directory a variable names must hold `file`; the version is the probe's, or
         /// `present` without one.
-        fn env_dir(&self, root: &Path) -> Found {
+        fn env_dir(&self, root: &Path) -> ProbeResult {
             let (Some(variable), Some(file)) = (&self.env, &self.file) else {
-                return Found::Failed("`env-dir` needs `env` and `file` in the manifest".into());
+                return ProbeResult::Unusable(
+                    "`env-dir` needs `env` and `file` in the manifest".into(),
+                );
             };
             let Some(dir) = env::var_os(variable).filter(|dir| !dir.is_empty()) else {
                 // On PATH but not named by the variable the build reads.
@@ -333,18 +339,18 @@ failed, 2 usage or manifest error, or not Windows.";
                     .and_then(|probe| probe.split_whitespace().next())
                     .is_some_and(|name| find_program(name).is_some());
                 return if on_path {
-                    Found::Failed(format!("{variable} is not set"))
+                    ProbeResult::Unusable(format!("{variable} is not set"))
                 } else {
-                    Found::Missing
+                    ProbeResult::Absent
                 };
             };
             if !Path::new(&dir).join(file).is_file() {
-                return Found::Failed(format!("{variable} has no {file}"));
+                return ProbeResult::Unusable(format!("{variable} has no {file}"));
             }
             if self.probe.is_some() {
                 self.run_probe(root)
             } else {
-                Found::Version("present".into())
+                ProbeResult::Version("present".into())
             }
         }
 
@@ -401,7 +407,7 @@ failed, 2 usage or manifest error, or not Windows.";
             .filter(|tool| selected(tool))
             .map(|tool| {
                 let (status, found) = tool.status(root);
-                let hint = if status == Status::Installed {
+                let hint = if status == ToolStatus::Installed {
                     String::new()
                 } else {
                     tool.hint_text()
@@ -418,7 +424,7 @@ failed, 2 usage or manifest error, or not Windows.";
         print_table(&["tool", "required", "found", "status", "install"], &rows);
         let failing = rows
             .iter()
-            .filter(|row| row[3] != Status::Installed.label())
+            .filter(|row| row[3] != ToolStatus::Installed.label())
             .count();
         if failing == 0 {
             println!("\nEvery checked tool is installed.");
@@ -457,7 +463,7 @@ failed, 2 usage or manifest error, or not Windows.";
         {
             add_cargo_bin_to_path();
             let (status, found) = tool.status(root);
-            if status == Status::Installed {
+            if status == ToolStatus::Installed {
                 if !everything {
                     println!("{}: already installed ({found})", tool.name);
                 }
@@ -490,12 +496,12 @@ failed, 2 usage or manifest error, or not Windows.";
                     println!("  {}: {} ({found})", tool.name, after.label());
                     // Later tools may run this one (cargo, npm, corepack), so stop here.
                     match after {
-                        Status::Installed => {}
-                        Status::Missing => {
+                        ToolStatus::Installed => {}
+                        ToolStatus::Missing => {
                             println!("  Open a new shell so its PATH changes apply, then run the install again.");
                             return Ok(ExitCode::FAILURE);
                         }
-                        Status::Broken => {
+                        ToolStatus::Broken => {
                             println!(
                                 "  It installed {found}, but {} is required. {}",
                                 tool.required(),
@@ -588,23 +594,23 @@ failed, 2 usage or manifest error, or not Windows.";
     // Probes
 
     /// The first word of the command's output that starts with a digit (after an optional `v`).
-    fn version_of(command: &[&str], dir: &Path) -> Found {
+    fn version_of(command: &[&str], dir: &Path) -> ProbeResult {
         let Some(name) = command.first() else {
-            return Found::Failed("empty probe".into());
+            return ProbeResult::Unusable("empty probe".into());
         };
         if find_program(name).is_none() && !Path::new(name).is_file() {
-            return Found::Missing;
+            return ProbeResult::Absent;
         }
         let Some(text) = output(command, dir) else {
-            return Found::Failed(format!("`{}` fails", command.join(" ")));
+            return ProbeResult::Unusable(format!("`{}` fails", command.join(" ")));
         };
         let version = text
             .split(|c: char| c.is_whitespace() || matches!(c, '/' | '(' | ','))
             .map(|word| word.strip_prefix('v').unwrap_or(word))
             .find(|word| word.starts_with(|c: char| c.is_ascii_digit()));
         match version {
-            Some(version) => Found::Version(version.to_string()),
-            None => Found::Failed(format!("unrecognised `{}` output", command.join(" "))),
+            Some(version) => ProbeResult::Version(version.to_string()),
+            None => ProbeResult::Unusable(format!("unrecognised `{}` output", command.join(" "))),
         }
     }
 
@@ -632,20 +638,20 @@ failed, 2 usage or manifest error, or not Windows.";
     }
 
     /// The toolchain's version when rustup has it with every component and target.
-    fn rust_toolchain(tool: &Tool) -> Found {
+    fn rust_toolchain(tool: &Tool) -> ProbeResult {
         let channel = tool.version.as_str();
         let here = Path::new(".");
         let Some(list) = output(&["rustup", "toolchain", "list"], here) else {
-            return Found::Missing;
+            return ProbeResult::Absent;
         };
         let prefix = format!("{channel}-");
         if !list.lines().any(|line| {
             line.starts_with(&prefix) || line.split_whitespace().next() == Some(channel)
         }) {
-            return Found::Missing;
+            return ProbeResult::Absent;
         }
         let Some(version) = output(&["rustup", "run", channel, "rustc", "--version"], here) else {
-            return Found::Failed(format!("{channel}: rustc --version fails"));
+            return ProbeResult::Unusable(format!("{channel}: rustc --version fails"));
         };
         let installed = |kind: &str| {
             output(
@@ -680,11 +686,11 @@ failed, 2 usage or manifest error, or not Windows.";
                 .map(String::as_str),
         );
         if !lacking.is_empty() {
-            return Found::Failed(format!("{channel} without {}", lacking.join(", ")));
+            return ProbeResult::Unusable(format!("{channel} without {}", lacking.join(", ")));
         }
         // A pinned release reports its number; a nightly reports the release it precedes.
         let reported = version.split_whitespace().nth(1).unwrap_or_default();
-        Found::Version(if channel.starts_with("nightly") {
+        ProbeResult::Version(if channel.starts_with("nightly") {
             channel.to_string()
         } else {
             reported.to_string()
@@ -700,16 +706,16 @@ failed, 2 usage or manifest error, or not Windows.";
         home().map(|home| home.join(".local").join("share").join("cef"))
     }
 
-    fn cef_build() -> Found {
+    fn cef_build() -> ProbeResult {
         let Some(dir) = cef_directory().filter(|dir| dir.is_dir()) else {
-            return Found::Missing;
+            return ProbeResult::Absent;
         };
         let Ok(archive) = fs::read_to_string(dir.join("archive.json")) else {
-            return Found::Failed(format!("{} has no archive.json", dir.display()));
+            return ProbeResult::Unusable(format!("{} has no archive.json", dir.display()));
         };
         match cef_archive_build(&archive) {
-            Some(build) => Found::Version(build.to_string()),
-            None => Found::Failed("archive.json names no CEF build".into()),
+            Some(build) => ProbeResult::Version(build.to_string()),
+            None => ProbeResult::Unusable("archive.json names no CEF build".into()),
         }
     }
 
@@ -723,7 +729,7 @@ failed, 2 usage or manifest error, or not Windows.";
     }
 
     /// chrome.exe prints no version; its folder holds one directory named after it.
-    fn chrome() -> Found {
+    fn chrome() -> ProbeResult {
         let candidates: Vec<PathBuf> =
             match env::var_os("CHROME_PATH").filter(|path| !path.is_empty()) {
                 Some(path) => vec![PathBuf::from(path)],
@@ -734,7 +740,7 @@ failed, 2 usage or manifest error, or not Windows.";
                     .collect(),
             };
         let Some(path) = candidates.into_iter().find(|path| path.is_file()) else {
-            return Found::Missing;
+            return ProbeResult::Absent;
         };
         let version = path
             .parent()
@@ -747,7 +753,7 @@ failed, 2 usage or manifest error, or not Windows.";
                         name.starts_with(|c: char| c.is_ascii_digit()) && name.contains('.')
                     })
             });
-        Found::Version(version.unwrap_or_else(|| "present".into()))
+        ProbeResult::Version(version.unwrap_or_else(|| "present".into()))
     }
 
     /// Git for Windows' bash: `bash` on a Windows PATH is often WSL's launcher, so it is found
@@ -768,12 +774,12 @@ failed, 2 usage or manifest error, or not Windows.";
 
     /// The newest Visual Studio installation (Build Tools included) that holds `component`, through
     /// the vswhere.exe the Visual Studio Installer ships.
-    fn visual_studio(component: &str) -> Found {
+    fn visual_studio(component: &str) -> ProbeResult {
         let Some(vswhere) = program_files_x86()
             .map(|dir| dir.join(r"Microsoft Visual Studio\Installer\vswhere.exe"))
             .filter(|path| path.is_file())
         else {
-            return Found::Missing;
+            return ProbeResult::Absent;
         };
         let vswhere = vswhere.to_string_lossy();
         let command = [
@@ -787,27 +793,27 @@ failed, 2 usage or manifest error, or not Windows.";
             "installationVersion",
         ];
         match output(&command, Path::new(".")) {
-            Some(text) if !text.trim().is_empty() => Found::Version(text.trim().to_string()),
-            Some(_) => Found::Missing,
-            None => Found::Failed("vswhere fails".into()),
+            Some(text) if !text.trim().is_empty() => ProbeResult::Version(text.trim().to_string()),
+            Some(_) => ProbeResult::Absent,
+            None => ProbeResult::Unusable("vswhere fails".into()),
         }
     }
 
     /// The newest Windows 10/11 SDK under Windows Kits\10\Include.
-    fn windows_sdk() -> Found {
+    fn windows_sdk() -> ProbeResult {
         let Some(entries) = program_files_x86()
             .map(|dir| dir.join(r"Windows Kits\10\Include"))
             .and_then(|dir| fs::read_dir(dir).ok())
         else {
-            return Found::Missing;
+            return ProbeResult::Absent;
         };
         let names: Vec<String> = entries
             .filter_map(Result::ok)
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         match newest_sdk(&names) {
-            Some(version) => Found::Version(version.to_string()),
-            None => Found::Missing,
+            Some(version) => ProbeResult::Version(version.to_string()),
+            None => ProbeResult::Absent,
         }
     }
 
@@ -820,7 +826,7 @@ failed, 2 usage or manifest error, or not Windows.";
     }
 
     /// The Explorer's target directory: CARGO_TARGET_DIR, else its workspace's `target`.
-    fn cargo_target_dir(root: &Path) -> Found {
+    fn cargo_target_dir(root: &Path) -> ProbeResult {
         let target = env::var_os("CARGO_TARGET_DIR")
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
@@ -832,8 +838,8 @@ failed, 2 usage or manifest error, or not Windows.";
             .unwrap_or_default();
         let target = target.to_string_lossy();
         match target_dir_problem(&target, &cargo_home.to_string_lossy()) {
-            Some(problem) => Found::Failed(problem),
-            None => Found::Version(target.into_owned()),
+            Some(problem) => ProbeResult::Unusable(problem),
+            None => ProbeResult::Version(target.into_owned()),
         }
     }
 

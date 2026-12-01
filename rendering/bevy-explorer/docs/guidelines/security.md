@@ -17,7 +17,7 @@ How this lands on each platform:
 
 | | Native | Web |
 |---|---|---|
-| Scene isolation | V8 isolates inside `dcl_deno_ipc` sidecar processes: one process for all scenes by default; one process per scene with the headless server's `--scene-hosts per-scene`. A sidecar's stdin is empty and its output goes to the engine's log line by line, never to the engine's stdout, which carries the headless server's control channel. On Linux a sidecar can sandbox itself (Landlock and seccomp), which the orchestrated server requires: it then cannot start programs, touch files beyond what the runtime reads, open Unix sockets, or reach another process | One sandbox worker per scene, each with its own wasm memory |
+| Scene isolation | V8 isolates inside `dcl_deno_ipc` sidecar processes: one process for all scenes by default; one process per scene with the headless server's `--scene-hosts per-scene`. The launcher gives the sidecar an empty stdin and routes its stdout and stderr to the engine log. The engine's own standard streams carry the headless control channel. On Linux the orchestrated server requires Landlock and seccomp restrictions on the sidecar | One sandbox worker per scene, each with its own wasm memory |
 | Engine boundary | Process boundary; the sidecar talks to the engine over a pipe | The `dcl_wasm` relay runs in the engine's memory and copies messages wasm to wasm |
 | Signing key | Engine process (`wallet`) | The shell page, a separate process from the app page; the engine asks it for each signature through `wallet::remote_signer` |
 | SystemApi sender | Given to the scene the engine marks `is_super`; the engine forwards `SystemApi` only from the sidecar running that scene, while it runs. On the desktop every scene shares the sidecar that runs the system scene, so this separates nothing there; it does where scenes get their own sidecar | Held by the engine-side relay for the one scene the engine marked super; any other scene that sends a `SystemApi` message is ended |
@@ -25,9 +25,10 @@ How this lands on each platform:
 The engine validates every frame the native sidecar sends: a frame it cannot read ends that
 sidecar, and a sidecar speaks only for the scenes the engine gave it. Scenes that share a sidecar
 rely on V8 isolation between them. With `--scene-hosts per-scene` no two scenes share one, and
-losing a sidecar ends only its scene (`crates/dcl_deno_ipc/src/pool.rs`). A sandboxed sidecar still
-opens its own TCP connections for fetch and WebSocket, so the address rules for those are enforced
-inside it, and it runs as the same user as the engine.
+losing a sidecar ends only its scene (`crates/dcl_deno_ipc/src/pool.rs`). Both processes run
+under the same OS identity. Restricting arbitrary native code also requires OS sandbox policy.
+A sandboxed sidecar opens its own TCP connections for fetch and WebSocket and enforces the
+address rules for those connections.
 
 ## Rules
 

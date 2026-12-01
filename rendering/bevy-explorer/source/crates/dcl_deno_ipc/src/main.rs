@@ -152,7 +152,7 @@ fn main() -> Result<()> {
         .unwrap();
 
     // connect ipc stream
-    let stream = rt.block_on(async move { Stream::connect(name).await.unwrap() });
+    let stream = rt.block_on(Stream::connect(name))?;
 
     let (recv_half, mut send_half) = stream.split();
 

@@ -44,7 +44,7 @@ pub const HOST_EXIT_SANDBOX: i32 = 78;
 /// handed on. Smaller reservations may bypass a waiter for one read-timeout interval. The largest
 /// frame measured is about 120 KiB. The budget leaves room for one frame at `MAX_FRAME_BYTES`, such as a
 /// scene's whole CRDT snapshot, beside everything else.
-pub const HOST_FRAME_BUDGET_BYTES: u64 = 3 * MAX_FRAME_BYTES;
+const HOST_FRAME_BUDGET_BYTES: u64 = 3 * MAX_FRAME_BYTES;
 // the budget is counted in KiB, so it fits a semaphore's permits
 static HOST_FRAME_BUDGET: Lazy<FrameBudget> =
     Lazy::new(|| FrameBudget::new((HOST_FRAME_BUDGET_BYTES / 1024) as usize));

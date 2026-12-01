@@ -9,7 +9,7 @@ import { useId } from "react";
 
 import { isEthereum } from "@shop/model/chain";
 import { formatMana, type ManaWei } from "@shop/model/money";
-import type { CartRail } from "../lib/cart-rails";
+import type { CartRail } from "@shop/checkout/lib/cart-rails";
 import styles from "./PaymentCtas.module.css";
 
 export type PaymentCtasProps = {

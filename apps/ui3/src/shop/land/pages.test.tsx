@@ -6,7 +6,7 @@ import type { Hex } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { erc20Abi } from "./evm";
-import { estateRegistryAbi } from "./estate";
+import { estateRegistryAbi } from "@shop/land/estate";
 import { estateResult, nameResult, NET, OWNER, parcelResult, rentalListing, sampleTiles, saleOrder, TENANT } from "./fixtures";
 import LandsPage from "./LandsPage";
 import ManageAsset from "./ManageAsset";

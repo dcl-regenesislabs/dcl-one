@@ -3,7 +3,9 @@ import type { Eip1193Provider } from "../../../web-core/auth/eip1193";
 import { parseEvmAddress } from "@shop/model/address";
 import { SIGNED_OUT, type Session } from "@shop/model/settlement";
 
-export type WalletKind = "web3" | "managed";
+import type { WalletKind } from "../../../shop/checkout/lib/wallet-kind";
+
+export type { WalletKind } from "../../../shop/checkout/lib/wallet-kind";
 
 export type ShopWalletHost = {
   identity: AuthIdentity | null;

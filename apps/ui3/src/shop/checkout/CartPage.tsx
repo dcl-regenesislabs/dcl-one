@@ -28,7 +28,7 @@ import CartSummary from "./components/CartSummary";
 import CheckoutGroups from "./components/CheckoutGroups";
 import FlowBanner from "./components/FlowBanner";
 import PaymentCtas from "./components/PaymentCtas";
-import { cartRails } from "./lib/cart-rails";
+import { cartRails } from "@shop/checkout/lib/cart-rails";
 import { EnsureQueryClient, useShopServices } from "./services";
 import { useMarketplace } from "../market/access";
 import { PRIORITY_LINE_COUNT } from "@shop/cart/pictureConfig";

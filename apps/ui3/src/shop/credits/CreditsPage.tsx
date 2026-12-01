@@ -8,7 +8,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { Button } from "@dcl/one-ui";
 import { useShopWallet } from "../wallet/context";
-import { SHOP_QUERY_KEYS } from "../checkout/lib/after-purchase";
+import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { CURRENCY, formatAmount } from "@shop/checkout/lib/currency";
 import { EnsureQueryClient, useShopServices } from "../checkout/services";
 import { cancelCreditOrder, creditOrderPill, fetchUserCreditOrders, resumeCreditOrder, type CreditOrder } from "@shop/credits/credits";

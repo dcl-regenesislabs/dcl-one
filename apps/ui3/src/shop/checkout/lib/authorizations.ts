@@ -18,7 +18,7 @@ export { PENDING_GRANT_HOLD_MS } from "@shop/checkout/pendingGrant";
 import { exactGrantLock } from "@shop/checkout/persistenceKeys";
 export { exactGrantLock } from "@shop/checkout/persistenceKeys";
 import { newAttemptId, pageLocks, webLock } from "@web-core/web-lock";
-import { canPayGasItself, showsWalletConfirmations } from "./wallet-kind";
+import { canPayGasItself, showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 
 export enum AuthorizationKind {
   Allowance = "allowance",

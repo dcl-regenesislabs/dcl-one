@@ -23,7 +23,7 @@ import type { RentalListing } from "@catalyst-api/market/RentalListing";
 import { type ShopClient } from "@shop/api/shop";
 import { requireChain } from "../wallet/chain";
 import { landCategoryOf, landNetwork, RENTALS_DOMAIN } from "@shop/land/contracts";
-import { readEstateFingerprint, ZERO_FINGERPRINT } from "./estate";
+import { readEstateFingerprint, ZERO_FINGERPRINT } from "@shop/land/estate";
 import {
   encodeCall,
   ensureAllowance,

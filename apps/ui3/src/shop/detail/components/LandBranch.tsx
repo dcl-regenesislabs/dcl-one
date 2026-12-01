@@ -21,7 +21,7 @@ import { EstateUpgradeWarning } from "../../land/LandSections";
 import { fetchNftResult, indexOutage, landData, landParcels, type LandNftData } from "@shop/land/api";
 import { landChainId } from "../../land/chain";
 import { landCategoryOf, landNetwork } from "@shop/land/contracts";
-import { isEstateListingAffectedByUpgrade } from "../../land/estate";
+import { isEstateListingAffectedByUpgrade } from "@shop/land/estate";
 import { dateText, epochMs, manaText } from "../../land/format";
 import { distanceText, estateProximity, parcelProximity, proximityIndex, type Proximity } from "@shop/land/proximity";
 import {

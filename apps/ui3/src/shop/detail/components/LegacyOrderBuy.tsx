@@ -13,7 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { Hex } from "viem";
 
-import { invalidateAfterPurchase } from "../../checkout/lib/after-purchase";
+import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
 import { Button } from "@dcl/one-ui";
 import Modal from "../../../components/Modal";
 import { chainLabel, type ChainId } from "@shop/model/chain";
@@ -22,7 +22,7 @@ import { purchaseFailure, type PurchaseFailure, type WaitOptions } from "../../m
 import { executeLegacyOrder, type OrderPhase } from "../../market/purchase/executeOrder";
 import { useShopWallet } from "../../wallet/context";
 import { landCategoryOf } from "@shop/land/contracts";
-import { readEstateFingerprint } from "../../land/estate";
+import { readEstateFingerprint } from "@shop/land/estate";
 import { rpcReader, type ChainReader } from "../../land/evm";
 import type { LegacyOrderRef } from "@shop/detail/api";
 import ConfirmingNotice from "./ConfirmingNotice";

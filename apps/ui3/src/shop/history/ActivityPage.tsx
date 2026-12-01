@@ -15,7 +15,7 @@ import { chainLabel } from "@shop/model/chain";
 import { manaWei } from "@shop/model/money";
 import { useShopWallet } from "../wallet/context";
 import { explorerTxUrl } from "@shop/checkout/chain/explorer";
-import { SHOP_QUERY_KEYS } from "../checkout/lib/after-purchase";
+import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { fetchUserActivity, fetchUserSales } from "@shop/market/activityReads";
 import { fetchAssetDisplay, fetchTradeDisplay } from "../checkout/lib/api";
 import { formatAmount } from "@shop/checkout/lib/currency";

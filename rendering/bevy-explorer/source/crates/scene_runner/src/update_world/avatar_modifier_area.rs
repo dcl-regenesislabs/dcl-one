@@ -109,6 +109,9 @@ pub(crate) fn update_avatar_modifier_area(
     input_modifiers: Query<&InputModifier>,
 ) {
     let scenes = containing_scene.get_area(player_res.0, PLAYER_COLLIDER_RADIUS);
+    // a broken scene (errored, hung or out of memory) no longer acts on any player: its areas
+    // and input modifier drop out as if it had removed them
+    let running = |scene: Entity| contexts.get(scene).is_ok_and(|ctx| !ctx.broken());
 
     // for every player
     for (player, gt, maybe_foreign, maybe_address, maybe_modifiers, has_hidden_nametag) in
@@ -169,7 +172,9 @@ pub(crate) fn update_avatar_modifier_area(
                 .enumerate()
                 .find(|(_, ActiveAvatarArea { entity, .. })| ent == *entity)
                 .map(|(ix, _)| ix);
-            let in_area = scenes.contains(&scene_ent.root) && player_in_area(area, transform);
+            let in_area = scenes.contains(&scene_ent.root)
+                && running(scene_ent.root)
+                && player_in_area(area, transform);
 
             if in_area == current_index.is_some() {
                 continue;
@@ -196,6 +201,9 @@ pub(crate) fn update_avatar_modifier_area(
                     let Ok(ctx) = contexts.get(*scene) else {
                         return None;
                     };
+                    if ctx.broken() {
+                        return None;
+                    }
 
                     ctx.bevy_entity(SceneEntityId::PLAYER)
                         .filter(|player_ent| input_modifiers.get(*player_ent).is_ok())
@@ -219,10 +227,12 @@ pub(crate) fn update_avatar_modifier_area(
             }
         }
 
-        // remove destroyed areas
-        modifiers
-            .areas
-            .retain(|ActiveAvatarArea { entity, .. }| areas.get(*entity).is_ok());
+        // remove destroyed areas, and those of a scene that broke
+        modifiers.areas.retain(|ActiveAvatarArea { entity, .. }| {
+            areas
+                .get(*entity)
+                .is_ok_and(|(_, scene_ent, ..)| running(scene_ent.root))
+        });
 
         // for each modifier area the player is within (starting from oldest)
         let mut areas_clone = modifiers.areas.clone();
@@ -629,11 +639,9 @@ mod tests {
     }
 
     /// The two systems on a player standing in the parcel scene, a step from the neighbour's
-    /// parcel, with `area` belonging to the neighbour and reaching over the border. Returns
-    /// what is in force after a few frames, and whether the player's nametag is hidden.
-    fn in_force_with_a_neighbours_area(
-        area: PbAvatarModifierArea,
-    ) -> (Vec<(String, common::structs::PermissionType)>, bool) {
+    /// parcel. Returns the app, the player, the parcel scene, the neighbour scene and where the
+    /// player stands.
+    fn beside_a_neighbour() -> (App, Entity, Entity, Entity, GlobalTransform) {
         use crate::{
             initialize_scene::{LiveScenes, PointerResult, PortableScenes, ScenePointers},
             permissions::{publish_permissions_in_force, PermissionManager, PermissionsInForce},
@@ -694,24 +702,47 @@ mod tests {
             );
             scene
         };
-        scene("parcel", IVec2::ZERO);
+        let parcel = scene("parcel", IVec2::ZERO);
         let neighbour = scene("neighbour", IVec2::new(1, 0));
-        app.world_mut().spawn((
-            SceneEntity {
-                root: neighbour,
-                scene_id: SceneId::DUMMY,
-                id: SceneEntityId::from_proto_u32(600),
-            },
-            AvatarModifierArea(PbAvatarModifierArea {
-                area: Some(dcl_component::proto_components::common::Vector3 {
-                    x: 4.0,
-                    y: 4.0,
-                    z: 4.0,
+        (app, player, parcel, neighbour, at)
+    }
+
+    /// An area of `scene` 4 m across around `at`.
+    fn area_at(
+        app: &mut App,
+        scene: Entity,
+        at: GlobalTransform,
+        area: PbAvatarModifierArea,
+    ) -> Entity {
+        app.world_mut()
+            .spawn((
+                SceneEntity {
+                    root: scene,
+                    scene_id: dcl_types::SceneId::DUMMY,
+                    id: SceneEntityId::from_proto_u32(600),
+                },
+                AvatarModifierArea(PbAvatarModifierArea {
+                    area: Some(dcl_component::proto_components::common::Vector3 {
+                        x: 4.0,
+                        y: 4.0,
+                        z: 4.0,
+                    }),
+                    ..area
                 }),
-                ..area
-            }),
-            at,
-        ));
+                at,
+            ))
+            .id()
+    }
+
+    /// `beside_a_neighbour`, with `area` belonging to the neighbour and reaching over the border.
+    /// Returns what is in force after a few frames, and whether the player's nametag is hidden.
+    fn in_force_with_a_neighbours_area(
+        area: PbAvatarModifierArea,
+    ) -> (Vec<(String, common::structs::PermissionType)>, bool) {
+        use crate::permissions::PermissionsInForce;
+
+        let (mut app, player, _, neighbour, at) = beside_a_neighbour();
+        area_at(&mut app, neighbour, at, area);
 
         for _ in 0..4 {
             app.update();
@@ -720,6 +751,69 @@ mod tests {
             app.world().resource::<PermissionsInForce>().0.clone(),
             app.world().entity(player).contains::<HiddenNametag>(),
         )
+    }
+
+    /// A scene that broke (an error, a hang, its heap cap) no longer blocks the player: the walk,
+    /// run and jump its area's movement settings and its input modifier blocked are free again.
+    #[test]
+    fn a_broken_scenes_area_and_input_modifier_stop_blocking_the_player() {
+        use dcl_component::proto_components::sdk::components::{
+            pb_input_modifier::StandardInput, AvatarMovementSettings,
+        };
+
+        let (mut app, player, parcel, _, at) = beside_a_neighbour();
+        // the area holds weighted movement off (walk and run), the input modifier jumping
+        area_at(
+            &mut app,
+            parcel,
+            at,
+            PbAvatarModifierArea {
+                movement_settings: Some(AvatarMovementSettings {
+                    allow_weighted_movement: Some(false),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let on_player = app
+            .world_mut()
+            .spawn((
+                SceneEntity {
+                    root: parcel,
+                    scene_id: dcl_types::SceneId::DUMMY,
+                    id: SceneEntityId::PLAYER,
+                },
+                InputModifier(Some(PbInputModifier {
+                    mode: Some(pb_input_modifier::Mode::Standard(StandardInput {
+                        disable_jump: Some(true),
+                        ..Default::default()
+                    })),
+                })),
+                GlobalTransform::default(),
+            ))
+            .id();
+        app.world_mut()
+            .get_mut::<RendererSceneContext>(parcel)
+            .unwrap()
+            .associate_bevy_entity(SceneEntityId::PLAYER, on_player);
+        let blocks = |app: &mut App| {
+            for _ in 0..4 {
+                app.update();
+            }
+            let modifiers = app.world().get::<PlayerModifiers>(player).unwrap();
+            (
+                modifiers.block_walk,
+                modifiers.block_run,
+                modifiers.block_jump,
+            )
+        };
+        assert_eq!(blocks(&mut app), (true, true, true));
+
+        app.world_mut()
+            .get_mut::<RendererSceneContext>(parcel)
+            .unwrap()
+            .state = crate::renderer_context::SceneState::Broken;
+        assert_eq!(blocks(&mut app), (false, false, false));
     }
 
     #[test]

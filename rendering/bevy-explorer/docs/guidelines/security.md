@@ -67,6 +67,13 @@ clipboard, anything that touches the host OS or a page) must be excluded from th
 at code level, not merely denied by the permissions table: a config-driven deny is one edit away
 from being an allow. The scene promise still gets answered, with a denial.
 
+**On native, V8 callbacks must never panic, and the stack-trace callback runs no scene code.** Scene
+code reaches the isolate's stack-trace and WebAssembly-result callbacks without any op, and a
+panic there aborts the sidecar. `crates/dcl_deno/src/js/isolate_hooks.rs` replaces deno_core's:
+stack text is built from data properties with bounded strings, so a scene's own
+`Error.prepareStackTrace` is not called, and a compile result is settled without assuming the
+promise is still usable while the scene is terminated.
+
 **On the scene server every hosted scene is a portable.** `reconcile_scene_rooms` (in
 `src/bin/headless.rs`) re-inserts any wanted scene missing from `PortableScenes`, so a
 scene-callable path that adds or removes portables (`spawn`, `kill`, `exit`) refuses in
@@ -88,6 +95,16 @@ granting scene network access. Verify that the dialled addresses are checked, in
 addresses selected after a redirect where the transport follows redirects. Keep link-local
 and metadata addresses blocked. State the scope for each transport and platform in the
 [running guide](running.md).
+
+On web, scene `fetch` uses the sandbox's `createSceneFetch` (`deploy/web/engine/scene_fetch.js`).
+The sandbox removes the browser's `fetch`, `WebTransport`, `FontFace` and `fonts` from the worker
+global's entire prototype chain. The service worker adds a `Content-Security-Policy` to the
+sandbox script's response that allows `eval` and wasm while blocking script, module, worker and
+font loads. Before taking a scene, the sandbox checks that a `data:` module import fails
+(`deploy/web/engine/sandbox_policy.js`). If the check fails, the host waits briefly for the
+service worker to take control and retries once. A sandbox that still lacks policy after the
+retry drops the scene without running it. The HUD shows a notice without blocking the session.
+New sandboxes can start as soon as the current service worker controls the page.
 
 For signed service routing, verify the path the destination actually checks against the real
 proxy rewrite. Reject paths whose interpretation can shift the request to another service

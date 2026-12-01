@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::chain_index::ChainIndex;
-use crate::chain_index::graph::{THE_GRAPH_PAGE_SIZE, any_collections_reader, graph_query};
+use crate::chain_index::graph::{THE_GRAPH_PAGE_SIZE, graph_query};
 
 use super::http::ApiError;
 
@@ -209,8 +209,12 @@ const READERS: [Reader; 2] = [
     },
 ];
 
+/// Whether `market` reads both collections subgraphs. The routes merge both
+/// networks' rows (a wallet's collections and items, the curation queue), so
+/// a node with one reader (an operator blanked the other URL) would answer
+/// the other network's rows as missing: it answers 503 instead.
 pub fn configured(market: Option<&ChainIndex>) -> bool {
-    market.is_some_and(any_collections_reader)
+    market.is_some_and(|m| READERS.iter().all(|r| (r.url_of)(m).is_some()))
 }
 
 fn upstream(e: String) -> ApiError {
@@ -378,6 +382,15 @@ fn list<'a>(data: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
         .flatten()
 }
 
+/// `data[key]` as the array the query asked for: a missing or non-array
+/// field is an upstream failure, never an empty list, so a queue built from
+/// it is known.
+fn required_list<'a>(data: &'a Value, key: &str) -> Result<&'a Vec<Value>, ApiError> {
+    data.get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| upstream(format!("the collections subgraph answered no `{key}` list")))
+}
+
 /// The address's published collections across the configured networks,
 /// newest first, at most [`MAX_ROWS`].
 pub async fn collections_for_address(
@@ -480,9 +493,16 @@ pub async fn collections_under_review(market: &ChainIndex) -> Result<Vec<ReviewR
         )
         .await
         .map_err(upstream)?;
-        let collections: Vec<DbCollection> = list(&data, "collections")
-            .filter_map(|v| parse_collection(v, reader))
-            .collect();
+        // A row without its id is an unreadable answer, not one to skip: the
+        // queue would look complete without it.
+        let collections: Vec<DbCollection> = required_list(&data, "collections")?
+            .iter()
+            .map(|v| {
+                parse_collection(v, reader).ok_or_else(|| {
+                    upstream("the collections subgraph answered a collection without its id".into())
+                })
+            })
+            .collect::<Result<_, _>>()?;
         let ids: Vec<&str> = collections.iter().map(|c| c.id.as_str()).collect();
         let mut latest: BTreeMap<String, Value> = BTreeMap::new();
         for chunk in ids.chunks(CURATION_CHUNK) {
@@ -494,14 +514,17 @@ pub async fn collections_under_review(market: &ChainIndex) -> Result<Vec<ReviewR
             )
             .await
             .map_err(upstream)?;
-            for cur in list(&data, "curations") {
-                let Some(collection) = cur
+            for cur in required_list(&data, "curations")? {
+                let collection = cur
                     .get("collection")
                     .and_then(|c| c.get("id"))
                     .and_then(Value::as_str)
-                else {
-                    continue;
-                };
+                    .ok_or_else(|| {
+                        upstream(
+                            "the collections subgraph answered a curation without its collection id"
+                                .into(),
+                        )
+                    })?;
                 latest
                     .entry(collection.to_string())
                     .or_insert_with(|| cur.clone());
@@ -960,6 +983,23 @@ mod tests {
         );
         assert!(!configured(Some(&market)));
         assert!(!configured(None));
+        for (eth, matic) in [(true, false), (false, true)] {
+            let one = crate::tests::support::market_without_db(crate::chain_index::IndexSettings {
+                eth_collections_subgraph_url: eth.then(|| "https://eth.invalid".to_string()),
+                matic_collections_subgraph_url: matic.then(|| "https://matic.invalid".to_string()),
+                ..crate::chain_index::IndexSettings::for_tests()
+            });
+            assert!(
+                !configured(Some(&one)),
+                "one reader of two: eth {eth}, matic {matic}"
+            );
+        }
+        let both = crate::tests::support::market_without_db(crate::chain_index::IndexSettings {
+            eth_collections_subgraph_url: Some("https://eth.invalid".to_string()),
+            matic_collections_subgraph_url: Some("https://matic.invalid".to_string()),
+            ..crate::chain_index::IndexSettings::for_tests()
+        });
+        assert!(configured(Some(&both)));
         assert!(
             collections_for_address(&market, "0x797066a17f83425c1b4c7a8cca52d19095520a52")
                 .await

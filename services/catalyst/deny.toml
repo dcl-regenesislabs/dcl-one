@@ -18,8 +18,8 @@ ignore = [
   { id = "RUSTSEC-2026-0387", reason = "fixed only in crypto-bigint 0.7; elliptic-curve 0.13 (alloy-signer, k256, p256, p384) requires 0.5" },
   # libsqlite3-sys: bundled SQLite before 3.54 with a crafted -wal file.
   { id = "RUSTSEC-2026-0459", reason = "fix needs libsqlite3-sys 0.39 (rusqlite 0.41); sqlx-sqlite 0.9 in the lock holds the single links=sqlite3 crate at 0.37; only dcl-scene-cli opens SQLite, on its own project files" },
-  # curve25519-dalek 4.x: AVX-512 backend miscomputes.
-  { id = "RUSTSEC-2026-0620", reason = "fixed only in curve25519-dalek 5.1; ed25519-dalek 2 (catalyst-shop, nkeys via async-nats, openmls_rust_crypto) and x25519-dalek 2 (hpke-rs-rust-crypto via openmls_rust_crypto) require 4.x; the 4.x AVX-512 backend needs nightly and CI builds on stable" },
+  # curve25519-dalek 4: wrong results on the AVX-512 backend; 5.x is at the fixed 5.1.0.
+  { id = "RUSTSEC-2026-0620", reason = "no 4.x fix; openmls_rust_crypto 0.6 (latest) holds ed25519-dalek 2 and x25519-dalek 2 on 4.1.3; 4.x reaches AVX-512 only on nightly and Catalyst builds on stable" },
   # Unmaintained, no vulnerability.
   { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile is unmaintained; catalyst-comms (Pulse WebTransport certificate loading) can move to rustls-pki-types PemObject" },
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; used across the workspace and through sqlx, a migration of its own" },

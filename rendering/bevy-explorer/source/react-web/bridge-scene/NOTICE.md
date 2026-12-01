@@ -11,6 +11,7 @@ These files are unchanged copies.
 |---|---|
 | `button_hover.wav`, `button_press.wav` | `Generic - Button - Highlight.wav`, `Generic - Button - Press.wav` |
 | `chat_message_send.wav` | `Widget - Chat - Message - Private - Send.wav` |
+| `gift_popup.mp3` | `Gift - Received - Opened.mp3` |
 
 These files are written out again as 16-bit PCM without the source's metadata. The sound is
 otherwise unchanged.

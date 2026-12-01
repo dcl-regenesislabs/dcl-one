@@ -1,0 +1,118 @@
+/* The Buy Credits panel over the app (shell/credits/overlay). Sizes are reference px: the overlay applies the
+   HUD's scale. */
+.title {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.loading {
+  display: flex;
+  justify-content: center;
+  padding: 48px 0;
+}
+.status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 32px 24px;
+  text-align: center;
+}
+.note {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+/* A message with the panel's actions right under it. */
+.message {
+  margin: 0 0 16px;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+.link {
+  color: var(--lavender);
+  font-size: var(--fs-sm);
+  text-decoration: underline;
+}
+.balance {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+.coin {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.balanceValue {
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.packs {
+  display: flex;
+  gap: 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pack {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 24px 16px 16px;
+  border: 1px solid var(--white-10);
+  border-radius: var(--r-md);
+  background: var(--fill-3);
+}
+.pack[data-best] {
+  border-color: var(--brand);
+}
+.badge {
+  position: absolute;
+  top: -10px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--brand);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+  white-space: nowrap;
+}
+.art {
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+}
+.credits {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.unit {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+.price {
+  margin: 8px 0;
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.granted {
+  width: 120px;
+  height: 120px;
+  object-fit: contain;
+}
+.grantedCredits {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}

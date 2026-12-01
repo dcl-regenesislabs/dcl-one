@@ -82,7 +82,6 @@ export { type AdminTab, AdminTabsBar } from './events/AdminTabsBar'
 export { AllEvents, type AllEventsDay } from './events/AllEvents'
 export { Busy } from './events/Busy'
 export { EventDetailModal, PlaceDetailModal } from './events/DetailModal'
-export { Dialog } from './events/Dialog'
 export { EventsPage } from './events/EventsPage'
 export { HostBanner } from './events/HostBanner'
 export { LiveNow as EventsLiveNow } from './events/LiveNow'
@@ -208,9 +207,7 @@ export {
   CommunityPrivateNotice,
   CommunitySections
 } from './social/CommunityDetail'
-export { default as CommunityCreate, type CommunityCreateInput } from './social/CommunityCreate'
 export { CommunityError } from './social/CommunityError'
-export { default as LdCreateCommunityView } from './social/LdCreateCommunityView'
 export {
   CommunityEventsList,
   type CommunityListMore,

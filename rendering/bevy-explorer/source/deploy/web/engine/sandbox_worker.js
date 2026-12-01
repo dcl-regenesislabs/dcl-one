@@ -4,6 +4,7 @@
 // of the relay uses (relayStart below). The engine's own glue is never loaded here.
 import initSceneRuntime, * as sceneRuntimeExports from "./pkg-scene/dcl_scene_wasm.js";
 import { relayCopyWasm } from "./relay_copy.js";
+import { sandboxPolicyInForce } from "./sandbox_policy.js";
 import { createSceneFetch } from "./scene_fetch.js";
 
 // The capability the trusted super-user scene is given below. Captured before the scrub so the
@@ -15,7 +16,12 @@ const workerPostMessage = self.postMessage.bind(self);
 const workerClose = self.close.bind(self);
 // The node's routing map, given by INIT_WORKER before scene code exists; null until then.
 let sceneRoutes = null;
-self.fetch = createSceneFetch(self.fetch.bind(self), () => sceneRoutes);
+const nativeFetch = self.fetch.bind(self);
+// Remove the native fetch, WebTransport and font APIs before installing the scene fetch.
+for (const name of ["fetch", "WebTransport", "FontFace", "fonts"]) {
+  deleteFromPrototypeChain(self, name);
+}
+self.fetch = createSceneFetch(nativeFetch, () => sceneRoutes);
 // Stack traces are only ever formatted the default way: scene code can't install a formatter.
 Object.defineProperty(Error, "prepareStackTrace", {
   get: () => undefined,
@@ -90,10 +96,7 @@ const allowListES2020 = [
 // the global and go with a plain delete; attributes like navigator.storage live on a prototype, and
 // deleting them off the instance silently succeeds without removing anything.
 function deleteFromPrototypeChain(obj, name) {
-  for (let o = obj; o != null; o = Object.getPrototypeOf(o)) {
-    if (Object.prototype.hasOwnProperty.call(o, name)) return delete o[name];
-  }
-  return false;
+  for (let o = obj; o != null; o = Object.getPrototypeOf(o)) delete o[name];
 }
 
 const jsContext = Object.create(null);
@@ -708,6 +711,14 @@ self.onmessage = async (event) => {
       return;
     }
 
+    const policyInForce = await sandboxPolicyInForce();
+    if (!policyInForce && event.data.payload.retryIfPolicyMissing) {
+      // Let the host replace this worker before it takes a scene from the relay queue.
+      postToEngine({ type: "POLICY_RETRY" });
+      workerClose();
+      return;
+    }
+
     try {
       setPhase("relay start");
       await relayStart(compiledModule, sharedMemory, event.data.payload.sceneModule);
@@ -740,6 +751,12 @@ self.onmessage = async (event) => {
 
       // self.close();
     });
+
+    if (!policyInForce) {
+      postToEngine({ type: "POLICY_MISSING" });
+      tearDown();
+      return;
+    }
 
     try {
       setPhase("scene construction");

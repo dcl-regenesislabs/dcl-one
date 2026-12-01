@@ -158,7 +158,7 @@ export const ReviewRowOutSchema = z.object({
 });
 
 export const CurationCollectionsOutSchema = z.object({
-  collections: z.array(ReviewRowOutSchema),
+  collections: z.array(ReviewRowOutSchema).nullable(),
   committee: z.array(CommitteeMemberOutSchema),
 });
 

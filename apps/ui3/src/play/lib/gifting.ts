@@ -28,7 +28,12 @@ export const gifting: HostGifting | null = inShell
       },
       onSent(fn) {
         return onShellMessage(GIFT_EVENT, (m) => {
-          if (isGiftEvent(m)) fn({ urn: m.urn, transferredAt: m.transferredAt })
+          if (isGiftEvent(m) && m.state === 'sent') fn({ urn: m.urn, transferredAt: m.transferredAt })
+        })
+      },
+      onTransfer(fn) {
+        return onShellMessage(GIFT_EVENT, (m) => {
+          if (isGiftEvent(m)) fn(m.urn, m.state)
         })
       }
     }

@@ -6450,6 +6450,7 @@ async fn the_neighbours_build_from_holdings_and_personalise_the_rail() {
         &db.pool,
         &[("matic".into(), c.into(), "0".into(), 1.5)],
         &[],
+        None,
         10,
     )
     .await
@@ -15046,6 +15047,13 @@ mod compare_sources_tests {
         );
         chain.finalized_lag.store(10, Ordering::SeqCst);
         chain
+    }
+
+    #[test]
+    fn the_read_only_pool_refuses_verify_ca() {
+        let err = compare_sources::read_only_pool("postgres://u@127.0.0.1:1/x?sslmode=verify-ca")
+            .unwrap_err();
+        assert_eq!(err, "sslmode=verify-ca is not supported");
     }
 
     #[tokio::test]

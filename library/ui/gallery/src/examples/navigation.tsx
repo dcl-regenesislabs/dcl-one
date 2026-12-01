@@ -24,6 +24,7 @@ import {
   type TitleBarSection,
   PagedRail,
   Pager,
+  PaginationDots,
   BrowseControl,
   BrowseLoading,
   BrowsePanel,
@@ -191,6 +192,27 @@ function PanelTabsDemo({ variant }: { variant: 'underline' | 'compact' | 'pill' 
           variant={variant}
           selected={selected === id}
           onClick={() => setSelected(id)}
+        />
+      ))}
+    </TabsBar>
+  )
+}
+
+function VerticalTabsDemo() {
+  const [selected, setSelected] = useState('faq')
+  return (
+    <TabsBar label="Vertical tabs" variant="pill" orientation="vertical">
+      {[
+        ['faq', 'FAQ'],
+        ['fund', 'Creator fund'],
+        ['updates', 'Support updates']
+      ].map(([id, label]) => (
+        <Tabs
+          key={id}
+          label={label!}
+          variant="pill"
+          selected={selected === id}
+          onClick={() => setSelected(id!)}
         />
       ))}
     </TabsBar>
@@ -501,6 +523,12 @@ export const navigationEntries: GalleryEntry[] = [
       { id: 'compact', title: 'Panel, compact', render: () => <PanelTabsDemo variant="compact" /> },
       { id: 'pill', title: 'Panel, pill', render: () => <PanelTabsDemo variant="pill" /> },
       {
+        id: 'vertical',
+        title: 'Panel, pill, vertical',
+        note: 'A column from 1024px, where Up and Down also move between the tabs; narrower, the tabs wrap onto rows that keep Left and Right only.',
+        render: () => <VerticalTabsDemo />
+      },
+      {
         id: 'navigation-create',
         title: 'Navigation, create page',
         note: 'The last route is hidden on narrow layouts.',
@@ -769,6 +797,20 @@ export const navigationEntries: GalleryEntry[] = [
         render: () => <PagerExample />
       }
     ]
+  },
+  {
+    name: 'PaginationDots',
+    group: 'Navigation',
+    summary: 'A dot per page under a carousel or a rail; the current page is marked.',
+    components: ['PaginationDots'],
+    examples: [
+      {
+        id: 'appearances',
+        title: 'The two appearances, on the second of four pages',
+        note: 'Press a dot to move the current page. The plain look is the one decentraland.org draws under its carousels.',
+        render: () => <PaginationDotsExample />
+      }
+    ]
   }
 ]
 
@@ -778,6 +820,26 @@ function railCards(count: number) {
       Card {index + 1}
     </div>
   ))
+}
+
+function PaginationDotsExample() {
+  const [page, setPage] = useState(1)
+  return (
+    <div className={layout.rows}>
+      <div className={layout.strip}>
+        <PaginationDots count={4} current={page} onSelect={setPage} label="Default pages" />
+      </div>
+      <div className={layout.strip}>
+        <PaginationDots
+          appearance="plain"
+          count={4}
+          current={page}
+          onSelect={setPage}
+          label="Plain pages"
+        />
+      </div>
+    </div>
+  )
 }
 
 function PagerExample() {

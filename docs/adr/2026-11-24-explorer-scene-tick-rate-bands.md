@@ -60,21 +60,23 @@ answers each.
   receives it: the native forwarder interleaves ticks and queued updates in either order, so a
   tick can reach the host before updates already counted as read, which stay unseen by the
   check until the next dispatch. The margin absorbs that unless the forwarder is far behind.
-- **A scene subscribes to global updates at spawn.** Its initial store is seeded with the
-  global state when it starts loading, and its receiver is taken when it spawns, after its
-  script has downloaded, with the store brought to the global state of that moment: the players
-  who left meanwhile removed, newer components taken (`refresh_global_state`). The time of day
-  and the camera FOV travel only as updates, not in the global state, so the spawn subscription
-  sends the current ones (`TimeOfDay`, the primary camera's projection) again
-  (`GlobalCrdtState::subscribe_with_time_and_fov`): the new scene starts with both, and the
-  scenes already live receive the same values again, two updates on the count above. The native
-  forwarder, which swaps one receiver per context and forwards what the new one holds to every
-  scene of the context, then has only the updates sent between the subscription and its swap to
-  forward again, which the scenes apply idempotently. As before, the time of day is sent every
-  second and the FOV when it changes and at least every two seconds, so a host that dropped
-  updates has both again within two seconds. Subscribing at load start would hold every update
-  sent while the script downloads, up to 1,024, and send them to every live scene a second
-  time, past the count above.
+- **A scene subscribes to global updates at spawn.** Its initial store is seeded with the global
+  state when it starts loading, and its receiver is taken when it spawns, after its script has
+  downloaded, with the store brought to the global state of that moment: the players who left
+  meanwhile removed, newer components taken (`refresh_global_state`). The time of day and the
+  camera FOV travel only as updates, not in the global state, so after a frame's spawns the
+  current ones (`TimeOfDay`, the primary camera's projection) are sent once to each context a
+  scene subscribed to (`GlobalCrdtState::send_time_and_fov`): the new scenes start with both, and
+  the scenes already live receive the same values again, two updates on the count above however
+  many scenes spawned. The native forwarder, which swaps one receiver per context and forwards
+  what the replaced one holds to every scene of the context, then has only the updates sent
+  between the subscription and its swap to forward again, two for each scene spawned, which the
+  scenes apply idempotently. Sending them at each spawn instead would leave each replaced receiver
+  holding the pushes of every later spawn of the frame, about N² copies for N spawns. As before,
+  the time of day is sent every second and the FOV when it changes and at least every two seconds,
+  so a host that dropped updates has both again within two seconds. Subscribing at load start
+  would hold every update sent while the script downloads, up to 1,024, and send them to every
+  live scene a second time, past the count above.
 - **Unread peer messages make a scene due too.** A scene's inbound message queues, the string
   and binary buses (1,024 each) and the topic inbox (630, `TOPIC_INBOX_CAPACITY`), also drain
   only at a tick, and drop new messages when full. Each queue's sender is a component on the
@@ -124,14 +126,14 @@ answers each.
 - Walking through a busy area, the global-update release can take back part of the saving. At
   Genesis Plaza and at 100,100 it released no tick.
 - On the client every scene shares one crdt context, so the global-update release follows the
-  island's update rate: at about 500 updates a second every capped scene is due about every
-  half second, and the 1/s and 0.5/s caps act as about 2/s where the island is busiest. A scene
-  receiving peer messages is likewise due at least every 157 of them. Each spawn also sends the
-  time and the FOV to every scene of the context, so a teleport that spawns about 100 scenes
-  counts 100 to 200 updates toward every capped scene and can release the 2 s scenes once. The
-  panel's `released` next to `skipped` shows how much of the cap a spot keeps. The count is
-  shared by the context, so one peer sending fast brings every capped scene to 250 unread in
-  the same frame: the released ticks come together, as many as `main` sends at most.
+  island's update rate: at about 500 updates a second every capped scene is due about every half
+  second, and the 1/s and 0.5/s caps act as about 2/s where the island is busiest. A scene
+  receiving peer messages is likewise due at least every 157 of them. A frame that spawns scenes
+  sends the time and the FOV once to their context, so a teleport counts two updates toward every
+  capped scene for each frame that spawns, not for each scene. The panel's `released` next to
+  `skipped` shows how much of the cap a spot keeps. The count is shared by the context, so one
+  peer sending fast brings every capped scene to 250 unread in the same frame: the released ticks
+  come together, as many as `main` sends at most.
 - A capped scene loses peer messages only when more than the remaining room in a queue (at
   least 473 topic messages, or 867 bus messages) arrive between its release and its dispatch.
 - The photo and cinematic exemptions lift every cap, not just the scenes the camera frames. A

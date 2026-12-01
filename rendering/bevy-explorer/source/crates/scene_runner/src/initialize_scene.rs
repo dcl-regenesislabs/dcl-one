@@ -762,6 +762,7 @@ pub(crate) fn initialize_scene(
         Ok(Projection::Perspective(perspective)) => Some(perspective.fov),
         _ => None,
     };
+    let mut subscribed_contexts = HashSet::new();
     for (root, mut state, initial_data, mut context, super_user) in loading_scenes.iter_mut() {
         if !matches!(state.as_mut(), SceneLoading::Javascript { .. })
             || context.tick_number != SCENE_JS_SPAWN_TICK
@@ -802,14 +803,14 @@ pub(crate) fn initialize_scene(
             _ => panic!("bad state"),
         };
 
-        // subscribed at spawn, the receiver holds the current time of day and camera fov, then
-        // only the updates sent from here on
-        let Ok(mut global_scene) = crdt_contexts.get_mut(crdt_context) else {
+        // subscribed at spawn, the receiver holds only the updates sent from here on, starting
+        // with the time of day and camera fov sent once after this loop
+        let Ok(global_scene) = crdt_contexts.get(crdt_context) else {
             fail("the scene's crdt context is gone");
             continue;
         };
-        let (global_state, global_updates) =
-            global_scene.subscribe_with_time_and_fov(scene_origin, *time_of_day, camera_fov);
+        let (global_state, global_updates) = global_scene.subscribe(scene_origin);
+        subscribed_contexts.insert(crdt_context);
         refresh_global_state(&mut context.crdt_store, &global_entities, global_state);
         context.crdt_context = Some(crdt_context);
 
@@ -887,6 +888,14 @@ pub(crate) fn initialize_scene(
         }
 
         commands.entity(root).remove::<SceneLoading>();
+    }
+
+    // once per context, however many of its scenes spawned this frame: the native forwarder
+    // forwards what each replaced receiver holds to every scene of the context
+    for crdt_context in subscribed_contexts {
+        if let Ok(mut global_scene) = crdt_contexts.get_mut(crdt_context) {
+            global_scene.send_time_and_fov(*time_of_day, camera_fov);
+        }
     }
 }
 

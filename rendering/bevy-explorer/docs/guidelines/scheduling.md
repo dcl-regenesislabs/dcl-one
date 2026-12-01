@@ -197,8 +197,9 @@ most `SCENE_GLOBAL_UPDATE_CAPACITY` of them between its ticks, so a capped scene
 `GLOBAL_UPDATE_BACKLOG_DUE` (a quarter of the capacity) delivered since its last dispatch
 (`GlobalCrdtState::sent` against the count it recorded then) is due whatever its band. A scene
 subscribes to global updates when it spawns, not when it starts loading, so the native
-forwarder's swap forwards no backlog to the other scenes of its context; that subscription
-sends the current time of day and camera FOV again, so the new scene starts with both. Its
+forwarder's swap forwards no backlog to the other scenes of its context; after a frame's spawns
+the current time of day and camera FOV are sent once to each context a scene subscribed to
+(`GlobalCrdtState::send_time_and_fov`), so the new scenes start with both. Its
 inbound message queues (`SceneStringBus`, `SceneBinaryBus` and `SceneTopicInbox` on the scene
 root) are bounded too, so a capped scene with `SCENE_MESSAGE_BACKLOG_DUE` peer messages handed to
 them since its last dispatch (`SceneMessagesDelivered`, beside them) is due as well.

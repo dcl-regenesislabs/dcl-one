@@ -436,8 +436,10 @@ impl GlobalCrdtState {
     }
 
     /// Get a clone of the current CRDT store (with position data localized for the given
-    /// scene origin) and a channel from which future updates can be received.
-    pub(crate) fn subscribe(
+    /// scene origin) and a channel from which future updates can be received. The time of day
+    /// and camera FOV are not in the store: the receiver gets them from the next
+    /// [`Self::send_time_and_fov`].
+    pub fn subscribe(
         &self,
         scene_origin: bevy::prelude::Vec3,
     ) -> (CrdtStore, broadcast::Receiver<GlobalCrdtStateUpdate>) {
@@ -467,22 +469,13 @@ impl GlobalCrdtState {
         store
     }
 
-    /// Clones the current store localized to `scene_origin` and opens a receiver of this
-    /// context's updates, then sends `time` and, when given, `camera_fov`, which the store does
-    /// not hold, so the returned receiver starts with them. Every other receiver of this context
-    /// gets them too.
-    pub fn subscribe_with_time_and_fov(
-        &mut self,
-        scene_origin: bevy::prelude::Vec3,
-        time: TimeOfDay,
-        camera_fov: Option<f32>,
-    ) -> (CrdtStore, broadcast::Receiver<GlobalCrdtStateUpdate>) {
-        let subscription = self.subscribe(scene_origin);
+    /// Sends `time` and, when given, `camera_fov` to every receiver of this context, so the
+    /// receivers opened since by [`Self::subscribe`] hold them.
+    pub fn send_time_and_fov(&mut self, time: TimeOfDay, camera_fov: Option<f32>) {
         self.update_time(time);
         if let Some(fov_y) = camera_fov {
             self.update_camera_fov(fov_y);
         }
-        subscription
     }
 
     /// The updates sent to this context's scene hosts since it was created.
@@ -2812,11 +2805,11 @@ mod tests {
         assert!(source.current_transport.is_none());
     }
 
-    /// A spawning scene's receiver starts with the time of day and camera fov, which the store
-    /// does not hold; an update sent while the scene loaded reaches it in the store, not again
-    /// on the receiver.
+    /// A spawning scene's receiver gets the time of day and camera fov, which the store does
+    /// not hold, from the send after its subscription; an update sent while the scene loaded
+    /// reaches it in the store, not again on the receiver.
     #[test]
-    fn a_spawn_subscription_starts_with_the_time_and_fov_and_no_backlog() {
+    fn a_spawn_subscription_gets_the_time_and_fov_and_no_backlog() {
         let mut state = GlobalCrdtState::new(None);
         // held by the scenes already live, so every send below is delivered
         let _live = state.subscribe(Vec3::ZERO);
@@ -2836,7 +2829,8 @@ mod tests {
             },
         );
 
-        let (store, mut updates) = state.subscribe_with_time_and_fov(Vec3::ZERO, time, Some(1.2));
+        let (store, mut updates) = state.subscribe(Vec3::ZERO);
+        state.send_time_and_fov(time, Some(1.2));
 
         assert!(store
             .lww

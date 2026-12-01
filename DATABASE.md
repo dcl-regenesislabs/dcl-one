@@ -6196,6 +6196,58 @@ CREATE INDEX CONCURRENTLY revocations_chain_hash_idx ON credits.revocations
 Verify the definition and `pg_index.indisvalid` before running migrate.
 The object pass checks its name. Drop an invalid index before retrying.
 
+### Credit revocation sends
+
+The `credits-settlement` job is leased, but two passes can overlap while a
+lease changes hands or a pass outlives its lease, and both can read the same
+`credits.revocations` page. The row itself is therefore the send's claim.
+Invariants:
+
+- A `pending` row is sent only after its signed transaction is recorded:
+  one `UPDATE` sets `status = 'sent'`, `tx_hash`, `signed_tx` and `sent_at`
+  `WHERE credit_hash = $1 AND status = 'pending'`. The pass whose update
+  matches no row sends nothing, so overlapping passes broadcast one
+  transaction per row. A failure before the record notes `last_error` and
+  spends an attempt, fenced on `pending`.
+- Every later write is fenced on `status = 'sent' AND tx_hash` as the pass
+  read them: `confirmed` and `failed` from the receipt, error notes, the dead
+  look and its release. A stale pass cannot move a row backwards, and a
+  reverted receipt of another hash cannot overwrite a confirmed row.
+- A `sent` row without a receipt re-sends `signed_tx`. A send that can never
+  mine (a finalized transaction holds its nonce, and neither receipt nor
+  transaction is found) is noted in `dead_seen_at` (`COALESCE`, the first
+  look kept); a look that finds it alive clears it. Only a second dead look
+  at least 600 s after the first returns the row to `pending`, clearing
+  `tx_hash`, `signed_tx`, `sent_at` and `dead_seen_at`, and the next pass
+  signs a new transaction. A send recorded more than 7 days ago is never
+  released (nodes may prune their transaction index); each dead look at it
+  spends an attempt, so it leaves the sweep at the attempt limit and keeps
+  `sent` with a `last_error` for manual reconciliation.
+- A failed send of recorded bytes, re-sends, finality waits and dead looks at
+  a recent send spend no attempt, so a recorded row stays in the sweep until
+  its receipt settles it; a failed send after the record still notes
+  `last_error` (fenced on `sent` and `tx_hash`). A receipt read error spends
+  one, as do recorded bytes that cannot be re-sent (not hex, or hashing to
+  another hash than `tx_hash`), so such a row leaves the sweep at the limit.
+- A row sent before migration `0096` has no `signed_tx`; it is polled for its
+  receipt only. If its transaction was dropped it stays `sent`: once a block
+  explorer shows no transaction at that hash and the relayer's finalized
+  nonce has passed it, reset the row by hand so the next pass signs again
+  (`revokeCredits` of an already revoked hash is a no-op on chain):
+
+  ```sql
+  UPDATE credits.revocations
+     SET status = 'pending', tx_hash = NULL, signed_tx = NULL, sent_at = NULL,
+         dead_seen_at = NULL, attempts = 0,
+         last_error = 'manual reset: recorded send never mined',
+         updated_at = timezone('UTC', now())
+   WHERE credit_hash = '<credit hash>' AND status = 'sent'
+     AND tx_hash = '<dropped tx hash>' AND signed_tx IS NULL;
+  ```
+
+The writes are single-row primary-key updates on the rows the page read; the
+three nullable columns add no index and no rewrite.
+
 Escrow reconciliation applies its missing-grant `NOT EXISTS` predicate
 before `LIMIT 500`. Any grant with that reference satisfies the check. Catalogue
 and rental pages count their filtered set independently of page offset in

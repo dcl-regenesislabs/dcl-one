@@ -589,9 +589,15 @@ CREATE INDEX usage_settlements_authorization_idx ON credits.usage_settlements (a
 -- indexed, and on a refund), drained by the `credits-revocations` job with
 -- the `CREDITS_REVOKER_KEY_FILE` signer when one is configured. The row is
 -- written in the transaction that decides the revocation; the broadcast
--- runs outside it, `tx_hash` is stored before `eth_sendRawTransaction`
--- (a kill between the two leaves a pollable row; re-sending revokeCredits
--- for an already revoked hash is a no-op on chain).
+-- runs outside it. Each transaction is recorded before
+-- `eth_sendRawTransaction`: `pending` becomes `sent` with `tx_hash`, its
+-- signed bytes (`signed_tx`) and `sent_at`, fenced on `pending`, so only one
+-- of two overlapping passes sends. A `sent` row without a receipt re-sends
+-- `signed_tx`; one that can never mine is first noted in `dead_seen_at` and
+-- returns to `pending` (hash and bytes cleared) only when a second look at
+-- least ten minutes later agrees. Every status change is fenced on the
+-- status and `tx_hash` the pass read. Re-sending revokeCredits for an
+-- already revoked hash is a no-op on chain.
 CREATE TABLE credits.revocations (
     credit_hash text NOT NULL,
     authorization_id text NOT NULL,
@@ -604,6 +610,9 @@ CREATE TABLE credits.revocations (
     last_error text,
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
     updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    signed_tx text,
+    sent_at timestamp without time zone,
+    dead_seen_at timestamp without time zone,
     CONSTRAINT revocations_pkey PRIMARY KEY (credit_hash),
     CONSTRAINT revocations_credit_hash_check CHECK (credit_hash ~ '^0x[0-9a-f]{64}$'),
     CONSTRAINT revocations_contract_check CHECK (contract ~ '^0x[0-9a-f]{40}$'),

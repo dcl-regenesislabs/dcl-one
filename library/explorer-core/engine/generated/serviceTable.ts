@@ -66,15 +66,6 @@ export const SERVICES: ServiceDef[] = [
     "gatewayDirect": null
   },
   {
-    "name": "storage",
-    "value": "http",
-    "scheme": "https",
-    "sub": "storage",
-    "path": "",
-    "gatewayVirtualHost": null,
-    "gatewayDirect": null
-  },
-  {
     "name": "ethereumRpc",
     "value": "websocket",
     "scheme": "wss",

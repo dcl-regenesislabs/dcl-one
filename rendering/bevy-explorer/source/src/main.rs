@@ -306,36 +306,41 @@ fn apply_place_link(
     Ok(())
 }
 
-/// react HUD builds default to the bundled bridge-scene static export (a file realm, loaded with
-/// no server; `pnpm run bundle:native` in react-web generates it). Checked against the cwd
-/// (packaged runs) and the compile-time checkout dir (dev `cargo run` from any directory). If
-/// absent there is NO ui scene — the react HUD's built-in fallback relay covers login/chat/loading.
+/// react HUD builds default to the bundled bridge-scene static export (`pnpm run bundle:native` in
+/// react-web generates it). If absent there is NO ui scene — the react HUD's built-in fallback relay
+/// covers login/chat/loading.
 fn default_ui_scene() -> Option<String> {
     #[cfg(feature = "react-hud-cef")]
     {
-        for root in native_hud_roots() {
-            let local = root.join("assets/bridge-scene/BevyExplorerUI");
-            if local.join("about").is_file() {
-                return Some(local.to_string_lossy().into_owned());
-            }
-        }
-        None
+        bundled_realm(
+            native_hud_roots(),
+            std::path::Path::new("assets/bridge-scene/BevyExplorerUI"),
+        )
     }
     #[cfg(not(feature = "react-hud-cef"))]
     None
 }
 
 /// The movement scene this build ships, the default portable when `--portables` is absent: its
-/// static export in `assets/movement-scene` (`pnpm run export-native` in movement-scene writes it),
-/// a file realm like the bundled bridge scene, under the first of `roots` that has one. Absent
-/// there, the engine's default stands (`DEFAULT_PORTABLES`, the movement scene's world).
+/// static export in `assets/movement-scene` (`pnpm run export-native` in movement-scene writes it).
+/// Absent there, the engine's default stands (`DEFAULT_PORTABLES`, the movement scene's world).
 fn bundled_movement_scene(roots: impl IntoIterator<Item = std::path::PathBuf>) -> Option<String> {
+    bundled_realm(
+        roots,
+        &std::path::Path::new("assets/movement-scene")
+            .join(system_api_types::web_params::MOVEMENT_SCENE_REALM),
+    )
+}
+
+/// A static scene export the build ships, `realm` under the first of `roots` that has one: a file
+/// realm, loaded with no server.
+fn bundled_realm(
+    roots: impl IntoIterator<Item = std::path::PathBuf>,
+    realm: &std::path::Path,
+) -> Option<String> {
     roots
         .into_iter()
-        .map(|root| {
-            root.join("assets/movement-scene")
-                .join(system_api_types::web_params::MOVEMENT_SCENE_REALM)
-        })
+        .map(|root| root.join(realm))
         .find(|realm| realm.join("about").is_file())
         .map(|realm| realm.to_string_lossy().into_owned())
 }
@@ -440,18 +445,19 @@ mod tests {
         let base = std::env::temp_dir().join(format!("bundled_movement_{}", std::process::id()));
         let (empty, bundled, later) =
             (base.join("empty"), base.join("bundled"), base.join("later"));
+        let realm = std::path::Path::new("assets/movement-scene")
+            .join(system_api_types::web_params::MOVEMENT_SCENE_REALM);
         for root in [&bundled, &later] {
-            let realm = root.join("assets/movement-scene/MovementScene");
-            std::fs::create_dir_all(&realm).unwrap();
-            std::fs::write(realm.join("about"), "{}").unwrap();
+            std::fs::create_dir_all(root.join(&realm)).unwrap();
+            std::fs::write(root.join(&realm).join("about"), "{}").unwrap();
         }
-        std::fs::create_dir_all(empty.join("assets/movement-scene/MovementScene")).unwrap();
+        std::fs::create_dir_all(empty.join(&realm)).unwrap();
         let found = bundled_movement_scene([empty.clone(), bundled.clone(), later]);
         let none = bundled_movement_scene([empty]);
         std::fs::remove_dir_all(&base).unwrap();
         assert_eq!(
             found.map(std::path::PathBuf::from),
-            Some(bundled.join("assets/movement-scene/MovementScene"))
+            Some(bundled.join(realm))
         );
         assert_eq!(none, None);
     }

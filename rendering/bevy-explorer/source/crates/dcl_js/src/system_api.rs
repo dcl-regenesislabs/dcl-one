@@ -706,16 +706,22 @@ pub fn op_set_chat_bubble_text(
 }
 
 /// Puts the engine's nametag on one of the system scene's avatars (an `AvatarShape` entity, as the
-/// scene numbers it), or takes it away. A `SystemApi`, so only the system scene can ask.
+/// scene numbers it), or takes it away. A `SystemApi`, so only the system scene can ask. The word
+/// names the scene, so the engine takes it for this scene's entity alone.
 pub fn op_set_avatar_shape_nametag(
     state: Rc<RefCell<impl State>>,
     entity: u32,
     nametag: Option<AvatarShapeNametag>,
 ) {
+    let scene = state.borrow().borrow::<CrdtContext>().scene_id.0;
     state
         .borrow_mut()
         .borrow_mut::<SuperUserScene>()
-        .send(SystemApi::SetAvatarShapeNametag { entity, nametag })
+        .send(SystemApi::SetAvatarShapeNametag {
+            scene,
+            entity,
+            nametag,
+        })
         .unwrap();
 }
 

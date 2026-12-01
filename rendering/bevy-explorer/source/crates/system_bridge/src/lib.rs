@@ -11,7 +11,7 @@ use bevy::{
     ecs::event::EventReader,
     log::debug,
     math::Vec4,
-    prelude::{Event, EventWriter, Res, ResMut, Resource},
+    prelude::{Entity, Event, EventWriter, Res, ResMut, Resource},
 };
 use bevy_console::{ConsoleCommandEntered, ConsoleConfiguration, ConsoleResponder};
 use common::{
@@ -290,7 +290,10 @@ pub enum SystemApi {
     /// Puts a nametag on one of the system scene's avatars (`entity`, its `AvatarShape` entity as
     /// the scene numbers it, read in the system scene's own context), or takes it away (`None`).
     /// Only the system scene can ask (it is a `SystemApi`). The tag goes with the `AvatarShape`.
+    /// `scene` is the root of the system scene that asked, so its word reaches its own entity
+    /// even while another system scene is up.
     SetAvatarShapeNametag {
+        scene: Entity,
         entity: u32,
         nametag: Option<AvatarShapeNametag>,
     },

@@ -209,6 +209,7 @@ fn scene_avatar_app() -> App {
     app.add_plugins(MinimalPlugins)
         .init_resource::<MicState>()
         .init_resource::<NearbyMutes>()
+        .init_resource::<DroppedSystemNametags>()
         .add_event::<SystemApi>()
         .add_systems(
             Update,
@@ -455,6 +456,27 @@ fn a_system_scene_tag_reads_as_a_claimed_or_an_unclaimed_name() {
     let chosen = NametagContent::from_system(&chosen, &preview).unwrap();
     assert_eq!(chosen.color, Color::srgb(0.5, 0.25, 1.0));
 
+    // each channel is held to 0..=1, and a colour with a channel that isn't a number is the
+    // engine's for the name
+    let given = |r: f32, g: f32, b: f32| AvatarShapeNametag {
+        color: Some(system_bridge::NameColor { r, g, b }),
+        ..system_tag("Ada", true)
+    };
+    let held = NametagContent::from_system(&given(2.0, -1.0, 0.5), &preview).unwrap();
+    assert_eq!(held.color, Color::srgb(1.0, 0.0, 0.5));
+    for (r, g, b) in [
+        (f32::NAN, 0.5, 0.5),
+        (0.5, f32::INFINITY, 0.5),
+        (0.5, 0.5, f32::NEG_INFINITY),
+    ] {
+        let fallen = NametagContent::from_system(&given(r, g, b), &preview).unwrap();
+        assert_eq!(
+            fallen.color,
+            name_color("Ada", ADDRESS, true),
+            "{r} {g} {b}"
+        );
+    }
+
     // a blank name asks for no tag, and a size out of bounds is held to them
     for blank in ["", "  ", "#ab"] {
         assert!(NametagContent::from_system(&system_tag(blank, true), &preview).is_none());
@@ -528,10 +550,16 @@ fn spawn_preview(app: &mut App, root: Entity) -> Entity {
     preview
 }
 
-/// The system scene's `setAvatarShapeNametag` for its entity `entity`.
-fn set_system_tag(app: &mut App, entity: SceneEntityId, nametag: Option<AvatarShapeNametag>) {
+/// The `setAvatarShapeNametag` of the scene at `scene` for its entity `entity`.
+fn set_system_tag(
+    app: &mut App,
+    scene: Entity,
+    entity: SceneEntityId,
+    nametag: Option<AvatarShapeNametag>,
+) {
     app.world_mut()
         .send_event(SystemApi::SetAvatarShapeNametag {
+            scene,
             entity: entity.as_proto_u32().unwrap(),
             nametag,
         });
@@ -550,7 +578,7 @@ fn a_system_scene_puts_a_tag_on_its_avatar_and_takes_it_away() {
     app.update();
     assert_eq!(name_of(&app, preview), None);
 
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
     let content = app.world().get::<NametagContent>(preview).unwrap();
     assert_eq!(content.name, "Ada");
@@ -558,7 +586,7 @@ fn a_system_scene_puts_a_tag_on_its_avatar_and_takes_it_away() {
     assert_eq!(content.scale, 2.4);
 
     // another name, not claimed
-    set_system_tag(&mut app, id, Some(system_tag("Adam", false)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Adam", false)));
     app.update();
     let content = app.world().get::<NametagContent>(preview).unwrap();
     assert_eq!(
@@ -567,13 +595,13 @@ fn a_system_scene_puts_a_tag_on_its_avatar_and_takes_it_away() {
     );
 
     // taken away
-    set_system_tag(&mut app, id, None);
+    set_system_tag(&mut app, root, id, None);
     app.update();
     assert_eq!(name_of(&app, preview), None);
     assert!(app.world().get::<SystemSceneNametag>(preview).is_none());
 
     // put back, then the avatar's shape goes: the tag goes with it
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
     assert_eq!(name_of(&app, preview).as_deref(), Some("Ada"));
     app.world_mut().entity_mut(preview).remove::<AvatarShape>();
@@ -596,7 +624,7 @@ fn a_tag_put_on_before_the_avatars_shape_arrives_shows_once_it_is_built() {
         })
         .id();
     let id = number_avatar(&mut app, root, preview, true);
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
     assert!(app.world().get::<SystemSceneNametag>(preview).is_some());
     assert_eq!(name_of(&app, preview), None);
@@ -616,7 +644,7 @@ fn a_tag_asked_before_the_engine_has_the_entity_shows_once_it_does() {
     let mut app = scene_avatar_app();
     let root = app.world_mut().spawn_empty().id();
     let id = scene_context(&mut app, root, true);
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
 
     // the scene's entity and its shape arrive later, and nothing is asked again
@@ -633,9 +661,9 @@ fn a_waiting_tag_goes_with_a_clear_its_entity_or_its_scene() {
     let mut app = scene_avatar_app();
     let root = app.world_mut().spawn_empty().id();
     let id = scene_context(&mut app, root, true);
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
-    set_system_tag(&mut app, id, None);
+    set_system_tag(&mut app, root, id, None);
     app.update();
     let preview = spawn_preview(&mut app, root);
     name_entity(&mut app, root, id, preview);
@@ -647,7 +675,7 @@ fn a_waiting_tag_goes_with_a_clear_its_entity_or_its_scene() {
     let mut app = scene_avatar_app();
     let root = app.world_mut().spawn_empty().id();
     let id = scene_context(&mut app, root, true);
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
     app.world_mut()
         .get_mut::<RendererSceneContext>(root)
@@ -665,7 +693,7 @@ fn a_waiting_tag_goes_with_a_clear_its_entity_or_its_scene() {
     let mut app = scene_avatar_app();
     let root = app.world_mut().spawn_empty().id();
     let id = scene_context(&mut app, root, true);
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
     app.world_mut().entity_mut(root).despawn();
     let next = app.world_mut().spawn_empty().id();
@@ -678,12 +706,12 @@ fn a_waiting_tag_goes_with_a_clear_its_entity_or_its_scene() {
 }
 
 #[test]
-fn a_word_is_taken_only_while_there_is_one_system_scene() {
-    // a tag waiting in the one system scene there is
+fn a_word_reaches_only_the_system_scene_that_sent_it() {
+    // a tag waiting in the first system scene
     let mut app = scene_avatar_app();
     let first = app.world_mut().spawn_empty().id();
     let id = scene_context(&mut app, first, true);
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, first, id, Some(system_tag("Ada", true)));
     app.update();
 
     // another system scene comes, naming an entity of the same number: it never takes the tag,
@@ -699,12 +727,44 @@ fn a_word_is_taken_only_while_there_is_one_system_scene() {
     assert_eq!(name_of(&app, ours).as_deref(), Some("Ada"));
     assert_eq!(name_of(&app, theirs), None);
 
-    // while both are up, a word can't be told apart: it is dropped
-    set_system_tag(&mut app, id, Some(system_tag("Bob", true)));
+    // while both are up, each scene's word reaches its own entity, in the same update
+    set_system_tag(&mut app, second, id, Some(system_tag("Bob", true)));
+    set_system_tag(&mut app, first, id, Some(system_tag("Cyd", true)));
     app.update();
     app.update();
-    assert_eq!(name_of(&app, ours).as_deref(), Some("Ada"));
+    assert_eq!(name_of(&app, ours).as_deref(), Some("Cyd"));
+    assert_eq!(name_of(&app, theirs).as_deref(), Some("Bob"));
+
+    // one taking its tag away leaves the other's
+    set_system_tag(&mut app, second, id, None);
+    app.update();
+    assert_eq!(name_of(&app, ours).as_deref(), Some("Cyd"));
     assert_eq!(name_of(&app, theirs), None);
+    assert_eq!(app.world().resource::<DroppedSystemNametags>().0, 0);
+}
+
+#[test]
+fn a_word_from_a_scene_that_is_gone_is_dropped_and_counted() {
+    let mut app = scene_avatar_app();
+    let root = app.world_mut().spawn_empty().id();
+    let preview = spawn_preview(&mut app, root);
+    let id = number_avatar(&mut app, root, preview, true);
+    app.update();
+
+    // sent by a scene the engine no longer has: no avatar takes it
+    let gone = app.world_mut().spawn_empty().id();
+    app.world_mut().entity_mut(gone).despawn();
+    set_system_tag(&mut app, gone, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, gone, id, None);
+    app.update();
+    assert_eq!(name_of(&app, preview), None);
+    assert_eq!(app.world().resource::<DroppedSystemNametags>().0, 2);
+
+    // the scene that is up still reaches its avatar
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
+    app.update();
+    assert_eq!(name_of(&app, preview).as_deref(), Some("Ada"));
+    assert_eq!(app.world().resource::<DroppedSystemNametags>().0, 2);
 }
 
 #[test]
@@ -716,18 +776,18 @@ fn the_last_word_on_a_tag_in_an_update_wins() {
     app.update();
 
     // put on and taken away in one update, on an avatar with none: none
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
-    set_system_tag(&mut app, id, None);
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, None);
     app.update();
     assert!(app.world().get::<SystemSceneNametag>(preview).is_none());
     assert_eq!(name_of(&app, preview), None);
 
     // tagged, then taken away and put back in one update: still tagged
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
     assert_eq!(name_of(&app, preview).as_deref(), Some("Ada"));
-    set_system_tag(&mut app, id, None);
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    set_system_tag(&mut app, root, id, None);
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
     app.update();
     assert_eq!(name_of(&app, preview).as_deref(), Some("Ada"));
 }
@@ -742,11 +802,20 @@ fn only_the_system_scenes_own_avatars_take_its_tag() {
         .entity_mut(guide)
         .insert(NametagHeadOffset(0.4));
     let id = number_avatar(&mut app, root, guide, false);
-    set_system_tag(&mut app, id, Some(system_tag("Ada", true)));
+    // the system scene's word on its entity of that number
+    let system = app.world_mut().spawn_empty().id();
+    scene_context(&mut app, system, true);
+    set_system_tag(&mut app, system, id, Some(system_tag("Ada", true)));
     app.update();
     app.update();
     assert!(app.world().get::<SystemSceneNametag>(guide).is_none());
     assert_eq!(name_of(&app, guide), None);
+
+    // a word naming the other scene as its sender is no system scene's: it is dropped
+    set_system_tag(&mut app, root, id, Some(system_tag("Ada", true)));
+    app.update();
+    assert!(app.world().get::<SystemSceneNametag>(guide).is_none());
+    assert_eq!(app.world().resource::<DroppedSystemNametags>().0, 1);
 }
 
 #[test]

@@ -25,6 +25,30 @@ build). The SDK in `library/js-sdk-toolchain` does not export `AvatarMovement` o
 `AvatarMovementInfo`, and its `raycastSystem` has no `shape` or `includeWorld` option
 ([decision](../../../../docs/adr/2026-10-26-sdk-in-dcl-one.md)); the scene uses all of them.
 
+## Tests
+
+```sh
+corepack pnpm@12.21.0 run typecheck
+corepack pnpm@12.21.0 test
+```
+
+`test` runs the unit tests in `test/` with Node.js's test runner, and fails when it finds no test
+file or a file runs no test. `test/run.mjs` bundles each `*.test.ts` file with the scene modules it
+imports, by esbuild, a development dependency pinned to the version the SDK's `sdk-commands`
+builds the scene with. The SDK's runtime entry (`@dcl/sdk`) and the engine's `~system/*` modules
+exist only inside the engine, so the bundle replaces them with empty modules. A test reaches the
+scene's logic through its exported functions: the vertical model's state and step
+(`src/vertical.ts`), the gait each key moves at under an input modifier (`src/parameters.ts`), the
+reply's horizontal velocity and the move speed the animation reads (`src/horizontal.ts`), the
+animator and its state machine (`src/animator.ts`, `src/character-animator.ts`), and the
+animator's parameters as the scene derives them from the movement model, with the jump, glide and
+emote rules (`src/animation-parameters.ts`).
+
+`typecheck` checks the scene (`tsconfig.json`, which covers `src/`) and then the tests with the
+modules they import (`test/tsconfig.json`), with Node.js's types in place of the scene runtime's.
+The tests and `test/run.mjs` are not part of the deployed scene (`.dclignore`). The Explorer CI job
+*Movement scene* runs both commands when the scene's directory or that workflow changes.
+
 ## Ground handling
 
 The engine moves the avatar by collide-and-slide alone (step 6 of the algorithm described in

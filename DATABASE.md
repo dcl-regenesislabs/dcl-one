@@ -3936,6 +3936,100 @@ has not changed since creation. Rows written before reads were proven (no
 hash) are never taken, and the collection's first proven read replaces
 them.
 
+**Committee curations.** The collections subgraph records a `Curation` when
+a committee transaction approves or rejects a collection, and the Builder's
+curation queue shows each collection's newest one (#2806). The log alone
+does not name the curator, so `shop.collection_event_tx` keeps a row for
+each Polygon `SetApproved` and `RescueItem` event: its transaction's hash
+and index in the block, whether it is resolved, the curator and the read
+attempts. A rewind removes the row with its event through a foreign key.
+
+The curator follows the subgraph's rule:
+- the transaction's input must start with a committee call: `forwardMetaTx`,
+  `sponsoredCallV2`, `manageCollection` or `executeMetaTransaction`;
+- `manageCollection` names its sender (`from`);
+- any other call names the meta-transaction's signer, the 20 bytes 32 hex
+  digits after the first `0c53c51c` in the input.
+
+Another call gives no curator (NULL), so the event is no curation.
+
+**Where the rows come from.** Only the walk writes them, with the events it
+inserts, each carrying the hash of the log it read the event from: the walked
+branch's own evidence. Nothing else supplies a hash:
+- An event stored before the table existed has no row.
+- So does an event a walk found already stored at its position (another
+  write's), or a log without a hash.
+
+The native curation read answers None for collections with pre-upgrade
+curations until the collections walk is replayed: a walk that reads those
+events again writes their rows, with the hash of their own logs. Nothing
+reads curations yet. How to replay without withdrawing the published
+catalogue is settled before the Builder's curation queue reads them (#2806).
+
+**Resolution.** The gate then reads the unresolved rows, up to 200 per
+attempt, the least tried first, then the oldest:
+- A row without the transaction's index gets it from its block's
+  `eth_getLogs`: the log at the event's index, from its collection, of its
+  kind, and with its hash. Once found, the index is kept on the row, so a
+  later attempt reads only the transaction. A kept index whose position
+  then gives another transaction, or none, is forgotten, and the next
+  attempt finds the event in the logs again.
+- The transaction is read by its position, with
+  `eth_getTransactionByBlockNumberAndIndex`. An endpoint answers that from
+  the block's own data; a pruned node keeps the hash lookup only for recent
+  blocks and answers an old hash with `null`. The answer counts only when
+  its hash is the row's own: a hash names one transaction, so its sender and
+  input are the curator's evidence. Rows at one position share its read,
+  each checked against its own hash.
+- The save requires the row to be the version read (`xmin`) and its hash
+  unchanged: a rewind or a replacement between the read and the save leaves
+  the event unresolved, to be read again. The read transaction's other
+  unresolved rows in its block, outside the batch, resolve with it.
+- Each row has its own outcome. Only a row whose own request failed,
+  timed out, or was answered without it has its `attempts` raised, so the
+  others go first, and its next read put off (`retry_after`: 30 seconds,
+  doubling per attempt, at most 6 hours), so a row that keeps failing does
+  not take the gate's time on every attempt. The gate warns at its 1st, 2nd,
+  4th, 8th... attempt. A batch whose save fails is put off whole.
+- Rows are read and saved 10 at a time, and no request starts after 15
+  seconds. Each batch of reads is sent as one JSON-RPC batch, then, if the
+  endpoint refuses or stalls on it, as plain requests one by one, each
+  waiting 5 seconds at most: a stalled request fails on its own, and the
+  rows read with it are saved. A row not reached before the deadline, or
+  whose request the deadline cut short, is left as it was, and what was
+  read before it is saved, so the walk waits no longer and every attempt
+  keeps its progress.
+
+`catalyst_chain_index::curations::curations` derives the curations at read
+time, at or below the published fold, as the subgraph does, and
+`latest_curations` takes each collection's newest:
+- a `SetApproved` before the rescue start block (20,841,775 on Polygon,
+  5,706,678 on Amoy), approved or rejected as the event sets it. The caller
+  names the chain, and a chain the collections walk is not bound to on
+  `matic` (its cursor's `chain_id`, read in the same statement as the
+  rows), or none, is refused;
+- from that block on, a `RescueItem` of an item an earlier `AddItem`
+  created (a rescue alone creates none) that changes the content hash the
+  item last had (from its previous `AddItem` or `RescueItem`);
+- every `RescueItem` at the start block itself.
+
+Its id is `collection-txHash-logIndex`. A collection's newest is the latest
+block time, then the greatest id byte by byte, as the subgraph orders them.
+
+The read answers each requested collection on its own, under the caller's
+spelling; addresses match whatever their case. A collection is
+unknown while any of its events, at or below the fold, that can be a
+curation by these rules has no resolved transaction, since an unknown
+curator could be the newest. A `SetApproved` past the start block, or a
+`RescueItem` that changes nothing, never makes it unknown, and another
+collection's unknown curation never does. The answers come from one
+statement, so they see one snapshot. The cost grows with the requested
+collections' item histories. On a production-shaped history (5,863
+collections, about 28,000 item and approval events):
+- the Builder queue's size, about 330 collections, reads in about 2 ms;
+- 1,000 collections in 5 ms;
+- every collection in about 90 ms.
+
 **Factory list reads ahead of the walk.** The gate reads the lists at the
 finalized block, usually past the walk's cursor, where a reorg is invisible
 to the walk. Every read there names the block by hash (EIP-1898), in batches

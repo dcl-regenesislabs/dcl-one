@@ -7,13 +7,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { beginShellBrowserSignIn } from "@/data/lib/auth/native-shell";
 import { getIdentity, setBrowserWalletIdentity, setIdentity, suspendWalletIdentity } from "@/data/lib/auth/session";
+import type { AuthIdentity } from "@/data/lib/auth/types";
 
 import LoginPage from "./LoginPage";
+import type { ConnectionOption } from "./options";
 import { signInKindFor } from "@/data/lib/auth/signin-kind";
 import { dclLogoUrl as sitesLogo } from "@dcl/one-ui";
 
 vi.hoisted(() => {
-  Object.assign(window, { __vite_plugin_react_preamble_installed__: true });
+  // The refresh stubs too: a test that fakes timers names `vi.useFakeTimers`, which the React plugin reads as a hook.
+  Object.assign(window, {
+    __vite_plugin_react_preamble_installed__: true,
+    $RefreshReg$: () => {},
+    $RefreshSig$: () => (type: unknown) => type,
+  });
 });
 
 const auth = vi.hoisted(() => ({
@@ -501,7 +508,7 @@ describe("the sign-in page", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
     });
-    expect(magic.start).toHaveBeenCalledWith(MAGIC_KEY, "google", "/");
+    expect(magic.start).toHaveBeenCalledWith(MAGIC_KEY, "google", "/", null);
     expect(screen.getByTestId("connection-status").textContent).toBe("Redirecting...");
   });
 
@@ -510,7 +517,7 @@ describe("the sign-in page", () => {
       render(<LoginPage redirectTo="/play" layoutVariant="two-options" magicApiKey={MAGIC_KEY} loginMethod="discord" />);
     });
     expect(magic.start).toHaveBeenCalledTimes(1);
-    expect(magic.start).toHaveBeenCalledWith(MAGIC_KEY, "discord", "/play");
+    expect(magic.start).toHaveBeenCalledWith(MAGIC_KEY, "discord", "/play", null);
   });
 
   it("leaves a requested method the page does not offer to the page's own options", async () => {
@@ -682,5 +689,203 @@ describe("a sign-in link for someone without an account yet", () => {
     page();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Log in or Sign up to Jump In");
     expect(screen.queryByText("Already have an account?")).toBeNull();
+  });
+});
+
+describe("the mobile app's sign-in (handoff)", () => {
+  const REQUEST = "123e4567-e89b-42d3-a456-426614174000";
+  const MOBILE = { authRequestId: REQUEST, userId: "user-1", sessionId: "session-1" };
+  const NINETY_DAYS = 90 * 86_400_000;
+  const TEST_AUTH = { emailDomain: "test.example", bffUrl: "https://bff.example" };
+  const identity: AuthIdentity = {
+    signer: SIGNER,
+    ephemeral: { address: `0x${"c".repeat(40)}`, privateKey: `0x${"12".repeat(32)}` },
+    expiration: new Date(Date.now() + NINETY_DAYS).toISOString(),
+    authChain: [{ type: "SIGNER", payload: SIGNER, signature: "" }],
+  };
+
+  function mobilePage(onSignedIn = vi.fn(), loginMethod: ConnectionOption | null = null) {
+    render(
+      <LoginPage
+        redirectTo={`/auth/mobile?authRequestId=${REQUEST}`}
+        layoutVariant={null}
+        magicApiKey={MAGIC_KEY}
+        loginMethod={loginMethod}
+        handoff={{ mobile: MOBILE, sessionMs: NINETY_DAYS, testAuth: TEST_AUTH, onSignedIn }}
+      />,
+    );
+    return onSignedIn;
+  }
+
+  it("stays on the page for a browser that is already signed in: the app wants a session of its own", async () => {
+    setIdentity({ ...identity, expiration: new Date(Date.now() + 86_400_000).toISOString() });
+    await act(async () => {
+      mobilePage();
+    });
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText("Enter Your Email")).toBeTruthy();
+  });
+
+  it("hands the email sign-in's three-month session to the app instead of going on to the site", async () => {
+    auth.verifyEmailSignIn.mockResolvedValueOnce(identity);
+    const onSignedIn = mobilePage();
+    await openCodeModal();
+    await act(async () => {
+      fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => "123456" } });
+    });
+    expect(auth.verifyEmailSignIn).toHaveBeenCalledWith("jane.doe@example.com", "123456", { expirationMs: NINETY_DAYS, rethrow: true });
+    expect(onSignedIn).toHaveBeenCalledWith(identity);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("signs a test account in through the mobile BFF, never thirdweb", async () => {
+    const bffIdentity = {
+      address: SIGNER,
+      identity: {
+        ephemeralIdentity: { address: `0x${"c".repeat(40)}`, privateKey: `0x${"12".repeat(32)}` },
+        expiration: new Date(Date.now() + NINETY_DAYS).toISOString(),
+        authChain: [
+          { type: "SIGNER", payload: SIGNER, signature: "" },
+          { type: "ECDSA_EPHEMERAL", payload: `Decentraland Login\nEphemeral address: 0x${"c".repeat(40)}`, signature: "0xsig" },
+        ],
+      },
+    };
+    const fetchMock = vi.fn(async (url: string) =>
+      url.endsWith("/send-code") ? new Response("{}", { status: 200 }) : new Response(JSON.stringify({ data: bffIdentity }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onSignedIn = mobilePage();
+    fireEvent.change(screen.getByPlaceholderText("Enter Your Email"), { target: { value: "qa@test.example" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "NEXT" }));
+    });
+    expect(auth.startEmailSignIn).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => "123456" } });
+    });
+    expect(auth.verifyEmailSignIn).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "https://bff.example/test-auth/send-code",
+      "https://bff.example/test-auth/verify-code",
+    ]);
+    expect(onSignedIn).toHaveBeenCalledWith(expect.objectContaining({ signer: SIGNER }));
+  });
+
+  const TEST_EMAIL = "qa@test.example";
+  async function askTestCode() {
+    fireEvent.change(screen.getByPlaceholderText("Enter Your Email"), { target: { value: TEST_EMAIL } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "NEXT" }));
+    });
+  }
+  async function typeCode(code = "123456") {
+    await act(async () => {
+      fireEvent.paste(screen.getByTestId("otp-input-0"), { clipboardData: { getData: () => code } });
+    });
+  }
+
+  it("falls back to the usual email sign-in when the BFF refuses a test address", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 403 }));
+    vi.stubGlobal("fetch", fetchMock);
+    auth.verifyEmailSignIn.mockResolvedValueOnce(identity);
+    const onSignedIn = mobilePage();
+    await askTestCode();
+    expect(auth.startEmailSignIn).toHaveBeenCalledWith(TEST_EMAIL);
+    await typeCode();
+    expect(auth.verifyEmailSignIn).toHaveBeenCalledWith(TEST_EMAIL, "123456", { expirationMs: NINETY_DAYS, rethrow: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onSignedIn).toHaveBeenCalledWith(identity);
+  });
+
+  it("keeps the code modal open, and hands nothing to the app, when the BFF refuses a test account's code", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.endsWith("/send-code")
+          ? new Response("{}", { status: 200 })
+          : new Response(JSON.stringify({ error: "invalid code" }), { status: 401 }),
+      ),
+    );
+    const onSignedIn = mobilePage();
+    await askTestCode();
+    await typeCode("000000");
+    expect(onSignedIn).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByTestId("otp-input-0")).toBeTruthy();
+    expect(auth.verifyEmailSignIn).not.toHaveBeenCalled();
+  });
+
+  it("resends a test account's code through the BFF, which is what checks it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+      vi.stubGlobal("fetch", fetchMock);
+      mobilePage();
+      await askTestCode();
+      // Past the modal's 90-second resend cooldown, a second at a time: each tick schedules the next one.
+      for (let second = 0; second < 91; second++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1_000);
+        });
+      }
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Resend Code/ }));
+      });
+      expect((fetchMock.mock.calls as unknown as [string][]).map(([url]) => url)).toEqual([
+        "https://bff.example/test-auth/send-code",
+        "https://bff.example/test-auth/send-code",
+      ]);
+      expect(auth.startEmailSignIn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hands a browser wallet's three-month session to the app instead of going on to the site", async () => {
+    let approve: (sig: string) => void = () => {};
+    let approved: string[] = [];
+    installWallet((req) => {
+      if (req.method === "eth_accounts") return approved;
+      if (req.method === "eth_requestAccounts") {
+        approved = [SIGNER];
+        return approved;
+      }
+      if (req.method === "personal_sign") return new Promise<string>((resolve) => (approve = resolve));
+      return null;
+    });
+    const onSignedIn = vi.fn();
+    await act(async () => {
+      mobilePage(onSignedIn, "metamask");
+    });
+    await act(async () => approve(`0x${"11".repeat(65)}`));
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+    const handed = onSignedIn.mock.calls[0]![0] as AuthIdentity;
+    expect(handed.signer).toBe(SIGNER);
+    // The app's three months, not the site's month.
+    expect(Date.parse(handed.expiration) - Date.now()).toBeGreaterThan(NINETY_DAYS - 60_000);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("hands a WalletConnect sign-in, paired for the app's three months, to the app", async () => {
+    auth.connectWalletConnect.mockResolvedValueOnce({
+      uri: "wc:example",
+      qrDataUrl: "data:image/svg+xml,",
+      connected: Promise.resolve(identity),
+      cancel: vi.fn(),
+    });
+    const onSignedIn = vi.fn();
+    await act(async () => {
+      mobilePage(onSignedIn, "wallet-connect");
+    });
+    expect(auth.connectWalletConnect).toHaveBeenCalledWith(expect.objectContaining({ expirationMs: NINETY_DAYS }));
+    expect(onSignedIn).toHaveBeenCalledWith(identity);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("carries the mobile sign-in through Magic when the app named a social provider", async () => {
+    await act(async () => {
+      mobilePage(vi.fn(), "google");
+    });
+    expect(magic.start).toHaveBeenCalledWith(MAGIC_KEY, "google", `/auth/mobile?authRequestId=${REQUEST}`, MOBILE);
   });
 });

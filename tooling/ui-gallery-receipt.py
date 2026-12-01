@@ -39,7 +39,7 @@ SCAN_WORKFLOW = '.github/workflows/ui-library-key-scan.yml'
 PREFIX = 'ui-gallery/'
 # What the gallery bytes are built from: infra/packages/ui-gallery.nix's fileset roots, the package itself and the
 # flake lock that pins its Node and pnpm. The Shared UI library scope (both workflows' pathspecs) holds all of them.
-GALLERY_INPUTS = ('library/ui', 'library/explorer-core', 'library/shop/discovery/lib/pageWindow.ts', 'infra/packages/ui-gallery.nix', 'flake.lock')
+GALLERY_INPUTS = ('library/ui', 'library/explorer-core', 'library/web-core/pageWindow.ts', 'infra/packages/ui-gallery.nix', 'flake.lock')
 # The newest commits, per input, that changed it. The newest one overall built the bytes the head ships; older ones
 # only matter when that one has no usable receipt, so one page per input reaches far past the 90 days a main
 # artifact is kept.

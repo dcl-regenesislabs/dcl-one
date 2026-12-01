@@ -1027,39 +1027,6 @@
       ]
     },
     {
-      "path": "library/shop/api",
-      "entries": [
-        {
-          "name": "client.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "clientContract.test.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "document-client.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "endpoints.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "shop.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "signer.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "types.ts",
-          "kind": "regular"
-        }
-      ]
-    },
-    {
       "path": "library/shop/checkout",
       "entries": [
         {
@@ -1106,6 +1073,10 @@
         },
         {
           "name": "freshness.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "freshnessState.ts",
           "kind": "regular"
         },
         {
@@ -1187,14 +1158,6 @@
         },
         {
           "name": "outfit.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "pageWindow.test.ts",
-          "kind": "regular"
-        },
-        {
-          "name": "pageWindow.ts",
           "kind": "regular"
         },
         {
@@ -10797,6 +10760,14 @@
           "kind": "directory"
         },
         {
+          "name": "pageWindow.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "pageWindow.ts",
+          "kind": "regular"
+        },
+        {
           "name": "pagedRail.ts",
           "kind": "regular"
         },
@@ -12390,24 +12361,12 @@
       "sha256": "ef127eabccc61e88b4dcb2bfcc60d89bca3709bec2f74c0fffdb5c15a492258f"
     },
     {
-      "path": "library/shop/api/client.ts",
-      "sha256": "b36a0422f612ef2597cf1e81a30e9ee512915885c6571e3250ca5b7417532e9d"
-    },
-    {
-      "path": "library/shop/api/endpoints.ts",
-      "sha256": "36aa0e689cb9869801b214807feae4a32ed781ae0e51c0ac9577abc76b252307"
-    },
-    {
-      "path": "library/shop/api/signer.ts",
-      "sha256": "48a25e04aea946feefb1f5b410dcbec9d51b3d76283a3de59cf8d432e9587984"
-    },
-    {
       "path": "library/shop/checkout/lib/currency.ts",
       "sha256": "3d1fcf9c504a28f6c842587c41250d21011d2827ce1ddc01c68b2966e08903d0"
     },
     {
-      "path": "library/shop/discovery/freshness.ts",
-      "sha256": "485290eb83f61fce1c38f339c393dda0f20a22d6a389c717a1472a6ec90c0482"
+      "path": "library/shop/discovery/freshnessState.ts",
+      "sha256": "748639e6795022b3f8ff3391070b9fb86aaa004f7928f12552240bd0c905e745"
     },
     {
       "path": "library/shop/discovery/intl.ts",
@@ -12420,10 +12379,6 @@
     {
       "path": "library/shop/discovery/lib/iconName.ts",
       "sha256": "84d2564adf9db52e65687d5f37183f5f175338648eb67b6e9994c32fb7349831"
-    },
-    {
-      "path": "library/shop/discovery/lib/pageWindow.ts",
-      "sha256": "d03754098ac71147f14c76947a56bbcfa34fc607964d7553eaf5f9e21a4321bf"
     },
     {
       "path": "library/shop/discovery/lib/price-slider.ts",
@@ -16359,7 +16314,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopIndexNotice.tsx",
-      "sha256": "2ecff40846600a3d51a18518c6f00eb82878d70a78a354e1a832441a7f03afa5"
+      "sha256": "f81829ec537f3dc5e0664721ebaca3cb736eb1208095d3f171ab344b99a596a2"
     },
     {
       "path": "library/ui/apps/shop/ShopInventory.tsx",
@@ -18567,7 +18522,7 @@
     },
     {
       "path": "library/ui/components/Pager/Pager.tsx",
-      "sha256": "0ac2d9f4c42a0c4a46142f915149608c63921931364ecb7e9d83f86303bedbdd"
+      "sha256": "86efdcee39e753b122b6ab22a1fc437d2ab7f5378ea4fe67870c283f8a192b6b"
     },
     {
       "path": "library/ui/components/PaginationDots/PaginationDots.module.css",
@@ -18944,6 +18899,10 @@
     {
       "path": "library/web-core/multiplayer-test/types.ts",
       "sha256": "e91be2bae1952da94196c8cb39fed34ec223a560bb982f9d98bb8f1fa14e4f6e"
+    },
+    {
+      "path": "library/web-core/pageWindow.ts",
+      "sha256": "d03754098ac71147f14c76947a56bbcfa34fc607964d7553eaf5f9e21a4321bf"
     },
     {
       "path": "library/web-core/status-copy.ts",
@@ -21817,21 +21776,6 @@
       "kind": "test:runtime"
     },
     {
-      "from": "library/shop/api/client.ts",
-      "to": "library/shop/api/endpoints.ts",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/shop/api/client.ts",
-      "to": "library/shop/api/endpoints.ts",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/shop/api/client.ts",
-      "to": "library/shop/api/endpoints.ts",
-      "kind": "test:runtime"
-    },
-    {
       "from": "library/shop/checkout/lib/currency.ts",
       "to": "library/shop/model/money.ts",
       "kind": "native:runtime"
@@ -21844,21 +21788,6 @@
     {
       "from": "library/shop/checkout/lib/currency.ts",
       "to": "library/shop/model/money.ts",
-      "kind": "test:runtime"
-    },
-    {
-      "from": "library/shop/discovery/freshness.ts",
-      "to": "library/shop/api/client.ts",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/shop/discovery/freshness.ts",
-      "to": "library/shop/api/client.ts",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/shop/discovery/freshness.ts",
-      "to": "library/shop/api/client.ts",
       "kind": "test:runtime"
     },
     {
@@ -56168,17 +56097,17 @@
     },
     {
       "from": "library/ui/apps/shop/ShopIndexNotice.tsx",
-      "to": "library/shop/discovery/freshness.ts",
+      "to": "library/shop/discovery/freshnessState.ts",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/apps/shop/ShopIndexNotice.tsx",
-      "to": "library/shop/discovery/freshness.ts",
+      "to": "library/shop/discovery/freshnessState.ts",
       "kind": "production:runtime"
     },
     {
       "from": "library/ui/apps/shop/ShopIndexNotice.tsx",
-      "to": "library/shop/discovery/freshness.ts",
+      "to": "library/shop/discovery/freshnessState.ts",
       "kind": "test:runtime"
     },
     {
@@ -69128,32 +69057,32 @@
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/shop/discovery/lib/pageWindow.ts",
+      "to": "library/ui/components/Pager/Pager.module.css",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/shop/discovery/lib/pageWindow.ts",
+      "to": "library/ui/components/Pager/Pager.module.css",
       "kind": "production:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/shop/discovery/lib/pageWindow.ts",
+      "to": "library/ui/components/Pager/Pager.module.css",
       "kind": "test:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/Pager.module.css",
+      "to": "library/web-core/pageWindow.ts",
       "kind": "native:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/Pager.module.css",
+      "to": "library/web-core/pageWindow.ts",
       "kind": "production:runtime"
     },
     {
       "from": "library/ui/components/Pager/Pager.tsx",
-      "to": "library/ui/components/Pager/Pager.module.css",
+      "to": "library/web-core/pageWindow.ts",
       "kind": "test:runtime"
     },
     {
@@ -73313,27 +73242,12 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/shop/api/client.ts",
-      "kind": "type"
-    },
-    {
-      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/shop/api/endpoints.ts",
-      "kind": "type"
-    },
-    {
-      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/shop/api/signer.ts",
-      "kind": "type"
-    },
-    {
-      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/checkout/lib/currency.ts",
       "kind": "type"
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/shop/discovery/freshness.ts",
+      "to": "library/shop/discovery/freshnessState.ts",
       "kind": "type"
     },
     {
@@ -73349,11 +73263,6 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/shop/discovery/lib/iconName.ts",
-      "kind": "type"
-    },
-    {
-      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/shop/discovery/lib/pageWindow.ts",
       "kind": "type"
     },
     {
@@ -77019,6 +76928,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/web-core/multiplayer-test/types.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/web-core/pageWindow.ts",
       "kind": "type"
     },
     {

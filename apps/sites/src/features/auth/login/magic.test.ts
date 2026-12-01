@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { claimMagicReturn, finishMagicSignIn, isConsumedSession, returnFromState, startMagicSignIn } from "./magic";
+import { claimMagicReturn, finishMagicSignIn, isConsumedSession, mobileSignInFromState, returnFromState, startMagicSignIn } from "./magic";
 import { signInKindFor } from "@/data/lib/auth/signin-kind";
 
 // A made-up account standing in for the wallet Magic holds, so its signatures can be checked for real.
@@ -92,6 +92,26 @@ describe("social sign-in through Magic", () => {
     expect(claimMagicReturn(null)).toBe(false);
   });
 
+  it("carries a mobile app's sign-in through the provider, and reads it back from the callback's state", async () => {
+    const mobile = { authRequestId: "123e4567-e89b-42d3-a456-426614174000", userId: "user-1", sessionId: null };
+    await startMagicSignIn("pk_example123", "apple", "/auth/mobile", mobile);
+    const customData = (sdk.state.loginWithRedirect[0] as { customData: string }).customData;
+    expect(JSON.parse(customData)).toMatchObject({
+      redirectTo: "/auth/mobile",
+      isMobileFlow: true,
+      authRequestId: mobile.authRequestId,
+      mobileUserId: "user-1",
+      mobileSessionId: null,
+    });
+    expect(mobileSignInFromState(btoa(JSON.stringify({ customData })))).toEqual(mobile);
+    // The provider asks which account on a phone, as upstream's mobile sign-in does.
+    expect((sdk.state.loginWithRedirect[0] as { loginHint?: string }).loginHint).toBe("");
+
+    await startMagicSignIn("pk_example123", "apple", "/shop");
+    const web = (sdk.state.loginWithRedirect[1] as { customData: string }).customData;
+    expect(mobileSignInFromState(btoa(JSON.stringify({ customData: web })))).toBeNull();
+  });
+
   it("recovers the return path from the callback's state, and nothing from a broken one", () => {
     const state = btoa(JSON.stringify({ customData: JSON.stringify({ redirectTo: "/shop?a=1" }) }));
     expect(returnFromState(state)).toBe("/shop?a=1");
@@ -120,6 +140,14 @@ describe("social sign-in through Magic", () => {
     expect(signInKindFor(SIGNER)).toBe("managed");
   });
 
+  it("signs the session for as long as it is asked to: the mobile app's three months", async () => {
+    const before = Date.now();
+    const identity = await finishMagicSignIn("pk_example123", 90 * 86_400_000);
+    const days = (new Date(identity.expiration).getTime() - before) / 86_400_000;
+    expect(days).toBeGreaterThan(89.99);
+    expect(days).toBeLessThan(90.01);
+  });
+
   it("uses Magic's existing session when it skipped the OAuth check, and fails without an account", async () => {
     sdk.state.redirectResult = async () => {
       throw Object.assign(new Error("User is already logged in"), { code: -32600 });
@@ -131,6 +159,27 @@ describe("social sign-in through Magic", () => {
     await expect(finishMagicSignIn("pk_example123")).rejects.toThrow("Could not connect to your account");
     // Magic holds a session even though nothing was signed: sign-out must still end it.
     expect(localStorage.getItem("dcl:auth:magic-session")).toBe("1");
+  });
+
+  it("refuses Magic's existing session for the mobile app's sign-in: only this return's own result counts", async () => {
+    sdk.state.redirectResult = async () => {
+      throw Object.assign(new Error("User is already logged in"), { code: -32600 });
+    };
+    await expect(finishMagicSignIn("pk_example123", 90 * 86_400_000, { requireRedirectResult: true })).rejects.toMatchObject({
+      code: -32600,
+    });
+    expect(sdk.calls.some((c) => c.method === "personal_sign")).toBe(false);
+  });
+
+  it("refuses, for the mobile app's sign-in, a return that brings no OAuth result of its own", async () => {
+    for (const result of [undefined, null, {}, { magic: {} }]) {
+      sdk.state.redirectResult = async () => result as never;
+      await expect(
+        finishMagicSignIn("pk_example123", 90 * 86_400_000, { requireRedirectResult: true }),
+        JSON.stringify(result),
+      ).rejects.toThrow("didn't complete");
+    }
+    expect(sdk.calls.some((c) => c.method === "eth_accounts" || c.method === "personal_sign")).toBe(false);
   });
 
   it("passes any other provider failure on, and recognises a consumed OAuth session", async () => {

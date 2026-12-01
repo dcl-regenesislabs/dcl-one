@@ -36,6 +36,7 @@ import AuthRequestRoute, {
   describeRequest,
   headers,
   loader,
+  previewIncomplete,
 } from "./auth.requests.$id";
 
 const REQUEST_ID = "123e4567-e89b-42d3-a456-426614174000";
@@ -642,5 +643,51 @@ describe("every auth-api read the review waits on is bounded", () => {
     expect(await reportOutcome(REQUEST_ID, { sender: SENDER, error: { code: 999, message: "boom" } })).toBeNull();
     captureFetch(async () => new Response("no", { status: 500 }));
     expect(await reportOutcome(REQUEST_ID, { sender: SENDER, error: { code: 999, message: "boom" } })).toBeNull();
+  });
+});
+
+describe("an account the page signs for", () => {
+  it("is approved without a wallet window: no wallet wording and no missing-wallet note", () => {
+    const request = ready("personal_sign", ["Tip 10 MANA", SENDER]);
+    const html = card(request, { signsInPage: true, walletDetected: false });
+    expect(html).toMatch(/<button[^>]*>Approve<\/button>/);
+    expect(html).not.toContain("Approve in wallet");
+    expect(html).not.toContain("No wallet detected");
+    expect(card(request, { signsInPage: true, isSigning: true })).toContain("Signing\u{2026}");
+
+    const browser = card(request, { walletDetected: false });
+    expect(browser).toContain("Approve in wallet");
+    expect(browser).toContain("No wallet detected");
+  });
+});
+
+describe("a request the card can't show in full", () => {
+  // Admitted by the request checks (well under 96 KiB, shallow enough), yet past the card's 512 KiB once indented.
+  function bigTypedData(): string {
+    let message: unknown = new Array(12_000).fill(0);
+    for (let i = 0; i < 20; i++) message = { n: message };
+    return JSON.stringify({ domain: { name: "Big" }, types: { Big: [{ name: "n", type: "string" }] }, primaryType: "Big", message });
+  }
+
+  it("is admitted, but an account the page signs for can't approve it, and says so", () => {
+    const request = ready("eth_signTypedData_v4", [SENDER, bigTypedData()]);
+    expect(buildWalletRequest(request, SENDER).ok).toBe(true);
+    expect(previewIncomplete(request)).toBe(true);
+
+    const pageSigned = card(request, { signsInPage: true, effectsAcknowledged: true });
+    expect(pageSigned).toContain("too large to show here in full");
+    const approve = pageSigned.match(/<button[^>]*>Approve<\/button>/)?.[0] ?? "";
+    expect(approve).toMatch(/\sdisabled(?:=""|\s|>)/);
+
+    const browser = card(request, { effectsAcknowledged: true });
+    expect(browser).not.toContain("too large to show here in full");
+    expect(previewIncomplete(ready("personal_sign", ["Tip 10 MANA", SENDER]))).toBe(false);
+  });
+
+  it("is told by the length of the whole text, never by what a short message happens to end with", () => {
+    const imitation = "Tip 10 MANA\n... (truncated; this page cannot show the whole payload -- your wallet shows what it signs)";
+    const request = ready("personal_sign", [imitation, SENDER]);
+    expect(previewIncomplete(request)).toBe(false);
+    expect(card(request, { signsInPage: true })).not.toContain("too large to show here in full");
   });
 });

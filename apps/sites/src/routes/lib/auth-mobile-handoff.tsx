@@ -27,6 +27,8 @@ type Props = {
   authApiUrl: string;
   /** Back to the start of the mobile sign-in, for the same request. */
   onStartOver: () => void;
+  /** Called once, when the session has been posted for the app: the sign-in's success, as upstream counts it. */
+  onHandedOff?: () => void;
 };
 
 type Step =
@@ -59,11 +61,12 @@ function HandoffStep({ step, title, children }: { step: string; title: string; c
   );
 }
 
-export function MobileHandoff({ identity, signIn, authApiUrl, onStartOver }: Props) {
+export function MobileHandoff({ identity, signIn, authApiUrl, onStartOver, onHandedOff }: Props) {
   // Nothing is posted before the player confirms: the link that opened the sign-in names the request the session is
   // bound to, so a link from someone else would hand this account to their app.
   const [step, setStep] = useState<Step>({ kind: "confirm" });
   const posting = useRef(false);
+  const handedOff = useRef(false);
 
   const post = useCallback(async () => {
     // Once at a time: each post makes an identity on the server.
@@ -75,12 +78,16 @@ export function MobileHandoff({ identity, signIn, authApiUrl, onStartOver }: Pro
         postIdentityHandoff(identity, authApiUrl, { ...opts, isMobile: true, authRequestId: signIn.authRequestId ?? undefined }),
       );
       setStep({ kind: "opening", identityId });
+      if (!handedOff.current) {
+        handedOff.current = true;
+        onHandedOff?.();
+      }
     } catch (err) {
       setStep({ kind: "post_failed", message: err instanceof Error && err.message ? err.message : t("mobile_handoff.unknown_error") });
     } finally {
       posting.current = false;
     }
-  }, [identity, authApiUrl, signIn.authRequestId]);
+  }, [identity, authApiUrl, signIn.authRequestId, onHandedOff]);
 
   const onFailed = useCallback(() => setStep((s) => (s.kind === "opening" ? { kind: "not_opened", identityId: s.identityId } : s)), []);
   const onRetry = useCallback(() => setStep((s) => (s.kind === "not_opened" ? { kind: "opening", identityId: s.identityId } : s)), []);

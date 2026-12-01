@@ -4,7 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recoverMessageAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 
-import { claimMagicReturn, finishMagicSignIn, isConsumedSession, mobileSignInFromState, returnFromState, startMagicSignIn } from "./magic";
+import {
+  claimMagicReturn,
+  finishMagicSignIn,
+  isConsumedSession,
+  mobileSignInFromState,
+  returnFromState,
+  socialMethodFromState,
+  startMagicSignIn,
+} from "./magic";
 import { signInKindFor } from "@/data/lib/auth/signin-kind";
 
 // A made-up account standing in for the wallet Magic holds, so its signatures can be checked for real.
@@ -72,7 +80,11 @@ describe("social sign-in through Magic", () => {
     const nonce = sessionStorage.getItem("dcl:auth:magic-return");
     expect(nonce).toMatch(/^[0-9a-f]{32}$/);
     expect(sdk.state.loginWithRedirect).toEqual([
-      { provider: "twitter", redirectURI: `${window.location.origin}/auth/callback`, customData: JSON.stringify({ redirectTo: "/shop?a=1", nonce }) },
+      {
+        provider: "twitter",
+        redirectURI: `${window.location.origin}/auth/callback`,
+        customData: JSON.stringify({ redirectTo: "/shop?a=1", nonce, loginMethod: "x" }),
+      },
     ]);
   });
 
@@ -110,6 +122,16 @@ describe("social sign-in through Magic", () => {
     await startMagicSignIn("pk_example123", "apple", "/shop");
     const web = (sdk.state.loginWithRedirect[1] as { customData: string }).customData;
     expect(mobileSignInFromState(btoa(JSON.stringify({ customData: web })))).toBeNull();
+  });
+
+  it("recovers the social method the sign-in started with, and only a social option", async () => {
+    await startMagicSignIn("pk_example123", "discord", "/shop");
+    const customData = (sdk.state.loginWithRedirect[0] as { customData: string }).customData;
+    expect(socialMethodFromState(btoa(JSON.stringify({ customData })))).toBe("discord");
+    const forged = (loginMethod: unknown) => btoa(JSON.stringify({ customData: JSON.stringify({ loginMethod }) }));
+    expect(socialMethodFromState(forged("metamask"))).toBeNull();
+    expect(socialMethodFromState(forged({ name: "google" }))).toBeNull();
+    expect(socialMethodFromState(null)).toBeNull();
   });
 
   it("recovers the return path from the callback's state, and nothing from a broken one", () => {

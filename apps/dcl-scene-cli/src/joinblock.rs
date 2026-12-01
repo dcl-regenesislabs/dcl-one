@@ -832,12 +832,12 @@ mod tests {
         crate::set_test_env("DCL_SCENE_CLI_WORLD_BASE", "https://worlds.example");
         let plain = web_join_url(
             "https://example.org/play",
-            "http://10.1.2.20:5600",
+            "http://192.0.2.20:5600",
             (52, -68),
         );
         let named = web_join_url(
             "https://example.org/play?portables=other.dcl.eth",
-            "http://10.1.2.20:5600",
+            "http://192.0.2.20:5600",
             (52, -68),
         );
         crate::remove_test_env("DCL_SCENE_CLI_WORLD_BASE");

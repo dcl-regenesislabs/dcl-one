@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { BackpackPage } from '../../features/backpack/BackpackPage'
+import styles from '../../features/backpack/BackpackPage.module.css'
 import { fakeProfileState, fakeSession } from '../harness'
 
 function renderBackpack(over: Record<string, unknown> = {}) {
@@ -120,6 +121,41 @@ describe('backpack outfits', () => {
     renderOutfits(10)
     expect(screen.getAllByRole('button', { name: /^Save outfit in slot/ })).toHaveLength(10)
     expect(screen.queryByText('Unlock 5 more Outfit slots by getting a NAME!')).toBeNull()
+  })
+})
+
+describe('the saved outfits prompt to save', () => {
+  const grey = { color: { r: 0.5, g: 0.5, b: 0.5, a: 1 } }
+  const outfit = { bodyShape: '', eyes: grey, hair: grey, skin: grey, wearables: [], forceRender: [] }
+  const prompting = () =>
+    screen.getAllByRole('button', { name: /^Save outfit in slot/ }).filter((b) => b.classList.contains(styles.outfitFirstEmpty))
+
+  const renderOutfits = (outfits: { slot: number; outfit: typeof outfit }[]) => {
+    const s = fakeSession()
+    const backpack = { ...s.backpack, open: true, outfitSlots: 10, outfitsLoaded: true, outfits }
+    render(<BackpackPage backpack={backpack} emotes={s.emotes} profile={fakeProfileState()} onNavigate={vi.fn()} setEngineViewport={vi.fn()} />)
+    fireEvent.click(screen.getByRole('tab', { name: /saved outfits/i }))
+  }
+
+  describe('when no slot holds an outfit', () => {
+    it('should show the prompt on the first slot only', () => {
+      renderOutfits([])
+      expect(prompting().map((b) => b.getAttribute('aria-label'))).toEqual(['Save outfit in slot 1'])
+    })
+  })
+
+  describe('when a slot holds an outfit', () => {
+    it('should show the prompt on no slot', () => {
+      renderOutfits([{ slot: 2, outfit }])
+      expect(prompting()).toEqual([])
+    })
+  })
+
+  describe('when only a second-row slot holds an outfit', () => {
+    it('should show the prompt on no slot', () => {
+      renderOutfits([{ slot: 7, outfit }])
+      expect(prompting()).toEqual([])
+    })
   })
 })
 

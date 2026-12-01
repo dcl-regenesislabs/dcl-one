@@ -44,7 +44,12 @@ export function takeResumeIntent<T extends ResumeIntent["type"]>(type: T, now: n
     return null;
   }
   if (!parsed || parsed.type !== type || typeof parsed.at !== "number" || now - parsed.at > MAX_AGE_MS) return null;
-  if (parsed.type === "item-buy" && (typeof parsed.path !== "string" || !parsed.path.startsWith("/") || parsed.path.startsWith("//") || parsed.path.startsWith("/\\"))) return null;
+  if (parsed.type === "item-buy" && !isSameOriginPath(parsed.path)) return null;
   const intent: ResumeIntent = parsed.type === "cart-checkout" ? { type: "cart-checkout" } : { type: "item-buy", path: parsed.path };
   return intent as Extract<ResumeIntent, { type: T }>;
+}
+
+// The URL parser drops tabs and newlines and reads a backslash as "/", so "/\t/host" and "/\\host" both leave the origin.
+function isSameOriginPath(path: unknown): path is string {
+  return typeof path === "string" && path.startsWith("/") && !/^\/[/\\]/.test(path) && !/[\t\n\r]/.test(path);
 }

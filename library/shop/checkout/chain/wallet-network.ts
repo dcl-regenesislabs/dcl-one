@@ -6,7 +6,7 @@
 
 import { CHAIN, chainLabel } from "../../model/chain";
 
-type WalletRequests = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
+export type WalletRequests = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
 
 export const USER_REJECTED = 4001;
 const UNKNOWN_CHAIN = 4902;
@@ -78,4 +78,16 @@ export function isWalletUnauthorizedError(e: unknown, depth = 0): boolean {
   if (err.code === -32006 || err.code === 4100) return true;
   if (err.data?.httpStatus === 401) return true;
   return isWalletUnauthorizedError(err.error, depth + 1) || isWalletUnauthorizedError(err.cause, depth + 1);
+}
+
+/**
+ * What an account is by the bytecode a node read for it: `eoa` only for exactly `0x`, `contract` for one or more whole bytes
+ * of hex, and `unknown` for anything else (a failed read, half a byte, not hex at all). Every reader of an account's kind
+ * goes through this one classification, so an answer is never a contract in one place and inconclusive in another.
+ * An EIP-7702 delegated account (`0xef0100` and an address) is a contract here, on purpose: its sends may run through its
+ * delegate as a call to itself, so it is followed as a smart wallet is (fails safe), never kept by a call it may not carry.
+ */
+export function accountCodeKind(code: unknown): "eoa" | "contract" | "unknown" {
+  if (code === "0x") return "eoa";
+  return typeof code === "string" && /^0x(?:[0-9a-fA-F]{2})+$/.test(code) ? "contract" : "unknown";
 }

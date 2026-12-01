@@ -1,4 +1,4 @@
-// from: shop@94584a5c:app/src/lib/api.ts (fetchMyAssets, fetchOwnedToken, fetchUserSales, toMyAsset);
+// from: shop@94584a5c:app/src/lib/api.ts (fetchMyAssets, fetchOwnedToken, toMyAsset);
 //       marketplace@f3956826:webapp/src/modules/vendor/decentraland/{account,analytics,bid,marketplace,rankings,sale,order}/api.ts
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 //
@@ -180,17 +180,6 @@ export function toSaleRecord(s: Sale): SaleRecord {
     type: s.type,
     chainId: s.chainId,
   };
-}
-
-/** Upstream `fetchUserSales`: an account's sales as seller or buyer, newest first. */
-export async function fetchUserSales(
-  client: ShopClient,
-  address: string,
-  opts: { role?: "seller" | "buyer"; first?: number; skip?: number } = {},
-): Promise<{ items: SaleRecord[]; total: number }> {
-  const role = opts.role ?? "seller";
-  const res = await client.market.sales({ [role]: address.toLowerCase(), first: opts.first ?? 24, skip: opts.skip ?? 0, sortBy: "recently_sold" });
-  return { items: res.data.map(toSaleRecord), total: res.total };
 }
 
 /** marketplace FETCH_SALES: sales of an asset, a contract or an account. */

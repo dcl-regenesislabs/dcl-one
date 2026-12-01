@@ -174,6 +174,10 @@ pub enum GraphQueryError {
     Transient(String),
     #[error("{0}")]
     Invalid(String),
+    /// The subgraph answered, with GraphQL `errors`: it refused the query
+    /// (a block it does not serve, say), as opposed to not answering.
+    #[error("{0}")]
+    Refused(String),
 }
 
 /// Retains the transport/response distinction for durable retry queues.
@@ -230,7 +234,7 @@ pub async fn graph_query_classified(
             "unknown"
         };
         subgraph_error(label, kind);
-        return Err(GraphQueryError::Invalid(format!(
+        return Err(GraphQueryError::Refused(format!(
             "subgraph errors: {errors}"
         )));
     }

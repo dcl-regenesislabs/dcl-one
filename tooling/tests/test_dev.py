@@ -531,13 +531,20 @@ class DevTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=False), patch.object(dev, 'AVATAR_RENDER_BIN', self.state / 'missing'):
             os.environ.pop('FOUNDATION_DEV_AVATAR_RENDER_BIN', None)
             env = dev.runtime_env({**self.config, 'profile': 'mirror'})
+            processes = dev.project(self.config)['processes']
         self.assertNotIn('PROFILE_IMAGES_RENDER_ENABLED', env)
+        self.assertNotIn('profile-images', processes, 'no worker without a renderer')
         self.assertEqual(env['PROFILE_IMAGES_ORIGIN_URL'], 'https://profile-images.decentraland.org')
         renderer = self.state / 'avatar_render'
         renderer.write_text('#!/bin/sh\n')
         renderer.chmod(0o755)
         with patch.dict(os.environ, {'FOUNDATION_DEV_AVATAR_RENDER_BIN': str(renderer)}):
             env = dev.runtime_env({**self.config, 'profile': 'mirror'})
+            processes = dev.project(self.config)['processes']
+        # The API starts no renderer: it is told a worker runs, and the stack runs one.
+        self.assertIn('profile-images', processes)
+        self.assertEqual(processes['profile-images']['depends_on']['api-build'],
+                         {'condition': 'process_completed_successfully'})
         self.assertEqual(env['PROFILE_IMAGES_RENDER_ENABLED'], 'true')
         self.assertEqual(env['PROFILE_IMAGES_RENDERER'], 'bevy')
         self.assertEqual(env['PROFILE_IMAGES_AVATAR_RENDER_BIN'], str(renderer))

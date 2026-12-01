@@ -220,7 +220,7 @@ import { ExplorerUi } from "@dcl/sdk/ecs";
 openExplorerUi({ ui: ExplorerUi.EU_MAP });
 ```
 
-`ExplorerUi` enum values (imported from `@dcl/sdk/ecs`): `EU_SETTINGS` (0), `EU_MAP` (1), `EU_BACKPACK` (2), `EU_CAMERA_REEL` (3), `EU_COMMUNITIES` (4), `EU_PLACES` (5), `EU_EVENTS` (6). The enum is shared between `openExplorerUi` and `ExplorerUiEventsResult` -- no casts needed when comparing.
+`ExplorerUi` enum values (imported from `@dcl/sdk/ecs`): `EU_SETTINGS` (0), `EU_MAP` (1), `EU_BACKPACK` (2), `EU_CAMERA_REEL` (3), `EU_COMMUNITIES` (4), `EU_PLACES` (5), `EU_EVENTS` (6), `EU_ITEM_PURCHASE` (7, the purchase confirmation for one item: pass `itemPurchase: { urn }`), `EU_SHOP` (8, the in-game shop on its overview), `EU_SHOP_NAMES` (9, the shop on its Names section, where a NAME is claimed). A client without a panel answers `REJECTED_FEATURE_DISABLED` in `openResult`. Opening a panel uses up the player action that opened it: a later `openExplorerUi`, signature request or `copyToClipboard` needs a new click or key press. The enum is shared between `openExplorerUi` and `ExplorerUiEventsResult` -- no casts needed when comparing.
 
 ### ExplorerUiEventsResult -- Observe Panel Open/Close
 

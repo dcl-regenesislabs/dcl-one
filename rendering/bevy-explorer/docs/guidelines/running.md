@@ -449,6 +449,15 @@ State, in every build:
   `closed` event is still to come; such a scene's next request is `WAS_ALREADY_OPEN`). No price,
   balance, wallet or scene-written text appears. `/item_purchase_cancel` drops the request in flight: an open one reports
   `Dismissed` to its scene, and the HUD's confirmation stays up with its later reports ignored.
+- `/explorer_ui_state`: the menu pages scenes open (`openExplorerUi` with a fullscreen panel) as
+  JSON, the Scene-opened menu pages debug section's source: `open` (the menu page the HUD reports,
+  `Shop` included), `keyListeners` (HUDs taking the key actions that open the other pages; with
+  none, those pages are answered `REJECTED_FEATURE_DISABLED`) and `shopListeners` (HUDs
+  subscribed to Shop requests; with none, `EU_SHOP` and `EU_SHOP_NAMES` are answered
+  `REJECTED_FEATURE_DISABLED`), `pending` (the request the HUD has
+  been asked for and has not shown or refused: `ui`, `scene`, `requestId`), `tracked` (the same
+  for the page a scene opened that is still showing, whose `closed` event is owed) and `last`
+  (the last request answered, with its `verdict`).
 - `/home_state`: the home as JSON, the Home debug section's source: `account` (the signed-in
   wallet address, the key of its home; `null` before sign-in and for a guest with no account),
   `pinned` (that account's home as

@@ -143,7 +143,7 @@ function PayoutRows({
         <TransactionLink url={payout.tx_url} />
       </div>
       {open &&
-        payout.places.map(({ place, status, amount_usdc, tx_url }, index) => (
+        payout.places.map(({ place, status, amount_usdc }, index) => (
           <div
             key={place.id}
             className={styles.placeRow}
@@ -185,7 +185,7 @@ function PayoutRows({
             <StatusPill status={status} />
             <span role="cell" />
             <Usdc amount={amount_usdc} />
-            <TransactionLink url={payout.tx_url ? null : tx_url} />
+            <span role="cell" />
           </div>
         ))}
     </>

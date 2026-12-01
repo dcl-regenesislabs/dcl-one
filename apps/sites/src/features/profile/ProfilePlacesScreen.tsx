@@ -19,6 +19,7 @@ import { track } from "@/core/lib/telemetry/track";
 import { useAuth } from "@/data/lib/auth/index";
 import { shortAddress } from "@/data/lib/catalyst/format/address";
 import { sceneJumpUrl, worldJumpUrl } from "@/data/lib/catalyst/places/presence";
+import { placeHref } from "@/data/lib/catalyst/places/place-path";
 import { placeLocation, type ProfilePlace } from "@/data/lib/catalyst/places/profile-places";
 import { normalizeAddress, type ProfileVM } from "@/data/lib/catalyst/social/profile";
 import { openSignIn } from "../components/auth/signin-store";
@@ -158,7 +159,7 @@ export function ProfilePlacesScreen({ profile, profileReady, own, tabs, onTab, s
         id: place.id,
         title: place.title,
         image: place.image,
-        href: `/places/${encodeURIComponent(place.id)}`,
+        href: placeHref({ id: place.id, world: place.world, world_name: place.worldName ?? null }),
         creator: showFavorites ? ownerOf(place) : self,
         coords: location,
         jumpHref: launchUrl,

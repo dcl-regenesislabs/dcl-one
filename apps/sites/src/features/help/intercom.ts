@@ -89,7 +89,7 @@ export function showIntercom(): boolean {
 }
 
 /** Enable chat only after the workspace accepts this visitor's session. */
-export function useIntercom(appId: string, settings: IntercomSettings, wallet?: string | null): boolean {
+export function useIntercom(appId: string, settings: IntercomSettings, wallet?: string | null) {
   const { alignment } = settings;
   const session = useMemo(
     () => ({ app_id: appId, alignment, ...(wallet ? { Wallet: wallet } : {}) }),
@@ -117,5 +117,12 @@ export function useIntercom(appId: string, settings: IntercomSettings, wallet?: 
       client()?.("shutdown");
     };
   }, [session]);
-  return readySession === session;
+  const chatAvailable = readySession === session;
+  const openMessenger = () => {
+    if (!chatAvailable) return false;
+    if (showIntercom()) return true;
+    setReadySession(null);
+    return false;
+  };
+  return { chatAvailable, openMessenger };
 }

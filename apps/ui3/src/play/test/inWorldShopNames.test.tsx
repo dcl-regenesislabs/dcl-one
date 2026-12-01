@@ -544,3 +544,39 @@ describe('the in-world Shop’s Names', () => {
     expect(toldTag(props)).toEqual({ name: NAMETAG_PLACEHOLDER, claimed: true, color: SILVER })
   })
 })
+
+// A scene opens the Shop on a section with openExplorerUi (EU_SHOP, EU_SHOP_NAMES): the session hands the
+// request to the Shop it opens.
+describe('the in-world Shop a scene asked for', () => {
+  it('opens on Names, on the NAME to claim', () => {
+    serve()
+    renderShop({ shop: { open: true, toggle: vi.fn(), request: { kind: 'shopRequest', id: 1, section: 'names' } } })
+    expect(screen.getByRole('tab', { name: 'Names' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('textbox', { name: 'Your NAME' })).toHaveValue('')
+    expect(claim()).toBeTruthy()
+  })
+
+  it('opens on the Shop’s home for the overview', () => {
+    serve()
+    renderShop({ shop: { open: true, toggle: vi.fn(), request: { kind: 'shopRequest', id: 1, section: 'overview' } } })
+    expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('opens a Shop left on another section on the section asked for', async () => {
+    serve()
+    const { rerender } = renderShop()
+    await userEvent.click(screen.getByRole('tab', { name: 'Emotes' }))
+    rerender({ shop: { open: false, toggle: vi.fn() } })
+    rerender({ shop: { open: true, toggle: vi.fn(), request: { kind: 'shopRequest', id: 2, section: 'names' } } })
+    expect(screen.getByRole('tab', { name: 'Names' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('keeps the section the player moved to while the request stands', async () => {
+    serve()
+    const request = { kind: 'shopRequest', id: 3, section: 'names' } as const
+    const { rerender } = renderShop({ shop: { open: true, toggle: vi.fn(), request } })
+    await userEvent.click(screen.getByRole('tab', { name: 'Wearables' }))
+    rerender({ shop: { open: true, toggle: vi.fn(), request } })
+    expect(screen.getByRole('tab', { name: 'Wearables' })).toHaveAttribute('aria-selected', 'true')
+  })
+})

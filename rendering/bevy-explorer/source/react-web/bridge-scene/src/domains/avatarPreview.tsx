@@ -47,9 +47,10 @@ const PODIUM_LAYERS = [
 ]
 // Camera framing per focus for the 960×960 preview frame (avatar at 2× scale): the visible height
 // (orthographic) and the height it's centred on, measured against the reference: whole body with the
-// feet at 91% of the frame, head zoomed 2.5× with the eyes at 38%.
+// eyes 200px above the screen's middle and the feet 385px below it on a 1080-high canvas, head zoomed
+// 2.5× with the eyes at 38%.
 const FRAMING: Record<PreviewFocus, { range: number; centerY: number }> = {
-  body: { range: 6.25, centerY: 2.54 },
+  body: { range: 5.6, centerY: 1.87 },
   head: { range: 2.5, centerY: 3.1 },
   top: { range: 3.96, centerY: 2.8 },
   bottom: { range: 3.96, centerY: 1.15 },

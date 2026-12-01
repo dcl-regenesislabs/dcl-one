@@ -9,6 +9,7 @@
 // additionally drops responses for ids it no longer waits on.
 import { BevyApi } from '../bevy-api'
 import type { Ctx } from '../bridge'
+import { menuTheEngineKnows } from './shopRequest'
 
 export function registerBindings(ctx: Ctx): void {
   const pushBindings = async (): Promise<void> => {
@@ -32,7 +33,7 @@ export function registerBindings(ctx: Ctx): void {
   // HUD focus relay: fire-and-forget, latest state wins (the engine reserves/releases
   // idempotently, so replays are harmless).
   ctx.on('uiFocus', (msg) => {
-    void BevyApi.setUiFocus({ ui: msg.ui, text: msg.text, scroll: msg.scroll, covered: msg.covered, menu: msg.menu })
+    void BevyApi.setUiFocus({ ui: msg.ui, text: msg.text, scroll: msg.scroll, covered: msg.covered, menu: menuTheEngineKnows(msg.menu) })
   })
 
   // The area the React HUD occupies, measured by the page (lib/hudInset.ts).

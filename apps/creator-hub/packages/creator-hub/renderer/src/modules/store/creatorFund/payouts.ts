@@ -7,10 +7,9 @@ export type PayoutPlace = {
   place: CreatorFundPlace;
   status: PayoutStatus;
   amount_usdc: number | null;
-  tx_url: string | null;
 };
 
-/** A closed cycle's payout; `amount_usdc` is `null` until a place is paid, `tx_url` set when all share one. */
+/** A closed cycle's payout; `amount_usdc` is `null` until a place is paid, `tx_url` the first safe paid link. */
 export type CyclePayout = {
   cycle: Cycle;
   status: PayoutStatus;
@@ -41,8 +40,8 @@ const placeStatus = (cycle: Cycle, place: CreatorFundPlace): PayoutStatus => {
 
 /**
  * A closed cycle's payout from its place cards: a place is paid once a payment is recorded, and
- * not eligible when the leaderboard, published after every payment, went out without one. A
- * transaction link is kept only when it is an https Etherscan or Polygonscan page.
+ * not eligible when the leaderboard, published after every payment, went out without one. The
+ * cycle links the first paid transaction that is an https Etherscan or Polygonscan page.
  * @returns `null` when none of the places was in the program.
  */
 export function cyclePayout(cycle: Cycle, cards: CreatorFundPlace[]): CyclePayout | null {
@@ -52,13 +51,9 @@ export function cyclePayout(cycle: Cycle, cards: CreatorFundPlace[]): CyclePayou
       place: card,
       status: placeStatus(cycle, card),
       amount_usdc: card.payout?.amount_usdc ?? null,
-      tx_url: explorerUrl(card.payout?.tx_url),
     }));
   if (places.length === 0) return null;
   const statuses = new Set(places.map(entry => entry.status));
-  const txUrls = new Set(
-    places.filter(entry => entry.status === 'paid').map(entry => entry.tx_url),
-  );
   const cents = places.reduce((sum, entry) => sum + Math.round((entry.amount_usdc ?? 0) * 100), 0);
   let status: PayoutStatus = 'not_eligible';
   if (statuses.has('processing')) status = 'processing';
@@ -67,7 +62,7 @@ export function cyclePayout(cycle: Cycle, cards: CreatorFundPlace[]): CyclePayou
     cycle,
     status,
     amount_usdc: statuses.has('paid') ? cents / 100 : null,
-    tx_url: txUrls.size === 1 ? ([...txUrls][0] ?? null) : null,
+    tx_url: places.map(entry => explorerUrl(entry.place.payout?.tx_url)).find(Boolean) ?? null,
     places,
   };
 }

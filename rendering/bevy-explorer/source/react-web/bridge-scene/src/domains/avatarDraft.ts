@@ -126,7 +126,7 @@ async function fittingLook(look: AvatarLook): Promise<AvatarLook> {
 
 // sendEquipped (./wearables) is passed in: it reads this module, so importing it here would be a cycle.
 export function registerAvatarDraft(ctx: Ctx, sendEquipped: () => Promise<void>): void {
-  ctx.on('commitAvatar', async () => {
+  ctx.on('commitAvatar', async (msg) => {
     checkDraftAccount()
     const edited = draft
     if (edited == null || deployed == null || getPlayer() == null) return
@@ -151,6 +151,7 @@ export function registerAvatarDraft(ctx: Ctx, sendEquipped: () => Promise<void>)
         committedClose = close
         deployed = look
         for (const id of submitted.keys()) if (id <= close) submitted.delete(id)
+        if (msg.source != null) ctx.send({ kind: 'avatarSaved', source: msg.source })
       }
       if (draft && sameLook(draft, edited)) draft = null
       if (look.wearables.length !== edited.wearables.length) {

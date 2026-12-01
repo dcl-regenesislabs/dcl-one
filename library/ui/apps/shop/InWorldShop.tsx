@@ -49,6 +49,7 @@ import { Button, EmptyState, MaskIcon, ScrollThumb, ShopCardSkeleton, Spinner } 
 import { CreditsPill, EmoteControls, ManaPill, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopFilters, ShopHome, ShopNameCard, ShopNames, pressedWith, type PressedWith, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
 import styles from './InWorldShop.module.css'
 import { inShell } from '@explorer-core/lib/shell'
+import { trackShop } from '@explorer-core/features/shop/commerceAnalytics'
 
 type Section = 'all' | 'wearables' | 'emotes' | 'names'
 const SECTIONS: TabItem<Section>[] = [
@@ -113,7 +114,7 @@ async function openOnWeb(item: CatalogItem): Promise<void> {
 }
 
 /** Opens a page of the web Shop in the browser, once the player agrees to leave (a resale is the Marketplace's). */
-async function openWebShop(url: string | null, where: 'Shop' | 'Marketplace' = 'Shop'): Promise<void> {
+async function openWebShop(url: string | null, where: 'Shop' | 'Marketplace' = 'Shop', onContinue?: () => void): Promise<void> {
   if (url == null) return
   const go = await showConfirm({
     title: `You will be redirected to the web ${where}`,
@@ -127,7 +128,10 @@ async function openWebShop(url: string | null, where: 'Shop' | 'Marketplace' = '
     confirmLabel: 'CONTINUE',
     cancelLabel: 'CANCEL'
   })
-  if (go) window.open(url, '_blank', 'noopener')
+  if (go) {
+    onContinue?.()
+    window.open(url, '_blank', 'noopener')
+  }
 }
 
 export default function InWorldShop({ shop, profile, onNavigate, setEngineViewport, equipped, preview, focus, stage, nametag, emote, rotate, zoom, noEngine = false, emoteTryOn = !noEngine }: InWorldShopProps): React.JSX.Element | null {
@@ -202,6 +206,41 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   const flagsKnown = creatorSalesFlag !== undefined && accessKnown
   const creatorSales = creatorSalesFlag ?? false
   const grid = useShopCatalogue(filters, page, { creatorSales, marketplace: marketplaceFlag, enabled: shop.open && flagsKnown && isCatalogue(section) })
+  const viewedPage = useRef<Section | null>(null)
+  useEffect(() => {
+    if (shop.open && viewedPage.current !== section) trackShop('Shop Viewed Page', { page: section === 'all' ? 'overview' : section })
+    viewedPage.current = shop.open ? section : null
+  }, [shop.open, section])
+  const browseReport = useRef<{ kind: CatalogueKind; search: string; filters: string } | null>(null)
+  useEffect(() => {
+    if (!shop.open) {
+      browseReport.current = null
+      return
+    }
+    if (!isCatalogue(section) || page !== 0 || !flagsKnown || grid.isPlaceholderData || grid.data == null) return
+    const fields = {
+      category: filters.kind,
+      sub_category: filters.category,
+      rarities: filters.rarities,
+      min_price_credits: filters.minCredits,
+      max_price_credits: filters.maxCredits,
+      status: statusOf(filters),
+      smart: filters.smart,
+      deals: filters.deals,
+      sort: filters.sort
+    }
+    const key = JSON.stringify(fields)
+    const previous = browseReport.current
+    browseReport.current = { kind: filters.kind, search: filters.search, filters: key }
+    if (filters.search && (previous?.search !== filters.search || previous.kind !== filters.kind)) {
+      trackShop('Shop Searched', { result_count: grid.data.total })
+    }
+    const changed = filters.category !== 'all' || fields.rarities.length > 0 || fields.min_price_credits != null ||
+      fields.max_price_credits != null || filters.status != null || fields.smart || fields.deals || fields.sort !== 'newest'
+    if (!filters.search && previous?.filters !== key && (changed || previous?.kind === filters.kind)) {
+      trackShop('Shop Applied Filter', { filters: fields, result_count: grid.data.total })
+    }
+  }, [shop.open, section, page, flagsKnown, grid.isPlaceholderData, grid.data, filters])
   // RESALE NAME is the Marketplace's: without it the section stays on UNIQUE NAME and the resale feed is never read.
   const namesTab: ShopNamesTab = marketplaceFlag ? nameTab : 'unique'
   const nameCheck = useNameCheck(nameDraft, shop.open && section === 'names' && namesTab === 'unique')
@@ -436,8 +475,11 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   // busy with another purchase for (open, or still opening) goes nowhere: that purchase's dialog is what the
   // buyer sees, as for every BUY, CHECKOUT and CLAIM NAME below.
   const buy = (item: CatalogItem, input: PressedWith): void => {
-    if (purchase.available) void purchase.buy(item, input).then((opening) => (opening === 'unavailable' ? openOnWeb(item) : undefined))
-    else void openOnWeb(item)
+    const fallback = () => openWebShop(webShopUrl(item), 'Shop', () => {
+      if (inShell) trackShop('credits_buy_fallback_web', { reason: 'checkout_unavailable', source: 'shop' })
+    })
+    if (purchase.available) void purchase.buy(item, input).then((opening) => (opening === 'unavailable' ? fallback() : undefined))
+    else void fallback()
   }
   // The cart is bought where purchases run (the web shell); elsewhere ADD TO CART stays off.
   const addToCart = (item: CatalogItem): (() => void) | undefined => {
@@ -445,7 +487,9 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     if (input == null || !inWorldCart.canAdd(input)) return undefined
     return () => {
       void inWorldCart.add(input).then((added) => {
-        if (added) setToast((n) => n + 1)
+        if (!added) return
+        setToast((n) => n + 1)
+        trackShop('Shop Added To Cart', { source: 'item_detail', cart_size: cartUnits(inWorldCart.getSnapshot()) })
       })
     }
   }
@@ -613,6 +657,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                 onClick={() => {
                   // The cart says what was added: the toast goes as it opens.
                   setToast(0)
+                  if (!cartOpen) trackShop('shop_cart_opened', { source: 'shop', cart_size: cartUnits(cart) })
                   setCartOpen((o) => !o)
                 }}
               >
@@ -641,7 +686,9 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                   }}
                   onRemove={(key) => {
                     const [contract, itemId] = key.split(':')
-                    void inWorldCart.remove({ contract, itemId })
+                    void inWorldCart.remove({ contract, itemId }).then((removed) => {
+                      if (removed) trackShop('Shop Removed From Cart', { cart_size: cartUnits(inWorldCart.getSnapshot()) })
+                    })
                   }}
                   onCheckout={checkout}
                 />

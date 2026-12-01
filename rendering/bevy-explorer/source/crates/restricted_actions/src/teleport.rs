@@ -7,6 +7,7 @@ use bevy::{
 };
 use common::{
     rpc::{RpcCall, RpcCallEvent, RpcResultSender},
+    runtime_analytics::{RuntimeAnalytics, TravelTiming},
     structs::{AvatarDynamicState, PermissionType, PrimaryUser, ReturnedToWorld, SpawnPoint},
 };
 use comms::global_crdt::ForeignPlayer;
@@ -162,11 +163,12 @@ pub fn teleport_player(
             continue;
         };
 
+        let travel = TravelTiming::from_position(transform.translation);
         transform.translation.x = to.x as f32 * 16.0 + 8.0;
         transform.translation.z = -to.y as f32 * 16.0 - 8.0;
         dynamic_state.velocity = Vec3::ZERO;
         if let Ok(mut commands) = commands.get_entity(ent) {
-            commands.try_insert(OutOfWorld { spawn_point });
+            commands.try_insert((OutOfWorld { spawn_point }, travel));
         }
 
         debug!("teleport -> none");
@@ -212,6 +214,7 @@ fn default_spawn_points(spawn_points: &[SpawnPoint]) -> Vec<&SpawnPoint> {
 fn end_landing(commands: &mut Commands, player: Entity, out_of_world: &OutOfWorld, found: bool) {
     let mut player = commands.entity(player);
     player.remove::<OutOfWorld>();
+    player.remove::<TravelTiming>();
     if let Some(name) = &out_of_world.spawn_point {
         player.insert(LastNamedLanding {
             name: name.clone(),
@@ -230,15 +233,19 @@ pub(crate) fn handle_out_of_world(
         ),
         With<SceneHash>,
     >,
-    mut player: Query<(Entity, &mut Transform, &OutOfWorld), With<PrimaryUser>>,
+    mut player: Query<
+        (Entity, &mut Transform, &OutOfWorld, Option<&TravelTiming>),
+        With<PrimaryUser>,
+    >,
     pointers: Res<ScenePointers>,
     live_scenes: Res<LiveScenes>,
     foreign_players: Query<&GlobalTransform, With<ForeignPlayer>>,
     wallet: Res<Wallet>,
     bans: comms::SceneBanGate,
     mut returned: EventWriter<ReturnedToWorld>,
+    mut analytics: Option<ResMut<Events<RuntimeAnalytics>>>,
 ) {
-    let Ok((player, mut t, out_of_world)) = player.single_mut() else {
+    let Ok((player, mut t, out_of_world, travel)) = player.single_mut() else {
         return;
     };
 
@@ -253,6 +260,12 @@ pub(crate) fn handle_out_of_world(
         .floor()
         .as_ivec2();
 
+    let mut report_arrival = |position| {
+        if let (Some(analytics), Some(travel)) = (analytics.as_deref_mut(), travel) {
+            analytics.send(travel.arrived(position));
+        }
+    };
+
     // the lookup a settling command (`/teleport --wait`) reads too, so both stop on the same parcels
     let hash = match pointers.admitted_hash(parcel, &bans) {
         Ok(hash) => hash,
@@ -260,6 +273,7 @@ pub(crate) fn handle_out_of_world(
             // A refused scene deliberately has no live root. Arrival must not wait for it.
             end_landing(&mut commands, player, out_of_world, false);
             returned.write(ReturnedToWorld::SceneReady);
+            report_arrival(t.translation);
             return;
         }
         Err(NoParcelScene::Empty) => {
@@ -267,6 +281,7 @@ pub(crate) fn handle_out_of_world(
             debug!("everything: {:?}", pointers);
             end_landing(&mut commands, player, out_of_world, false);
             returned.write(ReturnedToWorld::SceneReady);
+            report_arrival(t.translation);
             return;
         }
         Err(NoParcelScene::Unresolved | NoParcelScene::NotSpawned) => {
@@ -380,6 +395,9 @@ pub(crate) fn handle_out_of_world(
             returned.write(if context.broken() {
                 ReturnedToWorld::SceneBroken
             } else {
+                if !context.inspected {
+                    report_arrival(t.translation);
+                }
                 ReturnedToWorld::SceneReady
             });
         }
@@ -652,6 +670,29 @@ mod tests {
         );
         assert_eq!(returned(&world), vec![ReturnedToWorld::SceneReady]);
         assert_eq!(last_named(&world, player), Some(("roof", true)));
+    }
+
+    #[test]
+    fn teleport_timing_uses_the_final_parcel_and_fires_once() {
+        let (mut world, player) = landing(None, None);
+        world.init_resource::<Events<RuntimeAnalytics>>();
+        world
+            .entity_mut(player)
+            .insert(TravelTiming::from_position(Vec3::new(40.0, 0.0, -56.0)));
+
+        world.run_system_once(handle_out_of_world).unwrap();
+        world.run_system_once(handle_out_of_world).unwrap();
+
+        assert!(!world.entity(player).contains::<TravelTiming>());
+        let events: Vec<_> = world
+            .resource_mut::<Events<RuntimeAnalytics>>()
+            .drain()
+            .collect();
+        assert!(matches!(
+            &events[..],
+            [RuntimeAnalytics::TeleportFinished { source, destination, .. }]
+                if *source == IVec2::new(2, 3) && *destination == IVec2::ZERO
+        ));
     }
 
     #[test]

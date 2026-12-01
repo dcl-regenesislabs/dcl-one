@@ -3,6 +3,7 @@ use common::{
     debug_panic,
     inputs::SystemAction,
     rpc::{RpcCall, RpcCallEvent, RpcOrigin},
+    runtime_analytics::RuntimeAnalytics,
     structs::MicState,
 };
 use dcl_component::proto_components::kernel::apis::{
@@ -338,6 +339,7 @@ fn handle_input(
     mut press: Local<Option<MicKeyPress>>,
     call_mic: Option<Res<CallMic>>,
     mut voice_inputs: Option<ResMut<VoiceInputs>>,
+    mut analytics: Option<ResMut<Events<RuntimeAnalytics>>>,
 ) {
     let now = time.elapsed_secs_f64();
     let call_mic_open = match (&call_mic, &voice_inputs) {
@@ -376,6 +378,11 @@ fn handle_input(
             MicKeyPress::Refused
         }
         None => {
+            if mic_state.available && !mic_state.enabled && !release_pending {
+                if let Some(analytics) = analytics.as_deref_mut() {
+                    analytics.send(RuntimeAnalytics::NearbyVoicePtt);
+                }
+            }
             mic_state.enabled = true;
             MicKeyPress::Nearby
         }

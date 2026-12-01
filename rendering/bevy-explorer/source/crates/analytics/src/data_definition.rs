@@ -1,5 +1,7 @@
 use chrono::{DateTime, SecondsFormat, Utc};
+use common::runtime_analytics::RuntimeAnalytics;
 use serde::Serialize;
+use uuid::{Uuid, Variant, Version};
 
 /// The os natively; wasm32-unknown-unknown has no os name (`std::env::consts::OS` is empty).
 #[cfg(not(target_arch = "wasm32"))]
@@ -15,8 +17,10 @@ pub struct SegmentMetricEventBody {
     #[serde(rename = "type")]
     r#type: String,
     event: String,
-    #[serde(rename = "userId")]
-    user_id: String,
+    #[serde(rename = "userId", skip_serializing_if = "Option::is_none")]
+    user_id: Option<String>,
+    #[serde(rename = "anonymousId", skip_serializing_if = "Option::is_none")]
+    anonymous_id: Option<String>,
     // When it happened: the page's time for a page event (which can predate the engine), the
     // queue time for the engine's own, as a batch can leave long after behind the consent gate.
     timestamp: String,
@@ -26,7 +30,8 @@ pub struct SegmentMetricEventBody {
     message_id: String,
     properties: serde_json::Value,
     // The identity the node's client-event webhook verifies (Segment `context`).
-    context: SegmentEventContext,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<SegmentEventContext>,
 }
 
 /// Segment `context`: the identity the node's client-event webhook reads (`dcl_eth_address`,
@@ -38,6 +43,8 @@ pub struct SegmentEventContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     auth_chain: Option<String>,
     realm: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    realm_name: Option<String>,
     session_id: String,
     dcl_renderer_type: String,
 }
@@ -64,6 +71,8 @@ pub struct SegmentEventCommonExplorerFields {
     pub dcl_is_guest: bool,
     // Realm where the user is connected.
     pub realm: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub realm_name: Option<String>,
     // Current user position.
     pub position: String,
     // What type of client was used to render the world (Web/Native/VR)
@@ -95,6 +104,7 @@ impl SegmentEventCommonExplorerFields {
             dcl_eth_address: UNAUTHENTICATED.into(),
             dcl_is_guest: false,
             realm: "no-realm".into(),
+            realm_name: None,
             position: "no-position".into(),
             dcl_renderer_type,
             session_id,
@@ -116,7 +126,6 @@ impl SegmentEventCommonExplorerFields {
 pub enum SegmentEvent {
     PerformanceMetrics(SegmentEventPerformanceMetrics),
     ExplorerError(SegmentEventExplorerError),
-    ExplorerSceneLoadTimes(SegmentEventExplorerSceneLoadTimes),
     ExplorerMoveToParcel(String, SegmentEventExplorerMoveToParcel),
     SystemInfoReport(SegmentEventSystemInfoReport),
     ChatMessageSent(SegmentEventChatMessageSent),
@@ -131,8 +140,23 @@ pub enum SegmentEvent {
     VerticalHeightReached(SegmentEventVerticalHeightReached),
     FeatureFlagsResolved(SegmentEventFeatureFlagsResolved),
     ReactSituation(SegmentEventReactSituation),
+    ReactChatMessage {
+        emoji_id: i32,
+        participated: Option<bool>,
+    },
     ReactionVisualization(SegmentEventReactionVisualization),
     SettingsSnapshot(SegmentEventSettingsSnapshot),
+    Runtime(RuntimeAnalytics),
+    ChatBubbleVisibilityChanged(&'static str),
+    FeatureFlags(Vec<String>),
+    InitialLoading {
+        state: &'static str,
+        result: Option<&'static str>,
+    },
+    LoadingError {
+        kind: &'static str,
+        reason: &'static str,
+    },
     /// An event the host page reports through `/track`: its name, properties and time as sent.
     Page {
         name: String,
@@ -150,9 +174,6 @@ impl SegmentEvent {
                 ("Performance Metrics", serde_json::to_value(event))
             }
             SegmentEvent::ExplorerError(event) => ("Explorer Error", serde_json::to_value(event)),
-            SegmentEvent::ExplorerSceneLoadTimes(event) => {
-                ("Explorer Scene Load Times", serde_json::to_value(event))
-            }
             // the parcel moved to is the batch item's `position`; the stream gets it the same way
             SegmentEvent::ExplorerMoveToParcel(current_position, event) => (
                 "Explorer Move To Parcel",
@@ -162,7 +183,7 @@ impl SegmentEvent {
                 }),
             ),
             SegmentEvent::SystemInfoReport(event) => {
-                ("System Info Report", serde_json::to_value(event))
+                ("system_info_report", serde_json::to_value(event))
             }
             SegmentEvent::ChatMessageSent(event) => {
                 ("Chat Message Sent", serde_json::to_value(event))
@@ -186,12 +207,49 @@ impl SegmentEvent {
                 ("Feature Flags Resolved", serde_json::to_value(event))
             }
             SegmentEvent::ReactSituation(event) => ("react_situation", serde_json::to_value(event)),
+            SegmentEvent::ReactChatMessage {
+                emoji_id,
+                participated,
+            } => {
+                let mut payload = serde_json::json!({ "emoji_id": emoji_id });
+                if let Some(participated) = participated {
+                    payload["source"] = serde_json::json!(if *participated {
+                        "participated"
+                    } else {
+                        "generated"
+                    });
+                }
+                ("react_chat_message", Ok(payload))
+            }
             SegmentEvent::ReactionVisualization(event) => {
                 ("reaction_visualization", serde_json::to_value(event))
             }
             SegmentEvent::SettingsSnapshot(event) => {
                 ("Settings Snapshot", serde_json::to_value(event))
             }
+            SegmentEvent::Runtime(event) => {
+                let (name, properties) = crate::runtime::name_and_properties(event);
+                return Some((name.to_owned(), properties));
+            }
+            SegmentEvent::ChatBubbleVisibilityChanged(visibility) => (
+                "chat-bubbles-visibility-changed",
+                Ok(serde_json::json!({ "visibility": visibility })),
+            ),
+            SegmentEvent::FeatureFlags(enabled) => (
+                "feature_flags",
+                Ok(serde_json::json!({ "featureFlags": enabled })),
+            ),
+            SegmentEvent::InitialLoading { state, result } => {
+                let mut properties = serde_json::json!({ "state": state });
+                if let Some(result) = result {
+                    properties["result"] = (*result).into();
+                }
+                ("initial_loading", Ok(properties))
+            }
+            SegmentEvent::LoadingError { kind, reason } => (
+                "loading_error",
+                Ok(serde_json::json!({ "type": kind, "message": reason })),
+            ),
             SegmentEvent::Page { .. } => return None,
         };
         Some((name.to_string(), properties.unwrap()))
@@ -204,6 +262,13 @@ pub struct SegmentEventPerformanceMetrics {
     pub samples: u32,
     // Total length of the performance report.
     pub total_time: f32,
+    pub snapshot_duration_seconds: f64,
+    pub cpu_frame_time_sum_ms: f32,
+    pub entity_count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_fps: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_js_heap: Option<common::perf::JsHeapDataPoint>,
     // Amount of hiccups in 1000 frames.
     pub hiccups_in_thousand_frames: u32,
     // Total time length of hiccups measured in seconds.
@@ -255,6 +320,8 @@ pub struct SegmentEventPerformanceMetrics {
     pub used_jsheap_size: i32,
     // Memory used only by the explorer in kilo bytes
     pub memory_usage: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_memory_used_bytes: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -313,16 +380,6 @@ pub struct SegmentEventExplorerError {
     pub error_stack: String,
 }
 
-#[derive(Serialize)]
-pub struct SegmentEventExplorerSceneLoadTimes {
-    // Unique hash for the scene.
-    scene_hash: String,
-    // Time to load in seconds.
-    elapsed: f32,
-    // Boolean flag indicating wether the scene loaded without errors.
-    success: bool,
-}
-
 // TODO: maybe important what realm?
 #[derive(Serialize)]
 pub struct SegmentEventExplorerMoveToParcel {
@@ -330,18 +387,23 @@ pub struct SegmentEventExplorerMoveToParcel {
     pub old_parcel: String,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct SegmentEventSystemInfoReport {
-    // Processor used by the user.
-    processor_type: String,
-    // How many processors are available in user’s device.
-    processor_count: u32,
-    // Graphic Device used by the user.
-    graphics_device_name: String,
-    // Graphic device memory in mb.
-    graphics_memory_mb: u32,
-    // RAM memory in mb.
-    system_memory_size_mb: u32,
+    pub platform: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operating_system: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub processor_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub processor_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics_device_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics_device_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graphics_device_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_memory_size: Option<u64>,
 }
 
 // Same shape as godot's event
@@ -360,6 +422,7 @@ pub struct SegmentEventChatMessageSent {
     pub community_id: Option<String>,
     // Whether the message contains a mention from another User (i.e. @XYZ).
     pub is_mention: bool,
+    pub origin: &'static str,
     // If the user is not in world, this is the screen where the event is fired.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen_name: Option<String>,
@@ -374,6 +437,7 @@ impl SegmentEventChatMessageSent {
             is_private,
             community_id: None,
             is_mention: message.contains('@'),
+            origin: "chat",
             screen_name: None,
         }
     }
@@ -410,6 +474,142 @@ impl SegmentEventScreenViewed {
     }
 }
 
+// Match payment names under the same casing and separator variants used by warehouse readers.
+// The engine always sends the canonical name so variants cannot take the ordinary event path.
+pub(crate) fn payment_event(event: &str) -> Option<(&'static str, &'static [&'static str])> {
+    const EVENTS: &[(&str, &[&str])] = &[
+        ("credits_topup_opened", &["source"]),
+        (
+            "Shop Started Buy Credits",
+            &["source", "pack_usd", "credits", "provider"],
+        ),
+        ("Shop Redirected To Stripe", &["pack_usd", "credits"]),
+        (
+            "Shop Completed Buy Credits",
+            &["pack_usd", "credits", "provider"],
+        ),
+        ("Shop Buy Credits Pending", &["step", "pack_usd"]),
+        (
+            "Shop Buy Credits Failed",
+            &["step", "error_code", "pack_usd"],
+        ),
+        (
+            "Shop Buy Credits Cancelled",
+            &["pack_usd", "credits", "provider", "mode"],
+        ),
+        ("credits_topup_retry_clicked", &["pack_usd"]),
+        ("credits_topup_packs_load_failed", &["reason"]),
+        (
+            "Shop Started Checkout",
+            &[
+                "source",
+                "checkout_source",
+                "cart_size",
+                "has_sufficient_credits",
+            ],
+        ),
+        ("Shop Buy Credits Prompted", &["from"]),
+        ("Shop Started Purchase", &["payment_type"]),
+        (
+            "Shop Completed Purchase",
+            &[
+                "items_count",
+                "payment_type",
+                "partial",
+                "no_crypto_step",
+                "duration_sec",
+            ],
+        ),
+        (
+            "Shop Purchase Failed",
+            &["step", "payment_type", "cart_size"],
+        ),
+        (
+            "Shop Purchase Cancelled",
+            &["stage", "step", "cart_size", "payment_type"],
+        ),
+        ("credits_purchase_nav_clicked", &["destination", "stage"]),
+        ("credits_purchase_retry_clicked", &[]),
+        ("credits_buy_fallback_web", &["source", "reason"]),
+        ("donation_started", &[]),
+        ("donation_ended", &["outcome", "success"]),
+    ];
+
+    fn words(name: &str) -> impl Iterator<Item = &str> {
+        name.split(|c: char| c.is_whitespace() || c == '_' || c == '-')
+            .filter(|word| !word.is_empty())
+    }
+
+    EVENTS.iter().copied().find(|(canonical, _)| {
+        let mut actual = words(event);
+        words(canonical).all(|word| {
+            actual
+                .next()
+                .is_some_and(|got| got.eq_ignore_ascii_case(word))
+        }) && actual.next().is_none()
+    })
+}
+
+// The browser uses crypto.randomUUID(). Keep its UUID for handover deduplication and mint
+// a distinct ID for an older or malformed sender. Call this at enqueue, before the first send.
+pub(crate) fn payment_message_id(candidate: Option<&str>) -> String {
+    candidate
+        .and_then(|candidate| {
+            let id = Uuid::parse_str(candidate).ok()?;
+            let canonical = id.to_string();
+            (id.get_version() == Some(Version::Random)
+                && id.get_variant() == Variant::RFC4122
+                && candidate.eq_ignore_ascii_case(&canonical))
+            .then_some(canonical)
+        })
+        .unwrap_or_else(|| Uuid::new_v4().to_string())
+}
+
+fn is_payment_value(field: &str, value: &serde_json::Value) -> bool {
+    if value.is_null() {
+        return matches!(field, "pack_usd" | "payment_type");
+    }
+    let labels: &[&str] = match field {
+        "pack_usd" | "credits" | "items_count" | "cart_size" | "duration_sec" => {
+            return value
+                .as_f64()
+                .is_some_and(|amount| amount.is_finite() && amount >= 0.0);
+        }
+        "has_sufficient_credits" | "partial" | "no_crypto_step" | "success" => {
+            return value.is_boolean()
+        }
+        "error_code" => return value.as_str().is_some_and(is_payment_error),
+        "source" => &["hud", "checkout", "cart_checkout", "in_world", "shop"],
+        "provider" => &["stripe"],
+        "step" => &["checkout", "payment", "grant", "poll_timeout", "purchase"],
+        "mode" => &["background_handoff"],
+        "reason" => &["request_failed", "empty_response", "checkout_unavailable"],
+        "checkout_source" => &["cart"],
+        "from" => &["checkout", "cart_checkout"],
+        "payment_type" => &["credits", "mana", "credits_and_mana"],
+        "stage" => &["checkout", "purchase", "insufficient_funds", "success"],
+        "destination" => &["get_credits", "backpack"],
+        "outcome" => &["sent", "failed", "unknown", "cancelled"],
+        _ => return false,
+    };
+    value.as_str().is_some_and(|label| labels.contains(&label))
+}
+
+fn is_payment_error(code: &str) -> bool {
+    matches!(
+        code,
+        "checkout_failed"
+            | "invalid_redirect"
+            | "abandoned"
+            | "initiated"
+            | "grant_failed"
+            | "payment_failed"
+            | "order_missing"
+    ) || code
+        .strip_prefix("http_")
+        .is_some_and(|status| status.len() == 3 && status.bytes().all(|b| b.is_ascii_digit()))
+}
+
 pub fn build_segment_event_batch_item(
     user_id: String,
     common: &SegmentEventCommonExplorerFields,
@@ -436,6 +636,41 @@ pub fn build_segment_event_batch_item(
             .expect("the engine's events are named above"),
     };
 
+    if let Some((canonical_name, fields)) = payment_event(&event_name) {
+        let mut properties = serde_json::json!({
+            "dcl_renderer_type": common.dcl_renderer_type,
+            "renderer_version": common.renderer_version,
+            "environment": common.environment,
+            "is_local_scene": common.is_local_scene,
+        });
+        if !canonical_name.starts_with("donation_") {
+            properties["platform"] = "explorer".into();
+        }
+        for &field in fields {
+            if let Some(value) = event_properties.get(field) {
+                if is_payment_value(field, value) {
+                    properties[field] = value.clone();
+                }
+            }
+        }
+        let message_id = payment_message_id(Some(&message_id));
+        let timestamp = DateTime::parse_from_rfc3339(&timestamp)
+            .map(|at| at.to_utc())
+            .unwrap_or(queued_at)
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        return Ok(SegmentMetricEventBody {
+            r#type: "track".into(),
+            event: canonical_name.to_owned(),
+            user_id: None,
+            // Segment requires an identity; payment events carry only their deduplication ID.
+            anonymous_id: Some(message_id.clone()),
+            timestamp,
+            message_id,
+            properties,
+            context: None,
+        });
+    }
+
     let mut properties = serde_json::to_value(common)?;
     // merge specific event properties with common properties
     for (k, v) in event_properties.as_object().unwrap().iter() {
@@ -453,6 +688,7 @@ pub fn build_segment_event_batch_item(
             .clone()
             .filter(|_| is_client_event(&event_name)),
         realm: common.realm.clone(),
+        realm_name: common.realm_name.clone(),
         session_id: common.session_id.clone(),
         dcl_renderer_type: common.dcl_renderer_type.clone(),
     };
@@ -460,11 +696,12 @@ pub fn build_segment_event_batch_item(
     Ok(SegmentMetricEventBody {
         r#type: "track".to_string(),
         event: event_name,
-        user_id,
+        user_id: Some(user_id),
+        anonymous_id: None,
         timestamp,
         message_id,
         properties,
-        context,
+        context: Some(context),
     })
 }
 
@@ -618,6 +855,143 @@ mod tests {
         common.realm = "https://peer.decentraland.org/".into();
         common.auth_chain = Some(r#"[{"type":"SIGNER","payload":"0xabc","signature":""}]"#.into());
         common
+    }
+
+    #[test]
+    fn system_info_only_serializes_observed_platform_fields() {
+        let report = SegmentEvent::SystemInfoReport(SegmentEventSystemInfoReport {
+            platform: "web",
+            graphics_device_type: Some("BrowserWebGpu".into()),
+            ..Default::default()
+        });
+        assert_eq!(
+            report.name_and_properties(),
+            Some((
+                "system_info_report".to_owned(),
+                serde_json::json!({ "platform": "web", "graphics_device_type": "BrowserWebGpu" }),
+            ))
+        );
+    }
+
+    #[test]
+    fn payment_receipts_have_only_aggregate_fields_and_event_scoped_identity() {
+        let event = SegmentEvent::Page {
+            name: "Shop Completed Purchase".into(),
+            properties: serde_json::json!({
+                "items_count": 2, "partial": false, "item_id": "private",
+                "transaction_hash": "private", "session_id": "private", "payment_type": {"private": true}
+            }).as_object().unwrap().clone(),
+            timestamp: "2026-07-02T13:38:08.243Z".into(),
+        };
+        let wire = item(&signed_in(), event);
+        assert!(wire.get("userId").is_none());
+        assert!(wire.get("context").is_none());
+        assert_eq!(wire["anonymousId"], wire["messageId"]);
+        assert_eq!(wire["properties"]["items_count"], 2);
+        assert_eq!(wire["properties"]["partial"], false);
+        for key in [
+            "item_id",
+            "transaction_hash",
+            "session_id",
+            "payment_type",
+            "dcl_eth_address",
+            "campaign_anon_user_id",
+            "realm",
+            "position",
+        ] {
+            assert!(wire["properties"].get(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn payment_aliases_are_canonicalized_and_reject_scalar_identifiers() {
+        let event = SegmentEvent::Page {
+            name: "  shoP--completed_PURCHASE ".into(),
+            properties: serde_json::json!({
+                "items_count": "financial-identifier",
+                "payment_type": "financial-identifier",
+                "partial": "financial-identifier",
+                "no_crypto_step": true,
+                "duration_sec": -5,
+                "session_id": "caller-session",
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+            timestamp: "financial-identifier".into(),
+        };
+        let wire = item(&signed_in(), event);
+        assert_eq!(wire["event"], "Shop Completed Purchase");
+        assert!(wire.get("userId").is_none());
+        assert!(wire.get("context").is_none());
+        assert_eq!(wire["anonymousId"], wire["messageId"]);
+        let id = uuid::Uuid::parse_str(wire["messageId"].as_str().unwrap()).unwrap();
+        assert_eq!(id.get_version(), Some(uuid::Version::Random));
+        assert!(DateTime::parse_from_rfc3339(wire["timestamp"].as_str().unwrap()).is_ok());
+        assert_eq!(wire["properties"]["no_crypto_step"], true);
+        for field in [
+            "items_count",
+            "payment_type",
+            "partial",
+            "duration_sec",
+            "session_id",
+        ] {
+            assert!(wire["properties"].get(field).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn aggregate_receipts_preserve_supported_fields_and_page_uuid() {
+        let common = signed_in();
+        let message_id = "5420c1a7-6e45-4408-900a-53bd4dcc2e26";
+        for (name, payload) in [
+            (
+                "Shop Buy Credits Failed",
+                serde_json::json!({ "step": "checkout", "error_code": "http_503", "pack_usd": 5.99 }),
+            ),
+            (
+                "Shop Buy Credits Failed",
+                serde_json::json!({ "step": "payment", "error_code": "payment_failed", "pack_usd": 5.99 }),
+            ),
+            (
+                "Shop Buy Credits Pending",
+                serde_json::json!({ "step": "poll_timeout", "pack_usd": 5.99 }),
+            ),
+            (
+                "credits_buy_fallback_web",
+                serde_json::json!({ "source": "shop", "reason": "checkout_unavailable" }),
+            ),
+            (
+                "credits_topup_retry_clicked",
+                serde_json::json!({ "pack_usd": null }),
+            ),
+            (
+                "donation_ended",
+                serde_json::json!({ "outcome": "unknown", "success": false }),
+            ),
+        ] {
+            let event = SegmentEvent::Page {
+                name: name.into(),
+                properties: payload.as_object().unwrap().clone(),
+                timestamp: "2026-07-02T13:38:08.243Z".into(),
+            };
+            let wire = serde_json::to_value(
+                build_segment_event_batch_item(
+                    "user".into(),
+                    &common,
+                    &event,
+                    Utc::now(),
+                    message_id.into(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(wire["messageId"], message_id);
+            assert_eq!(wire["anonymousId"], message_id);
+            for (field, value) in payload.as_object().unwrap() {
+                assert_eq!(wire["properties"].get(field), Some(value), "{name}.{field}");
+            }
+        }
     }
 
     // The node reads the identity from `context`; the chain rides only on the events it stores,

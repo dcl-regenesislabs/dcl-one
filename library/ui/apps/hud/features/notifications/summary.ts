@@ -7,6 +7,7 @@ import type { AppNotification } from '@explorer-core/engine/protocol'
 import type { ChatState, FriendsState, VoiceChatSession } from '../session/useEngineSession'
 import { nativeProfileImage, siteUrl } from '@hud-host'
 import { notificationTimeMs } from '@explorer-core/lib/notificationTime'
+import { track } from '@explorer-core/lib/analytics'
 import { relationshipOf } from '@explorer-core/lib/relationship'
 import { openPassport } from '../profile/Passport'
 import { openFriendRequest } from '../friends/FriendRequestPopup'
@@ -125,15 +126,19 @@ export function friendshipTarget(n: AppNotification, friends?: FriendsState): ((
   if (!FRIENDSHIP_BODY[n.type]) return undefined
   const address = nested(n.metadata, 'sender', 'address')
   if (address == null) return undefined
+  const clicked = (action: () => void): (() => void) => () => {
+    track('notification_clicked', { notification_type: 'friends' })
+    action()
+  }
   if (n.type === 'social_service_friendship_request' && friends) {
     const rel = relationshipOf(friends, address)
-    if (rel === 'friend') return () => { if (!friends.open) friends.toggle() }
+    if (rel === 'friend') return clicked(() => { if (!friends.open) friends.toggle() })
     if (rel === 'incoming') {
       const req = friends.received.find((r) => r.address.toLowerCase() === address.toLowerCase())
-      return () => openFriendRequest('received', { address, name: req?.name ?? nested(n.metadata, 'sender', 'name') ?? '', picture: req?.picture, message: req?.message, createdAt: req?.createdAt })
+      return clicked(() => openFriendRequest('received', { address, name: req?.name ?? nested(n.metadata, 'sender', 'name') ?? '', picture: req?.picture, message: req?.message, createdAt: req?.createdAt }))
     }
   }
-  return () => openPassport(address)
+  return clicked(() => openPassport(address))
 }
 
 /** A tip's notification opens the tipper's passport. */

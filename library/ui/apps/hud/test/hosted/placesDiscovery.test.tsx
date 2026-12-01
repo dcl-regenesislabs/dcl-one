@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as auth from '@explorer-core/features/auth/sso'
 import { clearPlacesCache, fetchDestinations, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
 import { usePlaces, type UsePlaces } from '../../features/places/usePlaces'
+import { pending, sessionId } from '@explorer-core/lib/analytics'
 
 beforeEach(clearPlacesCache)
 
@@ -26,7 +27,7 @@ describe('when browsing additional destinations', () => {
       const data = filtered ? [filteredPlace] : url.searchParams.get('offset') === '48' ? [lastPlace] : firstPage
       return Promise.resolve(new Response(JSON.stringify({ ok: true, total: filtered ? 1 : 49, data })))
     }))
-    hook = renderHook(({ account }) => usePlaces(account), { initialProps: { account: null as string | null } })
+    hook = renderHook(({ account }) => usePlaces(account, true), { initialProps: { account: null as string | null } })
   })
 
   afterEach(() => {
@@ -39,6 +40,16 @@ describe('when browsing additional destinations', () => {
     await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
     act(() => hook.result.current.loadMore())
     await waitFor(() => expect(hook.result.current.places.map((place) => place.id)).toEqual([...firstPage.map((place) => place.id), lastPlace.id]))
+  })
+
+  it('reports the returned search count without recording the search text', async () => {
+    await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
+    const first = pending().length
+    act(() => hook.result.current.setSearch('some place'))
+    await waitFor(() => expect(hook.result.current.places).toEqual([filteredPlace]))
+    expect(pending().slice(first).filter((event) => event.event === 'places_searched').map((event) => event.properties)).toEqual([
+      { session_id: sessionId(), results_count: 1 }
+    ])
   })
 
   it('should stop offering more pages after reaching the total', async () => {

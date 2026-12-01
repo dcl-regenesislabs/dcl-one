@@ -200,7 +200,7 @@ mod tests {
             .insert(OutOfWorld::default());
         app.world_mut()
             .resource_mut::<SegmentConfig>()
-            .update_realm("https://worlds.example/world/a.dcl.eth/".into());
+            .update_realm("https://worlds.example/world/a.dcl.eth/".into(), Some("a.dcl.eth".into()));
         app.update();
         change(
             &mut app,

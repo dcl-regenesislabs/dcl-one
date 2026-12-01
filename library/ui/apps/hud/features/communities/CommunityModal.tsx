@@ -10,6 +10,7 @@ import joinStreamIcon from '../../assets/voice/join-stream.png'
 import streamIcon from '../../assets/voice/stream-small.png'
 import endStreamIcon from '../../assets/voice/end-stream.png'
 import { nameColor, splitName } from '@explorer-core/lib/identity'
+import { track } from '@explorer-core/lib/analytics'
 import { relationshipOf, type Relationship } from '@explorer-core/lib/relationship'
 import { knownUserColor } from '../session/profileStore'
 import { isMemberRole, memberActions, roleLabel } from '@explorer-core/features/communities/roles'
@@ -906,5 +907,6 @@ function CommunityModalContainer({ communityId, onClose }: { communityId: string
  *  uses it to clear its own "which community is open" state, so re-selecting the same community after
  *  closing it still opens (a same-value setState wouldn't otherwise re-trigger the opening effect). */
 export function openCommunityModal(communityId: string, onClose: () => void): () => void {
+  track('open_community_profile', { community_id: communityId })
   return openPopup((close) => <CommunityModalContainer communityId={communityId} onClose={close} />, { onClose })
 }

@@ -180,7 +180,7 @@ export interface InWorldCart {
   /** One more of the item (a new line, or one more of its line). False when the cart can't take it. */
   add(input: InWorldCartInput): Promise<boolean>;
   setQuantity(item: { contract: string; itemId: string }, quantity: number): Promise<void>;
-  remove(item: { contract: string; itemId: string }): Promise<void>;
+  remove(item: { contract: string; itemId: string }): Promise<boolean>;
   /**
    * What `operation`, a purchase from the cart by `buyer`, bought leaves that account's cart: as many of
    * each item as it bought. Once per operation; a repeat changes nothing.
@@ -516,8 +516,8 @@ export function createInWorldCart(host: InWorldCartHost): InWorldCart {
     async setQuantity(item, quantity) {
       await mutate(account, (record) => withQuantity(record, item, quantity));
     },
-    async remove(item) {
-      await mutate(account, (record) =>
+    remove(item) {
+      return mutate(account, (record) =>
         record.lines.some((l) => sameItem(l, item))
           ? { ...record, lines: record.lines.filter((l) => !sameItem(l, item)) }
           : null,

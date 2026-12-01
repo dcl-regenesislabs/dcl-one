@@ -5,6 +5,7 @@ use crate::{
     segment_system::SegmentMetricPlugin,
 };
 use bevy::prelude::*;
+use common::runtime_analytics::RuntimeAnalytics;
 use common::structs::{
     PlayerEmoteTriggered, PlayerParcelChanged, PlayerReacted, PlayerTeleported, ReturnedToWorld,
 };
@@ -20,6 +21,7 @@ impl Plugin for MetricsPlugin {
         app.add_event::<PlayerReacted>();
         app.add_event::<PlayerTeleported>();
         app.add_event::<PlayerParcelChanged>();
+        app.add_event::<RuntimeAnalytics>();
         app.add_systems(
             Update,
             (
@@ -28,6 +30,7 @@ impl Plugin for MetricsPlugin {
                 report_loading_screen,
                 refresh_crash_snapshot,
                 report_badge_events,
+                crate::runtime::report,
             ),
         );
         app.add_plugins((

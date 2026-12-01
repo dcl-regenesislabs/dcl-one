@@ -205,7 +205,7 @@ export type BevyApiInterface = {
   setAvatarShapeNametag?: (entity: number, nametag: AvatarShapeNametag | null) => void
   getChatStream: () => Promise<AsyncIterable<ChatStreamMessage>>
   /** Add or remove the local user's reaction to a chat message; echoed on getChatReactionStream. */
-  sendChatReaction: (channel: string, messageId: string, emoji: string, remove: boolean) => void
+  sendChatReaction: (channel: string, messageId: string, emoji: string, remove: boolean, participated?: boolean) => void
   /** Every reaction to a chat message, the local user's included. */
   getChatReactionStream: () => Promise<AsyncIterable<ChatReactionData>>
   /** React with an emoji, shown over the local user's avatar; an emoji the wire does not carry

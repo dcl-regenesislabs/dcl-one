@@ -480,7 +480,9 @@ back as `analyticsSession`). Expectations:
   {error}. `Guest Wallet Creation` wraps the
   thirdweb guest step (`features/auth/guestWalletEvent.ts`). A stored sign-in with a day or less
   left is forgotten at startup (`getStoredLogin`), so the player gets the first screen and the auth
-  site asks for a new sign-in; a run already going keeps its sign-in until it expires.
+  site asks for a new sign-in; a run already going keeps its sign-in until it expires. Verify that
+  fresh and cached sign-ins take their respective Unity analytics paths once per welcome answer,
+  and that Explorer OTP events carry no email, verification code or authentication proof.
 - **Welcome / lobby**: WELCOME or AVATAR_NAMING, AUTH_DEPLOY_SUCCESS; click LETS_GO (JUMP IN on the
   name screen); LOBBY, PLACES_PICKER; clicks JUMP_IN {kind, place_id|event_id}, CUSTOMIZE,
   NOTIFICATIONS, CLOSE (`LobbyHome.tsx`). The lobby's own events, named as the Unity explorer
@@ -493,7 +495,9 @@ back as `analyticsSession`). Expectations:
 - **Loading**: the engine's, not the page's. LOADING_START {position, realm, when}, LOADING_END
   {position, status} and LOADING_TIMEOUT after 90 s follow its own loading screen
   (`crates/analytics/src/loading.rs`), the one `sceneLoading` mirrors here.
-- **Social**: Friend Request, Friend Accept, Unfriend, Block User on the action.
+- **Social**: Friend Request, Friend Accept, Unfriend, Block User on the action. The corresponding
+  snake-case friend and block events report confirmed operations once per local request and omit
+  the target wallet.
 - **Nearby voice**: `nearby_voice_user_mute` {wallet_id, is_muted} on the profile menu's Hush or
   Hear; not for the mutes read from the saved list, nor for a Hush or Hear the list already has.
 - **In world**: the engine's First Move In World (an `analytics` message over the bridge, which

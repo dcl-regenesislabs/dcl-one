@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getLogin } from '@explorer-core/features/auth/sso'
+import { track } from '@explorer-core/lib/analytics'
 import {
   BROWSE_ARGS,
   fetchDestinations,
@@ -20,6 +21,7 @@ export type PlacesSort = 'most_active' | 'like_score_best' | 'created_at' | 'nam
 
 export interface UsePlaces {
   places: DiscoverPlace[]
+  total: number
   loading: boolean
   loadingMore: boolean
   hasMore: boolean
@@ -40,12 +42,14 @@ export interface UsePlaces {
 
 interface Page {
   data: DiscoverPlace[]
+  total: number
   more: boolean
   signedOut?: boolean
 }
 
-export function usePlaces(account?: string | null): UsePlaces {
+export function usePlaces(account?: string | null, report = false): UsePlaces {
   const [places, setPlaces] = useState<DiscoverPlace[]>([])
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [signedOut, setSignedOut] = useState(false)
@@ -63,6 +67,7 @@ export function usePlaces(account?: string | null): UsePlaces {
   // render that changes the query (the fetch starts in an effect after it).
   const [resultKey, setResultKey] = useState<string | null>(null)
   const rowsKey = useRef(key)
+  const reportedQuery = useRef<string | null>(null)
   const [hasMore, setHasMore] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const setSearch = useCallback((value: string) => updateSearch(value.trim()), [])
@@ -91,17 +96,17 @@ export function usePlaces(account?: string | null): UsePlaces {
         if (ps.status === 'rejected' && ws.status === 'rejected') throw ps.reason
         const orEmpty = (r: PromiseSettledResult<PlacesResponse>): PlacesResponse => (r.status === 'fulfilled' ? r.value : { ok: false, data: [], total: 0 })
         const [p, w] = [orEmpty(ps), orEmpty(ws)]
-        return { data: [...p.data, ...w.data], more: offset + p.data.length < p.total || offset + w.data.length < w.total }
+        return { data: [...p.data, ...w.data], total: p.total + w.total, more: offset + p.data.length < p.total || offset + w.data.length < w.total }
       }
       const response = await fetchPlaces({ ...args, only_pois: category === 'featured' ? true : undefined, categories })
-      return { data: response.data, more: offset + response.data.length < response.total }
+      return { data: response.data, total: response.total, more: offset + response.data.length < response.total }
     }
 
     const destinations = async (): Promise<Page> => {
       const login = section === 'all' ? null : await getLogin()
       // A guest has no favourites or places to read: an empty section that asks to sign in, not an error to retry.
       if (section !== 'all' && (!login || login.guest || (personalAccount != null && login.address.toLowerCase() !== personalAccount))) {
-        return { data: [], more: false, signedOut: true }
+        return { data: [], total: 0, more: false, signedOut: true }
       }
       const response = await fetchDestinations({
         ...BROWSE_ARGS,
@@ -112,15 +117,25 @@ export function usePlaces(account?: string | null): UsePlaces {
         only_favorites: section === 'favourites' || undefined,
         owner: section === 'my' ? login?.address : undefined
       }, login ?? undefined)
-      return { data: response.data, more: offset + response.data.length < response.total }
+      return { data: response.data, total: response.total, more: offset + response.data.length < response.total }
     }
 
     const run = effectiveSort !== 'most_active' ? legacySort() : destinations()
 
     run
-      .then(({ data, more, signedOut: needsSignIn = false }) => {
+      .then(({ data, total, more, signedOut: needsSignIn = false }) => {
         if (cancelled) return
+        if (report && offset === 0 && !needsSignIn && reportedQuery.current !== key) {
+          reportedQuery.current = key
+          if (q) track('places_searched', { results_count: total })
+          else track('places_filtered', {
+            section: section === 'favourites' ? 'favorites' : section === 'my' ? 'myplaces' : effectiveSort === 'created_at' ? 'recent' : 'browse',
+            category,
+            sortBy: effectiveSort === 'most_active' ? 'mostactive' : effectiveSort === 'like_score_best' ? 'bestrated' : effectiveSort
+          })
+        }
         setSignedOut(needsSignIn)
+        setTotal(total)
         const append = offset > 0 && rowsKey.current === key
         rowsKey.current = key
         setPlaces((previous) => append ? [...new Map([...previous, ...data].map((place) => [place.id, place])).values()] : data)
@@ -134,6 +149,7 @@ export function usePlaces(account?: string | null): UsePlaces {
         setSignedOut(false)
         if (offset === 0) {
           setPlaces([])
+          setTotal(0)
           setResultKey(key)
           setHasMore(false)
         }
@@ -143,12 +159,12 @@ export function usePlaces(account?: string | null): UsePlaces {
     return () => {
       cancelled = true
     }
-  }, [search, category, effectiveSort, section, key, offset, attempt, personalAccount])
+  }, [search, category, effectiveSort, section, key, offset, attempt, personalAccount, report])
 
   const current = resultKey === key
   const loadingMore = current && loading && offset > 0
   const loadMore = (): void => {
     if (!loading && hasMore) setPage({ key, offset: offset + BROWSE_ARGS.limit })
   }
-  return { places: current ? places : [], loading: !current || (loading && !loadingMore), loadingMore, hasMore: current && hasMore, loadMore, retry: () => setAttempt((previous) => previous + 1), error, signedOut: current && signedOut, search, setSearch, category, setCategory, sort, setSort, section, setSection }
+  return { places: current ? places : [], total: current ? total : 0, loading: !current || (loading && !loadingMore), loadingMore, hasMore: current && hasMore, loadMore, retry: () => setAttempt((previous) => previous + 1), error, signedOut: current && signedOut, search, setSearch, category, setCategory, sort, setSort, section, setSection }
 }

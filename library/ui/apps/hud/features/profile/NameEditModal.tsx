@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ModalShell, Select, Tabs, TextInput, openPopup, type TabItem } from '../../design'
 import { useSession } from '../session/SessionContext'
 import { splitName } from '@explorer-core/lib/identity'
+import { track } from '@explorer-core/lib/analytics'
 import { NAME_MAX, isValidName } from '@explorer-core/features/profile/profileFields'
 import { addressSuffix } from '@explorer-core/engine/profileEdit'
 import styles from './NameEditModal.module.css'
@@ -151,7 +152,10 @@ export function NameEditModal({ onClose }: { onClose: () => void }): React.JSX.E
             ? 'Each NAME adds a World to your collection and increases your overall World size limits. Plus, NAMEs are each worth 100 Voting Power!'
             : 'A NAME comes with a World you can build and host events in, and grants DAO Voting Power too!'}
         </p>
-        <Button appearance="hud" variant="primary" onClick={() => window.open(NAMES_URL, '_blank', 'noopener')}>
+        <Button appearance="hud" variant="primary" onClick={() => {
+          track('name_claim_requested')
+          window.open(NAMES_URL, '_blank', 'noopener')
+        }}>
           CLAIM NAME
         </Button>
       </div>

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Dropdown, SearchField, Tabs, type TabItem } from '../../design'
 import { MainMenuShell } from '../menu/MainMenuShell'
 import type { ProfileState, ShopState } from '../session/useEngineSession'
+import { trackShop } from '@explorer-core/features/shop/commerceAnalytics'
 import { fetchShop, marketplaceUrl, shopItemPrice, type ShopCategory, type ShopItem, type ShopSort } from '@explorer-core/features/shop/shopApi'
 import styles from './ShopPage.module.css'
 import { BrowseControl, BrowseLoading, BrowsePanel, BrowseToolbar, Button, EmptyState, EquippedItemCard } from '@dcl/one-ui'
@@ -44,6 +45,11 @@ export function ShopPage({
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const viewed = useRef<ShopCategory | null>(null)
+  useEffect(() => {
+    if (shop.open && viewed.current !== category) trackShop('Shop Viewed Page', { page: category === 'emote' ? 'emotes' : 'wearables' })
+    viewed.current = shop.open ? category : null
+  }, [shop.open, category])
 
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current)
@@ -65,6 +71,11 @@ export function ShopPage({
     if (skip === 0) setFreshKey(null)
     fetchShop({ category, sortBy, search, skip }, ctrl.signal).then(
       (page) => {
+        if (ctrl.signal.aborted) return
+        if (skip === 0 && search.trim()) trackShop('Shop Searched', { result_count: page.total })
+        if (skip === 0 && sortBy !== 'recently_listed') {
+          trackShop('Shop Applied Filter', { filters: { category, sort: sortBy }, result_count: page.total })
+        }
         setResults((prev) => {
           const kept = skip === 0 ? [] : (prev.get(key)?.items ?? [])
           return new Map(prev).set(key, { items: [...kept, ...page.items], total: page.total })

@@ -6,6 +6,7 @@
 
 import { Button, EmptyState, KeyCap, MaskIcon, Skeleton } from '@dcl/one-ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { track } from '@explorer-core/lib/analytics'
 import { Chip, ColorPicker, HintsButton, OptionMenu, Pager, SearchField, Tabs, WearableCard, showConfirm, rarityPanel, rarityTile, type Rarity, type TabItem, NameSeal } from '../../design'
 import allIcon from '../../assets/category-icons/all.png'
 import arrowLeftIcon from '../../assets/backpack/icon-arrow-left.webp'
@@ -263,7 +264,7 @@ function NameBanner(): React.JSX.Element {
           and 100 Voting Power in the DAO.
         </p>
         <p className={styles.nameBannerBody}>Get your own for the full Decentraland experience!</p>
-        <a className={styles.nameBannerCta} href={NAMES_URL} target="_blank" rel="noopener noreferrer">
+        <a className={styles.nameBannerCta} href={NAMES_URL} target="_blank" rel="noopener noreferrer" onClick={() => track('outfit_click_name')}>
           <NameSeal />
           GET A NAME
         </a>

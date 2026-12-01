@@ -156,7 +156,7 @@ export function Passport({
       onReport={() => void reportUser(session.profile.data?.address, userId)}
       onJump={
         !isSelf && canJumpToFriend(session.friends, userId)
-          ? (a) => void jumpToFriend(session.map, a).then((to) => to != null && onClose())
+          ? (a) => void jumpToFriend(session.map, a, 'passport').then((to) => to != null && onClose())
           : undefined
       }
       onGift={

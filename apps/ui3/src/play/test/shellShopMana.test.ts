@@ -216,6 +216,7 @@ function page(
 ) {
   const shown: { view: ShellPurchaseView; handlers: ShellPurchaseHandlers }[] = []
   const events: ShopOperationEvent[] = []
+  const analytics = vi.fn()
   const locks = createFakeLocks(opts.lateLocks ? { freesAfterMs: 20 } : {})
   const manaReads: number[] = []
   let clock = 0
@@ -225,6 +226,7 @@ function page(
     wallet: { kind: () => opts.kind ?? 'web3', provider: () => w.wallet },
     ui: { show: (view, handlers) => void shown.push({ view, handlers }), hide: () => {} },
     post: (e) => void events.push(e),
+    analytics,
     openExternal: vi.fn(),
     signIn: vi.fn(),
     services: {
@@ -270,7 +272,7 @@ function page(
     await open()
     ;(await until('method')).handlers.onPay?.('mana')
   }
-  return { shell, shown, events, manaReads, until, open, payMana, locks }
+  return { shell, shown, events, analytics, manaReads, until, open, payMana, locks }
 }
 
 const relayedTo = (w: World) => w.relay.posts.map((p) => String((p as { transactionData: { params: unknown[] } }).transactionData.params[0]).toLowerCase())
@@ -284,6 +286,15 @@ const signedNonces = (w: World) =>
 
 describe('the in-world purchase with MANA', () => {
   describe('when it is offered', () => {
+    it('omits credit sufficiency when checkout could not read the wallet balance', async () => {
+      const p = page(world(), { creditsBalance: async () => { throw new Error('balance unavailable') } })
+      await p.open(true)
+      await p.until('method')
+      expect(p.analytics.mock.calls).toEqual([
+        [BUYER, 'Shop Started Checkout', { checkout_source: 'cart', cart_size: 1 }]
+      ])
+    })
+
     it('leaves the dialog as it was with the flag off: no MANA read, Buy Item', async () => {
       const w = world()
       const p = page(w, { flag: false })

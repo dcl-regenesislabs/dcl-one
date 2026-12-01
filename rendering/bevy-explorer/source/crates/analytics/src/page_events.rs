@@ -13,7 +13,10 @@ use uuid::Uuid;
 use wallet::Wallet;
 
 use crate::{
-    data_definition::{is_client_event, SegmentEvent},
+    data_definition::{
+        is_client_event, payment_event, payment_message_id, SegmentEvent,
+        SegmentEventCommonExplorerFields,
+    },
     segment_system::{SegmentConfig, SegmentMetricsEvents},
 };
 
@@ -56,8 +59,12 @@ fn track_cmd(
             Ok(items) => {
                 let count = items.len();
                 for item in items {
+                    if old_session(&item, config.common()) && is_client_event(&item.event) {
+                        // A restored badge action cannot use the delegation of the next login.
+                        continue;
+                    }
                     // a client event goes with the chain of now, or not at all
-                    let common = if is_client_event(&item.event) {
+                    let mut common = if is_client_event(&item.event) {
                         match wallet.as_ref().and_then(|w| config.client_event_common(w)) {
                             Some(common) => common,
                             None => continue,
@@ -65,16 +72,8 @@ fn track_cmd(
                     } else {
                         config.common().clone()
                     };
-                    metrics.add_event_with_id(
-                        SegmentEvent::Page {
-                            name: item.event,
-                            properties: item.properties,
-                            timestamp: item.timestamp,
-                        },
-                        &common,
-                        item.message_id
-                            .unwrap_or_else(|| Uuid::new_v4().to_string()),
-                    );
+                    attribute_page_event(&item, &mut common);
+                    queue_item(&mut metrics, item, &common);
                 }
                 input.reply_ok(format!("queued {count}"));
             }
@@ -83,6 +82,60 @@ fn track_cmd(
                 input.reply_ok(format!("rejected: {e}"));
             }
         }
+    }
+}
+
+fn queue_item(
+    metrics: &mut SegmentMetricsEvents,
+    item: TrackItem,
+    common: &SegmentEventCommonExplorerFields,
+) {
+    let message_id = if payment_event(&item.event).is_some() {
+        payment_message_id(item.message_id.as_deref())
+    } else {
+        item.message_id
+            .unwrap_or_else(|| Uuid::new_v4().to_string())
+    };
+    metrics.add_event_with_id(
+        SegmentEvent::Page {
+            name: item.event,
+            properties: item.properties,
+            timestamp: item.timestamp,
+        },
+        common,
+        message_id,
+    );
+}
+
+fn old_session(item: &TrackItem, common: &SegmentEventCommonExplorerFields) -> bool {
+    item.properties
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .is_some_and(|session| session != common.session_id)
+}
+
+fn attribute_page_event(item: &TrackItem, common: &mut SegmentEventCommonExplorerFields) {
+    if old_session(item, common) {
+        common.reset_identity();
+        common.campaign_anon_user_id = None;
+        common.realm = "no-realm".into();
+        common.realm_name = None;
+        common.position = "no-position".into();
+        if let Some(session) = item.properties["session_id"].as_str() {
+            common.session_id = session.to_owned();
+        }
+    } else if matches!(
+        item.event.as_str(),
+        "entry_screen"
+            | "login_selection_screen"
+            | "login_requested"
+            | "verification_requested"
+            | "otp_verification_success"
+            | "otp_verification_failure"
+            | "otp_resend"
+    ) {
+        // These screens/actions happened before the engine knew who would sign in.
+        common.reset_identity();
     }
 }
 
@@ -96,7 +149,86 @@ fn decode(payload: &str) -> Result<Vec<TrackItem>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data_definition::SegmentEventCommonExplorerFields;
+
+    #[test]
+    fn payment_queue_keeps_uuidv4_and_retries_replaced_ids_unchanged() {
+        let valid = "5420c1a7-6e45-4408-900a-53bd4dcc2e26";
+        let inputs = [
+            "order-reference",
+            "018d400e-dfe4-7bc0-a6c6-0083fa54d519",
+            "5420c1a7-6e45-4408-100a-53bd4dcc2e26",
+            valid,
+        ];
+        let common = SegmentEventCommonExplorerFields::new("engine".into(), "build".into(), None);
+        let mut metrics = SegmentMetricsEvents::default();
+        let now = chrono::Utc::now();
+        for id in inputs {
+            queue_item(
+                &mut metrics,
+                TrackItem {
+                    event: "Shop-Started-Purchase".into(),
+                    properties: serde_json::json!({ "payment_type": "mana" })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                    timestamp: now.to_rfc3339(),
+                    message_id: Some(id.into()),
+                },
+                &common,
+            );
+        }
+
+        let batch = metrics.next_batch("user", now);
+        assert_eq!(batch.len(), inputs.len());
+        assert_eq!(metrics.next_batch("user", now), batch);
+        for (item, requested) in batch.iter().zip(inputs) {
+            let wire: serde_json::Value = serde_json::from_str(item).unwrap();
+            let actual = wire["messageId"].as_str().unwrap();
+            let id = Uuid::parse_str(actual).unwrap();
+            assert_eq!(id.get_version(), Some(uuid::Version::Random));
+            assert_eq!(id.get_variant(), uuid::Variant::RFC4122);
+            assert_eq!(wire["anonymousId"], actual);
+            assert_eq!(wire["event"], "Shop Started Purchase");
+            assert_eq!(wire["properties"]["payment_type"], "mana");
+            if requested == valid {
+                assert_eq!(actual, requested);
+            } else {
+                assert_ne!(actual, requested);
+            }
+        }
+    }
+
+    #[test]
+    fn queued_login_attempts_do_not_inherit_the_next_wallet() {
+        let mut common = SegmentEventCommonExplorerFields::new(
+            "engine".into(),
+            "build".into(),
+            Some("campaign".into()),
+        );
+        common.dcl_eth_address = "signed-in-later".into();
+        common.auth_chain = Some("later-delegation".into());
+        let mut item = TrackItem {
+            event: "otp_verification_success".into(),
+            properties: Default::default(),
+            timestamp: String::new(),
+            message_id: None,
+        };
+        let mut otp = common.clone();
+        attribute_page_event(&item, &mut otp);
+        assert_eq!(otp.dcl_eth_address, crate::data_definition::UNAUTHENTICATED);
+        assert!(otp.auth_chain.is_none());
+        assert_eq!(otp.session_id, "engine");
+        item.event = "profile_opened".into();
+        item.properties
+            .insert("session_id".into(), "previous".into());
+        assert!(old_session(&item, &common));
+        attribute_page_event(&item, &mut common);
+        assert_eq!(common.session_id, "previous");
+        assert_eq!(common.realm, "no-realm");
+        assert_eq!(common.position, "no-position");
+        assert!(common.auth_chain.is_none());
+        assert!(common.campaign_anon_user_id.is_none());
+    }
 
     // The payload exactly as react-web/src/lib/analytics.ts encodes it, and the batch item
     // Segment receives for it: the page's time and messageId, the common fields, the event's own
@@ -115,15 +247,7 @@ mod tests {
             Some("landing-visitor".into()),
         );
         let mut metrics = SegmentMetricsEvents::default();
-        metrics.add_event_with_id(
-            SegmentEvent::Page {
-                name: item.event,
-                properties: item.properties,
-                timestamp: item.timestamp,
-            },
-            &common,
-            item.message_id.unwrap(),
-        );
+        queue_item(&mut metrics, item, &common);
         // built the day it happened: a page event is pruned by its own time
         let that_day = chrono::DateTime::parse_from_rfc3339("2026-07-02T14:00:00Z")
             .unwrap()

@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PopupHost, resetPopups } from '../../design'
 import { BootProgress } from '../../features/engine/BootProgress'
+import { pending } from '@explorer-core/lib/analytics'
 import { SessionProvider } from '../../features/session/SessionContext'
 import { StartupFlow } from '../../features/startup/StartupFlow'
 import type { LoginMusic } from '../../features/startup/useLoginMusic'
@@ -89,6 +90,26 @@ describe('startup screens', () => {
   it('a checked email code waiting for the engine to boot shows Verifying, not a frozen code screen', async () => {
     await renderSettled(startup(flow({ status: 'sign-in-or-guest', engineReady: false, emailQueued: true })))
     expect(screen.getByText('Verifying your account...')).toBeInTheDocument()
+  })
+
+  it('records an OTP success without including the email address or verification code', async () => {
+    const from = pending().length
+    const email = 'player@example.test'
+    const code = '850148'
+    const f = flow({ status: 'sign-in-or-guest', emailAvailable: true })
+    await renderSettled(startup(f))
+    await userEvent.click(screen.getByRole('button', { name: /LOGIN OR SIGNUP/i }))
+    const emailInput = screen.getByRole('textbox', { name: 'Email' })
+    await userEvent.type(emailInput, email)
+    await userEvent.keyboard('{Enter}')
+    await screen.findByRole('heading', { name: 'Enter verification code' })
+    const input = screen.getByRole('textbox', { name: /code/i })
+    await userEvent.type(input, code)
+    await waitFor(() => expect(pending().slice(from).filter((e) => e.event === 'otp_verification_success')).toHaveLength(1))
+
+    const newEvents = JSON.stringify(pending().slice(from))
+    expect(newEvents).not.toContain(email)
+    expect(newEvents).not.toContain(code)
   })
 
   it('CTAs are disabled while busy', async () => {

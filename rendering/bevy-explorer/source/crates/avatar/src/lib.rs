@@ -11,6 +11,7 @@ use bevy::{
     asset::RenderAssetUsages,
     gltf::Gltf,
     platform::collections::{HashMap, HashSet},
+    platform::time::Instant,
     prelude::*,
     render::{
         mesh::{
@@ -736,6 +737,17 @@ impl AvatarRenderDefinition {
 #[derive(Component)]
 pub struct RetryRenderAvatar;
 
+#[derive(Component)]
+struct AvatarResolutionStart(Instant);
+
+#[derive(Component)]
+struct AvatarAssemblyTiming {
+    wearables_count: usize,
+    visible_wearables_count: usize,
+    wearables_resolved: Duration,
+    assembly_started: Instant,
+}
+
 /// The files an avatar could not be built from. The avatar is rebuilt without them: a failed
 /// body falls back to the default body, and a failed wearable leaves its category to the
 /// body's default, so a broken file never leaves the avatar missing or with parts hidden.
@@ -836,13 +848,14 @@ fn update_render_avatar(
     query: Query<
         (
             Entity,
-            &AvatarSelection,
+            Ref<AvatarSelection>,
             Option<&Children>,
             Option<&AttachPoints>,
             Option<&AvatarSceneContext>,
             Option<&PreviousAvatar>,
             Option<&PartitionedDownloads>,
             Option<&AvatarLoadFailures>,
+            Option<&AvatarResolutionStart>,
         ),
         Or<(Changed<AvatarSelection>, With<RetryRenderAvatar>)>,
     >,
@@ -858,6 +871,9 @@ fn update_render_avatar(
     for entity in removed_selections.read() {
         // the outfit's hashes leave the request-slot queue with the component
         commands.entity(entity).try_remove::<PartitionedDownloads>();
+        commands
+            .entity(entity)
+            .try_remove::<AvatarResolutionStart>();
         if let Ok((children, attach_points)) = children.get(entity) {
             if let Some(attach_points) = attach_points {
                 commands
@@ -882,9 +898,21 @@ fn update_render_avatar(
         maybe_prev,
         maybe_downloads,
         maybe_failures,
+        resolution_start,
     ) in &query
     {
         commands.entity(entity).try_remove::<RetryRenderAvatar>();
+
+        let resolution_start = match resolution_start {
+            Some(start) if !selection.is_changed() => start.0,
+            _ => {
+                let now = Instant::now();
+                commands
+                    .entity(entity)
+                    .try_insert(AvatarResolutionStart(now));
+                now
+            }
+        };
 
         debug!("updating render avatar");
 
@@ -1059,6 +1087,7 @@ fn update_render_avatar(
 
         let initial_count = wearables.len();
         wearables.retain(|cat, _| !hides.contains(cat));
+        let visible_wearables_count = wearables.len();
         debug!(
             "hides {} / {} categories, leaves {}/{} wearables",
             hides.len(),
@@ -1222,12 +1251,19 @@ fn update_render_avatar(
             body_shape: body_urn.as_str().to_owned(),
             state: LoadingState::Loading,
         });
+        let assembly_started = Instant::now();
         commands.entity(entity).try_with_children(|commands| {
             commands.spawn((
                 Transform::from_rotation(Quat::from_rotation_y(PI)),
                 Visibility::default(),
                 definition,
                 UsedWearables(urns),
+                AvatarAssemblyTiming {
+                    wearables_count: initial_count,
+                    visible_wearables_count,
+                    wearables_resolved: assembly_started.duration_since(resolution_start),
+                    assembly_started,
+                },
             ));
         });
 
@@ -1575,6 +1611,7 @@ fn process_avatar(
             &AvatarDefinition,
             &AvatarLoaded,
             &ChildOf,
+            Option<&AvatarAssemblyTiming>,
         ),
         Without<AvatarProcessed>,
     >,
@@ -1604,7 +1641,14 @@ fn process_avatar(
     ),
     mut emote_loader: CollectibleManager<Emote>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
-    (name_and_parent, local_transforms, previous_avatar, previous_animator, mut reports): (
+    (
+        name_and_parent,
+        local_transforms,
+        previous_avatar,
+        previous_animator,
+        mut reports,
+        mut analytics,
+    ): (
         Query<(&Name, &ChildOf)>,
         Query<(&Transform, &ChildOf)>,
         Query<&PreviousAvatar>,
@@ -1618,11 +1662,12 @@ fn process_avatar(
             ),
         >,
         EventWriter<AvatarLoadReport>,
+        Option<ResMut<Events<common::runtime_analytics::RuntimeAnalytics>>>,
     ),
 ) {
     let started = bevy::platform::time::Instant::now();
     let mut processed = 0;
-    for (avatar_ent, root_gt, def, loaded_avatar, root_player_entity) in query.iter() {
+    for (avatar_ent, root_gt, def, loaded_avatar, root_player_entity, timing) in query.iter() {
         let (def, emote) = (&def.render, &def.emote);
         let not_loaded = !scene_spawner.instance_is_really_ready(loaded_avatar.body_instance)
             || loaded_avatar
@@ -2243,6 +2288,17 @@ fn process_avatar(
             commands
                 .entity(root_player_entity.parent())
                 .remove::<PreviousAvatar>();
+        }
+
+        if let (Some(analytics), Some(timing)) = (analytics.as_deref_mut(), timing) {
+            analytics.send(
+                common::runtime_analytics::RuntimeAnalytics::AvatarResolved {
+                    wearables_count: timing.wearables_count,
+                    visible_wearables_count: timing.visible_wearables_count,
+                    wearables_resolved: timing.wearables_resolved,
+                    instantiated: timing.assembly_started.elapsed(),
+                },
+            );
         }
 
         // announce state

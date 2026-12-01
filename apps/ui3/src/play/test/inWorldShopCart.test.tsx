@@ -24,6 +24,7 @@ import InWorldShop, { type InWorldShopProps } from '@dcl/one-ui/apps/shop/InWorl
 import { inWorldCart } from '@dcl/one-ui/apps/shop/cartStore'
 import { primeRemoteFlags } from '../../shop/discovery/lib/remoteFlags'
 import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
+import { pending } from '@explorer-core/lib/analytics'
 import { LEGACY_SHOP_BUSY_MESSAGE, SHOP_EVENT, shopBusy } from '@dcl/one-ui/apps/shop/shopProtocol'
 import type { Wearable } from '@explorer-core/engine/protocol'
 import { fakeProfileState } from '@hud/test/harness'
@@ -165,6 +166,7 @@ describe('the in-world Shop’s cart', () => {
   })
 
   it('lists the cart: how many of each, the total, and taking one out', async () => {
+    const first = pending().length
     serveCatalogue()
     answerShell()
     renderShop()
@@ -182,6 +184,14 @@ describe('the in-world Shop’s cart', () => {
     await userEvent.click(within(cart).getAllByRole('button', { name: 'Remove Golden Armor' })[0])
     expect(within(cart).getByText('Your cart is empty.')).toBeInTheDocument()
     expect(within(cart).getByRole('button', { name: 'Checkout' })).toBeDisabled()
+    const events = pending().slice(first)
+    expect(events.filter((event) => ['Shop Added To Cart', 'shop_cart_opened', 'Shop Removed From Cart'].includes(event.event))
+      .map((event) => [event.event, event.properties.cart_size, event.properties.platform])).toEqual([
+      ['Shop Added To Cart', 1, 'explorer'],
+      ['Shop Added To Cart', 2, 'explorer'],
+      ['shop_cart_opened', 2, 'explorer'],
+      ['Shop Removed From Cart', 0, 'explorer']
+    ])
   })
 
   it('keeps a guest’s cart for the account that signs in', async () => {

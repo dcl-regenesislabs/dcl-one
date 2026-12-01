@@ -28,7 +28,7 @@ use comms::{
     broadcast_to, chat_marker_things,
     chat_reaction::{
         canonical_emoji, canonical_message_id, chat_message_id, emoji_to_atlas_index,
-        encode_wire_index, ChatReactionEvent,
+        encode_wire_index, picked_emoji_tile, ChatReactionEvent,
     },
     global_crdt::{chat_wire_timestamp, ChatEvent, ForeignPlayer},
     profile::UserProfile,
@@ -942,6 +942,8 @@ fn emit_user_reactions(
     mut requests: EventReader<SystemApi>,
     wallet: Res<Wallet>,
     mut reactions: EventWriter<ChatReactionEvent>,
+    analytics: Option<Res<SegmentConfig>>,
+    mut metrics: Option<ResMut<SegmentMetricsEvents>>,
 ) {
     for request in requests.read() {
         let SystemApi::SendChatReaction {
@@ -949,6 +951,7 @@ fn emit_user_reactions(
             message_id,
             emoji,
             remove,
+            participated,
         } = request
         else {
             continue;
@@ -967,6 +970,18 @@ fn emit_user_reactions(
             warn!("ignoring reaction {emoji:?} to {message_id:?}");
             continue;
         };
+        if !*remove {
+            if let (Some(config), Some(metrics), Some(emoji_id)) = (
+                analytics.as_ref(),
+                metrics.as_deref_mut(),
+                picked_emoji_tile(&emoji),
+            ) {
+                metrics.add_event(
+                    SegmentEvent::ReactChatMessage { emoji_id, participated: *participated },
+                    config.common(),
+                );
+            }
+        }
         reactions.write(ChatReactionEvent {
             channel: channel.clone(),
             message_id,
@@ -1069,6 +1084,7 @@ fn react(mut input: ConsoleCommand<ReactCommand>, mut events: EventWriter<System
             message_id: command.message_id,
             emoji: command.emoji,
             remove: command.remove,
+            participated: None,
         });
         input.reply_ok("");
     }
@@ -1092,12 +1108,14 @@ fn pipe_chats_from_scene(
             None
         }
     }) {
-        // a wallet address as the channel is a dm
+        let mut event = SegmentEventChatMessageSent::new(&message, channel.as_h160().is_some());
+        if let Some(comms::community_chat::PrivateChatTarget::Community(id)) =
+            comms::community_chat::PrivateChatTarget::parse(&channel)
+        {
+            event.community_id = Some(id);
+        }
         metrics.add_event(
-            SegmentEvent::ChatMessageSent(SegmentEventChatMessageSent::new(
-                &message,
-                channel.as_h160().is_some(),
-            )),
+            SegmentEvent::ChatMessageSent(event),
             segment_config.common(),
         );
 

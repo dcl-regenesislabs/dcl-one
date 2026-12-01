@@ -106,6 +106,8 @@ export interface SendChatReactionRequest {
   messageId: string
   emoji: string
   remove: boolean
+  /** Whether another player already used this emoji on the message, when the caller can tell. */
+  participated?: boolean
 }
 
 /** React with an emoji, shown over the local user's avatar (page → engine via the scene's
@@ -1433,6 +1435,14 @@ export interface AvatarSaveFailedMessage {
   message: string
 }
 
+export type BackpackSource = 'explore' | 'lobby'
+
+/** A changed Backpack look was deployed for the current player. */
+export interface AvatarSavedMessage {
+  kind: 'avatarSaved'
+  source: BackpackSource
+}
+
 /** The communities the user is a member of: My Communities (scene → page). */
 export interface CommunitiesMessage {
   kind: 'communities'
@@ -2322,6 +2332,7 @@ export interface EquipRequest {
 /** The Backpack closed: deploy its look if it changed (page → scene → BevyApi.setAvatar). */
 export interface CommitAvatarRequest {
   kind: 'commitAvatar'
+  source?: BackpackSource
 }
 
 /** Drop the Backpack's look after a failed deploy and put back the last one that deployed. */
@@ -2476,6 +2487,12 @@ export type OutfitsMetadata = Omit<OutfitsData, 'outfits'> & { outfits: OutfitSl
 export interface OutfitsMessage {
   kind: 'outfits'
   metadata: OutfitsMetadata
+  /** Present only when this reply confirms that a new outfit was saved. */
+  savedWearables?: string[]
+}
+
+export interface OutfitEquippedMessage {
+  kind: 'outfitEquipped'
 }
 
 /** A save or delete of a saved outfit was refused, so the outfits stay as they were (scene → page). */
@@ -2818,6 +2835,8 @@ export type SceneToPage =
   | CommunityDeletedMessage
   | TravelResultMessage
   | AvatarSaveFailedMessage
+  | AvatarSavedMessage
+  | OutfitEquippedMessage
   | RequestFailedMessage
   | CommunityDetailMessage
   | CommunityInvitesMessage

@@ -4,7 +4,7 @@
 //! changes.
 
 use bevy::prelude::*;
-use common::structs::{AppConfig, PlayerReacted};
+use common::structs::{AppConfig, ChatBubbleVisibility, PlayerReacted};
 
 use crate::{
     data_definition::{
@@ -23,6 +23,7 @@ impl Plugin for ReactionReportsPlugin {
                 report_reactions,
                 // only on a frame some setting was written
                 report_reaction_visualization.run_if(resource_exists_and_changed::<AppConfig>),
+                report_chat_bubble_visibility.run_if(resource_exists_and_changed::<AppConfig>),
             ),
         );
     }
@@ -64,6 +65,30 @@ fn report_reaction_visualization(
     };
     metrics.add_event(
         SegmentEvent::ReactionVisualization(SegmentEventReactionVisualization { state }),
+        config.common(),
+    );
+}
+
+fn report_chat_bubble_visibility(
+    app_config: Res<AppConfig>,
+    mut last: Local<Option<ChatBubbleVisibility>>,
+    config: Option<Res<SegmentConfig>>,
+    metrics: Option<ResMut<SegmentMetricsEvents>>,
+) {
+    let state = app_config.chat_bubble_visibility;
+    if !last.replace(state).is_some_and(|last| last != state) {
+        return;
+    }
+    let (Some(config), Some(mut metrics)) = (config, metrics) else {
+        return;
+    };
+    let visibility = match state {
+        ChatBubbleVisibility::All => "all",
+        ChatBubbleVisibility::NearbyOnly => "nearby",
+        ChatBubbleVisibility::None => "none",
+    };
+    metrics.add_event(
+        SegmentEvent::ChatBubbleVisibilityChanged(visibility),
         config.common(),
     );
 }
@@ -157,6 +182,37 @@ mod tests {
                     serde_json::json!({ "state": state })
                 )]
             );
+        }
+    }
+
+    #[test]
+    fn bubble_visibility_reports_only_an_actual_change() {
+        let mut app = app();
+        let mut receiver = listen(&mut app);
+        app.world_mut()
+            .resource_mut::<AppConfig>()
+            .chat_bubble_visibility = ChatBubbleVisibility::All;
+        app.update();
+        assert!(sent(&mut receiver).is_empty());
+
+        for (setting, wire) in [
+            (ChatBubbleVisibility::NearbyOnly, "nearby"),
+            (ChatBubbleVisibility::None, "none"),
+            (ChatBubbleVisibility::All, "all"),
+        ] {
+            app.world_mut()
+                .resource_mut::<AppConfig>()
+                .chat_bubble_visibility = setting;
+            app.update();
+            assert_eq!(
+                sent(&mut receiver),
+                [(
+                    "chat-bubbles-visibility-changed".to_owned(),
+                    serde_json::json!({ "visibility": wire }),
+                )]
+            );
+            app.update();
+            assert!(sent(&mut receiver).is_empty());
         }
     }
 }

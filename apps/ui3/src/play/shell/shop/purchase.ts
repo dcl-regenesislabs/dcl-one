@@ -89,6 +89,8 @@ import { readShellBalance, signedInBuyer } from './balance'
 import { createManaFlow, MANA_BALANCE_TIMEOUT_MS } from './manaFlow'
 import { seesMana, seesSplit } from './manaGate'
 import { splitEnvelope, splitExecution, type SplitSale } from '../../../shop/checkout/purchase/splitEvidence'
+import type { ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
+import { createPurchaseAnalytics } from './purchaseAnalytics'
 import { createNamePurchase, nameBuild, namesModeFor, type NameStanding } from './namePurchase'
 import { assertWalletAccount, guardedProvider, WalletRefusal, type PurchaseIntent } from './walletGuard'
 import { hostApiOptions } from '../../../shop/api/host'
@@ -316,7 +318,8 @@ export interface ShellShopDeps {
   /** Opens a page in a new tab (BUY CREDITS, where `buyCredits` opens nothing). */
   openExternal(url: string): void
   /** Opens the shell's own Buy Credits dialog, once the purchase's is closed; false when it can't open now. */
-  buyCredits?(): boolean
+  buyCredits?(source?: 'checkout' | 'cart_checkout'): boolean
+  analytics?: ShellCommerceAnalytics
   /** Leaves for the sign-in, as the HUD's own sign-in does. */
   signIn(): void
   /** Whether another dialog (Donate's) is up over the app: a purchase waits its turn. */
@@ -727,6 +730,7 @@ export interface ShellShop {
 
 export function createShellShop(deps: ShellShopDeps): ShellShop {
   const svc: ShellShopServices = { ...LIVE, ...deps.services }
+  const analytics = createPurchaseAnalytics(deps.analytics, svc.now)
   const ledger = createLedger(svc.storage)
   const operations = new Map<string, Operation>()
   /** The dialog over the app, shared with BUY NAME. */
@@ -772,6 +776,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     Object.assign(op, extra, { state })
     publish(op)
     if (TERMINAL_STATES.includes(state)) {
+      analytics.finish(op)
       op.release?.()
       op.release = undefined
     }
@@ -807,8 +812,16 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       return login && loginKey(login) === key ? loginSigner(login) : null
     })
 
+  const canRestart = (op: Operation): boolean => !starting && !isTerminal(op.state) && slot.holds(op)
+
   const fail = (op: Operation, message: string, retry?: () => void): void => {
-    show(op, { step: 'failed', message, retry: retry != null }, { onClose: () => close(op, 'failed'), ...(retry ? { onRetry: retry } : {}) })
+    analytics.fail(op)
+    const onRetry = retry && (() => {
+      if (!canRestart(op)) return
+      analytics.retry(op)
+      retry()
+    })
+    show(op, { step: 'failed', message, retry: retry != null }, { onClose: () => close(op, 'failed'), ...(onRetry ? { onRetry } : {}) })
   }
   /**
    * A failure the buyer's own wallet gets past from `chainId`: SWITCH TO … AND RETRY moves the wallet there,
@@ -816,11 +829,13 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
    * does. A declined switch leaves the offer standing; a switch that fails says so.
    */
   const failSwitching = (op: Operation, message: string, chainId: number, wallet: Eip1193Provider, again: () => void): void => {
+    analytics.fail(op)
     let switching = false
     show(op, { step: 'failed', message, retry: true, switchTo: chainLabel(chainId) }, {
       onClose: () => close(op, 'failed'),
       onSwitchNetwork: () => {
-        if (switching) return
+        if (switching || !canRestart(op)) return
+        analytics.retry(op)
         switching = true
         requestChainSwitch(wallet, chainId)
           // A wallet may add the network and stay on the one it was on (EIP-3085): only a wallet now on the
@@ -963,6 +978,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     show(op, { step: 'success', items }, {
       onClose: () => hide(op),
       onBackpack: () => {
+        analytics.navigate(op, 'backpack', 'success')
         hide(op)
         op.next = 'backpack'
         publish(op)
@@ -1458,6 +1474,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     const release = (await svc.claim(id)) ?? undefined
     const at = svc.now()
     const op: Operation = { id, buyer, items, ...(req.cart ? { cart: true as const } : {}), state: 'reviewing', createdAt: at, updatedAt: at, release, input: req.input }
+    analytics.open(op, req)
     operations.set(op.id, op)
     publish(op)
     return op
@@ -1469,6 +1486,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
    * once and works again doesn't keep refusing.
    */
   const restart = (op: Operation, req: ShopBuyRequest, ended: 'cancelled' | 'failed', refused?: SplitQuote): void => {
+    if (!canRestart(op)) return
     op.unwatchWallet?.()
     op.unwatchWallet = undefined
     move(op, ended)
@@ -1677,6 +1695,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
   }
 
   const present = (op: Operation, req: ShopBuyRequest, quote: Quote, initial?: ShopPaymentMethod, refused?: SplitQuote): void => {
+    analytics.reviewed(op, quote)
     const short = quote.total - quote.balance
     const creditsPay = quote.parts.length > 0 && short <= 0 && !quote.creditsUnread
     const mana = quote.mana
@@ -1704,14 +1723,16 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       return
     }
     if (short > 0) {
+      analytics.prompt(op)
       // Where the buyer holds MANA that can't pay either, Insufficient Funds shows both ways off.
       const neither = mana != null && mana.balance > 0n && !mana.pays
       show(op, { step: 'insufficient', items: quote.items, balance: quote.balance, need: short, ...(neither ? { mana: { price: mana.price, balance: mana.balance } } : {}) }, {
         onClose: () => close(op, 'cancelled'),
         onBuyCredits: () => {
+          analytics.navigate(op, 'get_credits', 'insufficient_funds')
           // This dialog goes first: the shell's Buy Credits opens only with no other dialog up.
           close(op, 'cancelled')
-          if (deps.buyCredits?.() !== true) deps.openExternal(svc.creditsUrl())
+          if (deps.buyCredits?.(req.cart ? 'cart_checkout' : 'checkout') !== true) deps.openExternal(svc.creditsUrl())
         }
       })
       return
@@ -1735,10 +1756,12 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     // Only a way the terms said pays: the dialog holds BUY otherwise.
     if (method === 'split' ? !quote.split || quote.parts.length !== 1 || quote.creditsUnread : method === 'mana' ? !quote.mana?.pays : quote.parts.length === 0 || quote.total > quote.balance || quote.creditsUnread) return
     confirming.add(op)
+    analytics.start(op, method)
     try {
       if (method === 'mana') await manaFlow.settleMana(op, req, quote)
       else await settleOnce(op, req, quote, method === 'split')
     } finally {
+      analytics.done(op)
       confirming.delete(op)
     }
   }

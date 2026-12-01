@@ -31,6 +31,7 @@ use common::{
         SerializedProfile,
     },
     rpc::{RpcCallEvent, RpcEventSender, RpcResultSender, RpcStreamSender},
+    runtime_analytics::RuntimeAnalytics,
     sets::SceneSets,
     structs::{AppConfig, PlayerAddress, PrimaryUser},
     util::{TaskCompat, TaskExt},
@@ -318,12 +319,16 @@ impl ProfileEntry {
     }
 }
 
-type ProfileBatch = Task<Vec<(Address, Result<Option<UserProfile>, anyhow::Error>)>>;
+type ProfileBatch = (
+    web_time::Instant,
+    Task<Vec<(Address, Result<Option<UserProfile>, anyhow::Error>)>>,
+);
 type CompactAnswer = Result<Vec<(Address, Option<CompactProfile>)>, CompactFetchError>;
 
 struct CompactBatch {
     addresses: Vec<Address>,
     task: Task<CompactAnswer>,
+    started: web_time::Instant,
 }
 
 enum CompactFetchError {
@@ -1057,7 +1062,11 @@ impl CurrentUserProfile {
 /// lives here — the fetchers themselves are dumb HTTP. Entries nobody has asked about
 /// recently are dropped here too, so departed peers and one-off lookups (unknown addresses
 /// especially, which never satisfy) stop being re-fetched for the rest of the session.
-fn drive_profile_fetches(mut manager: ProfileManager, wallet: Res<Wallet>) {
+fn drive_profile_fetches(
+    mut manager: ProfileManager,
+    wallet: Res<Wallet>,
+    mut analytics: Option<ResMut<Events<RuntimeAnalytics>>>,
+) {
     let ProfileManager { cache, ipfs } = &mut manager;
 
     // apply landed compact batches; a catalyst without the route turns every fetch full
@@ -1066,17 +1075,28 @@ fn drive_profile_fetches(mut manager: ProfileManager, wallet: Res<Wallet>) {
         .compact_batches
         .retain_mut(|batch| match batch.task.complete() {
             Some(result) => {
-                landed.push((std::mem::take(&mut batch.addresses), result));
+                landed.push((
+                    std::mem::take(&mut batch.addresses),
+                    result,
+                    batch.started.elapsed(),
+                ));
                 false
             }
             None => true,
         });
     let now = web_time::Instant::now();
-    for (addresses, result) in landed {
+    for (addresses, result, elapsed) in landed {
         match result {
             Ok(found) => {
                 for (address, compact) in found {
                     if let Some(entry) = cache.entries.get_mut(&address) {
+                        if let Some(analytics) = analytics.as_deref_mut() {
+                            analytics.send(RuntimeAnalytics::ProfileFetched {
+                                compact: true,
+                                elapsed,
+                                found: compact.is_some(),
+                            });
+                        }
                         entry.apply_compact(compact, now);
                     }
                 }
@@ -1094,15 +1114,23 @@ fn drive_profile_fetches(mut manager: ProfileManager, wallet: Res<Wallet>) {
     } = &mut **cache;
 
     // apply landed batches; the cascade concludes here either way
-    batches.retain_mut(|batch| {
+    batches.retain_mut(|(started, batch)| {
         let Some(results) = batch.complete() else {
             return true;
         };
+        let elapsed = started.elapsed();
         for (address, result) in results {
             let Some(entry) = entries.get_mut(&address) else {
                 continue;
             };
             entry.fetching = None;
+            if let Some(analytics) = analytics.as_deref_mut() {
+                analytics.send(RuntimeAnalytics::ProfileFetched {
+                    compact: false,
+                    elapsed,
+                    found: matches!(&result, Ok(Some(_))),
+                });
+            }
             match result {
                 Ok(Some(profile)) => {
                     entry.apply(profile, ProfileSource::Catalyst);
@@ -1163,16 +1191,20 @@ fn drive_profile_fetches(mut manager: ProfileManager, wallet: Res<Wallet>) {
         } else {
             requests.aggregated += 1;
         }
-        batches.push(IoTaskPool::get().spawn_compat(fetch_profiles(
-            lambdas.clone(),
-            chunk.to_vec(),
-            ipfs.ipfs().clone(),
-        )));
+        batches.push((
+            web_time::Instant::now(),
+            IoTaskPool::get().spawn_compat(fetch_profiles(
+                lambdas.clone(),
+                chunk.to_vec(),
+                ipfs.ipfs().clone(),
+            )),
+        ));
     }
     for chunk in compact.chunks(PROFILE_REQUEST_BATCH) {
         requests.compact += 1;
         compact_batches.push(CompactBatch {
             addresses: chunk.to_vec(),
+            started: web_time::Instant::now(),
             task: IoTaskPool::get().spawn_compat(fetch_compact_profiles(
                 compact_base.clone(),
                 chunk.to_vec(),

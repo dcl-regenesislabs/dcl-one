@@ -97,6 +97,36 @@ fn a_scene_is_logged_once_it_reaches_its_fifth_tick() {
 }
 
 #[test]
+fn scene_load_analytics_reports_terminal_content_scenes_once() {
+    let mut world = world();
+    world.init_resource::<Events<RuntimeAnalytics>>();
+    // URL-shaped preview IDs are useful in local logs and excluded from Segment.
+    scene(&mut world, "https://example.net/private", &[IVec2::X], 5);
+    let ready_hash = "bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let failed_hash = "bafkreibbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let ready = scene(&mut world, ready_hash, &[IVec2::ZERO], 2);
+    let failed = scene(&mut world, failed_hash, &[IVec2::Y], 2);
+    world.entity_mut(failed).insert(SceneLoading::Failed);
+
+    world.run_system_once(report_scene_load_times).unwrap();
+    set_tick(&mut world, ready, 5);
+    world.run_system_once(report_scene_load_times).unwrap();
+    world.run_system_once(report_scene_load_times).unwrap();
+
+    let events: Vec<_> = world
+        .resource_mut::<Events<RuntimeAnalytics>>()
+        .drain()
+        .collect();
+    assert!(matches!(
+        &events[..],
+        [
+            RuntimeAnalytics::SceneLoadFinished { scene_hash: failed, success: false, .. },
+            RuntimeAnalytics::SceneLoadFinished { scene_hash: ready, success: true, .. }
+        ] if failed == failed_hash && ready == ready_hash
+    ));
+}
+
+#[test]
 fn the_first_ring_is_reported_once_the_players_scene_and_its_neighbours_are_ready() {
     let mut world = world();
     let home = scene(&mut world, "home", &[IVec2::ZERO], 2);

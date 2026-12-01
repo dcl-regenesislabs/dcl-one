@@ -78,7 +78,9 @@ export function ProfileCard({
       onGift={canGift ? (u) => openGiftPicker({ address: u.address, name: u.name }) : undefined}
       hushed={session.nearbyMutes.muted.has(userId.toLowerCase())}
       onSetHushed={(u, hushed) => session.nearbyMutes.set(u.address, hushed)}
-      onJump={canJumpToFriend(session.friends, userId) ? (u) => void jumpToFriend(session.map, u.address) : undefined}
+      onJump={canJumpToFriend(session.friends, userId)
+        ? (u) => void jumpToFriend(session.map, u.address, context === 'community' ? 'community_members_context_menu' : 'user_context_menu')
+        : undefined}
       onViewProfile={() => openPassport(userId)}
       onClose={onClose}
     />

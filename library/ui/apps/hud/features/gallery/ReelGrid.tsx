@@ -6,6 +6,7 @@ import { photoTime } from '../session/useEngineSession'
 import { useOptionalSession } from '../session/SessionContext'
 import type { GalleryPhoto } from '@explorer-core/engine/protocol'
 import { copyReelLink, downloadReel, shareReelToX } from './reelActions'
+import { track } from '@explorer-core/lib/analytics'
 import { pressedWith, releasePointerFocus, type PressedWith } from '../../lib/pressedWith'
 import menuVerticalIcon from '../../assets/camera-reel/menu-vertical.png'
 import shareIcon from '../../assets/camera-reel/share-x.png'
@@ -296,9 +297,22 @@ function ReelMenu({
       }
     },
     { kind: 'separator' },
-    { label: 'Share on X', icon: icon(shareIcon), onClick: () => shareReelToX(photo.id, openExternalUrl) },
+    {
+      label: 'Share on X',
+      icon: icon(shareIcon),
+      onClick: () => {
+        shareReelToX(photo.id, openExternalUrl)
+        track('share_photo')
+      }
+    },
     { label: 'Copy Link', icon: icon(linkIcon), onClick: () => copyReelLink(photo.id) },
-    { label: 'Download', icon: icon(downloadIcon), onClick: () => void downloadReel(photo.url) }
+    {
+      label: 'Download',
+      icon: icon(downloadIcon),
+      onClick: () => void downloadReel(photo.url).then((saved) => {
+        if (saved) track('download_photo')
+      })
+    }
   ]
   if (menu.showDelete && menu.onDelete != null) {
     const onDelete = menu.onDelete

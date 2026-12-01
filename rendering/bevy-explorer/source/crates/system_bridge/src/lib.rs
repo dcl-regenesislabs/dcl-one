@@ -212,6 +212,7 @@ pub enum SystemApi {
         message_id: String,
         emoji: String,
         remove: bool,
+        participated: Option<bool>,
     },
     GetChatReactionStream(RpcStreamSender<ChatReactionData>),
     /// The local user reacts with an emoji, shown over their avatar.

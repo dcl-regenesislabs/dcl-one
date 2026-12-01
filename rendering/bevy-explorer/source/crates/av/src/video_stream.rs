@@ -106,6 +106,7 @@ pub fn av_sinks<T: AVPlayer>(
         sent_event: 0.,
         sent_volume: None,
         sent_state: VideoState::VsNone,
+        reported_open: false,
         #[cfg(feature = "html")]
         retry,
         _phantom: Default::default(),
@@ -239,6 +240,7 @@ pub fn noop_sinks<T: AVPlayer>(source: String, image: Option<Handle<Image>>) -> 
         sent_event: 0.,
         sent_volume: None,
         sent_state: VideoState::VsNone,
+        reported_open: false,
         #[cfg(feature = "html")]
         retry,
         _phantom: Default::default(),

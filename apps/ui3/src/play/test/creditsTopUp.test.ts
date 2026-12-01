@@ -34,6 +34,7 @@ function setup(over: Partial<ShellTopUpServices> = {}, opts: { login?: StoredLog
   const views: CreditsTopUpView[] = []
   let handlers: CreditsTopUpHandlers | null = null
   const posts: unknown[] = []
+  const analytics = vi.fn()
   const tabs: Array<{ went: string[]; closed: boolean }> = []
   const statuses = [...(opts.statuses ?? [{ status: 'credited', creditsGranted: 40, newBalance: 52 } as OrderStatus])]
   let now = 1_000_000
@@ -65,6 +66,7 @@ function setup(over: Partial<ShellTopUpServices> = {}, opts: { login?: StoredLog
       hide: () => views.push({ step: 'hidden' } as unknown as CreditsTopUpView)
     },
     post: (e) => posts.push(e),
+    analytics,
     openPayment: () => {
       const tab = { went: [] as string[], closed: false }
       tabs.push(tab)
@@ -81,7 +83,7 @@ function setup(over: Partial<ShellTopUpServices> = {}, opts: { login?: StoredLog
     await topUp.request('credits.open', { v: 1 })
     await settled()
   }
-  return { topUp, views, posts, tabs, polls, services, settled, open, handlers: () => handlers!, steps: () => views.map((v) => v.step) }
+  return { topUp, views, posts, analytics, tabs, polls, services, settled, open, handlers: () => handlers!, steps: () => views.map((v) => v.step) }
 }
 
 describe('who may buy Credits here', () => {
@@ -112,6 +114,19 @@ describe('who may buy Credits here', () => {
 })
 
 describe('buying a pack', () => {
+  it('reports the order from the opened dialog through the confirmed grant', async () => {
+    const t = setup()
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.analytics.mock.calls).toEqual([
+      [BUYER, 'credits_topup_opened', { source: 'hud' }],
+      [BUYER, 'Shop Started Buy Credits', { source: 'hud', pack_usd: 5.99, credits: 40, provider: 'stripe' }],
+      [BUYER, 'Shop Redirected To Stripe', { pack_usd: 5.99, credits: 40 }],
+      [BUYER, 'Shop Completed Buy Credits', { pack_usd: 5.99, credits: 40, provider: 'stripe' }]
+    ])
+  })
+
   it('shows the packs with the balance, drawing only a pack picture that is safe to', async () => {
     const t = setup()
     await t.open()
@@ -251,13 +266,43 @@ describe('the watch of an order', () => {
     expect(t.steps()).toEqual(['loading', 'packs', 'creating', 'waiting', 'credited'])
   })
 
-  it('says no payment was seen when neither watch saw the order settle', async () => {
+  it('reports a pending grant when the poll has seen provider confirmation', async () => {
     const t = setup({}, { statuses: [{ status: 'pending' }] })
     await t.open()
     t.handlers().onBuy!('pack_5')
     await t.settled()
     expect(t.views.at(-1)).toEqual({ step: 'unsettled', pack: { id: 'pack_5', usd: 5.99, credits: 40, artUrl: 'https://img.test/pack5.webp' } })
     expect(t.posts).toEqual([])
+    expect(t.analytics.mock.calls.at(-1)).toEqual([
+      BUYER, 'Shop Buy Credits Pending', { step: 'grant', pack_usd: 5.99 }
+    ])
+  })
+
+  it('reports a polling timeout when neither watch could read the order', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const t = setup({}, { statuses: [new Error('network')] })
+      await t.open()
+      t.handlers().onBuy!('pack_5')
+      await t.settled()
+      expect(t.views.at(-1)).toMatchObject({ step: 'unsettled' })
+      expect(t.posts).toEqual([])
+      expect(t.analytics.mock.calls.at(-1)).toEqual([
+        BUYER, 'Shop Buy Credits Pending', { step: 'poll_timeout', pack_usd: 5.99 }
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('keeps provider confirmation when the second watch times out without new evidence', async () => {
+    const t = setup({}, { statuses: [{ status: 'pending' }, { status: 'poll_timeout' }] })
+    await t.open()
+    t.handlers().onBuy!('pack_5')
+    await t.settled()
+    expect(t.analytics.mock.calls.at(-1)).toEqual([
+      BUYER, 'Shop Buy Credits Pending', { step: 'grant', pack_usd: 5.99 }
+    ])
   })
 
   it('says nobody was charged for a payment page that was left, and what the node says of a failed grant', async () => {
@@ -272,6 +317,17 @@ describe('the watch of an order', () => {
     refused.handlers().onBuy!('pack_5')
     await refused.settled()
     expect(refused.views.at(-1)).toEqual({ step: 'failed', message: 'Card declined.', retry: true })
+    expect(refused.analytics.mock.calls.at(-1)).toEqual([
+      BUYER, 'Shop Buy Credits Failed', { step: 'payment', error_code: 'payment_failed', pack_usd: 5.99 }
+    ])
+
+    const missing = setup({}, { statuses: [{ status: 'missing' }] })
+    await missing.open()
+    missing.handlers().onBuy!('pack_5')
+    await missing.settled()
+    expect(missing.analytics.mock.calls.at(-1)).toEqual([
+      BUYER, 'Shop Buy Credits Failed', { step: 'payment', error_code: 'order_missing', pack_usd: 5.99 }
+    ])
 
     const silent = setup({}, { statuses: [{ status: 'failed' }] })
     await silent.open()
@@ -306,10 +362,16 @@ describe('the watch of an order', () => {
     expect(t.topUp.dialogOpen()).toBe(false)
     // the tab stays: the buyer is paying in it
     expect(t.tabs).toEqual([{ went: [PAY], closed: false }])
+    expect(t.analytics.mock.calls.at(-1)).toEqual([
+      BUYER, 'Shop Buy Credits Cancelled', { pack_usd: 5.99, credits: 40, provider: 'stripe', mode: 'background_handoff' }
+    ])
     const shown = t.views.length
     grant({ status: 'credited', creditsGranted: 40, newBalance: 52 })
     await t.settled()
     expect(t.posts).toEqual([{ type: CREDITS_EVENT, v: 1, state: 'credited' }])
+    expect(t.analytics.mock.calls.at(-1)).toEqual([
+      BUYER, 'Shop Completed Buy Credits', { pack_usd: 5.99, credits: 40, provider: 'stripe' }
+    ])
     expect(t.views).toHaveLength(shown)
     // and the dialog opens again meanwhile, from the app or from this page
     expect(t.topUp.open('keyboard')).toBe(true)

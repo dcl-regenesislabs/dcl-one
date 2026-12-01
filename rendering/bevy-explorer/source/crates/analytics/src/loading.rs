@@ -99,6 +99,7 @@ pub fn report_loading_screen(
     metrics: Option<ResMut<SegmentMetricsEvents>>,
     mut returned: EventReader<ReturnedToWorld>,
     mut screen: Local<LoadingScreen>,
+    mut first_arrival: Local<bool>,
 ) {
     let (Some(config), Some(mut metrics)) = (config, metrics) else {
         return;
@@ -112,20 +113,86 @@ pub fn report_loading_screen(
         Err(_) => ("no-position".to_owned(), false),
     };
     let visible = signed_in && oow && world_hold.is_none();
+    let outcome = returned.read().last().copied();
     for event in screen.tick(
         visible,
-        returned.read().last().copied(),
+        outcome,
         &config.common().realm,
         &position,
         time.delta_secs(),
     ) {
         metrics.add_event(SegmentEvent::ScreenViewed(event), config.common());
     }
+    if let Some(outcome) = outcome.filter(|_| signed_in) {
+        for event in arrival_events(&mut first_arrival, outcome) {
+            metrics.add_event(event, config.common());
+        }
+    }
+}
+
+fn arrival_events(first_arrival: &mut bool, outcome: ReturnedToWorld) -> Vec<SegmentEvent> {
+    let first = !std::mem::replace(first_arrival, true);
+    let reason = match outcome {
+        ReturnedToWorld::SceneReady => None,
+        ReturnedToWorld::SceneBroken => Some("scene_broken"),
+        ReturnedToWorld::SceneLoadFailed => Some("scene_load_failed"),
+    };
+    let mut events = Vec::new();
+    if first {
+        events.push(SegmentEvent::InitialLoading {
+            state: "world_entry",
+            result: Some(if reason.is_none() {
+                "success"
+            } else {
+                "failure"
+            }),
+        });
+    }
+    if let Some(reason) = reason {
+        events.push(SegmentEvent::LoadingError {
+            kind: if first { "start-up" } else { "teleportation" },
+            reason,
+        });
+    }
+    events
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_terminal_arrival_has_one_outcome_and_startup_is_reported_once() {
+        let mut first_arrival = false;
+        let events = |arrival: &mut bool, result| {
+            arrival_events(arrival, result)
+                .iter()
+                .filter_map(SegmentEvent::name_and_properties)
+                .map(|(name, props)| (name, props))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            events(&mut first_arrival, ReturnedToWorld::SceneLoadFailed),
+            [
+                (
+                    "initial_loading".into(),
+                    serde_json::json!({ "state": "world_entry", "result": "failure" })
+                ),
+                (
+                    "loading_error".into(),
+                    serde_json::json!({ "type": "start-up", "message": "scene_load_failed" })
+                ),
+            ]
+        );
+        assert!(events(&mut first_arrival, ReturnedToWorld::SceneReady).is_empty());
+        assert_eq!(
+            events(&mut first_arrival, ReturnedToWorld::SceneBroken),
+            [(
+                "loading_error".into(),
+                serde_json::json!({ "type": "teleportation", "message": "scene_broken" })
+            )]
+        );
+    }
 
     // keys sorted: serde_json's `preserve_order` is unified in by deno_core in the full
     // workspace build, so the raw string's key order depends on what else is being built

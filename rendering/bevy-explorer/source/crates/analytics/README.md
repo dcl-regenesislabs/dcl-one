@@ -1,5 +1,7 @@
 # analytics
 
+[Unity parity event map, consumer contracts and intentional differences](parity.md)
+
 The explorer's Segment events, one sender: the engine. Its own events (Performance Metrics,
 Explorer Error, Explorer Scene Load Times, Explorer Move To Parcel, System Info Report, Chat
 Message Sent, First Move In World, time_spent_in_world, Feature Flags Resolved, Settings
@@ -99,10 +101,47 @@ up 90 s. The page reports every other screen.
 
 Two events answer the funnel's in-world questions (`in_world.rs`):
 
-- `First Move In World`: once per login, the first frame in world with the player moving.
+- `First Move In World`: once per login after a metre of grounded lateral movement in world.
 - `time_spent_in_world` (`time_spent` seconds, `realm_name`): the desktop client's event, sent in
-  chunks of up to 30 s and when the realm or the login changes, so the sum per session is the
-  playtime. A page closed mid-chunk loses that chunk.
+  about 30 s chunks and when the realm or the login changes, with the realm and identity of
+  the elapsed chunk. `realm_name` uses the resolved name when available and the realm address
+  otherwise. A page closed mid-chunk loses that chunk.
+
+## Runtime and settings events
+
+| Event | Producer and measurement |
+| --- | --- |
+| `system_info_report` | Once at client startup. Native can report OS version, available processor count, CPU brand, adapter and total system memory (MiB). Web reports the platform and renderer backend when supplied. Unavailable device and memory readings are omitted. |
+| `initial_loading` | The runtime's `started`, `feature_flags_resolved` and first terminal `world_entry` milestones. World entry has `result` of `success` or `failure`. |
+| `loading_error` | One delivery per terminal scene landing failure or failed current realm change. `type` identifies startup or teleportation. `message` is a bounded reason. |
+| `teleport_operation_duration` | Wall-clock seconds from a permitted parcel teleport or current realm request through successful player placement. `source` and `destination` are parcel strings. Initial spawns and instant script movement have no travel measurement. |
+| `Explorer Scene Load Times` | Seconds after each content-addressed scene spawns until its last startup tick, halt with an error, or failed load. Inspected and intentionally frozen scenes may end without a timing. |
+| `scene_entities_retrieved` | Completed parcel-pointer requests. `count` is requested parcel pointers, `failed_count` is the number without usable scene metadata (including empty parcels), and `success` is the request outcome. `duration` is milliseconds. Full scene lists and explicit URN loads have separate diagnostic paths. |
+| `avatar_attachment_retrieved` | Completed collectible pointer requests for wearables and emotes. Counts refer to requested and unresolved server pointers. `success` is the request outcome, and `duration` is milliseconds. Cached resolutions need no request. |
+| `profile_retrieved`, `profile_retrieval_failed` | Completed Catalyst profile resolution per requested entry, with `tier` and elapsed `duration` in milliseconds. Errors initiating a transparent compact-to-full fallback are excluded from the compact outcomes. The target profile is not included in the event. |
+| `avatar_resolved` | Successfully assembled avatar. Counts include resolved default and equipped wearable categories before and after hides. The wearable resolution, instantiation and total wall times are in milliseconds. |
+| `feature_flags` | `featureFlags` is the enabled runtime flag list, with active variants where available. `Feature Flags Resolved` continues to provide replay overrides and provenance. |
+| `chat-bubbles-visibility-changed` | The saved engine value changed to `all`, `nearby` or `none`. The start value generates no change event. |
+| `quality_settings_report` | The HUD's received engine settings identify the applied graphics preset and comparable saved properties. Reported on the first snapshot and again when a reported value changes. |
+| `media_stream_opened` | The first ready, playing or paused state of an SDK audio or video source, once per source installation across backend retries. Only the media kind and source category are included. LiveKit tracks have a separate path. |
+
+Use the system scene's analytics event stream to observe engine queued measurements, and the
+analytics debug panel to inspect consent and delivery. Keep its process inspection and benchmark
+data separate from player-session metrics.
+
+The app's own startup milestones do not enumerate engine plugins or synthesize desktop hardware
+requirements. Preview conversion and synthetic loading benchmarks have their own diagnostics. The
+lobby has lifecycle events, with no persistent enable-toggle event. The standard crash paths keep
+the `Explorer Error` event. Settings reports carry the available saved values and the HUD preset
+that matches them. Platform overrides, unsupported graphics features and custom baselines are
+absent from that report.
+
+For a wire capture, use the same test realm and scene on native and web, and include accepted
+terms, a realm switch, a failed landing, a completed 15 s performance window and an SDK source
+that retries. For endpoint counts distinguish an empty parcel or missing item from a failed
+request. Exercise a cached repeat next to a cold request. Confirm playback or loading evidence
+at the producer, then check the corresponding Segment delivery and warehouse record. A queued
+event alone verifies the trigger and serialization.
 
 ## Performance Metrics
 
@@ -114,6 +153,10 @@ same hiccup threshold, the larger of 50 ms and two target frame intervals (50 ms
 
 | Property | Meaning |
 | --- | --- |
+| `snapshot_duration_seconds` | Wall-time sampling interval, in seconds |
+| `cpu_frame_time_sum_ms` | Sum of CPU frame intervals, in milliseconds |
+| `entity_count`, `target_fps` | Engine entity count and frame pacing target when available |
+| `scene_js_heap`, `engine_memory_used_bytes` | Scene heap samples and the latest engine memory reading when supplied |
 | `hiccup_count`, `gpu_hiccup_count` | Number of frame times strictly above the shared threshold |
 | `hiccup_sample_count`, `gpu_hiccup_sample_count` | Number of CPU frames or GPU readings in the snapshot |
 | `hiccup_threshold_ms`, `gpu_hiccup_threshold_ms` | Shared CPU and GPU threshold in milliseconds |

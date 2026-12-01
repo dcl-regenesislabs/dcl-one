@@ -8,6 +8,8 @@ import { CheckBold, ChevronDown, Heart, Pin, Search } from '../../design'
 import { PlaceCard } from './PlaceCard'
 import { usePlaces, type PlacesSection, type PlacesSort } from './usePlaces'
 import { isHiddenPlace, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
+import { placeAnalytics } from '@explorer-core/features/places/placesAnalytics'
+import { track } from '@explorer-core/lib/analytics'
 import { CAT_ICONS } from '../map/mapArt'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import styles from './PlacesPage.module.css'
@@ -77,6 +79,7 @@ export function PlacesBrowser({
   account,
   headExtra,
   columns,
+  analyticsSource,
   onPick
 }: {
   account?: string | null
@@ -84,9 +87,10 @@ export function PlacesBrowser({
   headExtra?: React.ReactNode
   /** The results grid's column count; unset, the page's five. */
   columns?: number
+  analyticsSource?: 'explore' | 'lobby'
   onPick: (place: DiscoverPlace) => void
 }): React.JSX.Element {
-  const { places: list, loading, loadingMore, hasMore, loadMore, retry, error, signedOut, search, setSearch, category, setCategory, sort, setSort, section, setSection } = usePlaces(account)
+  const { places: list, total, loading, loadingMore, hasMore, loadMore, retry, error, signedOut, search, setSearch, category, setCategory, sort, setSort, section, setSection } = usePlaces(account, analyticsSource != null)
   // Local input value, debounced into the hook's `search` so we don't refetch on every keystroke.
   const [draft, setDraft] = useState(search)
   const [sortOpen, setSortOpen] = useState(false)
@@ -117,6 +121,13 @@ export function PlacesBrowser({
   // A search or a personal section shows everything it returns: hiding is for the unfiltered browse only.
   const filtered = search.trim() !== '' || section !== 'all'
   const mainList = useMemo(() => (filtered ? list : list.filter((p) => !isHiddenPlace(p))), [list, filtered])
+  const openPlace = (place: DiscoverPlace, index: number): void => {
+    if (analyticsSource != null) {
+      const fromSection = { explore: 'browse', recent: 'recent', favourites: 'favorites', my: 'myplaces' }[pill]
+      track('place_card_clicked', { ...placeAnalytics(place), from_section: fromSection, results_count: total, result_position: index + 1, source: analyticsSource })
+    }
+    onPick(place)
+  }
 
   return (
     <div className={styles.browser}>
@@ -195,8 +206,8 @@ export function PlacesBrowser({
           />
         ) : (
           <div className={styles.grid} style={columns != null ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}>
-            {mainList.map((place) => (
-              <PlaceCard key={place.id} place={place} onClick={() => onPick(place)} />
+            {mainList.map((place, index) => (
+              <PlaceCard key={place.id} place={place} onClick={() => openPlace(place, index)} />
             ))}
           </div>
         )}

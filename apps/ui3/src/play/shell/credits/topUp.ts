@@ -24,6 +24,7 @@ import {
   type CreditsCapabilities,
   type CreditsEvent
 } from '@dcl/one-ui/apps/shop/creditsProtocol'
+import type { ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import type { CreditsTopUpHandlers, CreditsTopUpView, TopUpPack } from '@hud/features/credits/topUpTypes'
 import { hostApiOptions } from '../../../shop/api/host'
 import { createPackCheckout, fetchCreditPacks, pollCreditGrant, type CheckoutSession, type CreditPack, type OrderStatus } from '../../../shop/credits/payments'
@@ -43,7 +44,7 @@ const NOT_CHARGED = 'Purchase cancelled. You were not charged.'
 
 /** A tab opened in the press that asked for it, to be sent to the payment page once the node names it. */
 export interface PaymentTab {
-  go(url: string): void
+  go(url: string): boolean | void
   close(): void
 }
 
@@ -70,6 +71,7 @@ export interface ShellTopUpDeps {
   ui: ShellTopUpUi
   /** To the app frame. */
   post(event: CreditsEvent): void
+  analytics?: ShellCommerceAnalytics
   /** Opens a tab now, in the buyer's press: one opened after the node's answer would be blocked as a popup. */
   openPayment(): PaymentTab
   /** Whether another dialog (the Shop's, Donate's, Gift's) is up over the app. */
@@ -81,7 +83,7 @@ export interface ShellTopUp {
   /** Answers a `credits.*` request from the app frame. */
   request(method: string, params: unknown): Promise<unknown>
   /** Opens the dialog from this page (the purchase dialog's "Buy credits"); false when it can't open now. */
-  open(input?: 'pointer' | 'keyboard'): boolean
+  open(input?: 'pointer' | 'keyboard', source?: 'hud' | 'checkout' | 'cart_checkout'): boolean
   /** Whether the dialog is up. */
   dialogOpen(): boolean
 }
@@ -124,6 +126,7 @@ function checkoutFailure(e: unknown): { message: string; retry: boolean } {
 /** One opening of the dialog: a late answer for an older one draws nothing. */
 interface Session {
   buyer: string
+  source: 'hud' | 'checkout' | 'cart_checkout'
   opening: { pointer: boolean }
   /** A pack is being ordered or its payment watched: BUY starts no second one. */
   buying: boolean
@@ -153,6 +156,9 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
   }
 
   const live = (s: Session): boolean => session === s
+  const report: ShellCommerceAnalytics = (buyer, event, properties) => {
+    if (buyerNow() === buyer) deps.analytics?.(buyer, event, properties)
+  }
   const show = (s: Session, view: CreditsTopUpView, handlers: CreditsTopUpHandlers): void => {
     if (live(s)) deps.ui.show(view, handlers, s.opening)
   }
@@ -168,8 +174,10 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     show(s, { step: 'loading' }, closing)
     const c = client(s.buyer)
     const [packs, balance] = await Promise.all([svc.packs(c).catch(() => null), svc.balance(s.buyer, c).catch(() => null)])
+    if (!live(s)) return
     if (!packs || packs.length === 0) {
-      show(s, { step: 'packsFailed' }, { ...closing, onRetry: () => void choose(s) })
+      report(s.buyer, 'credits_topup_packs_load_failed', { reason: packs ? 'empty_response' : 'request_failed' })
+      show(s, { step: 'packsFailed' }, { ...closing, onRetry: () => retry(s) })
       return
     }
     const shown = packs.map(shownPack)
@@ -186,12 +194,19 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     )
   }
 
-  const failed = (s: Session, failure: { message: string; retry: boolean }): void =>
-    show(s, { step: 'failed', ...failure }, { onClose: () => close(s), ...(failure.retry ? { onRetry: () => void choose(s) } : {}) })
+  const retry = (s: Session, pack?: TopUpPack): void => {
+    if (!live(s)) return
+    report(s.buyer, 'credits_topup_retry_clicked', { pack_usd: pack?.usd ?? null })
+    void choose(s)
+  }
+
+  const failed = (s: Session, pack: TopUpPack, failure: { message: string; retry: boolean }): void =>
+    show(s, { step: 'failed', ...failure }, { onClose: () => close(s), ...(failure.retry ? { onRetry: () => retry(s, pack) } : {}) })
 
   async function buy(s: Session, pack: TopUpPack): Promise<void> {
     if (s.buying || !live(s)) return
     s.buying = true
+    report(s.buyer, 'Shop Started Buy Credits', { source: s.source, pack_usd: pack.usd, credits: pack.credits, provider: 'stripe' })
     const tab = deps.openPayment()
     try {
       show(s, { step: 'creating', pack }, { onClose: () => close(s) })
@@ -201,20 +216,26 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
       } catch (e) {
         console.warn('[credits] the payment could not start:', e)
         tab.close()
-        failed(s, checkoutFailure(e))
+        report(s.buyer, 'Shop Buy Credits Failed', { step: 'checkout', error_code: isShopApiError(e) ? `http_${e.status}` : 'checkout_failed', pack_usd: pack.usd })
+        failed(s, pack, checkoutFailure(e))
         return
       }
       // A node that settles without a payment page (its test mode) names none; any other answer must be openable.
       if (order.url !== undefined && !payable(order.url)) {
         tab.close()
-        failed(s, { message: CHECKOUT_FAILED, retry: true })
+        report(s.buyer, 'Shop Buy Credits Failed', { step: 'checkout', error_code: 'invalid_redirect', pack_usd: pack.usd })
+        failed(s, pack, { message: CHECKOUT_FAILED, retry: true })
         return
       }
       // Closed while the page was being asked for: the order stays unpaid, and the node lets it lapse.
+      let redirected = false
       if (!live(s) || order.url === undefined) tab.close()
-      else tab.go(order.url)
+      else if (tab.go(order.url) !== false) {
+        redirected = true
+        report(s.buyer, 'Shop Redirected To Stripe', { pack_usd: pack.usd, credits: pack.credits })
+      }
       if (!live(s)) return
-      await watch(s, pack, order)
+      await watch(s, pack, order, redirected)
     } finally {
       s.buying = false
     }
@@ -228,20 +249,32 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
         return await svc.poll(orderId, { intervalMs: phase.intervalMs, timeoutMs: Math.max(0, deadline - svc.now()) }, c)
       } catch (e) {
         console.warn('[credits] the order could not be read:', e)
-        if (svc.now() >= deadline) return { status: 'pending' }
+        if (svc.now() >= deadline) return { status: 'poll_timeout' }
         await svc.sleep(phase.intervalMs)
       }
     }
   }
 
-  async function watch(s: Session, pack: TopUpPack, order: CheckoutSession): Promise<void> {
+  async function watch(s: Session, pack: TopUpPack, order: CheckoutSession, redirected: boolean): Promise<void> {
     const c = client(s.buyer)
-    show(s, { step: 'waiting', pack, ...(order.url ? { url: order.url } : {}) }, { onClose: () => close(s) })
-    const unpaid = (status: OrderStatus): boolean => status.status === 'pending' || status.status === 'initiated'
-    let status = await poll(order.orderId, WATCH_FIRST, c)
-    if (unpaid(status)) status = await poll(order.orderId, WATCH_THEN, c)
+    const onClose = (): void => {
+      if (!live(s)) return
+      // Closing the waiting dialog hands off to the payment tab. A later grant can still succeed.
+      if (redirected) report(s.buyer, 'Shop Buy Credits Cancelled', {
+        pack_usd: pack.usd, credits: pack.credits, provider: 'stripe', mode: 'background_handoff'
+      })
+      close(s)
+    }
+    show(s, { step: 'waiting', pack, ...(order.url ? { url: order.url } : {}) }, { onClose })
+    const first = await poll(order.orderId, WATCH_FIRST, c)
+    const shouldKeepWatching = first.status === 'pending' || first.status === 'poll_timeout' || first.status === 'initiated'
+    const status = shouldKeepWatching ? await poll(order.orderId, WATCH_THEN, c) : first
+    const paymentConfirmed = first.status === 'pending' || status.status === 'pending'
     switch (status.status) {
       case 'credited': {
+        if (!order.mock) report(s.buyer, 'Shop Completed Buy Credits', {
+          pack_usd: pack.usd, credits: status.creditsGranted ?? pack.credits, provider: 'stripe'
+        })
         deps.post({ type: CREDITS_EVENT, v: CREDITS_PROTOCOL, state: 'credited' })
         if (!live(s)) return
         const balance = Number.isFinite(status.newBalance) ? (status.newBalance as number) : await svc.balance(s.buyer, c).catch(() => null)
@@ -250,22 +283,38 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
       }
       case 'abandoned':
       case 'initiated':
-        // Nobody paid: the payment page was left, or never finished in the watch's time.
-        failed(s, { message: NOT_CHARGED, retry: true })
+        // A stale read can still say initiated after an earlier read confirmed payment.
+        if (status.status === 'initiated' && paymentConfirmed) break
+        report(s.buyer, 'Shop Buy Credits Failed', { step: 'payment', error_code: status.status, pack_usd: pack.usd })
+        failed(s, pack, { message: NOT_CHARGED, retry: true })
         return
       case 'pending':
-        show(s, { step: 'unsettled', pack }, { onClose: () => close(s) })
+      case 'poll_timeout':
+        break
+      case 'missing':
+        if (paymentConfirmed) break
+        report(s.buyer, 'Shop Buy Credits Failed', { step: 'payment', error_code: 'order_missing', pack_usd: pack.usd })
+        failed(s, pack, { message: GRANT_FAILED, retry: true })
         return
       default:
-        failed(s, { message: (status.status === 'failed' && status.error) || GRANT_FAILED, retry: true })
+        report(s.buyer, 'Shop Buy Credits Failed', {
+          step: paymentConfirmed ? 'grant' : 'payment',
+          error_code: paymentConfirmed ? 'grant_failed' : 'payment_failed',
+          pack_usd: pack.usd
+        })
+        failed(s, pack, { message: (status.status === 'failed' && status.error) || GRANT_FAILED, retry: true })
+        return
     }
+    report(s.buyer, 'Shop Buy Credits Pending', { step: paymentConfirmed ? 'grant' : 'poll_timeout', pack_usd: pack.usd })
+    show(s, { step: 'unsettled', pack }, { onClose: () => close(s) })
   }
 
-  function begin(input?: 'pointer' | 'keyboard'): boolean {
+  function begin(input?: 'pointer' | 'keyboard', source: Session['source'] = 'hud'): boolean {
     const buyer = buyerNow()
     if (!buyer || session != null || deps.otherDialogOpen()) return false
-    const s: Session = { buyer, opening: { pointer: input === 'pointer' }, buying: false }
+    const s: Session = { buyer, source, opening: { pointer: input === 'pointer' }, buying: false }
     session = s
+    report(s.buyer, 'credits_topup_opened', { source })
     void choose(s)
     return true
   }

@@ -98,9 +98,8 @@ export type CheckoutSession = {
   mock: boolean;
 };
 
-/** The server's order vocabulary plus 'pending': the poll gave up with money in and the grant not written. */
-/** `missing`: the node has no such order for this signer (a made-up or mistyped `?order=`, or another account's order). */
-export type OrderStatus = { status: PackOrderStatus["status"] | "initiated" | "crediting" | "abandoned" | "pending" | "missing"; creditsGranted?: number; newBalance?: number; error?: string };
+/** `pending` follows confirmed payment, `poll_timeout` has no such confirmation, and `missing` means the node has no order for this signer. */
+export type OrderStatus = { status: PackOrderStatus["status"] | "initiated" | "crediting" | "abandoned" | "pending" | "poll_timeout" | "missing"; creditsGranted?: number; newBalance?: number; error?: string };
 
 export const MOCK_ORDER_PREFIX = "mock_cs_";
 

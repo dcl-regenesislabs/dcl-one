@@ -9,10 +9,11 @@ use bevy::{
 };
 use common::{
     debug_panic,
+    runtime_analytics::{MediaSourceType, RuntimeAnalytics},
     structs::{AudioSettings, MonotonicTimestamp, PrimaryUser},
     util::ReportErr,
 };
-use dcl_component::proto_components::sdk::components::{PbAudioEvent, PbVideoEvent};
+use dcl_component::proto_components::sdk::components::{PbAudioEvent, PbVideoEvent, VideoState};
 use ipfs::IpfsResource;
 use livestream_manager::{
     ReceiverImage, ReceiverVolume, SelectedVideoReceiver, VideoTrackSource, LIVEKIT_CURRENT_STREAM,
@@ -35,6 +36,7 @@ pub struct VideoPlayerPlugin;
 
 impl Plugin for VideoPlayerPlugin {
     fn build(&self, app: &mut App) {
+        app.add_event::<RuntimeAnalytics>();
         app.add_systems(Update, play_videos.before(update_materials));
         app.add_systems(
             Update,
@@ -311,6 +313,7 @@ fn update_av_volume<T: AVPlayer>(
             sent_event: _,
             sent_volume,
             sent_state: _,
+            reported_open: _,
             #[cfg(feature = "html")]
                 retry: _,
             _phantom,
@@ -413,6 +416,7 @@ fn play_videos(
             sent_event: _,
             sent_volume: _,
             sent_state: _,
+            reported_open: _,
             #[cfg(feature = "html")]
                 retry: _,
             _phantom,
@@ -482,14 +486,39 @@ fn play_videos(
 
 const EVENT_REPORT_FREQUENCY: f64 = 1.0;
 
+fn newly_opened_source(
+    reported_open: &mut bool,
+    state: VideoState,
+    source: &str,
+) -> Option<MediaSourceType> {
+    if *reported_open
+        || source.is_empty()
+        || !matches!(
+            state,
+            VideoState::VsReady | VideoState::VsPlaying | VideoState::VsPaused
+        )
+    {
+        return None;
+    }
+    *reported_open = true;
+    Some(match reqwest::Url::parse(source) {
+        Ok(url) if url.scheme() == "https" => MediaSourceType::Https,
+        Ok(url) if url.scheme() == "http" => MediaSourceType::Http,
+        Ok(_) => MediaSourceType::Other,
+        Err(_) if !source.contains(':') => MediaSourceType::SceneContent,
+        Err(_) => MediaSourceType::Other,
+    })
+}
+
 fn publish_av_player_state<T: AVPlayer>(
-    mut q: Query<(&mut AVSinks<T>, &ContainerEntity)>,
+    mut q: Query<(&mut AVSinks<T>, &T::Source, &ContainerEntity)>,
     mut scenes: Query<&mut RendererSceneContext>,
     time: Res<Time>,
     audio_timestamp: Res<MonotonicTimestamp<PbAudioEvent>>,
     video_timestamp: Res<MonotonicTimestamp<PbVideoEvent>>,
+    mut analytics: EventWriter<RuntimeAnalytics>,
 ) {
-    for (mut video_player_sinks, container) in q.iter_mut() {
+    for (mut video_player_sinks, source, container) in q.iter_mut() {
         let AVSinks {
             #[cfg(feature = "ffmpeg")]
                 audio: _,
@@ -500,6 +529,7 @@ fn publish_av_player_state<T: AVPlayer>(
             sent_event,
             sent_volume: _,
             sent_state,
+            reported_open,
             #[cfg(feature = "html")]
                 retry: _,
             _phantom,
@@ -510,6 +540,12 @@ fn publish_av_player_state<T: AVPlayer>(
         };
 
         let new_state = *state.borrow_and_update();
+        if let Some(source_type) = newly_opened_source(reported_open, new_state, source) {
+            analytics.write(RuntimeAnalytics::MediaStreamOpened {
+                video: T::HAS_VIDEO,
+                source_type,
+            });
+        }
         if &new_state != sent_state
             || time.elapsed_secs_f64() >= *sent_event + EVENT_REPORT_FREQUENCY
         {
@@ -568,7 +604,34 @@ fn publish_stream_state(
 mod snapshot_tests {
     use super::*;
     use bevy::diagnostic::FrameCount;
-    use dcl_component::{proto_components::sdk::components::VideoState, SceneEntityId};
+    use dcl_component::SceneEntityId;
+
+    #[test]
+    fn a_source_is_measured_once_on_success_even_when_it_reopens() {
+        let mut reported = false;
+        let source = "https://user:secret@example.net/stream?token=secret";
+        assert_eq!(
+            newly_opened_source(&mut reported, VideoState::VsLoading, source),
+            None
+        );
+        assert_eq!(
+            newly_opened_source(&mut reported, VideoState::VsError, source),
+            None
+        );
+        assert_eq!(
+            newly_opened_source(&mut reported, VideoState::VsReady, source),
+            Some(MediaSourceType::Https)
+        );
+        assert_eq!(
+            newly_opened_source(&mut reported, VideoState::VsPlaying, source),
+            None
+        );
+        let mut replacement = false;
+        assert_eq!(
+            newly_opened_source(&mut replacement, VideoState::VsPaused, "media.ogg"),
+            Some(MediaSourceType::SceneContent)
+        );
+    }
 
     #[test]
     fn playback_config_preserves_the_frame_rate_from_video_metadata() {
@@ -634,6 +697,7 @@ mod snapshot_tests {
                 state: state_receiver,
                 sent_event: 0.,
                 sent_state: VideoState::VsLoading,
+                reported_open: false,
                 sent_volume: None,
                 #[cfg(feature = "html")]
                 retry: tokio::sync::watch::channel(Default::default()).1,

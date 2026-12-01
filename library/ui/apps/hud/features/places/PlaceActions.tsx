@@ -26,6 +26,8 @@ import type { WorldAccessVerdict as WorldAccess } from '@explorer-core/engine/ge
 import { homeOf, isPlacePanelHome, placeHomeTarget } from '@explorer-core/features/map/home'
 import { likeRateOf, setPlaceFavorite, setPlaceLike } from '@explorer-core/features/map/mapApi'
 import { placeTeleport, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
+import { placeAnalytics } from '@explorer-core/features/places/placesAnalytics'
+import { track } from '@explorer-core/lib/analytics'
 import { useSession } from '../session/SessionContext'
 import type { TravelOutcome } from '../session/useEngineSession'
 import { isWorldPlace, placeJumpLink, placeShareUrl } from './placeDetailFormat'
@@ -181,6 +183,8 @@ export function usePlaceActions(place: DetailPlace, { readSigned: read = true, s
     setPlaceLike(place.id, next).then(
       (result) => {
         writes.current.vote = 'none'
+        if (next === true && result.user_like) track('place_set_as_liked', placeAnalytics(place))
+        if (next === false && result.user_dislike) track('place_set_as_disliked', placeAnalytics(place))
         answered.current.vote = true
         confirmed.current = { ...confirmed.current, like: result.user_like, dislike: result.user_dislike }
         const likeRate = likeRateOf(result.likes, result.dislikes)
@@ -205,6 +209,7 @@ export function usePlaceActions(place: DetailPlace, { readSigned: read = true, s
     setPlaceFavorite(place.id, next).then(
       (result) => {
         writes.current.favorite = 'none'
+        if (next && result.user_favorite) track('place_set_as_favorite', placeAnalytics(place))
         answered.current.favorite = true
         confirmed.current = { ...confirmed.current, favorite: result.user_favorite }
         setCounts((c) => ({ ...c, favorites: result.favorites }))
@@ -229,6 +234,7 @@ export function usePlaceActions(place: DetailPlace, { readSigned: read = true, s
     // `placeHomeTarget` reads a World with no name as a Genesis City parcel
     if (target == null || (world && target.realm == null)) return
     session.map.setHome(target.realm ?? DEFAULT_REALM, target.parcel)
+    track('place_set_as_home', placeAnalytics(place))
   }
 
   return {
@@ -277,6 +283,7 @@ function openShareMenu(anchor: HTMLElement, place: DetailPlace, referrer: string
               onClick: () => {
                 dismiss()
                 window.open(placeShareUrl(place, referrer), '_blank', 'noopener')
+                track('place_shared', placeAnalytics(place))
               }
             },
             {
@@ -285,7 +292,10 @@ function openShareMenu(anchor: HTMLElement, place: DetailPlace, referrer: string
               onClick: () => {
                 dismiss()
                 navigator.clipboard?.writeText(placeJumpLink(place, referrer)).then(
-                  () => showToast('Link copied!'),
+                  () => {
+                    showToast('Link copied!')
+                    track('place_link_copied', placeAnalytics(place))
+                  },
                   () => undefined
                 )
               }

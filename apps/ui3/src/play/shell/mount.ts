@@ -4,8 +4,9 @@
 // separate processes. The signed-in identity's key stays here: the app asks for the public
 // identity and for signatures, and never reads the origin's localStorage itself.
 import { exitUrl } from '../host'
-import { authLoginUrl, isLoginMethod, authReturnUrl } from '@explorer-core/features/auth/sso'
+import { authLoginUrl, isLoginMethod, authReturnUrl, rootAddress } from '@explorer-core/features/auth/sso'
 import { ANALYTICS_SESSION_PARAM, ANON_USER_ID_PARAM, dropAttributionParams } from '@explorer-core/lib/analytics'
+import { shellCommerceMessage, type ShellCommerceAnalytics } from '@explorer-core/features/shop/commerceAnalytics'
 import { AUTH_RETURN_PARAM } from '@explorer-core/features/auth/sso'
 import { migratePrefs } from '@explorer-core/lib/prefs'
 import { currentLogin, request } from './login'
@@ -73,6 +74,11 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
   let mounting = false
   // Set by the app's sign-out: the old app's URL sync must not write its place back before the reload.
   let signedOut = false
+  const commerceAnalytics: ShellCommerceAnalytics = (account, event, properties) => {
+    const login = currentLogin()
+    if (signedOut || !login || rootAddress(login.identity).toLowerCase() !== account.toLowerCase()) return
+    frame?.contentWindow?.postMessage(shellCommerceMessage(account, event, properties), location.origin)
+  }
   // Back, a closed tab or a typed address would drop the session: while the app says one runs
   // (bevy-shell:session, said only when the player turned Ask Before Leaving the Page on in
   // Settings), the browser asks first. The page's own exits (sign-in, the untrusted-link gate) go
@@ -150,14 +156,16 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
         login: currentLogin,
         ui: overlay.createTopUpOverlay(() => frame?.focus()),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+        analytics: commerceAnalytics,
         openPayment: () => {
           const tab = window.open('', '_blank')
           return {
             go: (url) => {
-              if (!tab || tab.closed) return
+              if (!tab || tab.closed) return false
               // The payment page gets no handle on this page.
               tab.opener = null
               tab.location.replace(url)
+              return true
             },
             close: () => tab?.close()
           }
@@ -182,8 +190,9 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
         wallet,
         ui: overlay.createShopOverlay(() => frame?.focus()),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+        analytics: commerceAnalytics,
         openExternal: (url) => void window.open(url, '_blank', 'noopener'),
-        buyCredits: () => loadedCredits?.open() === true,
+        buyCredits: (source) => loadedCredits?.open(undefined, source ?? 'checkout') === true,
         signIn: () => leave(() => location.assign(authLoginUrl(authReturnUrl(entryUrl)))),
         otherDialogOpen: () => loadedDonate?.dialogOpen() === true || loadedGift?.dialogOpen() === true || loadedCredits?.dialogOpen() === true
       })
@@ -198,6 +207,7 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
         wallet,
         ui: overlay.createDonateOverlay(() => frame?.focus()),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+        analytics: commerceAnalytics,
         openExternal: (url) => void window.open(url, '_blank', 'noopener'),
         otherDialogOpen: () => loadedShop?.dialogOpen() === true || loadedGift?.dialogOpen() === true || loadedCredits?.dialogOpen() === true
       })

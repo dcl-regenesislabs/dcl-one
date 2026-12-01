@@ -4,7 +4,7 @@
 //! are ready. Filter the log with `scene_timing=info`.
 
 use bevy::prelude::*;
-use common::structs::PrimaryUser;
+use common::{runtime_analytics::RuntimeAnalytics, structs::PrimaryUser};
 use web_time::Instant;
 
 use crate::{
@@ -83,6 +83,7 @@ pub fn report_scene_load_times(
         Has<ReadyLogged>,
     )>,
     mut timing: ResMut<FirstRingTiming>,
+    mut analytics: Option<ResMut<Events<RuntimeAnalytics>>>,
 ) {
     let Ok((player, player_transform)) = player.single() else {
         return;
@@ -109,15 +110,34 @@ pub fn report_scene_load_times(
         let ready = failed || context.is_some_and(scene_is_ready);
         let ring = context.map(|context| ring_of(player_parcel, context.parcels.iter().copied()));
         if ready && !logged {
+            let elapsed = now.duration_since(spawned.0);
             info!(
                 target: LOG_TARGET,
                 "scene ready {} ms after spawn: {} ring {} tick {}{}",
-                now.duration_since(spawned.0).as_millis(),
+                elapsed.as_millis(),
                 hash.0,
                 ring.map(|r| r.to_string()).unwrap_or_else(|| "?".to_owned()),
                 context.map(|c| c.tick_number).unwrap_or(0),
                 if failed { " (failed)" } else { "" }
             );
+            if let Some(analytics) = analytics.as_deref_mut() {
+                let broken = context.is_some_and(RendererSceneContext::broken);
+                let started = context.is_some_and(|context| {
+                    !context.inspected && context.tick_number >= STARTUP_TICKS
+                });
+                if context.is_none_or(|context| !context.is_portable)
+                    && (failed || broken || started)
+                    && (hash.0.starts_with("baf") || hash.0.starts_with("Qm"))
+                    && (32..=128).contains(&hash.0.len())
+                    && hash.0.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                {
+                    analytics.send(RuntimeAnalytics::SceneLoadFinished {
+                        scene_hash: hash.0.clone(),
+                        elapsed,
+                        success: !failed && !broken,
+                    });
+                }
+            }
             commands.entity(entity).try_insert(ReadyLogged);
         }
         // a scene without a context yet has an unknown ring: it holds the report until known

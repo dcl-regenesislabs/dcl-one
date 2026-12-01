@@ -121,6 +121,7 @@ function setup(over: Partial<ShellDonateServices> = {}, opts: { kind?: 'web3' | 
   let handlers: DonateHandlers = { onClose: () => {} }
   let hidden = 0
   const posted: unknown[] = []
+  const analytics = vi.fn()
   const services: Partial<ShellDonateServices> = {
     enabled: async () => true,
     presets: async () => [166, 333, 500],
@@ -161,11 +162,12 @@ function setup(over: Partial<ShellDonateServices> = {}, opts: { kind?: 'web3' | 
       hide: () => hidden++
     },
     post: (e) => posted.push(e),
+    analytics,
     openExternal: vi.fn(),
     otherDialogOpen: () => opts.other === true,
     services
   })
-  return { donate, views, last: () => views[views.length - 1], handlers: () => handlers, hidden: () => hidden, posted, w, services, storage, locks }
+  return { donate, views, last: () => views[views.length - 1], handlers: () => handlers, hidden: () => hidden, posted, analytics, w, services, storage, locks }
 }
 
 const open = (d: ReturnType<typeof setup>['donate']) => d.request('donate.open', { v: 1, place: { parcel: { x: 0, y: 0 } } })
@@ -233,6 +235,10 @@ describe('sending a tip', () => {
     s.handlers().onSend?.('166')
     await flush()
     expect(s.views.map((v) => v.step)).toEqual(['loading', 'form', 'sending', 'sent'])
+    expect(s.analytics.mock.calls.map((call) => call.slice(1))).toEqual([
+      ['donation_started', {}],
+      ['donation_ended', { success: true, outcome: 'sent' }]
+    ])
     // The emote plays once the player closes the sent step.
     expect(s.posted).toEqual([])
     s.handlers().onClose()

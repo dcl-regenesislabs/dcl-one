@@ -7,6 +7,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
+import { communityIdOf } from '@explorer-core/engine/communityChannel'
+import { track } from '@explorer-core/lib/analytics'
 import { autoTranslates, setAutoTranslate } from '@explorer-core/features/chat/translation'
 import { GeneralLeftArrow, MenusDelete, MenusNotifications, MenusTranslate } from '@dcl/one-ui'
 import { ContextMenu, type ContextMenuItem } from '../../design'
@@ -140,7 +142,14 @@ export function ConversationMenu({ channel, entries = [] }: { channel: string; e
     page === 'root'
       ? [
           { kind: 'submenu', label: PING_LABEL, icon: <MenusNotifications size={20} />, onClick: () => setPage('ping') },
-          { kind: 'toggle', label: AUTO_TRANSLATE_LABEL, icon: <MenusTranslate size={20} />, checked: translating, onChange: (on) => setAutoTranslate(channel, on) },
+          {
+            kind: 'toggle', label: AUTO_TRANSLATE_LABEL, icon: <MenusTranslate size={20} />, checked: translating,
+            onChange: (on) => {
+              setAutoTranslate(channel, on)
+              const scope = channel === 'Nearby' ? 'NEARBY' : communityIdOf(channel) != null ? 'COMMUNITY' : 'USER'
+              track('switch_autotranslate', { enabled: on, scope })
+            }
+          },
           ...(entries.length > 0 ? [{ kind: 'separator' } as ContextMenuItem] : []),
           ...entries.map((e): ContextMenuItem => ({ label: e.label, danger: e.danger, icon: e.danger ? <MenusDelete size={20} /> : undefined, onClick: () => { close(); e.onClick() } }))
         ]

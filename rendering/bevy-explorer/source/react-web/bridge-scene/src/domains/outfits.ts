@@ -21,6 +21,7 @@ import { BevyApi } from '../bevy-api'
 import { catalystBase, getJson, HttpError } from '../http'
 import { readOwnedNames } from './profile'
 import { sendEquipped } from './wearables'
+import { itemUrn } from './urns'
 import { currentLook, editLook } from './avatarDraft'
 import { captureAvatarThumbnail, lookShown } from './avatarPreview'
 import { identity } from '../identity'
@@ -208,8 +209,12 @@ identity.onChange(forgetPreview)
 
 export function registerOutfits(ctx: Ctx): void {
   // Pictures of the account the outfits belong to, even if the player changed meanwhile.
-  const emit = async (address: string | null, metadata: OutfitsMetadata): Promise<void> => {
-    ctx.send({ kind: 'outfits', metadata: address != null ? withThumbnails(address, metadata) : metadata })
+  const emit = async (address: string | null, metadata: OutfitsMetadata, savedWearables?: string[]): Promise<void> => {
+    ctx.send({
+      kind: 'outfits',
+      metadata: address != null ? withThumbnails(address, metadata) : metadata,
+      ...(savedWearables != null && { savedWearables })
+    })
   }
 
   // Applies a change to the stored outfits. A failed read refuses it; a change the edit or the
@@ -268,9 +273,11 @@ export function registerOutfits(ctx: Ctx): void {
       const me = getPlayer()
       const look = currentLook()
       if (me == null || look == null) return
+      const current = identity.session(() => getPlayer()?.userId ?? null)
       const thumbnail = await captureAvatarThumbnail()
       await serially(async () => {
         const outfit = currentOutfit(look)
+        let changed = false
         const next = await apply(me, { slot: msg.slot, action: 'save' }, (metadata) => {
           const held = metadata.outfits.find((o) => o.slot === msg.slot)
           if (held != null && sameOutfit(held.outfit, outfit)) return metadata
@@ -278,11 +285,12 @@ export function registerOutfits(ctx: Ctx): void {
           const outfits = [...metadata.outfits]
           outfits.push({ slot: msg.slot, outfit })
           outfits.sort((a, b) => a.slot - b.slot)
+          changed = true
           return { ...metadata, outfits }
         })
         if (next == null) return
         writeThumbnail(me.userId, msg.slot, thumbnail)
-        await emit(me.userId, next)
+        await emit(me.userId, next, changed && current() ? outfit.wearables.map(itemUrn) : undefined)
       })
     })
   })
@@ -347,6 +355,7 @@ export function registerOutfits(ctx: Ctx): void {
       return found
     })
     if (me == null || worn == null) return
+    if (action === 'equip' && shows()) ctx.send({ kind: 'outfitEquipped' })
     if (thumbnailOf(me.userId, slot) == null) {
       // Changed since, or while the picture was taken: the avatar may not show this outfit.
       if (!shows()) return
@@ -376,7 +385,7 @@ export function registerOutfits(ctx: Ctx): void {
 
   ctx.on('equipOutfit', async (msg) => {
     beforePreview = null
-    await wear(msg.slot, 'equip', () => true)
+    await wear(msg.slot, 'equip', identity.session(() => getPlayer()?.userId ?? null))
   })
 
   // The draft is dropped (./avatarDraft): a restore would put it back for the next close to deploy.

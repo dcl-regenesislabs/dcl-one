@@ -12,6 +12,7 @@ import giftIcon from '../../assets/gifting/gift.png'
 import jumpInIcon from '../../assets/friends/jump-in.png'
 import callIcon from '../../assets/voice/call.png'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
+import { track } from '@explorer-core/lib/analytics'
 import { fetchCreations, marketplaceUrl, type CreationItem, type Creations } from '@explorer-core/features/shop/shopApi'
 import { nativeProfileImage } from '@hud-host'
 import { useRetriedPicture } from '../../design/Avatar'
@@ -444,6 +445,15 @@ export function ProfilePassport({
   onPlayEmote?: (urn: string) => void
 }): React.JSX.Element {
   const [tab, setTab] = useState<Tab>(initialTab)
+  const badgesReported = useRef(false)
+  useEffect(() => {
+    if (tab === 'badges' && !badgesReported.current) track('badges_tab_opened', { own_passport: isSelf, origin: 'BUTTON' })
+    badgesReported.current = tab === 'badges'
+  }, [tab, isSelf])
+  const selectBadge = (badge: string): void => {
+    setPicked({ badge })
+    track('badge_ui_click', { badge_id: badge, own_passport: isSelf })
+  }
   // The Badges tab's selection: a badge id and, for tiered badges, a tier id. Both fall back —
   // to the first badge, and to the badge's latest reached tier — so the panel is never empty.
   const [picked, setPicked] = useState<{ badge?: string; tier?: string }>({})
@@ -630,7 +640,10 @@ export function ProfilePassport({
               {/* CLAIM NAME shows beside an unclaimed name; it opens the name
                   editor, which is where a claimed name is picked. */}
               {canEdit && !claimed && (
-                <button type="button" className={styles.claimBtn} onClick={editing.editName}>
+                <button type="button" className={styles.claimBtn} onClick={() => {
+                  track('name_claim_requested')
+                  editing.editName()
+                }}>
                   <NameSeal />
                   CLAIM NAME
                 </button>
@@ -860,7 +873,7 @@ export function ProfilePassport({
                           <h3 className={styles.badgeGroupTitle}>{g.category}</h3>
                           <div className={styles.badgeGrid}>
                             {g.badges.map((b) => (
-                              <BadgeCard key={b.id} badge={b} isSelf={isSelf} selected={b.id === selectedBadge?.id} onSelect={(badge) => setPicked({ badge })} />
+                              <BadgeCard key={b.id} badge={b} isSelf={isSelf} selected={b.id === selectedBadge?.id} onSelect={selectBadge} />
                             ))}
                           </div>
                         </div>
@@ -869,7 +882,7 @@ export function ProfilePassport({
                 ) : badges.length > 0 ? (
                   <div className={styles.badgeGrid}>
                     {badges.map((b) => (
-                      <BadgeCard key={b.id} badge={b} isSelf={isSelf} selected={b.id === selectedBadge?.id} onSelect={(badge) => setPicked({ badge })} />
+                      <BadgeCard key={b.id} badge={b} isSelf={isSelf} selected={b.id === selectedBadge?.id} onSelect={selectBadge} />
                     ))}
                   </div>
                 ) : (

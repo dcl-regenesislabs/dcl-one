@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { EngineSession } from '../session/useEngineSession'
 import { hearOthers, markVoiceUsed, savedVolume, saveVolume, setHearOthers } from '@explorer-core/features/voice/nearbyVoicePrefs'
+import { track } from '@explorer-core/lib/analytics'
 
 const VOICE_SETTING = 'Voice Volume'
 
@@ -35,6 +36,7 @@ export function useNearbyVoice(session: EngineSession): NearbyVoice {
 
   const { enabled, toggle } = session.mic
   const setHearing = useCallback((on: boolean) => {
+    if (hearOthers() !== on) track('nearby_voice_toggle', { enabled: on })
     setHearOthers(on)
     setHearingState(on)
     if (on) {
@@ -47,9 +49,10 @@ export function useNearbyVoice(session: EngineSession): NearbyVoice {
   }, [set, volume, enabled, toggle])
 
   const toggleSpeak = useCallback(() => {
+    if (session.mic.available && !session.mic.sceneBlocked) track('nearby_voice_speak_button', { enabled: !enabled })
     if (!enabled) markVoiceUsed()
     toggle()
-  }, [enabled, toggle])
+  }, [enabled, session.mic.available, session.mic.sceneBlocked, toggle])
 
   return { hearing, setHearing, volume, setVolume, speaking: enabled, talking, micAvailable: session.mic.available, toggleSpeak, blocked: session.mic.sceneBlocked }
 }

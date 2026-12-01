@@ -393,8 +393,9 @@ impl SegmentConfig {
         &self.write_key
     }
 
-    pub fn update_realm(&mut self, realm: String) {
+    pub fn update_realm(&mut self, realm: String, name: Option<String>) {
         self.common.realm = realm;
+        self.common.realm_name = name;
     }
 
     pub fn update_identity(&mut self, dcl_eth_address: String, dcl_is_guest: bool) {

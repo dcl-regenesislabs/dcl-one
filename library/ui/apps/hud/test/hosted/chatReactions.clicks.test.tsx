@@ -200,7 +200,7 @@ describe('the reactions bar and a message\'s', () => {
     expect(bar()).not.toBeInTheDocument()
     const messageBar = screen.getByRole('dialog', { name: 'React' })
     await userEvent.click(within(messageBar).getByRole('button', { name: HEART }))
-    expect(vi.mocked(chat.react)).toHaveBeenCalledWith(line.messageId, HEART, false)
+    expect(vi.mocked(chat.react)).toHaveBeenCalledWith(line.messageId, HEART, false, false)
     expect(vi.mocked(chat.sendReaction)).not.toHaveBeenCalled()
   })
 

@@ -13,6 +13,7 @@ import type { PlatformBanNotice, PortableInfo, PortableState, SatelliteView, Wor
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import { PLATFORM_BANNED_REFUSAL, type UiSound, type EngineViewportRegion, type GiftingPageMessage, type GiftingQueryRequest, type PassportPreviewMessage, type PhotoModeSnapshot, type PhotoModeSource, type PreviewFocus, type PreviewNametag, type PreviewStageFraming, type SituationalReaction } from '@explorer-core/engine/protocol'
 import { clickButton, screenViewed, sessionId, track } from '@explorer-core/lib/analytics'
+import { trackShop } from '@explorer-core/features/shop/commerceAnalytics'
 import { useStoredProfile } from '../login/useStoredProfile'
 import { inShell, postToShell } from '@explorer-core/lib/shell'
 import { storedLoginType, type LoginType } from '@explorer-core/features/session/sessionAnalytics'
@@ -51,6 +52,7 @@ import { formatConsoleReply, parseChatCommand, resolveGoto, type GotoHere } from
 import { applyLanguageSetting, clearAutoTranslate } from '@explorer-core/features/chat/translation'
 import { clearPingMode, sendSoundEnabled, shouldPing } from '../chat/ping'
 import { useAskBeforeLeaving } from '../settings/askBeforeLeaving'
+import { qualitySettingsReport } from '@explorer-core/features/session/qualityAnalytics'
 import { risingIds, rowKeys } from '@explorer-core/features/chat/lineIds'
 import { communityChannel, communityIdOf } from '@explorer-core/engine/communityChannel'
 import { mentionName, mentionsName } from '@explorer-core/engine/mention'
@@ -553,7 +555,7 @@ export interface MinimapState {
 // Places browses the places API over HTTP (no bridge data) — it only needs open/close.
 export interface PlacesState {
   open: boolean
-  toggle: () => void
+  toggle: (source?: EventsOpenSource) => void
   close: () => void
   /** One place read signed, with the player's own votes; null when the read failed. */
   readSigned: (id: string) => Promise<SignedPlace | null>
@@ -584,7 +586,7 @@ export interface EventsState {
 // The Shop browses the public marketplace catalog over HTTP, like Places and Events.
 export interface ShopState {
   open: boolean
-  toggle: () => void
+  toggle: (source?: 'start_menu') => void
 }
 
 // Unity's sidebar Skybox menu: time of day, driven through the engine's `/time <hours> <speed>`.
@@ -937,7 +939,7 @@ export interface ChatState {
   /** Plays one of the chat's interface sounds (typing, emoji, buttons). */
   playSound: (sound: UiSound) => void
   /** Adds or removes the local user's reaction to a message on the channel shown. */
-  react: (messageId: string, emoji: string, remove: boolean) => void
+  react: (messageId: string, emoji: string, remove: boolean, participated?: boolean) => void
   /** Reacts with an emoji, shown over the local user's avatar. An emoji the wire does not carry does nothing. */
   sendReaction: (emoji: string) => void
   /** Hears each situational reaction as it plays, the local user's included, until the returned
@@ -1355,6 +1357,23 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // How the pending login is reported once it resolves: 'stored' reads the stored identity's kind
   // then (it loads alongside the status), null is a scene-owned login the page never ran.
   const pendingLoginType = useRef<LoginType | 'stored' | null>(null)
+  const pendingFreshLogin = useRef(false)
+  const authReturn = useRef(returnedFromAuth)
+  const resolvedLogin = useRef<{ cached: boolean; method: string } | null>(null)
+  const onboardingReported = useRef(false)
+  const browserVerificationReported = useRef<boolean | null>(null)
+  const reportLogin = useCallback((login: { cached: boolean; method: string }, newProfile?: boolean) => {
+    track(login.cached ? 'logged_in_cached' : 'logged_in', {
+      method: login.method,
+      ...(newProfile !== undefined && { is_new_account: newProfile })
+    })
+  }, [])
+  const resolveLogin = useCallback((login: { cached: boolean; method: string }, expectWelcome: boolean) => {
+    track(login.cached ? 'profile_fetching_cached' : 'profile_fetching')
+    track('auth_completed', { is_cached: login.cached })
+    if (expectWelcome) resolvedLogin.current = login
+    else reportLogin(login)
+  }, [reportLogin])
   const lastLoginType = useRef<LoginType | null>(null)
   const [signedInAs, setSignedInAs] = useState<LoginType | null>(null)
   // the terms accepted on this install, as the welcome flow reported it (the engine knows otherwise)
@@ -1634,8 +1653,10 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const [friendsOpen, setFriendsOpen] = useState(false)
   // In-flight friend actions as `op:address`, so their buttons disable until the service answers.
   const [friendPending, setFriendPending] = useState<ReadonlySet<string>>(new Set())
+  const trackedFriendActions = useRef(new Set<string>())
   const [mutualFriends, setMutualFriends] = useState<Record<string, MutualFriend[]>>({})
   const [settings, setSettings] = useState<Setting[]>([])
+  const reportedQualitySettings = useRef<string | undefined>(undefined)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // The binding table lives in the bindingLabels external store (leaf components — menu bar,
   // hover keycaps — read it without the session); this hook is its single writer and re-reads
@@ -1662,7 +1683,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const [profileSaveError, setProfileSaveError] = useState<string | null>(null)
   // One submit per Passport form. A second form or color edit can be coalesced while the first
   // waits for its engine reply. Backpack and Welcome send their own updates independently.
-  const profileSubmit = useRef<{ address: string; quiet: boolean; requestId: number } | null>(null)
+  const profileSubmit = useRef<{ address: string; quiet: boolean; requestId: number; nameBefore?: string } | null>(null)
   const confirmedProfile = useRef<Profile | null>(null)
   const queuedProfileEditRef = useRef<{ edit: ProfileEdit; quiet: boolean } | null>(null)
   const startProfileSaveRef = useRef<(edit: ProfileEdit, quiet: boolean, address?: string) => void>(() => undefined)
@@ -1709,6 +1730,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const [outfitEquipping, setOutfitEquipping] = useState<number | null>(null)
   const [outfitHistory, setOutfitHistory] = useState<OutfitHistory>(NO_OUTFIT_HISTORY)
   const [backpackOpen, setBackpackOpen] = useState(false)
+  const backpackSource = useRef<'explore' | 'lobby'>('explore')
   const [communities, setCommunities] = useState<Community[]>([])
   const [communityCards, setCommunityCards] = useState<Record<string, Community>>({})
   const [communityBrowse, setCommunityBrowse] = useState<CommunityBrowse>(NO_BROWSE)
@@ -1901,6 +1923,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       // Older bridges can omit the snapshot. Keep their confirmed edit on success and use the
       // last engine profile on transport failure until the next read arrives.
       const next = committed !== undefined ? committed : (ok ? profileRef.current : confirmedProfile.current)
+      if (ok && submit.nameBefore != null && next != null && submit.nameBefore !== next.name) track('profile_name_changed')
       confirmedProfile.current = next
       profileRef.current = next
       setProfile(next)
@@ -1976,6 +1999,10 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         case 'loginCode':
           // Only meaningful while a fresh sign-in is in flight; a stray late code must not
           // resurrect the panel.
+          if (browserVerificationReported.current === false) {
+            browserVerificationReported.current = true
+            track('verification_requested')
+          }
           setAuth((a) => (a == null ? a : { code: msg.code }))
           break
         case 'sceneLoading':
@@ -2203,9 +2230,24 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         case 'friendActionDone':
         case 'friendActionFailed': {
           const ok = msg.kind === 'friendActionDone'
+          const receiver_id = msg.address.toLowerCase()
+          const key = `${msg.op}:${receiver_id}`
+          const trackedAction = trackedFriendActions.current.delete(key)
+          if (trackedAction && ok) {
+            const event = {
+              request: 'friend_request_sent',
+              accept: 'friend_request_accepted',
+              reject: 'friend_request_rejected',
+              cancel: 'friend_request_canceled',
+              delete: 'friendship_deleted',
+              block: 'block_user',
+              unblock: 'unblock_user'
+            }[msg.op]
+            track(event)
+          }
           setFriendPending((prev) => {
             const next = new Set(prev)
-            next.delete(`${msg.op}:${msg.address.toLowerCase()}`)
+            next.delete(key)
             return next
           })
           emitFriendEvent({ op: msg.op, address: msg.address, ok })
@@ -2231,10 +2273,19 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           })
           seedProfiles([...msg.friends, ...msg.received, ...msg.sent])
           break
-        case 'settings':
+        case 'settings': {
           setSettings(msg.settings)
           applyLanguageSetting(msg.settings)
+          const quality = qualitySettingsReport(msg.settings)
+          if (quality) {
+            const key = JSON.stringify(quality)
+            if (reportedQualitySettings.current !== key) {
+              reportedQualitySettings.current = key
+              track('quality_settings_report', quality)
+            }
+          }
           break
+        }
         case 'bindings':
           setBindingsSnapshot(msg.bindings)
           break
@@ -2373,6 +2424,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           setSaveError(SAVE_FAILED_MESSAGE)
           console.error('[backpack] deploy failed:', msg.message)
           break
+        case 'avatarSaved':
+          track('avatar_changed', { source: msg.source })
+          break
         case 'wearables':
           setEquippedWearables(msg.equipped)
           if (msg.bodyShape) setBodyShape(msg.bodyShape)
@@ -2406,9 +2460,13 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           }
           break
         case 'outfits':
+          if (msg.savedWearables != null) track('save_outfit', { wearables_urn: msg.savedWearables })
           setOutfits(msg.metadata)
           setOutfitsLoaded(true)
           setOutfitFailure(null)
+          break
+        case 'outfitEquipped':
+          track('equip_outfit')
           break
         case 'outfitSaveFailed':
           setOutfitFailure({ action: msg.action, slot: msg.slot })
@@ -2733,6 +2791,11 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           // sign-in since, even one already submitted, and none of its pick. One from a bridge
           // that echoes no tag counts while a sign-in is submitted.
           if (msg.ask !== undefined ? msg.ask !== signOuts.current : !submittedRef.current) break
+          const login = resolvedLogin.current
+          if (login != null) {
+            resolvedLogin.current = null
+            reportLogin(login, msg.newProfile)
+          }
           // ACCEPT AND PLAY's pick accepted the terms already, and a /hud_login's sign-in stands
           // for them too (lib/hudAutomation.ts): the page is answered, with the pick's name. A
           // first login deploys its profile under the pick's name, so without one a /hud_login
@@ -2773,6 +2836,11 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
             break
           }
           screenViewed(msg.newProfile ? 'AVATAR_NAMING' : 'WELCOME')
+          if (msg.newProfile && !onboardingReported.current) {
+            onboardingReported.current = true
+            track('new_account_onboarding_started')
+            track('avatar_selection_screen')
+          }
           setWelcome({ terms: msg.terms, newProfile: msg.newProfile })
           break
         }
@@ -2797,6 +2865,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           if (fetchedRef.current.has('getProfile')) driverRef.current?.send({ kind: 'getProfile' })
           if (welcomeRef.current?.newProfile) {
             screenViewed('AUTH_DEPLOY_SUCCESS')
+            track('profile_finalized')
             // A new account made here goes straight in, to its home (Genesis Plaza), not to the lobby. A
             // link's destination was released above; a /hud_login picks its own from the lobby.
             if (heldDest.current === undefined && welcomeLink.current == null && hudLoginPending.current == null) pickDestinationRef.current(null)
@@ -3217,6 +3286,21 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const sendChat = useCallback(
     (text: string) => {
       const cmd = parseChatCommand(text)
+      // The engine reports normal sends. A slash command handled in the HUD never reaches its chat producer.
+      if (cmd.kind !== 'send' && driverRef.current != null) {
+        const channel = channelRef.current
+        const community_id = communityIdOf(channel)
+        const is_private = channel !== 'Nearby' && community_id == null
+        track('Chat Message Sent', {
+          length: Array.from(text.trim()).length,
+          channel: is_private ? 'private' : 'nearby',
+          is_command: true,
+          is_private,
+          is_mention: text.includes('@'),
+          origin: 'chat',
+          ...(community_id != null && { community_id })
+        })
+      }
       switch (cmd.kind) {
         case 'send':
           if (cmd.text) {
@@ -3355,6 +3439,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [])
   const selectChannel = useCallback((next: string) => {
     const key = channelKey(next)
+    if (driverRef.current != null) track('chat_conversation_opened', { was_already_open: channelRef.current === key })
     setChannel(key)
     if (key === 'Nearby') {
       setNearbyUnread(0)
@@ -3377,6 +3462,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [setCommunityClosed, selectChannel])
   const closeCommunity = useCallback((id: string) => {
     const key = communityChannel(id)
+    if (driverRef.current != null && !closedCommunities.has(id)) track('chat_conversation_closed')
     setCommunityClosed(id, true)
     setCommunityConvos((prev) => prev.map((c) => (c.id === id ? { ...c, unread: 0, mention: false, members: null, state: null } : c)))
     setDmLines((prev) => {
@@ -3386,7 +3472,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       return next
     })
     if (channelRef.current === key) setChannel('Nearby')
-  }, [setCommunityClosed])
+  }, [closedCommunities, setCommunityClosed])
   // The tabs shown, with the online count: not the local user, not anyone they blocked.
   const communityConversations = useMemo(() => {
     const blocked = new Set(friendsData.blocked.map((a) => a.toLowerCase()))
@@ -3407,7 +3493,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [])
   const closeConversation = useCallback((address: string) => {
     const key = channelKey(address)
-    openTabsRef.current.delete(key)
+    if (openTabsRef.current.delete(key) && driverRef.current != null) track('chat_conversation_closed')
     setConversations((prev) => prev.filter((c) => c.address !== key))
     setDmLines((prev) => {
       const next = { ...prev }
@@ -3446,8 +3532,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         : (dmLines[channel] ?? []),
     [messages, nearbyReactions, dmLines, channel]
   )
-  const reactInChat = useCallback((messageId: string, emoji: string, remove: boolean) => {
-    driverRef.current?.send({ kind: 'sendChatReaction', channel: channelRef.current, messageId, emoji, remove })
+  const reactInChat = useCallback((messageId: string, emoji: string, remove: boolean, participated?: boolean) => {
+    driverRef.current?.send({ kind: 'sendChatReaction', channel: channelRef.current, messageId, emoji, remove, ...(participated !== undefined && { participated }) })
   }, [])
   const sendReaction = useCallback((emoji: string) => {
     driverRef.current?.send({ kind: 'sendReaction', emoji })
@@ -3481,6 +3567,11 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     settingsOpen || backpackOpen || communitiesOpen || mapOpen || placesOpen || eventsOpen || shopOpen || galleryOpen ||
     friendsOpen || profileOpen || notificationsOpen || emotesOpen || skyboxOpen
   const toggleFriends = useCallback(() => exclusive(setFriendsOpen), [exclusive])
+  const friendsVisitReported = useRef(false)
+  useEffect(() => {
+    if (friendsOpen && !friendsVisitReported.current) track('friends_panel_opened')
+    friendsVisitReported.current = friendsOpen
+  }, [friendsOpen])
   const loadSettings = useCallback(() => ensure('getSettings'), [ensure])
   const refreshSettings = useCallback(() => send('getSettings'), [send])
   // Re-read on every open: the engine changes settings itself (the DM privacy slot follows the
@@ -3502,6 +3593,11 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     [exclusive, ensure]
   )
   const toggleCommunities = useCallback(() => exclusive(setCommunitiesOpen, () => ensure('getCommunities')), [exclusive, ensure])
+  const communitiesVisitReported = useRef(false)
+  useEffect(() => {
+    if (communitiesOpen && !communitiesVisitReported.current) track('open_community_browsers')
+    communitiesVisitReported.current = communitiesOpen
+  }, [communitiesOpen])
   const loadCommunityBrowse = useCallback((search: string) => {
     communityBrowseWanted.current = { search, page: 1 }
     communityBrowsePage.current = 0
@@ -3524,7 +3620,16 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [])
   const toggleMap = useCallback(() => exclusive(setMapOpen, () => send('getMap')), [exclusive, send])
   // Places fetches its own HTTP data (no bridge), so opening needs no engine request.
-  const togglePlaces = useCallback(() => exclusive(setPlacesOpen), [exclusive])
+  const placesOpenSource = useRef<EventsOpenSource | null>(null)
+  const togglePlaces = useCallback((source?: EventsOpenSource) => {
+    placesOpenSource.current = typeof source === 'string' ? source : null
+    exclusive(setPlacesOpen)
+  }, [exclusive])
+  useEffect(() => {
+    const source = placesOpenSource.current
+    placesOpenSource.current = null
+    if (placesOpen && source != null) track('places_section_opened', { source })
+  }, [placesOpen])
   const closePlaces = useCallback(() => setPlacesOpen(false), [])
   const toggleEvents = useCallback(
     (source?: EventsOpenSource) => {
@@ -3549,13 +3654,21 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const eventCommunities = useMemo(() => communityConvos.map((c) => ({ id: c.id, name: c.name, thumbnail: c.thumbnail })), [communityConvos])
   // The in-world Shop's try-on dresses the current look, so opening it asks for the look the way the
   // Backpack does (where this host runs that Shop).
+  const shopOpenSource = useRef<'start_menu' | null>(null)
   const toggleShop = useCallback(
-    () =>
+    (source?: 'start_menu') => {
+      shopOpenSource.current = source === 'start_menu' ? source : null
       exclusive(setShopOpen, () => {
         if (IN_WORLD_SHOP && playerReadyRef.current) ensure('getWearables')
-      }),
+      })
+    },
     [exclusive, ensure]
   )
+  useEffect(() => {
+    const source = shopOpenSource.current
+    shopOpenSource.current = null
+    if (shopOpen && source != null) trackShop('shop_section_opened', { source })
+  }, [shopOpen])
   const toggleCreate = useCallback(() => exclusive(setCreateOpen), [exclusive])
   const showCreate = useCallback((open: boolean) => {
     setChatOpen(false)
@@ -3871,6 +3984,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     pendingLogin.current = null
     const type = pendingLoginType.current
     pendingLoginType.current = null
+    const fresh = pendingFreshLogin.current
+    pendingFreshLogin.current = false
     const signOut = signOuts.current
     // A sign-out came while the engine held the sign-in: the HUD is back on its start page, so the
     // answer only ends the wait (`busy`), and a sign-in that landed is signed out again.
@@ -3889,6 +4004,13 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           lastLoginType.current = type === 'stored' ? storedLoginType(storedRef.current) : type
           if (boot.current.autoLogin == null) setSignedInAs(lastLoginType.current)
           screenViewed('AUTH_SUCCESS', { login_type: lastLoginType.current })
+          if (boot.current.autoLogin !== 'unattended' && hudLoginPending.current == null) {
+            if (fresh) authReturn.current = false
+            const method = lastLoginType.current === 'guest'
+              ? (boot.current.autoLogin === 'guest' ? 'EPHEMERAL_GUEST' : 'GUEST')
+              : type === 'fully_registered' ? 'EMAIL_OTP' : 'ANY'
+            resolveLogin({ cached: type === 'stored' && !fresh, method }, welcomeShown())
+          }
         }
         // the lobby asked for the home before the engine knew the account: ask again for its own
         if (login != null) driver.send({ kind: 'getHomeScene' })
@@ -4236,7 +4358,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [applyEquippedOptimistic])
   const retrySave = useCallback(() => {
     setSaveError(null)
-    driverRef.current?.send({ kind: 'commitAvatar' })
+    driverRef.current?.send({ kind: 'commitAvatar', source: backpackSource.current })
   }, [])
   // The bridge swaps its look back straight away, so re-reading the equipped sets picks it up.
   const revertSave = useCallback(() => {
@@ -4251,15 +4373,19 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // drops its result instead of editing the look after the commit captured it.
   const backpackWasOpen = useRef(false)
   useEffect(() => {
+    if (!backpackWasOpen.current && backpackOpen) {
+      backpackSource.current = lobbyOpen || (lobby && !destinationPicked) ? 'lobby' : 'explore'
+      track('backpack_opened', { source: backpackSource.current })
+    }
     if (backpackWasOpen.current && !backpackOpen) {
       driverRef.current?.send({ kind: 'resetOutfitHistory' })
       // An outfit shown but not equipped is not part of the look that deploys.
       driverRef.current?.send({ kind: 'restoreOutfitPreview' })
-      driverRef.current?.send({ kind: 'commitAvatar' })
+      driverRef.current?.send({ kind: 'commitAvatar', source: backpackSource.current })
       setOutfitHistory(NO_OUTFIT_HISTORY)
     }
     backpackWasOpen.current = backpackOpen
-  }, [backpackOpen])
+  }, [backpackOpen, destinationPicked, lobby, lobbyOpen])
   const setAvatarColor = useCallback((target: AvatarColorTarget, hex: string) => {
     setAvatarColors((prev) => ({ ...prev, [target]: hex }))
     driverRef.current?.send({ kind: 'setAvatarColor', target, color: hexToColor3(hex) })
@@ -4509,7 +4635,19 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // Assign an owned emote to a wheel slot (urn:'' clears it) on the Backpack's look, reflecting the
   // slot move here straight away (nothing deploys until the Backpack closes).
   const equipEmote = useCallback((slot: number, urn: string) => {
-    driverRef.current?.send({ kind: 'equipEmote', slot, urn })
+    const driver = driverRef.current
+    if (driver == null) return
+    driver.send({ kind: 'equipEmote', slot, urn })
+    const emote = emotes.find((e) => e.urn === urn)
+    if (emote != null && emote.slot !== slot) {
+      track('used_emote', {
+        item_id: urn,
+        is_base: !urn.startsWith('urn:') || urn.startsWith('urn:decentraland:off-chain:'),
+        name: emote.name,
+        emote_index: slot,
+        source: 'backpack'
+      })
+    }
     setEmotes((list) =>
       list.map((e) => {
         if (e.urn === urn) return { ...e, slot } // the newly assigned one
@@ -4517,7 +4655,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         return e
       })
     )
-  }, [])
+  }, [emotes])
   const voiceChatAct = useCallback((action: VoiceChatActionWire) => {
     driverRef.current?.send({ kind: 'voiceChatAction', action })
   }, [])
@@ -4559,7 +4697,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   startProfileSaveRef.current = (edit: ProfileEdit, quiet: boolean, address = profileRef.current?.address.toLowerCase() ?? ''): void => {
     const current = profileRef.current
     const requestId = nextRequestId()
-    profileSubmit.current = { address, quiet, requestId }
+    profileSubmit.current = { address, quiet, requestId, nameBefore: edit.name != null ? current?.name : undefined }
     if (!quiet) {
       setProfileSaveError(null)
       setProfileSaving(true)
@@ -4596,7 +4734,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   )
   const dismissProfileSaveError = useCallback(() => setProfileSaveError(null), [])
   const friendAct = useCallback((op: FriendAction, address: string, message?: string) => {
-    setFriendPending((prev) => new Set(prev).add(`${op}:${address.toLowerCase()}`))
+    const key = `${op}:${address.toLowerCase()}`
+    if (driverRef.current != null) trackedFriendActions.current.add(key)
+    setFriendPending((prev) => new Set(prev).add(key))
     // the social events mobile sends on the click, whatever the outcome
     const receiver_id = address.toLowerCase()
     if (op === 'request') track('Friend Request', { receiver_id })
@@ -4609,8 +4749,16 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     driverRef.current?.send({ kind: 'getMutualFriends', address })
   }, [])
   const settingSet = useCallback((name: string, value: number) => {
-    driverRef.current?.send({ kind: 'setSetting', name, value })
-  }, [])
+    const driver = driverRef.current
+    if (driver == null) return
+    driver.send({ kind: 'setSetting', name, value })
+    const setting = settings.find((s) => s.name === name)
+    if (setting == null || setting.value === value) return
+    if (name === 'Language') {
+      const language = setting.namedVariants[value]?.name
+      if (language != null) track('choose_preferred_language', { language_chosen: language })
+    }
+  }, [settings])
   const bindingsSet = useCallback((entries: BindingEntry[]) => {
     driverRef.current?.send({ kind: 'setBindings', bindings: entries })
   }, [])
@@ -4634,6 +4782,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const nav = useCallback((action: NavAction) => {
     // Opening another panel closes the React panels (single active panel).
     closeAllPanels()
+    if (action === 'support') track('open_support')
     driverRef.current?.send({ kind: 'navAction', action })
   }, [closeAllPanels])
 
@@ -4659,6 +4808,9 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       storedRef.current = null
     }
     pendingLoginType.current = null
+    pendingFreshLogin.current = false
+    resolvedLogin.current = null
+    onboardingReported.current = false
     lastLoginType.current = null
     setSignedInAs(null)
     setHome(null)
@@ -4735,6 +4887,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     setDeletedCommunity(null)
     savedCommunityPictures.current = {}
     setFriendPending(new Set())
+    trackedFriendActions.current.clear()
     setMutualFriends({})
     setMessages(initialMessages)
     setChannel('Nearby')
@@ -4827,12 +4980,13 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // launch runs behind it (the first screen's early launch, above, is the one that runs under an
   // interactive screen). On failure, back to sign-in.
   const submitLogin = useCallback(
-    (loginCall: (driver: LoginDriver) => Promise<unknown>, loginType: LoginType | 'stored' | null): boolean => {
+    (loginCall: (driver: LoginDriver) => Promise<unknown>, loginType: LoginType | 'stored' | null, fresh = false): boolean => {
       const driver = driverRef.current
       if (driver == null || busy || !engineReady) return false
       setError(null)
       pendingLogin.current = loginCall
       pendingLoginType.current = loginType
+      pendingFreshLogin.current = fresh
       setSubmitted(true)
       // at once, not on the next render: a /hud_login in the same task is refused as signed in
       submittedRef.current = true
@@ -4968,6 +5122,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [submitLogin])
   const exploreAsGuest = useCallback(() => {
     clickButton('PLAY_GUEST', 'ACCOUNT_HOME')
+    track('login_requested')
     // before the engine is ready the click is kept, and runs once it is (the effect below)
     if (!engineReady && driverRef.current != null) {
       setQueuedGuest(true)
@@ -5013,7 +5168,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   )
   // Reuse the existing login. The driver picks the path its backend supports (console
   // `/login_identity` for the engine, `loginPrevious` over the bridge).
-  const enterStored = useCallback(() => submitLogin((d) => d.jumpIn(), 'stored'), [submitLogin])
+  const enterStored = useCallback(() => submitLogin((d) => d.jumpIn(), 'stored', authReturn.current), [submitLogin])
   // A stored session goes straight to the lobby, once per page: the lobby's profile menu is where
   // to sign out or switch accounts.
   const autoEntered = useRef(false)
@@ -5047,16 +5202,19 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const startWithAccount = useCallback((method?: LoginMethod) => {
     if (busy || leavingForAuth.current) return
     clickButton('SIGN_IN', 'ACCOUNT_HOME')
+    track('login_requested')
     guestPick.current = null
     const driver = driverRef.current
     if (driver?.loginNew == null) {
       // the navigation is under way: a second click or another choice must not start a second one
       leavingForAuth.current = true
       screenViewed('AUTH_BROWSER_OPEN', { method: method ?? 'sso' })
+      track('verification_requested')
       redirectToAuth(undefined, method)
       return
     }
     const attempt = ++authAttempt.current
+    browserVerificationReported.current = false
     setError(null)
     setBusy(true)
     setAuth({ code: null })
@@ -5064,10 +5222,12 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       .loginNew()
       .then(() => {
         if (attempt !== authAttempt.current) return // cancelled meanwhile
+        browserVerificationReported.current = null
         setAuth(null)
         setBusy(false)
         pendingLogin.current = null
         setSubmitted(true)
+        resolveLogin({ cached: false, method: 'ANY' }, welcomeShown())
         // at once: the welcome page's answer may come before the next render
         submittedRef.current = true
         welcomeLink.current = urlDestination.current
@@ -5081,17 +5241,19 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       })
       .catch((e: unknown) => {
         if (attempt !== authAttempt.current) return // cancelled: the rejection is expected
+        browserVerificationReported.current = null
         setAuth(null)
         setBusy(false)
         const msg = e instanceof Error ? e.message : String(e)
         setError(msg !== '' ? msg : 'Sign-in failed')
       })
-  }, [busy])
+  }, [busy, resolveLogin])
 
   // Abort an in-flight fresh sign-in: drop the engine's login task and invalidate the pending
   // loginNew promise (it settles late — as cancelled from the relay or rejected — and is ignored).
   const cancelLogin = useCallback(() => {
     authAttempt.current++
+    browserVerificationReported.current = null
     setAuth(null)
     setBusy(false)
     driverRef.current?.loginCancel().catch(() => {})
@@ -5263,7 +5425,10 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           : status === 'reuse-login-or-new' && error != null
             ? 'COMEBACK'
             : null
-    if (screen != null && screen !== loginScreen.current) screenViewed(screen)
+    if (screen != null && screen !== loginScreen.current) {
+      screenViewed(screen)
+      if (screen === 'ACCOUNT_HOME') track('entry_screen')
+    }
     loginScreen.current = screen
   }, [phase, status, error])
 
@@ -5483,7 +5648,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     }
     switch (action) {
       case 'Map': toggleMap(); break
-      case 'Places': togglePlaces(); break
+      case 'Places': togglePlaces('shortcut'); break
       case 'Events': toggleEvents('shortcut'); break
       case 'Communities': toggleCommunities(); break
       case 'Backpack': toggleBackpack(); break

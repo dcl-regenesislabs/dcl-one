@@ -10,7 +10,10 @@ use common::{
 };
 
 use crate::{
-    data_definition::{SegmentEvent, SegmentEventFirstMoveInWorld, SegmentEventTimeSpentInWorld},
+    data_definition::{
+        SegmentEvent, SegmentEventCommonExplorerFields, SegmentEventFirstMoveInWorld,
+        SegmentEventTimeSpentInWorld,
+    },
     segment_system::{SegmentConfig, SegmentMetricsEvents},
 };
 
@@ -20,8 +23,7 @@ pub const FIRST_MOVE_METRES: f32 = 1.0;
 #[derive(Default)]
 pub struct TimeSpent {
     secs: f32,
-    realm: Option<String>,
-    address: Option<String>,
+    common: Option<SegmentEventCommonExplorerFields>,
 }
 
 impl TimeSpent {
@@ -30,34 +32,48 @@ impl TimeSpent {
     pub fn tick(
         &mut self,
         in_world: bool,
-        realm: &str,
-        address: &str,
+        common: &SegmentEventCommonExplorerFields,
         dt: f32,
-    ) -> Option<SegmentEventTimeSpentInWorld> {
-        let changed = self.realm.as_deref().is_some_and(|r| r != realm)
-            || self.address.as_deref().is_some_and(|a| a != address);
+    ) -> Option<(
+        SegmentEventTimeSpentInWorld,
+        SegmentEventCommonExplorerFields,
+    )> {
+        let changed = self.common.as_ref().is_some_and(|old| {
+            old.realm != common.realm
+                || old.dcl_eth_address != common.dcl_eth_address
+                || old.dcl_is_guest != common.dcl_is_guest
+                || old.session_id != common.session_id
+        });
         let closed = if changed || self.secs >= TIME_SPENT_CHUNK_SECS {
             self.close()
         } else {
             None
         };
-        if realm != "no-realm" && address != "unauthenticated" {
-            self.realm = Some(realm.to_owned());
-            self.address = Some(address.to_owned());
-            if in_world {
-                self.secs += dt;
-            }
+        if in_world && common.realm != "no-realm" && common.dcl_eth_address != "unauthenticated" {
+            self.common.get_or_insert_with(|| common.clone());
+            self.secs += dt;
         }
         closed
     }
 
-    fn close(&mut self) -> Option<SegmentEventTimeSpentInWorld> {
-        let realm_name = self.realm.take()?;
-        self.address = None;
+    fn close(
+        &mut self,
+    ) -> Option<(
+        SegmentEventTimeSpentInWorld,
+        SegmentEventCommonExplorerFields,
+    )> {
+        let common = self.common.take()?;
         let time_spent = std::mem::take(&mut self.secs);
-        (time_spent > 0.0).then_some(SegmentEventTimeSpentInWorld {
-            time_spent,
-            realm_name,
+        (time_spent > 0.0).then(|| {
+            let event = SegmentEventTimeSpentInWorld {
+                time_spent,
+                realm_name: common
+                    .realm_name
+                    .clone()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| common.realm.clone()),
+            };
+            (event, common)
         })
     }
 }
@@ -103,8 +119,8 @@ pub fn report_in_world(
     let in_world = player.is_some_and(|(_, oow)| !oow);
     let dt = time.delta_secs();
 
-    if let Some(event) = spent.tick(in_world, &common.realm, &common.dcl_eth_address, dt) {
-        metrics.add_event(SegmentEvent::TimeSpentInWorld(event), common);
+    if let Some((event, common_at_start)) = spent.tick(in_world, common, dt) {
+        metrics.add_event(SegmentEvent::TimeSpentInWorld(event), &common_at_start);
     }
 
     let grounded_speed = match player {
@@ -130,22 +146,33 @@ mod tests {
     #[test]
     fn time_spent_closes_per_chunk_and_on_realm_change() {
         let mut spent = TimeSpent::default();
-        assert!(spent
-            .tick(true, "no-realm", "unauthenticated", 5.0)
-            .is_none());
-        assert!(spent.tick(false, "main", "0xa", 5.0).is_none());
+        let mut common = SegmentEventCommonExplorerFields::new("s".into(), "1".into(), None);
+        assert!(spent.tick(true, &common, 5.0).is_none());
+        common.realm = "https://peer.decentraland.org/".into();
+        common.realm_name = Some("main".into());
+        common.dcl_eth_address = "0xa".into();
+        common.dcl_is_guest = true;
+        assert!(spent.tick(false, &common, 5.0).is_none());
         for _ in 0..30 {
-            assert!(spent.tick(true, "main", "0xa", 1.0).is_none());
+            assert!(spent.tick(true, &common, 1.0).is_none());
         }
-        let chunk = spent.tick(true, "main", "0xa", 1.0).unwrap();
+        let (chunk, context) = spent.tick(true, &common, 1.0).unwrap();
         assert_eq!(chunk.realm_name, "main");
         assert_eq!(chunk.time_spent, 30.0);
+        assert_eq!(context.realm, "https://peer.decentraland.org/");
 
-        spent.tick(true, "main", "0xa", 2.5);
-        let chunk = spent.tick(true, "world.dcl.eth", "0xa", 1.0).unwrap();
+        spent.tick(true, &common, 2.5);
+        common.realm = "world.dcl.eth".into();
+        common.realm_name = None;
+        common.dcl_eth_address = "0xb".into();
+        common.dcl_is_guest = false;
+        let (chunk, context) = spent.tick(true, &common, 1.0).unwrap();
         assert_eq!(chunk.realm_name, "main");
         assert_eq!(chunk.time_spent, 3.5);
-        assert!(spent.tick(true, "world.dcl.eth", "0xa", 1.0).is_none());
+        assert_eq!(context.realm, "https://peer.decentraland.org/");
+        assert_eq!(context.dcl_eth_address, "0xa");
+        assert!(context.dcl_is_guest);
+        assert!(spent.tick(true, &common, 1.0).is_none());
     }
 
     // A landing resolved against a slope is one fast frame; walking is many.

@@ -163,7 +163,7 @@ describe('community chat panel', () => {
     expect(screen.getByText('hello all')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'React' }))
     await userEvent.click(screen.getByRole('button', { name: String.fromCodePoint(0x2665, 0xfe0f) }))
-    expect(vi.mocked(chat.react)).toHaveBeenCalledWith(`${MOJITO}:1`, String.fromCodePoint(0x2665, 0xfe0f), false)
+    expect(vi.mocked(chat.react)).toHaveBeenCalledWith(`${MOJITO}:1`, String.fromCodePoint(0x2665, 0xfe0f), false, false)
   })
 
   it('a menu opened with the pointer leaves no focus on its button or its rows, as its page turns too', async () => {

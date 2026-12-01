@@ -46,12 +46,24 @@ fn report_resolved(
         return;
     }
     *reported = true;
+    let report = flags.report();
+    metrics.add_event(
+        SegmentEvent::FeatureFlags(report.split(',').skip(1).map(str::to_owned).collect()),
+        config.common(),
+    );
     metrics.add_event(
         SegmentEvent::FeatureFlagsResolved(SegmentEventFeatureFlagsResolved {
-            feature_flags: flags.report(),
+            feature_flags: report,
             feature_flags_override: flags.overrides_report(),
             feature_flags_source: flags.source().as_str().to_owned(),
         }),
+        config.common(),
+    );
+    metrics.add_event(
+        SegmentEvent::InitialLoading {
+            state: "feature_flags_resolved",
+            result: None,
+        },
         config.common(),
     );
 }

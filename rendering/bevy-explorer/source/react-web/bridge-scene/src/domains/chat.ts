@@ -18,7 +18,7 @@ export function registerChat(ctx: Ctx, avatarModifiers: () => AvatarModifierSnap
     BevyApi.sendChat(msg.message, msg.channel)
   })
   ctx.on('sendChatReaction', (msg) => {
-    BevyApi.sendChatReaction(msg.channel, msg.messageId, msg.emoji, msg.remove)
+    BevyApi.sendChatReaction(msg.channel, msg.messageId, msg.emoji, msg.remove, msg.participated)
   })
   // The engine draws the chat bubbles; a translation (or the original back) replaces the text of
   // the one still showing this message.

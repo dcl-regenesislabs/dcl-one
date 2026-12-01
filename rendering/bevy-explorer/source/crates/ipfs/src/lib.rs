@@ -76,10 +76,11 @@ use bevy_console::{ConsoleCommand, PrintConsoleLine};
 use common::{
     platform_ban::{PlatformBanStatus, REALM_CHANGE_BANNED},
     rpc::{RpcResultReceiver, RpcResultSender},
+    runtime_analytics::{RuntimeAnalytics, TravelTiming},
     sets::RealmLifecycle,
     structs::{
-        server_mode, AppConfig, CommsConfig, CurrentRealm, PreviewMode, ServerConfiguration,
-        WorldHold,
+        server_mode, AppConfig, CommsConfig, CurrentRealm, PreviewMode, PrimaryUser,
+        ServerConfiguration, WorldHold,
     },
     util::TaskCompat,
 };
@@ -811,6 +812,7 @@ pub struct InFlightRealmChange {
     realm: String,
     report: bool,
     result: RpcResultReceiver<Result<(), String>>,
+    travel: Option<(Entity, TravelTiming)>,
 }
 
 pub fn change_realm(
@@ -830,7 +832,11 @@ pub fn change_realm(
     prompter: Option<Res<WorldPasswordPrompter>>,
     mut world_secret: ResMut<WorldCommsSecret>,
     platform_ban: Option<Res<PlatformBanStatus>>,
-    mut commands: Commands,
+    (mut commands, players, mut analytics): (
+        Commands,
+        Query<(Entity, &Transform), With<PrimaryUser>>,
+        Option<ResMut<Events<RuntimeAnalytics>>>,
+    ),
 ) {
     // Polled before the realm watch: a change's result is sent after its realm config, so a
     // success seen here is applied below in this same run.
@@ -846,9 +852,19 @@ pub fn change_realm(
         // for the new one must not carry over to a later change. Only the latest request owns it.
         if result.is_err() && change.id == latest {
             *target = RealmInitialLocation::None;
+            if let Some(analytics) = analytics.as_deref_mut() {
+                if change.travel.is_some() {
+                    analytics.send(RuntimeAnalytics::RealmChangeFailed);
+                }
+            }
         }
         if result.is_ok() {
             released = true;
+            if change.id == latest {
+                if let Some((entity, travel)) = change.travel {
+                    commands.entity(entity).try_insert(travel);
+                }
+            }
         }
         if change.report {
             print.write(PrintConsoleLine::new(match result {
@@ -972,6 +988,11 @@ pub fn change_realm(
                 realm: request.new_realm.clone(),
                 report: request.report,
                 result: rx,
+                travel: analytics.as_ref().and_then(|_| {
+                    players.single().ok().map(|(entity, transform)| {
+                        (entity, TravelTiming::from_position(transform.translation))
+                    })
+                }),
             });
             // A world is entered only once it says the player may (see world_access). Not on a
             // server (it hosts, it never enters) and not without an identity (nothing to check

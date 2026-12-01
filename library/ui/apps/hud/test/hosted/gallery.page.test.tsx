@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { GalleryPage } from '../../features/gallery/GalleryPage'
 import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
+import { pending } from '@explorer-core/lib/analytics'
 import type { GalleryState, ProfileState, ReelPage } from '../../features/session/useEngineSession'
 import { fakeProfileState } from '../harness'
 import type { GalleryPhoto } from '@explorer-core/engine/protocol'
@@ -311,16 +312,19 @@ describe('GalleryPage', () => {
     })
 
     it('Delete asks first, then deletes and drops the photo', async () => {
+      const first = pending().length
       const g = gallery(photos)
       renderPage(g)
       const menu = await openMenu()
       await userEvent.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
       expect(screen.getByText('Are you sure you want to permanently delete this photo?')).toBeInTheDocument()
       expect(g.remove).not.toHaveBeenCalled()
+      expect(pending().slice(first).map((event) => event.event)).toEqual(['open_camera_reel'])
       await userEvent.click(screen.getByRole('button', { name: 'DELETE' }))
       expect(g.remove).toHaveBeenCalledWith('p-feb')
       await waitFor(() => expect(screen.getAllByRole('button', { name: 'Open photo' })).toHaveLength(1))
       expect(screen.getByText('Storage 1/500 photos taken')).toBeInTheDocument()
+      expect(pending().slice(first).map((event) => event.event)).toEqual(['open_camera_reel', 'delete_photo'])
     })
 
     it('a failed Set as Public flips the switch back', async () => {

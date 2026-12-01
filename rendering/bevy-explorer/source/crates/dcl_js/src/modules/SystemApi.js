@@ -431,8 +431,9 @@ module.exports.getChatReactionStream = async function() {
 }
 
 // add or remove the local user's reaction to a chat message
-module.exports.sendChatReaction = function(channel, messageId, emoji, remove) {
-  Deno.core.ops.op_send_chat_reaction(channel, messageId, emoji, remove ?? false)
+module.exports.sendChatReaction = function(channel, messageId, emoji, remove, participated) {
+  const participation = participated === true ? 1 : participated === false ? -1 : 0
+  Deno.core.ops.op_send_chat_reaction(channel, messageId, emoji, remove ?? false, participation)
 }
 
 // get situational reactions as they play (the local user's included) as a stream; nothing

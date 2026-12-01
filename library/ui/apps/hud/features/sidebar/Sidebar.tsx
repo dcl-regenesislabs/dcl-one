@@ -422,7 +422,7 @@ export function Sidebar({
               liveEvents={liveEvents}
               communityStreamLive={session.voiceChat.active.some((c) => c.isMember)}
               onEvents={() => session.events.toggle('sidebar')}
-              onPlaces={session.places.toggle}
+              onPlaces={() => session.places.toggle('sidebar')}
               onCommunities={session.communities.toggle}
               onClose={closePanel}
             />

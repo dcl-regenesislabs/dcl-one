@@ -7,6 +7,7 @@
 // Laid out on the startup screens' canvas, its 1080 rows centred vertically.
 import { useEffect, useRef, useState } from 'react'
 import { emailLoginErrorCode } from '@explorer-core/features/auth/thirdweb'
+import { track } from '@explorer-core/lib/analytics'
 import type { LoginFlow } from '../session/useEngineSession'
 import { StartupBack } from './StartupBack'
 import { showConnectionError } from './connectionError'
@@ -38,8 +39,13 @@ export function VerificationOtp({
   const [result, setResult] = useState<Result>('none')
   const [resending, setResending] = useState(false)
   const abort = useRef(new AbortController())
+  const reported = useRef(false)
   useEffect(() => {
     abort.current = new AbortController()
+    if (!reported.current) {
+      reported.current = true
+      track('verification_requested')
+    }
     return () => abort.current.abort()
   }, [])
 
@@ -58,12 +64,18 @@ export function VerificationOtp({
     const { signal } = abort.current
     flow.verifyEmailCode(email, full, signal).then(
       () => {
-        if (!signal.aborted) setResult('success')
+        if (!signal.aborted) {
+          track('otp_verification_success')
+          setResult('success')
+        }
       },
       (e: unknown) => {
         if (signal.aborted) return
         const reason = emailLoginErrorCode(e)
-        if (reason === 'incorrect-code') return setResult('incorrect')
+        if (reason === 'incorrect-code') {
+          track('otp_verification_failure')
+          return setResult('incorrect')
+        }
         if (reason === 'invalid-email') return onInvalidEmail()
         // the code was right but its wallet won't sign here: the sign-in page takes over
         setCode('')
@@ -76,9 +88,15 @@ export function VerificationOtp({
 
   const resend = (): void => {
     setResending(true)
+    const { signal } = abort.current
     flow.sendEmailCode(email).then(
-      () => setResending(false),
       () => {
+        if (signal.aborted) return
+        track('otp_resend')
+        setResending(false)
+      },
+      () => {
+        if (signal.aborted) return
         setResending(false)
         showConnectionError()
       }

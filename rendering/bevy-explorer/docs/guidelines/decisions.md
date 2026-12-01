@@ -1001,8 +1001,11 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   a minute, then every 10 s for ten more), and closing the dialog stops nothing: a payment made
   after is still granted, and the balance is read again. Two differences: an unknown pack says to
   reload the page, not to restart the client, and an order the watch never saw paid says no
-  payment was seen yet, where unity-explorer keeps its waiting step. Its analytics events are not
-  reported.
+  payment was seen yet, where unity-explorer keeps its waiting step. The signed-in HUD reports
+  aggregate top-up stages from the shell through the consent-gated engine. A poll timeout
+  leaves the outcome unknown. A grant requires provider evidence. Closing the waiting dialog
+  records a background handoff, and a later confirmed grant can still count. See the
+  [Explorer analytics event map](../../source/crates/analytics/parity.md).
 - **The Shop's header shows MANA only to a buyer who can pay in it.** Beside the Credits, the
   header shows the MANA the buyer holds on the chain the Shop settles on, to two decimals and
   never rounded up, and none under 0.01 MANA or when the read fails, as unity-explorer's does.
@@ -1145,10 +1148,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 - **Events page: analytics.** unity-explorer reports `event_card_clicked` from calendar cards
   only and nothing for an open from the sidebar; here a day view's cards report it too, and the
   sidebar reports `events_section_opened` with `source: sidebar`.
-- **Place detail: no analytics for home or navigation.** unity-explorer reports
-  `place_set_as_home` and `place_navigation_started` from its place detail, and
-  `home_position_set` whenever home changes; this explorer reports none of them, from the place
-  detail or the map.
+- **Place detail analytics.** The HUD reports `place_set_as_home` on an accepted set-home action
+  and `place_navigation_started` when navigation begins to a resolved place parcel. The engine
+  reports `home_position_set` when the signed-in account's saved pin changes, whether through the
+  place detail or the map.
 - **Events page: no "error loading friends" or "My Communities" toast.** The friends list and
   the member-of list reach the HUD as snapshots with no failure signal, so there is nothing to
   report; cards show friends and community marks once the lists are there.

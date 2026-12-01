@@ -5,6 +5,7 @@
 // or a failed read, does nothing. A second jump cancels the one still looking up.
 
 import type { Friend } from '@explorer-core/engine/protocol'
+import { track } from '@explorer-core/lib/analytics'
 import { locateFriend, type FriendLocation } from '@explorer-core/features/friends/friendLocation'
 
 /** Whether to offer the jump: a friend whose status is not offline. */
@@ -22,7 +23,11 @@ export interface JumpTravel {
 let pending: AbortController | null = null
 
 /** Resolves to where it travelled, or null when it did not (not found, failed, or superseded). */
-export async function jumpToFriend(map: JumpTravel, address: string): Promise<FriendLocation | null> {
+export async function jumpToFriend(
+  map: JumpTravel,
+  address: string,
+  source?: 'friends_panel' | 'passport' | 'user_context_menu' | 'community_members_context_menu'
+): Promise<FriendLocation | null> {
   pending?.abort()
   const ctl = new AbortController()
   pending = ctl
@@ -30,6 +35,12 @@ export async function jumpToFriend(map: JumpTravel, address: string): Promise<Fr
   if (ctl.signal.aborted) return null
   pending = null
   if (where == null) return null
+  if (source != null) {
+    track('jump_to_friend_clicked', {
+      source,
+      ...(where.kind === 'parcel' && { friend_position: `(${where.x}, ${where.y})` })
+    })
+  }
   if (where.kind === 'parcel') map.teleportToPlace(where.x, where.y)
   else map.changeRealm(where.world)
   return where

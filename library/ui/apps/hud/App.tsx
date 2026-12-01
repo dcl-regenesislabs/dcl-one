@@ -73,6 +73,7 @@ import { EDITOR_BUILD, editorOffered, FEATURES_PARAM } from '@explorer-core/feat
 import { EditorOffered } from './features/editorHost/EditorOffered'
 import { useTipEmote } from './features/donate/useDonate'
 import { useGiftTransfers } from './features/gifting/giftTracking'
+import { listenForShellCommerce } from '@explorer-core/features/shop/commerceAnalytics'
 // The scene editor's host and Create page: loaded once Create is first opened. lazy() keeps a
 // failed load, so a crash swaps in a fresh one for the next open.
 const loadEditorHost = () => lazy(() => import('./features/editorHost/EditorHost'))
@@ -260,6 +261,8 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
   }, [])
 
   const session = useEngineSession(createDriver, { purchaseSceneItem: host.purchaseSceneItem })
+  const commerceAccount = session.login.account
+  useEffect(() => listenForShellCommerce(commerceAccount), [commerceAccount])
   // The tip emote once the host says a tip was sent (Donate, where the host can sign one).
   useTipEmote(session.emotes.play)
   useGiftTransfers(session.profile.data?.address, session.playSound)
@@ -410,9 +413,9 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
     else if (page === 'backpack') session.backpack.toggle()
     else if (page === 'communities') session.communities.toggle()
     else if (page === 'map') session.map.toggle()
-    else if (page === 'places') session.places.toggle()
+    else if (page === 'places') session.places.toggle('start_menu')
     else if (page === 'events') session.events.toggle(session.events.open ? undefined : 'start_menu')
-    else if (page === 'shop') session.shop.toggle()
+    else if (page === 'shop') session.shop.toggle('start_menu')
     else if (page === 'gallery') session.gallery.toggle()
     else if (page === 'create') session.create.toggle()
     // Profile-chip actions (forwarded from MainMenuShell's ProfileChip): View Profile
@@ -537,7 +540,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
             onOpenSettings={session.settings.toggle}
           />
           <SurfaceBoundary name="Friends" open={session.friends.open} onCrash={session.closeAllPanels}>
-            <FriendsPanel friends={session.friends} onMessage={session.chat.openConversation} onJump={(address) => jumpToFriend(session.map, address)} />
+            <FriendsPanel friends={session.friends} onMessage={session.chat.openConversation} onJump={(address) => jumpToFriend(session.map, address, 'friends_panel')} />
           </SurfaceBoundary>
           <SurfaceBoundary name="Profile" open={session.profile.open} onCrash={session.closeAllPanels}>
             <ProfilePanel profile={session.profile} />

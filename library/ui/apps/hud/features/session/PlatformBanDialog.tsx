@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import { isNativeHud, siteUrl } from '@hud-host'
 import type { PlatformBanNotice } from '@explorer-core/engine/generated'
+import { track } from '@explorer-core/lib/analytics'
 import { ModalShell, openPopup } from '../../design'
 import type { SessionPhase } from './useEngineSession'
 import { Button } from '@dcl/one-ui'
@@ -75,7 +76,10 @@ export function openPlatformBanDialog(
         actionsAlign="center"
         actions={
           <>
-            <Button appearance="hud" variant="secondary" onClick={openSupport}>
+            <Button appearance="hud" variant="secondary" onClick={() => {
+              track('open_support')
+              openSupport()
+            }}>
               Contact Support
             </Button>
             {signOut != null ? (

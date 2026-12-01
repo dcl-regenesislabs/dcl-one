@@ -491,8 +491,9 @@ pub fn op_send_chat_reaction(
     #[string] message_id: String,
     #[string] emoji: String,
     remove: bool,
+    participation: i32,
 ) {
-    dcl_js::system_api::op_send_chat_reaction(state, channel, message_id, emoji, remove)
+    dcl_js::system_api::op_send_chat_reaction(state, channel, message_id, emoji, remove, participation)
 }
 
 #[op2]

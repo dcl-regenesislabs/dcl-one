@@ -118,9 +118,6 @@ import { escapeUnreadableTypedDataText, truncateForDisplay } from "../lib/auth-t
 
 import type { Route } from "./+types/auth.requests.$id";
 
-// The generic review and the deep-link card, as their tests render them on their own.
-export { ApprovalCard, DeepLinkContinueCard, describeRequest, previewIncomplete } from "../lib/auth-request-views";
-
 export function meta(_args: Route.MetaArgs) {
   return [{ title: "Approve sign-in request \u{2014} Decentraland" }];
 }
@@ -424,11 +421,18 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     setAttempt((n) => n + 1);
   }, []);
 
+  // Where the request's answer moves the page: a phase, and the error shown with it when there is one.
+  const onPhase = useCallback((next: Phase, nextError?: string) => {
+    if (nextError !== undefined) setError(nextError);
+    setPhase(next);
+  }, []);
+
   // How the request's answer goes (use-relayed-submission.ts): its owner in this document, a request another page of
   // this browser answered, an answer that sends nothing, and telling the app (again) what a wallet answered.
   const {
     delivery,
-    setDelivery,
+    markDelivering,
+    markDeliveryFailed,
     own,
     followSubmission,
     answerRequest,
@@ -441,8 +445,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     request,
     route,
     mountedRef,
-    setPhase,
-    setError,
+    onPhase,
     onLookAgain,
   });
 
@@ -824,7 +827,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
           // Any other wallet's answer is kept as soon as it is in, before anything else here can throw: the app is told
           // it, and told it again from here if that report doesn't get through, without asking the wallet again.
           if (!submission.owner) keepDirectAnswer({ sender, result });
-          setDelivery("delivering");
+          markDelivering();
           setPhase("done");
           // The creator is told about a tip by the node, which only takes the tipper's own signature: the site's session,
           // when it is that account. The notice is a courtesy that can't change the tip: it runs on its own, and nothing
@@ -843,7 +846,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
           if (executed) {
             console.error("Error delivering the outcome of an executed wallet interaction", err);
             // A relayed call's owner tells the app on its own, and shows how that went.
-            if (!submission.owner) setDelivery("failed");
+            if (!submission.owner) markDeliveryFailed();
             return;
           }
           // The relay wraps what went wrong in a MetaTransactionError; the wallet's own error, when there was one, is its
@@ -945,7 +948,8 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     answerRequest,
     keepDirectAnswer,
     deliverDirectAnswer,
-    setDelivery,
+    markDelivering,
+    markDeliveryFailed,
     followSubmission,
     callbackAcknowledged,
     phase,

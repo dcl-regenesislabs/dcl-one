@@ -8,6 +8,16 @@ import { loader as whatsOnDeeper } from "./whats-on_.$";
 const location = (response: Response) => [response.status, response.headers.get("Location")];
 
 describe("legacy events links", () => {
+  describe("when the HUD opens the legacy create link", () => {
+    it("should open the event form and preserve campaign parameters", () => {
+      const request = new Request("https://example.org/whats-on/new-event?utm_campaign=discover");
+      expect(location(whatsOnDetail({ request, params: { id: "new-event" } } as never))).toEqual([
+        302,
+        "/events/new-event?utm_campaign=discover",
+      ]);
+    });
+  });
+
   it("should send /whats-on to /events with its query", () => {
     expect(
       location(whatsOn({ request: new Request("https://example.org/whats-on?search=music&category=art") })),

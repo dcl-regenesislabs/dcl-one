@@ -6,7 +6,9 @@ import {
   type RequestRejection,
   type UnverifiableReason,
   namedSender,
+  isRecord,
 } from "./auth-request-params";
+import { ContractLookupUnavailable, RefusedDecentralandCall, type TransactionRoute } from "./auth-request-route";
 
 export type RecoverResponse = {
   expiration: string;
@@ -21,10 +23,6 @@ export type ReadyRequest = Omit<RecoverResponse, "method" | "params"> & {
   method: AllowedMethod;
   params: unknown[];
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function parseRecoverResponse(value: unknown): RecoverResponse | null {
   if (!isRecord(value)) return null;
@@ -55,7 +53,10 @@ type RecoveryOutcome =
       request: ReadyRequest;
       needsValidation: boolean;
       unverifiable: UnverifiableReason;
+      /** Where an `eth_sendTransaction` goes (auth-request-route.ts); null for a signature. */
+      route: TransactionRoute | null;
     }
+  | { kind: "lookup_unavailable" }
   | { kind: "not_found" }
   | { kind: "expired" }
   | { kind: "fulfilled" }
@@ -69,6 +70,13 @@ export type RecoveryDeps = {
   requiresValidation: (id: string) => Promise<boolean>;
   connectedAddress: () => Promise<string | null>;
   postOutcome: (id: string, body: { sender: string; error: OutcomeError }) => Promise<{ ok: boolean }>;
+  /** Decides where a validated transaction goes; throws as routeTransaction does. */
+  route: (params: unknown[]) => Promise<TransactionRoute>;
+  /**
+   * Checks a validated typed-data request aimed at a Decentraland contract the page signs for; throws
+   * RefusedDecentralandCall for one it won't sign (checkCreditsMetaTransaction).
+   */
+  checkSignature?: (method: AllowedMethod, params: unknown[]) => void;
   now?: () => number;
 };
 
@@ -87,9 +95,7 @@ export async function recoverAuthRequest(
     return { kind: "expired" };
   }
 
-  const validated = validateAuthRequest(req.method, req.params, req.sender ?? null);
-  if (!validated.ok) {
-    const { rejection } = validated;
+  const reject = async (rejection: RequestRejection): Promise<RecoveryOutcome> => {
     const sender = (await deps.connectedAddress().catch(() => null)) ?? namedSender(req.sender) ?? "";
     const reported = sender
       ? await deps
@@ -97,13 +103,38 @@ export async function recoverAuthRequest(
           .then((res) => res.ok, () => false)
       : false;
     return { kind: "rejected", rejection, reported };
-  }
+  };
+
+  const validated = validateAuthRequest(req.method, req.params, req.sender ?? null);
+  if (!validated.ok) return reject(validated.rejection);
 
   const { method, params } = validated.request;
+  if (method === "eth_signTypedData_v3" || method === "eth_signTypedData_v4") {
+    try {
+      deps.checkSignature?.(method, params);
+    } catch (err) {
+      if (err instanceof RefusedDecentralandCall) return reject(err.rejection);
+      return { kind: "error", message: (err as Error)?.message ?? "This request couldn't be checked." };
+    }
+  }
+  let route: TransactionRoute | null = null;
+  if (method === "eth_sendTransaction") {
+    try {
+      route = await deps.route(params);
+    } catch (err) {
+      // A request to a contract the page relays that it won't send is refused, and the app is told, as for a
+      // malformed request.
+      if (err instanceof RefusedDecentralandCall) return reject(err.rejection);
+      // Nothing was decided: the request stays unanswered, and the page offers to look again.
+      if (err instanceof ContractLookupUnavailable) return { kind: "lookup_unavailable" };
+      return { kind: "error", message: (err as Error)?.message ?? "This request couldn't be checked." };
+    }
+  }
   return {
     kind: "ready",
     request: { ...req, method, params },
     needsValidation,
     unverifiable: unverifiableReason(method, params),
+    route,
   };
 }

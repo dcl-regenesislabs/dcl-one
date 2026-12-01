@@ -785,7 +785,7 @@ pub const SETTINGS_GENERATION: u32 = 6;
 
 /// bump to run one-time migrations of saved input binding tables
 /// (see [`AppConfig::migrate_inputs`])
-pub const INPUTS_GENERATION: u32 = 2;
+pub const INPUTS_GENERATION: u32 = 3;
 
 /// bump when the terms of use change, so every install accepts them again
 pub const TERMS_VERSION: u32 = 1;
@@ -1004,7 +1004,8 @@ impl AppConfig {
     /// migrate saved input tables: replace bindings still on changed old defaults
     /// (generation 1: RollLeft/RollRight KeyT/KeyG freed for ChatPanel/Gallery, quick emotes
     /// moved off the Action 3-6 digits onto the numpad; generation 2: the microphone moved
-    /// from KeyV to KeyT and ChatPanel lost KeyT), and add
+    /// from KeyV to KeyT and ChatPanel lost KeyT; generation 3: Gallery moved from KeyG to
+    /// KeyK), and add
     /// defaults for any actions the saved table doesn't mention
     pub fn migrate_inputs(&mut self) {
         if self.inputs_generation < 1 {
@@ -1084,6 +1085,25 @@ impl AppConfig {
                         bindings.clear();
                     } else if is(action, SystemAction::Microphone) {
                         *bindings = vec![t];
+                    }
+                }
+            }
+        }
+        if self.inputs_generation < 3 {
+            let g = InputIdentifier::Key(KeyCode::KeyG);
+            let k = InputIdentifier::Key(KeyCode::KeyK);
+            let gallery = Action::System(SystemAction::Gallery);
+            // the gallery takes K only when no other action holds it; otherwise one press
+            // would fire both
+            let k_taken = self
+                .inputs
+                .0
+                .iter()
+                .any(|(action, bindings)| *action != gallery && bindings.contains(&k));
+            if !k_taken {
+                for (action, bindings) in self.inputs.0.iter_mut() {
+                    if *action == gallery && *bindings == [g] {
+                        *bindings = vec![k];
                     }
                 }
             }
@@ -1394,7 +1414,10 @@ pub struct AudioSettings {
     pub voice: i32,
     /// private calls and community voice streams
     pub voice_chat: i32,
+    /// scenes' music and sound effects
     pub scene: i32,
+    /// scenes' video players, audio streams and livestreams
+    pub streaming: i32,
     pub system: i32,
     pub avatar: i32,
     /// Whether [`Self::microphone_focus`] passes the client window's focus through.
@@ -1410,6 +1433,7 @@ impl Default for AudioSettings {
             voice: 100,
             voice_chat: 100,
             scene: 100,
+            streaming: 100,
             system: 100,
             avatar: 100,
             mute_mic_in_background: true,
@@ -1435,6 +1459,9 @@ impl AudioSettings {
     }
     pub fn scene(&self) -> f32 {
         (self.scene * self.master) as f32 / 10_000.0
+    }
+    pub fn streaming(&self) -> f32 {
+        (self.streaming * self.master) as f32 / 10_000.0
     }
     pub fn system(&self) -> f32 {
         (self.system * self.master) as f32 / 10_000.0
@@ -3019,6 +3046,7 @@ mod tests {
                 voice: 40,
                 voice_chat: 100,
                 scene: 30,
+                streaming: 100,
                 system: 20,
                 avatar: 10,
                 mute_mic_in_background: true,
@@ -3446,95 +3474,155 @@ mod tests {
         );
     }
 
+    /// a saved table at `generation` holding only `rows`; `None` is a row with no binding
+    fn input_table(generation: u32, rows: &[(SystemAction, Option<KeyCode>)]) -> AppConfig {
+        AppConfig {
+            inputs: InputMapSerialized(
+                rows.iter()
+                    .map(|(action, key)| {
+                        (
+                            Action::System(*action),
+                            key.map(InputIdentifier::Key).into_iter().collect(),
+                        )
+                    })
+                    .collect(),
+                Default::default(),
+            ),
+            inputs_generation: generation,
+            ..Default::default()
+        }
+    }
+
+    fn bindings_of(config: &AppConfig, action: SystemAction) -> Vec<InputIdentifier> {
+        config
+            .inputs
+            .0
+            .iter()
+            .find(|(a, _)| *a == Action::System(action))
+            .map(|(_, bindings)| bindings.clone())
+            .unwrap()
+    }
+
     #[test]
     fn migrate_inputs_moves_the_microphone_to_t() {
-        fn table(rows: &[(SystemAction, Option<KeyCode>)]) -> AppConfig {
-            AppConfig {
-                inputs: InputMapSerialized(
-                    rows.iter()
-                        .map(|(action, key)| {
-                            (
-                                Action::System(*action),
-                                key.map(InputIdentifier::Key).into_iter().collect(),
-                            )
-                        })
-                        .collect(),
-                    Default::default(),
-                ),
-                inputs_generation: 1,
-                ..Default::default()
-            }
-        }
-        fn get(config: &AppConfig, action: SystemAction) -> Vec<InputIdentifier> {
-            config
-                .inputs
-                .0
-                .iter()
-                .find(|(a, _)| *a == Action::System(action))
-                .map(|(_, bindings)| bindings.clone())
-                .unwrap()
-        }
         let t = InputIdentifier::Key(KeyCode::KeyT);
         let v = InputIdentifier::Key(KeyCode::KeyV);
 
         // both on the old defaults: the microphone takes T, ChatPanel is left unbound
-        let mut config = table(&[
-            (SystemAction::Microphone, Some(KeyCode::KeyV)),
-            (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
-        ]);
+        let mut config = input_table(
+            1,
+            &[
+                (SystemAction::Microphone, Some(KeyCode::KeyV)),
+                (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
+            ],
+        );
         config.migrate_inputs();
-        assert_eq!(get(&config, SystemAction::Microphone), vec![t]);
-        assert_eq!(get(&config, SystemAction::ChatPanel), vec![]);
+        assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![t]);
+        assert_eq!(bindings_of(&config, SystemAction::ChatPanel), vec![]);
         assert_eq!(config.inputs_generation, INPUTS_GENERATION);
 
         // rebinds are kept
-        let mut config = table(&[
-            (SystemAction::Microphone, Some(KeyCode::KeyB)),
-            (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
-        ]);
+        let mut config = input_table(
+            1,
+            &[
+                (SystemAction::Microphone, Some(KeyCode::KeyB)),
+                (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
+            ],
+        );
         config.migrate_inputs();
         assert_eq!(
-            get(&config, SystemAction::Microphone),
+            bindings_of(&config, SystemAction::Microphone),
             vec![InputIdentifier::Key(KeyCode::KeyB)]
         );
         assert_eq!(
-            get(&config, SystemAction::ChatPanel),
+            bindings_of(&config, SystemAction::ChatPanel),
             vec![InputIdentifier::Key(KeyCode::KeyY)]
         );
 
         // the microphone moved elsewhere by the player: the chat panel keeps T
-        let mut config = table(&[
-            (SystemAction::Microphone, Some(KeyCode::KeyB)),
-            (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
-        ]);
+        let mut config = input_table(
+            1,
+            &[
+                (SystemAction::Microphone, Some(KeyCode::KeyB)),
+                (SystemAction::ChatPanel, Some(KeyCode::KeyT)),
+            ],
+        );
         config.migrate_inputs();
         assert_eq!(
-            get(&config, SystemAction::Microphone),
+            bindings_of(&config, SystemAction::Microphone),
             vec![InputIdentifier::Key(KeyCode::KeyB)]
         );
-        assert_eq!(get(&config, SystemAction::ChatPanel), vec![t]);
+        assert_eq!(bindings_of(&config, SystemAction::ChatPanel), vec![t]);
 
         // no microphone row yet: the chat panel gives up T and the default merges in on T
-        let mut config = table(&[(SystemAction::ChatPanel, Some(KeyCode::KeyT))]);
+        let mut config = input_table(1, &[(SystemAction::ChatPanel, Some(KeyCode::KeyT))]);
         config.migrate_inputs();
-        assert_eq!(get(&config, SystemAction::Microphone), vec![t]);
-        assert_eq!(get(&config, SystemAction::ChatPanel), vec![]);
+        assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![t]);
+        assert_eq!(bindings_of(&config, SystemAction::ChatPanel), vec![]);
 
         // T given to another action: the microphone stays on V, the chat panel keeps T
-        let mut config = table(&[
-            (SystemAction::Microphone, Some(KeyCode::KeyV)),
-            (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
-            (SystemAction::RollLeft, Some(KeyCode::KeyT)),
-        ]);
+        let mut config = input_table(
+            1,
+            &[
+                (SystemAction::Microphone, Some(KeyCode::KeyV)),
+                (SystemAction::ChatPanel, Some(KeyCode::KeyY)),
+                (SystemAction::RollLeft, Some(KeyCode::KeyT)),
+            ],
+        );
         config.migrate_inputs();
-        assert_eq!(get(&config, SystemAction::Microphone), vec![v]);
-        assert_eq!(get(&config, SystemAction::RollLeft), vec![t]);
+        assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![v]);
+        assert_eq!(bindings_of(&config, SystemAction::RollLeft), vec![t]);
 
         // a deliberate rebind of the microphone back to V after the migration stays
-        let mut config = table(&[(SystemAction::Microphone, Some(KeyCode::KeyV))]);
+        let mut config = input_table(1, &[(SystemAction::Microphone, Some(KeyCode::KeyV))]);
         config.inputs_generation = INPUTS_GENERATION;
         config.migrate_inputs();
-        assert_eq!(get(&config, SystemAction::Microphone), vec![v]);
+        assert_eq!(bindings_of(&config, SystemAction::Microphone), vec![v]);
+    }
+
+    #[test]
+    fn migrate_inputs_moves_the_gallery_to_k() {
+        let g = InputIdentifier::Key(KeyCode::KeyG);
+        let k = InputIdentifier::Key(KeyCode::KeyK);
+
+        for (action, bindings) in InputMapSerialized::default().0 {
+            let is_gallery = action == Action::System(SystemAction::Gallery);
+            assert_eq!(bindings.contains(&k), is_gallery, "{action:?}");
+        }
+
+        let mut config = input_table(2, &[(SystemAction::Gallery, Some(KeyCode::KeyG))]);
+        config.migrate_inputs();
+        assert_eq!(bindings_of(&config, SystemAction::Gallery), vec![k]);
+        assert_eq!(config.inputs_generation, INPUTS_GENERATION);
+
+        let mut config = input_table(2, &[(SystemAction::Gallery, Some(KeyCode::KeyY))]);
+        config.migrate_inputs();
+        assert_eq!(
+            bindings_of(&config, SystemAction::Gallery),
+            vec![InputIdentifier::Key(KeyCode::KeyY)]
+        );
+
+        let mut config = input_table(
+            2,
+            &[
+                (SystemAction::Gallery, Some(KeyCode::KeyG)),
+                (SystemAction::RollRight, Some(KeyCode::KeyK)),
+            ],
+        );
+        config.migrate_inputs();
+        assert_eq!(bindings_of(&config, SystemAction::Gallery), vec![g]);
+        assert_eq!(bindings_of(&config, SystemAction::RollRight), vec![k]);
+
+        // no gallery row yet: the default merges in on K
+        let mut config = input_table(2, &[(SystemAction::Places, Some(KeyCode::KeyZ))]);
+        config.migrate_inputs();
+        assert_eq!(bindings_of(&config, SystemAction::Gallery), vec![k]);
+
+        // a rebind back to G after the migration stays
+        let mut config = input_table(2, &[(SystemAction::Gallery, Some(KeyCode::KeyG))]);
+        config.inputs_generation = INPUTS_GENERATION;
+        config.migrate_inputs();
+        assert_eq!(bindings_of(&config, SystemAction::Gallery), vec![g]);
     }
 
     #[test]

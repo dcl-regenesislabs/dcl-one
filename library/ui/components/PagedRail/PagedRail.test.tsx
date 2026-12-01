@@ -281,28 +281,6 @@ describe('PagedRail', () => {
       expect(current()).toEqual(['Page 5'])
     })
 
-    it('should move the keyboard focus to the other arrow when the focused one hides at an end, and only then', async () => {
-      scrolling(3432)
-      await renderSettled(twenty())
-      button('Page 7')!.focus()
-      await userEvent.keyboard('{Enter}')
-      expect(button('Page 7')).toHaveFocus()
-      button('Page 6')!.focus()
-      await userEvent.keyboard('{Enter}')
-      button('Next')!.focus()
-      await userEvent.keyboard('{Enter}')
-      expect(current()).toEqual(['Page 7'])
-      expect(button('Next')).toBeNull()
-      expect(button('Previous')).toHaveFocus()
-      button('Page 2')!.focus()
-      await userEvent.keyboard('{Enter}')
-      button('Previous')!.focus()
-      await userEvent.keyboard('{Enter}')
-      expect(current()).toEqual(['Page 1'])
-      expect(button('Previous')).toBeNull()
-      expect(button('Next')).toHaveFocus()
-    })
-
     it('should scroll smoothly, and at once for a visitor who asks for less motion', async () => {
       const calls = scrolling(3432)
       await renderSettled(twenty())
@@ -328,6 +306,188 @@ describe('PagedRail', () => {
       })
       expect(calls.at(-1)?.left).toBe(0)
       expect(current()).toEqual(['Page 1'])
+    })
+  })
+
+  describe('when an arrow with the keyboard focus hides at an end', () => {
+    // Twenty 194px cards 8px apart over 600px: seven pages, 3432px of travel.
+    const twenty = () => (
+      <PagedRail perPage={3} gap={8}>
+        {cards(20)}
+      </PagedRail>
+    )
+    // No pause between a key's events, so a scroll the key starts arrives after its keyup, as in a browser.
+    const user = () => userEvent.setup({ delay: null })
+
+    /** Element scrolling as a browser does it: the scroll event arrives after `scrollTo` returns. */
+    function scrollingLater(end: number) {
+      HTMLElement.prototype.scrollTo = function (options?: ScrollToOptions | number): void {
+        this.scrollLeft = Math.min(typeof options === 'object' ? (options.left ?? 0) : (options ?? 0), end)
+        setTimeout(() => this.dispatchEvent(new Event('scroll')))
+      }
+    }
+    /** Lets a scroll that is due arrive, and React commit the page it shows. */
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve)))
+
+    /** ResizeObserver callbacks, run by the returned function. */
+    function observeResizes() {
+      const resized: Array<() => void> = []
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resized.push(callback)
+          }
+          observe(): void {}
+          disconnect(): void {}
+        }
+      )
+      return () => act(() => resized.forEach((callback) => callback()))
+    }
+
+    beforeEach(() => {
+      // What Chrome does and jsdom does not: a button that gets `hidden` loses the focus to the body at once, before
+      // the rail's effects run. jsdom keeps it on the hidden button, and cannot blur a button once it is hidden.
+      const setAttribute = Element.prototype.setAttribute
+      vi.spyOn(Element.prototype, 'setAttribute').mockImplementation(function (
+        this: Element,
+        name: string,
+        value: string
+      ) {
+        if (name === 'hidden' && this === document.activeElement) (this as HTMLElement).blur()
+        setAttribute.call(this, name, value)
+      })
+    })
+
+    it('should move the focus to the other arrow, and leave a focused dot where it is', async () => {
+      layout(194, 600, 4032)
+      scrollingLater(3432)
+      const keys = user()
+      await renderSettled(twenty())
+      await settle()
+      const press = async (name: string) => {
+        button(name)!.focus()
+        await keys.keyboard('{Enter}')
+        await settle()
+      }
+      await press('Page 7')
+      expect(button('Next')).toBeNull()
+      expect(button('Page 7')).toHaveFocus()
+      await press('Page 6')
+      await press('Next')
+      expect(current()).toEqual(['Page 7'])
+      expect(button('Next')).toBeNull()
+      expect(button('Previous')).toHaveFocus()
+      await press('Page 2')
+      await press('Previous')
+      expect(current()).toEqual(['Page 1'])
+      expect(button('Previous')).toBeNull()
+      expect(button('Next')).toHaveFocus()
+    })
+
+    it('should move the focus to Previous on a rail of two pages, where Previous was hidden when Next was pressed', async () => {
+      // Six 194px cards 8px apart over 598px: two pages, 606px of travel.
+      layout(194, 598, 1204)
+      scrollingLater(606)
+      const keys = user()
+      await renderSettled(
+        <PagedRail perPage={3} gap={8}>
+          {cards(6)}
+        </PagedRail>
+      )
+      await settle()
+      await keys.tab()
+      expect(button('Next')).toHaveFocus()
+      await keys.keyboard('{Enter}')
+      await settle()
+      expect(current()).toEqual(['Page 2'])
+      expect(button('Previous')).toHaveFocus()
+      await keys.keyboard('{Enter}')
+      await settle()
+      expect(current()).toEqual(['Page 1'])
+      expect(button('Next')).toHaveFocus()
+    })
+
+    it('should move the focus to Previous when a resize makes the current page the last', async () => {
+      const resize = observeResizes()
+      let width = 600
+      layout(194, () => width, 4032)
+      scrollingLater(3432)
+      const keys = user()
+      await renderSettled(twenty())
+      await settle()
+      button('Next')!.focus()
+      await keys.keyboard('{Enter}')
+      await settle()
+      expect(current()).toEqual(['Page 2'])
+      expect(button('Next')).toHaveFocus()
+      // 3426px wide, the cards travel 606px: two pages, the second the current one.
+      width = 3426
+      resize()
+      expect(current()).toEqual(['Page 2'])
+      expect(button('Next')).toBeNull()
+      expect(button('Previous')).toHaveFocus()
+    })
+
+    it('should leave the focus where a pointer click on the arrow put it', async () => {
+      layout(194, 598, 1204)
+      scrollingLater(606)
+      const pointer = user()
+      await renderSettled(
+        <PagedRail perPage={3} gap={8}>
+          {cards(6)}
+        </PagedRail>
+      )
+      await settle()
+      await pointer.click(button('Next')!)
+      await settle()
+      expect(current()).toEqual(['Page 2'])
+      expect(button('Next')).toBeNull()
+      expect(document.body).toHaveFocus()
+    })
+
+    it('should not take the focus back into the rail after a resize to one page drops the arrows', async () => {
+      const resize = observeResizes()
+      let width = 600
+      layout(194, () => width, 4032)
+      await renderSettled(twenty())
+      button('Next')!.focus()
+      width = 4100
+      resize()
+      expect(paged()).toBe(false)
+      width = 600
+      resize()
+      const viewport = screen.getByText('Card 1').parentElement!.parentElement!
+      viewport.scrollLeft = 3432
+      fireEvent.scroll(viewport)
+      expect(current()).toEqual(['Page 7'])
+      expect(document.body).toHaveFocus()
+    })
+
+    it('should leave the focus outside the rail when the rail reaches an end without it', async () => {
+      layout(194, 600, 4032)
+      scrollingLater(3432)
+      await renderSettled(
+        <>
+          <input aria-label="Search" />
+          {twenty()}
+        </>
+      )
+      await settle()
+      const search = screen.getByRole('textbox', { name: 'Search' })
+      search.focus()
+      for (const name of ['Page 6', 'Next']) {
+        fireEvent.click(button(name)!)
+        await settle()
+      }
+      expect(current()).toEqual(['Page 7'])
+      expect(search).toHaveFocus()
+      for (const name of ['Page 2', 'Previous']) {
+        fireEvent.click(button(name)!)
+        await settle()
+      }
+      expect(current()).toEqual(['Page 1'])
+      expect(search).toHaveFocus()
     })
   })
 

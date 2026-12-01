@@ -114,7 +114,6 @@ pub fn run(canvas: &str, base_domain: Option<&str>, flags: &str) {
             )
             .add_before::<AssetPlugin>(IpfsIoPlugin {
                 preview: false,
-                assets_root: None,
                 starting_realm: None,
                 content_server_override: None,
                 num_slots: 8,

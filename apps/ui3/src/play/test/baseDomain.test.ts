@@ -182,7 +182,7 @@ describe('?gateway=', () => {
     expect(m.serviceUrl('events')).toBe('https://gateway.example.test/events')
     expect(m.serviceUrl('catalyst')).toBe('https://gateway.example.test/peer')
     expect(m.serviceUrl('places')).toBe('https://places.example.test')
-    expect(m.serviceUrl('storage')).toBe('https://storage.decentraland.org')
+    expect(m.serviceUrl('reels')).toBe('https://decentraland.org/reels')
     expect(m.engineServiceOptions()).toEqual({
       places: 'https://places.example.test',
       gateway: 'https://gateway.example.test',

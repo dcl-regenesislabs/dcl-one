@@ -484,7 +484,7 @@ impl Default for InputMap {
                     Action::System(SystemAction::HideNames),
                     vec![InputIdentifier::Key(KeyCode::KeyN)],
                 ),
-                // unbound by default: KeyT/KeyG are used for Microphone/Gallery
+                // unbound by default: KeyT, RollLeft's old default, is the Microphone's
                 (Action::System(SystemAction::RollLeft), vec![]),
                 (Action::System(SystemAction::RollRight), vec![]),
                 (
@@ -656,7 +656,7 @@ impl Default for InputMap {
                 ),
                 (
                     Action::System(SystemAction::Gallery),
-                    vec![InputIdentifier::Key(KeyCode::KeyG)],
+                    vec![InputIdentifier::Key(KeyCode::KeyK)],
                 ),
                 (
                     Action::System(SystemAction::Settings),

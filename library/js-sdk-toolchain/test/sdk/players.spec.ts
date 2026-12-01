@@ -1,4 +1,5 @@
-import { Engine, IEngine } from '../../packages/@dcl/ecs/dist'
+import type { IEngine } from '../../packages/@dcl/ecs/dist'
+import { Engine } from '../../packages/@dcl/ecs/dist'
 import * as components from '../../packages/@dcl/ecs/dist/components'
 
 type PlayersModule = typeof import('../../packages/@dcl/sdk/src/players')

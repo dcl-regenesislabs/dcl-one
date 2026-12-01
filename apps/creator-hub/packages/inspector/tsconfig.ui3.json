@@ -28,6 +28,8 @@
     "../../../ui3/src/atoms/Spinner.tsx",
     "../../../ui3/src/atoms/DclLogomark.tsx",
     "../../../ui3/src/atoms/dclLogomarkPaths.ts",
-    "../../../../library/ui/components/Tooltip/Tooltip.tsx"
+    "../../../../library/ui/components/Tooltip/Tooltip.tsx",
+    "../../../../library/ui/foundations/icons/*.ts",
+    "../../../../library/ui/foundations/icons/*.tsx"
   ]
 }

@@ -30,4 +30,12 @@ describe('SaveStatus', () => {
       expect(screen.getByRole('status').textContent).not.toContain('Saving');
     });
   });
+
+  describe('when there is nothing to report', () => {
+    it('should show neither the saving text nor the saved tick', () => {
+      render(<SaveStatus status="idle" />);
+      expect(screen.getByRole('status').textContent).toBe('');
+      expect(screen.queryByLabelText('All changes saved')).toBeNull();
+    });
+  });
 });

@@ -6,7 +6,7 @@ import { useScenePreview } from '../../../hooks/useScenePreview';
 import { useAppSelector } from '../../../redux/hooks';
 import { getScenePreviewRuns, isScenePreviewStarted } from '../../../redux/ui';
 
-import './PreviewStatus.css';
+import styles from './PreviewStatus.module.css';
 
 export const CAMERA_TOAST_MS = 4000;
 /** The camera toast teaches Shift+C; after a few runs it has done its job. */
@@ -62,13 +62,13 @@ const PreviewStatus: React.FC = () => {
     <>
       {state !== 'stopped' && (
         <div
-          className={cx('PreviewOutline', state)}
+          className={cx(styles.outline, styles[state])}
           aria-hidden
         />
       )}
       {toastVisible && (
         <div
-          className="PreviewToast"
+          className={styles.toast}
           role="status"
         >
           Camera following player · Shift+C for free camera

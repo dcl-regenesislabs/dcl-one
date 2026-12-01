@@ -5,6 +5,7 @@ import { Provider } from 'react-redux';
 
 import uiReducer, { setSceneRunIntent, stopScenePreview } from '../../../redux/ui';
 import PreviewStatus, { CAMERA_TOAST_MS, CAMERA_TOAST_RUNS } from './PreviewStatus';
+import styles from './PreviewStatus.module.css';
 
 const mocks = vi.hoisted(() => {
   const runListeners = new Set<(running: boolean) => void>();
@@ -52,7 +53,7 @@ const TOAST = 'Camera following player · Shift+C for free camera';
 let store: ReturnType<typeof createStore>;
 const createStore = () => configureStore({ reducer: { ui: uiReducer } });
 
-const outline = () => document.querySelector('.PreviewOutline');
+const outline = () => document.querySelector(`.${styles.outline}`);
 
 const setEngineRunning = (running: boolean) => {
   mocks.state.running = running;
@@ -133,7 +134,7 @@ describe('PreviewStatus', () => {
     });
 
     it('should draw the running outline', () => {
-      expect(outline()?.classList.contains('running')).toBe(true);
+      expect(outline()?.classList.contains(styles.running)).toBe(true);
     });
 
     it('should show the camera toast', () => {
@@ -161,7 +162,7 @@ describe('PreviewStatus', () => {
     });
 
     it('should draw the paused outline', () => {
-      expect(outline()?.classList.contains('paused')).toBe(true);
+      expect(outline()?.classList.contains(styles.paused)).toBe(true);
     });
 
     it('should not change the camera', () => {

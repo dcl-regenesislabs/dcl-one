@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { cx } from '../../../lib/utils/cx';
+
+import { EditorCheckmark, GeneralMenu } from '@dcl/one-ui';
 
 import type { EditorCameraMode } from '../../../lib/renderer/types';
 import { useOutsideClick } from '../../../hooks/useOutsideClick';
 import { ToolButton } from '../ToolButton';
 
-import './ViewportMenu.css';
+import styles from './ViewportMenu.module.css';
 
 export interface ViewportMenuOption {
   label: string;
@@ -24,11 +25,13 @@ const CAMERA_OPTIONS: { mode: EditorCameraMode; label: string }[] = [
   { mode: 'free', label: 'Free camera' },
 ];
 
-const Check: React.FC = () => (
+const Check: React.FC<{ checked: boolean }> = ({ checked }) => (
   <span
-    className="viewport-menu-check"
+    className={styles.check}
     aria-hidden
-  />
+  >
+    {checked && <EditorCheckmark size={14} />}
+  </span>
 );
 
 const ViewportMenu: React.FC<Props> = ({ camera, options }) => {
@@ -59,30 +62,32 @@ const ViewportMenu: React.FC<Props> = ({ camera, options }) => {
 
   return (
     <div
-      className="ViewportMenu"
+      className={styles.root}
       ref={ref}
     >
       <ToolButton
-        icon="menu"
+        className={styles.trigger}
         label="More options"
         aria-haspopup="menu"
         aria-expanded={open}
         hideHint={open}
         onClick={toggle}
-      />
+      >
+        <GeneralMenu size={16} />
+      </ToolButton>
       {open && (
         <div
-          className="viewport-menu-panel"
+          className={styles.panel}
           role="menu"
           aria-label="More options"
         >
           {camera && (
             <>
               <div
-                className="viewport-menu-section"
+                className={styles.section}
                 role="presentation"
               >
-                Camera <span className="viewport-menu-shortcut">[Shift+C]</span>
+                Camera <span className={styles.shortcut}>[Shift+C]</span>
               </div>
               {CAMERA_OPTIONS.map(({ mode, label }) => (
                 <button
@@ -90,16 +95,16 @@ const ViewportMenu: React.FC<Props> = ({ camera, options }) => {
                   type="button"
                   role="menuitemradio"
                   aria-checked={camera.mode === mode}
-                  className={cx('viewport-menu-item', { checked: camera.mode === mode })}
+                  className={styles.item}
                   onClick={() => choose(() => camera.onSelect(mode))}
                 >
-                  <Check />
+                  <Check checked={camera.mode === mode} />
                   {label}
                 </button>
               ))}
               {options.length > 0 && (
                 <div
-                  className="viewport-menu-divider"
+                  className={styles.divider}
                   role="separator"
                 />
               )}
@@ -111,10 +116,10 @@ const ViewportMenu: React.FC<Props> = ({ camera, options }) => {
               type="button"
               role="menuitemcheckbox"
               aria-checked={option.checked}
-              className={cx('viewport-menu-item', { checked: option.checked })}
+              className={styles.item}
               onClick={() => choose(option.onToggle)}
             >
-              <Check />
+              <Check checked={option.checked} />
               {option.label}
             </button>
           ))}

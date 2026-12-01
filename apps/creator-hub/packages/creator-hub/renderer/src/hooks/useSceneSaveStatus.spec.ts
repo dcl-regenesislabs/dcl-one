@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectSceneSavedEvent } from '/shared/types/ipc';
 
 const { editor } = await import('#preload');
-const { MIN_SAVING_MS, SAVE_EVENT_TIMEOUT_MS, useSceneSaveStatus } = await import(
+const { MIN_SAVING_MS, SAVE_EVENT_TIMEOUT_MS, SAVE_QUIET_MS, useSceneSaveStatus } = await import(
   './useSceneSaveStatus'
 );
 
@@ -30,9 +30,9 @@ describe('useSceneSaveStatus', () => {
   const render = () => renderHook(() => useSceneSaveStatus(PROJECT));
 
   describe('when the project opens', () => {
-    it('should show the scene as saved', () => {
+    it('should show no save status', () => {
       const { result } = render();
-      expect(result.current.status).toBe('saved');
+      expect(result.current.status).toBe('idle');
     });
   });
 
@@ -57,13 +57,42 @@ describe('useSceneSaveStatus', () => {
   });
 
   describe('when the write lands after the minimum time', () => {
-    it('should show saved at once', () => {
+    it('should show saved once no other write follows it', () => {
       const { result } = render();
       act(() => result.current.markEdited());
       act(() => vi.advanceTimersByTime(MIN_SAVING_MS + 200));
       act(() => emitSaved({ path: PROJECT }));
-      act(() => vi.advanceTimersByTime(0));
+      act(() => vi.advanceTimersByTime(SAVE_QUIET_MS - 1));
+      expect(result.current.status).toBe('saving');
+      act(() => vi.advanceTimersByTime(1));
       expect(result.current.status).toBe('saved');
+    });
+  });
+
+  describe('when a write lands before the write of a later edit', () => {
+    it('should keep saving shown until the later write lands', () => {
+      const { result } = render();
+      act(() => result.current.markEdited());
+      act(() => vi.advanceTimersByTime(MIN_SAVING_MS + 200));
+      act(() => emitSaved({ path: PROJECT }));
+      act(() => vi.advanceTimersByTime(100));
+      act(() => emitSaved({ path: PROJECT }));
+      act(() => vi.advanceTimersByTime(SAVE_QUIET_MS - 1));
+      expect(result.current.status).toBe('saving');
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current.status).toBe('saved');
+    });
+  });
+
+  describe('when the user edits again after a write landed', () => {
+    it('should keep saving shown', () => {
+      const { result } = render();
+      act(() => result.current.markEdited());
+      act(() => vi.advanceTimersByTime(MIN_SAVING_MS + 200));
+      act(() => emitSaved({ path: PROJECT }));
+      act(() => result.current.markEdited());
+      act(() => vi.advanceTimersByTime(SAVE_QUIET_MS));
+      expect(result.current.status).toBe('saving');
     });
   });
 
@@ -78,11 +107,13 @@ describe('useSceneSaveStatus', () => {
   });
 
   describe('when an edit is followed by no write', () => {
-    it('should show saved after the timeout', () => {
+    it('should show no save status after the timeout, never saved', () => {
       const { result } = render();
       act(() => result.current.markEdited());
-      act(() => vi.advanceTimersByTime(SAVE_EVENT_TIMEOUT_MS));
-      expect(result.current.status).toBe('saved');
+      act(() => vi.advanceTimersByTime(SAVE_EVENT_TIMEOUT_MS - 1));
+      expect(result.current.status).toBe('saving');
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current.status).toBe('idle');
     });
   });
 

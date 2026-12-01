@@ -7,11 +7,13 @@ import { createOperations } from './index';
 vi.mock('../../../redux/store', () => ({
   store: {
     dispatch: vi.fn(),
+    getState: vi.fn(() => ({})),
   },
 }));
 
 vi.mock('../../../redux/app', () => ({
   updateCanSave: vi.fn(),
+  selectInspectorPreferences: vi.fn(),
 }));
 
 describe('createOperations', () => {

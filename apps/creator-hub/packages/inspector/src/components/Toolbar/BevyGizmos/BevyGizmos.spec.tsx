@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 
 import type { ScenePreviewState } from '../../../hooks/useScenePreview';
 import { GizmoType } from '../../../lib/utils/gizmo';
-import Gizmos from './Gizmos';
+import BevyGizmos from './BevyGizmos';
 
 const mocks = vi.hoisted(() => ({ preview: 'stopped' as ScenePreviewState | null }));
 
@@ -33,13 +33,13 @@ const TOOLS = ['Free movement tool', 'Translation tool', 'Rotation tool', 'Scali
 const toolsDisabled = () =>
   TOOLS.map(name => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled);
 
-describe('Gizmos tool buttons', () => {
+describe('BevyGizmos tool buttons', () => {
   afterEach(cleanup);
 
   describe('when the preview is running', () => {
     beforeEach(() => {
       mocks.preview = 'running';
-      render(<Gizmos />);
+      render(<BevyGizmos />);
     });
 
     it('should disable every tool', () => {
@@ -52,7 +52,7 @@ describe('Gizmos tool buttons', () => {
     state => {
       beforeEach(() => {
         mocks.preview = state;
-        render(<Gizmos />);
+        render(<BevyGizmos />);
       });
 
       it('should let every tool be picked, even with nothing selected', () => {

@@ -1,6 +1,6 @@
 /* Figma "status-frame": a 4px System/Green (running) or System/Blue (paused)
    border inside the viewport. Never takes a pointer event from the engine. */
-.Renderer .PreviewOutline {
+.outline {
   position: absolute;
   inset: 0;
   z-index: 6;
@@ -9,16 +9,16 @@
   pointer-events: none;
 }
 
-.Renderer .PreviewOutline.running {
+.outline.running {
   border-color: var(--success);
 }
 
-.Renderer .PreviewOutline.paused {
+.outline.paused {
   border-color: var(--info);
 }
 
 /* Figma "toast": centred 10px above the viewport's bottom edge. */
-.Renderer .PreviewToast {
+.toast {
   position: absolute;
   bottom: 10px;
   left: 50%;

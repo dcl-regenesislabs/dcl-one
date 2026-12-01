@@ -9,7 +9,10 @@ import styles from './SaveStatus.module.css';
 
 type Props = { status: SceneSaveStatus };
 
-/** Figma "title-bar-save-status": not clickable; the icon stays put between the two states. */
+/**
+ * Figma "title-bar-save-status": not clickable; the icon stays put between saving and saved.
+ * Idle shows nothing, so the tick appears only after a write landed.
+ */
 export function SaveStatus({ status }: Props) {
   return (
     <div
@@ -17,7 +20,7 @@ export function SaveStatus({ status }: Props) {
       role="status"
       data-testid="editor-save-status"
     >
-      {status === 'saving' ? (
+      {status === 'idle' ? null : status === 'saving' ? (
         <span className={styles.tag}>
           <img
             className={styles.spinner}

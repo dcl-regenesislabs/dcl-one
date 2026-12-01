@@ -16,10 +16,9 @@ describe('ToolButton', () => {
   describe('when the pointer rests on the button', () => {
     beforeEach(() => {
       render(
-        <ToolButton
-          icon="undo"
-          label="Undo"
-        />,
+        <ToolButton label="Undo">
+          <svg />
+        </ToolButton>,
       );
       fireEvent.mouseEnter(screen.getByRole('button', { name: 'Undo' }).parentElement!);
       act(() => {

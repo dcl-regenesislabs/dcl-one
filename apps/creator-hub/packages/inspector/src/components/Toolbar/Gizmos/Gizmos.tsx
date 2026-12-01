@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { BsCaretDown } from 'react-icons/bs';
 import { BiCheckbox, BiCheckboxChecked } from 'react-icons/bi';
 import { cx } from '../../../lib/utils/cx';
 
@@ -8,10 +9,9 @@ import { useSelectedEntity } from '../../../hooks/sdk/useSelectedEntity';
 import { useOutsideClick } from '../../../hooks/useOutsideClick';
 import { useSnapToggle } from '../../../hooks/editor/useSnap';
 import { useGizmoAlignment } from '../../../hooks/editor/useGizmoAlignment';
-import { useScenePreview } from '../../../hooks/useScenePreview';
 import { ROOT } from '../../../lib/sdk/tree';
 import { GizmoType } from '../../../lib/utils/gizmo';
-import { ToolButton } from '../ToolButton';
+import { ToolbarButton } from '../ToolbarButton';
 import { Snap } from './Snap';
 
 import './Gizmos.css';
@@ -39,40 +39,38 @@ export const Gizmos = withSdk(({ sdk }) => {
 
   const [selection, setSelection] = useComponentValue(entity || ROOT, sdk.components.Selection);
 
-  // With nothing selected the tool still changes: it is remembered and applied to
-  // the next entity the user selects.
-  const [preferredGizmo, setPreferredGizmo] = useState(() => sdk.operations.getPreferredGizmo());
-  const activeGizmo = entity ? selection?.gizmo : preferredGizmo;
-  useEffect(() => {
-    if (!entity || selection?.gizmo === undefined) return;
-    sdk.operations.setPreferredGizmo(selection.gizmo);
-    setPreferredGizmo(selection.gizmo);
-  }, [entity, selection?.gizmo, sdk]);
-
-  const chooseGizmo = useCallback(
-    (gizmo: GizmoType) => {
-      const next = gizmo !== GizmoType.FREE && activeGizmo === gizmo ? GizmoType.FREE : gizmo;
-      if (entity) {
-        setSelection({ gizmo: next });
-      } else {
-        sdk.operations.setPreferredGizmo(next);
-        setPreferredGizmo(next);
-      }
-    },
-    [activeGizmo, entity, setSelection, sdk],
+  const handlePositionGizmo = useCallback(
+    () =>
+      setSelection({
+        gizmo: selection.gizmo !== GizmoType.POSITION ? GizmoType.POSITION : GizmoType.FREE,
+      }),
+    [selection, setSelection],
   );
-  const handleFreeGizmo = useCallback(() => chooseGizmo(GizmoType.FREE), [chooseGizmo]);
-  const handlePositionGizmo = useCallback(() => chooseGizmo(GizmoType.POSITION), [chooseGizmo]);
-  const handleRotationGizmo = useCallback(() => chooseGizmo(GizmoType.ROTATION), [chooseGizmo]);
-  const handleScaleGizmo = useCallback(() => chooseGizmo(GizmoType.SCALE), [chooseGizmo]);
+  const handleRotationGizmo = useCallback(
+    () =>
+      setSelection({
+        gizmo: selection.gizmo !== GizmoType.ROTATION ? GizmoType.ROTATION : GizmoType.FREE,
+      }),
+    [selection, setSelection],
+  );
+  const handleScaleGizmo = useCallback(
+    () =>
+      setSelection({
+        gizmo: selection.gizmo !== GizmoType.SCALE ? GizmoType.SCALE : GizmoType.FREE,
+      }),
+    [selection, setSelection],
+  );
+
+  const handleFreeGizmo = useCallback(
+    () => setSelection({ gizmo: GizmoType.FREE }),
+    [selection, setSelection],
+  );
 
   const { isGizmoWorldAligned, setGizmoWorldAligned } = useGizmoAlignment();
 
-  // While the preview runs, viewport clicks go to the scene and the gizmos are off
-  // (`Renderer/PreviewStatus`), so the tools can't be picked until Pause or Stop.
-  const previewRunning = useScenePreview() === 'running';
-  const disableGizmos = isSpawnAreaSelected || previewRunning;
+  const disableGizmos = !entity || isSpawnAreaSelected;
 
+  const SnapToggleIcon = isEnabled ? BiCheckboxChecked : BiCheckbox;
   const WorldAlignmentIcon = isGizmoWorldAligned ? BiCheckboxChecked : BiCheckbox;
 
   const ref = useOutsideClick(handleClosePanel);
@@ -86,66 +84,61 @@ export const Gizmos = withSdk(({ sdk }) => {
       className="Gizmos"
       ref={ref}
     >
-      <div className="ToolGroup">
-        <ToolButton
-          icon="free"
-          label="Free movement tool"
-          aria-pressed={activeGizmo === GizmoType.FREE && !isSpawnAreaSelected}
-          disabled={disableGizmos}
-          onClick={handleFreeGizmo}
-        />
-        <ToolButton
-          icon="translation"
-          label="Translation tool"
-          aria-pressed={activeGizmo === GizmoType.POSITION || isSpawnAreaSelected}
-          disabled={disableGizmos}
-          onClick={handlePositionGizmo}
-        />
-        <ToolButton
-          icon="rotation"
-          label="Rotation tool"
-          aria-pressed={activeGizmo === GizmoType.ROTATION && !isSpawnAreaSelected}
-          disabled={disableGizmos}
-          onClick={handleRotationGizmo}
-        />
-        <ToolButton
-          icon="scale"
-          label="Scaling tool"
-          aria-pressed={activeGizmo === GizmoType.SCALE && !isSpawnAreaSelected}
-          disabled={disableGizmos}
-          onClick={handleScaleGizmo}
-        />
-      </div>
-      <div className="SnapControl">
-        <div className={cx('ToolGroup snap', { enabled: isEnabled })}>
-          <ToolButton
-            icon="snap"
-            label="Snap to grid"
-            aria-pressed={isEnabled}
+      <ToolbarButton
+        className={cx('gizmo free', {
+          active: selection?.gizmo === GizmoType.FREE && !isSpawnAreaSelected,
+        })}
+        disabled={disableGizmos}
+        onClick={handleFreeGizmo}
+        title="Free movement tool"
+      />
+      <ToolbarButton
+        className={cx('gizmo position', {
+          active: selection?.gizmo === GizmoType.POSITION || isSpawnAreaSelected,
+        })}
+        disabled={disableGizmos}
+        onClick={handlePositionGizmo}
+        title="Translation tool"
+      />
+      <ToolbarButton
+        className={cx('gizmo rotation', {
+          active: selection?.gizmo === GizmoType.ROTATION && !isSpawnAreaSelected,
+        })}
+        disabled={disableGizmos}
+        onClick={handleRotationGizmo}
+        title="Rotation tool"
+      />
+      <ToolbarButton
+        className={cx('gizmo scale', {
+          active: selection?.gizmo === GizmoType.SCALE && !isSpawnAreaSelected,
+        })}
+        disabled={disableGizmos}
+        onClick={handleScaleGizmo}
+        title="Scaling tool"
+      />
+      <BsCaretDown
+        className="open-panel"
+        onClick={handleTogglePanel}
+      />
+      <div className={cx('panel', { visible: showPanel })}>
+        <div className="title">
+          <label>Snap</label>
+          <SnapToggleIcon
+            className="icon"
             onClick={toggle}
           />
-          <ToolButton
-            icon="snap-chevron"
-            label="Snap increments"
-            aria-haspopup="dialog"
-            aria-expanded={showPanel}
-            hideHint={showPanel}
-            onClick={handleTogglePanel}
-          />
         </div>
-        <div className={cx('panel', { visible: showPanel })}>
-          <div className="snaps">
-            <Snap gizmo={GizmoType.POSITION} />
-            <Snap gizmo={GizmoType.ROTATION} />
-            <Snap gizmo={GizmoType.SCALE} />
-          </div>
-          <div className="title">
-            <label>Align to world</label>
-            <WorldAlignmentIcon
-              className="icon"
-              onClick={() => setGizmoWorldAligned(!isGizmoWorldAligned)}
-            />
-          </div>
+        <div className="snaps">
+          <Snap gizmo={GizmoType.POSITION} />
+          <Snap gizmo={GizmoType.ROTATION} />
+          <Snap gizmo={GizmoType.SCALE} />
+        </div>
+        <div className="title">
+          <label>Align to world</label>
+          <WorldAlignmentIcon
+            className="icon"
+            onClick={() => setGizmoWorldAligned(!isGizmoWorldAligned)}
+          />
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 import type { IEngine } from '@dcl/ecs';
 
-import { updateCanSave } from '../../../redux/app';
+import { selectInspectorPreferences, updateCanSave } from '../../../redux/app';
 import { store } from '../../../redux/store';
 import { refreshUndoRedoState } from '../../../redux/data-layer';
 import { notifySceneEdited } from '../../rpc/scene/scene-edit-notifier';
@@ -47,7 +47,10 @@ export function createOperations(engine: IEngine) {
     createCustomAsset: createCustomAsset(engine),
     dispatch: async ({ dirty = true }: Dispatch = {}) => {
       store.dispatch(updateCanSave({ dirty }));
-      if (dirty) notifySceneEdited();
+      // With autosave off (Babylon) no write follows the edit, so the host shows no "Saving...".
+      if (dirty && selectInspectorPreferences(store.getState())?.autosaveEnabled !== false) {
+        notifySceneEdited();
+      }
       await engine.update(1);
       store.dispatch(refreshUndoRedoState());
     },

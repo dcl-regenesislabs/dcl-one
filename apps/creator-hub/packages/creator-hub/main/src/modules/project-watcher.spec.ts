@@ -6,7 +6,7 @@ import type * as Chokidar from 'chokidar';
 import { watch } from 'chokidar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PROJECT_ASSETS_CHANGED_EVENT } from '/shared/types/ipc';
+import { PROJECT_ASSETS_CHANGED_EVENT, PROJECT_SCENE_SAVED_EVENT } from '/shared/types/ipc';
 
 import {
   isCatalogAsset,
@@ -109,6 +109,7 @@ describe('startProjectWatcher', () => {
     project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'project-watcher-')));
     for (const folder of [
       'assets/models',
+      'assets/scene',
       'src',
       'node_modules/pkg/assets',
       '.git/objects',
@@ -159,6 +160,25 @@ describe('startProjectWatcher', () => {
         { timeout: 10_000, interval: 500 },
       );
       expect(send).toHaveBeenCalledWith(PROJECT_ASSETS_CHANGED_EVENT, { path: project });
+    });
+  });
+
+  // Retried like the model above, for the same reason.
+  describe('when the data layer writes the scene composite', { timeout: 15_000 }, () => {
+    it('should tell the main window that the scene of the project was saved', async () => {
+      startProjectWatcher(project);
+      await watchedFolders();
+
+      const composite = path.join(project, 'assets/scene/main.composite');
+      await vi.waitFor(
+        () => {
+          if (send.mock.calls.length === 0) fs.writeFileSync(composite, '{}');
+          expect(send).toHaveBeenCalled();
+        },
+        { timeout: 10_000, interval: 500 },
+      );
+      expect(send).toHaveBeenCalledWith(PROJECT_SCENE_SAVED_EVENT, { path: project });
+      expect(send).not.toHaveBeenCalledWith(PROJECT_ASSETS_CHANGED_EVENT, { path: project });
     });
   });
 

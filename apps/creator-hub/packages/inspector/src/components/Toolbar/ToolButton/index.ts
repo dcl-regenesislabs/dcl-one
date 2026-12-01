@@ -1,3 +1,2 @@
-import ToolButton from './ToolButton';
-export { ToolButton };
-export type { ToolIcon } from './ToolButton';
+import ToolButton, { ToolFrame, ToolGroup } from './ToolButton';
+export { ToolButton, ToolFrame, ToolGroup };

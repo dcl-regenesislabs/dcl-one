@@ -16,6 +16,7 @@ import {
   fetchCatalogByIds,
   fetchCatalogItems,
   fetchCollection,
+  fetchRelatedItems,
   fetchShopItems,
   fetchSuggestions,
   fetchTrendingItems,
@@ -26,6 +27,7 @@ import {
 } from "@shop/discovery/api";
 import { catalogClient, catalogTransport, COLLECTION, CREATOR, ITEM_ID, PRIMARY_WEARABLE, RESALE_WEARABLE, RESELLER, saleWearable, STORE_EMOTE, TOKEN_ID } from "./fixtures";
 import { indexUnavailable, needsNotice, readFreshness, readMirrorFreshness } from "@shop/discovery/freshness";
+import { catalogNetwork } from "@shop/discovery/lib/catalogItem";
 
 /** Creator sales off, as a page has them until the switch says yes. */
 const OFF = () => false;
@@ -163,6 +165,27 @@ describe("the catalogue and collections", () => {
 
   it("compacts equipped collections-v2 urns and drops the rest", () => {
     expect(compactEquipped([`urn:decentraland:matic:collections-v2:${COLLECTION.toUpperCase().replace("0X", "0x")}:7`, "urn:decentraland:off-chain:base-avatars:BaseMale"])).toEqual([`${COLLECTION}-7`]);
+  });
+});
+
+describe("the related rail", () => {
+  it("names the anchor's network, and leaves the route's default when the page doesn't know it", async () => {
+    const client = catalogClient();
+    await fetchRelatedItems(COLLECTION, ITEM_ID, { first: 15, listingType: "primary", network: "ETHEREUM" }, { client, creatorSales: OFF });
+    await fetchRelatedItems(COLLECTION, ITEM_ID, { first: 15 }, { client, creatorSales: OFF });
+    const [named, unnamed] = client.calls.map((call) => new URL(call.url).searchParams);
+    expect(Object.fromEntries(named!)).toEqual({ contractAddress: COLLECTION, itemId: ITEM_ID, first: "15", listingType: "primary", network: "ETHEREUM" });
+    expect(unnamed!.has("network")).toBe(false);
+  });
+
+  it("reads an item's network from its chain, else from its name", () => {
+    expect(catalogNetwork({ chainId: 1, network: "MATIC" })).toBe("ETHEREUM");
+    expect(catalogNetwork({ chainId: 11_155_111 })).toBe("ETHEREUM");
+    expect(catalogNetwork({ chainId: 137 })).toBe("MATIC");
+    expect(catalogNetwork({ chainId: 80_002 })).toBe("MATIC");
+    expect(catalogNetwork({ network: "ethereum" })).toBe("ETHEREUM");
+    expect(catalogNetwork({ network: "polygon" })).toBe("MATIC");
+    expect(catalogNetwork({ chainId: 56, network: "BSC" })).toBeUndefined();
   });
 });
 

@@ -155,6 +155,7 @@ jobs:
       headless: ${{ steps.plan.outputs.headless }}
       web: ${{ steps.plan.outputs.web }}
       relay-wake: ${{ steps.plan.outputs.relay-wake }}
+      movement-scene: ${{ steps.plan.outputs.movement-scene }}
       native-matrix: ${{ steps.plan.outputs.native-matrix == 'true' || contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
       images: ${{ steps.consumers.outputs.images }}
       held: ${{ steps.plan.outputs.held }}
@@ -946,6 +947,35 @@ jobs:
     timeout-minutes: 60
     needs:
       - changes
+  movement-scene:
+    # The movement scene (movement-scene/) is an SDK scene outside the Cargo workspace, so no other job builds it: this
+    # one type-checks it and runs its unit tests, which run the scene's modules in Node.js.
+    if: needs.changes.outputs.movement-scene == 'true'
+    name: Movement scene
+    runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the movement scene's dependencies
+        run: corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts
+      - name: Type-check the movement scene
+        run: corepack pnpm@12.21.0 run typecheck
+      - name: Test the movement scene
+        run: corepack pnpm@12.21.0 test
+    defaults:
+      run:
+        working-directory: rendering/bevy-explorer/source/movement-scene
+        shell: bash
+    timeout-minutes: 15
+    needs:
+      - changes
   toml:
     if: github.event.action != 'closed'
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
@@ -1614,7 +1644,7 @@ jobs:
   # draft and an unmerged close must not leave a pass or a skip behind.
   gate:
     name: Explorer CI gate
-    needs: [source, changes, fmt, toml, clippy, test, relay-wake, headless-smoke, build-deploy-web, package-web, images-compile, images]
+    needs: [source, changes, fmt, toml, clippy, test, relay-wake, movement-scene, headless-smoke, build-deploy-web, package-web, images-compile, images]
     if: ${{ always() && !(github.event.action == 'closed' && github.event.pull_request.merged) }}
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     timeout-minutes: 5

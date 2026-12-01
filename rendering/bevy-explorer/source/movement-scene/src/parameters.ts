@@ -1,6 +1,10 @@
 import { DeepReadonlyObject, PBAvatarLocomotionSettings, PBInputModifier } from "@dcl/sdk/ecs";
 import { settings } from "./settings";
 import { AIR_JUMP_COUNT, DOUBLE_JUMP_HEIGHT, GLIDE_FALL_SPEED, GLIDE_HORIZONTAL_SPEED, LANDING_STUN_TIME } from "./constants";
+import type { Gait } from "./animation-parameters";
+
+// The gait key held with the movement input: the run key wins over the walk key.
+export type GaitKey = 'run' | 'walk' | 'none';
 
 export var sprintSpeed = 0;
 export var jogSpeed = 0;
@@ -18,6 +22,14 @@ export var glideEnabled = false;
 export var maxGroundJumps = 0; // 1 unless disableJump
 export var maxAirJumps = 0;    // 1 unless disableDoubleJump
 export var disableOrientation = false;
+// The gait each key asks for once the input modifier has disabled some: a disabled gait gives way to another, and the
+// move takes that gait's speed. All gaits disabled leave every key idle.
+const keyGaits: Record<GaitKey, Gait> = { run: 'run', walk: 'walk', none: 'jog' };
+
+// The gait the movement input moves at with `key` held: the animation reads it and the speed is its own.
+export function keyGait(key: GaitKey): Gait {
+    return keyGaits[key];
+}
 
 export function initParameters(
     locomotion: DeepReadonlyObject<PBAvatarLocomotionSettings> | undefined,
@@ -50,13 +62,16 @@ export function initParameters(
     doubleJumpEnabled = !modifiers?.mode?.standard.disableDoubleJump && !modifiers?.mode?.standard.disableAll;
     glideEnabled = !modifiers?.mode?.standard.disableGliding && !modifiers?.mode?.standard.disableAll;
 
-    jogSpeed = jogEnabled ? baseJogSpeed
-        : walkEnabled ? baseWalkSpeed
-        : runEnabled ? baseSprintSpeed
-        : 0;
-
-    walkSpeed = walkEnabled ? baseWalkSpeed : jogSpeed;
-    sprintSpeed = runEnabled ? baseSprintSpeed : jogSpeed;
+    // The run key falls back to jog, then walk; the walk key to jog, then run; no key to walk, then run.
+    keyGaits.run = !anyEnabled ? 'idle' : runEnabled ? 'run' : jogEnabled ? 'jog' : 'walk';
+    keyGaits.walk = !anyEnabled ? 'idle' : walkEnabled ? 'walk' : jogEnabled ? 'jog' : 'run';
+    keyGaits.none = !anyEnabled ? 'idle' : jogEnabled ? 'jog' : walkEnabled ? 'walk' : 'run';
+    const speed = (gait: Gait) =>
+        gait === 'run' ? baseSprintSpeed : gait === 'jog' ? baseJogSpeed : gait === 'walk' ? baseWalkSpeed : 0;
+    // each key's speed is its gait's
+    sprintSpeed = speed(keyGaits.run);
+    walkSpeed = speed(keyGaits.walk);
+    jogSpeed = speed(keyGaits.none);
 
     jumpHeight = jumpEnabled ? baseJumpHeight : 0;
     sprintJumpHeight = jumpEnabled ? baseSprintJumpHeight : 0;

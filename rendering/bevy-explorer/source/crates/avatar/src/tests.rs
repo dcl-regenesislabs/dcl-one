@@ -1979,6 +1979,34 @@ fn the_hidden_prop_copies_go_when_the_avatar_is_no_longer_the_player() {
     }
 }
 
+/// the copies go with the player when it is despawned (`DespawnWith`), and their props with them
+#[cfg(feature = "explorer")]
+#[test]
+fn the_hidden_prop_copies_go_when_the_player_is_despawned() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    // the explorer's `despawn_with`, the only system of the plugin
+    common::util::UtilsPlugin.build(&mut app);
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", gltf);
+    let copies = copy_wrappers(app.world_mut(), player);
+    assert_eq!(copies.len(), 1);
+
+    app.world_mut().despawn(player);
+    app.update();
+
+    let world = app.world_mut();
+    assert!(
+        copies.iter().all(|copy| world.get_entity(*copy).is_err()),
+        "the copies go"
+    );
+    let props = world
+        .query::<&Name>()
+        .iter(world)
+        .filter(|name| name.as_str() == "Glider")
+        .count();
+    assert_eq!(props, 0, "and their props");
+}
+
 /// an avatar that becomes the player later gets the copies then, and its clip with a prop starts
 /// on the frame it is asked for
 #[cfg(feature = "explorer")]
@@ -2155,6 +2183,50 @@ fn a_late_load_of_a_prop_that_sorts_first_leaves_the_copies_made() {
         (made.len(), now.len()),
         (15, 16),
         "the late GLB held its place, and has its copy"
+    );
+}
+
+/// a scene's props past the sixteen spawn when asked for and start a frame late; a clip that
+/// takes one of the sixteen copies gets that copy made again, not one of a prop past them
+#[cfg(feature = "explorer")]
+#[test]
+fn a_prop_past_the_sixteen_spawns_when_asked_for() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    preload_props(
+        app.world_mut(),
+        (0..=16).map(|prop| format!("glider{prop:02}")),
+    );
+    for _ in 0..3 {
+        app.update();
+    }
+    assert_eq!(hidden_copies(app.world_mut(), player), 16);
+
+    let past = prop_scene_emote("glider16");
+    request_emote(&mut app, player, &past);
+    app.update();
+    assert!(
+        !body_plays(app.world(), body, &past),
+        "its prop spawns when asked for, so the clip waits a frame"
+    );
+    app.update();
+    assert_starts_with_its_prop(app.world_mut(), body, &past);
+    assert_eq!(hidden_copies(app.world_mut(), player), 16);
+
+    let kept = prop_scene_emote("glider00");
+    request_emote(&mut app, player, &kept);
+    app.update();
+    assert_starts_with_its_prop(app.world_mut(), body, &kept);
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        16,
+        "the copy taken is made again"
+    );
+
+    request_emote(&mut app, player, &past);
+    app.update();
+    assert!(
+        !body_plays(app.world(), body, &past),
+        "the prop past the sixteen still has no copy"
     );
 }
 

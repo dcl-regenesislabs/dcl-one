@@ -4,10 +4,7 @@
 use alloy_core::primitives::Address;
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
-use collectibles::{
-    wearables::{WearableCategory, WearableUrn},
-    Collectibles, Emote,
-};
+use collectibles::{wearables::WearableCategory, Collectibles, Emote};
 use common::{
     structs::{EmoteMask, PlayerAddress, PrimaryUser},
     util::AsH160,
@@ -143,6 +140,8 @@ struct AvatarReport {
 struct LoadFailures {
     bodies: Vec<String>,
     wearables: Vec<String>,
+    /// wearables, defaults too, whose fetch failed in the last pass
+    fetches: Vec<String>,
     /// both the selected body and the default body failed: nothing renders
     no_body: bool,
 }
@@ -152,14 +151,11 @@ impl LoadFailures {
         let Some(failures) = failures else {
             return Self::default();
         };
-        let sorted = |urns: &bevy::platform::collections::HashSet<WearableUrn>| {
-            let mut urns: Vec<_> = urns.iter().map(ToString::to_string).collect();
-            urns.sort_unstable();
-            urns
-        };
+        let [bodies, wearables, fetches] = failures.sorted();
         Self {
-            bodies: sorted(&failures.bodies),
-            wearables: sorted(&failures.wearables),
+            bodies,
+            wearables,
+            fetches,
             no_body: AvatarLoadFailures::body(Some(failures), requested_body(&selection.shape.0))
                 .is_none(),
         }
@@ -224,6 +220,7 @@ impl AvatarReport {
             "loadFailures": {
                 "bodies": self.load_failures.bodies,
                 "wearables": self.load_failures.wearables,
+                "fetches": self.load_failures.fetches,
                 "noBody": self.load_failures.no_body,
             },
         })
@@ -485,10 +482,15 @@ mod tests {
 
         // the default body failed too: the player has no body to build
         let default_body = collectibles::base_wearables::default_bodyshape_urn();
+        let hat = collectibles::wearables::WearableUrn::new(
+            "urn:decentraland:off-chain:base-avatars:cap",
+        )
+        .unwrap();
         app.world_mut()
             .entity_mut(player)
             .insert(AvatarLoadFailures {
                 bodies: [default_body.clone()].into_iter().collect(),
+                fetches: [hat.clone()].into_iter().collect(),
                 ..default()
             });
         let panel = query(&mut app, &["--panel"]);
@@ -497,6 +499,7 @@ mod tests {
             panel["loadFailures"]["bodies"],
             json!([default_body.to_string()])
         );
+        assert_eq!(panel["loadFailures"]["fetches"], json!([hat.to_string()]));
         assert_eq!(
             panel["unavailable"]["rendered"],
             "Neither the avatar's body nor the default body could be built."
@@ -535,6 +538,7 @@ mod tests {
             load_failures: LoadFailures {
                 bodies: Vec::new(),
                 wearables: vec!["urn:decentraland:off-chain:base-avatars:cap".to_owned()],
+                fetches: vec!["urn:decentraland:off-chain:base-avatars:f_eyes_00".to_owned()],
                 no_body: false,
             },
         }
@@ -575,6 +579,7 @@ mod tests {
                 "loadFailures": {
                     "bodies": [],
                     "wearables": ["urn:decentraland:off-chain:base-avatars:cap"],
+                    "fetches": ["urn:decentraland:off-chain:base-avatars:f_eyes_00"],
                     "noBody": false,
                 },
             })

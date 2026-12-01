@@ -368,9 +368,20 @@
   padding: 4px 8px 4px 6px;
 }
 
-.statusPill[data-status="pending"] {
-  color: var(--danger);
+.statusPill[data-status="processing"] {
+  color: var(--warning);
   background-color: var(--warning-bg);
+}
+
+.statusPill[data-status="not_eligible"] {
+  color: var(--gray);
+  background-color: var(--palette-whiteTransparent-subtle);
+  cursor: default;
+}
+
+.statusPill:focus-visible {
+  outline: 2px solid var(--palette-info-light);
+  outline-offset: 2px;
 }
 
 .statusPill[data-status="paid"] {
@@ -432,9 +443,8 @@
 }
 
 .placeSpan {
-  grid-column: 1 / 4;
   padding-left: 26px;
-  padding-right: 100px;
+  padding-right: 24px;
 }
 
 .emptyPanel {
@@ -550,4 +560,33 @@
 .notice svg {
   flex-shrink: 0;
   color: var(--success);
+}
+
+.unloadedLabel {
+  font-family: var(--font-family);
+  font-optical-sizing: none;
+  font-size: var(--type-h6-semi-size);
+  font-weight: var(--type-h6-semi-weight);
+  letter-spacing: var(--type-h6-semi-letter-spacing);
+  padding-left: 26px;
+  color: var(--palette-neutral-softWhite);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unloadedCell {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.unloadedText {
+  font-family: var(--font-family);
+  font-optical-sizing: none;
+  font-size: var(--type-h6-regular-size);
+  font-weight: var(--type-h6-regular-weight);
+  letter-spacing: var(--type-h6-regular-letter-spacing);
+  color: var(--dcl-silver);
 }

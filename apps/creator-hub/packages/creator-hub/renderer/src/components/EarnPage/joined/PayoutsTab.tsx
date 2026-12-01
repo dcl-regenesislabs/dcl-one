@@ -48,7 +48,6 @@ export function PayoutsTab({
   onRequestHandled?: () => void;
 }) {
   const dispatch = useDispatch();
-  const cycles = useSelector(state => state.creatorFund.cycles);
   const enrollment = useSelector(state => state.creatorFund.enrollment);
   const payouts = useSelector(state => state.creatorFund.payouts);
   const wallet = useSelector(state => state.creatorFund.payoutWallet);
@@ -72,7 +71,6 @@ export function PayoutsTab({
 
   useEffect(() => {
     mounted.current = true;
-    if (cycles.status === 'idle') void dispatch(actions.fetchCycles());
     const requests: Promise<unknown>[] = [
       dispatch(actions.fetchPayouts()),
       dispatch(actions.fetchPayoutWallet()),
@@ -91,7 +89,7 @@ export function PayoutsTab({
     setFocusTarget(null);
   }, [modal, focusTarget]);
 
-  const failed = [payouts, wallet, enrollment].some(resource => resource.status === 'failed');
+  const failed = [wallet, enrollment].some(resource => resource.status === 'failed');
 
   useEffect(() => {
     if (!request || !loaded) return;
@@ -110,14 +108,13 @@ export function PayoutsTab({
   const retry = () => {
     setLoaded(false);
     const requests: Promise<unknown>[] = [];
-    if (payouts.status === 'failed') requests.push(dispatch(actions.fetchPayouts()));
     if (wallet.status === 'failed') requests.push(dispatch(actions.fetchPayoutWallet()));
     if (enrollment.status === 'failed') requests.push(dispatch(actions.fetchEnrollment()));
     if (hasActivePlace.status === 'failed') requests.push(dispatch(actions.fetchHasActivePlace()));
     loadedWhenSettled(requests);
   };
 
-  const empty = loaded && !failed && payouts.data?.payouts.length === 0;
+  const empty = loaded && !failed && payouts.data?.length === 0;
   const emailVerified = !!enrollment.data?.email_verified_at;
   let walletLock: WalletLock | null = null;
   if (!emailVerified) walletLock = 'unverified_email';
@@ -136,8 +133,16 @@ export function PayoutsTab({
     );
   } else {
     let list: React.ReactNode = <ListState kind="loading" />;
-    if (empty) list = <PayoutsEmpty />;
-    else if (payouts.data) list = <PayoutsTable payouts={payouts.data.payouts} />;
+    if (payouts.status === 'failed') {
+      list = (
+        <ListState
+          kind="error"
+          message={t('earn.joined.payouts.error')}
+          onRetry={() => void dispatch(actions.fetchPayouts())}
+        />
+      );
+    } else if (empty) list = <PayoutsEmpty />;
+    else if (payouts.data) list = <PayoutsTable payouts={payouts.data} />;
     body = (
       <>
         <div className={styles.cardsRow}>

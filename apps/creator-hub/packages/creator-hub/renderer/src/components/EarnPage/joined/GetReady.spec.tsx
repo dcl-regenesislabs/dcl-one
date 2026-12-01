@@ -22,6 +22,8 @@ const cycle = (id: number, start: string, status: Cycle['status']): Cycle => ({
   start_at: `${start}T00:00:00Z`,
   end_at: '2027-01-01T00:00:00Z',
   pool_usdc: 10000,
+  payout_at: null,
+  leaderboard_published_at: null,
   status,
 });
 

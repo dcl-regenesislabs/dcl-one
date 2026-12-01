@@ -1,50 +1,10 @@
-use common::sync::MutexExt;
-use std::{collections::BTreeMap, sync::Mutex};
+use std::collections::BTreeMap;
 
 use bevy::{
-    app::{PluginGroupBuilder, ScheduleRunnerPlugin},
-    diagnostic::{DiagnosticsPlugin, FrameCountPlugin},
-    gizmos::GizmoPlugin,
-    gltf::GltfPlugin,
-    input::InputPlugin,
-    log::LogPlugin,
     platform::collections::{HashMap, HashSet},
     prelude::*,
-    render::mesh::MeshPlugin,
-    scene::ScenePlugin,
-    state::app::StatesPlugin,
-    time::TimePlugin,
 };
-use bevy_dui::DuiPlugin;
-use dcl_deno_ipc::init_runtime;
-use itertools::Itertools;
-use once_cell::sync::Lazy;
-use scene_material::SceneBoundPlugin;
-use system_bridge::SystemBridgePlugin;
-use ui_core::{scrollable::ScrollTargetEvent, stretch_uvs_image::StretchUvMaterial};
-
-use crate::{
-    initialize_scene::{PointerResult, ScenePointers},
-    permissions::PermissionManager,
-    process_scene_entity_lifecycle,
-    update_world::{
-        transform_and_parent::process_transform_and_parent_updates, CrdtStateComponent,
-    },
-    DeletedSceneEntities, RendererSceneContext, SceneEntity, SceneLoopLabel, SceneLoopSchedule,
-    SceneRunnerPlugin, SceneUpdates,
-};
-use common::{
-    inputs::InputMap,
-    rpc::RpcCallEvent,
-    sets::RealmLifecycle,
-    structs::{
-        AppConfig, AudioSettings, ClientWindowFocus, CurrentRealm, CursorLocks, GraphicsSettings,
-        PermissionUsed, PreviewMode, PrimaryCamera, PrimaryPlayerRes, SceneGlobalLight,
-        SceneLoadDistance, ServerConfiguration, TimeOfDay, ToolTips,
-    },
-};
-use comms::CommsPlugin;
-use console::{self, ConsolePlugin};
+use common::structs::{PrimaryCamera, PrimaryUser};
 use dcl_component::{
     transform_and_parent::DclTransformAndParent, DclReader, DclWriter, SceneComponentId,
     SceneCrdtTimestamp, SceneEntityId,
@@ -52,192 +12,54 @@ use dcl_component::{
 use dcl_types::{
     crdt::lww::CrdtLWWState,
     interface::{CrdtStore, CrdtType},
+    SceneId,
 };
-use input_manager::{CumulativeAxisData, InputPriorities};
-use ipfs::{IpfsIoPlugin, IpfsResource, ServerAbout};
-use wallet::WalletPlugin;
+use itertools::Itertools;
 
-use super::{initialize_scene::SceneLoading, PrimaryUser};
+use crate::{
+    process_scene_entity_lifecycle,
+    renderer_context::RendererSceneContext,
+    update_world::{
+        transform_and_parent::process_transform_and_parent_updates, CrdtStateComponent,
+    },
+    DeletedSceneEntities, SceneEntity, SceneLoopLabel,
+};
 
-pub struct TestPlugins;
-
-pub static LOG_ADDED: Lazy<Mutex<bool>> = Lazy::new(Default::default);
-
-impl PluginGroup for TestPlugins {
-    fn build(self) -> PluginGroupBuilder {
-        let builder = PluginGroupBuilder::start::<Self>();
-
-        let mut log_added = LOG_ADDED.lock_ignore_poison();
-        let builder = if !*log_added {
-            *log_added = true;
-            builder.add(LogPlugin::default())
-        } else {
-            builder
-        };
-
-        let mut test_path = std::env::current_dir().unwrap();
-        test_path.push("src");
-        test_path.push("test");
-        test_path.push("test_assets");
-
-        builder
-            .add(TaskPoolPlugin::default())
-            .add(FrameCountPlugin)
-            .add(TimePlugin)
-            .add(ScheduleRunnerPlugin::default())
-            .add(TransformPlugin)
-            .add(DiagnosticsPlugin)
-            .add(IpfsIoPlugin {
-                preview: false,
-                assets_root: test_path.to_str().map(ToOwned::to_owned),
-                starting_realm: Default::default(),
-                num_slots: 8,
-                content_server_override: None,
-            })
-            .add(AssetPlugin::default())
-            .add(MeshPlugin)
-            .add(
-                GltfPlugin::default()
-                    .with_uri_resolver(std::sync::Arc::new(ipfs::ipfs_path::resolve_content_uri)),
-            )
-            .add(AnimationPlugin)
-            .add(InputPlugin)
-            .add(ScenePlugin)
-            .add(StatesPlugin)
-            .add(ConsolePlugin {
-                add_bevy_console: false,
-            })
-            .add(WalletPlugin)
-            .add(CommsPlugin)
-            .add(DuiPlugin)
-            .add(SystemBridgePlugin { bare: true })
-    }
-}
-
-fn init_test_app(entity_json: &str) -> App {
-    init_runtime().unwrap();
+fn init_test_app() -> App {
+    test_logging::init();
     let mut app = App::new();
-
-    // Add our systems
-    app.insert_resource(ClientWindowFocus::Focused);
-    app.init_resource::<AudioSettings>();
-    app.insert_resource(AppConfig {
-        graphics: GraphicsSettings {
-            fps_target: 0,
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    app.add_plugins(TestPlugins);
-    app.init_asset::<Shader>();
-    app.init_asset::<AnimationClip>();
-    app.init_asset::<Image>();
-    app.init_asset::<StretchUvMaterial>();
-    // resources update_text_shapes needs from bevy's text stack; we don't add
-    // the full TextPlugin as its text2d layout system pulls in sprite/atlas deps
-    app.init_asset::<bevy::text::Font>();
-    app.init_resource::<bevy::text::TextPipeline>();
-    app.init_resource::<bevy::text::CosmicFontSystem>();
-    app.add_plugins(MaterialPlugin::<StandardMaterial>::default());
-    app.add_plugins(GizmoPlugin);
-    app.add_plugins(SceneRunnerPlugin);
-    app.add_plugins(SceneBoundPlugin);
-    app.insert_resource(PrimaryPlayerRes(Entity::PLACEHOLDER));
-    app.init_resource::<PermissionManager>();
-    app.init_resource::<InputMap>();
-    app.init_resource::<InputPriorities>();
-    app.init_resource::<CumulativeAxisData>();
-    app.init_resource::<ToolTips>();
-    app.init_resource::<SceneGlobalLight>();
-    app.insert_resource(TimeOfDay {
-        time: 10.0 * 3600.0,
-        ..Default::default()
-    });
-    app.add_event::<RpcCallEvent>();
-    app.add_event::<ScrollTargetEvent>();
-    app.add_event::<PermissionUsed>();
-    app.insert_resource(SceneLoadDistance {
-        load: 1.0,
-        unload: 0.0,
-        load_imposter: 0.0,
-    });
-    app.init_resource::<PreviewMode>();
-    app.init_resource::<CursorLocks>();
-    app.finish();
-
-    let mut test_path = std::env::current_dir().unwrap();
-    test_path.push("src");
-    test_path.push("test");
-    test_path.push("test_assets");
-
-    let ipfs = app.world().resource::<IpfsResource>();
-    let urn = format!("urn:decentraland:entity:{entity_json}");
-    ipfs.set_realm_about(ServerAbout {
-        content: None,
-        configurations: Some(ServerConfiguration {
-            scenes_urn: Some(vec![urn.clone()]),
-            local_scene_parcels: Some(vec!["0,0".to_owned()]),
-            ..Default::default()
-        }),
-        ..Default::default()
-    });
-
-    // a realm change clears the pointers, so place the scene once the realm is applied
-    let hash = entity_json.to_owned();
-    app.add_systems(
-        PostUpdate,
-        (move |realm: Res<CurrentRealm>, mut pointers: ResMut<ScenePointers>| {
-            if realm.is_changed() && !realm.about_url.is_empty() {
-                pointers.insert(
-                    IVec2::ZERO,
-                    PointerResult::Exists {
-                        hash: hash.clone(),
-                        urn: Some(urn.clone()),
-                    },
-                );
-            }
-        })
-        .after(RealmLifecycle),
+    let root = app.world_mut().spawn(Visibility::default()).id();
+    let scene_id = SceneId(root);
+    let context = RendererSceneContext::new(
+        scene_id,
+        "hash".to_owned(),
+        "storage_root".to_owned(),
+        false,
+        0,
+        "title".to_owned(),
+        IVec2::ZERO,
+        HashSet::from_iter([IVec2::ZERO]),
+        vec![],
+        Default::default(),
+        vec![],
+        root,
+        0.0,
+        false,
+        "sdk_version",
+        false,
+        false,
     );
-
-    // startup system to create camera and fire load event
-    app.add_systems(Startup, move |mut commands: Commands| {
-        commands.spawn((
-            Transform::default(),
-            Visibility::default(),
-            PrimaryUser::default(),
-            PrimaryCamera::default(),
-        ));
-    });
-
-    // replace the scene loop schedule with a dummy so we can better control it
+    app.world_mut().entity_mut(root).insert((
+        context,
+        DeletedSceneEntities::default(),
+        SceneEntity {
+            root,
+            scene_id,
+            id: SceneEntityId::ROOT,
+        },
+    ));
     app.world_mut()
-        .remove_resource::<SceneLoopSchedule>()
-        .unwrap();
-    let mut skip_loop = SceneLoopSchedule::default();
-    skip_loop
-        .schedule
-        .add_systems(|mut updates: ResMut<SceneUpdates>| {
-            updates.eligible_jobs = 0;
-        });
-    app.world_mut().insert_resource(skip_loop);
-
-    // run app once to get the scene initialized
-    let mut q = app
-        .world_mut()
-        .query_filtered::<&RendererSceneContext, Without<SceneLoading>>();
-    while q.single(app.world_mut()).is_err() {
-        app.update();
-        // if let Ok(loading) = app.world.query::<&SceneLoading>().single(&mut app.world) {
-        //     warn!("load state: {loading:?}");
-        // }
-        // if let Ok(context) = app.world.query::<&RendererSceneContext>().single(&mut app.world) {
-        //     warn!("context tick: {:?} (blocked: {:?})", context.tick_number, context.blocked);
-        // }
-    }
-
-    app.world_mut().init_resource::<SceneLoopSchedule>();
-
+        .spawn((PrimaryUser::default(), PrimaryCamera::default()));
     app
 }
 
@@ -338,119 +160,6 @@ fn make_reparent_buffer(parent: u16) -> Vec<u8> {
     buf
 }
 
-// fn run_single_update(app: &mut App) {
-//     // run once
-//     while app
-//         .world
-//         .resource_mut::<SceneUpdates>()
-//         .jobs_in_flight
-//         .is_empty()
-//     {
-//         // set last update time to zero so the scheduler doesn't freak out
-//         app.world
-//             .query::<&mut RendererSceneContext>()
-//             .single_mut(&mut app.world)
-//             .last_sent = 0.0;
-//         Schedule::new(SceneLoopLabel)
-//             .add_systems((update_scene_priority, send_scene_updates).chain())
-//             .run(&mut app.world);
-//     }
-//     assert_eq!(
-//         app.world
-//             .resource_mut::<SceneUpdates>()
-//             .jobs_in_flight
-//             .len(),
-//         1
-//     );
-
-//     while app
-//         .world
-//         .resource_mut::<SceneUpdates>()
-//         .jobs_in_flight
-//         .len()
-//         == 1
-//     {
-//         // run the receiver and lifecycle part of the schedule
-//         Schedule::new(SceneLoopLabel)
-//             .add_systems(
-//                 (
-//                     receive_scene_updates,
-//                     process_scene_entity_lifecycle,
-//                     apply_deferred,
-//                     process_transform_and_parent_updates,
-//                 )
-//                     .chain(),
-//             )
-//             .run(&mut app.world);
-//     }
-
-//     // make sure we got the one response
-//     assert!(app
-//         .world
-//         .resource_mut::<SceneUpdates>()
-//         .jobs_in_flight
-//         .is_empty());
-// }
-
-// basic hierarchy test
-// #[test]
-// fn flat_hierarchy() {
-//     // Setup app
-//     let mut app = init_test_app("flat_hierarchy");
-
-//     let graph = make_graph(&mut app);
-//     check_or_write!(graph, "expected/flat_hierarchy_onStart.dot");
-
-//     info!("running update");
-
-//     // onUpdate
-//     run_single_update(&mut app);
-
-//     let graph = make_graph(&mut app);
-//     check_or_write!(graph, "expected/flat_hierarchy_onUpdate.dot");
-// }
-
-// // test moving entities out of a hierarchy
-// #[test]
-// fn reparenting() {
-//     // Setup app
-//     let mut app = init_test_app("reparenting");
-
-//     // onUpdate
-//     run_single_update(&mut app);
-
-//     let graph = make_graph(&mut app);
-//     check_or_write!(graph, "expected/reparenting_1.dot");
-
-//     // onUpdate
-//     run_single_update(&mut app);
-//     let graph = make_graph(&mut app);
-//     check_or_write!(graph, "expected/reparenting_2.dot");
-// }
-
-// // test creating parents late
-// #[test]
-// fn late_entities() {
-//     // Setup app
-//     let mut app = init_test_app("late_entities");
-
-//     // onUpdate
-//     run_single_update(&mut app);
-
-//     let graph = make_graph(&mut app);
-//     check_or_write!(graph, "expected/late_entities_1.dot");
-
-//     // onUpdate
-//     run_single_update(&mut app);
-//     let graph = make_graph(&mut app);
-//     check_or_write!(graph, "expected/late_entities_2.dot");
-
-//     // onUpdate
-//     run_single_update(&mut app);
-//     let graph = make_graph(&mut app);
-//     check_or_write!(graph, "expected/late_entities_3.dot");
-// }
-
 #[test]
 fn cyclic_recovery() {
     let states = [(603, 601), (601, 602), (602, 603), (603, 0)]
@@ -469,7 +178,7 @@ fn cyclic_recovery() {
 
     for messages in states.permutations(4) {
         // create new app instance
-        let mut app = init_test_app("empty_scene.entity_definition");
+        let mut app = init_test_app();
         // add lww state
         let scene_entity = app
             .world_mut()
@@ -588,7 +297,7 @@ fn parents(app: &mut App) -> BTreeMap<u16, u16> {
 
 #[test]
 fn flat_hierarchy() {
-    let mut app = init_test_app("empty_scene.entity_definition");
+    let mut app = init_test_app();
     let cubes = (512..528).map(|id| (id, 0)).collect::<Vec<_>>();
     set_parents(&mut app, &mut CrdtStore::default(), 0, &cubes);
     assert_eq!(parents(&mut app), BTreeMap::from_iter(cubes));
@@ -596,7 +305,7 @@ fn flat_hierarchy() {
 
 #[test]
 fn reparenting() {
-    let mut app = init_test_app("empty_scene.entity_definition");
+    let mut app = init_test_app();
     let mut store = CrdtStore::default();
     let mut chain = [
         (512, 0),
@@ -616,7 +325,7 @@ fn reparenting() {
 
 #[test]
 fn late_entities() {
-    let mut app = init_test_app("empty_scene.entity_definition");
+    let mut app = init_test_app();
     let mut store = CrdtStore::default();
     // a parent the scene has not sent yet is created below the root
     set_parents(

@@ -360,6 +360,20 @@ from HUD-side key matching. The rules:
   where the engine deliberately resolves nothing (`UiText`). There: match with
   `isCancelKey`, and `stopPropagation()` anything you consumed so the blur rule doesn't
   also fire on the same press.
+- **One exception: moving the focus inside an open menu** (`role="menu"`, the shared
+  `ContextMenu` and its `Submenu`, `AnchoredMenu` and the chat's `useAnchoredMenu`). Up and Down,
+  Home and End move between rows, Right opens a row's list or page and Left closes it, Space and
+  Enter toggle a switch row, and Tab closes the menu from its button. These are focus moves inside
+  a widget, not hotkeys: they match layout-independent `event.key` names (never a letter, so no
+  AZERTY case), resolve no action (nothing the system-action stream also delivers, so no double
+  fire), and every key the menu takes stops propagating, its keyup included, so the web engine page
+  forwards neither half to the canvas (`boot.js`). Escape is still the engine's Cancel on the
+  cancel-layer stack. On native, the engine reads every key itself and CEF also forwards it to
+  the page (`crates/cef_offscreen/src/keyboard.rs` and `src/core/browser_process/browsers/keyboard.rs`), so propagation withholds nothing there: an arrow in a
+  menu the HUD does not declare as `ui` focus (the chat's) also reaches the camera bindings, as an
+  arrow in the HUD's other arrow-key widgets (`lib/arrowKeys.ts`: the lobby's profile menu, radio
+  groups) already does; it still resolves no HUD action twice. Menu code adds no
+  other key, and a host with cancel layers never handles Escape in the DOM.
 - **What counts as a text field is one rule in two places**: `isEditableTarget` (the HUD's
   `text` focus) and the engine page's key forwarding (`isTextField` in
   `../deploy/web/engine/boot.js`). A checkbox (every switch) or a radio is not one: Escape and
@@ -621,7 +635,10 @@ Expectations:
   Link, Download, Delete, in that order (`reelActions.ts`, `useOwnReelActions.ts`). The passport offers
   it only on your own passport, and making a photo private there drops it at once (back in place if
   the write fails). It is portaled with `--ui-scale`, opens below-right of the ⋮ and flips or clamps
-  at the screen edges: check it visually near the edges. On native, Download needs the engine's CEF
+  at the screen edges: check it visually near the edges. From the keyboard (Enter or Space on the ⋮,
+  or a screen reader's press), the focus moves to Set as Public; Up, Down, Home and End move between
+  rows, Space toggles Set as Public, Cancel gives the focus back to the ⋮ and Tab closes the menu and
+  moves on from it (§7). A pointer click leaves no focus. On native, Download needs the engine's CEF
   download handler (`crates/cef_offscreen`): it saves to `Downloads` under the home folder and
   reports how each save ended, and the toast waits for that report. That toast shows the folder,
   which opens in the file manager on a click (once per toast); web has no such link. Share on X on native asks the
@@ -631,6 +648,18 @@ Expectations:
   `hosted/gallery.page.test.tsx` (paging, failures, the menu and its actions),
   `profile.passport.test.tsx` (passport photos) and `reelGrid.test.tsx` (rows, virtualization, menu
   placement); here, `src/test/bridgeGallery.test.ts` (the bridge's requests and replies).
+
+## Chat menus
+
+The conversation options (⋮ in the chat's title bar: Notification Ping, Auto-Translate, the
+conversation's own rows) and the community title menu (`features/chat/ConversationMenu.tsx`), on the
+shared `ContextMenu`. The ⋮ stays in the Tab order while the chat is idle: its title bar is
+transparent, and focusing it makes the chat active. From the keyboard or a screen reader's press the
+focus moves to the first row; Up, Down, Home and End move between rows, Right turns to the
+Notification Ping page and Left back, Space toggles Auto-Translate, Cancel gives the focus back to
+the ⋮ and Tab closes the menu and moves on from it (§7). A pointer click leaves no focus, and a press
+inside a menu never focuses the chat input. Tests: `library/ui/test/hud-menus.browser.build.test.ts`
+(real browser) and `library/ui/apps/hud/test/hosted/communityChat.render.test.tsx`.
 
 ## Credits
 

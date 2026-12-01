@@ -1,28 +1,20 @@
 import type { CreatorFundPlace } from '/shared/types/creator-fund';
 
-type Located = Pick<CreatorFundPlace, 'world' | 'world_name' | 'base_position'>;
-
 import type { LocationMetrics } from '/@/lib/metricsApi';
 
-const DECIMAL = /^-?\d+(\.\d+)?$/;
+type Located = Pick<CreatorFundPlace, 'world' | 'world_name' | 'base_position'>;
 
-/** The USDC token's precision; no amount has more decimals. */
-const USDC_DECIMALS = 6;
+/** A place as the leaderboard and the jump-in button need it. */
+export type PlaceRef = Located & Pick<CreatorFundPlace, 'title' | 'image'>;
 
-/**
- * Formats a USDC decimal string without rounding: `22`, `1,842.50`, `0.004`.
- * @returns the input unchanged when it is not a plain decimal.
- */
-export const formatUsdc = (amount: string, locale: string) => {
-  if (!DECIMAL.test(amount)) return amount;
-  const whole = !/\.\d*[1-9]/.test(amount);
-  return new Intl.NumberFormat(
+/** Formats a USDC amount, whole or to the cent: `22`, `1,842.50`, `0.05`. */
+export const formatUsdc = (amount: number, locale: string) =>
+  new Intl.NumberFormat(
     locale,
-    whole
+    Number.isInteger(amount)
       ? { maximumFractionDigits: 0 }
-      : { minimumFractionDigits: 2, maximumFractionDigits: USDC_DECIMALS },
-  ).format(amount as Intl.StringNumericLiteral);
-};
+      : { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+  ).format(amount);
 
 /** An integer with grouping, as `1,234`. */
 export const formatCount = (value: number, locale: string) =>
@@ -55,7 +47,7 @@ export const placeTitle = (place: Located & Pick<CreatorFundPlace, 'title'>) =>
   place.title ?? placeLocation(place);
 
 /** The jump-in target for a place. */
-export const jumpInLocation = (place: CreatorFundPlace) => {
+export const jumpInLocation = (place: Located) => {
   const [x, y] = place.base_position.split(',').map(Number);
   return { world: place.world ? (place.world_name ?? undefined) : undefined, x, y };
 };

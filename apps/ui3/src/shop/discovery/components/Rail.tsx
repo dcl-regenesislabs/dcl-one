@@ -11,7 +11,8 @@ import { railPageCount, railPageFromScroll } from "../lib/pagedRail";
 import AssetCard, { type CardSource } from "./AssetCard";
 import Icon from "./Icon";
 import { ShopSkeletonCards } from "@dcl/one-ui";
-import carouselArrow from "../icons/carousel-arrow.svg?url";
+import navChevronLeft from "../icons/nav-chevron-left.svg?url";
+import navChevronRight from "../icons/nav-chevron-right.svg?url";
 import "./rail.css";
 
 const SKELETON_COUNT = 6;
@@ -84,7 +85,7 @@ export default function Rail({ title, items, loading = false, source = "grid", v
       <div className="shop-rail__viewport">
         {showControls ? (
           <button type="button" className="shop-rail__arrow" data-side="left" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")}>
-            <img src={carouselArrow} alt="" />
+            <img src={navChevronLeft} alt="" width={32} height={32} />
           </button>
         ) : null}
         <div className="shop-rail__track" ref={trackRef} aria-busy={loading || undefined}>
@@ -100,7 +101,7 @@ export default function Rail({ title, items, loading = false, source = "grid", v
         </div>
         {showControls ? (
           <button type="button" className="shop-rail__arrow" data-side="right" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")}>
-            <img src={carouselArrow} alt="" />
+            <img src={navChevronRight} alt="" width={32} height={32} />
           </button>
         ) : null}
       </div>

@@ -321,7 +321,14 @@ impl EngineRunOptions {
         serde_json::from_value(value)
     }
 
-    /// An empty string is "absent" too — the web page may pass `''` for an unset field.
+    /// The web page's options object as JSON ([`from_json`](Self::from_json)), with its empty
+    /// strings absent ([`without_empty_strings`](Self::without_empty_strings)).
+    pub fn from_page(json: &str) -> Result<Self, serde_json::Error> {
+        Self::from_json(json).map(Self::without_empty_strings)
+    }
+
+    /// An empty string is "absent" too — the web page may pass `''` for an unset field. Not an
+    /// empty `portables` (`?portables=`), which names no scene, as an empty `--portables` does.
     pub fn without_empty_strings(mut self) -> Self {
         for value in [
             &mut self.launch.realm,
@@ -329,7 +336,6 @@ impl EngineRunOptions {
             &mut self.launch.content_server,
             &mut self.launch.base_domain,
             &mut self.launch.gateway,
-            &mut self.launch.portables,
             &mut self.launch.bundled_portables,
             &mut self.client.system_scene,
             &mut self.client.autopilot_walk_to,
@@ -459,6 +465,22 @@ mod tests {
         assert_eq!(
             options.launch.bundled_portables.as_deref(),
             Some("a.dcl.eth")
+        );
+    }
+
+    /// A page's `?portables=` names no scene, as an empty `--portables` does natively, rather
+    /// than leaving the engine its own set.
+    #[test]
+    fn a_pages_empty_portables_names_no_scene() {
+        let launch = |json: &str| EngineRunOptions::from_page(json).unwrap().launch;
+        let empty =
+            launch(r#"{"portables":"","bundledPortables":"https://cdn.example/MovementScene"}"#);
+        assert_eq!(empty.portable_sources().count(), 0);
+        // an empty host option is still absent
+        let unset = launch(r#"{"bundledPortables":""}"#);
+        assert_eq!(
+            unset.portable_sources().collect::<Vec<_>>(),
+            [crate::web_params::DEFAULT_PORTABLES]
         );
     }
 

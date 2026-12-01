@@ -452,8 +452,7 @@ pub fn engine_crash_event(message: &str, source: &str) -> Option<String> {
 /// only visits the struct's own fields, so `deny_unknown_fields` would never see a misspelt key.
 pub(crate) fn parse_options(options: &JsValue) -> Result<EngineRunOptions, JsValue> {
     let json = String::from(js_sys::JSON::stringify(options)?);
-    EngineRunOptions::from_json(&json)
-        .map(EngineRunOptions::without_empty_strings)
+    EngineRunOptions::from_page(&json)
         .map_err(|e| JsValue::from_str(&format!("engine_run: invalid options: {e}")))
 }
 

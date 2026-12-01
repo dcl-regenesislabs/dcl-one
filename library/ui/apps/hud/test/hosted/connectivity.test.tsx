@@ -69,6 +69,15 @@ describe('connectivity feedback', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
+  it('leaves a scene room denied for a ban to the ban notice, and shows the other rooms', () => {
+    const rooms = [{ scope: 'scene', state: 'denied' }, { scope: 'realm', state: 'failed' }]
+    const { rerender } = render(<ConnectivityFeedback state={{ connectionLost: false, probing: false, rooms }} retry={vi.fn()} exit={vi.fn()} sceneBanned />)
+    expect(screen.getByRole('status', { name: 'Multiplayer status' })).toHaveTextContent('Realm room: connection failed')
+    expect(screen.getByRole('status')).not.toHaveTextContent('Scene room')
+    rerender(<ConnectivityFeedback state={{ connectionLost: false, probing: false, rooms: [rooms[0]] }} retry={vi.fn()} exit={vi.fn()} sceneBanned />)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('keeps the recovery controls available when the engine rejects Retry', async () => {
     render(<><PopupHost /><ConnectivityFeedback state={{ connectionLost: true, probing: false, rooms: [] }}
       retry={() => Promise.reject(new Error('engine unavailable'))} exit={vi.fn()} /></>)

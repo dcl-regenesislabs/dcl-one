@@ -11566,7 +11566,7 @@
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
-      "sha256": "a56e84998359c02c345120591ad02fbdd2aa4a4443ff11b4d0af71846cfd5c56"
+      "sha256": "b1c0f2ab5cb889fef7f7f06e9b009dab3a6ab68f7039ed5a036d33853b2e7592"
     },
     {
       "path": "library/ui/apps/hud/assets/backpack/add-gradient.webp",
@@ -13602,7 +13602,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/error/ConnectivityFeedback.tsx",
-      "sha256": "81c9bf047d085b033b173ea0007e1770e623dec00567208c516402a3fdc1752e"
+      "sha256": "175ab912441fceaae7a4ff55b4d79eec3205e9415962ac9c0b8d346785d21baa"
     },
     {
       "path": "library/ui/apps/hud/features/error/CrashModal.module.css",
@@ -14858,7 +14858,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/connectivity.test.tsx",
-      "sha256": "729cf497d3956fff69a79ea601d016834bd9fcb7bdf9087fa6754265fcc1bc5e"
+      "sha256": "7c296c4e85c79cda5154c1b1da49ded4e8edc18166b354cf1bc1f85f97c56b9e"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/debugPanel.test.tsx",

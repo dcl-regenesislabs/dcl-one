@@ -26,8 +26,12 @@ function RetryButton({ retry }: { retry: () => void | Promise<void> }) {
   }}>Retry</Button>
 }
 
-/** The engine owns the dialog lifetime; recovery retracts it without signing out. */
-export function ConnectivityFeedback({ state, retry, exit }: { state: ConnectivityState | null; retry: () => void | Promise<void>; exit: () => void }) {
+/** The engine owns the dialog lifetime; recovery retracts it without signing out. A scene room
+ *  denied for a scene or world ban (`sceneBanned`) says nothing here: the ban notice and the
+ *  minimap's mark already tell why. */
+export function ConnectivityFeedback({ state, retry, exit, sceneBanned = false }: {
+  state: ConnectivityState | null; retry: () => void | Promise<void>; exit: () => void; sceneBanned?: boolean
+}) {
   const actions = useRef({ retry, exit })
   actions.current = { retry, exit }
   const lost = state?.connectionLost === true
@@ -51,12 +55,13 @@ export function ConnectivityFeedback({ state, retry, exit }: { state: Connectivi
     ), { className: styles.backdrop, backdropClickCloses: false, confirmClose: () => false })
     return dismiss
   }, [lost])
-  const messages = [...new Set(state?.rooms.flatMap(room => {
+  const rooms = state?.rooms.filter(room => !(sceneBanned && room.scope === 'scene' && room.state === 'denied')) ?? []
+  const messages = [...new Set(rooms.flatMap(room => {
     const scope = SCOPES[room.scope]
     const reason = STATES[room.state]
     return scope && reason ? [`${scope}: ${reason}`] : []
-  }) ?? [])]
+  }))]
   if (lost || messages.length === 0) return null
-  const quiet = state!.rooms.every(room => !STATES[room.state] || (room.scope === 'scene' && QUIET_SCENE.has(room.state)))
+  const quiet = rooms.every(room => !STATES[room.state] || (room.scope === 'scene' && QUIET_SCENE.has(room.state)))
   return <Panel role="status" aria-label="Multiplayer status" className={quiet ? styles.quiet : styles.status}>{messages.map(message => <div key={message}>{message}</div>)}</Panel>
 }

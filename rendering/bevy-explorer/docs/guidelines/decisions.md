@@ -643,7 +643,9 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   voice off. The mark follows the current scene: it goes on a neighbouring parcel, returns with
   the retained refusal and leaves on a fresh admission. Once the world shows, a notice says why
   for 10 s each time the mark appears, as unity-explorer's tooltip does
-  (`SHOW_BANNED_TOOLTIP_DELAY_SEC`), and not again while it stands.
+  (`SHOW_BANNED_TOOLTIP_DELAY_SEC`), and not again while it stands. The scene room the
+  refusal keeps selected reads as denied, which the multiplayer status leaves out while the
+  ban stands, so the notice is not covered by a second, vaguer one.
   Differences: the notice is a toast, since the minimap here can be hidden and unity-explorer's
   cannot; its text says the scene stays unloaded, which unity-explorer's does not ("You will not
   be visible to others in this scene or be able to participate in the Nearby chat"); a world ban

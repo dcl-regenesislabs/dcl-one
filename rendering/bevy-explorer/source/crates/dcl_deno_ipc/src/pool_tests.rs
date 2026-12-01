@@ -660,7 +660,10 @@ fn a_per_scene_process_receives_only_its_allowed_environment() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert!(stderr.contains("host env: canary=absent logging=info"), "{stderr}");
+    assert!(
+        stderr.contains("host env: canary=absent logging=info"),
+        "{stderr}"
+    );
 }
 
 #[test]

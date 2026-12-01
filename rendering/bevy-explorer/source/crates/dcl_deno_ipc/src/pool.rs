@@ -1,7 +1,7 @@
 use super::{
     ipc_socket_name, read_frame, run_host_connection, ConnectionEnd, HostScenes, NewSceneCommand,
     Rejected, SandboxMode, SandboxStatus, SceneToEngine, EXIT_ON_SIDECAR_LOSS, HOST_EXIT_SANDBOX,
-    HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT, KILL_GRACE_PERIOD, MAX_DECODE_DEPTH,
+    HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT, KILL_GRACE_PERIOD,
 };
 use anyhow::{anyhow, Context};
 use bevy::{
@@ -1198,16 +1198,14 @@ impl HostThread {
 async fn host_ready(
     inbound: &mut (impl AsyncRead + Unpin),
 ) -> anyhow::Result<Option<SandboxStatus>> {
-    let buffer = match read_frame(inbound, &HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT).await {
-        Ok(Some((buffer, _charge))) => buffer,
+    let (buffer, _charge) = match read_frame(inbound, &HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT).await {
+        Ok(Some(frame)) => frame,
         Ok(None) => return Ok(None),
         Err(e) if e.is::<Rejected>() => return Err(e),
         // a truncated frame or a read error: the host closed the connection
         Err(_) => return Ok(None),
     };
-    let mut decoder = rmp_serde::Deserializer::from_read_ref(&buffer);
-    decoder.set_max_depth(MAX_DECODE_DEPTH);
-    match <SceneToEngine as serde::Deserialize>::deserialize(&mut decoder) {
+    match rmp_serde::from_slice::<SceneToEngine>(&buffer) {
         Ok(SceneToEngine::HostReady { sandbox }) => Ok(Some(sandbox)),
         Ok(_) => Err(Rejected("the first frame is not host-ready".to_owned()).into()),
         Err(e) => Err(Rejected(format!("undecodable frame of {} bytes: {e}", buffer.len())).into()),

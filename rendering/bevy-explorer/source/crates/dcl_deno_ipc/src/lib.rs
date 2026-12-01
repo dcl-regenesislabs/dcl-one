@@ -41,7 +41,7 @@ const HOST_FRAME_READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub const HOST_EXIT_SANDBOX: i32 = 78;
 /// Bytes every scene host's frames may hold in the engine at once: a frame is charged twice its
 /// length (its buffer, then what it decodes to) from before it is read until its message has been
-/// handed on. Hosts wait for capacity without blocking smaller reservations that fit. The largest
+/// handed on. Smaller reservations may bypass a waiter for one read-timeout interval. The largest
 /// frame measured is about 120 KiB. The budget leaves room for one frame at `MAX_FRAME_BYTES`, such as a
 /// scene's whole CRDT snapshot, beside everything else.
 pub const HOST_FRAME_BUDGET_BYTES: u64 = 3 * MAX_FRAME_BYTES;
@@ -62,20 +62,27 @@ impl FrameBudget {
         }
     }
 
-    async fn reserve(&self, kib: u32) -> FrameCharge<'_> {
-        loop {
+    async fn reserve(&self, kib: u32, bypass_window: Duration) -> FrameCharge<'_> {
+        let deadline = tokio::time::Instant::now() + bypass_window;
+        let permit = loop {
             // Register before checking so a concurrent release cannot leave this reader asleep.
             let released = self.released.notified();
             tokio::pin!(released);
             released.as_mut().enable();
             // A weighted FIFO semaphore wait can block fitting frames behind a large request.
             if let Ok(permit) = self.permits.try_acquire_many(kib) {
-                return FrameCharge {
-                    permit: Some(permit),
-                    released: &self.released,
-                };
+                break permit;
             }
-            released.await;
+            if tokio::time::Instant::now() >= deadline {
+                // Older frames take a FIFO place. New readers can no longer bypass their claim
+                // on permits as the current holders release them.
+                break self.permits.acquire_many(kib).await.expect("open budget");
+            }
+            let _ = tokio::time::timeout_at(deadline, released).await;
+        };
+        FrameCharge {
+            permit: Some(permit),
+            released: &self.released,
         }
     }
 }
@@ -489,11 +496,7 @@ async fn renderer_ipc_out(
 
 // A host that takes longer than this to read one frame is ended: the queues behind the writer
 // grow with the engine's ticks.
-const HOST_WRITE_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(1)
-} else {
-    Duration::from_secs(10)
-};
+const HOST_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 async fn write_to_host<T: Serialize>(
     stream: &mut (impl AsyncWrite + Unpin),
@@ -556,7 +559,7 @@ async fn read_frame<'a>(
         .into());
     }
     let kib = (2 * len).div_ceil(1024).max(1) as u32;
-    let charge = budget.reserve(kib).await;
+    let charge = budget.reserve(kib, read_timeout).await;
     let mut buffer = Vec::with_capacity(len.min(FRAME_PREALLOCATION_BYTES) as usize);
     tokio::time::timeout(read_timeout, stream.take(len).read_to_end(&mut buffer))
         .await

@@ -22,12 +22,19 @@ use bevy::{
     render::render_asset::RenderAssetBytesPerFrame,
 };
 use common::structs::{AppConfig, EditorMode, IVec2Arg, PreviewMode, WorldHold};
-use system_api_types::launch_options::{ClientOptions, LaunchOptions};
+use system_api_types::{
+    launch_options::{ClientOptions, LaunchOptions},
+    services::{HeadlessServiceOverrides, Service},
+};
 
 /// The base domain every backend host composes from — so this runs before
 /// `AppConfig::default()`, which composes the default realm. Also rejects an unparseable
-/// position up front, rather than silently spawning at the home parcel.
-pub fn latch(launch: &LaunchOptions) -> Result<(), String> {
+/// position up front, rather than silently spawning at the home parcel. `headless` is the
+/// headless binary's own service overrides; the rendering clients have none.
+pub fn latch(
+    launch: &LaunchOptions,
+    headless: Option<&HeadlessServiceOverrides>,
+) -> Result<(), String> {
     if let Some(position) = &launch.position {
         IVec2Arg::from_str(position).map_err(|e| format!("--position {position}: {e}"))?;
     }
@@ -37,7 +44,19 @@ pub fn latch(launch: &LaunchOptions) -> Result<(), String> {
     if let Some(gateway) = &launch.gateway {
         common::base_domain::set_gateway(gateway)?;
     }
-    common::base_domain::set_services(launch.services.iter())
+    common::base_domain::set_services(service_overrides(launch, headless))
+}
+
+/// The service overrides [`latch`] sets: the shared ones and the headless binary's own.
+fn service_overrides<'a>(
+    launch: &'a LaunchOptions,
+    headless: Option<&'a HeadlessServiceOverrides>,
+) -> impl Iterator<Item = (Service, &'a str)> {
+    launch.services.iter().chain(
+        headless
+            .into_iter()
+            .flat_map(HeadlessServiceOverrides::iter),
+    )
 }
 
 /// `boot_server` is the realm the binary decided to boot into (mapped through
@@ -312,5 +331,39 @@ mod tests {
         );
         assert_eq!(world, [DEFAULT_PORTABLES]);
         assert_eq!(given, ["http://127.0.0.1:8000"]);
+    }
+
+    /// The headless binary's service flags are latched with the shared ones. A mirror of its
+    /// `Args`: the bin needs the `headless` feature, so its own tests are outside `cargo test`.
+    #[test]
+    fn the_headless_service_flags_are_latched_with_the_shared_ones() {
+        #[derive(clap::Parser)]
+        struct Headless {
+            #[command(flatten)]
+            launch: LaunchOptions,
+            #[command(flatten)]
+            services: HeadlessServiceOverrides,
+        }
+        let args = <Headless as clap::Parser>::parse_from([
+            "x",
+            "--catalyst",
+            "https://c.example",
+            "--storage",
+            "https://s.example",
+            "--credits",
+            "https://k.example",
+        ]);
+        let latched: Vec<_> = service_overrides(&args.launch, Some(&args.services)).collect();
+        assert_eq!(latched.len(), 3);
+        for service in [
+            (Service::Catalyst, "https://c.example"),
+            (Service::Storage, "https://s.example"),
+            (Service::Credits, "https://k.example"),
+        ] {
+            assert!(latched.contains(&service), "{service:?}");
+        }
+        // the rendering clients have no headless overrides
+        let client = service_overrides(&args.launch, None).collect::<Vec<_>>();
+        assert_eq!(client, vec![(Service::Catalyst, "https://c.example")]);
     }
 }

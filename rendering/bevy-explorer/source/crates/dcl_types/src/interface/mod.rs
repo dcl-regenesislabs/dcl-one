@@ -49,6 +49,15 @@ pub struct CrdtStore {
 }
 
 impl CrdtStore {
+    /// The entities this store holds a component of, once for each component.
+    pub fn entities(&self) -> impl Iterator<Item = SceneEntityId> + '_ {
+        self.lww
+            .values()
+            .flat_map(|state| state.last_write.keys())
+            .chain(self.go.values().flat_map(|state| state.0.keys()))
+            .copied()
+    }
+
     pub fn try_update(
         &mut self,
         component_id: SceneComponentId,

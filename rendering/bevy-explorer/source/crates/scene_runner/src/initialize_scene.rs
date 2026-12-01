@@ -502,7 +502,7 @@ pub(crate) fn load_scene_javascript(
             continue;
         };
         let mut initial_crdt = global_scene.snapshot(scene_origin);
-        let global_entities = store_entities(&initial_crdt);
+        let global_entities = initial_crdt.entities().collect::<HashSet<_>>();
 
         // set initial realm info
         let base_url = realm
@@ -707,17 +707,6 @@ pub struct TestingData {
 #[derive(Component)]
 pub struct SuperUserScene;
 
-/// The entities `store` holds a component of.
-fn store_entities(store: &CrdtStore) -> HashSet<SceneEntityId> {
-    store
-        .lww
-        .values()
-        .flat_map(|state| state.last_write.keys())
-        .chain(store.go.values().flat_map(|state| state.0.keys()))
-        .copied()
-        .collect()
-}
-
 /// Bring the global part of a scene's initial `store`, seeded with the entities
 /// `seeded_entities`, to `global_state`: the entities `global_state` no longer holds are removed,
 /// and its newer components replace the seeded ones.
@@ -726,7 +715,7 @@ fn refresh_global_state(
     seeded_entities: &HashSet<SceneEntityId>,
     global_state: CrdtStore,
 ) {
-    let current = store_entities(&global_state);
+    let current = global_state.entities().collect::<HashSet<_>>();
     let removed = seeded_entities
         .difference(&current)
         .copied()

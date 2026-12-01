@@ -1186,7 +1186,7 @@ fn a_spawning_scene_starts_from_the_global_state_at_spawn() {
     let mut at_load = CrdtStore::default();
     put(&mut at_load, stays, &[1]);
     put(&mut at_load, leaves, &[1]);
-    let seeded_entities = store_entities(&at_load);
+    let seeded_entities = at_load.entities().collect::<HashSet<_>>();
     let mut store = at_load.clone();
     put(&mut store, own, &[7]);
 

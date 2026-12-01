@@ -1304,53 +1304,6 @@ fn material_and_mirrored(
     std::iter::once(material.clone_weak()).chain(mirrored.map(|handle| handle.clone_weak()))
 }
 
-/// Divides the KHR_materials_emissive_strength out of a loaded wearable glTF's materials: the glTF
-/// loader multiplies the emissive by it, and avatars do not take that extension. The strengths
-/// come from the glTF's source, the document and binary chunk the loader kept for this, which is
-/// then dropped: a glTF already divided has no source left.
-fn drop_emissive_strengths(
-    gltfs: &mut Assets<Gltf>,
-    id: AssetId<Gltf>,
-    materials: &mut Assets<StandardMaterial>,
-    asset_server: &AssetServer,
-) {
-    if gltfs.get(id).is_none_or(|gltf| gltf.source.is_none()) {
-        return;
-    }
-    let Some(gltf) = gltfs.get_mut(id) else {
-        return;
-    };
-    let Some(source) = gltf.source.take() else {
-        return;
-    };
-    // the loader keeps the materials in the document's order
-    for (material, handle) in source.document.materials().zip(&gltf.materials) {
-        if let Some(strength) = material
-            .emissive_strength()
-            .filter(|s| *s > 0.0 && *s != 1.0)
-        {
-            divide_emissive(materials, handle, strength, asset_server);
-        }
-    }
-}
-
-/// Divides `strength` out of a glTF material's emissive colour, and out of its mirrored copy's.
-fn divide_emissive(
-    materials: &mut Assets<StandardMaterial>,
-    material: &Handle<StandardMaterial>,
-    strength: f32,
-    asset_server: &AssetServer,
-) {
-    for handle in material_and_mirrored(material, asset_server) {
-        if let Some(material) = materials.get_mut(&handle) {
-            // the alpha is the exposure weight, not part of the colour
-            material.emissive.red /= strength;
-            material.emissive.green /= strength;
-            material.emissive.blue /= strength;
-        }
-    }
-}
-
 /// Tells a scene how the avatar on one of its entities is loading, as the AssetLoad loading
 /// state of that entity (a grow-only set the scene reads in order): Loading once the look's
 /// files are being fetched, Finished once it renders, FinishedWithError when it never will.
@@ -1362,8 +1315,7 @@ fn spawn_scenes(
         (Without<AvatarLoaded>, Without<AvatarProcessed>),
     >,
     asset_server: Res<AssetServer>,
-    mut gltfs: ResMut<Assets<Gltf>>,
-    mut standard_materials: ResMut<Assets<StandardMaterial>>,
+    gltfs: Res<Assets<Gltf>>,
     mut scene_spawner: ResMut<SceneSpawner>,
     // absent without the asset pipeline (tests): nothing reloads
     ipfs: Option<Res<IpfsResource>>,
@@ -1405,20 +1357,6 @@ fn spawn_scenes(
 
         if any_loading || face_loading {
             continue;
-        }
-
-        let models = def.body.model.iter().chain(
-            def.wearables
-                .iter()
-                .flat_map(|(_, wearable)| wearable.model.as_ref()),
-        );
-        for model in models {
-            drop_emissive_strengths(
-                &mut gltfs,
-                model.gltf.id(),
-                &mut standard_materials,
-                &asset_server,
-            );
         }
 
         let Some(gltf) = def
@@ -1555,11 +1493,13 @@ pub struct AvatarMaterials(pub HashSet<AssetId<SceneMaterial>>);
 #[derive(Component, Debug)]
 pub struct PreviousAvatar(Entity);
 
-/// An avatar's emission for one channel of a glTF emissive factor, in the toon lighting's output
-/// units (lit white is 1): the factor times 5, taken as a linear value with no gamma decode, times
-/// 2.5, so a factor of 1 emits 12.5. toon.wgsl undoes bound_material's x5 lift.
-fn avatar_emission(factor: f32) -> f32 {
-    factor.max(0.0) * 5.0 * 2.5
+/// An avatar's emission for one channel of a glTF emissive, the factor times its
+/// KHR_materials_emissive_strength, in the toon lighting's output units (lit white is 1): that
+/// times 5, taken as a linear value with no gamma decode, times 2.5, so a factor of 1 with no
+/// strength emits 12.5. The same for every avatar material, whatever its glTF sets.
+/// toon.wgsl undoes bound_material's x5 lift.
+fn avatar_emission(emissive: f32) -> f32 {
+    emissive.max(0.0) * 5.0 * 2.5
 }
 /// The camera-to-player dither's base opacity for avatars: an avatar fades as a whole, by the
 /// worst point of its capsule, so all of it shows the floor. Higher than text's for that reason.
@@ -2279,7 +2219,7 @@ fn derived_scene_material(
         mat.base_color
     };
 
-    // the emissive is the glTF factor alone (drop_emissive_strengths)
+    // the glTF's emissive, its KHR_materials_emissive_strength included, as a scene's
     let emissive_color_specified =
         mat.emissive.red != 0.0 || mat.emissive.green != 0.0 || mat.emissive.blue != 0.0;
     let emissive = if emissive_color_specified {

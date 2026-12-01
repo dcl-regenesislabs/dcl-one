@@ -1366,10 +1366,10 @@ fn derived_materials_cull_back_faces_and_emit_their_factor() {
     assert_eq!(base.emissive.to_vec3(), Vec3::splat(3.125));
 }
 
-/// the glTF loader's copy of a material for a mirrored node is found from the material, has its
-/// emissive strength divided out with it and culls its front-wound faces
+/// the glTF loader's copy of a material for a mirrored node is found from the material and culls
+/// its front-wound faces; both keep the KHR_materials_emissive_strength the loader multiplied in
 #[test]
-fn a_mirrored_copy_culls_front_faces_and_drops_the_emissive_strength() {
+fn a_mirrored_copy_culls_front_faces_and_keeps_the_emissive_strength() {
     use bevy::gltf::GltfAssetLabel;
 
     let mut app = app_with_avatar_scenes();
@@ -1415,7 +1415,6 @@ fn a_mirrored_copy_culls_front_faces_and_drops_the_emissive_strength() {
                 },
             );
         }
-        divide_emissive(&mut materials, &material, 4.0, &asset_server);
 
         let mut scene_materials = Assets::<SceneMaterial>::default();
         let mut mat_cache = AssetCache::<AvatarMatKey, SceneMaterial>::default();
@@ -1434,7 +1433,7 @@ fn a_mirrored_copy_culls_front_faces_and_drops_the_emissive_strength() {
             let base = &scene_materials.get(&derived).unwrap().base;
             let case = format!("{:?} double-sided {double_sided}", handle.path());
             assert_eq!(base.cull_mode, Some(cull), "{case}");
-            assert_eq!(base.emissive.to_vec3(), Vec3::splat(3.125), "{case}");
+            assert_eq!(base.emissive.to_vec3(), Vec3::splat(12.5), "{case}");
         }
     }
 }

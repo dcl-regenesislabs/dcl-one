@@ -87,12 +87,12 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   no direct light; at most a tenth of a light unit points upward. It is not clamped to the
   horizon.
 - **Emissive strength.** Unity never parses `KHR_materials_emissive_strength`; bevy honours
-  it, spec-correctly, on scene glTFs. Content authored against Unity can glow (the Nekko cat at
-  65x). Dropping the extension is not the fix for scenes; the long-term answer is still open. A
-  glTF emissive factor of 1 draws five times as bright as a lit white surface, and the strength
-  multiplies that. Wearables are the exception: an avatar drops the strength, as Unity does, and
-  draws a factor of 1 at 12.5 times a lit white surface, so a wearable glows as its creator saw
-  it in Unity.
+  it, spec-correctly, on scene glTFs and wearables alike. Content authored against Unity can glow
+  (the Nekko cat at 65x). Dropping the extension is not the fix; the long-term answer is still
+  open. A scene glTF's emissive factor of 1 draws five times as bright as a lit white surface,
+  and the strength multiplies that. An avatar scales its emission as a style choice, the same
+  for every avatar material whatever its glTF sets: a factor of 1 with no strength draws at 12.5
+  times a lit white surface, and the strength multiplies that too.
 - **A wearable asks for its glTF vertex colours.** A scene glTF's `COLOR_0` multiplies its base
   colour. Unity's avatar shader takes no vertex colour, so a published wearable can carry any:
   one whose vertices are black would draw black, not its texture. An avatar drops the attribute

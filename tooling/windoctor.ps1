@@ -1,80 +1,37 @@
-# Runs windoctor.rs with the given arguments (`help` lists them). When rust-script is missing,
-# installs it after asking, with the Visual Studio C++ Build Tools and rustup first when they are
-# missing too. Windows only: Linux and macOS use the Nix development shells (nix develop).
+# Runs windoctor.rs with the given arguments (`help` lists them). First installs, each after asking,
+# what it needs to start: the Visual Studio C++ Build Tools, rustup and rust-script. Windows only.
 $ErrorActionPreference = 'Stop'
-
-if ([System.Environment]::OSVersion.Platform -ne 'Win32NT') {
+if ($env:OS -ne 'Windows_NT') {
     [Console]::Error.WriteLine('windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)')
     exit 2
 }
-
-$here = $PSScriptRoot
-$env:DCL_ONE_ROOT = Split-Path -Parent $here
+$env:DCL_ONE_ROOT = Split-Path -Parent $PSScriptRoot
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
-$cargoBin = Join-Path $cargoHome 'bin'
+$env:PATH = "$(Join-Path $cargoHome 'bin');$env:PATH"
 
-function Confirm-Step([string] $Reason, [string] $Command) {
-    Write-Host $Reason
-    Write-Host "  Command: $Command"
-    $answer = Read-Host 'Run it? [y/N]'
-    return $answer -match '^(y|yes)$'
-}
-
-function Test-Command([string] $Name) {
-    return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
-}
-
-# Whether a Visual Studio installation (Build Tools included) has the C++ tools Rust links with.
-function Test-BuildTools {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    if (-not (Test-Path $vswhere)) { return $false }
-    $found = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
-    return [bool]$found
-}
-
-if ((Test-Path $cargoBin) -and -not (($env:PATH -split ';') -contains $cargoBin)) {
-    $env:PATH = "$cargoBin;$env:PATH"
-}
-
-# The rust-script version tooling/versions.toml pins.
-$manifest = Get-Content -Raw (Join-Path $here 'versions.toml')
-$rustScriptVersion = [regex]::Match($manifest, '(?ms)^\[tools\.rust-script\]\r?$.*?^version = "([^"]+)"').Groups[1].Value
-if (-not $rustScriptVersion) {
-    [Console]::Error.WriteLine('windoctor: tooling/versions.toml names no rust-script version')
-    exit 1
-}
-
-if (-not (Test-Command 'rust-script')) {
-    if (-not (Test-BuildTools)) {
-        $buildTools = 'winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
-        if (-not (Confirm-Step 'windoctor needs rust-script, which Rust builds with the Visual Studio C++ Build Tools; they are not installed.' $buildTools)) {
-            [Console]::Error.WriteLine('windoctor: the C++ Build Tools are not installed')
-            exit 1
-        }
-        winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override '--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    }
-    if (-not (Test-Command 'cargo')) {
-        $rustupInstall = 'winget install --id Rustlang.Rustup -e'
-        if (-not (Confirm-Step 'windoctor needs rust-script, which needs cargo; rustup and cargo are not installed.' $rustupInstall)) {
-            [Console]::Error.WriteLine('windoctor: rustup not installed; see https://rustup.rs')
-            exit 1
-        }
-        winget install --id Rustlang.Rustup -e
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $env:PATH = "$cargoBin;$env:PATH"
-        if (-not (Test-Command 'cargo')) {
-            [Console]::Error.WriteLine('windoctor: cargo is still not on PATH; open a new shell and run this again')
-            exit 1
-        }
-    }
-    if (-not (Confirm-Step 'windoctor needs rust-script, which is not installed.' "cargo install rust-script --version $rustScriptVersion --locked")) {
-        [Console]::Error.WriteLine('windoctor: rust-script not installed')
+# Prints the command, runs it after a yes, and stops the script on a no or a failure.
+function Install-Missing([string] $What, [string] $Command) {
+    Write-Host "windoctor needs $What, which is not installed.`n  Command: $Command"
+    if ((Read-Host 'Run it? [y/N]') -notmatch '^(y|yes)$') {
+        [Console]::Error.WriteLine("windoctor: $What not installed")
         exit 1
     }
-    cargo install rust-script --version $rustScriptVersion --locked
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Invoke-Expression $Command
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 
-& rust-script (Join-Path $here 'windoctor.rs') @args
+if (-not (Get-Command rust-script -ErrorAction SilentlyContinue)) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not ((Test-Path $vswhere) -and (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion))) {
+        Install-Missing 'the Visual Studio C++ Build Tools (Rust links with them)' 'winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"'
+    }
+    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+        Install-Missing 'rustup' 'winget install --id Rustlang.Rustup -e'
+    }
+    # The rust-script version tooling/versions.toml pins.
+    $version = [regex]::Match((Get-Content -Raw "$PSScriptRoot\versions.toml"), '(?ms)^\[tools\.rust-script\]\r?$.*?^version = "([^"]+)"').Groups[1].Value
+    Install-Missing 'rust-script' "cargo install rust-script --version $version --locked"
+}
+
+& rust-script "$PSScriptRoot\windoctor.rs" @args
 exit $LASTEXITCODE

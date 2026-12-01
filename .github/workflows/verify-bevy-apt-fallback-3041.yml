@@ -6,12 +6,19 @@ permissions:
   contents: read
 jobs:
   signed-index:
+    name: Signed fallback after failed ${{ matrix.stage }} transfer
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [index, package]
+    env:
+      FAILURE_STAGE: ${{ matrix.stage }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: b668af35ca07e451253af7470691c7c54dc2feaa
+          ref: fcaeedf0b3520b3e873f8fe0fca666d70f71adf8
           persist-credentials: false
           sparse-checkout: apps/bevy-explorer/install-linux-deps.py
           sparse-checkout-cone-mode: false
@@ -22,8 +29,32 @@ jobs:
           probe=$(mktemp -d)
           chmod 755 "$probe"
           mkdir -p "$probe/apt.conf.d" "$probe/sources.list.d" "$probe/lists"
-          printf 'http://127.0.0.1:1/ubuntu/\tpriority:1\n' > "$probe/apt-mirrors.txt"
-          printf 'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s/apt-mirrors.txt noble main\n' "$probe" > "$probe/sources.list"
+          if [[ "$FAILURE_STAGE" == package ]]; then
+            primary=http://archive.ubuntu.com/ubuntu/
+            cat > "$probe/primary.py" <<'PY'
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          from urllib.parse import urlsplit
+          import sys
+          class Primary(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  path = urlsplit(self.path).path
+                  assert path.startswith("/ubuntu/")
+                  self.send_response(302)
+                  self.send_header("Location", "https://mirrors.edge.kernel.org" + path)
+                  self.end_headers()
+          server = ThreadingHTTPServer(("127.0.0.1", 0), Primary)
+          with open(sys.argv[1], "w") as port:
+              print(server.server_port, file=port)
+          server.serve_forever()
+          PY
+            python3 "$probe/primary.py" "$probe/port" &
+            echo "$!" > "$probe/pid"
+            for _ in {1..50}; do [[ -s "$probe/port" ]] && break; sleep .1; done
+          else
+            primary=http://127.0.0.1:1/ubuntu/
+          fi
+          printf '%s\tpriority:1\n' "$primary" > "$probe/apt-mirrors.txt"
+          printf 'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s/apt-mirrors.txt noble main universe\n' "$probe" > "$probe/sources.list"
           cat > "$probe/proof.conf" <<APT
           Dir::Etc::sourcelist "$probe/sources.list";
           Dir::Etc::sourceparts "-";
@@ -35,16 +66,24 @@ jobs:
           Acquire::https::Timeout "15";
           Acquire::Languages "none";
           APT
-          sudo env APT_CONFIG="$probe/proof.conf" python3 - "$probe" <<'PY'
+          if [[ "$FAILURE_STAGE" == package ]]; then
+            cat >> "$probe/proof.conf" <<APT
+          Acquire::http::Proxy::archive.ubuntu.com "http://127.0.0.1:$(cat "$probe/port")";
+          APT::Update::Post-Invoke-Success { "if test -f '$probe/pid'; then kill $(cat "$probe/pid"); rm -f '$probe/pid'; fi"; };
+          APT
+          fi
+          sudo env APT_CONFIG="$probe/proof.conf" FAILURE_STAGE="$FAILURE_STAGE" python3 - "$probe" <<'PY'
           from pathlib import Path
+          import os
           import runpy
           import sys
           installer = runpy.run_path("apps/bevy-explorer/install-linux-deps.py")
           assert installer["resolves"]("archive.ubuntu.com"), "this proof is for successful DNS"
           path = Path(sys.argv[1])
-          installer["install"](["bash"], path)
+          original = (path / "apt-mirrors.txt").read_text().splitlines()
+          installer["install"](["hello"] if os.environ["FAILURE_STAGE"] == "package" else ["bash"], path)
           entries = (path / "apt-mirrors.txt").read_text().splitlines()
-          assert entries == [installer["FALLBACK_MIRROR"] + "\tpriority:0", "http://127.0.0.1:1/ubuntu/\tpriority:1"], entries
+          assert entries == [installer["FALLBACK_MIRROR"] + "\tpriority:0", *original], entries
           print(*entries, sep="\n", flush=True)
           PY
           inrelease=$(find "$probe/lists" -name '*_InRelease' -type f -print -quit)

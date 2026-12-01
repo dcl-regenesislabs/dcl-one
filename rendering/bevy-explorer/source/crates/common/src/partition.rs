@@ -136,7 +136,7 @@ impl LoadPriority {
 
 /// The steepest camera pitch, as the height of the camera's unit forward direction, at which
 /// anything is behind the camera.
-pub const BEHIND_MAX_FORWARD_Y: f32 = 0.5;
+const BEHIND_MAX_FORWARD_Y: f32 = 0.5;
 
 /// Whether a camera facing `forward` (unit length) has anything behind it. The behind test is
 /// on the ground plane, so a camera pitched steeply up or down, which shows what lies beneath or

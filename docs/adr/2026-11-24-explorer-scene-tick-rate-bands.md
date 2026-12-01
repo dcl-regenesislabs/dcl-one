@@ -220,7 +220,8 @@ spots or slower machines, and saving power, are expected but not measured.
 - **Not shown:**
   - the cause of the web frame p99 rise at 100,100;
   - the cause of the earlier native first-run frames, of which no trace was taken;
-  - the backlog release, which never fired, so its cost on a busy island is unmeasured;
+  - the backlog release, which never fired: where peers move, it can make capped scenes due
+    about twice a second, so the saving on a busy island is unknown;
   - the steep-camera behind test: every measurement predates it. The measured runs turned with the
     turn key only, without pitching the camera.
 

@@ -135,13 +135,10 @@ fn main() -> Result<()> {
 
     let name = name_str.to_fs_name::<GenericFilePath>()?;
 
-    // connect ipc stream
-    let stream = rt.block_on(async move { Stream::connect(name).await.unwrap() });
-
-    let (recv_half, send_half) = stream.split();
-
-    // init engine
+    // The engine counts this host as ready when its connection is accepted.
     dcl_deno::init_runtime();
+    let stream = rt.block_on(Stream::connect(name))?;
+    let (recv_half, send_half) = stream.split();
 
     // init context
     let (close_sx, close_rx) = tokio::sync::mpsc::unbounded_channel();

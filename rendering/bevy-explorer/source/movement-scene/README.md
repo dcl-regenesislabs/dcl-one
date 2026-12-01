@@ -89,7 +89,8 @@ scene of its own commit.
   way.
 
 Both scripts (`../scripts/movement-scene-export.mjs`) build the scene with `--production`, export
-it with its content url relative to the realm, and stop if an asset is still a Git LFS pointer:
+it with its content url relative to the realm, and stop (status 3) if a file of the scene is still
+a Git LFS pointer; `just native-*` then runs on without the export:
 
 ```sh
 git lfs pull --include "rendering/bevy-explorer/source/movement-scene/**"

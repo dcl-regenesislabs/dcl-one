@@ -7,7 +7,8 @@
 //   node ../scripts/movement-scene-export.mjs --native  assets/movement-scene (the desktop bundle)
 //
 // Either way the realm is `<destination>/MovementScene/about`, and its scene's content url is
-// relative (`../`), so it resolves against wherever the realm is served or read from.
+// relative (`../`), so it resolves against wherever the realm is served or read from. Without the
+// scene's Git LFS files it exports nothing and exits with LFS_MISSING.
 import { spawnSync } from 'node:child_process'
 import { closeSync, openSync, readFileSync, readSync, readdirSync, rmSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -16,16 +17,24 @@ import { fileURLToPath } from 'node:url'
 // the engine recognizes the scene by this name (MOVEMENT_SCENE_REALM in system_api_types)
 const REALM = 'MovementScene'
 const LFS_POINTER = 'version https://git-lfs.github.com/spec/v1'
+// the exit status when the scene's Git LFS files are pointers: the justfile's native runs go on
+// without the export, on the scene's world
+const LFS_MISSING = 3
 
 const source = fileURLToPath(new URL('../', import.meta.url))
 const scene = join(source, 'movement-scene')
 
-/** The files under `dir` that are Git LFS pointers, not the bytes they stand for. */
+/** The files under `dir` that are Git LFS pointers, not the bytes they stand for, outside its
+ *  dependencies and build output. */
 function lfsPointers(dir) {
   const found = []
-  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const file = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (!['node_modules', 'bin'].includes(entry.name)) found.push(...lfsPointers(file))
+      continue
+    }
     if (!entry.isFile()) continue
-    const file = join(entry.parentPath, entry.name)
     const head = Buffer.alloc(LFS_POINTER.length)
     const fd = openSync(file, 'r')
     try {
@@ -66,12 +75,12 @@ if (!target) {
   console.error('usage: movement-scene-export.mjs --web | --native')
   process.exit(2)
 }
-// An export of pointers loads as a scene without its animations or sounds.
-const pointers = lfsPointers(join(scene, 'assets'))
+// An export of pointers loads as a scene without its animations, sounds or thumbnail.
+const pointers = lfsPointers(scene)
 if (pointers.length > 0) {
   console.error(`Git LFS pointers instead of assets (git lfs pull --include "rendering/bevy-explorer/source/movement-scene/**"):`)
   for (const file of pointers) console.error(`  ${relative(scene, file)}`)
-  process.exit(1)
+  process.exit(LFS_MISSING)
 }
 sdk('build', '--production', '--skip-install')
 const destination = join(source, target)

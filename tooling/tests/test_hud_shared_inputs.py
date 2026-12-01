@@ -208,6 +208,37 @@ class CheckedGraphTests(unittest.TestCase):
         self.assertEqual(run().returncode, 0)
         self.assertEqual(calls.read_text().strip(), 'bundle-native')
 
+    def test_native_movement_scene_build_output_or_unpulled_assets_do_not_rebuild(self):
+        source, calls, tools, recipe, env = self.native_recipe()
+        run = lambda: subprocess.run(['sh', '-c', recipe], cwd=source, env=env, capture_output=True, text=True)
+        rebuilt = lambda: (run().returncode, calls.exists() and calls.read_text().strip())
+        scene = source.relative_to(self.root) / 'movement-scene'
+        # the scene's build writes main.crdt, at every export
+        self.write(str(scene / 'main.crdt'), 'built scene')
+        os.utime(source / 'movement-scene/main.crdt', (time.time() + 60, time.time() + 60))
+        self.assertEqual(rebuilt(), (0, False))
+        # with its Git LFS files still pointers, there is no export to make
+        (source / 'assets/movement-scene/MovementScene/about').unlink()
+        self.write(str(scene / 'assets/clip.glb'),
+                   'version https://git-lfs.github.com/spec/v1\noid sha256:' + 'a' * 64 + '\nsize 1\n')
+        self.assertEqual(rebuilt(), (0, False))
+
+    def test_native_bundle_goes_on_without_the_movement_scene_when_its_lfs_files_are_pointers(self):
+        source, calls, tools, recipe, env = self.native_recipe()
+        bundle = (Path(__file__).parents[2] / 'rendering/bevy-explorer/source/justfile').read_text()
+        bundle = bundle.split('bundle-native: ts-bindings\n', 1)[1].split('\n\n', 1)[0]
+        export = next(line.strip() for line in bundle.splitlines() if line.strip().startswith('cd movement-scene'))
+        pnpm = tools / 'pnpm'
+        pnpm.write_text('#!/bin/sh\n[ "$1" = run ] && exit "$EXPORT_STATUS"\nexit 0\n')
+        pnpm.chmod(0o755)
+        export = export.replace('{{pnpm}}', shlex.quote(str(pnpm)))
+        for status, expected in ((3, 0), (1, 1)):
+            with self.subTest(status=status):
+                result = subprocess.run(['sh', '-c', export], cwd=source, env={**env, 'EXPORT_STATUS': str(status)},
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertEqual('warning: no movement scene export' in result.stdout, status == 3)
+
     def test_native_owned_root_deletion_and_rename_are_safe_misses_but_strict_reads_fail(self):
         source, calls, tools, recipe, env = self.native_recipe()
         name = WEB + 'src/main.ts'

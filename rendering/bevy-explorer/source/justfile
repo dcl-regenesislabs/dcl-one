@@ -43,12 +43,15 @@ bundle-native: ts-bindings
     cd react-web && {{pnpm}} install --frozen-lockfile --ignore-scripts
     cd react-web/bridge-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} --filter @dcl/hashing build
     cd react-web && {{pnpm}} run bundle:native
-    cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && {{pnpm}} run export-native
+    # without the scene's Git LFS files the export refuses (status 3) and native runs load its world
+    cd movement-scene && {{pnpm}} install --frozen-lockfile --ignore-scripts && ({{pnpm}} run export-native || ([ $? -eq 3 ] && echo "warning: no movement scene export; native runs load movecontroller.dcl.eth"))
     mkdir -p target && touch target/.bundle-native-stamp
 
 # bundle only if react-web, its checked shared dependency graph, the movement scene (its
-# directories too: a deleted file changes only its directory), its export script
-# or the Rust structs behind its generated types changed since the last successful bundle
+# directories too: a deleted file changes only its directory; not main.crdt, which its build
+# writes), its export script or the Rust structs behind its generated types changed since the
+# last successful bundle. A missing movement scene export is made again unless the scene's Git LFS
+# files are still pointers.
 _bundle-native-if-stale:
     #!/usr/bin/env sh
     set -eu
@@ -62,9 +65,10 @@ _bundle-native-if-stale:
     if [ "$status" -eq 0 ] \
        && [ -f "$stamp" ] && [ -f assets/react-hud/app.html ] \
        && [ -f assets/bridge-scene/BevyExplorerUI/about ] \
-       && [ -f assets/movement-scene/MovementScene/about ] \
+       && { [ -f assets/movement-scene/MovementScene/about ] \
+            || grep -rqs '^version https://git-lfs.github.com/spec/v1' movement-scene/assets movement-scene/images; } \
        && [ -z "$(find react-web crates/system_api_types -name node_modules -prune -o -type f -newer "$stamp" -print | head -n 1)" ] \
-       && [ -z "$(find movement-scene scripts/movement-scene-export.mjs \( -name node_modules -o -name bin \) -prune -o -newer "$stamp" -print | head -n 1)" ]; then
+       && [ -z "$(find movement-scene scripts/movement-scene-export.mjs \( -name node_modules -o -name bin -o -name main.crdt \) -prune -o -newer "$stamp" -print | head -n 1)" ]; then
         echo "HUD sources unchanged; skipping bundle (just bundle-native to force)"
     else
         just bundle-native

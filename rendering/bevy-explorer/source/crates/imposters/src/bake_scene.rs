@@ -773,11 +773,8 @@ fn bake_imposter_imposter(
 
         let mut min = Vec3::MAX;
         let mut max = Vec3::MIN;
-        // Same bounds, but with each child's region pushed out by its own
-        // `overhang` — used to size the bake camera so it captures the overhang
-        // the ingredient cubes expose. The overhang is a world-space amount
-        // (the level-0 content lean-over) that does not grow with mip level, so
-        // tight / high-level children are not over-inflated.
+        // The bake camera includes each child's overhang as frustum padding.
+        // This is a fixed world-space allowance inherited from level-0 content.
         let mut emin = Vec3::MAX;
         let mut emax = Vec3::MIN;
         let mut max_child_overhang = 0.0f32;

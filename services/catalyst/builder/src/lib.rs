@@ -38,9 +38,9 @@
 //!
 //! Deviations from the old crate, all deliberate: the signed-fetch window is
 //! the shared verifier's 60 seconds (the old required path allowed 30 minutes); the
-//! subgraph readers replace the squid side pool (503 on the address routes
-//! and empty curation listings without a collections subgraph, as the old
-//! node answered without its pool); `BUILDER_CONTENT_BUCKET_URL` is
+//! subgraph readers replace the squid side pool (503 on the address routes,
+//! and the curation route's committee with `collections: null`, without both
+//! collections subgraphs or when they fail); `BUILDER_CONTENT_BUCKET_URL` is
 //! optional (unset: an unknown storage hash answers 404 instead of the 301,
 //! and `/contents/{hash}` serves the store only); `BUILDER_POLYGON_RPC_URL`
 //! must be https to a public host (a plaintext verifier could be fed a fake

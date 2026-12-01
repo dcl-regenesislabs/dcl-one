@@ -94,6 +94,11 @@ export interface ShopBalance {
   v: typeof SHOP_PROTOCOL
   /** Whole credits. */
   credits: number
+  /**
+   * The MANA the buyer holds on the chain the Shop settles on, in wei as a decimal string, for a buyer shown paying
+   * in MANA (capabilities' `mana`). Absent for any other buyer, and when it couldn't be read in time.
+   */
+  mana?: string
 }
 
 

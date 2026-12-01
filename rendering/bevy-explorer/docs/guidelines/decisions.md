@@ -93,6 +93,15 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   multiplies that. Wearables are the exception: an avatar drops the strength, as Unity does, and
   draws a factor of 1 at 12.5 times a lit white surface, so a wearable glows as its creator saw
   it in Unity.
+- **A wearable asks for its glTF vertex colours.** A scene glTF's `COLOR_0` multiplies its base
+  colour. Unity's avatar shader takes no vertex colour, so a published wearable can carry any:
+  one whose vertices are black would draw black, not its texture. An avatar drops the attribute
+  from the meshes of a wearable unless its metadata sets `data.useVertexColor` to `true`; the
+  body is a wearable and answers for its own meshes. The absent flag is compatibility for the
+  wearables published before it existed, not the default for new ones: the creator tools are to
+  set it to `true` on every new wearable, and do not write it yet. Unity does not read the flag.
+  Emote props keep their colours. See the
+  [decision record](../../../../docs/adr/2026-11-30-wearable-vertex-colour-opt-in.md).
 - **A Material that names a glTF keeps the glTF's rules.** An SDK unlit material is opaque
   unless it has an alpha texture, whose brightness scales the alpha, and an SDK PBR emissive
   colour is drawn as it is, as in Unity. A glTF's own unlit material cuts out or blends through
@@ -283,8 +292,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   - Don't keep a muted mic's track published. Muting unpublishes it, so no audio leaves a muted
     user. In a stream `MuteSpeakerFromCommunityVoiceChat` is still sent, so every client shows the
     same state (a focus pause is the exception, below).
-  - Don't play calls at the nearby-voice volume. Calls and streams follow `Voice Chat Volume` and
-    nearby players `Voice Volume`, both scaled by `Master`.
+  - Don't play calls at the nearby-voice volume. Calls and community voice streams follow
+    `Voice Chat Volume` and nearby players `Voice Volume`, both scaled by `Master`.
   - Don't rebuild a microphone route to change its input. On the web, Settings › Sounds ›
     Microphone (`config.audio.microphone`) moves each live track in place with livekit's
     `setDeviceId`, under the same publication. An unplugged input is left to livekit, which
@@ -393,6 +402,13 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     unity-explorer's user menu has them; the request, blocked-list and community-member menus
     do not carry them.
   - Don't apply it to calls or community streams: as in unity-explorer it is nearby voice only.
+- **Videos and streams have their own volume.** unity-explorer
+  (`04c7a938ba06bffab6450070e49b5b6645b94bc5`) plays a scene's media players at the world
+  volume, the `In-World Music & SFX` slider. Here `Streaming Volume` sets the video players,
+  audio streams and livestreams that scenes play, and `Scene Volume` sets scene sounds only, so
+  a player can quiet one without the other. A saved configuration without a streaming value
+  starts at 100 and does not copy the saved Scene Volume: a missing value takes its default, as
+  for every other setting. A player who decreased Scene Volume sets the new slider once.
 - **Profiles from the centralized catalyst.** unity-explorer switches between the
   asset-bundle registry and a catalyst with `USE_CENTRALIZED_PROFILES` and reads a remote
   player's catalyst from their LiveKit metadata. We read the base-domain catalyst's lambdas:
@@ -761,8 +777,8 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   way the wheel turned, not how far, so the setting has nothing to scale there.
 - **Photo mode follows the engine's cursor convention.** unity-explorer's in-world camera has its
   own Lock/Unlock cursor actions. Here right-click toggles the lock as everywhere else, left-drag
-  looks while the cursor is free (Unity's drag), and Escape closes photo mode. The gallery key (G,
-  Unity's K) closes photo mode and opens the gallery, where Unity's K only closes it.
+  looks while the cursor is free (Unity's drag), and Escape closes photo mode. The gallery key (K,
+  as in Unity) closes photo mode and opens the gallery, where Unity's K only closes it.
 - **Left-drag camera: reticle at the centre, no per-frame cursor warp.** unity-explorer's
   left-button drag hides the cursor, shows its crosshair at the press point and warps the OS
   cursor back to the press point every frame. Here the drag holds the engine's `"camera"` cursor
@@ -970,6 +986,29 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   received popups play unity-explorer's gift sound; its sound for the gift toast is not ported.
 - **The gift tile's corner glyph is the generic one.** The shell's "Preparing Gift for" tile shows
   the marketplace index's item category (wearable or emote), not the item's own.
+- **The Credits balance shows on `/play` only, and not for a guest.** The lobby's top bar and the
+  rail's Shop panel show the account's Credits in full (`1250`); the Shop's header shows the same
+  balance shortened (`1.25K`). The balance is read
+  signed as the account, which only the Sites `/play` web shell can do, so the Explorer's own HUD
+  shows none. unity-explorer shows the balance to a guest too and answers a press with its
+  upgrade-account prompt; here a guest has no balance to read, and the amount is left out.
+- **Buy Credits is the web shell's dialog, on `/play` only.** BUY CREDITS in the rail's Shop
+  panel, the lobby's Credits, the Shop's Credits pill and the purchase dialog's "Buy credits" open
+  it: the packs, the payment page in another tab, then the Credits once the order is granted. The
+  pack order is signed with the login, which only the Sites `/play` web shell holds; no wallet
+  signs, so any account that is not a guest can buy. Elsewhere, and for a guest, BUY CREDITS opens
+  the web Shop's credits page. The order is watched as unity-explorer watches it (every 1.5 s for
+  a minute, then every 10 s for ten more), and closing the dialog stops nothing: a payment made
+  after is still granted, and the balance is read again. Two differences: an unknown pack says to
+  reload the page, not to restart the client, and an order the watch never saw paid says no
+  payment was seen yet, where unity-explorer keeps its waiting step. Its analytics events are not
+  reported.
+- **The Shop's header shows MANA only to a buyer who can pay in it.** Beside the Credits, the
+  header shows the MANA the buyer holds on the chain the Shop settles on, to two decimals and
+  never rounded up, and none under 0.01 MANA or when the read fails, as unity-explorer's does.
+  It follows the one rule for MANA here (a web3 wallet sign-in with `shop-mana-in-world` on),
+  so an in-app (managed) sign-in sees no MANA balance, where unity-explorer shows it to any
+  account while its MANA payments are on.
 - **Media reopens on the web.** The web backend keeps unity-explorer's counts and delays: a
   failed URL source is reopened up to 5 times, 2, 4, 8, 16 and 32 s after each failure, the count
   restarts when the scene changes the source, and a source that gave up stays failed until the
@@ -1392,6 +1431,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 
 ## Deliberate choices that look like mistakes
 
+- **The imposter debug tint wraps boimp's shaders at runtime.** Explorer owns the requested
+  tile identity and sets the per-mesh color tag. Session-only forward wrappers delegate
+  sampling, lighting and depth to boimp, keeping its render and bake shaders general-purpose.
+  Turning the tint off restores the original shaders.
 - **Fog does not hide the loading edge.** The fog is the sky preset's: one exponential density
   (0.0005 per metre) and a colour by time of day, as the Unity client renders it. It does not
   thicken with a shorter scene load distance, so the edge of the loaded scenes shows through it,

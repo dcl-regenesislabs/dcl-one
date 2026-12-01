@@ -15,6 +15,7 @@ pub(crate) use catalyst_shared as shared;
 pub(crate) use dcl_http as http;
 
 pub mod catalogue;
+pub mod curations;
 pub mod graph;
 pub mod logs;
 pub mod names;

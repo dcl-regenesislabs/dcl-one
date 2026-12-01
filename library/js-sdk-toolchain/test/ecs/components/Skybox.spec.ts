@@ -1,4 +1,5 @@
-import { Engine, components, PBSkybox } from '../../../packages/@dcl/ecs/src'
+import type { PBSkybox } from '../../../packages/@dcl/ecs/src'
+import { Engine, components } from '../../../packages/@dcl/ecs/src'
 import { testComponentSerialization } from './assertion'
 
 describe('Generated Skybox ProtoBuf', () => {
@@ -141,7 +142,12 @@ describe('Generated Skybox ProtoBuf', () => {
       clouds: {
         opacity: undefined,
         speed: undefined,
-        color: { keys: [{ time: 0, color: { r: 1, g: 0.5, b: 0.2, a: 1 } }, { time: 1, color: { r: 0.2, g: 0.2, b: 0.4, a: 1 } }] }
+        color: {
+          keys: [
+            { time: 0, color: { r: 1, g: 0.5, b: 0.2, a: 1 } },
+            { time: 1, color: { r: 0.2, g: 0.2, b: 0.4, a: 1 } }
+          ]
+        }
       },
       stars: undefined
     })

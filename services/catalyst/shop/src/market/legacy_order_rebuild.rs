@@ -931,3 +931,14 @@ pub(crate) async fn run_rebuild(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn the_rebuild_recognizes_the_application_deadline() {
+        let error = tokio::time::timeout(std::time::Duration::ZERO, std::future::pending::<()>())
+            .await
+            .unwrap_err();
+        assert!(super::timed_out(&anyhow::Error::from(error)));
+    }
+}

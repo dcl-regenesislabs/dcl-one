@@ -247,6 +247,57 @@ describe('profile passport', () => {
     expect(screen.getAllByRole('img').some((i) => i.getAttribute('src') === 'https://x/body.png')).toBe(true)
   })
 
+  // The failure store behind the HUD's pictures is module state shared by URL: each test uses its own URLs.
+  describe('when the full-body snapshot fails to load', () => {
+    class FakeImage {
+      static probes: FakeImage[] = []
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      set src(_: string) {
+        FakeImage.probes.push(this)
+      }
+    }
+    const column = (container: HTMLElement): HTMLElement => container.querySelector('[data-passport-avatar]') as HTMLElement
+    const bodyIn = (root: HTMLElement, src: string): HTMLImageElement | null => root.querySelector(`img[src="${src}"]`)
+
+    it("should fall back to the user's 2D picture", () => {
+      const { container } = render(<ProfilePassport profile={{ ...profile, picture: 'https://x/face-a.png', bodyImage: 'https://x/body-a.png' }} onClose={vi.fn()} />)
+      fireEvent.error(bodyIn(column(container), 'https://x/body-a.png')!)
+      expect(bodyIn(column(container), 'https://x/body-a.png')).toBeNull()
+      expect(within(column(container)).getByRole('img', { name: 'kurd' })).toHaveAttribute('src', 'https://x/face-a.png')
+    })
+
+    it('should show the initial when the 2D picture fails too', () => {
+      const { container } = render(<ProfilePassport profile={{ ...profile, picture: 'https://x/face-b.png', bodyImage: 'https://x/body-b.png' }} onClose={vi.fn()} />)
+      fireEvent.error(bodyIn(column(container), 'https://x/body-b.png')!)
+      fireEvent.error(bodyIn(column(container), 'https://x/face-b.png')!)
+      expect(column(container).querySelector('img')).toBeNull()
+      expect(column(container)).toHaveTextContent('K')
+    })
+
+    it('should show the 2D picture for an empty snapshot URL', () => {
+      const { container } = render(<ProfilePassport profile={{ ...profile, picture: 'https://x/face-c.png', bodyImage: '' }} onClose={vi.fn()} />)
+      expect(within(column(container)).getByRole('img', { name: 'kurd' })).toHaveAttribute('src', 'https://x/face-c.png')
+    })
+
+    it('should put the snapshot back once a retry loads it', () => {
+      vi.useFakeTimers()
+      vi.stubGlobal('Image', FakeImage)
+      try {
+        FakeImage.probes = []
+        const { container } = render(<ProfilePassport profile={{ ...profile, picture: 'https://x/face-d.png', bodyImage: 'https://x/body-d.png' }} onClose={vi.fn()} />)
+        fireEvent.error(bodyIn(column(container), 'https://x/body-d.png')!)
+        expect(bodyIn(column(container), 'https://x/body-d.png')).toBeNull()
+        act(() => vi.advanceTimersByTime(60_000))
+        act(() => FakeImage.probes.shift()?.onload?.())
+        expect(bodyIn(column(container), 'https://x/body-d.png')).not.toBeNull()
+      } finally {
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+      }
+    })
+  })
+
   it('close button closes', async () => {
     const onClose = vi.fn()
     render(<ProfilePassport profile={profile} onClose={onClose} />)

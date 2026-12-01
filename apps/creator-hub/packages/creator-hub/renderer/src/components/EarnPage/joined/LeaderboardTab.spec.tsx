@@ -12,7 +12,7 @@ import { Worlds } from '/@/lib/worlds';
 import { TestProviders } from '../../../../tests/utils/TestProviders';
 import { createTestStore } from '../../../../tests/utils/testStore';
 import { watchFor } from '../../../../tests/utils/watchFor';
-import { CYCLES, LATEST_CLOSED, fail, leaderboard, ok } from './fixtures';
+import { CYCLES, LATEST_CLOSED, OLDEST_CLOSED, fail, leaderboard, ok } from './fixtures';
 import { LeaderboardTab } from './LeaderboardTab';
 import { SnapshotBanner } from './SnapshotBanner';
 
@@ -110,7 +110,7 @@ describe('LeaderboardTab', () => {
       expect(within(body).getAllByRole('row')).toHaveLength(20);
     });
 
-    it('should offer the closed cycles newest first, then All cycles', async () => {
+    it('should offer the closed cycles newest first', async () => {
       renderTab();
       await screen.findByText('Example Place 1');
 
@@ -119,24 +119,29 @@ describe('LeaderboardTab', () => {
       expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual([
         'Oct 16 - Oct 31, 2026',
         'Oct 1 - Oct 15, 2026',
-        'All cycles',
       ]);
     });
   });
 
-  describe('when All cycles is chosen', () => {
-    it('should load the aggregate under the all-cycles sentence', async () => {
+  describe('when the newest closed cycle has no published leaderboard yet', () => {
+    it('should neither offer nor load it, and default to the newest published one', async () => {
+      vi.mocked(api.getCycles).mockResolvedValue(
+        ok({
+          cycles: CYCLES.cycles.map(entry =>
+            entry.id === LATEST_CLOSED.id ? { ...entry, leaderboard_published_at: null } : entry,
+          ),
+        }),
+      );
       renderTab();
       await screen.findByText('Example Place 1');
 
-      await chooseCycle('All cycles');
+      fireEvent.click(screen.getByRole('combobox', { name: 'Cycle' }));
 
-      await waitFor(() => expect(api.getLeaderboard).toHaveBeenLastCalledWith('all'));
-      expect(
-        screen.getByRole('toolbar', {
-          name: 'The top 20 places with the highest payouts across all cycles',
-        }),
-      ).toBeTruthy();
+      expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual([
+        'Oct 1 - Oct 15, 2026',
+      ]);
+      expect(api.getLeaderboard).toHaveBeenCalledWith(OLDEST_CLOSED.id);
+      expect(api.getLeaderboard).not.toHaveBeenCalledWith(LATEST_CLOSED.id);
     });
   });
 
@@ -229,7 +234,7 @@ describe('LeaderboardTab', () => {
       } as any);
       vi.mocked(api.getLeaderboard).mockImplementation(async cycle => {
         const board = leaderboard(cycle, 2);
-        board.entries[1].place = { ...board.entries[1].place, base_position: '2,1' };
+        board.places[1].base_position = '2,1';
         return ok(board);
       });
       renderTab();
@@ -249,7 +254,7 @@ describe('LeaderboardTab', () => {
     it('should name the row and its Jump In by the location', async () => {
       vi.mocked(api.getLeaderboard).mockImplementation(async cycle => {
         const board = leaderboard(cycle, 1);
-        board.entries[0].place = { ...board.entries[0].place, title: null };
+        board.places[0].title = null;
         return ok(board);
       });
       renderTab();
@@ -260,28 +265,12 @@ describe('LeaderboardTab', () => {
 
   describe('when the cycle has no payouts', () => {
     it('should say so', async () => {
-      vi.mocked(api.getLeaderboard).mockImplementation(async cycle =>
-        ok(leaderboard(cycle ?? '', 0)),
-      );
+      vi.mocked(api.getLeaderboard).mockImplementation(async cycle => ok(leaderboard(cycle, 0)));
       renderTab();
 
       expect((await screen.findByRole('status')).textContent).toBe(
         'No payouts for this cycle yet.',
       );
-    });
-  });
-
-  describe('when the service answers with the cycle in another form', () => {
-    it.each([
-      ['a string id', '3'],
-      ['no id', null],
-    ])('should still show the board for %s', async (_, cycleId) => {
-      vi.mocked(api.getLeaderboard).mockImplementation(async cycle =>
-        ok({ ...leaderboard(cycle), cycle_id: cycleId as any }),
-      );
-      renderTab();
-
-      expect(await screen.findByText('Example Place 1')).toBeTruthy();
     });
   });
 
@@ -503,26 +492,27 @@ describe('LeaderboardTab', () => {
         .mock.calls.filter(([name]) => name === event)
         .map(([, properties]) => properties);
 
-    it.each([
-      ['Oct 1 - Oct 15, 2026', 1],
-      ['All cycles', 'all'],
-    ] as const)('should track choosing %s once', async (label, cycleId) => {
+    it('should track choosing a cycle once', async () => {
       renderTab();
       await screen.findByText('Example Place 1');
 
-      await chooseCycle(label);
+      await chooseCycle('Oct 1 - Oct 15, 2026');
 
       expect(tracked('Creator Fund Cycle Changed')).toEqual([
-        { tab: 'leaderboard', cycle_id: cycleId },
+        { tab: 'leaderboard', cycle_id: OLDEST_CLOSED.id },
       ]);
     });
 
-    it('should track a Jump In once with the rank and place id', async () => {
+    it('should track a Jump In once with the rank, the cycle and where the place is', async () => {
       renderTab();
 
       fireEvent.click(await screen.findByRole('button', { name: 'Jump In to Example Place 1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Jump In to Example World 2' }));
 
-      expect(tracked('Creator Fund Jump In')).toEqual([{ rank: 1, place_id: 'place-0' }]);
+      expect(tracked('Creator Fund Jump In')).toEqual([
+        { rank: 1, cycle_id: LATEST_CLOSED.id, location: '23,-14' },
+        { rank: 2, cycle_id: LATEST_CLOSED.id, location: 'example-world.dcl.eth' },
+      ]);
     });
   });
 });

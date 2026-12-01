@@ -123,7 +123,10 @@ describe('when the help center renders', () => {
           expect(part.left).toBeGreaterThanOrEqual(0)
           expect(part.right).toBeLessThanOrEqual(geometry.viewport)
         }
-      }
+      },
+      // The first width loads the page in the browser, which can take longer than the default under the suite's
+      // other builds.
+      30_000
     )
   })
 

@@ -736,6 +736,8 @@ export interface FriendsState {
   loading: boolean
   open: boolean
   toggle: () => void
+  /** Close the panel alone, leaving the chat and the other panels as they are (an outside press). */
+  close: () => void
   /* TODO: split domain data (queries) from commands — act/toggle don't belong in "State".
    Expose commands as an imperative service/context (like the popup service), not prop-drilled. (#18) */
   /** accept/reject/cancel/delete/block/unblock a user (guest-disabled in-engine). */
@@ -3493,6 +3495,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     settingsOpen || backpackOpen || communitiesOpen || mapOpen || placesOpen || eventsOpen || shopOpen || galleryOpen ||
     friendsOpen || profileOpen || notificationsOpen || emotesOpen || skyboxOpen
   const toggleFriends = useCallback(() => exclusive(setFriendsOpen), [exclusive])
+  const closeFriends = useCallback(() => setFriendsOpen(false), [])
   const loadSettings = useCallback(() => ensure('getSettings'), [ensure])
   const refreshSettings = useCallback(() => send('getSettings'), [send])
   // Re-read on every open: the engine changes settings itself (the DM privacy slot follows the
@@ -5657,6 +5660,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       loading: friendsData.loading,
       open: friendsOpen,
       toggle: toggleFriends,
+      close: closeFriends,
       act: friendAct,
       pending: friendPending,
       mutuals: mutualFriends,

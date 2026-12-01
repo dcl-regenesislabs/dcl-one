@@ -8689,7 +8689,7 @@ async fn direct_collection_readers_answer_after_both_catalogues_publish() {
 #[tokio::test]
 async fn a_creators_ranking_follows_the_sales_history() {
     let up = FakeGraph::new();
-    let Some((pool, state, polygon)) = owned_polygon_market(&up).await else {
+    let Some((pool, state, polygon)) = owned_market(&up).await else {
         return;
     };
     for i in 1..=10 {
@@ -8765,11 +8765,12 @@ async fn a_creators_ranking_follows_the_sales_history() {
 /// A ranking memoized from a later publication never answers an earlier
 /// snapshot: the memo is filed under each network's published height, so a
 /// snapshot that admits one sale ranks its own sales (below the floor) even
-/// after a request on the advanced publication filled the memo with six.
+/// after a request on the advanced publication filled the memo with six. And
+/// that late fill of the earlier snapshot never replaces the later ranking.
 #[tokio::test]
 async fn a_creators_ranking_never_reads_past_its_snapshots_publication() {
     let up = FakeGraph::new();
-    let Some((pool, state, polygon)) = owned_polygon_market(&up).await else {
+    let Some((pool, state, polygon)) = owned_market(&up).await else {
         return;
     };
     for i in 1..=10 {
@@ -8825,6 +8826,219 @@ async fn a_creators_ranking_never_reads_past_its_snapshots_publication() {
         "one sale in the snapshot's publication, below the floor: {ranked:?}"
     );
     drop(held);
+    let (status, warm) = get(market_router(state.clone()), "/v3/catalog/creators?days=30").await;
+    assert_eq!(status, StatusCode::OK, "{warm}");
+    assert_eq!(
+        warm["data"][0]["sales"], 6,
+        "the later ranking stands: {warm}"
+    );
+    drop(state);
+    pool.close().await;
+}
+
+/// [`owned_polygon_market`] with Ethereum's catalogue owned by the
+/// collections index too: every network projection-owned, as on mainnet, so
+/// a creators ranking is shared ([`super::shop::top_creators`]).
+async fn owned_market(up: &Arc<FakeGraph>) -> Option<(PgPool, SharedState, String)> {
+    let (pool, state, polygon) = owned_polygon_market(up).await?;
+    super::catalogue::owning::own(&pool, "ethereum", 1, 100, 0).await;
+    Some((pool, state, polygon))
+}
+
+/// [`owned_market`] with one creator more than the creators route's largest
+/// page, each of ten approved Polygon items on a collection of its own:
+/// creator `n` sold its item `0` five times a minute ago for `n + 1` MANA
+/// each, so the creators rank by `n`, highest first. Returns them in that
+/// order with their collections.
+async fn ranked_creators_market(
+    up: &Arc<FakeGraph>,
+) -> Option<(PgPool, SharedState, Vec<(String, String)>)> {
+    let (pool, state, _) = owned_market(up).await?;
+    let t = tag();
+    let now_s = chrono::Utc::now().timestamp();
+    let mut creators = Vec::new();
+    for n in 0..=super::shop::TOP_CREATORS_MAX_LIMIT {
+        let creator = format!("0x{:040x}", 0xc000 + n);
+        let contract = contract_of(&t, u8::try_from(n).unwrap());
+        for item in 0..10 {
+            seed_item_row(&pool, &contract, &item.to_string(), &creator).await;
+        }
+        let price = format!("{}000000000000000000", n + 1);
+        for k in 0..5 {
+            // All in block 2, within the publication, each its own log.
+            let log = i32::try_from(n * 5 + k).unwrap();
+            let mut sale = signal_sale(
+                super::chain_walk::ChainNet::Matic,
+                2,
+                now_s - 60,
+                "store",
+                &contract,
+                "0",
+                &price,
+            );
+            sale.log = log;
+            sale.token_id = Some(format!("2{log:03}"));
+            super::sale_fold::test_support::insert(&pool, &sale).await;
+        }
+        creators.push((creator, contract));
+    }
+    sqlx::query("UPDATE shop.items SET search_is_collection_approved = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    creators.reverse();
+    Some((pool, state, creators))
+}
+
+/// The creators ranking's window reads on this test's thread.
+fn creators_window_reads() -> usize {
+    super::shop::CREATORS_WINDOW_READS.with(std::cell::Cell::get)
+}
+
+/// `/v3/catalog/creators?days=30&first={first}`'s creators, in order.
+async fn creators_page(state: &SharedState, first: usize) -> Vec<String> {
+    let uri = format!("/v3/catalog/creators?days=30&first={first}");
+    let (status, body) = get(market_router(state.clone()), &uri).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Creators rankings that differ only in `first` share one ranking: one read
+/// of the window answers every page size, each a prefix of the route's
+/// largest page, which the ranking keeps whole.
+#[tokio::test]
+async fn creators_rankings_that_differ_in_first_share_one_read() {
+    let up = FakeGraph::new();
+    let Some((pool, state, creators)) = ranked_creators_market(&up).await else {
+        return;
+    };
+    let ids: Vec<String> = creators.into_iter().map(|(id, _)| id).collect();
+    let before = creators_window_reads();
+    assert_eq!(creators_page(&state, 10).await, ids[..10]);
+    assert_eq!(
+        creators_page(&state, 60).await,
+        ids[..60],
+        "the largest page, whole"
+    );
+    assert_eq!(creators_page(&state, 1).await, ids[..1]);
+    assert_eq!(creators_window_reads() - before, 1, "one window read");
+    drop(state);
+    pool.close().await;
+}
+
+/// Concurrent cold requests with different `first` join one fill: while the
+/// first to miss waits on its window read, none of them answers, and then
+/// all of them answer from that one read.
+#[tokio::test]
+async fn concurrent_cold_creators_requests_read_the_window_once() {
+    let up = FakeGraph::new();
+    let Some((pool, state, creators)) = ranked_creators_market(&up).await else {
+        return;
+    };
+    let ids: Vec<String> = creators.into_iter().map(|(id, _)| id).collect();
+    let before = creators_window_reads();
+    let lock = hold_sales_reads(&pool).await;
+    let requests: Vec<_> = [5, 10, 15, 20, 30, 40, 50, 60]
+        .into_iter()
+        .map(|first| {
+            let state = state.clone();
+            (
+                first,
+                tokio::spawn(async move { creators_page(&state, first).await }),
+            )
+        })
+        .collect();
+    until_a_sales_read_waits(&pool).await;
+    assert!(
+        requests.iter().all(|(_, request)| !request.is_finished()),
+        "no request answers before the window is read"
+    );
+    lock.rollback().await.unwrap();
+    for (first, request) in requests {
+        assert_eq!(request.await.unwrap(), ids[..first], "first={first}");
+    }
+    assert_eq!(creators_window_reads() - before, 1, "one window read");
+    drop(state);
+    pool.close().await;
+}
+
+/// A catalogue the mirrors serve is ranked per request. A mirror commits its
+/// pages one by one under a copy that names only its completed passes, so a
+/// page committed between two requests leaves the copy unchanged. With
+/// Polygon handed back to the mirrors, a page that gives the leader's items
+/// to another creator is ranked by the next request, whatever its `first`.
+#[tokio::test]
+async fn a_mirror_served_creators_ranking_is_ranked_per_request() {
+    let up = FakeGraph::new();
+    let Some((pool, state, creators)) = ranked_creators_market(&up).await else {
+        return;
+    };
+    sqlx::query("DELETE FROM shop.collection_projection WHERE network = 'matic'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (leader, contract) = creators[0].clone();
+    let before = creators_window_reads();
+    assert_eq!(creators_page(&state, 10).await[0], leader);
+    let heir = "0x00000000000000000000000000000000000000c2";
+    let page: Vec<Value> = (0..10)
+        .map(|id| {
+            let mut item =
+                mirrors::items::fixture(&contract, &id.to_string(), "wearable_v2", "Hat");
+            item["creator"] = json!(heir);
+            item
+        })
+        .collect();
+    assert_eq!(
+        mirrors::items::upsert(&pool, super::graph::Network::Matic, 137, false, &page)
+            .await
+            .unwrap(),
+        10
+    );
+    assert_eq!(creators_page(&state, 10).await[0], heir, "the same first");
+    assert_eq!(creators_page(&state, 30).await[0], heir);
+    assert_eq!(creators_window_reads() - before, 3, "a read per request");
+    drop(state);
+    pool.close().await;
+}
+
+/// A projection that republishes the catalogue gives a new copy: the
+/// leader's items move to another creator in the transaction that raises
+/// Polygon's projection generation at the same height, as a same-height
+/// repair does, and the next request ranks the new attribution.
+#[tokio::test]
+async fn a_catalogue_republish_is_a_new_creators_copy() {
+    let up = FakeGraph::new();
+    let Some((pool, state, creators)) = ranked_creators_market(&up).await else {
+        return;
+    };
+    let (leader, contract) = creators[0].clone();
+    let before = creators_window_reads();
+    assert_eq!(creators_page(&state, 10).await[0], leader);
+    let heir = "0x00000000000000000000000000000000000000c2";
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE shop.items SET creator = $1 WHERE network = 'matic' AND contract_address = $2",
+    )
+    .bind(heir)
+    .bind(&contract)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE shop.collection_projection SET generation = generation + 1 WHERE network = 'matic'",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(creators_page(&state, 10).await[0], heir);
+    assert_eq!(creators_window_reads() - before, 2, "the new copy is read");
     drop(state);
     pool.close().await;
 }

@@ -11,7 +11,7 @@ use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
 use dcl_types::{CommsMessageType, MAX_TOPIC_MESSAGE_BYTES};
 
 use crate::{
-    scene_messages::{SceneBinaryBus, SceneMessageTraffic, SceneStringBus},
+    scene_messages::{deliver_to_first_open, SceneBinaryBus, SceneMessageTraffic, SceneStringBus},
     scene_rooms::SceneRooms,
     SceneRoom,
 };
@@ -134,13 +134,15 @@ impl SceneTopicRouter<'_, '_> {
         // the type byte, already taken off, counts toward the limit
         let delivered_to = (payload.len() < MAX_TOPIC_MESSAGE_BYTES)
             .then(|| {
-                self.inboxes
-                    .iter()
-                    .find(|(_, inbox)| inbox.hash == scene_hash && !inbox.sender.is_closed())
+                deliver_to_first_open(
+                    self.inboxes
+                        .iter()
+                        .map(|(scene, inbox)| (scene, inbox.hash.as_str(), &inbox.sender)),
+                    scene_hash,
+                    (sender, payload),
+                )
             })
-            .flatten()
-            .filter(|(_, inbox)| inbox.sender.send((sender, payload)).is_ok())
-            .map(|(scene, _)| scene);
+            .flatten();
         if delivered_to.is_none() {
             self.traffic.receive_dropped += 1;
         }

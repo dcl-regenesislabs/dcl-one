@@ -38,7 +38,9 @@ use dcl_types::{
 
 use crate::{
     chat_reaction::{canonical_message_id, received_emoji, ChatReactionEvent},
-    scene_messages::{SceneBinaryBus, SceneMessagesDelivered, SceneStringBus},
+    scene_messages::{
+        deliver_to_first_open, SceneBinaryBus, SceneMessagesDelivered, SceneStringBus,
+    },
     scene_rooms::SceneRooms,
     scene_topics::SceneTopicRouter,
     Transport, TransportType,
@@ -435,7 +437,7 @@ impl GlobalCrdtState {
 
     /// Get a clone of the current CRDT store (with position data localized for the given
     /// scene origin) and a channel from which future updates can be received.
-    pub fn subscribe(
+    pub(crate) fn subscribe(
         &self,
         scene_origin: bevy::prelude::Vec3,
     ) -> (CrdtStore, broadcast::Receiver<GlobalCrdtStateUpdate>) {
@@ -1519,28 +1521,24 @@ impl SceneMessageBus<'_, '_> {
         );
 
         let delivered_to = match comms_type {
-            CommsMessageType::String => self
-                .string_buses
-                .iter()
-                .find(|(_, bus)| bus.hash == scene.scene_id && !bus.sender.is_closed())
-                .filter(|(_, bus)| {
-                    bus.sender
-                        .send(
-                            json!({
-                                "message": String::from_utf8(scene.data).unwrap_or_default(),
-                                "sender": address,
-                            })
-                            .to_string(),
-                        )
-                        .is_ok()
+            CommsMessageType::String => deliver_to_first_open(
+                self.string_buses
+                    .iter()
+                    .map(|(root, bus)| (root, bus.hash.as_str(), &bus.sender)),
+                &scene.scene_id,
+                json!({
+                    "message": String::from_utf8(scene.data).unwrap_or_default(),
+                    "sender": address,
                 })
-                .map(|(root, _)| root),
-            CommsMessageType::Binary => self
-                .binary_buses
-                .iter()
-                .find(|(_, bus)| bus.hash == scene.scene_id && !bus.sender.is_closed())
-                .filter(|(_, bus)| bus.sender.send((address, scene.data)).is_ok())
-                .map(|(root, _)| root),
+                .to_string(),
+            ),
+            CommsMessageType::Binary => deliver_to_first_open(
+                self.binary_buses
+                    .iter()
+                    .map(|(root, bus)| (root, bus.hash.as_str(), &bus.sender)),
+                &scene.scene_id,
+                (address, scene.data),
+            ),
             CommsMessageType::CommsData => {
                 self.scene_topics
                     .deliver(&scene.scene_id, address, scene.data)

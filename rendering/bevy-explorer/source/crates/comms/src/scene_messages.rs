@@ -39,6 +39,21 @@ pub(crate) struct SceneBinaryBus {
     pub(crate) sender: RpcStreamSender<(String, Vec<u8>)>,
 }
 
+/// Sends `message` to the first queue in `queues` (scene root, scene hash, sender) whose hash is
+/// `hash` and whose receiver is open; returns that scene root, or `None` when no such queue
+/// takes it.
+pub(crate) fn deliver_to_first_open<'a, T: serde::Serialize + 'a>(
+    queues: impl IntoIterator<Item = (Entity, &'a str, &'a RpcStreamSender<T>)>,
+    hash: &str,
+    message: T,
+) -> Option<Entity> {
+    queues
+        .into_iter()
+        .find(|(_, queue_hash, sender)| *queue_hash == hash && !sender.is_closed())
+        .filter(|(_, _, sender)| sender.send(message).is_ok())
+        .map(|(root, _, _)| root)
+}
+
 impl SceneMessageTraffic {
     /// Topic publishes (sent, dropped).
     pub fn publishes(&self) -> (u64, u64) {

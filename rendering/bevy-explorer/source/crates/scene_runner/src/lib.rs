@@ -1563,15 +1563,16 @@ mod player_scenes_tests {
         ));
         let mut crdt = GlobalCrdtState::new(None);
         // a scene host's subscription: without one nothing is sent
-        let (_, _host) = crdt.subscribe(Vec3::ZERO);
-        for _ in 0..GLOBAL_UPDATE_BACKLOG_DUE - 1 {
+        let (_, _host) = crdt.subscribe_with_time_and_fov(Vec3::ZERO, TimeOfDay::default(), None);
+        while crdt.sent() < GLOBAL_UPDATE_BACKLOG_DUE - 1 {
             crdt.update_time(TimeOfDay::default());
         }
         let crdt = world.spawn(crdt).id();
         // another context's updates go to other hosts: they make no scene of this one due
         let mut other = GlobalCrdtState::new(None);
-        let (_, _other_host) = other.subscribe(Vec3::ZERO);
-        for _ in 0..GLOBAL_UPDATE_BACKLOG_DUE {
+        let (_, _other_host) =
+            other.subscribe_with_time_and_fov(Vec3::ZERO, TimeOfDay::default(), None);
+        while other.sent() < GLOBAL_UPDATE_BACKLOG_DUE {
             other.update_time(TimeOfDay::default());
         }
         world.spawn(other);

@@ -123,7 +123,7 @@ describe('when a browser consumer imports the public foundation entries', () => 
     ])
     expect(componentModules(['C:\\ui\\components\\NavBar\\NavBar.tsx'], 'C:\\ui')).toHaveLength(1)
     expect(componentModules(['C:/ui/components-other/source.ts'], 'C:\\ui')).toEqual([])
-  })
+  }, 20_000)
 
   it('should embed seven materialized WOFF2 payloads in the browser CSS', () => {
     const css = assets

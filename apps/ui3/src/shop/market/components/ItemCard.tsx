@@ -15,7 +15,6 @@ import { categoryIcon } from "../../discovery/lib/itemIcons";
 import { shopPath } from "../../routes";
 import type { FavoriteItem } from "@shop/market/lib/catalog";
 import "../../discovery/components/assetcard.css";
-import "../../discovery/components/pricetag.css";
 import "../pages/shopfavorites.css";
 
 function itemPrice(item: Pick<FavoriteItem, "isOnSale" | "priceCredits">) {

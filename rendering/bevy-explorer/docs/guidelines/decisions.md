@@ -1300,16 +1300,19 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   reads the depth buffer and, where the view has depth of field's transparent focus texture, the
   transparent coverage in it. A view without that texture (every MSAA view) is hidden only by
   opaque geometry, not by imposters. The flare is off while a scene hides the sun and moon discs.
-- **Graphics presets set fewer settings than Unity's, and four differently.** Low, Medium and High
+- **Graphics presets set fewer settings than Unity's, and some differently.** Low, Medium and High
   carry Unity's values for the frame rate, VSync, render scale, avatar outline, jiggle bones, sun
   shadow quality, the Low and High shadow distances and scene lights; Medium is the default and
   the one every saved config migrates to, except jiggle bones, which stay off by default (see the
-  spring bones ADR). Anti-aliasing and depth of field differ (next entry). Every preset keeps
+  spring bones ADR), and the scene loading rings, which generation 7 keeps and may raise: an old
+  load distance becomes the widest live ring whose reach along the axes fits inside it, at most
+  3, so that config reads as Custom. Anti-aliasing and depth of field differ (next entry). Every preset keeps
   bloom on, as Unity's Medium and High do; Unity turns bloom off on
   Low. Medium's sun shadow distance is 20 m, not 60 m: Medium
   has one cascade (above), which stops at 40 m, and at 20 m its texels are half as large as at
-  40 m. The presets leave out Unity's scene distance (in parcels, where far scenes load as
-  LODs; here imposters draw them and the load distance stays the player's), the landscape
+  40 m. Each preset also sets the four scene loading rings and Distant Scene Rendering (the
+  scene streaming ADR has the table) in place of Unity's single scene distance. The presets
+  leave out the landscape
   distance (read only at startup; its default is Medium's 1000 m), current-scene streams and
   HDR (always on). The preset is not stored: the HUD reads it off the settings, and any
   difference shows as Custom.

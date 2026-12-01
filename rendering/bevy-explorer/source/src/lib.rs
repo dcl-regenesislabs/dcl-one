@@ -274,10 +274,10 @@ pub struct DecentralandArguments {
     /// VSync (default on): caps the frame rate at the monitor's refresh rate, `--fps` still applies
     #[arg(long, value_name = "true|false", help_heading = SETTINGS)]
     pub vsync: Option<bool>,
-    /// Scene load distance in meters (default 100). Also `/scene_distance`
+    /// Scene load distance in meters for this run (default 10). Also `/scene_distance`
     #[arg(long = "distance", value_name = "m", help_heading = SETTINGS)]
     pub scene_load_distance: Option<f32>,
-    /// Extra distance before scenes are unloaded
+    /// Extra distance before scenes are unloaded, for this run
     #[arg(long = "unload", value_name = "m", help_heading = SETTINGS)]
     pub scene_unload_extra_distance: Option<f32>,
     /// Imposter distances
@@ -510,40 +510,43 @@ impl DecentralandApp {
             .insert_resource(LandscapeDistance::from_config(
                 decentraland_app_config.app_config.landscape_distance,
             ))
-            .insert_resource(SceneLoadDistance {
-                load: if decentraland_app_config.arguments.launch.preview {
+            .insert_resource({
+                let load = if decentraland_app_config.arguments.launch.preview {
                     1.0
                 } else {
-                    decentraland_app_config.app_config.scene_load_distance
-                },
-                unload: if decentraland_app_config.arguments.launch.preview {
-                    0.0
-                } else {
+                    // --distance and --unload last for this run: they are never written to the
+                    // saved config, which no setting could put back
                     decentraland_app_config
-                        .app_config
-                        .scene_unload_extra_distance
-                },
-                load_imposter: if decentraland_app_config.arguments.launch.preview {
-                    // preview renders no imposters; a far distance keeps the fog off the scene
-                    99999.0
-                } else {
-                    decentraland_app_config
-                        .app_config
-                        .scene_imposter_distances
-                        .last()
-                        .map(|last| {
-                            // actual distance we need is last + diagonal of the largest mip size
-                            let mip_size = (1
-                                << (decentraland_app_config
+                        .arguments
+                        .scene_load_distance
+                        .unwrap_or(decentraland_app_config.app_config.scene_load_distance)
+                };
+                let mut distance = SceneLoadDistance {
+                    load,
+                    unload: if decentraland_app_config.arguments.launch.preview {
+                        0.0
+                    } else {
+                        decentraland_app_config
+                            .arguments
+                            .scene_unload_extra_distance
+                            .unwrap_or(
+                                decentraland_app_config
                                     .app_config
-                                    .scene_imposter_distances
-                                    .len()
-                                    - 1)) as f32
-                                * 16.0;
-                            last + (2.0 * mip_size * mip_size).sqrt()
-                        })
-                        .unwrap_or(0.0)
-                },
+                                    .scene_unload_extra_distance,
+                            )
+                    },
+                    load_imposter: if decentraland_app_config.arguments.launch.preview {
+                        // preview renders no imposters; a far distance keeps the fog off the
+                        // scene
+                        99999.0
+                    } else {
+                        decentraland_app_config.app_config.imposter_range()
+                    },
+                    ring: 0.0,
+                    stand_ins: true,
+                };
+                distance.set_ring(&decentraland_app_config.app_config);
+                distance
             })
             // the host page's analytics session (web), else one per engine run
             .insert_resource(SegmentConfig::new(
@@ -961,12 +964,6 @@ fn update_app_config_from_arguments(
     base_app_config
         .scene_threads
         .replace_if_some(arguments.scene_threads);
-    base_app_config
-        .scene_load_distance
-        .replace_if_some(arguments.scene_load_distance);
-    base_app_config
-        .scene_unload_extra_distance
-        .replace_if_some(arguments.scene_unload_extra_distance);
     base_app_config
         .scene_imposter_bake
         .replace_if_some(arguments.scene_imposter_bake);

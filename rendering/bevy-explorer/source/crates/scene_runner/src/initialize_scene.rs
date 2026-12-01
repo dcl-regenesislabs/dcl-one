@@ -864,7 +864,7 @@ pub enum PortableKind {
     /// A launch-time (`--portables`), console or server-hosted portable. A `pinned` one is the
     /// engine's own: never killable by a scene, hidden from `getPortableExperiencesLoaded` and
     /// from the player's list, and never paused by a scene's toggle. Every one is pinned but the
-    /// launch portables a link or a flag names, which are the player's like a scene's.
+    /// launch portables a link or `--portables` names, which are the player's like a scene's.
     Startup { pinned: bool },
     /// The scene of an equipped (or previewed, or console-run) smart wearable. `pid` is the
     /// wearable urn and the scene hash is `{wearable collection}-sw-{shape}`; `location` is the

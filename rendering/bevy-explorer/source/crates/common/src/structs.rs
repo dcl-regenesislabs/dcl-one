@@ -2513,9 +2513,10 @@ pub struct WorldHold;
 pub struct StartupScene {
     pub source: String,
     pub super_user: bool,
-    /// The engine's own scene, the ui scene or a portable of the set the build ships or the
-    /// default set: out of the player's portables list, never stopped by a scene or the console,
-    /// never paused by a scene's toggle. A portable a link or a flag names is not.
+    /// The engine's own scene, the ui scene, a portable of the set the build ships or the default
+    /// set, or one the global portables flag lists: out of the player's portables list, never
+    /// stopped by a scene or the console, never paused by a scene's toggle. A portable a link or
+    /// `--portables` names is not.
     pub pinned: bool,
     pub preview: bool,
     pub hot_reload: Option<tokio::sync::mpsc::UnboundedSender<PreviewCommand>>,

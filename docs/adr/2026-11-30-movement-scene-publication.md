@@ -63,11 +63,13 @@ world (`DEFAULT_PORTABLES`), for hosts that ship no export.
 
 An explicit `--portables` / `?portables=` still replaces the default, so a scene under development
 is tried with its preview server as before; an empty one runs no portable, on web as natively.
-Only the engine's own scenes, the bundled scene's source or the world `movecontroller.dcl.eth`,
-are pinned, whichever list names them: out of the player's portables list and
-`getPortableExperiencesLoaded`, never stopped by a scene or `/stop_portable`, never paused by a
-scene's `portableExperiences` toggle. A link that adds a portable to the movement scene keeps the
-movement scene pinned. Any other scene a given set names runs as the player's portable, listed,
+Only the engine's own scenes are pinned: the bundled scene's source or the world
+`movecontroller.dcl.eth`, whichever list names them, and the worlds the
+`alfa-global-portable-experiences` feature flag adds. They stay out of the player's portables
+list and `getPortableExperiencesLoaded`, are never stopped by a scene or `/stop_portable`, and are
+never paused by a scene's `portableExperiences` toggle. A link that adds a portable to the
+movement scene keeps the movement scene pinned. Any other scene a given set names runs as the
+player's portable, listed,
 stoppable and paused like a scene's, whatever its realm is called, so a link cannot start a scene
 the player neither sees nor stops. Every startup portable, given or not, keeps the startup retries
 and lookup deadline, which a preview server started beside the client needs; the ui scene (the

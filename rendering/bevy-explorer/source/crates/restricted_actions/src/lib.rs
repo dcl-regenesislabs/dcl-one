@@ -2811,10 +2811,17 @@ pub fn add_flagged_portables(
             continue;
         }
         info!("adding the flagged global portable {source}");
-        startup_scenes.scenes.push(StartupScene {
-            flagged: true,
-            ..StartupScene::new(source, false, false)
-        });
+        startup_scenes.scenes.push(flagged_startup_scene(source));
+    }
+}
+
+/// A world the global portables flag lists: the engine's pick, so pinned like its own startup
+/// scenes, with their lookup limit and retries.
+fn flagged_startup_scene(source: String) -> StartupScene {
+    StartupScene {
+        pinned: true,
+        flagged: true,
+        ..StartupScene::new(source, false, false)
     }
 }
 
@@ -3644,7 +3651,7 @@ mod kill_portable_tests {
 
     /// The scene the player stands in asks to kill `portable` by its ENS name. Returns the answer
     /// it gets at once (none while a permission is pending) and whether the portable was stopped.
-    fn kill_from_the_players_scene(portable: PortableSource) -> (Option<bool>, bool) {
+    pub(super) fn kill_from_the_players_scene(portable: PortableSource) -> (Option<bool>, bool) {
         let mut app = App::new();
         app.add_event::<RpcCallEvent>()
             .add_event::<PermissionUsed>()
@@ -3720,7 +3727,7 @@ mod kill_portable_tests {
         (answer.try_recv().ok(), stopped)
     }
 
-    fn with_ens(ens: &str, source: PortableSource) -> PortableSource {
+    pub(super) fn with_ens(ens: &str, source: PortableSource) -> PortableSource {
         PortableSource {
             ens: Some(ens.to_owned()),
             ..source
@@ -3988,7 +3995,7 @@ mod startup_scene_tests {
         )
     }
 
-    /// The engine pins only its own startup scenes: a portable a link or a flag names
+    /// The engine pins only its own startup scenes: a portable a link or `--portables` names
     /// (`?portables=`) loads as the player's, listed and stoppable.
     #[test]
     fn only_the_engines_own_startup_scene_is_pinned() {
@@ -4004,6 +4011,44 @@ mod startup_scene_tests {
         };
         assert_eq!(pinned(true), Some((true, true)));
         assert_eq!(pinned(false), Some((true, false)));
+    }
+
+    /// A world the global portables flag lists is the engine's pick: it loads pinned, out of the
+    /// player's list and refused to a scene's kill, with the lookup limit and retries of the other
+    /// startup portables.
+    #[test]
+    fn a_flagged_global_portable_is_pinned() {
+        use super::kill_portable_tests::{kill_from_the_players_scene, with_ens};
+
+        let (url, requests) = worlds_server(About::FailsFirst(1));
+        let flagged = flagged_startup_scene(url.clone());
+        assert_eq!(
+            flagged.lookup_timeout,
+            StartupScene::new(url.clone(), false, false).lookup_timeout
+        );
+        let mut app = startup_app(url, 0, false);
+        app.world_mut().resource_mut::<StartupScenes>().scenes[0] = StartupScene {
+            lookup_timeout: Some(Duration::from_secs(60)),
+            ..flagged
+        };
+        settle(&mut app);
+        assert_eq!(requests.about.load(Ordering::SeqCst), 2);
+        let source = app
+            .world_mut()
+            .resource_mut::<PortableScenes>()
+            .remove("bafymovement")
+            .unwrap();
+        assert_eq!(
+            (
+                source.is_startup(),
+                scene_runner::portables::is_listed(&source, false)
+            ),
+            (true, false)
+        );
+        assert_eq!(
+            kill_from_the_players_scene(with_ens("globalpx.dcl.eth", source)),
+            (Some(false), false)
+        );
     }
 
     /// A worlds server that fails at start does not cost the session its movement scene.

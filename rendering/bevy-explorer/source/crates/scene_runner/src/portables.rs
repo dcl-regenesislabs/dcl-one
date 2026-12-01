@@ -103,7 +103,8 @@ mod tests {
         assert!(!blocked(startup));
     }
 
-    /// A startup portable a link or a flag names, not the engine's own, pauses like a scene's.
+    /// A startup portable a link or `--portables` names, not the engine's own, pauses like a
+    /// scene's.
     #[test]
     fn disabled_portable_experiences_block_a_startup_portable_the_engine_did_not_pick() {
         let mut world = World::new();

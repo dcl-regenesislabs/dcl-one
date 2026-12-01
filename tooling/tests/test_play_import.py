@@ -746,16 +746,19 @@ class PlayImportTests(unittest.TestCase):
         self.assertIn(f'http://sites:5212/play/bridge-scene/static/{entity}', requested)
         self.assertIn('http://sites:5212/play/movement-scene/static/MovementScene/about', requested)
         self.assertIn(f'http://sites:5212/play/movement-scene/static/{movement}', requested)
-        # A realm other than the one built, or content elsewhere, fails the smoke.
+        # A realm other than the one built, or a scene other than the one built behind it, fails the smoke.
         about = 'http://sites:5212/play/movement-scene/static/MovementScene/about'
-        built = responses[about]
-        for broken, message in ((json.dumps({'configurations': {'scenesUrn': [
-                                    f'urn:decentraland:entity:{movement}?=&baseUrl=../']}, 'other': 1}).encode(),
-                                 'bundled movement scene'),):
-            with self.subTest(broken=broken), self.assertRaisesRegex(AssertionError, message):
-                responses[about] = broken
+        scene = f'http://sites:5212/play/movement-scene/static/{movement}'
+        built = {url: responses[url] for url in (about, scene)}
+        for url, broken, message in (
+                (about, json.dumps({'configurations': {'scenesUrn': [
+                    f'urn:decentraland:entity:{movement}?=&baseUrl=../']}, 'other': 1}).encode(), 'bundled movement scene'),
+                (scene, b'{"content": [{"file": "bin/game.js"}]}', 'not the compiled bundle')):
+            with self.subTest(url=url), self.assertRaisesRegex(AssertionError, message):
+                responses.update(built)
+                responses[url] = broken
                 run()
-        responses[about] = built
+        responses.update(built)
         self.assertIn(f'Sites serves verified Bevy producer {SHA}', output.getvalue())
         self.assertIn('Image smoke passed:', output.getvalue())
 

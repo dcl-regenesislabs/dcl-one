@@ -2235,8 +2235,10 @@ pub struct StartupScene {
     pub attempt: StartupAttempt,
     /// How long an attempt may take to resolve the source (its server's `/about`, and the server's
     /// active entities when that names no scene): a server that takes the request and never
-    /// answers would otherwise hold the scene, and the world behind it, for good.
-    pub lookup_timeout: std::time::Duration,
+    /// answers would otherwise hold the scene, and the world behind it, for good. `None` for a
+    /// super-user scene (the HUD's ui scene), which has one attempt with no limit: a slow server
+    /// delays the HUD rather than losing it until a reload.
+    pub lookup_timeout: Option<std::time::Duration>,
 }
 
 impl StartupScene {
@@ -2249,7 +2251,7 @@ impl StartupScene {
             hot_reload: None,
             hash: None,
             attempt: default(),
-            lookup_timeout: std::time::Duration::from_secs(5),
+            lookup_timeout: (!super_user).then_some(std::time::Duration::from_secs(5)),
         }
     }
 

@@ -2723,9 +2723,10 @@ fn handle_entity_definition(
     })
 }
 
-/// Attempts at loading a startup scene, from resolving its source to loading its content, before
-/// it is given up: a server or CDN that fails once does not leave the session without its movement
-/// scene.
+/// Attempts at loading a startup portable, from resolving its source to loading its content,
+/// before it is given up: a server or CDN that fails once does not leave the session without its
+/// movement scene. A super-user scene (the HUD's ui scene) has one, with no lookup limit
+/// ([`StartupScene::lookup_timeout`]).
 const STARTUP_SCENE_ATTEMPTS: u32 = 3;
 /// The pause after a failed attempt, times the attempts made so far.
 const STARTUP_SCENE_RETRY_SECS: f64 = 1.0;
@@ -2737,6 +2738,10 @@ fn startup_scene_attempt_failed(
     error: &str,
     now: f64,
 ) -> StartupAttempt {
+    if scene.super_user {
+        error!("failed to load startup scene {}: {error}", scene.source);
+        return StartupAttempt::Failed;
+    }
     if n < STARTUP_SCENE_ATTEMPTS {
         let pause = STARTUP_SCENE_RETRY_SECS * f64::from(n);
         warn!(
@@ -2799,7 +2804,9 @@ pub fn process_startup_scenes(
                             ens: source.ens,
                         })
                     }),
-                    until: now + scene.lookup_timeout.as_secs_f64(),
+                    until: scene
+                        .lookup_timeout
+                        .map_or(f64::INFINITY, |timeout| now + timeout.as_secs_f64()),
                 }
             }
             StartupAttempt::Resolving {
@@ -2811,7 +2818,10 @@ pub fn process_startup_scenes(
                 None if now >= until => startup_scene_attempt_failed(
                     scene,
                     n,
-                    &format!("no answer in {:?}", scene.lookup_timeout),
+                    &format!(
+                        "no answer in {:?}",
+                        scene.lookup_timeout.unwrap_or_default()
+                    ),
                     now,
                 ),
                 None => StartupAttempt::Resolving { n, lookup, until },
@@ -3852,7 +3862,7 @@ mod startup_scene_tests {
             .add_event::<PreviewCommand>()
             .insert_resource(StartupScenes {
                 scenes: vec![StartupScene {
-                    lookup_timeout: Duration::from_secs(60),
+                    lookup_timeout: Some(Duration::from_secs(60)),
                     ..StartupScene::new(source, false, preview)
                 }],
             })
@@ -3966,7 +3976,7 @@ mod startup_scene_tests {
         let (url, _) = worlds_server(About::Hangs);
         let mut app = startup_app(url, 0, false);
         app.world_mut().resource_mut::<StartupScenes>().scenes[0].lookup_timeout =
-            Duration::from_secs(1);
+            Some(Duration::from_secs(1));
         settle(&mut app);
         assert_eq!(outcome(&app), (None, true, vec![], 0));
     }
@@ -4048,6 +4058,42 @@ mod startup_scene_tests {
                 .and_then(|source| source.ens.as_deref()),
             Some("MovementScene")
         );
+    }
+
+    /// The ui scene, a super-user scene (the HUD's bridge scene), keeps the one lookup with no
+    /// limit it always had: a slow server delays the HUD rather than losing it until a reload.
+    #[test]
+    fn a_super_user_startup_scene_waits_for_its_one_lookup() {
+        let super_user = |url: String| {
+            let mut app = startup_app(url.clone(), 0, false);
+            app.world_mut().resource_mut::<StartupScenes>().scenes[0] =
+                StartupScene::new(url, true, false);
+            app
+        };
+        let (url, requests) = worlds_server(About::Hangs);
+        let mut app = super_user(url);
+        // 25 s by the engine's clock: past three 5 s lookups and their pauses
+        for _ in 0..250 {
+            app.update();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let scene = &app.world().resource::<StartupScenes>().scenes[0];
+        // still on its first lookup, not given up
+        assert_eq!(
+            (
+                matches!(scene.attempt, StartupAttempt::Resolving { n: 1, .. }),
+                scene.failed(),
+                requests.about.load(Ordering::SeqCst)
+            ),
+            (true, false, 1)
+        );
+
+        // nor is one that fails tried again
+        let (url, requests) = worlds_server(About::FailsFirst(1));
+        let mut app = super_user(url);
+        settle(&mut app);
+        assert_eq!(outcome(&app), (None, true, vec![], 0));
+        assert_eq!(requests.about.load(Ordering::SeqCst), 1);
     }
 
     /// Content that keeps failing is given up after three attempts, and leaves the portables.

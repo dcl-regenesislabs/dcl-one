@@ -34,7 +34,9 @@ use scene_runner::{
     initialize_scene::{PortableScenes, PortableSource, SceneHash, SceneLoading},
     renderer_context::RendererSceneContext,
 };
-use system_api_types::launch_options::{help_heading::HEADLESS, LaunchOptions};
+use system_api_types::launch_options::{
+    help_heading::HEADLESS, LaunchOptions, MOVEMENT_SCENE_LEFT_OUT,
+};
 use user_input::avatar_movement::AvatarMovementPlugin;
 use wallet::{
     delegation::{CreditsDelegations, CreditsRefusal, StorageDelegation, StorageDelegations},
@@ -441,9 +443,7 @@ fn main() -> AppExit {
         // a client walks like the desktop one: the startup portables (the movement scene by
         // default) drive the player through the scene movement controller
         if args.launch.leaves_out_movement_scene() {
-            warn!(
-                "the launch portables leave out the movement scene: the player walks only if one of them drives the movement"
-            );
+            warn!("{MOVEMENT_SCENE_LEFT_OUT}");
         }
         app.add_plugins(AvatarMovementPlugin)
             .insert_resource(StartupScenes {

@@ -83,7 +83,7 @@ use scene_runner::{
 use social::SocialPlugin;
 use system_api_types::launch_options::{
     help_heading::{DEBUG, SETTINGS, SYSTEM_SCENES},
-    ClientOptions, LaunchOptions,
+    ClientOptions, LaunchOptions, MOVEMENT_SCENE_LEFT_OUT,
 };
 use system_bridge::{settings::NewCameraEvent, NativeUi, SystemBridgePlugin};
 #[cfg(not(target_arch = "wasm32"))]
@@ -381,9 +381,7 @@ impl DecentralandArguments {
     /// `--portables` / `?portables=`, else the default set.
     pub fn startup_scenes(&self) -> Vec<StartupScene> {
         if self.launch.leaves_out_movement_scene() {
-            warn!(
-                "the launch portables leave out the movement scene: the player walks only if one of them drives the movement"
-            );
+            warn!("{MOVEMENT_SCENE_LEFT_OUT}");
         }
         self.launch
             .portable_sources()

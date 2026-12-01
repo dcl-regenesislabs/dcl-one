@@ -86,8 +86,12 @@ pub struct LaunchOptions {
     pub services: ServiceOverrides,
 }
 
+/// The warning at start when [`LaunchOptions::leaves_out_movement_scene`].
+pub const MOVEMENT_SCENE_LEFT_OUT: &str = "the launch portables leave out the movement scene: the player walks only if one of them drives the movement";
+
 impl LaunchOptions {
-    /// The startup portable sources: `portables`, else [`DEFAULT_PORTABLES`].
+    /// The startup portable sources: `portables`, else [`DEFAULT_PORTABLES`]. An empty one
+    /// (`?portables=`, `a;;b`) names no scene.
     ///
     /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
     pub fn portable_sources(&self) -> impl Iterator<Item = &str> {
@@ -95,30 +99,39 @@ impl LaunchOptions {
             .as_deref()
             .unwrap_or(crate::web_params::DEFAULT_PORTABLES)
             .split(';')
+            .filter(|source| !source.is_empty())
     }
 
     /// Whether an explicit `portables` leaves out the movement scene, so the player walks only if
-    /// one of the given portables drives it. The movement scene is a source of the default set
-    /// ([`DEFAULT_PORTABLES`]) or a static export of it, the realm [`MOVEMENT_SCENE_REALM`] that the
-    /// web pages and the desktop binary pass when they ship it.
+    /// one of the given portables drives it. The movement scene is a world of the default set
+    /// ([`DEFAULT_PORTABLES`]), by name or by its url on a worlds server, or a static export of it,
+    /// the realm [`MOVEMENT_SCENE_REALM`] that the web pages and the desktop binary pass when they
+    /// ship it. A scene's own server (`sdk-commands start`) is not told apart by its address.
     ///
     /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
     /// [`MOVEMENT_SCENE_REALM`]: crate::web_params::MOVEMENT_SCENE_REALM
     pub fn leaves_out_movement_scene(&self) -> bool {
-        let Some(portables) = self.portables.as_deref() else {
+        if self.portables.is_none() {
             return false;
-        };
+        }
         let is_movement_scene = |source: &str| {
-            crate::web_params::DEFAULT_PORTABLES
-                .split(';')
-                .any(|default| source == default)
-                || source
-                    .trim_end_matches(['/', '\\'])
-                    .rsplit(['/', '\\'])
-                    .next()
-                    == Some(crate::web_params::MOVEMENT_SCENE_REALM)
+            // a url's query and fragment are not its name; a Windows path may hold a `?`
+            let path = if source.contains("://") {
+                source.split(['?', '#']).next().unwrap_or(source)
+            } else {
+                source
+            };
+            let name = path
+                .trim_end_matches(['/', '\\'])
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(path);
+            name == crate::web_params::MOVEMENT_SCENE_REALM
+                || crate::web_params::DEFAULT_PORTABLES
+                    .split(';')
+                    .any(|default| name == default)
         };
-        !portables.split(';').any(is_movement_scene)
+        !self.portable_sources().any(is_movement_scene)
     }
 }
 
@@ -340,6 +353,16 @@ mod tests {
         assert!(!leaves_out(Some(
             "other.dcl.eth;./assets/movement-scene/MovementScene"
         )));
+        assert!(!leaves_out(Some(
+            "https://cdn.example/movement-scene/static/MovementScene?v=1#top"
+        )));
+        // the default world by its url on a worlds server
+        assert!(!leaves_out(Some(&format!(
+            "https://worlds.example/world/{DEFAULT_PORTABLES}"
+        ))));
+        assert!(!leaves_out(Some(&format!(
+            "http://127.0.0.1:8000/world/{DEFAULT_PORTABLES}/"
+        ))));
         // a user's set without it
         assert!(leaves_out(Some("other.dcl.eth")));
         assert!(leaves_out(Some(
@@ -347,6 +370,22 @@ mod tests {
         )));
         assert!(leaves_out(Some("https://cdn.example/MovementScene/other")));
         assert!(leaves_out(Some("")));
+    }
+
+    /// `?portables=` runs no portable rather than one with no source.
+    #[test]
+    fn an_empty_portable_names_no_scene() {
+        let sources = |portables: &str| {
+            LaunchOptions {
+                portables: Some(portables.to_owned()),
+                ..Default::default()
+            }
+            .portable_sources()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(sources(""), Vec::<String>::new());
+        assert_eq!(sources("a.dcl.eth;;b.dcl.eth;"), ["a.dcl.eth", "b.dcl.eth"]);
     }
 
     #[test]

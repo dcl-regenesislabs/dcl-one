@@ -85,7 +85,7 @@ impl WorldLayouts for WorldsLayouts {
         Box::pin(async move {
             let layout = worlds::core::manifest::registry_layout(&self.0, world, denylist)
                 .await
-                .map_err(|error| anyhow::anyhow!("{error}"))?;
+                .map_err(|error| anyhow::anyhow!("{error:?}"))?;
             Ok(layout.map(|manifest| WorldLayout {
                 parcels: manifest.parcels,
                 spawn: manifest.spawn_coordinates,

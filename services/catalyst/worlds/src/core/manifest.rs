@@ -48,9 +48,9 @@ pub async fn get_world_manifest(
 /// this node holds as its own, `None` for any other (not held here, or only a
 /// mirrored copy), which the Registry source answers. Every occupied parcel is
 /// listed, as clients ask for the scenes at exactly those parcels. A name on
-/// the name deny list and a world an operator blocked have no parcels, and
-/// scenes on the content `denylist` are left out, as `POST /entities/active`
-/// leaves them out.
+/// the name deny list answers the empty layout whether or not it is held here,
+/// a world an operator blocked has no parcels, and scenes on the content
+/// `denylist` are left out, as `POST /entities/active` leaves them out.
 pub async fn registry_layout(
     state: &CoreState,
     world_name: &str,

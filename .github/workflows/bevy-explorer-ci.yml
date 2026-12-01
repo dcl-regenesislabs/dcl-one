@@ -560,6 +560,13 @@ jobs:
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the movement scene's Git LFS assets
+        # The headless build exports the scene beside the engine, and the export refuses a pointer.
+        working-directory: .
+        run: git lfs pull --include "rendering/bevy-explorer/source/movement-scene/**"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Reserve disk space on the hosted Linux runner
         if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         working-directory: .
@@ -634,12 +641,28 @@ jobs:
             exit 1
           fi
           echo "ok: ticks advanced $first -> $last"
+      - name: Test the headless client on the movement scene it ships
+        # A client run (no --server-mode) takes the movement scene beside its executable as its
+        # startup portable (src/launch.rs). The checkout's own export is removed first and the run
+        # starts elsewhere, so only the distribution's copy can be found.
+        run: |
+          set -o pipefail
+          rm -rf assets/movement-scene
+          log="$PWD/client-smoke.log"
+          bin="$GITHUB_WORKSPACE/apps/bevy-explorer/dist/headless/native/headless"
+          (cd "$RUNNER_TEMP" && "$bin" --realm http://127.0.0.1:1 --timeout 20 2>&1) | tee "$log"
+          if ! grep -q "added startup scene from urn:decentraland:entity:.*baseUrl=file://.*/dist/headless/native/assets/movement-scene/" "$log"; then
+            echo "::error::the headless client did not load the movement scene beside its executable"
+            exit 1
+          fi
       - name: Upload smoke log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bevy-explorer-headless-smoke-log-${{ github.sha }}
-          path: rendering/bevy-explorer/source/smoke.log
+          path: |
+            rendering/bevy-explorer/source/smoke.log
+            rendering/bevy-explorer/source/client-smoke.log
           retention-days: 7
       - name: Upload the tested headless binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -648,9 +671,6 @@ jobs:
           path: apps/bevy-explorer/dist/headless/native/
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
       - name: Stamp snapshot version
         uses: decentraland/oddish-action@9c6485d7f0cef927f7485cf01726b98c5ff773f5 # v1.1.0
         with:

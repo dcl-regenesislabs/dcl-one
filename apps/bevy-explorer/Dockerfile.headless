@@ -10,6 +10,8 @@ LABEL org.opencontainers.image.title="bevy-explorer-headless" \
       org.opencontainers.image.revision=$VCS_REF \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --chmod=755 dist/headless/headless dist/headless/dcl_deno_ipc /usr/local/bin/
+# a client run takes the movement scene beside the executable as its startup portable
+COPY dist/headless/assets /usr/local/bin/assets
 COPY dist/headless/LICENSE /usr/share/doc/bevy-explorer/LICENSE
 ENV HOME=/data
 WORKDIR /data

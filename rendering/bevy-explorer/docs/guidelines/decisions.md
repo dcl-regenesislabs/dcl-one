@@ -1003,6 +1003,12 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   reload the page, not to restart the client, and an order the watch never saw paid says no
   payment was seen yet, where unity-explorer keeps its waiting step. Its analytics events are not
   reported.
+- **The Shop's header shows MANA only to a buyer who can pay in it.** Beside the Credits, the
+  header shows the MANA the buyer holds on the chain the Shop settles on, to two decimals and
+  never rounded up, and none under 0.01 MANA or when the read fails, as unity-explorer's does.
+  It follows the one rule for MANA here (a web3 wallet sign-in with `shop-mana-in-world` on),
+  so an in-app (managed) sign-in sees no MANA balance, where unity-explorer shows it to any
+  account while its MANA payments are on.
 - **Media reopens on the web.** The web backend keeps unity-explorer's counts and delays: a
   failed URL source is reopened up to 5 times, 2, 4, 8, 16 and 32 s after each failure, the count
   restarts when the scene changes the source, and a source that gave up stays failed until the

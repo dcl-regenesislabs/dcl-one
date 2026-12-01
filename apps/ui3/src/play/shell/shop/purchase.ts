@@ -2461,7 +2461,17 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       flagsRead = null
     }))
 
-  const balance = (): Promise<ShopBalance | null> => readShellBalance(deps.login, { client: svc.client, balance: svc.balance })
+  const balance = async (): Promise<ShopBalance | null> => {
+    const who = signedIn()
+    if (!who) return null
+    // The MANA rule reads the flags file, as capabilities does; a MANA read that fails or is late shows none.
+    await readFlagsOnce()
+    const [credits, mana] = await Promise.all([
+      readShellBalance(deps.login, { client: svc.client, balance: svc.balance }),
+      capabilities().mana ? manaFlow.readManaInTime(who.buyer) : null
+    ])
+    return credits != null && mana != null ? { ...credits, mana: mana.toString() } : credits
+  }
 
   /** One operation by id; with no id, the signed-in buyer's, newest first. */
   const status = async (params: unknown): Promise<ShopOperation | ShopOperation[] | null> => {

@@ -767,6 +767,25 @@ class PlayImportTests(unittest.TestCase):
             play.install(self.build)
         self.assertEqual(engine, contract.engine_inputs(self.root))
 
+    def test_an_lfs_input_is_its_object_whether_pulled_or_a_pointer(self):
+        # The web build pulls the movement scene's Git LFS files before it packs; Sites checks out
+        # their pointers, and a commit's blobs are the pointers.
+        clip = contract.SOURCE + 'movement-scene/assets/clip.glb'
+        data = b'glTF pulled bytes'
+        self.write(clip, data)
+        produced = contract.inputs(self.root)
+        self.write(clip, f'version https://git-lfs.github.com/spec/v1\noid sha256:{contract.digest(data)}\n'
+                         f'size {len(data)}\n')
+        self.assertEqual(contract.inputs(self.root), produced)
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false']
+        subprocess.run([*git, 'init', '-q'], cwd=self.root, check=True)
+        subprocess.run([*git, 'add', '-A'], cwd=self.root, check=True)
+        subprocess.run([*git, 'commit', '-q', '-m', 'pointers'], cwd=self.root, check=True)
+        self.assertEqual(contract.inputs(self.root, 'HEAD'), produced)
+        # another object is another input
+        self.write(clip, b'glTF other bytes')
+        self.assertNotEqual(contract.inputs(self.root), produced)
+
     def test_tooling_only_async_edits_do_not_invalidate_shipped_web_inputs(self):
         artifact = contract.inputs(self.root)
         engine = contract.engine_inputs(self.root)

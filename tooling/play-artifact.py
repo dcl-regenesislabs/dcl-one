@@ -79,6 +79,17 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+LFS_POINTER = re.compile(rb'version https://git-lfs.github.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize [0-9]+\n?')
+
+
+def input_digest(data):
+    """A source input's identity: a Git LFS file is its object id whether the bytes or only the
+    pointer are at hand (the web build pulls the movement scene's files, Sites and a commit's blobs
+    have the pointers), like the shared UI's (hud_shared_inputs.py)."""
+    pointer = LFS_POINTER.fullmatch(data)
+    return pointer[1].decode() if pointer else digest(data)
+
+
 def read_json(path):
     return json.loads(path.read_text())
 
@@ -133,7 +144,7 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
             actual, kind, size = stream.readline().decode().split()
             if actual != oid or kind != 'blob':
                 raise ValueError(f'Invalid Explorer source blob: {path}')
-            hashes[path] = digest(stream.read(int(size)))
+            hashes[path] = input_digest(stream.read(int(size)))
             if stream.read(1) != b'\n':
                 raise ValueError(f'Invalid Explorer source blob framing: {path}')
     else:
@@ -158,7 +169,7 @@ def input_files(root=ROOT, revision=None, engine_only=False, preview=False):
             source = root / path
             if source.is_symlink() or not source.is_file():
                 raise ValueError(f'Missing or linked Explorer source input: {path}')
-            hashes[path] = digest(source.read_bytes())
+            hashes[path] = input_digest(source.read_bytes())
     if not any(path.startswith(SOURCE) for path in hashes) or any(
             path not in hashes for path in INPUTS):
         raise ValueError('Incomplete Explorer source inputs')

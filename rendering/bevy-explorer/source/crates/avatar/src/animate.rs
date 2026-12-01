@@ -101,6 +101,20 @@ pub const LOWER_BODY_BONES: [&str; 9] = [
 
 /// Upper-body emote crossfade, in and out: the triggered-emote transition time.
 const MASKED_FADE_SECS: f32 = 0.2;
+/// Full-body crossfade when nothing asks for another, and for a scene's NaN one.
+const DEFAULT_TRANSITION_SECONDS: f32 = 0.2;
+/// Longest full-body crossfade a scene can ask for; an infinite one gets this.
+const MAX_SCENE_TRANSITION_SECONDS: f32 = 10.0;
+
+/// A scene's full-body transition time as a `Duration` holds it: NaN takes the default, a negative
+/// one cuts, and the rest is capped.
+fn scene_transition_seconds(seconds: f32) -> f32 {
+    if seconds.is_nan() {
+        DEFAULT_TRANSITION_SECONDS
+    } else {
+        seconds.clamp(0.0, MAX_SCENE_TRANSITION_SECONDS)
+    }
+}
 /// The evaluator blends every playing clip by weighted average, and the locomotion transitions
 /// always sum to weight 1, so an upper-body clip at weight `s / (1 - s)` gets share `s` of the
 /// bones it animates. Capped short of 1 to keep the weight finite; the remaining locomotion share
@@ -631,7 +645,7 @@ impl Default for ActiveEmote {
         Self {
             playback: EmotePlayback::default(),
             speed: 1.0,
-            transition_seconds: 0.2,
+            transition_seconds: DEFAULT_TRANSITION_SECONDS,
             initial_audio_mark: None,
             overridable: true,
             pending_seek: None,
@@ -1065,7 +1079,7 @@ pub(crate) fn animate(
                     ..Default::default()
                 },
                 speed: req.speed,
-                transition_seconds: req.transition_seconds,
+                transition_seconds: scene_transition_seconds(req.transition_seconds),
                 initial_audio_mark: None,
                 overridable: req.idle,
                 pending_seek: if scene_anim_changed { req.seek } else { None },

@@ -2028,6 +2028,48 @@ fn an_upper_body_clip_takes_the_preloaded_prop() {
     assert_eq!(hidden_copies(world, player), 1, "and the next copy is made");
 }
 
+/// a scene animation whose transition time no `Duration` holds (NaN, negative, infinite) plays
+/// with a sane one: the default for NaN, a cut for a negative one, the cap for an infinite one
+#[cfg(feature = "explorer")]
+#[test]
+fn a_scene_animation_with_an_unusable_transition_time_plays_with_a_sane_one() {
+    for (asked, expected) in [
+        (f32::NAN, 0.2),
+        (-1.0, 0.0),
+        (f32::NEG_INFINITY, 0.0),
+        (f32::INFINITY, 10.0),
+    ] {
+        let (mut app, player, body) = app_with_prop_emote_player();
+        app.add_event::<common::structs::EmoteLifecycleEvent>()
+            .add_systems(Update, animate::animate.before(PropPlay));
+        app.world_mut()
+            .entity_mut(player)
+            .insert(common::structs::AvatarDynamicState::default());
+        let gltf = plain_emote_gltf(app.world_mut());
+        preloaded_and_up(&mut app, "walk", gltf);
+
+        let urn = prop_scene_emote("walk");
+        app.world_mut()
+            .entity_mut(player)
+            .insert(common::structs::SceneDrivenAnim {
+                active: Some(common::structs::SceneDrivenAnimationRequest {
+                    src: "assets/walk.glb".to_owned(),
+                    urn: urn.as_str().to_owned(),
+                    r#loop: true,
+                    speed: 1.0,
+                    transition_seconds: asked,
+                    ..Default::default()
+                }),
+            });
+        app.update();
+
+        let world = app.world_mut();
+        assert!(body_plays(world, body, &urn), "{asked}: the clip plays");
+        let active = world.get::<animate::ActiveEmote>(player).unwrap();
+        assert_eq!(active.transition_seconds(), expected, "{asked}");
+    }
+}
+
 /// a scene's animated model that is no emote with a prop (no clip named for a prop: a door, a
 /// character) gets no copy
 #[cfg(feature = "explorer")]

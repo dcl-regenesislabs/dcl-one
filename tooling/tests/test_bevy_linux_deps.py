@@ -73,9 +73,17 @@ class LinuxDependenciesTest(unittest.TestCase):
             self.assertEqual(path.read_text(),
                              'https://archive.ubuntu.com/ubuntu/\tpriority:1\n'
                              'https://archive.ubuntu.com/ubuntu/\tpriority:2\n'
-                             'https://security.ubuntu.com/ubuntu/\tpriority:3\n')
+                             'https://security.ubuntu.com/ubuntu/\tpriority:3\n'
+                             'https://mirrors.edge.kernel.org/ubuntu/\n')
             for name, content in fixtures.items():
                 self.assertEqual((self.root / name).read_text(), content)
+
+    def test_fallback_is_separate_from_last_entry_without_a_final_newline(self):
+        path = self.root / 'apt-mirrors.txt'
+        archive = 'https://archive.ubuntu.com/ubuntu/\tpriority:1'
+        path.write_text(archive)
+        deps.configure(self.root)
+        self.assertEqual(path.read_text().splitlines(), [archive, deps.FALLBACK_MIRROR])
 
     def test_unresolvable_archive_tries_the_outside_mirror_first_once(self):
         self.getaddrinfo.side_effect = socket.gaierror(socket.EAI_AGAIN, 'Temporary failure in name resolution')

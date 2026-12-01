@@ -8,7 +8,7 @@ import socket
 import subprocess
 import time
 
-FALLBACK_MIRROR = 'https://mirrors.edge.kernel.org/ubuntu/\tpriority:0\n'
+FALLBACK_MIRROR = 'https://mirrors.edge.kernel.org/ubuntu/'
 
 
 def resolves(host):
@@ -36,11 +36,16 @@ def configure(apt_root):
             path.write_text(updated)
             print(f'Using the Ubuntu archive in {path.name}', flush=True)
     mirrors = apt_root / 'apt-mirrors.txt'
-    if mirrors.is_file() and not resolves('archive.ubuntu.com'):
+    if mirrors.is_file():
         listed = mirrors.read_text()
-        if FALLBACK_MIRROR not in listed:
-            mirrors.write_text(FALLBACK_MIRROR + listed)
-            print('archive.ubuntu.com does not resolve; trying mirrors.edge.kernel.org first', flush=True)
+        if not any(line.split()[:1] == [FALLBACK_MIRROR] for line in listed.splitlines()):
+            if resolves('archive.ubuntu.com'):
+                # APT tries an unprioritized mirror after the runner's numbered mirrors.
+                separator = '\n' if listed and not listed.endswith('\n') else ''
+                mirrors.write_text(f'{listed}{separator}{FALLBACK_MIRROR}\n')
+            else:
+                mirrors.write_text(f'{FALLBACK_MIRROR}\tpriority:0\n{listed}')
+                print('archive.ubuntu.com does not resolve; trying mirrors.edge.kernel.org first', flush=True)
     config = apt_root / 'apt.conf.d/80-bevy-ci-network'
     config.write_text('Acquire::Retries "3";\n'
                       'Acquire::http::Timeout "30";\n'

@@ -17,7 +17,8 @@ import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
 import { useShopQuery } from "../query";
-import carouselArrow from "../icons/carousel-arrow.svg?url";
+import navChevronLeft from "../icons/nav-chevron-left.svg?url";
+import navChevronRight from "../icons/nav-chevron-right.svg?url";
 import creditsCoin from "../components/assets/credits-coin.svg?url";
 import { shopClient } from "../../api/host";
 import "../components/rail.css";
@@ -248,7 +249,7 @@ export default function OverviewOutfitsRow() {
       <div className="shop-rail__viewport shop-outfits-row__viewport">
         {showControls ? (
           <button type="button" className="shop-rail__arrow" data-side="left" data-testid="outfits-row-prev" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")}>
-            <img src={carouselArrow} alt="" />
+            <img src={navChevronLeft} alt="" width={32} height={32} />
           </button>
         ) : null}
         <div className="shop-outfits-row__track" ref={trackRef} data-testid="outfits-row-track">
@@ -258,7 +259,7 @@ export default function OverviewOutfitsRow() {
         </div>
         {showControls ? (
           <button type="button" className="shop-rail__arrow" data-side="right" data-testid="outfits-row-next" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")}>
-            <img src={carouselArrow} alt="" />
+            <img src={navChevronRight} alt="" width={32} height={32} />
           </button>
         ) : null}
       </div>

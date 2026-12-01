@@ -16,7 +16,7 @@ import { GaslessUnavailableError, isGaslessUnavailable, isSignatureDeclined, pro
 import { isRevertedTxError, isWalletRefusal, revertedTxHash, sendAndConfirm, TxPendingError } from "../chain/wallet";
 import { AuthorizationKind, ensureAuthorization } from "../lib/authorizations";
 import { getMarketplaceForTrade } from "../lib/marketplace";
-import { canPayGasItself } from "../lib/wallet-kind";
+import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
 import { buildGroupUseCreditsArgs, buyOneWithCredits, creditsManagerFor, groupPurchases, type AnyPurchase } from "./credits";
 import { encodeMarketplaceCall, encodeStoreBuy, type ListingCoupon, type SignedTrade, type SpendableCredit, type StoreItemToBuy } from "./encoding";
 import { buyOneGasless, isSettlementPending, waitForSettlement } from "./gasless";

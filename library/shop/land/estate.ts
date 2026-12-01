@@ -6,7 +6,7 @@
 
 import { encodeAbiParameters, keccak256, parseAbi, parseAbiParameters, type Hex } from "viem";
 
-import { readContract, type ChainReader } from "./evm";
+import { readContract, type ChainReader } from "./read";
 
 export const estateRegistryAbi = parseAbi([
   "function getFingerprintV2(uint256 estateId) view returns (bytes32)",

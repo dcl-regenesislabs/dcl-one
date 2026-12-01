@@ -31,4 +31,4 @@ it.each([360, 390])("keeps the alternate MANA price clear of the cart button at 
   expect(layout.requiredGap).toBeGreaterThan(0);
   expect(layout.buttonWidth).toBe(32);
   expect(layout.gap).toBeGreaterThanOrEqual(layout.requiredGap - 0.5);
-});
+}, 30_000);

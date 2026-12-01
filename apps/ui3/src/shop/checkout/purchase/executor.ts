@@ -30,7 +30,7 @@ import { accountCodeKind, isPendingTxError, isRevertedTxError, isWalletRefusal, 
 import { AuthorizationKind, getAuthorizationStatus, needsApprovalStep, ensureAuthorization, type ShopAuthorization } from "../lib/authorizations";
 import { friendlyError, isRejection, relayLimitText } from "../lib/errors";
 import { isWrongNetworkError } from "../lib/network";
-import { canPayGasItself } from "../lib/wallet-kind";
+import { canPayGasItself } from "@shop/checkout/lib/wallet-kind";
 import { requireContracts } from "../chain/contracts";
 import { checkoutLineFor, purchaseTargetFor, toUnits, tradeManaPrice, type ResolvedLine } from "./cart";
 import { buyManyWithCredits, CallNotKeptError, groupPurchases, type AnyPurchase, type BuiltUseCredits } from "./credits";

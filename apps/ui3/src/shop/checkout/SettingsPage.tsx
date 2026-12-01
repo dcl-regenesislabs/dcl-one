@@ -29,7 +29,7 @@ import {
 } from "./lib/authorizations";
 import { friendlyError, isRejection } from "./lib/errors";
 import { isWrongNetworkError } from "./lib/network";
-import { showsWalletConfirmations } from "./lib/wallet-kind";
+import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";
 import FlowBanner from "./components/FlowBanner";
 import Blockie from "./settings/Blockie";
 import { EnsureQueryClient, useShopServices } from "./services";

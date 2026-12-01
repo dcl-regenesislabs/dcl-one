@@ -16,7 +16,7 @@ import {
 } from "@shop/land/api";
 import { landChainId } from "./chain";
 import { landCategoryOf, landNetwork, LAND_NETWORKS } from "@shop/land/contracts";
-import { computeEstateFingerprint, isEstateListingAffectedByUpgrade, ESTATE_V2_FINGERPRINT_LISTING_CUTOFF } from "./estate";
+import { computeEstateFingerprint, isEstateListingAffectedByUpgrade, ESTATE_V2_FINGERPRINT_LISTING_CUTOFF } from "@shop/land/estate";
 import { distanceText, estateProximity, parcelProximity, proximityIndex } from "@shop/land/proximity";
 import { stubClient } from "./testkit";
 import {

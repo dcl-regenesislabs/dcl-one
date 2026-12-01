@@ -4,7 +4,7 @@
 // holds gas. Anything else (an embedded/email wallet, or an unknown kind) is managed, so it never sees
 // approval, gas or network wording. An allowlist: an unknown kind cannot leak MetaMask-style copy.
 
-import type { WalletKind } from "../../wallet/session";
+export type WalletKind = "web3" | "managed";
 
 /** True when the connected wallet pops a confirmation for each on-chain action. */
 export function showsWalletConfirmations(kind?: WalletKind | null): boolean {

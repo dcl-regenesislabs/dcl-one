@@ -6,7 +6,7 @@ import { CHAIN } from "@shop/model/chain";
 import { WrongNetworkError } from "../wallet/chain";
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import { erc20Abi } from "./evm";
-import { estateRegistryAbi } from "./estate";
+import { estateRegistryAbi } from "@shop/land/estate";
 import {
   canBeClaimed,
   canCreateANewRental,

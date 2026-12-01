@@ -19,7 +19,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button, Modal } from "@dcl/one-ui";
 import { authorizeUsdCredit, cancelUsdIntents } from "@shop/credits/credits";
-import { invalidateAfterPurchase } from "../../checkout/lib/after-purchase";
+import { invalidateAfterPurchase } from "@shop/checkout/lib/after-purchase";
 import { isSignatureDeclined } from "../../checkout/chain/metatx";
 import { isPendingTxError, isRevertedTxError } from "../../checkout/chain/wallet";
 import AuthorizeStep from "../../checkout/components/AuthorizeStep";

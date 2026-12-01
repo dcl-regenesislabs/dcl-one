@@ -13,7 +13,9 @@ export function webLock(locks: LockManager | null | undefined, name: string): Pr
         }
         return new Promise<void>((release) => resolve(() => release()));
       })
-      .catch(() => resolve(null));
+      .catch(() => {
+        resolve(null);
+      });
   });
 }
 

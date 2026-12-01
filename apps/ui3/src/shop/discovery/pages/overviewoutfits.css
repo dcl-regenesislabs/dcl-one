@@ -4,9 +4,14 @@
    ~8px of ring room on each side), a 4px cerise ring 8px out on hover, and the secondary md Button.
    The column count follows the row's own width: it steps up only once every card is at least 214px wide, which
    leaves the CTA room for its longer label ("Added to cart", 185px with the Button's padding) and for wider fonts.
-   The thresholds are that minimum plus the gaps, plus 18px because the track bleeds 18px left and pads 18px. */
+   The track bleeds its 18px gutter out on both sides, so its cards span the row exactly and each threshold is that
+   minimum times the columns plus the gaps. */
+/* Buy the Look draws its nav-arrows at 45.6% of the cards' height and its dots 24px below them (12px on mobile). */
+.shop-chrome .shop-outfits-row {
+  --rail-dots-gap: 24px;
+}
 .shop-chrome .shop-outfits-row__viewport {
-  --rail-arrow-top: 55%;
+  --rail-arrow-top: calc(18px + (100% - 36px) * 0.456);
   container-type: inline-size;
 }
 .shop-chrome .shop-outfits-row__track {
@@ -17,7 +22,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   padding: 18px;
-  margin: 0 0 0 -18px;
+  margin: 0 -18px;
   scroll-padding-inline: 18px;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
@@ -29,24 +34,28 @@
   scroll-snap-align: start;
   min-width: 0;
 }
-@container (min-width: 756px) {
+@container (min-width: 738px) {
   .shop-chrome .shop-outfits-row__track { grid-auto-columns: calc((100% - 2 * 48px) / 3); }
 }
-@container (min-width: 1018px) {
+@container (min-width: 1000px) {
   .shop-chrome .shop-outfits-row__track { grid-auto-columns: calc((100% - 3 * 48px) / 4); }
 }
-@container (min-width: 1280px) {
+@container (min-width: 1262px) {
   .shop-chrome .shop-outfits-row__track { grid-auto-columns: calc((100% - 4 * 48px) / 5); }
 }
-@container (min-width: 1542px) {
+@container (min-width: 1524px) {
   .shop-chrome .shop-outfits-row__track { grid-auto-columns: calc((100% - 5 * 48px) / 6); }
 }
 @media (max-width: 768px) {
+  .shop-chrome .shop-outfits-row {
+    --rail-gutter: 12px;
+    --rail-dots-gap: 12px;
+  }
   .shop-chrome .shop-outfits-row__track {
     grid-auto-columns: 100%;
     gap: 16px;
     padding: 12px 0;
-    margin-left: 0;
+    margin: 0;
     scroll-padding-inline: 0;
   }
 }

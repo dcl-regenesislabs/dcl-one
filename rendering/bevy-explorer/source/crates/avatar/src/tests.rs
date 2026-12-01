@@ -1498,7 +1498,8 @@ fn a_wearable_opts_out_of_the_hover_glow() {
 }
 
 /// An emote GLB that carries a prop, as the loader gives it: the avatar's clip named
-/// `avatar_clip`, the prop's clip, and a default scene whose root is the prop's animation player.
+/// `avatar_clip`, the prop's clip, and a default scene with the prop's animation player at a root
+/// and the avatar's armature beside it.
 #[cfg(feature = "explorer")]
 fn prop_emote_gltf(world: &mut World, avatar_clip: &str) -> Gltf {
     let mut clip = AnimationClip::default();
@@ -1512,6 +1513,11 @@ fn prop_emote_gltf(world: &mut World, avatar_clip: &str) -> Gltf {
         Transform::default(),
         Visibility::default(),
         AnimationPlayer::default(),
+    ));
+    scene.spawn((
+        Name::new("Avatar_Hips"),
+        Transform::default(),
+        Visibility::default(),
     ));
     let scene = world.resource_mut::<Assets<Scene>>().add(Scene::new(scene));
     let mut gltf = gltf_with_scene(Some(scene));
@@ -1674,7 +1680,7 @@ fn request_emote(app: &mut App, player: Entity, urn: &EmoteUrn) {
     app.world_mut().entity_mut(player).insert(request);
 }
 
-/// The player's prop wrappers, hidden copies included, and their visibility.
+/// The prop wrappers under the player, and their visibility.
 #[cfg(feature = "explorer")]
 fn prop_wrappers(world: &mut World, player: Entity) -> Vec<(Entity, Visibility)> {
     world
@@ -1685,13 +1691,38 @@ fn prop_wrappers(world: &mut World, player: Entity) -> Vec<(Entity, Visibility)>
         .collect()
 }
 
-/// The player's hidden prop copies.
+/// The player's hidden prop copies: the hidden wrappers that go with it, under it or not.
 #[cfg(feature = "explorer")]
 fn hidden_copies(world: &mut World, player: Entity) -> usize {
-    prop_wrappers(world, player)
-        .iter()
-        .filter(|(_, visibility)| *visibility == Visibility::Hidden)
+    world
+        .query::<(
+            &Visibility,
+            Option<&ChildOf>,
+            Option<&common::util::DespawnWith>,
+        )>()
+        .iter(world)
+        .filter(|(visibility, parent, with)| {
+            **visibility == Visibility::Hidden
+                && (parent.is_some_and(|parent| parent.parent() == player)
+                    || with.is_some_and(|with| with.0 == player))
+        })
         .count()
+}
+
+/// The first entity named `name` under `root`, depth first, in any case: the walk the IK rigs
+/// find the avatar's bones by.
+#[cfg(feature = "explorer")]
+fn first_named(world: &World, root: Entity, name: &str) -> Option<Entity> {
+    if world
+        .get::<Name>(root)
+        .is_some_and(|found| found.as_str().eq_ignore_ascii_case(name))
+    {
+        return Some(root);
+    }
+    world
+        .get::<Children>(root)?
+        .iter()
+        .find_map(|child| first_named(world, child, name))
 }
 
 /// Whether the body runs `urn`'s clip as its main animation.
@@ -1974,5 +2005,110 @@ fn a_prop_shows_on_the_frame_its_clip_starts() {
     assert!(
         world.get_entity(wave_prop).is_err(),
         "the prop of the clip before goes"
+    );
+}
+
+/// a scene's animated model that is no emote with a prop (no clip named for a prop: a door, a
+/// character) gets no copy
+#[cfg(feature = "explorer")]
+#[test]
+fn a_preloaded_gltf_without_a_prop_clip_gets_no_copy() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    let mut door = prop_emote_gltf(app.world_mut(), "Door_Open");
+    door.named_animations.remove("Glider_Prop");
+    preloaded_and_up(&mut app, "door", door);
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", gltf);
+
+    assert_eq!(hidden_copies(app.world_mut(), player), 1, "the glider only");
+}
+
+/// a scene that preloads more emote props than the cap (16) gets that many copies; the others
+/// spawn when asked for
+#[cfg(feature = "explorer")]
+#[test]
+fn a_scene_gets_at_most_sixteen_prop_copies() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    for prop in 0..20 {
+        let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+        let gltf = app.world_mut().resource_mut::<Assets<Gltf>>().add(gltf);
+        preload_prop(app.world_mut(), &format!("glider{prop}"), gltf);
+    }
+    for _ in 0..3 {
+        app.update();
+    }
+
+    assert_eq!(hidden_copies(app.world_mut(), player), 16);
+}
+
+/// the copies are rebuilt when a GLB that the player's scenes preload loads, not when another
+/// does (a wearable, a scene model): a change only a rebuild picks up, a preloaded GLB changed in
+/// place, waits for the next one
+#[cfg(feature = "explorer")]
+#[test]
+fn another_gltf_loading_leaves_the_prop_copies_as_they_are() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    let world = app.world_mut();
+    let plain = plain_emote_gltf(world);
+    let glider = world.resource_mut::<Assets<Gltf>>().add(plain);
+    preload_prop(world, "glider", glider.clone());
+    let wing = world.resource::<Assets<Gltf>>().reserve_handle();
+    preload_prop(world, "wing", wing.clone());
+    for _ in 0..3 {
+        app.update();
+    }
+    // changed in place, as `resolve_playback` changes one: not a load
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    app.world_mut()
+        .resource_mut::<Assets<Gltf>>()
+        .insert(glider.id(), gltf);
+    app.update();
+
+    let other = plain_emote_gltf(app.world_mut());
+    let _other = app.world_mut().resource_mut::<Assets<Gltf>>().add(other);
+    for _ in 0..2 {
+        app.update();
+    }
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        0,
+        "another GLB loading rebuilds nothing"
+    );
+
+    let gltf = prop_emote_gltf(app.world_mut(), "Wing_Avatar");
+    app.world_mut()
+        .resource_mut::<Assets<Gltf>>()
+        .insert(wing.id(), gltf);
+    for _ in 0..2 {
+        app.update();
+    }
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        2,
+        "a preloaded GLB loading rebuilds them"
+    );
+}
+
+/// the hidden copies stay out of the avatar: an emote GLB carries the avatar's armature, and the
+/// IK rigs take the first bone of a name under the avatar, so a body built after the copies (an
+/// outfit change) still has its own bones found
+#[cfg(feature = "explorer")]
+#[test]
+fn the_avatars_bones_are_its_bodys_with_hidden_prop_copies() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", gltf);
+    assert_eq!(hidden_copies(app.world_mut(), player), 1);
+
+    let hips = app
+        .world_mut()
+        .spawn((Name::new("Avatar_Hips"), ChildOf(player)))
+        .id();
+    app.update();
+
+    assert_eq!(
+        first_named(app.world(), player, "avatar_hips"),
+        Some(hips),
+        "the body's hips, not a copy's"
     );
 }

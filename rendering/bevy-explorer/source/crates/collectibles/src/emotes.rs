@@ -433,14 +433,16 @@ impl Emote {
         &self,
         gltfs: &Assets<Gltf>,
     ) -> Result<Option<Handle<AnimationClip>>, CollectibleError> {
-        Ok(gltfs
-            .get(self.gltf.id())
-            .ok_or(CollectibleError::Loading)?
-            .named_animations
+        let gltf = gltfs.get(self.gltf.id()).ok_or(CollectibleError::Loading)?;
+        Ok(Self::prop_anim_of(gltf).cloned())
+    }
+
+    /// The clip of the prop an emote GLB carries: the one whose name has `_prop` in it.
+    pub fn prop_anim_of(gltf: &Gltf) -> Option<&Handle<AnimationClip>> {
+        gltf.named_animations
             .iter()
             .find(|(name, _)| name.to_ascii_lowercase().contains("_prop"))
             .map(|(_, handle)| handle)
-            .cloned())
     }
 
     pub fn audio(

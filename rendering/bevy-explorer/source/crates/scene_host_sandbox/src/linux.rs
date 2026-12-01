@@ -58,7 +58,7 @@ const SYS_FCHMODAT2: i64 = 452;
 const SYS_SETXATTRAT: i64 = 463;
 const SYS_REMOVEXATTRAT: i64 = 466;
 const F_SETOWN_EX: u64 = 15;
-const FIOSETOWN: u64 = 0x8901;
+pub(super) const FIOSETOWN: u64 = 0x8901;
 const SIOCSPGRP: u64 = 0x8902;
 const IOPRIO_WHO_PROCESS: u64 = 1;
 const SYS_OPEN_TREE: i64 = 428;
@@ -73,7 +73,7 @@ const SYS_FILE_SETATTR: i64 = 469;
 /// The newest syscall number this filter was reviewed against (`file_setattr`, Linux 6.17), the same
 /// on x86_64 and aarch64. The filter denies what it names and allows the rest, so a newer syscall
 /// answers ENOSYS until it is reviewed; glibc reads that as "not available".
-const LAST_REVIEWED_SYSCALL: u32 = 469;
+const LAST_REVIEWED_SYSCALL: u32 = SYS_FILE_SETATTR as u32;
 
 pub fn apply(mode: Mode) -> Result<Status> {
     if mode == Mode::Off {
@@ -213,8 +213,6 @@ fn apply_seccomp() -> Result<bool> {
             )?,
         ),
         ("newer than reviewed", newer_syscalls_filter()),
-        #[cfg(target_arch = "x86_64")]
-        ("x32", x32_filter()),
     ];
 
     for (name, program) in programs {
@@ -414,8 +412,8 @@ fn denied_syscalls() -> Result<BTreeMap<i64, Vec<SeccompRule>>> {
             rule([set_owner(F_SETOWN_EX)])?,
         ],
     );
-    // the owner ioctls as above; terminal input injection and the console's ioctls on a terminal
-    // the host inherited; taking a terminal's foreground
+    // Descriptor ownership, terminal input and foreground control, and window/flow mutations
+    // on inherited terminal descriptors.
     denied.insert(
         libc::SYS_ioctl,
         [
@@ -424,6 +422,9 @@ fn denied_syscalls() -> Result<BTreeMap<i64, Vec<SeccompRule>>> {
             libc::TIOCSTI,
             libc::TIOCLINUX,
             libc::TIOCSPGRP,
+            libc::TIOCSWINSZ,
+            libc::TCFLSH,
+            libc::TCXONC,
         ]
         .into_iter()
         .map(|request| rule([(1, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, request)]))
@@ -431,7 +432,7 @@ fn denied_syscalls() -> Result<BTreeMap<i64, Vec<SeccompRule>>> {
     );
 
     // IPv4 and IPv6 for fetch and WebSocket; route netlink for the resolver's interface listing
-    let socket_rules = vec![
+    let mut socket_rules = vec![
         rule([
             (
                 0,
@@ -468,7 +469,6 @@ fn denied_syscalls() -> Result<BTreeMap<i64, Vec<SeccompRule>>> {
         ])?,
     ];
     // over IPv4 and IPv6, only TCP and UDP: other protocols are kernel modules the runtime never needs
-    let mut socket_rules = socket_rules;
     for family in [libc::AF_INET, libc::AF_INET6] {
         let family = || (0, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, family as u64);
         let mut types = vec![family()];
@@ -521,8 +521,9 @@ fn rule_of(conditions: Vec<(u8, SeccompCmpArgLen, SeccompCmpOp, u64)>) -> Result
     SeccompRule::new(conditions).map_err(|e| anyhow!("seccomp: rule: {e}"))
 }
 
-/// Every syscall numbered above [`LAST_REVIEWED_SYSCALL`] answers ENOSYS. The other filters kill a
-/// process that calls in another architecture's numbering.
+/// Every syscall numbered above [`LAST_REVIEWED_SYSCALL`] answers ENOSYS, including x32 calls,
+/// which share the x86-64 audit architecture. The other filters kill calls with a different
+/// audit architecture.
 fn newer_syscalls_filter() -> BpfProgram {
     use seccompiler::sock_filter;
     vec![
@@ -554,31 +555,5 @@ fn newer_syscalls_filter() -> BpfProgram {
     ]
 }
 
-/// The x32 ABI shares the x86_64 audit architecture with its own syscall numbers, which the
-/// numbered rules above would not match.
-#[cfg(target_arch = "x86_64")]
-fn x32_filter() -> BpfProgram {
-    use seccompiler::sock_filter;
-    const X32_SYSCALL_BIT: u32 = 0x4000_0000;
-    let stmt = |code: u32, k: u32| sock_filter {
-        code: code as u16,
-        jt: 0,
-        jf: 0,
-        k,
-    };
-    vec![
-        // seccomp_data.nr
-        stmt(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0),
-        sock_filter {
-            code: (libc::BPF_JMP | libc::BPF_JGE | libc::BPF_K) as u16,
-            jt: 0,
-            jf: 1,
-            k: X32_SYSCALL_BIT,
-        },
-        stmt(
-            libc::BPF_RET | libc::BPF_K,
-            libc::SECCOMP_RET_ERRNO | libc::EPERM as u32,
-        ),
-        stmt(libc::BPF_RET | libc::BPF_K, libc::SECCOMP_RET_ALLOW),
-    ]
-}
+#[cfg(test)]
+mod tests;

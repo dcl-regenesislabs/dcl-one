@@ -636,7 +636,8 @@ fn a_per_scene_process_receives_only_its_allowed_environment() {
             .unwrap();
         runtime.block_on(async {
             let endpoint = ipc_socket_name();
-            let mut command = HostCommand::scene_host(&endpoint, Placement::PerScene).unwrap();
+            let mut command =
+                HostCommand::scene_host(&endpoint, Placement::PerScene, SandboxMode::Off).unwrap();
             command.program = "/bin/sh".into();
             let script = r#"printf 'host env: canary=%s logging=%s\n' "${DCL_DENO_IPC_ENV_TEST_CANARY-absent}" "${RUST_LOG-absent}""#;
             command.args = vec!["-c".into(), script.into()];

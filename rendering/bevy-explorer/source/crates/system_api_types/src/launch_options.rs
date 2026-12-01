@@ -69,11 +69,10 @@ pub struct LaunchOptions {
     #[arg(long, value_name = "a;b", help_heading = SYSTEM_SCENES)]
     pub portables: Option<String>,
 
-    /// The portables the build ships, run when `portables` is absent. Set by the host page, never
-    /// by a link; natively, absent = the movement scene's export beside the binary. Unlike a given
-    /// `portables` set, they and the default set are the engine's own: unlisted, unstoppable and
-    /// never paused by a scene
-    #[arg(long, value_name = "a;b", help_heading = SYSTEM_SCENES)]
+    /// The portables the build ships ([`BUNDLED_PORTABLES_HELP`]). No command line sets them
+    /// (`skip`): natively they are the movement scene's export beside the binary, and only the web
+    /// param table, which a host page reads, lists them.
+    #[arg(skip)]
     pub bundled_portables: Option<String>,
 
     /// Override the content server only (normally a function of the realm)
@@ -95,10 +94,30 @@ pub struct LaunchOptions {
     pub services: ServiceOverrides,
 }
 
+/// The web param doc of [`LaunchOptions::bundled_portables`], which no command line takes.
+pub const BUNDLED_PORTABLES_HELP: &str = concat!(
+    "The portables the build ships, run when `portables` is absent. Set by the host page, never ",
+    "by a link or a command line; natively, the movement scene's export beside the binary. They ",
+    "and the default set are the engine's own, whichever list names them: unlisted, unstoppable ",
+    "and never paused by a scene"
+);
+
 /// The warning at start when [`LaunchOptions::leaves_out_movement_scene`].
 pub const MOVEMENT_SCENE_LEFT_OUT: &str = "the launch portables leave out the movement scene: the player walks only if one of them drives the movement";
 
 impl LaunchOptions {
+    /// The options a host page passes that no command line takes (`#[arg(skip)]`), as the args
+    /// the web param table reads them from.
+    pub(crate) fn host_only_args() -> [clap::Arg; 1] {
+        [clap::Arg::new("bundled_portables")
+            .long("bundled-portables")
+            .value_name("a;b")
+            .action(clap::ArgAction::Set)
+            .value_parser(clap::value_parser!(String))
+            .help_heading(SYSTEM_SCENES)
+            .help(BUNDLED_PORTABLES_HELP)]
+    }
+
     /// The startup portable sources: `portables`, else `bundled_portables`, else
     /// [`DEFAULT_PORTABLES`]. An empty one (`?portables=`, `a;;b`) names no scene.
     ///
@@ -428,6 +447,18 @@ mod tests {
         assert_eq!(
             startup(Some(DEFAULT_PORTABLES), None),
             (vec![DEFAULT_PORTABLES.to_owned()], false)
+        );
+    }
+
+    /// Natively no flag names the shipped set: the binary finds it beside itself. A page still
+    /// passes it as an option.
+    #[test]
+    fn no_command_line_names_the_shipped_portables() {
+        assert!(Cli::try_parse_from(["explorer", "--bundled-portables", "a.dcl.eth"]).is_err());
+        let options = EngineRunOptions::from_json(r#"{"bundledPortables":"a.dcl.eth"}"#).unwrap();
+        assert_eq!(
+            options.launch.bundled_portables.as_deref(),
+            Some("a.dcl.eth")
         );
     }
 

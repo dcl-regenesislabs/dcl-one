@@ -1,6 +1,7 @@
 //! The entry-url parameters the web build accepts, as the react page sees them. Derived from
 //! [`LaunchOptions`] + [`ClientOptions`] (the one declaration of every launch parameter, native
-//! and web): each of their clap args becomes a row — camelCase name, kind from whether the flag takes a value, doc
+//! and web): each of their clap args, and each host option no command line takes
+//! (`LaunchOptions::host_only_args`), becomes a row — camelCase name, kind from whether the flag takes a value, doc
 //! from the `--help` text — joined with the web-only fact this module owns, how the value gets
 //! from the entry url to the engine ([`Delivery`]). Exported to the react page alongside the
 //! ts-rs types (scripts/gen-ts-bindings.sh writes `webParamTable.ts` into
@@ -125,6 +126,7 @@ pub(crate) fn camel_case(snake: &str) -> String {
 pub fn web_params() -> Vec<WebParam> {
     use crate::launch_options::help_heading::SERVICES;
     let launch = LaunchOptions::augment_args(clap::Command::new("launch"));
+    let host_only = LaunchOptions::host_only_args();
     let client = ClientOptions::augment_args(clap::Command::new("client"));
     let native_only =
         |field: &str| Service::all().any(|s| s.field() == field && !s.has_web_param());
@@ -135,6 +137,7 @@ pub fn web_params() -> Vec<WebParam> {
     };
     let mut args: Vec<_> = launch
         .get_arguments()
+        .chain(&host_only)
         .chain(client.get_arguments())
         .collect();
     args.sort_by_key(|arg| section(arg));

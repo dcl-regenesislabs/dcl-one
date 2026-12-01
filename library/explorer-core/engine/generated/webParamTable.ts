@@ -207,16 +207,16 @@ export const WEB_PARAMS: WebParam[] = [
     "doc": "`;`-separated portable/startup scene sources; absent = the movement scene shipped with the build (named by the host page on web, `assets/movement-scene` natively), else `movecontroller.dcl.eth` (DEFAULT_PORTABLES)"
   },
   {
-    "name": "bundledPortables",
-    "kind": "string",
-    "delivery": "host",
-    "doc": "The portables the build ships, run when `portables` is absent. Set by the host page, never by a link; natively, absent = the movement scene's export beside the binary. Unlike a given `portables` set, they and the default set are the engine's own: unlisted, unstoppable and never paused by a scene"
-  },
-  {
     "name": "contentServer",
     "kind": "string",
     "delivery": "launch",
     "doc": "Override the content server only (normally a function of the realm)"
+  },
+  {
+    "name": "bundledPortables",
+    "kind": "string",
+    "delivery": "host",
+    "doc": "The portables the build ships, run when `portables` is absent. Set by the host page, never by a link or a command line; natively, the movement scene's export beside the binary. They and the default set are the engine's own, whichever list names them: unlisted, unstoppable and never paused by a scene"
   },
   {
     "name": "systemScene",

@@ -127,6 +127,7 @@ export default function AuthMobileRoute() {
       magicApiKey={magicApiKey}
       loginMethod={provider}
       handoff={{ mobile: signIn, sessionMs: MOBILE_IDENTITY_MS, testAuth, onSignedIn: setIdentity }}
+      authApiUrl={authApiUrl}
     />
   );
 }

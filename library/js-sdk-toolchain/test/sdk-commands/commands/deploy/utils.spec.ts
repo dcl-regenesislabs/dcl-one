@@ -361,7 +361,7 @@ describe('when checking the world deployment permission', () => {
   })
 })
 
-describe('when building the payload that deletes a world\'s scenes', () => {
+describe("when building the payload that deletes a world's scenes", () => {
   let worldName: string
   let payload: string
 

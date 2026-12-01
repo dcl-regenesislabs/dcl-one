@@ -17952,6 +17952,47 @@ CREATE INDEX collection_event_creatorship_position_idx
 CREATE INDEX collection_event_replay_idx ON shop.collection_event (network, contract_address, block_number, log_index)
     WHERE kind <> 'issue';
 
+-- The transaction behind each Polygon event that can be a committee curation
+-- (`set_approved`, `rescue_item`), as the collections subgraph reads it, and
+-- the curator the gate resolves from it (`tx.from` for a direct
+-- `manageCollection`, else the meta-transaction's signer; NULL when the input
+-- is no committee call). The walk writes the row with the event, carrying the
+-- hash of the log it read the event from: a row has no other source, so an
+-- event stored before the table, or by a write that kept another event at its
+-- position, has none until the collections walk reads it again. The gate finds
+-- the transaction's index in its block (`tx_index`) in the block's logs, reads
+-- the transaction by that position, which needs no transaction-hash index on
+-- the endpoint, and checks its hash; its save requires the row to be the
+-- version it read. `attempts` counts the reads that gave no usable answer, and
+-- `retry_after` puts the next one off (30 s, doubling, at most 6 h): the gate
+-- reads the least tried first, so an unreadable transaction neither holds the
+-- others nor takes the gate's time on every attempt. A rewind removes a row
+-- with its event.
+CREATE TABLE shop.collection_event_tx (
+    network text NOT NULL,
+    block_number bigint NOT NULL,
+    log_index integer NOT NULL,
+    tx_hash text NOT NULL,
+    tx_index integer,
+    resolved boolean NOT NULL DEFAULT false,
+    curator varchar(42),
+    attempts integer NOT NULL DEFAULT 0,
+    retry_after timestamp without time zone,
+    PRIMARY KEY (network, block_number, log_index),
+    CONSTRAINT collection_event_tx_event FOREIGN KEY (network, block_number, log_index)
+        REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE,
+    CONSTRAINT collection_event_tx_hash CHECK (tx_hash ~ '^0x[0-9a-f]{64}$'),
+    CONSTRAINT collection_event_tx_index CHECK (tx_index >= 0),
+    CONSTRAINT collection_event_tx_attempts CHECK (attempts >= 0),
+    CONSTRAINT collection_event_tx_resolved CHECK (NOT resolved OR tx_index IS NOT NULL),
+    CONSTRAINT collection_event_tx_curator CHECK (curator IS NULL OR (resolved AND curator ~ '^0x[0-9a-f]{40}$'))
+);
+CREATE INDEX collection_event_tx_unresolved_idx
+    ON shop.collection_event_tx (network, attempts, block_number, log_index) WHERE NOT resolved;
+-- The other unresolved events of a transaction the gate read.
+CREATE INDEX collection_event_tx_hash_idx
+    ON shop.collection_event_tx (network, tx_hash) WHERE NOT resolved;
+
 -- The collections each factory lists (`collections(i)` at index `idx`), read
 -- by the collections index's gate before each attempt: the walk's address
 -- filter, a superset of the collections a window can create (a hint is not

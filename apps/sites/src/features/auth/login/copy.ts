@@ -6,6 +6,11 @@
 
 const COPY = {
   "common.try_again": "Try Again",
+  "clock_sync_modal.title": "Device Clock Out of Sync",
+  "clock_sync_modal.message":
+    "Please update your computer's time settings to the correct local time to avoid server timeout issues.",
+  "clock_sync_modal.continue_to_site": "Continue to site",
+  "clock_sync_modal.continue": "Continue",
   "connection.title": "Log in or Sign up to Jump In",
   "connection.title_new_user": "Create an Account to Jump In",
   "login.already_have_account": "Already have an account?",

@@ -1,8 +1,8 @@
 // How /play launches the web engine (the shared EngineHost reads it through `@hud-host`): every
 // launch param the engine's web param table lists, read from the entry url, the services this HUD
 // resolved for itself (lib/baseDomain.ts), the ui scene (our bundled bridge scene unless a link
-// overrode it, or the Creator Hub editor's), the portables (our bundled movement scene unless a link
-// named its own), and the pinned engine artifact Sites serves.
+// overrode it, or the Creator Hub editor's), the portables we ship (our bundled movement scene, run
+// unless a link named its own), and the pinned engine artifact Sites serves.
 import type { EngineLaunch } from '@explorer-core/hostContract'
 import { AUTOPILOT_PARAMS, launchOptionsFromUrl } from '@explorer-core/lib/webParams'
 import { trackAudioContexts } from './audioUnlock'
@@ -23,7 +23,8 @@ export function seedBridgeSession(): void {
 }
 
 /** The movement scene of the engine artifact Sites serves (/play/movement-scene, beside the bridge
- *  scene), so the engine runs the scene of its own build. */
+ *  scene), so the engine runs the scene of its own build. It goes as `bundledPortables`, a host
+ *  option no link sets: the engine pins only those, never a link's `?portables=`. */
 export const MOVEMENT_SCENE = new URL('movement-scene/static/MovementScene', PAGE_DIR).href
 
 export function engineLaunch(params: URLSearchParams): EngineLaunch {
@@ -34,7 +35,7 @@ export function engineLaunch(params: URLSearchParams): EngineLaunch {
   return {
     options: {
       ...launch,
-      portables: launch.portables ?? MOVEMENT_SCENE,
+      bundledPortables: MOVEMENT_SCENE,
       ...engineServiceOptions(),
       // the engine takes a bare value for a world name, so the editor scene goes as its full url
       systemScene: (() => {

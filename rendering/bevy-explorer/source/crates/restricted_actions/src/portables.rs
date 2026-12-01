@@ -1,5 +1,5 @@
-//! The portables the player can see and stop: every portable but startup ones and the HUD's own
-//! scene, plus the smart wearables stopped while still held. The HUD follows them through
+//! The portables the player can see and stop: every portable but the engine's own (pinned) ones
+//! and the HUD's own scene, plus the smart wearables stopped while still held. The HUD follows them through
 //! `GetPortablesStream`; the console lists them (`/portables`) and stops one (`/stop_portable`).
 //! A stop from anywhere (a scene's `kill` or `exit`, the console) is a [`StopPortable`] event,
 //! applied by one system.
@@ -411,13 +411,14 @@ mod tests {
         rx.try_recv().unwrap()
     }
 
-    /// The startup portables (the movement scene among them) are not the player's to stop: the
-    /// list the HUD and `/portables` show leaves them out, and `/stop_portable`, which the HUD's
-    /// Stop sends, refuses them.
+    /// The engine's own startup portables (the movement scene the build ships, or the default
+    /// one) are not the player's to stop: the list the HUD and `/portables` show leaves them out,
+    /// and `/stop_portable`, which the HUD's Stop sends, refuses them. A launch portable a link
+    /// names (`?portables=`) is the player's, like a scene's.
     #[test]
-    fn a_startup_portable_is_neither_listed_nor_stopped() {
+    fn only_the_engines_own_startup_portable_is_neither_listed_nor_stopped() {
         use bevy_console::{ConsoleCommandEntered, PrintConsoleLine};
-        use scene_runner::initialize_scene::PortableSource;
+        use scene_runner::initialize_scene::{PortableKind, PortableSource};
 
         let mut app = App::new();
         app.add_event::<ConsoleCommandEntered>()
@@ -451,23 +452,32 @@ mod tests {
                 false,
             ),
         );
+        portables.insert(
+            "bafylinked".to_owned(),
+            PortableSource {
+                ens: Some("linked.dcl.eth".to_owned()),
+                kind: PortableKind::Startup { pinned: false },
+                ..PortableSource::new("linked".to_owned(), None, None, false)
+            },
+        );
 
         assert_eq!(
             console(&mut app, &["/portables"]),
-            Ok("spawned [bafyspawned, scene, loading]".to_owned())
+            Ok("linked.dcl.eth [bafylinked, scene, loading]
+spawned [bafyspawned, scene, loading]"
+                .to_owned())
         );
         assert!(console(&mut app, &["/stop_portable", "bafystartup"]).is_err());
         assert!(app
             .world()
             .resource::<PortableScenes>()
             .contains_key("bafystartup"));
-        // the listed one stops
-        assert!(console(&mut app, &["/stop_portable", "bafyspawned"]).is_ok());
-        app.update();
-        assert!(!app
-            .world()
-            .resource::<PortableScenes>()
-            .contains_key("bafyspawned"));
+        // the listed ones stop
+        for hash in ["bafyspawned", "bafylinked"] {
+            assert!(console(&mut app, &["/stop_portable", hash]).is_ok());
+            app.update();
+            assert!(!app.world().resource::<PortableScenes>().contains_key(hash));
+        }
     }
 
     #[test]

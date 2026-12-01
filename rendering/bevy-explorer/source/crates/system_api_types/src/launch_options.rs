@@ -69,6 +69,13 @@ pub struct LaunchOptions {
     #[arg(long, value_name = "a;b", help_heading = SYSTEM_SCENES)]
     pub portables: Option<String>,
 
+    /// The portables the build ships, run when `portables` is absent. Set by the host page, never
+    /// by a link; natively, absent = the movement scene's export beside the binary. Unlike a given
+    /// `portables` set, they and the default set are the engine's own: unlisted, unstoppable and
+    /// never paused by a scene
+    #[arg(long, value_name = "a;b", help_heading = SYSTEM_SCENES)]
+    pub bundled_portables: Option<String>,
+
     /// Override the content server only (normally a function of the realm)
     #[arg(long, value_name = "url", help_heading = DEBUG)]
     pub content_server: Option<String>,
@@ -92,23 +99,31 @@ pub struct LaunchOptions {
 pub const MOVEMENT_SCENE_LEFT_OUT: &str = "the launch portables leave out the movement scene: the player walks only if one of them drives the movement";
 
 impl LaunchOptions {
-    /// The startup portable sources: `portables`, else [`DEFAULT_PORTABLES`]. An empty one
-    /// (`?portables=`, `a;;b`) names no scene.
+    /// The startup portable sources: `portables`, else `bundled_portables`, else
+    /// [`DEFAULT_PORTABLES`]. An empty one (`?portables=`, `a;;b`) names no scene.
     ///
     /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
     pub fn portable_sources(&self) -> impl Iterator<Item = &str> {
         self.portables
             .as_deref()
+            .or(self.bundled_portables.as_deref())
             .unwrap_or(crate::web_params::DEFAULT_PORTABLES)
             .split(';')
             .filter(|source| !source.is_empty())
     }
 
+    /// Whether the startup portables are the engine's own, the set the build ships or the default
+    /// set, rather than the ones a link or a flag names (`portables`): only its own are pinned,
+    /// out of the player's list, never stopped and never paused by a scene.
+    pub fn engine_picks_portables(&self) -> bool {
+        self.portables.is_none()
+    }
+
     /// Whether an explicit `portables` leaves out the movement scene, so the player walks only if
     /// one of the given portables drives it. The movement scene is a world of the default set
     /// ([`DEFAULT_PORTABLES`]), by name or by its url on a worlds server, or a static export of it,
-    /// the realm [`MOVEMENT_SCENE_REALM`] that the web pages and the desktop binary pass when they
-    /// ship it. A scene's own server (`sdk-commands start`) is not told apart by its address.
+    /// the realm [`MOVEMENT_SCENE_REALM`] that the web pages and the desktop binary ship. A scene's
+    /// own server (`sdk-commands start`) is not told apart by its address.
     ///
     /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
     /// [`MOVEMENT_SCENE_REALM`]: crate::web_params::MOVEMENT_SCENE_REALM
@@ -296,6 +311,7 @@ impl EngineRunOptions {
             &mut self.launch.base_domain,
             &mut self.launch.gateway,
             &mut self.launch.portables,
+            &mut self.launch.bundled_portables,
             &mut self.client.system_scene,
             &mut self.client.autopilot_walk_to,
             &mut self.client.imposter_source,
@@ -372,6 +388,57 @@ mod tests {
         )));
         assert!(leaves_out(Some("https://cdn.example/MovementScene/other")));
         assert!(leaves_out(Some("")));
+    }
+
+    /// The set the build ships runs unless a link or a flag names its own, and only the engine's
+    /// own set, shipped or default, is pinned: a given one, even the same scene, is not.
+    #[test]
+    fn only_the_shipped_or_default_portables_are_the_engines_own() {
+        use crate::web_params::DEFAULT_PORTABLES;
+
+        const SHIPPED: &str = "https://cdn.example/movement-scene/static/MovementScene";
+        let startup = |portables: Option<&str>, bundled: Option<&str>| {
+            let launch = LaunchOptions {
+                portables: portables.map(str::to_owned),
+                bundled_portables: bundled.map(str::to_owned),
+                ..Default::default()
+            };
+            let sources = launch
+                .portable_sources()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            (sources, launch.engine_picks_portables())
+        };
+        assert_eq!(
+            startup(None, Some(SHIPPED)),
+            (vec![SHIPPED.to_owned()], true)
+        );
+        assert_eq!(
+            startup(None, None),
+            (vec![DEFAULT_PORTABLES.to_owned()], true)
+        );
+        assert_eq!(
+            startup(Some("other.dcl.eth"), Some(SHIPPED)),
+            (vec!["other.dcl.eth".to_owned()], false)
+        );
+        assert_eq!(
+            startup(Some(SHIPPED), None),
+            (vec![SHIPPED.to_owned()], false)
+        );
+        assert_eq!(
+            startup(Some(DEFAULT_PORTABLES), None),
+            (vec![DEFAULT_PORTABLES.to_owned()], false)
+        );
+    }
+
+    /// The host page's own options are not a link's: the entry url never sets them.
+    #[test]
+    fn only_the_host_page_names_the_shipped_portables() {
+        let param = crate::web_params::web_params()
+            .into_iter()
+            .find(|param| param.name == "bundledPortables")
+            .unwrap();
+        assert_eq!(param.delivery, crate::web_params::Delivery::Host);
     }
 
     /// `?portables=` runs no portable rather than one with no source.

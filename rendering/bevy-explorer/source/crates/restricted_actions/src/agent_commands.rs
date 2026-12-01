@@ -177,7 +177,7 @@ fn list_portables_cmd(
                             .unwrap_or_default();
                         let name = source.ens.clone().unwrap_or(title);
                         let kind = match kind {
-                            PortableKind::Startup => "startup",
+                            PortableKind::Startup { .. } => "startup",
                             _ => "scene",
                         };
                         (name, kind)

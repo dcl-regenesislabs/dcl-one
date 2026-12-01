@@ -1152,9 +1152,9 @@ fn kill_portable(
             continue;
         }
         // requesting scene may kill a portable only if it spawned the portable,
-        // or if some other scene spawned it (or it is a smart wearable) and the player
-        // is currently within the requesting scene's bounds. startup / system portables
-        // are never killable by scenes.
+        // or if some other scene spawned it (or it is a smart wearable or a launch portable a
+        // link named) and the player is currently within the requesting scene's bounds. the
+        // engine's own (pinned) portables are never killable by scenes.
         let is_parent = scenes.get(*scene).is_ok_and(|ctx| {
             portables
                 .by_parent(&ctx.hash)
@@ -1167,7 +1167,7 @@ fn kill_portable(
                 .is_some_and(|p| containing_scene.get(p).contains(scene));
             player_in_scene
                 && portables.iter().any(|(hash, src)| {
-                    !src.is_startup() && portable_matches_location(hash, src, location)
+                    !src.is_pinned() && portable_matches_location(hash, src, location)
                 })
         };
         if !is_parent && !containing_other_owned {
@@ -1270,10 +1270,10 @@ fn list_portables(
         _ => None,
     }) {
         debug!("listing portables");
-        // hide startup / system portables from scenes
+        // hide the engine's own (pinned) portables from scenes
         let portables = portables
             .iter()
-            .filter(|(_, source)| !source.is_startup())
+            .filter(|(_, source)| !source.is_pinned())
             .map(|(hash, source)| {
                 let context = live_scenes
                     .scenes
@@ -2819,6 +2819,9 @@ pub fn process_startup_scenes(
                     info!("added startup scene from {pid}");
                     let source = PortableSource {
                         ens,
+                        kind: PortableKind::Startup {
+                            pinned: scene.pinned,
+                        },
                         ..PortableSource::new(pid, None, None, scene.super_user)
                     };
                     portables.extend([(hash.clone(), source)]);
@@ -3658,16 +3661,26 @@ mod kill_portable_tests {
         }
     }
 
-    /// The movement scene and every other startup portable outlive a scene's `kill`, even from
-    /// the scene the player stands in, which may kill other scenes' portables.
+    /// The movement scene and the engine's other own startup portables outlive a scene's `kill`,
+    /// even from the scene the player stands in, which may kill other scenes' portables, and a
+    /// launch portable a link names.
     #[test]
-    fn a_scene_cannot_kill_a_startup_portable() {
+    fn a_scene_cannot_kill_the_engines_own_startup_portable() {
         let startup = with_ens(
             "movecontroller.dcl.eth",
             PortableSource::new("startup".to_owned(), None, None, false),
         );
-        assert!(startup.is_startup());
+        assert!(startup.is_startup() && startup.is_pinned());
         assert_eq!(kill_from_the_players_scene(startup), (Some(false), false));
+
+        let linked = with_ens(
+            "linked.dcl.eth",
+            PortableSource {
+                kind: PortableKind::Startup { pinned: false },
+                ..PortableSource::new("linked".to_owned(), None, None, false)
+            },
+        );
+        assert_ne!(kill_from_the_players_scene(linked).0, Some(false));
 
         // another scene's portable goes on to the permission check rather than a refusal
         let spawned = with_ens(
@@ -3907,6 +3920,24 @@ mod startup_scene_tests {
             vec!["bafymovement".to_owned()],
             content_loads,
         )
+    }
+
+    /// The engine pins only its own startup scenes: a portable a link or a flag names
+    /// (`?portables=`) loads as the player's, listed and stoppable.
+    #[test]
+    fn only_the_engines_own_startup_scene_is_pinned() {
+        let pinned = |engine_picked: bool| {
+            let (url, _) = worlds_server(About::FailsFirst(0));
+            let mut app = startup_app(url, 0, false);
+            app.world_mut().resource_mut::<StartupScenes>().scenes[0].pinned = engine_picked;
+            settle(&mut app);
+            app.world()
+                .resource::<PortableScenes>()
+                .get("bafymovement")
+                .map(|source| (source.is_startup(), source.is_pinned()))
+        };
+        assert_eq!(pinned(true), Some((true, true)));
+        assert_eq!(pinned(false), Some((true, false)));
     }
 
     /// A worlds server that fails at start does not cost the session its movement scene.

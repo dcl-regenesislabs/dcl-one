@@ -1137,7 +1137,7 @@ mod player_scenes_tests {
                 parent_scene: None,
                 ens: None,
                 super_user: false,
-                kind: initialize_scene::PortableKind::Startup,
+                kind: initialize_scene::PortableKind::Startup { pinned: true },
             },
         );
         world.insert_resource(pointers);

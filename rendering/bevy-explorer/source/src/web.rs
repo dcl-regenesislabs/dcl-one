@@ -910,10 +910,13 @@ fn update_url_params(
             .first()
             .filter(|scene| scene.super_user)
             .map(|scene| scene.source.clone());
+        // the engine's own (pinned) set, shipped or default, is omitted so the canonical url
+        // stays clean, and a reload runs the host's set again
         let portables = s
             .scenes
             .iter()
             .skip(ui_scene.is_some() as usize)
+            .filter(|scene| !scene.pinned)
             .map(|scene| scene.source.clone())
             .collect::<Vec<_>>();
 
@@ -931,8 +934,9 @@ fn update_url_params(
             realm: Some(server.to_owned()),
             position,
             preview: preview.is_preview,
-            // the default set is omitted so the canonical url stays clean (the page doesn't know it)
-            portables: portables.filter(|p| p != system_api_types::web_params::DEFAULT_PORTABLES),
+            portables,
+            // the host's call for this load, never a link's
+            bundled_portables: None,
             ..launched.launch
         },
         client: ClientOptions {

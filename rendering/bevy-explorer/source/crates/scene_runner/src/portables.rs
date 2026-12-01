@@ -26,10 +26,11 @@ impl Plugin for PortableExperiencesPlugin {
     }
 }
 
-/// A portable the player sees, can stop, and that a scene's toggle applies to: not a startup
-/// portable and not a super-user scene (the HUD's own).
+/// A portable the player sees, can stop, and that a scene's toggle applies to: not one the engine
+/// pins (see [`PortableKind::Startup`](crate::initialize_scene::PortableKind::Startup)) and not a
+/// super-user scene (the HUD's own).
 pub fn is_listed(source: &PortableSource, is_super: bool) -> bool {
-    !source.is_startup() && !source.super_user && !is_super
+    !source.is_pinned() && !source.super_user && !is_super
 }
 
 /// The toggle of the parcel scene the player stands in.

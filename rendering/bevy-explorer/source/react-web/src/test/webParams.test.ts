@@ -227,8 +227,10 @@ describe('the default portables', () => {
     const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
     const { SYSTEM_SCENE } = await import('../lib/systemScene')
     expect(MOVEMENT_SCENE).toBe(SYSTEM_SCENE.replace(/bridge-scene\/static\/BevyExplorerUI$/, 'movement-scene/static/MovementScene'))
-    expect(engineLaunch(new URLSearchParams('')).options.portables).toBe(MOVEMENT_SCENE)
+    // the host's own set goes apart from a link's, which the engine does not pin
+    expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: MOVEMENT_SCENE })
     expect(engineLaunch(new URLSearchParams('?portables=a;b')).options.portables).toBe('a;b')
+    expect(engineLaunch(new URLSearchParams('?bundledPortables=a')).options.bundledPortables).toBe(MOVEMENT_SCENE)
     // an empty value runs no portable at all
     expect(engineLaunch(new URLSearchParams('?portables=')).options.portables).toBe('')
   })
@@ -237,6 +239,6 @@ describe('the default portables', () => {
     vi.resetModules()
     const { engineLaunch, MOVEMENT_SCENE } = await import('../lib/engineLaunch')
     expect(MOVEMENT_SCENE).toBeUndefined()
-    expect(engineLaunch(new URLSearchParams('')).options.portables).toBeUndefined()
+    expect(engineLaunch(new URLSearchParams('')).options).toMatchObject({ portables: undefined, bundledPortables: undefined })
   })
 })

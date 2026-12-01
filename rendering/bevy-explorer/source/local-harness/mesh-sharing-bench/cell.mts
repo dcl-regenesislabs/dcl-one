@@ -141,6 +141,8 @@ async function main(): Promise<void> {
   const realm = await driver.serveRealm({ scenes: [...scenes, far], port: 0, realmName: `mesh-bench-${cell.id}` })
 
   const result: Record<string, unknown> = { status: 'ok' }
+  // cleared in `finally`: a pending timer keeps node running after the result is printed
+  let bootTimer: ReturnType<typeof setTimeout> | undefined
   try {
     const session = await Promise.race([
       driver.openSession(
@@ -148,8 +150,8 @@ async function main(): Promise<void> {
           ? { realm: realm.realm, position: cell.farParcel, signIn: 'none', nativeArgs: ['--guest'] }
           : { realm: realm.realm, position: cell.farParcel, signIn: 'guest' }
       ),
-      driver.sleep(BOOT_TIMEOUT_MS).then(() => {
-        throw new Error('the client did not boot in time')
+      new Promise<never>((_, reject) => {
+        bootTimer = setTimeout(() => reject(new Error('the client did not boot in time')), BOOT_TIMEOUT_MS)
       })
     ])
     const explorer = session.explorer
@@ -173,6 +175,7 @@ async function main(): Promise<void> {
     result.status = 'failed'
     result.reason = error instanceof Error ? error.message : String(error)
   } finally {
+    clearTimeout(bootTimer)
     await driver.closeSessions().catch(() => undefined)
     await realm.close().catch(() => undefined)
   }

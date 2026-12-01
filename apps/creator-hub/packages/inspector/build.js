@@ -21,6 +21,17 @@ const UI3_ALIAS = {
   'react-dom': path.dirname(require.resolve('react-dom/package.json')),
 };
 
+// The inspector takes only the foundations (icons, tokens) from the `@dcl/one-ui` entry: the full
+// entry also carries the sites and Shop apps, whose assets and styles this bundle doesn't load.
+// `tsconfig.json` and `vitest.config.js` map the bare name the same way.
+const ONE_UI_FOUNDATIONS = path.resolve(__dirname, '../../../../library/ui/foundations/index.ts');
+const oneUiFoundationsPlugin = {
+  name: 'one-ui-foundations',
+  setup(build) {
+    build.onResolve({ filter: /^@dcl\/one-ui$/ }, () => ({ path: ONE_UI_FOUNDATIONS }));
+  },
+};
+
 async function main() {
   // A one-shot build runs the type checker beside the bundles: it reads the sources only.
   const typeChecker = WATCH_MODE ? undefined : runTypeChecker();
@@ -32,6 +43,7 @@ async function main() {
     platform: 'browser',
     outfile: 'public/bundle.js',
     alias: UI3_ALIAS,
+    plugins: [oneUiFoundationsPlugin],
     sourcemap: 'linked',
     minify: PRODUCTION,
     loader: {

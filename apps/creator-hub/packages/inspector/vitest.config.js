@@ -16,11 +16,16 @@ export default defineConfig({
     testTimeout: 10000,
   },
   resolve: {
-    alias: {
-      '@': resolve(__dirname, './src'),
-      '@ui': resolve(__dirname, '../../../ui3/src'),
-      '@dcl/one-ui': resolve(__dirname, '../../../../library/ui'),
-    },
+    alias: [
+      { find: '@', replacement: resolve(__dirname, './src') },
+      { find: '@ui', replacement: resolve(__dirname, '../../../ui3/src') },
+      // The inspector takes only the foundations from the `@dcl/one-ui` entry (see build.js).
+      {
+        find: /^@dcl\/one-ui$/,
+        replacement: resolve(__dirname, '../../../../library/ui/foundations/index.ts'),
+      },
+      { find: '@dcl/one-ui', replacement: resolve(__dirname, '../../../../library/ui') },
+    ],
     // The ui3 sources sit outside this workspace and must use the React installed here.
     dedupe: ['react', 'react-dom'],
   },

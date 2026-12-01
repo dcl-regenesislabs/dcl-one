@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { IoIosArrowDown, IoIosArrowForward } from 'react-icons/io';
 import { FiAlertTriangle as WarningIcon } from 'react-icons/fi';
 import { VscTrash as RemoveIcon } from 'react-icons/vsc';
-import { GeneralCopy, GeneralPaste, GeneralReset } from '@dcl/one-ui/foundations';
+import { GeneralCopy, GeneralPaste, GeneralReset } from '@dcl/one-ui';
 import { cx } from '../../lib/utils/cx';
 import { Button } from '../Button';
 import { InfoTooltip } from '../ui/InfoTooltip';

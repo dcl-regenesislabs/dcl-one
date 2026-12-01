@@ -219,7 +219,7 @@ export const useComponentClipboard = <T>(
     try {
       if (component.componentName === ComponentName.SCRIPT) {
         const sources = await readScriptSources(sdk, entities);
-        for (const entity of entities) sdk.operations.resetScript(entity, sources);
+        sdk.operations.resetScript(entities, sources);
       } else {
         for (const entity of entities) sdk.operations.resetComponent(entity, component);
       }

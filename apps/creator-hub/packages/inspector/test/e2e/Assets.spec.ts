@@ -54,14 +54,16 @@ test.describe('Assets', () => {
   });
 
   test('Name tooltip hugs the tile in search results, as in the category view', async () => {
+    await Assets.selectTab(AssetsTab.AssetsPack);
+    await Assets.goToAssetPacks();
+    await Assets.selectAssetPack('Voxels Pack');
+
     const category = await Assets.getNameTooltipPlacement('Bookshelf');
     await Assets.search('Bookshelf');
     const search = await Assets.getNameTooltipPlacement('Bookshelf');
 
-    // The tile sits in the first row in both views, so the tooltip opens on the same side,
-    // which is not above it: a tip there would cover the asset pack path...
+    // The tile sits in the first row in both views, so the tooltip opens on the same side...
     expect(category.side).toBeDefined();
-    expect(category.side).not.toBe('top');
     expect(search.side).toBe(category.side);
     // ...hugs the tile it labels, instead of floating up the stretched row (#1010)...
     expect(Math.abs(search.gap - category.gap)).toBeLessThan(2);

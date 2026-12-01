@@ -143,6 +143,36 @@ describe('resetComponent', () => {
     });
   });
 
+  describe('when the component is a GltfContainer with edited collisions', () => {
+    const src = 'assets/models/door.glb';
+
+    beforeEach(() => {
+      components.GltfContainer.create(entity, { src, visibleMeshesCollisionMask: 3 });
+      resetComponent(engine)(entity, components.GltfContainer);
+    });
+
+    it('should keep the model', () => {
+      expect(components.GltfContainer.get(entity).src).toBe(src);
+    });
+
+    it('should return the collisions to their defaults', () => {
+      expect(components.GltfContainer.get(entity).visibleMeshesCollisionMask).toBeUndefined();
+    });
+  });
+
+  describe('when the component is a Placeholder', () => {
+    const src = 'assets/trigger/trigger-area.glb';
+
+    beforeEach(() => {
+      components.Placeholder.create(entity, { src });
+      resetComponent(engine)(entity, components.Placeholder);
+    });
+
+    it('should keep the model', () => {
+      expect(components.Placeholder.get(entity).src).toBe(src);
+    });
+  });
+
   describe('when several entities are reset', () => {
     let other: Entity;
 
@@ -198,7 +228,7 @@ describe('resetComponent', () => {
           },
         ],
       });
-      resetScript(engine)(entity, new Map([[path, scriptSource('public speed: number = 3,')]]));
+      resetScript(engine)([entity], new Map([[path, scriptSource('public speed: number = 3,')]]));
     });
 
     it('should keep the script', () => {
@@ -210,6 +240,39 @@ describe('resetComponent', () => {
     it('should return its parameters to the defaults the script declares', () => {
       const [script] = components.Script.get(entity).value;
       expect(JSON.parse(script.layout!).params.speed.value).toBe(3);
+    });
+
+    describe('and its source no longer parses', () => {
+      const broken = scriptSource('public speed: number = 3,') + '\n}{';
+
+      it('should throw and leave the parameters as they were', () => {
+        expect(() => resetScript(engine)([entity], new Map([[path, broken]]))).toThrow(path);
+        const [script] = components.Script.get(entity).value;
+        expect(JSON.parse(script.layout!).params.speed.value).toBe(3);
+      });
+    });
+
+    describe('and a second entity runs a script whose source does not parse', () => {
+      const otherPath = 'assets/scripts/Broken.tsx';
+      let other: Entity;
+
+      beforeEach(() => {
+        components.Script.getMutable(entity).value[0].priority = 7;
+        other = engine.addEntity();
+        components.Script.create(other, {
+          value: [{ path: otherPath, priority: 0, layout: '{}' }],
+        });
+      });
+
+      it('should leave the first entity as it was too', () => {
+        const sources = new Map([
+          [path, scriptSource('public speed: number = 3,')],
+          [otherPath, '}{'],
+        ]);
+        const before = structuredClone(components.Script.get(entity));
+        expect(() => resetScript(engine)([entity, other], sources)).toThrow(otherPath);
+        expect(components.Script.get(entity)).toEqual(before);
+      });
     });
 
     it('should not be reset by the generic reset, which has no script sources', () => {
@@ -237,7 +300,7 @@ describe('resetComponent', () => {
         ],
       });
       resetScript(engine)(
-        entity,
+        [entity],
         new Map([[path, scriptSource("public shape: 'box' | 'sphere' = 'box',")]]),
       );
     });

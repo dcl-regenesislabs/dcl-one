@@ -198,4 +198,30 @@ export class TestScript {
       expect(mocks.pushNotification).toHaveBeenCalledWith('error', 'Failed to reset values');
     });
   });
+
+  describe('when a script has a syntax error', () => {
+    beforeEach(async () => {
+      for (const entity of entities) components.Script.create(entity, scriptWith(9));
+      mocks.getAssetData.mockResolvedValue({
+        data: new TextEncoder().encode(scriptSource('public speed: number = 3,') + '\n}{'),
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { result } = renderHook(() => useComponentClipboard(entities, components.Script));
+      await result.current.onResetValues();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('should leave every entity as it was', () => {
+      for (const entity of entities) expect(speedOf(entity)).toBe(9);
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('should report the failure instead of a reset', () => {
+      expect(mocks.pushNotification).toHaveBeenCalledWith('error', 'Failed to reset values');
+      expect(mocks.pushNotification).not.toHaveBeenCalledWith('success', expect.anything());
+    });
+  });
 });

@@ -2203,6 +2203,37 @@ The object pass creates only objects the database lacks, so it then skips the
 index. A failed concurrent build leaves an invalid index of that name: drop it
 before retrying.
 
+The item reads keep each network's item apart, because the two networks'
+contracts can share an address. The reads are `/v3/catalog/unified?groupBy=item`,
+`/v3/catalog/related`, the trending rail and the suggested rail's rows:
+- **Representative and count:** the item core
+  (`shop_queries::item_unified_core`) picks one listing and counts listings per
+  network, contract and item. A listing on one network never stands in for, or
+  counts toward, the other's item.
+- **Related:** `/v3/catalog/related` reads its anchor on `network` (`ETHEREUM`
+  or `MATIC`) when the request names one, and otherwise Polygon's item first.
+  It leaves out only the anchor's own network's item, under its canonical
+  item ID (`00` is item `0`).
+- **Suggested:** the personal rows of `/v3/catalog/suggested` keep each profile
+  entry's network.
+  - Held items carry theirs, and so do `collections-v2` URNs in `equipped`,
+    `seeds` and `exclude`.
+  - A bare `contract-itemId` (a favourite, a seed) names none, and resolves to
+    Polygon's item first.
+  - Neighbours, the held-item exclusion and the rows' hydration are keyed by
+    network.
+  - A bare `exclude` id leaves out both networks' items.
+  - The profile is seeded by the wallet's 200 most recent holdings, but no
+    item the wallet holds is recommended. The neighbour query leaves out all
+    of the wallet's holdings, on the same snapshot and before its limit
+    (`neighbours::weighted_neighbours_of`).
+  - Equal scores keep the order of the `contract-itemId` ids, then the
+    network.
+
+Grouping by the network adds a leading sort key and nothing else. On the
+production-shaped catalogue fixture, the unified and related plans kept their
+nodes, sort methods and memory.
+
 ## Camera reel World gallery lookup
 
 World gallery requests resolve a name to scene IDs before reading public photos.
@@ -2701,13 +2732,22 @@ A wallet-filtered sale with an unresolved seller withholds a response only when 
 
 The published sales readers use a 10-second PostgreSQL statement timeout. Recent unfiltered pages select asset keys in timestamp order and obtain the count from published daily rollups. Wallet lookups use indexes on the buyer, seller, payment beneficiary and collection item before enrichment. Filtered sales and proceeds pages cap the returned total at 5,000 or 25,000 for the requested page window. Sorting proceeds and checking unresolved seller evidence may still scan the seller's history. Seller summaries and store totals include the entire published history in scope.
 
-**The trending signal.** `/v1/trendings`, `/v3/catalog/trending`, `/v3/catalog/creators`, the trending floor of `/v3/catalog/suggested` and the collection tiebreak of `/v3/catalog/suggest` rank on recent sales. On a node that serves the mainnet sales index (`MARKETPLACE_SALES_INDEX_ENABLED` on a mainnet node) they read them from the published history (`market::trending_sales`), on the route's own catalogue snapshot, as below. Elsewhere (a testnet, or the index off) they keep the collections subgraphs' `sales`: both readers required, 10-minute memo, the same window, cap and order, read with no connection held before the page's read. Those never held the off-chain marketplace's trades, so the two signals differ by exactly the trades. A mainnet node with every subgraph URL unset reads only the native index, and a testnet node is unchanged.
+**The trending signal.** `/v1/trendings`, `/v3/catalog/trending`, `/v3/catalog/creators`, the trending floor of `/v3/catalog/suggested` and the collection tiebreak of `/v3/catalog/suggest` rank on recent sales. On a node that serves the mainnet sales index (`MARKETPLACE_SALES_INDEX_ENABLED` on a mainnet node) they read them from the published history (`market::trending_sales`), on the route's own catalogue snapshot, as below. Elsewhere (a testnet, or the index off) they keep the collections subgraphs' `sales`: both readers required, 10-minute memo, the same window and order, at most the query's 1,000-row page per network, read with no connection held before the page's read. Those never held the off-chain marketplace's trades. So the two signals differ by the trades, and by a window holding more than 1,000 of a network's sales, which the subgraph signal cuts to its newest 1,000. A mainnet node with every subgraph URL unset reads only the native index, and a testnet node is unchanged.
 - Both networks' sales publications must be valid and fresh. Otherwise the route answers `503 sales-index`. It checks the publications' deadline again when it answers, after the page read on the signal (a memoized ranking included), and answers the same once one has expired. The suggest tiebreak only drops.
-- Per network, Ethereum first, the read takes the newest 1,000 sales after midnight UTC `days` ago, within the published block, latest log first within a block.
+- Per network, Ethereum first, the read takes every sale after midnight UTC `days` ago, within the published block, newest first and latest log first within a block. The window bounds the read. A safety cap of 50,000 rows per network (`TRENDING_SALES_SAFETY_CAP`) guards against a runaway read. A read that reaches it keeps the newest and logs a warning, with the network, the window's start and the cap, that the window's older sales may have been left out. A read of exactly the cap can't tell.
 - A sale counts when it sold a catalogue item (no LAND, estate or NAME) at a positive price in the network's MANA, through the CollectionStore, a legacy order or bid, or a trade on the off-chain marketplace: an item's primary sale, an NFT's resale or an accepted bid. The fold prices a trade's asset only when it is the trade's single asset and the other side is MANA, plain or a USD-pegged leg the receipt proves was converted. So bundles, zero-price trades, unconverted USD legs and NFTs paid with NFTs stay out, as they do from `/v1/sales`. Like the other published readers, the read also leaves out every asset of a trade with several, priced or not. An Ethereum v1 resale has a token ID, not an item ID, in the ledger: its item is the chain-1 catalogue item named by the token's latest `Issue` at or before the sale (the collection's URN and the Issue's wearable ID), as the historical holdings read it.
 - Each sale keeps its network. The readers key an item by network, contract and item ID, and the suggest's collections by network and contract: the two networks' contracts can share an address, and the catalogue's `contract-item` ids name no network. So a sale ranks only its own network's item, and the suggest lists two networks' collections at one address apart. The trending rail looks its items up by that key, with one representative listing and listing count per network, so a listing on one network never shadows the other's item. `/v1/trendings` reads each network's sold items with that network's filter, in batches within the item reader's 1,000-row page, so every sold item is ranked. The item reader takes an item's open listing on the item's own network, and the creators ranking counts a creator's collections by network and contract. When two networks' items tie on sales and volume, the network breaks the tie, so the rail doesn't depend on the order the lookup returns rows in.
 
-These are the collections subgraphs' `sales`, read their way, plus the off-chain marketplace's trades. NAME registration fees are left out. These reads run on the catalogue read, under its statement bound, not the 10-second bound above. Each network's read walks `sale_execution_read_time` newest first, which leads with the time and so passes the other network's executions too, and stops at the cap. A network with fewer qualifying sales than the cap reads its whole window. With trades, Polygon's newest 1,000 reached back about 30 days at the end of November 2026: 1,144 priced item sales in the 30 days to the 30th, 3,467 in 90 and about 26,000 in 365. The collections subgraphs' 1,000 reached back about 74 days. So the default 30-day creators window, the suggest's 90-day tiebreak and longer creators windows see only those 30 days. On production-shaped years, a Polygon read took 1 to 9 ms, never past the cap's 1,000 rows. An Ethereum read took 0.2 to 10 ms, the widest being Ethereum over 365 days. Those years had 6,200 to 31,000 Polygon executions (the largest about the past year's volume), zero-price and bundle trades included, and 6,000 Ethereum ones, mostly LAND and NAME. On a node with the native signal, the search suggest's tiebreak reads sales only when the query matches a collection, and then reads them on the request's own snapshot every time. Nothing is memoized, so the counts are exactly what that snapshot's sales publications and catalogue hold: 8 to 12 ms for both networks' 90 days, rows fetched, on a quiet machine. It checks the sales publications first, so a withdrawn or stale publication drops the tiebreak. The window's start is taken once per request and bounds the read. A dropped tiebreak is logged unless the history is merely unavailable (`503 sales-index`) or the fault was already logged (a 500). The creators ranking is memoized under each network's published height and generation as well as the catalogue copy, so neither an advance nor a replaced history serves a ranking of sales outside the request's snapshot; a warm ranking still checks the publications. The suggest tiebreak reads under a savepoint, so a failed read leaves the snapshot usable.
+These are the collections subgraphs' `sales`, read their way, plus the off-chain marketplace's trades. NAME registration fees are left out. These reads run on the catalogue read, under its statement bound, not the 10-second bound above. Each network's read walks `sale_execution_read_time` newest first, which leads with the time and so passes the other network's executions too, through its whole window. Polygon's published history at the end of November 2026 held 114 priced item sales in the 7 days to the 30th, 1,144 in 30, 3,467 in 90 and about 26,000 in 365. The busiest 7 days of that year held 2,641, and the busiest 90 days 8,387. The cap is about twice the year, so only a 365-day window of a much busier year reaches it.
+
+The cost is about linear in the window's rows. It was measured on a scratch database shaped by that year's actual sale times, scaled ×1, ×2 and ×4, with zero-price and bundle trades and 6,000 Ethereum executions (mostly LAND and NAME). Each figure is a median, rows fetched, on a machine under parallel builds (load average about 30):
+- a Polygon read of 7 days took 0.6 ms at the year's volume (2.3 ms at ×4);
+- 30 days, 5 ms (22 ms);
+- 90 days, 16 ms (63 ms);
+- 365 days, 116 ms (461 ms);
+- an Ethereum read, 0.3 to 12 ms.
+
+So a read at the 50,000 cap costs about 230 ms, well under the catalogue read's statement bound. The 7-day readers read per request. The creators ranking is memoized, and reads its window once per publication advance per key. On a node with the native signal, the search suggest's tiebreak reads sales only when the query matches a collection, and then reads them on the request's own snapshot every time. Nothing is memoized, so the counts are exactly what that snapshot's sales publications and catalogue hold: about 19 ms for both networks' 90 days at the past year's volume, and about 40 ms for the busiest 90 days, rows fetched, as measured above. It checks the sales publications first, so a withdrawn or stale publication drops the tiebreak. The window's start is taken once per request and bounds the read. A dropped tiebreak is logged unless the history is merely unavailable (`503 sales-index`) or the fault was already logged (a 500). The creators ranking is memoized under each network's published height and generation as well as the catalogue copy, so neither an advance nor a replaced history serves a ranking of sales outside the request's snapshot; a warm ranking still checks the publications. Its key also holds the window's start, taken once per request and passed to the sales read, so a ranking never outlives its window's UTC day. The suggest tiebreak reads under a savepoint, so a failed read leaves the snapshot usable.
 
 `/v1/owners/top` ranks a creator's current holders using the NFT folds and current item and collection metadata. Both mainnet sales publications must be ready. The same snapshot supplies MANA spend from the published sales of the creator's items. Ethereum v1 Issue logs identify an item within its collection and Polygon v2 token IDs encode the item ID. The query aggregates and ranks holders before paging, within a five-second statement timeout. The 30-second page cache is keyed by both NFT publications, the sales generations and heights, and the metadata proofs, including native catalogue projection generations and heights. Every request rechecks the publications on its snapshot. One cold owner-ranking request can run concurrently on its own permit. `/v1/items` reads distinct pickers for the returned item IDs using `picks_item_idx`. Picks by the same wallet on multiple lists count once.
 
@@ -3895,6 +3935,100 @@ value, and `read_block` is at or below the block it folds to; then the value
 has not changed since creation. Rows written before reads were proven (no
 hash) are never taken, and the collection's first proven read replaces
 them.
+
+**Committee curations.** The collections subgraph records a `Curation` when
+a committee transaction approves or rejects a collection, and the Builder's
+curation queue shows each collection's newest one (#2806). The log alone
+does not name the curator, so `shop.collection_event_tx` keeps a row for
+each Polygon `SetApproved` and `RescueItem` event: its transaction's hash
+and index in the block, whether it is resolved, the curator and the read
+attempts. A rewind removes the row with its event through a foreign key.
+
+The curator follows the subgraph's rule:
+- the transaction's input must start with a committee call: `forwardMetaTx`,
+  `sponsoredCallV2`, `manageCollection` or `executeMetaTransaction`;
+- `manageCollection` names its sender (`from`);
+- any other call names the meta-transaction's signer, the 20 bytes 32 hex
+  digits after the first `0c53c51c` in the input.
+
+Another call gives no curator (NULL), so the event is no curation.
+
+**Where the rows come from.** Only the walk writes them, with the events it
+inserts, each carrying the hash of the log it read the event from: the walked
+branch's own evidence. Nothing else supplies a hash:
+- An event stored before the table existed has no row.
+- So does an event a walk found already stored at its position (another
+  write's), or a log without a hash.
+
+The native curation read answers None for collections with pre-upgrade
+curations until the collections walk is replayed: a walk that reads those
+events again writes their rows, with the hash of their own logs. Nothing
+reads curations yet. How to replay without withdrawing the published
+catalogue is settled before the Builder's curation queue reads them (#2806).
+
+**Resolution.** The gate then reads the unresolved rows, up to 200 per
+attempt, the least tried first, then the oldest:
+- A row without the transaction's index gets it from its block's
+  `eth_getLogs`: the log at the event's index, from its collection, of its
+  kind, and with its hash. Once found, the index is kept on the row, so a
+  later attempt reads only the transaction. A kept index whose position
+  then gives another transaction, or none, is forgotten, and the next
+  attempt finds the event in the logs again.
+- The transaction is read by its position, with
+  `eth_getTransactionByBlockNumberAndIndex`. An endpoint answers that from
+  the block's own data; a pruned node keeps the hash lookup only for recent
+  blocks and answers an old hash with `null`. The answer counts only when
+  its hash is the row's own: a hash names one transaction, so its sender and
+  input are the curator's evidence. Rows at one position share its read,
+  each checked against its own hash.
+- The save requires the row to be the version read (`xmin`) and its hash
+  unchanged: a rewind or a replacement between the read and the save leaves
+  the event unresolved, to be read again. The read transaction's other
+  unresolved rows in its block, outside the batch, resolve with it.
+- Each row has its own outcome. Only a row whose own request failed,
+  timed out, or was answered without it has its `attempts` raised, so the
+  others go first, and its next read put off (`retry_after`: 30 seconds,
+  doubling per attempt, at most 6 hours), so a row that keeps failing does
+  not take the gate's time on every attempt. The gate warns at its 1st, 2nd,
+  4th, 8th... attempt. A batch whose save fails is put off whole.
+- Rows are read and saved 10 at a time, and no request starts after 15
+  seconds. Each batch of reads is sent as one JSON-RPC batch, then, if the
+  endpoint refuses or stalls on it, as plain requests one by one, each
+  waiting 5 seconds at most: a stalled request fails on its own, and the
+  rows read with it are saved. A row not reached before the deadline, or
+  whose request the deadline cut short, is left as it was, and what was
+  read before it is saved, so the walk waits no longer and every attempt
+  keeps its progress.
+
+`catalyst_chain_index::curations::curations` derives the curations at read
+time, at or below the published fold, as the subgraph does, and
+`latest_curations` takes each collection's newest:
+- a `SetApproved` before the rescue start block (20,841,775 on Polygon,
+  5,706,678 on Amoy), approved or rejected as the event sets it. The caller
+  names the chain, and a chain the collections walk is not bound to on
+  `matic` (its cursor's `chain_id`, read in the same statement as the
+  rows), or none, is refused;
+- from that block on, a `RescueItem` of an item an earlier `AddItem`
+  created (a rescue alone creates none) that changes the content hash the
+  item last had (from its previous `AddItem` or `RescueItem`);
+- every `RescueItem` at the start block itself.
+
+Its id is `collection-txHash-logIndex`. A collection's newest is the latest
+block time, then the greatest id byte by byte, as the subgraph orders them.
+
+The read answers each requested collection on its own, under the caller's
+spelling; addresses match whatever their case. A collection is
+unknown while any of its events, at or below the fold, that can be a
+curation by these rules has no resolved transaction, since an unknown
+curator could be the newest. A `SetApproved` past the start block, or a
+`RescueItem` that changes nothing, never makes it unknown, and another
+collection's unknown curation never does. The answers come from one
+statement, so they see one snapshot. The cost grows with the requested
+collections' item histories. On a production-shaped history (5,863
+collections, about 28,000 item and approval events):
+- the Builder queue's size, about 330 collections, reads in about 2 ms;
+- 1,000 collections in 5 ms;
+- every collection in about 90 ms.
 
 **Factory list reads ahead of the walk.** The gate reads the lists at the
 finalized block, usually past the walk's cursor, where a reorg is invisible

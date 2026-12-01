@@ -238,6 +238,45 @@ describe('buying in the in-world Shop', () => {
     }
   })
 
+  it('makes the Credits balance the button to Buy Credits where the shell sells them, and reads it again once Credits are granted', async () => {
+    serveCatalogue()
+    answerShell()
+    const usual = shell.request.getMockImplementation()!
+    shell.request.mockImplementation(async (method: string, params?: unknown) =>
+      method === 'credits.capabilities' ? { v: 1, available: true } : method === 'credits.open' ? { v: 1 } : usual(method, params)
+    )
+    renderShop()
+    await userEvent.click(await screen.findByRole('button', { name: 'Credits balance: 700. Buy Credits' }))
+    expect(shell.request).toHaveBeenCalledWith('credits.open', { v: 1, input: 'pointer' })
+    balance = 950
+    act(() => shell.handlers.get('bevy-shell:credits')?.({ type: 'bevy-shell:credits', v: 1, state: 'credited' }))
+    expect(await screen.findByRole('button', { name: 'Credits balance: 950. Buy Credits' })).toBeTruthy()
+  })
+
+  it('shows the MANA the shell names beside the Credits, to two decimals and never rounded up, and none under a hundredth', async () => {
+    serveCatalogue()
+    answerShell()
+    const usual = shell.request.getMockImplementation()!
+    let mana: unknown = '1234567890000000000000'
+    shell.request.mockImplementation(async (method: string, params?: unknown) => (method === 'shop.balance' ? { v: 1, credits: balance, mana } : usual(method, params)))
+    renderShop()
+    expect(await screen.findByRole('status', { name: 'MANA balance: 1,234.56' })).toBeTruthy()
+    // Each purchase that succeeds has the balance read again; `shown` is what the header then says of the MANA.
+    let purchases = 0
+    const afterReading = async (named: unknown, shown: string | null): Promise<void> => {
+      mana = named
+      emit({ operation: `op-${++purchases}`, state: 'succeeded', txHash: '0xabc' })
+      if (shown != null) expect(await screen.findByRole('status', { name: shown })).toBeTruthy()
+      else await waitFor(() => expect(screen.queryByRole('status', { name: /MANA balance/ })).toBeNull())
+    }
+    await afterReading('9999999999999999', null)
+    await afterReading('10000000000000000', 'MANA balance: 0.01')
+    await afterReading('lots', null)
+    await afterReading('2999999999999999999', 'MANA balance: 2.99')
+    await afterReading(undefined, null)
+    expect(screen.getByRole('status', { name: 'Credits balance: 700' })).toBeTruthy()
+  })
+
   it('reads the balance again once the purchase succeeds, and goes to the Backpack when asked', async () => {
     serveCatalogue()
     answerShell()

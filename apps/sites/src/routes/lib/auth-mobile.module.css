@@ -1,0 +1,58 @@
+/* The mobile app's sign-in handoff and its notices. */
+
+.page {
+  box-sizing: border-box;
+  padding: 10vh var(--dcl-space-16) var(--dcl-space-32);
+}
+
+.card {
+  box-sizing: border-box;
+  max-width: 460px;
+  margin: 0 auto;
+  padding: var(--dcl-space-24) var(--dcl-space-24) var(--dcl-space-32);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-neutrals-charcoal);
+  color: var(--dcl-neutrals-white);
+  text-align: center;
+}
+
+.title {
+  margin: 0 0 var(--dcl-space-16);
+  font-size: var(--dcl-font-size-heading-5);
+}
+
+/* Focus moves to the heading when the step changes, for screen readers; it is not a control. */
+.title:focus {
+  outline: none;
+}
+
+.text {
+  margin: 0 0 var(--dcl-space-12);
+  color: var(--dcl-neutrals-silver);
+  font-size: var(--dcl-font-size-body-md);
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.account {
+  color: var(--dcl-neutrals-white);
+  font-family: monospace;
+  font-size: var(--dcl-font-size-body-sm);
+  word-break: break-all;
+}
+
+.error {
+  color: var(--dcl-system-red);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-12);
+  margin-top: var(--dcl-space-24);
+}
+
+.notice {
+  margin: 40vh var(--dcl-space-24) 0;
+  text-align: center;
+}

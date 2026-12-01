@@ -892,3 +892,441 @@ async fn the_creators_ranking_counts_each_networks_collection() {
     drop(state);
     pool.close().await;
 }
+
+/// The window bounds the read, not the subgraph's 1,000. Over the fixtures'
+/// catalogue, one Polygon item sold 1,000 times in the last hour and another
+/// three times two days before: the 1,000 newest sales are all the first
+/// item's. `/v3/catalog/trending` and `/v1/trendings` rank both, the older
+/// item with its three sales.
+#[tokio::test]
+async fn a_window_past_a_thousand_sales_ranks_its_older_items() {
+    use super::sale_fold::test_support::{Sale, insert};
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    seed_catalogue(&pool).await;
+    let polygon: Vec<FixtureSale> = fixture_sales()
+        .into_iter()
+        .filter(|s| s.net == ChainNet::Matic)
+        .collect();
+    let busy = &polygon[0];
+    let older = polygon
+        .iter()
+        .find(|s| s.contract != busy.contract)
+        .unwrap();
+    let now = chrono::Utc::now().timestamp() - 3600;
+    let sale = |block: i64, time: i64, s: &FixtureSale| Sale {
+        net: ChainNet::Matic,
+        block,
+        log: 0,
+        ordinal: 0,
+        time,
+        execution: "store",
+        kind: "mint",
+        contract: s.contract.clone(),
+        item_id: Some(s.item.clone()),
+        token_id: Some(block.to_string()),
+        price: "1000000000000000000".into(),
+        currency: None,
+        buyer: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+        seller: None,
+    };
+    for i in 0..3 {
+        insert(&pool, &sale(2 + i, now - 2 * 86_400 + i, older)).await;
+    }
+    for i in 0..1000 {
+        insert(&pool, &sale(10 + i, now + i, busy)).await;
+    }
+    let state = serving(&pool, 1009).await;
+    let ranked = |body: &Value| -> Vec<(String, String, Option<i64>)> {
+        body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["contractAddress"].as_str().unwrap().to_string(),
+                    r["itemId"].as_str().unwrap().to_string(),
+                    r["trendingSales"].as_i64(),
+                )
+            })
+            .collect()
+    };
+    let (status, body) = route(&state, "/v3/catalog/trending?days=7&first=50").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        ranked(&body),
+        [
+            (busy.contract.clone(), busy.item.clone(), Some(1000)),
+            (older.contract.clone(), older.item.clone(), Some(3)),
+        ]
+    );
+    let (status, body) = route(&state, "/v1/trendings").await;
+    assert_eq!(status, 200, "{body}");
+    let mut items: Vec<(String, String)> =
+        ranked(&body).into_iter().map(|(c, i, _)| (c, i)).collect();
+    items.sort();
+    let mut expected = vec![
+        (busy.contract.clone(), busy.item.clone()),
+        (older.contract.clone(), older.item.clone()),
+    ];
+    expected.sort();
+    assert_eq!(items, expected, "{body}");
+    drop(state);
+    pool.close().await;
+}
+
+/// A creators ranking never outlives its window's UTC day. An item's creator
+/// has two sales: one a minute ago, and one exactly at today's start of
+/// `days=1` (yesterday's midnight), which the window excludes. Yesterday that
+/// window started a day earlier and held both. A ranking memoized then is
+/// filled here through `top_creators` with that earlier start, on the same
+/// publications and catalogue copy. Today's `/v3/catalog/creators?days=1`
+/// must not answer from it: it ranks one sale, below the two-sale floor, so
+/// the creator is left out.
+#[tokio::test]
+async fn a_creators_ranking_is_keyed_by_its_window_start() {
+    use super::sale_fold::test_support::{Sale, insert};
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    seed_catalogue(&pool).await;
+    let item = fixture_sales()
+        .into_iter()
+        .find(|s| s.net == ChainNet::Matic)
+        .unwrap();
+    let from = super::items::midnight_days_ago(1);
+    let sale = |block: i64, time: i64| Sale {
+        net: ChainNet::Matic,
+        block,
+        log: 0,
+        ordinal: 0,
+        time,
+        execution: "store",
+        kind: "mint",
+        contract: item.contract.clone(),
+        item_id: Some(item.item.clone()),
+        token_id: Some(block.to_string()),
+        price: "1000000000000000000".into(),
+        currency: None,
+        buyer: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+        seller: None,
+    };
+    insert(&pool, &sale(2, from)).await;
+    insert(&pool, &sale(3, chrono::Utc::now().timestamp() - 60)).await;
+    let state = serving(&pool, 3).await;
+    let creator = |body: &Value| {
+        body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == json!(item.creator))
+            .map(|c| c["sales"].clone())
+    };
+
+    // Yesterday's ranking of the same window, memoized.
+    let mut read = super::items::priced_preflight(&state, None).await.unwrap();
+    let published = super::trending_sales::published(&state, &mut read.tx)
+        .await
+        .unwrap();
+    let mut held = Some(read);
+    let yesterday = super::shop::top_creators(
+        &state,
+        &mut held,
+        None,
+        Some(1),
+        from - 86_400,
+        super::shop::CreatorSales::Published(&published),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    drop(held);
+    let yesterday = serde_json::json!({ "data": yesterday });
+    assert_eq!(creator(&yesterday), Some(json!(2)), "{yesterday}");
+
+    let (status, today) = route(&state, "/v3/catalog/creators?days=1").await;
+    assert_eq!(status, 200, "{today}");
+    assert_eq!(creator(&today), None, "{today}");
+    drop(state);
+    pool.close().await;
+}
+
+/// The unified feed keeps each network's item at a shared contract and item
+/// ID ([`shared_address`]): Polygon's, on sale in the store, and Ethereum's,
+/// listed for resale, are two rows, each with its own network's listing and
+/// count.
+#[tokio::test]
+async fn the_unified_feed_keeps_each_networks_item() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let (contract, _, _) = shared_address(&pool).await;
+    super::market_tests::backed_resale(&pool, "ethereum", 1, &contract, "123").await;
+    let state = serving(&pool, 2).await;
+    let uri = format!("/v3/catalog/unified?groupBy=item&contractAddress={contract}&first=50");
+    let (status, body) = route(&state, &uri).await;
+    assert_eq!(status, 200, "{body}");
+    let mut rows: Vec<(String, String, i64)> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["itemId"] == "0")
+        .map(|r| {
+            (
+                r["network"].as_str().unwrap().to_string(),
+                r["acquisition"].as_str().unwrap().to_string(),
+                r["listingCount"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ("ETHEREUM".to_string(), "trade".to_string(), 1),
+            ("MATIC".to_string(), "store".to_string(), 1),
+        ],
+        "{body}"
+    );
+    drop(state);
+    pool.close().await;
+}
+
+/// The related rail's anchor is one network's item ([`shared_address`]).
+/// With Ethereum's named, Polygon's item at the same contract and item ID is
+/// another item, so the rail shows it (it is the newest); with no network
+/// named, the anchor is Polygon's, which the rail leaves out, also when the
+/// item ID is spelled `00`.
+#[tokio::test]
+async fn the_related_rail_reads_its_anchor_on_its_network() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let (contract, _, _) = shared_address(&pool).await;
+    sqlx::query(
+        "UPDATE shop.items SET created_at = 2000000000 \
+         WHERE network = 'matic' AND contract_address = $1 AND item_id = 0",
+    )
+    .bind(&contract)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = serving(&pool, 2).await;
+    let shows_polygons = |body: &Value| {
+        body["data"].as_array().unwrap().iter().any(|r| {
+            r["network"] == "MATIC" && r["contractAddress"] == json!(contract) && r["itemId"] == "0"
+        })
+    };
+    let related = format!("/v3/catalog/related?contractAddress={contract}&itemId=0&first=10");
+    let (status, ethereum) = route(&state, &format!("{related}&network=ETHEREUM")).await;
+    assert_eq!(status, 200, "{ethereum}");
+    assert!(shows_polygons(&ethereum), "{ethereum}");
+    let (status, default) = route(&state, &related).await;
+    assert_eq!(status, 200, "{default}");
+    assert!(!default["data"].as_array().unwrap().is_empty(), "{default}");
+    assert!(!shows_polygons(&default), "{default}");
+    // Another spelling of the same item ID names the same anchor.
+    let padded = related.replace("itemId=0&", "itemId=00&");
+    let (status, padded) = route(&state, &padded).await;
+    assert_eq!(status, 200, "{padded}");
+    assert!(!shows_polygons(&padded), "{padded}");
+    drop(state);
+    pool.close().await;
+}
+
+/// The suggested market over [`shared_address`]: `WALLET` holds Ethereum's
+/// item 0 (token 123, received at time 1). Ethereum's item 0 has four
+/// Polygon neighbours, then Polygon's item 0; Polygon's item 0 has four
+/// others. Returns the address and Ethereum's item's four neighbours.
+async fn suggested_market(pool: &PgPool) -> (String, Vec<FixtureSale>) {
+    let (contract, _, _) = shared_address(pool).await;
+    let wallet = WALLET;
+    sqlx::query(
+        "INSERT INTO shop.nft (network, contract_address, token_id, owner, wearable_id, minted_block, minted_at, \
+             transferred_block, transferred_log, transferred_at) \
+         VALUES ('ethereum', $1, 123, $2, $3, 1, 1, 1, 0, 1)",
+    )
+    .bind(&contract)
+    .bind(wallet)
+    .bind(wearable_id("0"))
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut others: Vec<FixtureSale> = Vec::new();
+    for s in fixture_sales()
+        .into_iter()
+        .filter(|s| s.net == ChainNet::Matic)
+    {
+        if s.contract != contract && others.iter().all(|o| o.contract != s.contract) {
+            others.push(s);
+        }
+        if others.len() == 8 {
+            break;
+        }
+    }
+    let (ethereums, polygons) = others.split_at(4);
+    sqlx::query(
+        "INSERT INTO shop.item_neighbors_meta (id, built_at, algorithm, wallets, items, rows_written) \
+         VALUES (1, now(), 'test', 10, 10, 9)",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let neighbour = |seed: &'static str, net: &'static str, c: String, item: String, sim: f32| {
+        let pool = pool.clone();
+        let contract = contract.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO shop.item_neighbors (network, contract_address, item_id, neighbor_network, \
+                     neighbor_contract_address, neighbor_item_id, sim, support, rank) \
+                 VALUES ($1, $2, 0, $3, $4, $5::text::numeric, $6, 5, 1)",
+            )
+            .bind(seed)
+            .bind(contract)
+            .bind(net)
+            .bind(c)
+            .bind(item)
+            .bind(sim)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    for (n, s) in ethereums.iter().enumerate() {
+        let sim = 0.9 - 0.1 * f32::from(u8::try_from(n).unwrap());
+        neighbour("ethereum", "matic", s.contract.clone(), s.item.clone(), sim).await;
+    }
+    neighbour("ethereum", "matic", contract.clone(), "0".into(), 0.4).await;
+    for s in polygons {
+        neighbour("matic", "matic", s.contract.clone(), s.item.clone(), 0.9).await;
+    }
+    (contract, ethereums.to_vec())
+}
+
+/// The wallet of [`suggested_market`].
+const WALLET: &str = "0x00000000000000000000000000000000000000d0";
+
+/// A suggested profile keeps its items' networks. A wallet holds only
+/// Ethereum's item at the shared address ([`shared_address`]). Its personal
+/// rows are that item's neighbours, each naming it, and not the neighbours
+/// of Polygon's item at the same contract and item ID; and Polygon's item,
+/// one of those neighbours, stays recommendable though the wallet holds its
+/// Ethereum twin.
+#[tokio::test]
+async fn a_suggested_profile_keeps_its_items_network() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let (contract, ethereums) = suggested_market(&pool).await;
+    let wallet = WALLET;
+    let state = serving(&pool, 2).await;
+    let (status, body) = route(
+        &state,
+        &format!("/v3/catalog/suggested?address={wallet}&first=5"),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["personalized"], true, "{body}");
+    let mut rows: Vec<(String, String, String, String)> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["network"].as_str().unwrap().to_string(),
+                format!(
+                    "{}-{}",
+                    r["contractAddress"].as_str().unwrap(),
+                    r["itemId"].as_str().unwrap()
+                ),
+                r["reason"]["kind"].as_str().unwrap().to_string(),
+                r["reason"]["itemId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect();
+    rows.sort();
+    let seed = format!("{contract}-0");
+    let mut expected: Vec<(String, String, String, String)> = ethereums
+        .iter()
+        .map(|s| format!("{}-{}", s.contract, s.item))
+        .chain(std::iter::once(seed.clone()))
+        .map(|id| {
+            (
+                "MATIC".to_string(),
+                id,
+                "co_owned".to_string(),
+                seed.clone(),
+            )
+        })
+        .collect();
+    expected.sort();
+    assert_eq!(rows, expected, "{body}");
+    drop(state);
+    pool.close().await;
+}
+
+/// A suggested rail never recommends an item the wallet holds, whichever of
+/// its holdings seed the profile. [`suggested_market`]'s wallet also holds
+/// 199 newer items and, oldest of all, Polygon's item 0. So its 200 newest
+/// holdings, the profile's seeds, hold Ethereum's item 0 but not Polygon's.
+/// Polygon's item, a neighbour of Ethereum's, is still left out: the rows
+/// are Ethereum's item's four other neighbours.
+#[tokio::test]
+async fn a_suggested_rail_never_recommends_a_held_item() {
+    let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+        return;
+    };
+    let (contract, ethereums) = suggested_market(&pool).await;
+    sqlx::query(
+        "UPDATE shop.nft SET transferred_at = 1000 WHERE network = 'ethereum' AND owner = $1",
+    )
+    .bind(WALLET)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO shop.nft (network, contract_address, token_id, owner, item_id, minted_block, minted_at, \
+             transferred_block, transferred_log, transferred_at) \
+         SELECT 'matic', '0x00000000000000000000000000000000000000e0', g, $1, g, 1, 1, 1, 0, 500 \
+         FROM generate_series(1, 199) g \
+         UNION ALL SELECT 'matic', $2, 7, $1, 0, 1, 1, 1, 0, 1",
+    )
+    .bind(WALLET)
+    .bind(&contract)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = serving(&pool, 2).await;
+    let (status, body) = route(
+        &state,
+        &format!("/v3/catalog/suggested?address={WALLET}&first=5"),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let mut personal: Vec<String> = body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["reason"]["kind"] != "trending")
+        .map(|r| {
+            format!(
+                "{}-{}",
+                r["contractAddress"].as_str().unwrap(),
+                r["itemId"].as_str().unwrap()
+            )
+        })
+        .collect();
+    personal.sort();
+    let mut expected: Vec<String> = ethereums
+        .iter()
+        .map(|s| format!("{}-{}", s.contract, s.item))
+        .collect();
+    expected.sort();
+    assert_eq!(personal, expected, "{body}");
+    drop(state);
+    pool.close().await;
+}

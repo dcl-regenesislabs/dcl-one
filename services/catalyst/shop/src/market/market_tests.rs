@@ -8814,6 +8814,7 @@ async fn a_creators_ranking_never_reads_past_its_snapshots_publication() {
         &mut held,
         None,
         Some(30),
+        super::items::midnight_days_ago(30),
         super::shop::CreatorSales::Published(&published),
     )
     .await

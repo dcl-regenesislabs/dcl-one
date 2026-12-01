@@ -155,6 +155,7 @@ jobs:
       headless: ${{ steps.plan.outputs.headless }}
       web: ${{ steps.plan.outputs.web }}
       relay-wake: ${{ steps.plan.outputs.relay-wake }}
+      movement-scene: ${{ steps.plan.outputs.movement-scene }}
       native-matrix: ${{ steps.plan.outputs.native-matrix == 'true' || contains(github.event.pull_request.labels.*.name, 'ci:macos') }}
       images: ${{ steps.consumers.outputs.images }}
       held: ${{ steps.plan.outputs.held }}
@@ -432,6 +433,18 @@ jobs:
           grep -Fx 'test terrain::tests::soft_shadow_pipelines_compile ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
           grep -Fx 'test grass::tests::grass_wind_compiles ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
           grep -Fx 'test skinned_pipelines_test::skinned_meshes_draw_with_computed_skin_matrices ... ok' "$RUNNER_TEMP/explorer-shader-tests.log"
+      - name: Test imposter shader switching
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          set -o pipefail
+          cargo test -p imposters --lib --profile ci-test --locked --no-run --message-format=json-render-diagnostics \
+            > target/cargo-messages/imposters.jsonl
+          cargo test -p imposters --lib --profile ci-test --locked \
+            debug_imposters::tests::debug_imposter_colors_render -- --ignored --exact --test-threads=1 \
+            | tee "$RUNNER_TEMP/explorer-imposter-shader-test.log"
+          grep -Fx 'test debug_imposters::tests::debug_imposter_colors_render ... ok' "$RUNNER_TEMP/explorer-imposter-shader-test.log"
       - name: Use Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -460,6 +473,8 @@ jobs:
         run: node --test crates/dcl_js/src/modules/Scene.test.cjs
       - name: Test scene signed fetch
         run: node --test crates/dcl_js/src/modules/SignedFetch.test.cjs
+      - name: Test scene credits
+        run: node --test crates/dcl_js/src/modules/SceneCredits.test.cjs
       - name: Test scene topic messaging
         run: node --test crates/dcl_js/src/modules/CommsApi.test.cjs
       - name: Test LiveKit browser bindings
@@ -930,6 +945,35 @@ jobs:
         working-directory: rendering/bevy-explorer/source
         shell: bash
     timeout-minutes: 60
+    needs:
+      - changes
+  movement-scene:
+    # The movement scene (movement-scene/) is an SDK scene outside the Cargo workspace, so no other job builds it: this
+    # one type-checks it and runs its unit tests, which run the scene's modules in Node.js.
+    if: needs.changes.outputs.movement-scene == 'true'
+    name: Movement scene
+    runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Install the movement scene's dependencies
+        run: corepack pnpm@12.21.0 install --frozen-lockfile --ignore-scripts
+      - name: Type-check the movement scene
+        run: corepack pnpm@12.21.0 run typecheck
+      - name: Test the movement scene
+        run: corepack pnpm@12.21.0 test
+    defaults:
+      run:
+        working-directory: rendering/bevy-explorer/source/movement-scene
+        shell: bash
+    timeout-minutes: 15
     needs:
       - changes
   toml:
@@ -1600,7 +1644,7 @@ jobs:
   # draft and an unmerged close must not leave a pass or a skip behind.
   gate:
     name: Explorer CI gate
-    needs: [source, changes, fmt, toml, clippy, test, relay-wake, headless-smoke, build-deploy-web, package-web, images-compile, images]
+    needs: [source, changes, fmt, toml, clippy, test, relay-wake, movement-scene, headless-smoke, build-deploy-web, package-web, images-compile, images]
     if: ${{ always() && !(github.event.action == 'closed' && github.event.pull_request.merged) }}
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     timeout-minutes: 5

@@ -174,6 +174,11 @@ The native scene runtime is upstream deno_core, deno_web and deno_webidl, with o
 WebSocket and `localStorage` ops ([ADR](../../../../docs/adr/2026-11-09-native-scene-runtime-on-upstream-deno.md)).
 Bump the three together, in one PR.
 
+On a deno_core bump, review `crates/dcl_deno/src/js/isolate_hooks.rs`. Check that
+`create_isolate` sets no new callbacks that need a review and that
+`deno_core::call_site_evals` remains the private key for recorded call sites. Remove the
+WebAssembly callback override once the upstream termination fix is included.
+
 1. **Versions.** Pick the newest deno_core, then the deno_web and deno_webidl releases that
    require exactly that deno_core. Update `[workspace.dependencies]`.
 2. **Lock.** This is the one exception to editing `Cargo.lock` by hand: a deno_core bump moves

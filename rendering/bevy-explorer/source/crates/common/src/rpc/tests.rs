@@ -296,3 +296,32 @@ fn sign_request_body_hash_crosses_messagepack_bridge() {
         assert_eq!(rx.try_recv().unwrap().unwrap()[0].1, "MixedCase");
     }
 }
+
+// rmp_encode writes GrantCreditsAnswer by position: every field keeps its slot, so a payment and a
+// refusal each reach the scene as the engine sent them
+#[test]
+fn grant_credits_answer_crosses_messagepack_bridge() {
+    let mut bridge = Bridge::new();
+    let _guard = bridge.rt.enter();
+    for answer in [
+        GrantCreditsAnswer::paid(true, "9f1c-r".into(), 5),
+        GrantCreditsAnswer::refused(GrantCreditsError::PlayerCapReached),
+    ] {
+        let (response, mut rx) = RpcResultSender::channel();
+        let call = RpcCall::GrantCredits(GrantCreditsRequest {
+            program_id: "00000000-0000-4000-8000-000000000000".into(),
+            recipient: format!("0x{}", "ab".repeat(20)),
+            outcome_id: "2026-12-03".into(),
+            response,
+        });
+        let bytes = rmp_encode(&call).unwrap();
+        let RpcCall::GrantCredits(request) = rmp_serde::from_slice(&bytes).unwrap() else {
+            panic!("wrong RPC variant");
+        };
+        request.response.send(answer.clone());
+        bridge.settle();
+        bridge.route_to_scene();
+        bridge.settle();
+        assert_eq!(rx.try_recv().unwrap(), answer);
+    }
+}

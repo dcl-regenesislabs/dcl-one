@@ -74,7 +74,7 @@ async fn read(
         catalogue,
         &ChainNet::ALL,
         owned_items::Rule::Fresh,
-        owned_items::Naming::Items(super::catalogue::Taking::of(state)),
+        owned_items::Naming::Items(state),
     )
     .await
     .map_err(|error| match error {

@@ -833,18 +833,24 @@ fn backlog_counts(
 }
 
 /// Marks the scene sent at `now`, with every global update and peer message counted so far
-/// ([`backlog_counts`]) read.
+/// ([`backlog_counts`]) read, and counts the dispatch in `released_by_backlog` when it was due on
+/// a backlog.
 fn record_dispatch(
     context: &mut RendererSceneContext,
     now: f64,
     crdt_contexts: &Query<&GlobalCrdtState>,
     delivered: Option<&SceneMessagesDelivered>,
+    due_on_backlog: bool,
+    released_by_backlog: &mut u64,
 ) {
     let (sent, delivered) = backlog_counts(context, crdt_contexts, delivered);
     context.set_in_flight(true);
     context.last_sent = now;
     context.global_updates_read = sent;
     context.scene_messages_read = delivered;
+    if due_on_backlog {
+        *released_by_backlog += 1;
+    }
 }
 
 /// The queue key of a scene due this frame: its distance over its queue age (`queue_age`), 0
@@ -1588,6 +1594,7 @@ mod player_scenes_tests {
         world.run_system_once(update_scene_priority).unwrap();
         // its dispatch is a release and reads the backlog, so the next frame holds it again
         assert!(dispatch_queued(&mut world, east));
+        assert_eq!(world.resource::<SceneUpdates>().released_by_backlog, 1);
         // its reply arrives
         world
             .get_mut::<RendererSceneContext>(east)
@@ -1636,6 +1643,7 @@ mod player_scenes_tests {
         world.run_system_once(update_scene_priority).unwrap();
         // its dispatch is a release and reads the backlog, so the next frame holds it again
         assert!(dispatch_queued(&mut world, east));
+        assert_eq!(world.resource::<SceneUpdates>().released_by_backlog, 1);
         world
             .get_mut::<RendererSceneContext>(east)
             .unwrap()
@@ -1671,6 +1679,8 @@ mod player_scenes_tests {
                         time.elapsed_secs_f64(),
                         &crdt_contexts,
                         delivered,
+                        queued.due_on_backlog,
+                        &mut updates.released_by_backlog,
                     );
                     queued.due_on_backlog
                 },
@@ -2308,10 +2318,14 @@ fn send_scene_updates(
         );
         context.state = SceneState::Broken;
     } else {
-        record_dispatch(&mut context, now, &crdt_contexts, delivered);
-        if due_on_backlog {
-            updates.released_by_backlog += 1;
-        }
+        record_dispatch(
+            &mut context,
+            now,
+            &crdt_contexts,
+            delivered,
+            due_on_backlog,
+            &mut updates.released_by_backlog,
+        );
         dcl_assert!(!updates.jobs_in_flight.contains(&ent));
         updates.jobs_in_flight.insert(ent);
     }

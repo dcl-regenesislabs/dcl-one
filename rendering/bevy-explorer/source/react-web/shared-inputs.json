@@ -10166,7 +10166,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/boot.js",
-      "sha256": "7b629d38b68e6ea08f03a7e68ab0deffd3c7848e557157e8eaf433c8404142f7"
+      "sha256": "0aff2c2f6c25c66af3cfa112b62f616197fd51c2b8833e38bba947718a815f5a"
     },
     {
       "path": "rendering/bevy-explorer/source/deploy/web/engine/content_cache.js",
@@ -10454,7 +10454,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/engineLaunch.ts",
-      "sha256": "7506c23063ec342e3c3bbd65ad615649f7a653fabbf039127bdc21c9a0f2a8a7"
+      "sha256": "f3101ad41880f320e67d6cee0b91657287995328651884825978fa27f9591522"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/entryParams.ts",
@@ -10527,6 +10527,10 @@
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bootKeyForwarding.test.ts",
       "sha256": "7dd86f186db6bbbe9e42414ace562793f0ca7e075488dbe0ef6c31cd1edbd0d3"
+    },
+    {
+      "path": "rendering/bevy-explorer/source/react-web/src/test/bootUrlSync.test.ts",
+      "sha256": "bde939a8645618a90cb380914b7ba0a2d13c614d54582ba93f279c08f61b2658"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/bootWatchdog.test.ts",
@@ -10802,7 +10806,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/webParams.test.ts",
-      "sha256": "0734ddfb7636964352f62b8e41fb9e0f2b000fbd999cfd322c34ffc68cafbf35"
+      "sha256": "2252dd289727c967971a0552b48b9801bab5a766c19f9ebc3c96f06b22fe45f8"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/world.test.tsx",
@@ -10857,6 +10861,7 @@
     "rendering/bevy-explorer/source/react-web/src/test/baseDomain.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/benchmarkSwitches.test.tsx",
     "rendering/bevy-explorer/source/react-web/src/test/bootKeyForwarding.test.ts",
+    "rendering/bevy-explorer/source/react-web/src/test/bootUrlSync.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bootWatchdog.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarDraft.test.ts",
     "rendering/bevy-explorer/source/react-web/src/test/bridgeAvatarPreviewShop.test.ts",

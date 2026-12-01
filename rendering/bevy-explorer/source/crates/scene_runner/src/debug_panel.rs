@@ -199,7 +199,7 @@ impl Plugin for SceneDebugPanelPlugin {
                 fields: &[
                     ("Scenes at the full rate", "full"),
                     (capped_label.as_str(), "capped"),
-                    ("Behind-camera cap", "behindCap"),
+                    ("Anything behind the camera at its pitch", "behindCap"),
                     ("Scene-frames skipped by the cap", "skipped"),
                     (
                         "Ticks sent before their band allowed, on unread global updates or peer messages",

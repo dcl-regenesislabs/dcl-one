@@ -63,8 +63,8 @@ use crate::{
     asset_preload::plugin::AssetPreloadPlugin,
     initialize_scene::{CurrentImposterScene, PointerResult, SuperUserScene},
     scene_partition::{
-        camera_tick_rate_caps, publish_download_priorities, queue_age, scene_tick_rate,
-        tick_rate_allows, update_scene_partitions, Partition, BEHIND_SCENE_TICK_PENALTY,
+        publish_download_priorities, queue_age, scene_tick_rate, tick_rate_allows,
+        tick_rate_caps_lifted, update_scene_partitions, Partition, BEHIND_SCENE_TICK_PENALTY,
         GLOBAL_UPDATE_BACKLOG_DUE, SCENE_MESSAGE_BACKLOG_DUE,
     },
 };
@@ -639,7 +639,7 @@ fn update_scene_priority(
         Without<SceneLoading>,
     >,
     player: Query<Entity, With<PrimaryUser>>,
-    rendering_camera: Query<(&GlobalTransform, &PrimaryCamera, Has<PhotoMode>), With<Camera>>,
+    rendering_camera: Query<(&PrimaryCamera, Has<PhotoMode>), With<Camera>>,
     crdt_contexts: Query<&GlobalCrdtState>,
     imposter_scene: Res<CurrentImposterScene>,
     mut updates: ResMut<SceneUpdates>,
@@ -659,8 +659,8 @@ fn update_scene_priority(
     );
 
     let elapsed = time.elapsed_secs_f64();
-    let (caps_lifted, _) =
-        camera_tick_rate_caps(rendering_camera.single().ok(), updates.tick_rate_caps_off);
+    let caps_lifted =
+        tick_rate_caps_lifted(rendering_camera.single().ok(), updates.tick_rate_caps_off);
     let rate_capped = caps_lifted.is_none();
     let imposter_hash = match &imposter_scene.0 {
         Some((PointerResult::Exists { hash, .. }, _)) => Some(hash.as_str()),

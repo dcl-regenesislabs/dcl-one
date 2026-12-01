@@ -508,6 +508,11 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             {'id': 34, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-patch-bases-' + 'a' * 64},
             {'id': 35, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-image-linux-arm64-' + 'c' * 40,
              'created_at': '2026-01-03T00:00:00Z'},
+            # The v2 key is a family of its own: its newest generation stays beside v1's newest.
+            {'id': 36, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-v2-' + 'd' * 64,
+             'created_at': '2026-01-04T00:00:00Z'},
+            {'id': 37, 'ref': 'refs/heads/main', 'key': 'bevy-explorer-web-v2-' + 'e' * 64,
+             'created_at': '2026-01-03T00:00:00Z'},
         ]
         with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'schedule', 'PR_NUMBER': '',
                                      'GITHUB_REPOSITORY': 'decentraland/dcl-one'}), \
@@ -529,6 +534,7 @@ class DevelopmentWorkflowTest(unittest.TestCase):
             'repos/decentraland/dcl-one/actions/caches/28',
             'repos/decentraland/dcl-one/actions/caches/30',
             'repos/decentraland/dcl-one/actions/caches/33',
+            'repos/decentraland/dcl-one/actions/caches/37',
         ])
         self.assertEqual(sum('graphql' in call.args[0] for call in cli.call_args_list), 1)
 

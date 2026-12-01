@@ -1383,6 +1383,11 @@ fn take_preloaded_prop(
     None
 }
 
+/// An emote prop's wrapper, its scene instance under it: the avatar's bone searches
+/// (`find_bone`) pass it, since an emote GLB carries the avatar's armature too.
+#[derive(Component)]
+pub(crate) struct EmoteProp;
+
 /// Spawn a prop's scene in a hidden wrapper placed by `place` (`ChildOf` the avatar, or
 /// `DespawnWith` it for a copy), which shows it once its clip starts.
 fn spawn_hidden_prop(
@@ -1392,7 +1397,7 @@ fn spawn_hidden_prop(
     place: impl Bundle,
 ) -> (Entity, InstanceId) {
     let wrapper = commands
-        .spawn((Transform::default(), Visibility::Hidden, place))
+        .spawn((EmoteProp, Transform::default(), Visibility::Hidden, place))
         .id();
     (wrapper, scene_spawner.spawn_as_child(scene, wrapper))
 }

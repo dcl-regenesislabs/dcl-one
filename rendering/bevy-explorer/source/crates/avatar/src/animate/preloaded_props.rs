@@ -34,9 +34,9 @@ const LEFT_SCENE_SECONDS: f64 = 5.0;
 /// The player's hidden copies of the props in the emote GLBs that the scenes it is in preload
 /// (`AssetLoad`), one per GLB, made before a clip asks for one: a clip with a prop then starts on
 /// the frame it is asked for, as a clip without one does, where a prop spawned on request is up a
-/// frame later at the earliest. Each copy is a hidden wrapper outside the avatar with the prop's
-/// scene instance in it, by the scene and content hashes a scene emote urn names; under the
-/// avatar, its armature would be one more for the avatar's bone searches to find. A full-body and
+/// frame later at the earliest. Each copy is a hidden wrapper outside the avatar, so it does not
+/// move with it, with the prop's scene instance in it, by the scene and content hashes a scene
+/// emote urn names. A full-body and
 /// an upper-body clip asking for the same GLB on one frame do not share the copy: the second
 /// spawns its own.
 #[derive(Component, Default)]

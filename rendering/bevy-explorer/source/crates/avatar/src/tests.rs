@@ -2425,14 +2425,23 @@ fn the_avatars_bones_are_its_bodys_with_hidden_prop_copies() {
         .id();
     app.update();
 
-    let mut bones =
-        bevy::ecs::system::SystemState::<(Query<&Children>, Query<&Name>)>::new(app.world_mut());
-    let (children, names) = bones.get(app.world());
     assert_eq!(
-        find_bone(player, "avatar_hips", &children, &names),
+        bone(app.world_mut(), player, "avatar_hips"),
         Some(hips),
         "the body's hips, not a copy's"
     );
+}
+
+/// The bone of `avatar` the IK rigs find by its lowercased `name` (`find_bone`).
+#[cfg(feature = "explorer")]
+fn bone(world: &mut World, avatar: Entity, name: &str) -> Option<Entity> {
+    let mut bones = bevy::ecs::system::SystemState::<(
+        Query<&Children>,
+        Query<&Name>,
+        Query<(), With<animate::EmoteProp>>,
+    )>::new(world);
+    let (children, names, props) = bones.get(world);
+    find_bone(avatar, name, &children, &names, &props)
 }
 
 /// a prop whose clip waits for its sound stays hidden until the clip starts, and the prop of the
@@ -2686,5 +2695,31 @@ fn prop_copies_are_made_two_a_frame() {
         hidden_copies(app.world_mut(), player),
         16,
         "in eight frames"
+    );
+}
+
+/// a prop under the avatar (its clip took a copy) is not searched for the avatar's bones: a body
+/// built while the prop plays, after it under the avatar, still has its own bones found
+#[cfg(feature = "explorer")]
+#[test]
+fn the_avatars_bones_are_its_bodys_with_a_prop_under_it() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", gltf);
+    let urn = prop_scene_emote("glider");
+    request_emote(&mut app, player, &urn);
+    app.update();
+    assert_starts_with_its_prop(app.world_mut(), body, &urn);
+
+    let hips = app
+        .world_mut()
+        .spawn((Name::new("Avatar_Hips"), ChildOf(player)))
+        .id();
+    app.update();
+
+    assert_eq!(
+        bone(app.world_mut(), player, "avatar_hips"),
+        Some(hips),
+        "the body's hips, not the prop's"
     );
 }

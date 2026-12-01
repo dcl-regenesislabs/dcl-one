@@ -3,13 +3,17 @@
 // client signs in as a guest at the far marker parcel and reads `/mesh_bench_stats` there
 // (`baseline`); it teleports to the block and waits until every scene runs and every glTF
 // container has loaded (`loaded`); it teleports back to the marker and waits until the scenes are
-// gone (`unloaded`); it returns once more (`returned`). It prints one JSON line on stdout:
-// `{ status, reason?, baseline, loaded, unloaded, returned }`. The client's own output goes to
-// stderr.
+// gone (`unloaded`); it returns once more (`returned`). With `--phases memory` it stops after
+// `loaded`: a further process-memory round of a cell whose counters a full run already read. It
+// prints one JSON line on stdout: `{ status, reason?, baseline, loaded, unloaded?, returned? }`.
+// The client's own output goes to stderr.
+//
+// Native signs in with the client's own `--guest` (the HUD's auto guest-login, `?guest=1`), and
+// the driver sends no sign-in of its own; the web signs in a guest through the HUD (`/hud_login`).
 //
 //   node cell.mts --platform native|web --cell <generated content>/cells/<id> --manifest <manifest.json>
-//                [--native-bin <decentra-bevy>] [--asset-root <rendering/bevy-explorer/source>]
-//                [--web-app <apps/bevy-explorer/dist/web>]
+//                [--phases full|memory] [--native-bin <decentra-bevy>]
+//                [--asset-root <folder holding assets/>] [--web-app <web app folder>]
 //
 // `DCL_ONE_ROOT` names the checkout whose end-to-end driver runs the client, with
 // `apps/bevy-explorer/e2e` installed (`pnpm install --frozen-lockfile`).
@@ -67,7 +71,7 @@ interface BuiltScene {
 interface Driver {
   buildScene(dir: string): Promise<BuiltScene>
   serveRealm(options: { scenes: BuiltScene[]; port: number; realmName?: string }): Promise<{ realm: string; close(): Promise<void> }>
-  openSession(options: { realm?: string; position?: string; signIn?: 'guest'; nativeArgs?: string[] }): Promise<{ explorer: Explorer }>
+  openSession(options: { realm?: string; position?: string; signIn?: 'guest' | 'none'; nativeArgs?: string[] }): Promise<{ explorer: Explorer }>
   closeSessions(): Promise<void>
   until<T>(read: () => Promise<T>, done: (value: T) => boolean, options: { timeoutMs: number; intervalMs?: number; what: string }): Promise<T>
   sleep(ms: number): Promise<void>
@@ -103,6 +107,7 @@ async function main(): Promise<void> {
       platform: { type: 'string' },
       cell: { type: 'string' },
       manifest: { type: 'string' },
+      phases: { type: 'string', default: 'full' },
       'native-bin': { type: 'string' },
       'asset-root': { type: 'string' },
       'web-app': { type: 'string' }
@@ -112,6 +117,7 @@ async function main(): Promise<void> {
   if (!root) throw new Error('DCL_ONE_ROOT is not set')
   if (values.platform !== 'native' && values.platform !== 'web') throw new Error('--platform must be native or web')
   if (!values.cell || !values.manifest) throw new Error('--cell and --manifest are required')
+  if (values.phases !== 'full' && values.phases !== 'memory') throw new Error('--phases must be full or memory')
   const manifest = JSON.parse(await readFile(values.manifest, 'utf8')) as { cells: CellManifest[] }
   const contentRoot = path.dirname(values.manifest)
   const cell = manifest.cells.find((entry) => path.resolve(contentRoot, 'cells', entry.id) === path.resolve(values.cell!))
@@ -137,7 +143,11 @@ async function main(): Promise<void> {
   const result: Record<string, unknown> = { status: 'ok' }
   try {
     const session = await Promise.race([
-      driver.openSession({ realm: realm.realm, position: cell.farParcel, signIn: 'guest', ...(values.platform === 'native' ? { nativeArgs: ['--guest'] } : {}) }),
+      driver.openSession(
+        values.platform === 'native'
+          ? { realm: realm.realm, position: cell.farParcel, signIn: 'none', nativeArgs: ['--guest'] }
+          : { realm: realm.realm, position: cell.farParcel, signIn: 'guest' }
+      ),
       driver.sleep(BOOT_TIMEOUT_MS).then(() => {
         throw new Error('the client did not boot in time')
       })
@@ -153,10 +163,12 @@ async function main(): Promise<void> {
     const [farX, farY] = parcel(cell.farParcel)
     await explorer.teleport(x, y, { timeoutMs: ARRIVAL_TIMEOUT_MS })
     result.loaded = await settled(driver, explorer, loaded, LOAD_TIMEOUT_MS, `${cell.scenes} live scenes with ${2 * cell.scenes} loaded glTF containers`)
-    await explorer.teleport(farX, farY, { timeoutMs: ARRIVAL_TIMEOUT_MS })
-    result.unloaded = await settled(driver, explorer, noneLive, UNLOAD_TIMEOUT_MS, 'the scenes to unload')
-    await explorer.teleport(x, y, { timeoutMs: ARRIVAL_TIMEOUT_MS })
-    result.returned = await settled(driver, explorer, loaded, LOAD_TIMEOUT_MS, 'the scenes to load again')
+    if (values.phases === 'full') {
+      await explorer.teleport(farX, farY, { timeoutMs: ARRIVAL_TIMEOUT_MS })
+      result.unloaded = await settled(driver, explorer, noneLive, UNLOAD_TIMEOUT_MS, 'the scenes to unload')
+      await explorer.teleport(x, y, { timeoutMs: ARRIVAL_TIMEOUT_MS })
+      result.returned = await settled(driver, explorer, loaded, LOAD_TIMEOUT_MS, 'the scenes to load again')
+    }
   } catch (error) {
     result.status = 'failed'
     result.reason = error instanceof Error ? error.message : String(error)

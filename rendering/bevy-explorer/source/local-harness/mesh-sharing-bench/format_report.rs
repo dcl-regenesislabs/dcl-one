@@ -5,6 +5,10 @@
 //!
 //!   rust-script format_report.rs report.json > report.md
 //!
+//! Every reading is taken per run as the difference from that run's own `baseline`, read at the
+//! marker before the scenes load: meshes that are not the scenes' (the guest's avatar, its
+//! wearables, its nametag) are in both readings and cancel out.
+//!
 //! ```cargo
 //! [dependencies]
 //! serde_json = "1"
@@ -41,6 +45,13 @@ struct Spread {
     median: f64,
     min: f64,
     max: f64,
+    runs: usize,
+}
+
+impl Spread {
+    fn range(&self) -> f64 {
+        self.max - self.min
+    }
 }
 
 fn spread(mut values: Vec<f64>) -> Option<Spread> {
@@ -58,6 +69,7 @@ fn spread(mut values: Vec<f64>) -> Option<Spread> {
         median,
         min: values[0],
         max: values[n - 1],
+        runs: n,
     })
 }
 
@@ -83,12 +95,19 @@ fn fmt_bytes(value: f64) -> String {
     }
 }
 
+/// The median, and its range only where there is more than one run.
 fn fmt_spread(s: Spread, bytes: bool) -> String {
     let f = if bytes { fmt_bytes } else { fmt_num };
-    if s.min == s.max {
-        f(s.median)
+    if s.runs > 1 {
+        format!(
+            "{} ({}–{}, {} runs)",
+            f(s.median),
+            f(s.min),
+            f(s.max),
+            s.runs
+        )
     } else {
-        format!("{} ({}–{})", f(s.median), f(s.min), f(s.max))
+        f(s.median)
     }
 }
 
@@ -116,14 +135,31 @@ impl Report {
         })
     }
 
+    /// `phase − from` of one reading, per run that has both, across a cell's runs of one build.
+    fn difference(
+        &self,
+        platform: &str,
+        (s, k): (u64, u64),
+        build: &str,
+        field: &str,
+        phase: &str,
+        from: &str,
+    ) -> Option<Spread> {
+        spread(
+            self.ok_runs(platform, s, k, build)
+                .filter_map(|c| Some(c[phase][field].as_f64()? - c[from][field].as_f64()?))
+                .collect(),
+        )
+    }
+
+    /// One reading as it is, across a cell's runs of one build.
     fn reading(
         &self,
         platform: &str,
-        s: u64,
-        k: u64,
+        (s, k): (u64, u64),
         build: &str,
-        phase: &str,
         field: &str,
+        phase: &str,
     ) -> Option<Spread> {
         spread(
             self.ok_runs(platform, s, k, build)
@@ -161,25 +197,28 @@ fn is_control(s: u64, k: u64) -> bool {
     k == 0 || s == 1
 }
 
-/// Whether a measured difference matches the expected one: exactly for counters, within the bytes
-/// tolerance for mesh bytes, and for memory the PR not above the base beyond the runs' spread.
+/// How a reading's difference is judged: exactly for counters, within the bytes tolerance for
+/// mesh bytes, and for memory the PR not above the base beyond the runs' spread, where both
+/// builds have more than one run.
+#[derive(PartialEq)]
 enum Rule {
     Exact,
     Bytes,
-    Spread,
+    Memory,
 }
 
-fn matches(rule: &Rule, delta: f64, expected: f64, base: Spread, pr: Spread) -> bool {
+/// `None` when the rule does not apply (memory with a single run per build).
+fn matches(rule: &Rule, delta: f64, expected: f64, base: Spread, pr: Spread) -> Option<bool> {
     match rule {
-        Rule::Exact => delta == expected,
-        Rule::Bytes => {
-            if expected == 0.0 {
-                delta == 0.0
-            } else {
-                (delta - expected).abs() <= expected.abs() * BYTES_TOLERANCE
-            }
+        Rule::Exact => Some(delta == expected),
+        Rule::Bytes => Some(if expected == 0.0 {
+            delta == 0.0
+        } else {
+            (delta - expected).abs() <= expected.abs() * BYTES_TOLERANCE
+        }),
+        Rule::Memory => {
+            (base.runs > 1 && pr.runs > 1).then(|| delta <= base.range().max(pr.range()))
         }
-        Rule::Spread => delta <= (base.max - base.min).max(pr.max - pr.min),
     }
 }
 
@@ -205,8 +244,7 @@ fn mark(ok: bool) -> &'static str {
     }
 }
 
-fn render(report: &Report) -> String {
-    let mut md = String::new();
+fn header(md: &mut String, report: &Report) {
     let meta = &report.meta;
     let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
     let _ = writeln!(md, "# Mesh-sharing benchmark\n");
@@ -219,18 +257,31 @@ fn render(report: &Report) -> String {
         text(&meta["patch_sha256"])
     );
     let _ = writeln!(md, "| Toolchain | {} |", text(&meta["toolchain"]));
+    let _ = writeln!(md, "| Build profile | {} |", text(&meta["profile"]));
     let _ = writeln!(md, "| Features | {} |", text(&meta["features"]));
     let _ = writeln!(md, "| Platform | {} |", text(&meta["platform_class"]));
-    let rounds: BTreeSet<u64> = report
-        .cells
-        .iter()
-        .filter_map(|c| c["round"].as_u64())
-        .collect();
+    let memory_cells: Vec<String> = meta["memory_cells"]
+        .as_array()
+        .map(|cells| {
+            cells
+                .iter()
+                .map(|c| format!("S = {}, K = {}", c["scenes"], c["shared"]))
+                .collect()
+        })
+        .unwrap_or_default();
+    let memory_platforms: Vec<String> = meta["memory_platforms"]
+        .as_array()
+        .map(|p| p.iter().map(text).collect())
+        .unwrap_or_default();
     let _ = writeln!(
         md,
-        "| Rounds | {} per cell and build, builds interleaved; {} warm-up runs discarded |",
-        rounds.len(),
-        report.warmups.len()
+        "| Runs | Counters: one full run per cell and build, the builds taking turns going first. \
+         Process memory: {} rounds per build in {} on {}. {} warm-up runs discarded; {} client launches. |",
+        meta["memory_rounds"],
+        if memory_cells.is_empty() { "no cell".to_owned() } else { memory_cells.join("; ") },
+        if memory_platforms.is_empty() { "no platform".to_owned() } else { memory_platforms.join(", ") },
+        report.warmups.len(),
+        meta["client_launches"]
     );
     let _ = writeln!(
         md,
@@ -244,17 +295,22 @@ fn render(report: &Report) -> String {
     let excluded: Vec<&Value> = report
         .cells
         .iter()
+        .chain(&report.warmups)
         .filter(|c| c["status"] != "ok")
         .collect();
     if excluded.is_empty() {
         let _ = writeln!(md, "Excluded runs: none.\n");
     } else {
-        let _ = writeln!(md, "Excluded runs:\n\n| Platform | S | K | Build | Round | Reason |\n|---|---|---|---|---|---|");
+        let _ = writeln!(
+            md,
+            "Excluded runs:\n\n| Platform | Kind | S | K | Build | Round | Reason |\n|---|---|---|---|---|---|---|"
+        );
         for c in &excluded {
             let _ = writeln!(
                 md,
-                "| {} | {} | {} | {} | {} | {} |",
+                "| {} | {} | {} | {} | {} | {} | {} |",
                 text(&c["platform"]),
+                text(&c["kind"]),
                 c["scenes"],
                 c["shared"],
                 text(&c["build"]),
@@ -264,7 +320,11 @@ fn render(report: &Report) -> String {
         }
         let _ = writeln!(md);
     }
+}
 
+fn render(report: &Report) -> String {
+    let mut md = String::new();
+    header(&mut md, report);
     let mut verdicts = Verdicts {
         non_control: None,
         controls: None,
@@ -278,24 +338,34 @@ fn render(report: &Report) -> String {
     for platform in report.platforms() {
         let grid = report.grid(&platform);
         let _ = writeln!(md, "## {platform}\n");
-        let _ = writeln!(md, "Readings once every scene runs and every glTF container has loaded (`loaded`). Δ = PR − base, of the medians; (min–max) when runs differ.\n");
+        let _ = writeln!(
+            md,
+            "What the scenes added: per run, the reading once every scene runs and every glTF \
+             container has loaded (`loaded`) minus the same run's reading at the marker before they \
+             loaded (`baseline`). Base and PR are medians across runs, with the range where a cell \
+             has more than one; Δ = PR − base.\n"
+        );
         let readings: Vec<(&str, &str, Rule, bool)> = COUNTERS
             .iter()
             .map(|&(f, t)| (f, t, Rule::Exact, false))
             .chain(BYTES.iter().map(|&(f, t)| {
                 let rule = match f {
                     "mesh_gpu_bytes" | "main_world_mesh_bytes" => Rule::Bytes,
-                    _ => Rule::Spread,
+                    _ => Rule::Memory,
                 };
                 (f, t, rule, true)
             }))
             .collect();
         for (field, title, rule, bytes) in &readings {
-            let _ = writeln!(md, "### {title}\n\n| S | K | Base | PR | Δ | Expected Δ | Match |\n|---|---|---|---|---|---|---|");
-            for &(s, k) in &grid {
+            let _ = writeln!(
+                md,
+                "### {title}\n\n| S | K | Base | PR | Δ | Expected Δ | Match |\n|---|---|---|---|---|---|---|"
+            );
+            for &cell in &grid {
+                let (s, k) = cell;
                 let (Some(base), Some(pr)) = (
-                    report.reading(&platform, s, k, "base", "loaded", field),
-                    report.reading(&platform, s, k, "pr", "loaded", field),
+                    report.difference(&platform, cell, "base", field, "loaded", "baseline"),
+                    report.difference(&platform, cell, "pr", field, "loaded", "baseline"),
                 ) else {
                     let _ = writeln!(md, "| {s} | {k} | – | – | – | – | no data |");
                     continue;
@@ -307,19 +377,16 @@ fn render(report: &Report) -> String {
                     _ => 0.0,
                 };
                 let ok = matches(rule, delta, expected, base, pr);
-                match *field {
-                    "uploaded_meshes" | "collision_shapes_built" | "mesh_gpu_bytes" => {
+                match (*field, ok) {
+                    ("uploaded_meshes" | "collision_shapes_built" | "mesh_gpu_bytes", Some(ok)) => {
                         if is_control(s, k) {
                             and(&mut verdicts.controls, delta == 0.0);
                         } else {
                             and(&mut verdicts.non_control, ok);
                         }
                     }
-                    "main_world_mesh_bytes" => and(&mut verdicts.main_world, delta == 0.0),
-                    "process_rss_bytes" => {
-                        let spread = (base.max - base.min).max(pr.max - pr.min);
-                        and(&mut verdicts.sanity, pr.median <= base.median + spread);
-                    }
+                    ("main_world_mesh_bytes", _) => and(&mut verdicts.main_world, delta == 0.0),
+                    ("process_rss_bytes", Some(ok)) => and(&mut verdicts.sanity, ok),
                     _ => {}
                 }
                 if *field == "uploaded_meshes" {
@@ -329,11 +396,10 @@ fn render(report: &Report) -> String {
                     verdicts.largest_bytes = verdicts.largest_bytes.max(-delta);
                 }
                 let f = if *bytes { fmt_bytes } else { fmt_num };
-                let expected_text = match rule {
-                    Rule::Spread if *field == "process_rss_bytes" || *field == "gpu_bytes" => {
-                        "≤ spread".to_owned()
-                    }
-                    _ => f(expected),
+                let expected_text = if *rule == Rule::Memory {
+                    "≤ spread".to_owned()
+                } else {
+                    f(expected)
                 };
                 let _ = writeln!(
                     md,
@@ -341,21 +407,42 @@ fn render(report: &Report) -> String {
                     fmt_spread(base, *bytes),
                     fmt_spread(pr, *bytes),
                     f(delta),
-                    mark(ok)
+                    ok.map_or("one run: not judged", mark)
                 );
             }
             let _ = writeln!(md);
         }
 
-        let _ = writeln!(md, "### Controls\n\nK = 0 (no shared data) and S = 1 (no second scene): the builds must agree.\n\n| S | K | Δ uploads | Δ collision shapes | Δ mesh GPU bytes | Match |\n|---|---|---|---|---|---|");
-        for &(s, k) in grid.iter().filter(|&&(s, k)| is_control(s, k)) {
+        let _ = writeln!(
+            md,
+            "### Process memory at the marker\n\nThe `baseline` reading itself, before any scene \
+             loads, across every run of the cell.\n\n| S | K | Base | PR |\n|---|---|---|---|"
+        );
+        for &cell in &grid {
+            let (s, k) = cell;
+            let base = report.reading(&platform, cell, "base", "process_rss_bytes", "baseline");
+            let pr = report.reading(&platform, cell, "pr", "process_rss_bytes", "baseline");
+            if base.is_some_and(|b| b.runs > 1) || pr.is_some_and(|p| p.runs > 1) {
+                let show = |s: Option<Spread>| s.map_or("–".into(), |s| fmt_spread(s, true));
+                let _ = writeln!(md, "| {s} | {k} | {} | {} |", show(base), show(pr));
+            }
+        }
+        let _ = writeln!(md);
+
+        let _ = writeln!(
+            md,
+            "### Controls\n\nK = 0 (no shared data) and S = 1 (no second scene): the builds must \
+             agree.\n\n| S | K | Δ uploads | Δ collision shapes | Δ mesh GPU bytes | Match |\n|---|---|---|---|---|---|"
+        );
+        for &cell in grid.iter().filter(|&&(s, k)| is_control(s, k)) {
+            let (s, k) = cell;
             let delta = |field: &str| -> Option<f64> {
                 Some(
                     report
-                        .reading(&platform, s, k, "pr", "loaded", field)?
+                        .difference(&platform, cell, "pr", field, "loaded", "baseline")?
                         .median
                         - report
-                            .reading(&platform, s, k, "base", "loaded", field)?
+                            .difference(&platform, cell, "base", field, "loaded", "baseline")?
                             .median,
                 )
             };
@@ -378,38 +465,34 @@ fn render(report: &Report) -> String {
         }
         let _ = writeln!(md);
 
-        let _ = writeln!(md, "### Retention\n\nAfter the scenes unload (`unloaded`) against the reading before they loaded (`baseline`), per build: what the scenes took must be released. The last column compares the return (`returned`) with the first load.\n\n| S | K | Build | Uploaded meshes | Mesh GPU bytes | Main-world mesh bytes | Live collision shapes | Back to baseline | Return = load |\n|---|---|---|---|---|---|---|---|---|");
-        for &(s, k) in &grid {
+        let _ = writeln!(
+            md,
+            "### Retention\n\nPer run, the reading after the scenes unload (`unloaded`) minus the \
+             same run's `baseline`: what the scenes took must be released, so every run must be 0. \
+             The last column checks, per run, that the return (`returned`) uploads what the first \
+             load did.\n\n| S | K | Build | Uploaded meshes | Mesh GPU bytes | Main-world mesh bytes \
+             | Live collision shapes | Back to baseline | Return = load |\n|---|---|---|---|---|---|---|---|---|"
+        );
+        for &cell in &grid {
+            let (s, k) = cell;
             for build in ["base", "pr"] {
                 let mut cols = Vec::new();
                 let mut back = true;
                 let mut any = false;
                 for field in RETAINED {
-                    match (
-                        report.reading(&platform, s, k, build, "baseline", field),
-                        report.reading(&platform, s, k, build, "unloaded", field),
-                    ) {
-                        (Some(before), Some(after)) => {
+                    match report.difference(&platform, cell, build, field, "unloaded", "baseline") {
+                        Some(left) => {
                             any = true;
-                            back &= after.median == before.median;
-                            let f = if field.ends_with("bytes") {
-                                fmt_bytes
-                            } else {
-                                fmt_num
-                            };
-                            cols.push(format!("{} → {}", f(before.median), f(after.median)));
+                            back &= left.min == 0.0 && left.max == 0.0;
+                            cols.push(fmt_spread(left, field.ends_with("bytes")));
                         }
-                        _ => cols.push("–".into()),
+                        None => cols.push("–".into()),
                     }
                 }
                 let returned = ["uploaded_meshes", "mesh_gpu_bytes"].iter().all(|field| {
-                    match (
-                        report.reading(&platform, s, k, build, "loaded", field),
-                        report.reading(&platform, s, k, build, "returned", field),
-                    ) {
-                        (Some(a), Some(b)) => a.median == b.median,
-                        _ => false,
-                    }
+                    report
+                        .difference(&platform, cell, build, field, "returned", "loaded")
+                        .is_some_and(|d| d.min == 0.0 && d.max == 0.0)
                 });
                 if any {
                     and(&mut verdicts.retention, back);
@@ -432,7 +515,13 @@ fn render(report: &Report) -> String {
         Some(false) => "**fail**",
         None => "no data",
     };
-    let _ = writeln!(md, "| Every non-control cell: Δ uploads and Δ collision shapes = −K·(S−1); Δ mesh GPU bytes = −K·(S−1)·b within {:.0} % | {} |", BYTES_TOLERANCE * 100.0, verdict(verdicts.non_control));
+    let _ = writeln!(
+        md,
+        "| Every non-control cell: Δ uploads and Δ collision shapes = −K·(S−1); Δ mesh GPU bytes = \
+         −K·(S−1)·b within {:.0} % | {} |",
+        BYTES_TOLERANCE * 100.0,
+        verdict(verdicts.non_control)
+    );
     let _ = writeln!(
         md,
         "| Controls (K = 0, S = 1): Δ = 0 | {} |",
@@ -445,12 +534,13 @@ fn render(report: &Report) -> String {
     );
     let _ = writeln!(
         md,
-        "| Retention: `unloaded` returns to the pre-load baseline on both builds | {} |",
+        "| Retention: every run's `unloaded` returns to its own baseline, on both builds | {} |",
         verdict(verdicts.retention)
     );
     let _ = writeln!(
         md,
-        "| Sanity: PR process memory not above the base beyond run-to-run spread | {} |",
+        "| Sanity, in the cells with memory rounds: PR process memory not above the base beyond \
+         the run-to-run spread | {} |",
         verdict(verdicts.sanity)
     );
     let _ = writeln!(
@@ -460,11 +550,12 @@ fn render(report: &Report) -> String {
         fmt_bytes(verdicts.largest_bytes)
     );
 
+    let text = |v: &Value| v.as_str().unwrap_or("").to_owned();
     let _ = writeln!(
         md,
         "## Appendix: counter patch\n\nApplied to both builds; SHA-256 `{}`.\n\n```diff\n{}```",
-        text(&meta["patch_sha256"]),
-        text(&meta["patch"])
+        text(&report.meta["patch_sha256"]),
+        text(&report.meta["patch"])
     );
     md
 }

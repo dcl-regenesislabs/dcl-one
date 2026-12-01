@@ -2790,36 +2790,40 @@ fn portable_names(csv: &str) -> Vec<String> {
         .collect()
 }
 
-/// Once the session's flags settle, adds the worlds the global portables flag lists to the startup
-/// scenes. Only a session that names no portables of its own runs it, outside the editor, a
-/// preview, tests and the autopilot (`src/lib.rs`).
+/// The system that, once the session's flags settle, adds the worlds the global portables flag
+/// lists to the startup scenes, `pinned` as the engine's own unless the link chose the services
+/// that resolve the flag and its worlds (`LaunchOptions::link_services`). Only a session that
+/// names no portables of its own runs it, outside the editor, a preview, tests and the autopilot
+/// (`src/lib.rs`).
 pub fn add_flagged_portables(
-    flags: Res<FeatureFlags>,
-    mut startup_scenes: ResMut<StartupScenes>,
-    mut done: Local<bool>,
-) {
-    if *done || flags.source() == FlagsSource::Pending {
-        return;
-    }
-    *done = true;
-    for source in flagged_portables(&flags) {
-        if startup_scenes
-            .scenes
-            .iter()
-            .any(|scene| scene.source == source)
-        {
-            continue;
+    pinned: bool,
+) -> impl FnMut(Res<FeatureFlags>, ResMut<StartupScenes>, Local<bool>) {
+    move |flags, mut startup_scenes, mut done| {
+        if *done || flags.source() == FlagsSource::Pending {
+            return;
         }
-        info!("adding the flagged global portable {source}");
-        startup_scenes.scenes.push(flagged_startup_scene(source));
+        *done = true;
+        for source in flagged_portables(&flags) {
+            if startup_scenes
+                .scenes
+                .iter()
+                .any(|scene| scene.source == source)
+            {
+                continue;
+            }
+            info!("adding the flagged global portable {source}");
+            startup_scenes
+                .scenes
+                .push(flagged_startup_scene(source, pinned));
+        }
     }
 }
 
 /// A world the global portables flag lists: the engine's pick, so pinned like its own startup
-/// scenes, with their lookup limit and retries.
-fn flagged_startup_scene(source: String) -> StartupScene {
+/// scenes when `pinned`, with their lookup limit and retries.
+fn flagged_startup_scene(source: String, pinned: bool) -> StartupScene {
     StartupScene {
-        pinned: true,
+        pinned,
         flagged: true,
         ..StartupScene::new(source, false, false)
     }
@@ -3800,8 +3804,12 @@ mod startup_scene_tests {
         sockets: AtomicU32,
     }
 
+    /// The world the global portables flag lists on [`worlds_server`], which also serves the flag.
+    const FLAGGED_WORLD: &str = "globalpx.dcl.eth";
+
     /// A worlds server on loopback, which serves its scene's content too and has no entity for
-    /// it. Returns its url and what it was asked.
+    /// it, and is a feature flags service whose global portables flag lists [`FLAGGED_WORLD`].
+    /// Its `/about` and the world's answer alike. Returns its url and what it was asked.
     fn worlds_server(about: About) -> (String, Arc<Requests>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -3820,7 +3828,22 @@ mod startup_scene_tests {
                     );
                     continue;
                 }
-                if !request[..read].starts_with(b"GET /about ") {
+                let get =
+                    |path: &str| request[..read].starts_with(format!("GET {path} ").as_bytes());
+                if get("/explorer.json") {
+                    let flags = format!(
+                        r#"{{"flags":{{"explorer-{GLOBAL_PORTABLES_FLAG}":true}},"variants":{{"explorer-{GLOBAL_PORTABLES_FLAG}":{{"name":"{GLOBAL_PORTABLES_VARIANT}","enabled":true,"payload":{{"type":"csv","value":"{FLAGGED_WORLD}"}}}}}}}}"#
+                    );
+                    let _ = stream.write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{flags}",
+                            flags.len()
+                        )
+                        .as_bytes(),
+                    );
+                    continue;
+                }
+                if !get("/about") && !get(&format!("/world/{FLAGGED_WORLD}/about")) {
                     // a preview socket's upgrade, refused
                     asked.sockets.fetch_add(1, Ordering::SeqCst);
                     let _ = stream.write_all(
@@ -4013,24 +4036,57 @@ mod startup_scene_tests {
         assert_eq!(pinned(false), Some((true, false)));
     }
 
-    /// A world the global portables flag lists is the engine's pick: it loads pinned, out of the
-    /// player's list and refused to a scene's kill, with the lookup limit and retries of the other
-    /// startup portables.
+    /// A world the global portables flag lists is the engine's pick: the flag, read from its
+    /// service, adds it, and it loads pinned, out of the player's list and refused to a scene's
+    /// kill, with the lookup limit and retries of the other startup portables. When the link chose
+    /// the services that resolve the flag and its worlds, it is added as the player's.
     #[test]
-    fn a_flagged_global_portable_is_pinned() {
+    fn a_flagged_global_portable_is_pinned_unless_the_link_chose_the_services() {
         use super::kill_portable_tests::{kill_from_the_players_scene, with_ens};
+        use common::base_domain::Service;
 
         let (url, requests) = worlds_server(About::FailsFirst(1));
-        let flagged = flagged_startup_scene(url.clone());
-        assert_eq!(
-            flagged.lookup_timeout,
-            StartupScene::new(url.clone(), false, false).lookup_timeout
-        );
-        let mut app = startup_app(url, 0, false);
-        app.world_mut().resource_mut::<StartupScenes>().scenes[0] = StartupScene {
-            lookup_timeout: Some(Duration::from_secs(60)),
-            ..flagged
+        // the only test in this binary that resolves the services
+        common::base_domain::set_services([
+            (Service::FeatureFlags, url.as_str()),
+            (Service::WorldsServer, url.as_str()),
+        ])
+        .unwrap();
+        let flagged_app = |pinned: bool| {
+            let mut app = startup_app(String::new(), 0, false);
+            app.world_mut()
+                .resource_mut::<StartupScenes>()
+                .scenes
+                .clear();
+            app.insert_resource(common::structs::AppConfig::default())
+                .add_plugins(common::feature_flags::FeatureFlagsPlugin::default())
+                .add_systems(
+                    Update,
+                    add_flagged_portables(pinned).before(process_startup_scenes),
+                );
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.world().resource::<StartupScenes>().scenes.is_empty()
+                && Instant::now() < deadline
+            {
+                app.update();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            app
         };
+
+        let mut app = flagged_app(true);
+        let mut scenes = app.world_mut().resource_mut::<StartupScenes>();
+        let scene = &mut scenes.scenes[0];
+        assert_eq!(
+            (scene.source.as_str(), scene.pinned, scene.flagged),
+            (FLAGGED_WORLD, true, true)
+        );
+        assert_eq!(
+            scene.lookup_timeout,
+            StartupScene::new(String::new(), false, false).lookup_timeout
+        );
+        scene.lookup_timeout = Some(Duration::from_secs(60));
+        drop(scenes);
         settle(&mut app);
         assert_eq!(requests.about.load(Ordering::SeqCst), 2);
         let source = app
@@ -4046,8 +4102,15 @@ mod startup_scene_tests {
             (true, false)
         );
         assert_eq!(
-            kill_from_the_players_scene(with_ens("globalpx.dcl.eth", source)),
+            kill_from_the_players_scene(with_ens(FLAGGED_WORLD, source)),
             (Some(false), false)
+        );
+
+        let app = flagged_app(false);
+        let scene = &app.world().resource::<StartupScenes>().scenes[0];
+        assert_eq!(
+            (scene.source.as_str(), scene.pinned, scene.flagged),
+            (FLAGGED_WORLD, false, true)
         );
     }
 
@@ -4161,8 +4224,8 @@ mod startup_scene_tests {
         );
     }
 
-    /// The ui scene, a super-user scene (the HUD's bridge scene), keeps the one lookup with no
-    /// limit it always had: a slow server delays the HUD rather than losing it until a reload.
+    /// The ui scene, a super-user scene (the HUD's bridge scene), has one lookup with no limit: a
+    /// slow server delays the HUD rather than losing it until a reload.
     #[test]
     fn a_super_user_startup_scene_waits_for_its_one_lookup() {
         let super_user = |url: String| {

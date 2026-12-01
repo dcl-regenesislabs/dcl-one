@@ -2516,7 +2516,8 @@ pub struct StartupScene {
     /// The engine's own scene, the ui scene, a portable of the set the build ships or the default
     /// set, or one the global portables flag lists: out of the player's portables list, never
     /// stopped by a scene or the console, never paused by a scene's toggle. A portable a link or
-    /// `--portables` names is not.
+    /// `--portables` names is not, nor are the default set's and the flag's worlds when the link
+    /// chose the services that resolve them (`LaunchOptions::link_services`).
     pub pinned: bool,
     pub preview: bool,
     pub hot_reload: Option<tokio::sync::mpsc::UnboundedSender<PreviewCommand>>,

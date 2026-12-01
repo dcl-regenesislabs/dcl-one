@@ -75,6 +75,14 @@ pub struct LaunchOptions {
     #[arg(skip)]
     pub bundled_portables: Option<String>,
 
+    /// Whether the link chose a service that resolves the engine's own worlds
+    /// ([`LINK_SERVICES_HELP`]). No command line sets it (`skip`): natively every option is the
+    /// command line's, so the binary sets it from them ([`names_world_services`]).
+    ///
+    /// [`names_world_services`]: Self::names_world_services
+    #[arg(skip)]
+    pub link_services: bool,
+
     /// Override the content server only (normally a function of the realm)
     #[arg(long, value_name = "url", help_heading = DEBUG)]
     pub content_server: Option<String>,
@@ -102,20 +110,47 @@ pub const BUNDLED_PORTABLES_HELP: &str = concat!(
     "and never paused by a scene"
 );
 
+/// The web param doc of [`LaunchOptions::link_services`], which no command line takes.
+pub const LINK_SERVICES_HELP: &str = concat!(
+    "Set by the host page when the link chose a service that resolves the engine's own worlds, ",
+    "the default portables' and the ones the global portables flag lists: the base domain, the ",
+    "gateway, the worlds server or the feature flags service. The engine then pins none of those ",
+    "worlds: they run as the player's portables, listed and stoppable"
+);
+
 /// The warning at start when [`LaunchOptions::leaves_out_movement_scene`].
 pub const MOVEMENT_SCENE_LEFT_OUT: &str = "the launch portables leave out the movement scene: the player walks only if one of them drives the movement";
 
 impl LaunchOptions {
     /// The options a host page passes that no command line takes (`#[arg(skip)]`), as the args
     /// the web param table reads them from.
-    pub(crate) fn host_only_args() -> [clap::Arg; 1] {
-        [clap::Arg::new("bundled_portables")
-            .long("bundled-portables")
-            .value_name("a;b")
-            .action(clap::ArgAction::Set)
-            .value_parser(clap::value_parser!(String))
-            .help_heading(SYSTEM_SCENES)
-            .help(BUNDLED_PORTABLES_HELP)]
+    pub(crate) fn host_only_args() -> [clap::Arg; 2] {
+        [
+            clap::Arg::new("bundled_portables")
+                .long("bundled-portables")
+                .value_name("a;b")
+                .action(clap::ArgAction::Set)
+                .value_parser(clap::value_parser!(String))
+                .help_heading(SYSTEM_SCENES)
+                .help(BUNDLED_PORTABLES_HELP),
+            clap::Arg::new("link_services")
+                .long("link-services")
+                .action(clap::ArgAction::SetTrue)
+                .help_heading(SYSTEM_SCENES)
+                .help(LINK_SERVICES_HELP),
+        ]
+    }
+
+    /// Whether these options name a service that resolves the engine's own worlds: a base
+    /// domain, a gateway, the worlds server or the feature flags service. Natively all of them
+    /// come from the command line or a place link, so they are the link's
+    /// ([`link_services`](Self::link_services)); a web page passes its own services too, and says
+    /// which are the link's.
+    pub fn names_world_services(&self) -> bool {
+        self.base_domain.is_some()
+            || self.gateway.is_some()
+            || self.services.worlds_server.is_some()
+            || self.services.feature_flags.is_some()
     }
 
     /// The startup portable sources: `portables`, else `bundled_portables`, else
@@ -136,22 +171,22 @@ impl LaunchOptions {
     /// ([`DEFAULT_PORTABLES`]), whichever list names it. Only its own are pinned, out of the
     /// player's list, never stopped and never paused by a scene; a link that lists the movement
     /// scene beside another portable keeps it pinned. Any other source is the player's, whatever
-    /// its realm is called.
+    /// its realm is called. The default set's worlds resolve on the worlds server, so they are the
+    /// player's too when the link chose the services ([`link_services`](Self::link_services)).
     ///
     /// [`DEFAULT_PORTABLES`]: crate::web_params::DEFAULT_PORTABLES
     pub fn startup_portable_sources(&self) -> impl Iterator<Item = (&str, bool)> {
-        let trimmed = |source: &str| source.trim_end_matches('/').to_owned();
         let own = self
             .bundled_portables
             .as_deref()
             .into_iter()
-            .chain([crate::web_params::DEFAULT_PORTABLES])
+            .chain((!self.link_services).then_some(crate::web_params::DEFAULT_PORTABLES))
             .flat_map(|set| set.split(';'))
             .filter(|source| !source.is_empty())
-            .map(trimmed)
+            .map(without_trailing_separators)
             .collect::<Vec<_>>();
         self.portable_sources()
-            .map(move |source| (source, own.contains(&trimmed(source))))
+            .map(move |source| (source, own.contains(&without_trailing_separators(source))))
     }
 
     /// Whether an explicit `portables` leaves out the movement scene, so the player walks only if
@@ -173,8 +208,7 @@ impl LaunchOptions {
             } else {
                 source
             };
-            let name = path
-                .trim_end_matches(['/', '\\'])
+            let name = without_trailing_separators(path)
                 .rsplit(['/', '\\'])
                 .next()
                 .unwrap_or(path);
@@ -185,6 +219,12 @@ impl LaunchOptions {
         };
         !self.portable_sources().any(is_movement_scene)
     }
+}
+
+/// A portable source without the `/` or `\` that ends a directory or a url's path, so one realm
+/// compares alike however it is spelt.
+fn without_trailing_separators(source: &str) -> &str {
+    source.trim_end_matches(['/', '\\'])
 }
 
 /// The options only a rendering client (native, web) has a use for.
@@ -479,11 +519,72 @@ mod tests {
         assert_eq!(startup(Some(SHIPPED), None), [given(SHIPPED)]);
     }
 
+    /// A link that chooses a service resolving the engine's worlds gets none of them pinned: the
+    /// default world resolves on the worlds server the link chose. The page says so
+    /// (`linkServices`), since it passes its own services too; the set the build ships, which no
+    /// service resolves, stays pinned.
+    #[test]
+    fn a_link_that_chooses_the_worlds_server_gets_the_default_world_unpinned() {
+        use crate::web_params::DEFAULT_PORTABLES;
+
+        const SHIPPED: &str = "https://cdn.example/movement-scene/static/MovementScene";
+        let startup = |json: &str| {
+            EngineRunOptions::from_page(json)
+                .unwrap()
+                .launch
+                .startup_portable_sources()
+                .map(|(source, pinned)| (source.to_owned(), pinned))
+                .collect::<Vec<_>>()
+        };
+        let options = |link_services: bool| {
+            format!(
+                r#"{{"portables":"{DEFAULT_PORTABLES};{SHIPPED}","bundledPortables":"{SHIPPED}","worldsServer":"https://worlds.example","linkServices":{link_services}}}"#
+            )
+        };
+        assert_eq!(
+            startup(&options(true)),
+            [
+                (DEFAULT_PORTABLES.to_owned(), false),
+                (SHIPPED.to_owned(), true)
+            ]
+        );
+        // the host's own worlds server
+        assert_eq!(
+            startup(&options(false)),
+            [
+                (DEFAULT_PORTABLES.to_owned(), true),
+                (SHIPPED.to_owned(), true)
+            ]
+        );
+    }
+
+    /// The services that resolve the engine's worlds: the base domain and the gateway they are
+    /// composed from, the worlds server and the feature flags service. No other one counts.
+    #[test]
+    fn the_world_services_are_the_base_domain_gateway_worlds_server_and_feature_flags() {
+        let names = |args: &[&str]| {
+            Cli::parse_from(std::iter::once(&"x").chain(args))
+                .launch
+                .names_world_services()
+        };
+        assert!(!names(&[]));
+        assert!(!names(&["--places", "https://places.example"]));
+        for args in [
+            ["--base-domain", "example.org"],
+            ["--gateway", "https://gateway.example"],
+            ["--worlds-server", "https://worlds.example"],
+            ["--feature-flags", "https://flags.example"],
+        ] {
+            assert!(names(&args), "{args:?}");
+        }
+    }
+
     /// Natively no flag names the shipped set: the binary finds it beside itself. A page still
     /// passes it as an option.
     #[test]
     fn no_command_line_names_the_shipped_portables() {
         assert!(Cli::try_parse_from(["explorer", "--bundled-portables", "a.dcl.eth"]).is_err());
+        assert!(Cli::try_parse_from(["explorer", "--link-services"]).is_err());
         let options = EngineRunOptions::from_json(r#"{"bundledPortables":"a.dcl.eth"}"#).unwrap();
         assert_eq!(
             options.launch.bundled_portables.as_deref(),
@@ -510,11 +611,13 @@ mod tests {
     /// The host page's own options are not a link's: the entry url never sets them.
     #[test]
     fn only_the_host_page_names_the_shipped_portables() {
-        let param = crate::web_params::web_params()
-            .into_iter()
-            .find(|param| param.name == "bundledPortables")
-            .unwrap();
-        assert_eq!(param.delivery, crate::web_params::Delivery::Host);
+        for name in ["bundledPortables", "linkServices"] {
+            let param = crate::web_params::web_params()
+                .into_iter()
+                .find(|param| param.name == name)
+                .unwrap();
+            assert_eq!(param.delivery, crate::web_params::Delivery::Host, "{name}");
+        }
     }
 
     /// `?portables=` runs no portable rather than one with no source.

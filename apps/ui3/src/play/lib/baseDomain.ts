@@ -232,6 +232,18 @@ export function derivedServiceUrl(name: string): string {
 }
 window.__serviceUrl = serviceUrl
 
+/**
+ * Whether the entry url points a service that resolves the engine's own worlds (the default
+ * portables' and the ones the global portables flag lists) elsewhere than this page would on its
+ * own: the base domain, the gateway, the worlds server or the feature flags service. The engine
+ * then pins none of those worlds (`linkServices`). An override that repeats this page's own url,
+ * as the engine's url sync writes it back, changes nothing.
+ */
+export const LINK_SERVICES =
+  BASE_DOMAIN !== DEFAULT_BASE_DOMAIN ||
+  GATEWAY != null ||
+  ['worldsServer', 'featureFlags'].some((name) => SERVICE_OVERRIDES[name] != null && SERVICE_OVERRIDES[name] !== derivedServiceUrl(name))
+
 /** The path a signed request to `url` signs through the entry url's gateway, or null (hostContract). */
 export function gatewaySignedPath(url: string): string | null {
   return GATEWAY == null ? null : signedPathThrough(GATEWAY, url, SERVICES.map((s) => serviceUrl(s.name)))

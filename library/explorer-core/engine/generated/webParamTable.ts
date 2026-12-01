@@ -219,6 +219,12 @@ export const WEB_PARAMS: WebParam[] = [
     "doc": "The portables the build ships, run when `portables` is absent. Set by the host page, never by a link or a command line; natively, the movement scene's export beside the binary. They and the default set are the engine's own, whichever list names them: unlisted, unstoppable and never paused by a scene"
   },
   {
+    "name": "linkServices",
+    "kind": "flag",
+    "delivery": "host",
+    "doc": "Set by the host page when the link chose a service that resolves the engine's own worlds, the default portables' and the ones the global portables flag lists: the base domain, the gateway, the worlds server or the feature flags service. The engine then pins none of those worlds: they run as the player's portables, listed and stoppable"
+  },
+  {
     "name": "systemScene",
     "kind": "string",
     "delivery": "launch",

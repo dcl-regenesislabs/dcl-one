@@ -612,7 +612,8 @@ impl DecentralandApp {
 
         // the global portables the flag lists join a session that names no portables of its own,
         // outside the editor and a preview, so no quest runs while building a scene, and outside
-        // tests and the autopilot, so their runs don't change with the flag
+        // tests and the autopilot, so their runs don't change with the flag; pinned unless the
+        // link chose the services that resolve the flag and its worlds
         let arguments = &decentraland_app_config.arguments;
         if arguments.launch.portables.is_none()
             && !arguments.client.editor
@@ -621,7 +622,10 @@ impl DecentralandApp {
             && !arguments.client.autopilot
             && !startup_scenes.is_empty()
         {
-            app.add_systems(Update, add_flagged_portables);
+            app.add_systems(
+                Update,
+                add_flagged_portables(!arguments.launch.link_services),
+            );
         }
 
         if !startup_scenes.is_empty() {

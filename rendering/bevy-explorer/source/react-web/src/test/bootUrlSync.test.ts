@@ -63,11 +63,11 @@ function syncedUrl(options: Record<string, unknown>): URLSearchParams {
 }
 
 describe('the url sync', () => {
-  // The engine echoes no bundledPortables (the host's call for each load) and no portables of its
-  // own; the default ui scene is the page's to drop.
-  it("never writes the host's shipped portables, and drops its default ui scene", () => {
-    const url = syncedUrl({ bundledPortables: null, portables: null, systemScene: 'https://cdn.example/bridge' })
-    expect([url.has('bundledPortables'), url.has('portables'), url.has('systemScene')]).toEqual([false, false, false])
+  // The host's own options (the set it ships, whether the link chose the services) are its calls
+  // for each load, whatever the engine echoes; the default ui scene is the page's to drop.
+  it("never writes the host's own options, and drops its default ui scene", () => {
+    const url = syncedUrl({ bundledPortables: MOVEMENT_SCENE, linkServices: true, systemScene: 'https://cdn.example/bridge' })
+    expect([url.has('bundledPortables'), url.has('linkServices'), url.has('systemScene')]).toEqual([false, false, false])
   })
 
   it('keeps the portables the engine echoes', () => {

@@ -901,6 +901,7 @@ fn update_url_params(
     let Some(server) = current_realm.about_url.strip_suffix("/about") else {
         return;
     };
+    let launched = LAUNCH_OPTIONS.get().cloned().unwrap_or_default();
     let (system_scene, portables) = if let Some(s) = startup_scenes {
         // the ui scene is the super-user scene inserted at index 0 — when one was given at all
         // (?systemScene=none boots with only regular startup scenes/portables)
@@ -909,14 +910,15 @@ fn update_url_params(
             .first()
             .filter(|scene| scene.super_user)
             .map(|scene| scene.source.clone());
-        // the engine's own (pinned) set, shipped or default, is omitted so the canonical url
-        // stays clean, and a reload runs the host's set again
+        // only a given set: the engine's own picks, the set the host ships, the default one and
+        // the flag's worlds (added only without a given set), are omitted so the canonical url
+        // stays clean, and a reload picks them again. Of a given set, the engine's own (pinned)
+        // scenes are omitted too.
         let portables = s
             .scenes
             .iter()
             .skip(ui_scene.is_some() as usize)
-            // the flag's portables too, so a reload or a shared link follows the flag again
-            .filter(|scene| !scene.pinned && !scene.flagged)
+            .filter(|scene| launched.launch.portables.is_some() && !scene.pinned)
             .map(|scene| scene.source.clone())
             .collect::<Vec<_>>();
 
@@ -928,15 +930,15 @@ fn update_url_params(
         (None, None)
     };
 
-    let launched = LAUNCH_OPTIONS.get().cloned().unwrap_or_default();
     let options = EngineRunOptions {
         launch: LaunchOptions {
             realm: Some(server.to_owned()),
             position,
             preview: preview.is_preview,
             portables,
-            // the host's call for this load, never a link's
+            // the host's calls for this load, never a link's
             bundled_portables: None,
+            link_services: false,
             ..launched.launch
         },
         client: ClientOptions {

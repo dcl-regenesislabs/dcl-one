@@ -396,9 +396,13 @@ const entryPortables = new URLSearchParams(window.location.search).get('portable
 // (systemScene=none); an explicit ?systemScene= boot override stays across reloads, only the
 // host's default scene is omitted. portables: an explicit ?portables= stays as the link gave it
 // (below), so a reload runs the same set. baseDomain: the host always passes the resolved domain,
-// so it is a url param only when it differs from what this origin derives.
+// so it is a url param only when it differs from what this origin derives. bundledPortables and
+// linkServices are the host's calls for each load, never a url's.
 const urlValue = (name, value) => {
   switch (name) {
+    case 'bundledPortables':
+    case 'linkServices':
+      return null
     case 'realm':
       if (typeof value === 'string' && value.startsWith(WORLDS_PREFIX)) value = value.slice(WORLDS_PREFIX.length)
       return value === window.__defaultRealm() ? null : value

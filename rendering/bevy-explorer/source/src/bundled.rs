@@ -31,10 +31,13 @@ pub fn startup_portables(launch: &LaunchOptions, preview: bool) -> Vec<StartupSc
 /// static export `assets/movement-scene/MovementScene` under the first of `roots` that holds one
 /// (`pnpm run export-native` in movement-scene writes it). They run when `--portables` is absent,
 /// and stay pinned when it names them. Without one the engine's default stands
-/// (`DEFAULT_PORTABLES`, the movement scene's world). The desktop binary and the headless client
-/// call it; a scene server runs no startup scenes.
+/// (`DEFAULT_PORTABLES`, the movement scene's world). Every option of a native run is its command
+/// line's or its place link's, so a base domain, gateway, worlds server or feature flags service
+/// among them is the link's (`link_services`): the engine's worlds, resolved there, run unpinned.
+/// The desktop binary and the headless client call it; a scene server runs no startup scenes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn default_portables(launch: &mut LaunchOptions, roots: impl IntoIterator<Item = PathBuf>) {
+    launch.link_services = launch.names_world_services();
     if launch.bundled_portables.is_none() {
         launch.bundled_portables = bundled_realm(
             roots,
@@ -141,6 +144,35 @@ mod tests {
         assert_eq!(
             given_with_the_export,
             [(export, true), ("http://127.0.0.1:8000".to_owned(), false)]
+        );
+    }
+
+    /// Every option of a native run is its command line's: a run that chooses the worlds server,
+    /// or the base domain it is composed from, runs the default world it resolves there as the
+    /// player's portable. Without such an option the world is the engine's, pinned.
+    #[test]
+    fn a_command_line_that_chooses_the_worlds_server_unpins_the_default_world() {
+        use system_api_types::web_params::DEFAULT_PORTABLES;
+        let sources = |choose: fn(&mut LaunchOptions)| {
+            let mut launch = LaunchOptions::default();
+            choose(&mut launch);
+            default_portables(&mut launch, std::iter::empty());
+            startup_portables(&launch, false)
+                .into_iter()
+                .map(|scene| (scene.source, scene.pinned))
+                .collect::<Vec<_>>()
+        };
+        let world = |pinned| [(DEFAULT_PORTABLES.to_owned(), pinned)];
+        assert_eq!(sources(|_| ()), world(true));
+        assert_eq!(
+            sources(|launch| {
+                launch.services.worlds_server = Some("https://worlds.example".to_owned())
+            }),
+            world(false)
+        );
+        assert_eq!(
+            sources(|launch| launch.base_domain = Some("example.org".to_owned())),
+            world(false)
         );
     }
 

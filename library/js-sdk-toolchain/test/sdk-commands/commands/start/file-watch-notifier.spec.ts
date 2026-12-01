@@ -1,11 +1,14 @@
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
 import ignore from 'ignore'
+import { WebSocket } from 'ws'
 import {
   dclIgnored,
+  isRebuiltByBundler,
   wireFileWatcherToWebSockets
 } from '../../../../packages/@dcl/sdk-commands/src/commands/start/server/file-watch-notifier'
+import { sceneUpdateClients } from '../../../../packages/@dcl/sdk-commands/src/commands/start/server/routes'
 import { getDCLIgnorePatterns } from '../../../../packages/@dcl/sdk-commands/src/logic/dcl-ignore'
 
 describe('dclIgnored', () => {
@@ -72,5 +75,53 @@ describe('wireFileWatcherToWebSockets', () => {
     } finally {
       await watcher.close()
     }
+  })
+
+  it('reloads on the rebuilt main.crdt, not on the composite it is built from', async () => {
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const composite = path.join(directory, 'assets', 'scene', 'main.composite')
+    const crdt = path.join(directory, 'main.crdt')
+    mkdirSync(path.dirname(composite), { recursive: true })
+    writeFileSync(composite, '{}')
+    writeFileSync(crdt, 'a')
+
+    const client = { readyState: WebSocket.OPEN, send: jest.fn() }
+    sceneUpdateClients.add(client as any)
+    const components = {
+      fs: { readFile: jest.fn().mockRejectedValue(new Error('ENOENT')) },
+      ws: {},
+      logger: { error: jest.fn(), info: jest.fn(), log: jest.fn(), warn: jest.fn(), debug: jest.fn() }
+    }
+    const watcher = await wireFileWatcherToWebSockets(components as any, directory, 'scene')
+    // One protobuf WsSceneMessage per notification; the legacy JSON pair rides along with it.
+    const updates = () => client.send.mock.calls.filter(([, options]) => options?.binary).length
+    try {
+      await new Promise((resolve) => watcher.once('ready', resolve))
+      await wait(1200) // let the initial scan's notification (ignoreInitial: false) go out
+      client.send.mockClear()
+
+      writeFileSync(composite, '{"version":1}')
+      await wait(1500)
+      expect(updates()).toBe(0)
+
+      writeFileSync(crdt, 'b')
+      await wait(1500)
+      expect(updates()).toBe(1)
+    } finally {
+      sceneUpdateClients.delete(client as any)
+      await watcher.close()
+    }
+  }, 20000)
+})
+
+describe('isRebuiltByBundler', () => {
+  it('names a composite, whose changes reach the explorer through the rebuilt output', () => {
+    expect(isRebuiltByBundler('assets/scene/main.composite')).toBe(true)
+  })
+
+  it('leaves the rebuilt output and the files the explorer loads on its own', () => {
+    expect(isRebuiltByBundler('bin/index.js')).toBe(false)
+    expect(isRebuiltByBundler('main.crdt')).toBe(false)
+    expect(isRebuiltByBundler('assets/models/tree.glb')).toBe(false)
   })
 })

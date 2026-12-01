@@ -1132,6 +1132,7 @@ fn animate(
 struct SpawnedExtras {
     urn: EmoteUrn,
     scene: Option<(Entity, InstanceId)>,
+    /// the prop is set up and shown: its clip has started
     scene_initialized: bool,
     audio: Option<(Entity, f32)>,
     clip: Option<(AnimationNodeIndex, Handle<AnimationGraph>)>,
@@ -1505,7 +1506,7 @@ enum PropState {
     Spawned,
     /// Still loading.
     Loading,
-    /// Up and set up (`fresh` on the frame that happened), with the prop clip on its players.
+    /// Up, with the prop clip on its players; `fresh` until it is first shown.
     Ready {
         fresh: bool,
         players: Option<(Vec<Entity>, AnimationNodeIndex)>,
@@ -1513,7 +1514,8 @@ enum PropState {
 }
 
 /// The emote's prop scene, taken from the player's preloaded copies or spawned under `avatar` on
-/// first sight and set up once loaded, held in `extras` (keyed by avatar) across frames.
+/// first sight, held in `extras` (keyed by avatar) across frames; `play_slot` shows it once its
+/// clip starts.
 fn ensure_prop(
     commands: &mut Commands,
     params: &mut PlayParams,
@@ -1551,46 +1553,11 @@ fn ensure_prop(
             vacant.insert(spawned)
         }
     };
-    let Some((wrapper, instance)) = spawned.scene else {
+    let Some((_, instance)) = spawned.scene else {
         return PropState::Loading;
     };
     if !params.scene_spawner.instance_is_ready(instance) {
         return PropState::Loading;
-    }
-    let fresh = !spawned.scene_initialized;
-    if fresh {
-        for spawned_ent in params.scene_spawner.iter_instance_entities(instance) {
-            // a scene's preloaded glb keeps its meshes cpu-side for GltfContainer to upload
-            if let Ok((mesh, material)) = params.prop_meshes.get(spawned_ent) {
-                upload_cpu_mesh(&mut params.meshes, mesh);
-                // the hover glow follows the wearables' rule: blended meshes stay unlit
-                let glows = material
-                    .and_then(|material| params.std_materials.get(material))
-                    .is_some_and(|material| can_glow(material.alpha_mode));
-                set_hover_glows(&mut commands.entity(spawned_ent), glows);
-            }
-            if let Ok((maybe_name, transform, parent)) = params.prop_details.get(spawned_ent) {
-                // Reference, base and mask geometry is not part of the visible prop.
-                if let Some(name) = maybe_name.map(Name::as_str).map(str::to_ascii_lowercase) {
-                    if name.contains("_reference")
-                        || name.ends_with("_basemesh")
-                        || name.starts_with("m_mask_")
-                    {
-                        commands.entity(spawned_ent).try_insert(Visibility::Hidden);
-                        debug!("hiding emote prop `{name}` due to name");
-                    }
-                }
-
-                if parent.parent() == wrapper {
-                    // children of root nodes -> rotate
-                    let mut rotated = *transform;
-                    rotated.rotate_around(Vec3::ZERO, Quat::from_rotation_y(std::f32::consts::PI));
-                    commands.entity(spawned_ent).try_insert(rotated);
-                }
-            }
-        }
-        commands.entity(wrapper).try_insert(Visibility::Inherited);
-        spawned.scene_initialized = true;
     }
 
     let mut prop_players = None;
@@ -1621,9 +1588,49 @@ fn ensure_prop(
         }
     }
     PropState::Ready {
-        fresh,
+        fresh: !spawned.scene_initialized,
         players: prop_players,
     }
+}
+
+/// Set up a prop and show it, on the frame its clip starts: its meshes uploaded and glowing as
+/// the wearables' do, reference geometry hidden, and the children of its roots turned half a turn.
+fn show_prop(
+    commands: &mut Commands,
+    params: &mut PlayParams,
+    (wrapper, instance): (Entity, InstanceId),
+) {
+    for spawned_ent in params.scene_spawner.iter_instance_entities(instance) {
+        // a scene's preloaded glb keeps its meshes cpu-side for GltfContainer to upload
+        if let Ok((mesh, material)) = params.prop_meshes.get(spawned_ent) {
+            upload_cpu_mesh(&mut params.meshes, mesh);
+            // the hover glow follows the wearables' rule: blended meshes stay unlit
+            let glows = material
+                .and_then(|material| params.std_materials.get(material))
+                .is_some_and(|material| can_glow(material.alpha_mode));
+            set_hover_glows(&mut commands.entity(spawned_ent), glows);
+        }
+        if let Ok((maybe_name, transform, parent)) = params.prop_details.get(spawned_ent) {
+            // Reference, base and mask geometry is not part of the visible prop.
+            if let Some(name) = maybe_name.map(Name::as_str).map(str::to_ascii_lowercase) {
+                if name.contains("_reference")
+                    || name.ends_with("_basemesh")
+                    || name.starts_with("m_mask_")
+                {
+                    commands.entity(spawned_ent).try_insert(Visibility::Hidden);
+                    debug!("hiding emote prop `{name}` due to name");
+                }
+            }
+
+            if parent.parent() == wrapper {
+                // children of root nodes -> rotate
+                let mut rotated = *transform;
+                rotated.rotate_around(Vec3::ZERO, Quat::from_rotation_y(std::f32::consts::PI));
+                commands.entity(spawned_ent).try_insert(rotated);
+            }
+        }
+    }
+    commands.entity(wrapper).try_insert(Visibility::Inherited);
 }
 
 /// Run the prop clip alongside the avatar's: (re)started with it and given its loop, speed and
@@ -1875,7 +1882,7 @@ struct Played {
     clip_duration: f32,
     /// seconds into the emote, completed loops included
     elapsed: f32,
-    /// the prop was set up this frame
+    /// the prop was shown this frame
     prop_fresh: bool,
     /// the emote is known to have no prop
     no_prop: bool,
@@ -2083,6 +2090,15 @@ fn play_slot(
         }
     }
 
+    // the prop shows with its clip, not before: a clip held for its sound leaves it hidden
+    if prop_fresh {
+        if let Some(extras) = extras.get_mut(&avatar) {
+            if let Some(prop) = extras.scene {
+                show_prop(commands, params, prop);
+            }
+            extras.scene_initialized = true;
+        }
+    }
     if let Some(prop) = prop_player_and_clip {
         play_prop_clip(players, prop, restart, playback.repeat, speed, seek);
     }

@@ -1908,3 +1908,71 @@ fn the_hidden_prop_copies_go_when_the_avatar_is_no_longer_the_player() {
         assert_eq!(hidden_copies(app.world_mut(), player), 0, "{lost}");
     }
 }
+
+/// a prop whose clip waits for its sound stays hidden until the clip starts, and the prop of the
+/// clip before it goes when it does
+#[cfg(feature = "explorer")]
+#[test]
+fn a_prop_shows_on_the_frame_its_clip_starts() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    let world = app.world_mut();
+    let wave = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:2").unwrap();
+    let gltf = prop_emote_gltf(world, "Wave_Avatar");
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    register_test_emote_gltf(world, wave.as_str(), gltf);
+    let dance = EmoteUrn::new("urn:decentraland:matic:collections-v2:0xabc:3").unwrap();
+    let gltf = prop_emote_gltf(world, "Dance_Avatar");
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    // its sound is still loading
+    let sound = world
+        .resource::<Assets<bevy_kira_audio::AudioSource>>()
+        .reserve_handle();
+    let emote = Emote {
+        gltf,
+        default_repeat: false,
+        sound: vec![(0.0, vec![sound.clone()])],
+    };
+    register_test_emote_repr(world, dance.as_str(), emote);
+
+    request_emote(&mut app, player, &wave);
+    for _ in 0..3 {
+        app.update();
+    }
+    let wave_prop = playing_props(app.world_mut(), body)[0].0;
+
+    request_emote(&mut app, player, &dance);
+    for _ in 0..3 {
+        app.update();
+    }
+    let world = app.world_mut();
+    assert!(
+        !body_plays(world, body, &dance),
+        "the clip waits for its sound"
+    );
+    let (dance_prop, visibility) = prop_wrappers(world, player)
+        .into_iter()
+        .find(|(wrapper, _)| *wrapper != wave_prop)
+        .expect("the prop is up");
+    assert_eq!(
+        visibility,
+        Visibility::Hidden,
+        "the prop waits for its clip"
+    );
+
+    world
+        .resource_mut::<Assets<bevy_kira_audio::AudioSource>>()
+        .insert(sound.id(), silent_sound());
+    app.update();
+
+    let world = app.world_mut();
+    assert!(body_plays(world, body, &dance), "the clip starts");
+    assert_eq!(
+        world.get::<Visibility>(dance_prop),
+        Some(&Visibility::Inherited),
+        "the prop shows with its clip"
+    );
+    assert!(
+        world.get_entity(wave_prop).is_err(),
+        "the prop of the clip before goes"
+    );
+}

@@ -102,4 +102,24 @@ mod tests {
         assert!(!blocked(system));
         assert!(!blocked(startup));
     }
+
+    /// A startup portable a link or a flag names, not the engine's own, pauses like a scene's.
+    #[test]
+    fn disabled_portable_experiences_block_a_startup_portable_the_engine_did_not_pick() {
+        let mut world = World::new();
+        let [_, _, _, startup] = populate(&mut world, PortableExperiencesToggle::Disabled);
+        world.resource_mut::<PortableScenes>().insert(
+            "startup".to_owned(),
+            PortableSource {
+                kind: crate::initialize_scene::PortableKind::Startup { pinned: false },
+                ..PortableSource::new("startup".to_owned(), None, None, false)
+            },
+        );
+        world.run_system_once(block_portables).unwrap();
+        assert!(world
+            .get::<RendererSceneContext>(startup)
+            .unwrap()
+            .blocked
+            .contains(PORTABLE_EXPERIENCES_BLOCK));
+    }
 }

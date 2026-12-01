@@ -97,6 +97,17 @@ baseline needs the frozen clock. Its contract is tier-1, in `library/ui/apps/hud
 navigation, the reminder, the detail, share and jump), `eventsStore.test.ts` and
 `eventFormat.test.ts`; the bridge's requests are in `src/test/bridgeEvents.test.ts`.
 
+Not yet baselined: the Backpack's failed wearables page (`features/backpack/BackpackPage.tsx`:
+`Couldn't load your wearables` with Retry, while a page that loaded empty says the category has no
+items). `?mock=1&mockWearables=error` fails every page and `mockWearables=once` only the first, so
+Retry then loads the grid. Its contract is tier-1: `backpackStates.test.tsx` and
+`wearables.test.tsx` in `library/ui/apps/hud/test/hosted`; the bridge's answer is in
+`src/test/bridgeCatalog.test.ts`.
+
+Not yet baselined: the Credits balance (`features/credits`: the lobby's Credits button, which changes the `lobby`
+baseline in `?mock=1`, and the amount in the navigation bar's Shop panel). Its contract is tier-1:
+`library/ui/apps/hud/test/credits.test.tsx` and `shopPanel.test.tsx`.
+
 Not yet baselined: the integrated-GPU guide (`features/gate/IntegratedGpuGuide.tsx`, opened over the
 lobby or world when the pre-boot probe sees an Intel adapter on Windows; `?mock=1&gpuGuide=1` forces
 it). Its contract is tier-1: `library/ui/apps/hud/test/integratedGpuGuide.test.tsx`, `library/explorer-core/lib/integratedGpu.test.ts`.
@@ -275,6 +286,13 @@ tag (name, badges, distance, opacity, scale) and `/nametag_bubble` shows a test 
       nametag, as the design's NAMEs frames draw it. Switching between a catalogue page and NAMEs eases
       the camera from one framing to the other; resizing the window midway neither snaps nor restarts
       it. Closing the Shop gives the Backpack its own framing back. Mock has no engine, so nothing moves.
+- [ ] **Shop NAMEs nametag** (`avatarPreview.tsx`, the engine's `SetAvatarShapeNametag` and nametag
+      shader): on the Shop's NAMEs pages the Explorer's own nametag stands over the avatar's head
+      and what it wears, at the design's size: the typed NAME (claimed, its badge), or the silver
+      "YourName" while nothing is typed; on RESALE NAME the player's own name. Put on a tall hat:
+      the tag rises over it. Turn the avatar, zoom and resize the window: the tag stays over the
+      head, the same size on screen. Leaving NAMEs, or closing the Shop, takes it away. It never
+      shows in the world view. Mock has no engine, so there is no tag.
 - [ ] **Full-screen view entrance** (`features/menu/MainMenuShell`): opening Map, Backpack or any other
       menu page from the world darkens the world to black, then reveals the page, in 0.2 s; the
       Backpack's engine-drawn avatar appears only after the black frame. Switching between menu pages
@@ -342,6 +360,20 @@ from HUD-side key matching. The rules:
   where the engine deliberately resolves nothing (`UiText`). There: match with
   `isCancelKey`, and `stopPropagation()` anything you consumed so the blur rule doesn't
   also fire on the same press.
+- **One exception: moving the focus inside an open menu** (`role="menu"`, the shared
+  `ContextMenu` and its `Submenu`, `AnchoredMenu` and the chat's `useAnchoredMenu`). Up and Down,
+  Home and End move between rows, Right opens a row's list or page and Left closes it, Space and
+  Enter toggle a switch row, and Tab closes the menu from its button. These are focus moves inside
+  a widget, not hotkeys: they match layout-independent `event.key` names (never a letter, so no
+  AZERTY case), resolve no action (nothing the system-action stream also delivers, so no double
+  fire), and every key the menu takes stops propagating, its keyup included, so the web engine page
+  forwards neither half to the canvas (`boot.js`). Escape is still the engine's Cancel on the
+  cancel-layer stack. On native, the engine reads every key itself and CEF also forwards it to
+  the page (`crates/cef_offscreen/src/keyboard.rs` and `src/core/browser_process/browsers/keyboard.rs`), so propagation withholds nothing there: an arrow in a
+  menu the HUD does not declare as `ui` focus (the chat's) also reaches the camera bindings, as an
+  arrow in the HUD's other arrow-key widgets (`lib/arrowKeys.ts`: the lobby's profile menu, radio
+  groups) already does; it still resolves no HUD action twice. Menu code adds no
+  other key, and a host with cancel layers never handles Escape in the DOM.
 - **What counts as a text field is one rule in two places**: `isEditableTarget` (the HUD's
   `text` focus) and the engine page's key forwarding (`isTextField` in
   `../deploy/web/engine/boot.js`). A checkbox (every switch) or a radio is not one: Escape and
@@ -603,7 +635,10 @@ Expectations:
   Link, Download, Delete, in that order (`reelActions.ts`, `useOwnReelActions.ts`). The passport offers
   it only on your own passport, and making a photo private there drops it at once (back in place if
   the write fails). It is portaled with `--ui-scale`, opens below-right of the ⋮ and flips or clamps
-  at the screen edges: check it visually near the edges. On native, Download needs the engine's CEF
+  at the screen edges: check it visually near the edges. From the keyboard (Enter or Space on the ⋮,
+  or a screen reader's press), the focus moves to Set as Public; Up, Down, Home and End move between
+  rows, Space toggles Set as Public, Cancel gives the focus back to the ⋮ and Tab closes the menu and
+  moves on from it (§7). A pointer click leaves no focus. On native, Download needs the engine's CEF
   download handler (`crates/cef_offscreen`): it saves to `Downloads` under the home folder and
   reports how each save ended, and the toast waits for that report. That toast shows the folder,
   which opens in the file manager on a click (once per toast); web has no such link. Share on X on native asks the
@@ -613,6 +648,50 @@ Expectations:
   `hosted/gallery.page.test.tsx` (paging, failures, the menu and its actions),
   `profile.passport.test.tsx` (passport photos) and `reelGrid.test.tsx` (rows, virtualization, menu
   placement); here, `src/test/bridgeGallery.test.ts` (the bridge's requests and replies).
+
+## Chat menus
+
+The conversation options (⋮ in the chat's title bar: Notification Ping, Auto-Translate, the
+conversation's own rows) and the community title menu (`features/chat/ConversationMenu.tsx`), on the
+shared `ContextMenu`. The ⋮ stays in the Tab order while the chat is idle: its title bar is
+transparent, and focusing it makes the chat active. From the keyboard or a screen reader's press the
+focus moves to the first row; Up, Down, Home and End move between rows, Right turns to the
+Notification Ping page and Left back, Space toggles Auto-Translate, Cancel gives the focus back to
+the ⋮ and Tab closes the menu and moves on from it (§7). A pointer click leaves no focus, and a press
+inside a menu never focuses the chat input. Tests: `library/ui/test/hud-menus.browser.build.test.ts`
+(real browser) and `library/ui/apps/hud/test/hosted/communityChat.render.test.tsx`.
+
+## Credits
+
+The account's Credits, where the host can read the balance as the signed-in account (`@hud-host`'s `credits`: the
+Sites `/play` web shell; null here outside `?mock=1`, whose fake host answers a fixed 1250). Expectations:
+
+- **Where the balance shows:** the navigation bar's Shop panel, beside BUY CREDITS, and the lobby's top bar, as
+  a button before Notifications (`features/credits/useCredits.ts`). Whole Credits with no thousands separator.
+  Nothing shows for a guest, for nobody, on a failed read, or until the first answer.
+- **When it is read:** as its surface shows (the panel opening, the lobby mounting), and again when the host says
+  it may have changed: on `/play`, a purchase in the in-world Shop succeeding (once for each, and not for a NAME's
+  rehearsal), a pack order's Credits being granted (`bevy-shell:credits`), and the page becoming visible again
+  (Credits bought on the site's page in another tab). One read at a time: changes while one is on its way come to
+  one more read after it. An amount already shown stays while it is read again and when that read answers none (the
+  host's answer for a read that failed too), and goes with the account it was read for; a change of phase alone
+  reads nothing.
+- **What the read costs the shell:** the lobby reads at every start, so before the Shop's code is loaded the shell
+  answers `shop.balance` without it (`apps/ui3/src/play/shell/shop/balance.ts`: no purchase code, dialog or wallet),
+  and nobody and a guest get their answer with nothing loaded at all (`shell/mount.ts`). Once the Shop is loaded it
+  answers, with the same read.
+- **BUY CREDITS** (the Shop panel's button, the lobby's Credits): the host's own dialog where this session can
+  buy there (`credits.canBuy`, asked once per account, so the press itself knows), else the credits page of the
+  site in a new tab (`useBuyCredits`, `openCreditsPage`). The mock host cannot buy, so `?mock=1` opens the page.
+  Neither reports a click: no event name for it has been checked against mobile's.
+- **The Buy Credits panel** (`features/credits/CreditsTopUpPanel.tsx`) is drawn by the `/play` shell
+  (`apps/ui3/src/play/shell/credits`), which lists the packs, opens the payment page in another tab and watches the
+  order. BUY on a pack answers only `ARM_MS` (500 ms) after the packs appear (`design/ArmedButton`). While waiting it
+  links to the payment page; CLOSE takes the panel away and stops nothing.
+- Tests: `library/ui/apps/hud/test/credits.test.tsx`, `creditsTopUpPanel.test.tsx`, `shopPanel.test.tsx`; the `/play`
+  side in `apps/ui3/src/play/test/creditsHost.test.ts`, `creditsTopUp.test.ts`, `shellBalance.test.ts` and
+  `shellMount.test.ts`. Both balance surfaces show in `?mock=1`, whose guest is shown the fixed balance all the
+  same; the panel is drawn by the `/play` shell, so it has no visual baseline.
 
 ## Map
 

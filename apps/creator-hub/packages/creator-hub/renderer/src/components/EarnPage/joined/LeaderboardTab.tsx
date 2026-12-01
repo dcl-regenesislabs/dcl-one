@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { cx } from '/@/lib/cx';
 
-import type { LeaderboardCycle, LeaderboardEntry } from '/shared/types/creator-fund';
+import type { LeaderboardEntry } from '/shared/types/creator-fund';
 
 import { analytics } from '#preload';
 import { useDispatch, useSelector } from '#store';
@@ -13,7 +13,7 @@ import modal from '../EarnModal.module.css';
 import { MapPinIcon } from '../icons';
 
 import { CycleSelect, JumpInButton, ListState } from './parts';
-import { formatUsdc, placeLocation, placeTitle } from './format';
+import { formatUsdc, placeLocation, placeTitle, type PlaceRef } from './format';
 import { GetReady } from './GetReady';
 import { useWorldSceneCounts } from './useWorldSceneCounts';
 import { NewsPanel } from './NewsPanel';
@@ -22,17 +22,28 @@ import parts from './parts.module.css';
 import styles from './LeaderboardTab.module.css';
 
 const MEDALS = ['🥇', '🥈', '🥉'];
+
+const placeRef = (entry: LeaderboardEntry): PlaceRef => ({
+  title: entry.title,
+  image: entry.image,
+  world: entry.world !== null,
+  world_name: entry.world,
+  base_position: entry.base_position,
+});
 const NEWS_SHOWN = 4;
 
 function LeaderboardRow({
   entry,
+  cycleId,
   locale,
   scenesInWorld,
 }: {
   entry: LeaderboardEntry;
+  cycleId: number;
   locale: string;
   scenesInWorld?: number;
 }) {
+  const place = placeRef(entry);
   return (
     <div
       className={styles.row}
@@ -60,7 +71,7 @@ function LeaderboardRow({
       >
         <img
           className={styles.thumbnail}
-          src={entry.place.image ?? undefined}
+          src={place.image ?? undefined}
           alt=""
           width={89}
           height={50}
@@ -69,17 +80,17 @@ function LeaderboardRow({
         <div className={styles.placeText}>
           <span
             className={styles.placeName}
-            title={placeTitle(entry.place)}
+            title={placeTitle(place)}
           >
-            {placeTitle(entry.place)}
+            {placeTitle(place)}
           </span>
           <span className={styles.placeWhere}>
             <MapPinIcon />
             <span
               className={styles.placeWhereText}
-              title={placeLocation(entry.place, scenesInWorld)}
+              title={placeLocation(place, scenesInWorld)}
             >
-              {placeLocation(entry.place, scenesInWorld)}
+              {placeLocation(place, scenesInWorld)}
             </span>
           </span>
         </div>
@@ -88,19 +99,20 @@ function LeaderboardRow({
         className={styles.earned}
         role="cell"
       >
-        {t('earn.joined.leaderboard.amount', { amount: formatUsdc(entry.earned_usdc, locale) })}
+        {t('earn.joined.leaderboard.amount', { amount: formatUsdc(entry.amount_usdc, locale) })}
       </span>
       <span
         role="cell"
         className="JumpInCell"
       >
         <JumpInButton
-          place={entry.place}
+          place={place}
           scenesInWorld={scenesInWorld}
           onJumpIn={() =>
             void analytics.track('Creator Fund Jump In', {
               rank: entry.rank,
-              place_id: entry.place.id,
+              cycle_id: cycleId,
+              location: placeLocation(place),
             })
           }
         />
@@ -136,7 +148,7 @@ function useToolbarHeight() {
   return { toolbarRef, placesRef };
 }
 
-/** The Creator Fund leaderboard: the top 20 places of a closed cycle, or of all cycles. */
+/** The Creator Fund leaderboard: the top 20 places of a closed cycle whose leaderboard is published. */
 export function LeaderboardTab() {
   const dispatch = useDispatch();
   const locale = useSelector(state => state.translation.locale);
@@ -144,13 +156,12 @@ export function LeaderboardTab() {
   const board = useSelector(state => state.creatorFund.leaderboard);
   const news = useSelector(state => state.creatorFund.news);
   const banner = useSelector(state => state.creatorFund.banner);
-  const sortedCycles = useSelector(selectors.getSortedCycles);
-  const latestClosed = useSelector(selectors.getLatestClosedCycle);
+  const leaderboardCycles = useSelector(selectors.getLeaderboardCycles);
   const sentenceId = useId();
   const { toolbarRef, placesRef } = useToolbarHeight();
-  const sceneCounts = useWorldSceneCounts(board.data?.entries.map(entry => entry.place) ?? []);
-  const [chosen, setChosen] = useState<LeaderboardCycle | null>(null);
-  const selected: LeaderboardCycle | null = chosen ?? latestClosed?.id ?? null;
+  const sceneCounts = useWorldSceneCounts(board.data?.places.map(placeRef) ?? []);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const selected = chosen ?? leaderboardCycles[0]?.id ?? null;
   const [boardLoaded, setBoardLoaded] = useState(() => board.status === 'succeeded');
   const mounted = useRef(false);
 
@@ -181,13 +192,12 @@ export function LeaderboardTab() {
   };
 
   const options = useMemo(
-    () => [
-      ...sortedCycles
-        .filter(cycle => cycle.status === 'closed')
-        .map(cycle => ({ value: String(cycle.id), label: formatCycleLabel(cycle, locale) })),
-      { value: 'all', label: t('earn.joined.filter.all_cycles') },
-    ],
-    [sortedCycles, locale],
+    () =>
+      leaderboardCycles.map(cycle => ({
+        value: String(cycle.id),
+        label: formatCycleLabel(cycle, locale),
+      })),
+    [leaderboardCycles, locale],
   );
 
   if (cycles.status === 'failed') {
@@ -219,7 +229,7 @@ export function LeaderboardTab() {
     );
   } else if (!shown) {
     state = <ListState kind="loading" />;
-  } else if (shown.entries.length === 0) {
+  } else if (shown.places.length === 0) {
     state = (
       <ListState
         kind="empty"
@@ -227,7 +237,7 @@ export function LeaderboardTab() {
       />
     );
   }
-  const rows = shown?.entries ?? [];
+  const rows = shown?.places ?? [];
   const newsItems = news.status === 'succeeded' ? (news.data?.news.slice(0, NEWS_SHOWN) ?? []) : [];
 
   return (
@@ -251,17 +261,13 @@ export function LeaderboardTab() {
                 className={parts.filterSentence}
                 id={sentenceId}
               >
-                {t(
-                  selected === 'all'
-                    ? 'earn.joined.leaderboard.sentence_all'
-                    : 'earn.joined.leaderboard.sentence',
-                )}
+                {t('earn.joined.leaderboard.sentence')}
               </p>
               <CycleSelect
                 value={String(selected)}
                 options={options}
                 onChange={value => {
-                  const cycleId = value === 'all' ? 'all' : Number(value);
+                  const cycleId = Number(value);
                   void analytics.track('Creator Fund Cycle Changed', {
                     tab: 'leaderboard',
                     cycle_id: cycleId,
@@ -318,10 +324,11 @@ export function LeaderboardTab() {
             >
               {rows.map(entry => (
                 <LeaderboardRow
-                  key={entry.place.id}
+                  key={`${entry.world ?? ''}:${entry.base_position}`}
                   entry={entry}
+                  cycleId={selected}
                   locale={locale}
-                  scenesInWorld={sceneCounts[entry.place.world_name ?? '']}
+                  scenesInWorld={sceneCounts[entry.world ?? '']}
                 />
               ))}
             </div>

@@ -36,7 +36,13 @@ export async function handoffWithDeadline<T>(
 
 type OutcomeBody = { sender: string; result?: unknown; error?: OutcomeError };
 
-export function authApiClient(authApiUrl: string) {
+/** Whether the auth API's refusal says the request already has an answer (posted, or read by the app). */
+export function isAlreadyAnswered(error: unknown): boolean {
+  return typeof error === "string" && /already been fulfilled|already has a response/.test(error);
+}
+
+/** `timeoutMs` is how long each call to the auth API is waited for (AUTH_API_TIMEOUT_MS). */
+export function authApiClient(authApiUrl: string, { timeoutMs = AUTH_API_TIMEOUT_MS }: { timeoutMs?: number } = {}) {
   const correlationId = authCorrelationId();
   const headers = (values?: HeadersInit): Headers => authClientHeaders(values, correlationId);
   const requestUrl = (id: string, suffix = "") =>
@@ -61,7 +67,7 @@ export function authApiClient(authApiUrl: string) {
     }
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
     const err = body?.error ?? "";
-    if (/already been fulfilled|already has a response/.test(err)) return { kind: "fulfilled" };
+    if (isAlreadyAnswered(err)) return { kind: "fulfilled" };
     if (/has expired/.test(err)) return { kind: "expired" };
     if (/not found/.test(err)) return { kind: "not_found" };
     return { kind: "error", message: err || `The request couldn't be loaded (${res.status}).` };
@@ -74,7 +80,10 @@ export function authApiClient(authApiUrl: string) {
         cache: "no-store",
         signal: authApiDeadline(),
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        discardBody(res);
+        return null;
+      }
       const body = (await res.json()) as { requiresValidation?: boolean };
       return body?.requiresValidation === true;
     } catch {
@@ -86,26 +95,62 @@ export function authApiClient(authApiUrl: string) {
     return (await validationRequirement(id)) !== false;
   }
 
-  async function postOutcome(id: string, body: OutcomeBody): Promise<Response> {
+  /** Lets go of a response whose body isn't read, so its connection isn't held open. */
+  function discardBody(res: Response): void {
+    if (res.body && !res.bodyUsed) void res.body.cancel().catch(() => {});
+  }
+
+  async function postOutcome(id: string, body: OutcomeBody, signal?: AbortSignal): Promise<Response> {
     return fetch(requestUrl(id, "/outcome"), {
       method: "POST",
       headers: headers({ "content-type": "application/json" }),
       body: JSON.stringify(body),
+      signal,
     });
   }
 
+  /**
+   * Reports an outcome nothing will retry: the page waits for it no longer than the auth API's deadline, but the post
+   * itself goes on past it, so a slow report can still land.
+   */
   async function reportOutcome(id: string, body: OutcomeBody): Promise<null> {
     return withDeadline(
       postOutcome(id, body).then(
-        () => null,
+        (res) => {
+          discardBody(res);
+          return null;
+        },
         () => null,
       ),
-      AUTH_API_TIMEOUT_MS,
+      timeoutMs,
       null,
     );
   }
 
-  return { loadRequest, validationRequirement, requiresValidation, postOutcome, reportOutcome };
+  /**
+   * Posts an outcome and says whether the request now has one: true when the server took it, or already held an answer
+   * for the request; false on any other status, a network failure or the deadline, when it may still be pending.
+   */
+  async function deliverOutcome(id: string, body: OutcomeBody): Promise<boolean> {
+    // A delivery is retried (by the reader, or by the submission's owner): once the deadline gives up on this post, it
+    // is stopped, so the next attempt doesn't run alongside one nobody waits for anymore.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return withDeadline(
+      postOutcome(id, body, controller.signal).then(async (res) => {
+        if (res.ok) {
+          discardBody(res);
+          return true;
+        }
+        const answer = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        return isAlreadyAnswered(answer?.error);
+      }, () => false),
+      timeoutMs,
+      false,
+    ).finally(() => clearTimeout(timer));
+  }
+
+  return { loadRequest, validationRequirement, requiresValidation, postOutcome, reportOutcome, deliverOutcome, discardBody };
 }
 
 export const { loadRequest, validationRequirement, requiresValidation, postOutcome, reportOutcome } =

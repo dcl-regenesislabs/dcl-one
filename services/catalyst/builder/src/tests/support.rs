@@ -167,3 +167,58 @@ pub fn market_without_db(
         settings,
     ))
 }
+
+/// A chain index reading the collections subgraphs at `eth` and `matic`
+/// (loopback allowed).
+pub fn market_reading(
+    eth: Option<String>,
+    matic: Option<String>,
+) -> Arc<crate::chain_index::ChainIndex> {
+    let market = market_without_db(crate::chain_index::IndexSettings {
+        eth_collections_subgraph_url: eth,
+        matic_collections_subgraph_url: matic,
+        ..crate::chain_index::IndexSettings::for_tests()
+    });
+    market.allow_loopback_for_tests();
+    market
+}
+
+/// A subgraph answering every query with `body`. Answers its URL.
+pub async fn graph_answering(body: serde_json::Value) -> String {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let graph = axum::Router::new().route(
+        "/",
+        axum::routing::post(move || {
+            let body = body.clone();
+            async move { axum::Json(body) }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, graph).await.unwrap() });
+    url
+}
+
+/// A collections subgraph with no rows for any query, counting the queries
+/// it gets in `hits`. Answers its URL.
+pub async fn empty_collections_graph(hits: Arc<std::sync::atomic::AtomicUsize>) -> String {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let graph = axum::Router::new().route(
+        "/",
+        axum::routing::post(move || {
+            let hits = hits.clone();
+            async move {
+                hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                axum::Json(serde_json::json!({
+                    "data": { "collections": [], "items": [], "curations": [] }
+                }))
+            }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, graph).await.unwrap() });
+    url
+}

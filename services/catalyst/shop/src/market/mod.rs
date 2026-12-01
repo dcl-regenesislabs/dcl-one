@@ -83,6 +83,7 @@ pub mod collections_v1;
 pub mod committee_index;
 pub mod compare_sources;
 pub mod contracts;
+pub mod curation_attestation;
 pub mod definitions;
 pub mod ethereum_bid_history;
 pub mod ethereum_sales;
@@ -137,6 +138,7 @@ pub mod trade_events;
 pub mod trades;
 pub mod transak;
 pub mod transfer_notices;
+pub mod trending_sales;
 pub mod user_items;
 pub mod users;
 pub mod wert;
@@ -150,6 +152,8 @@ mod lambdas_tests;
 mod market_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod trending_parity_tests;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -1208,6 +1212,7 @@ async fn get_index_status(
         "manaTransfers": mana_transfers::status(&state.pool).await,
         "sales": sales_index::status(&state.pool, &state.settings.market.indexes).await,
         "neighbours": neighbours::status(&state.pool).await,
+        "curations": curation_attestation::status(&state.pool).await,
     }))
 }
 

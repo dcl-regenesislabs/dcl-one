@@ -1,4 +1,5 @@
-import { Engine, components, PBEnvironmentFog } from '../../../packages/@dcl/ecs/src'
+import type { PBEnvironmentFog } from '../../../packages/@dcl/ecs/src'
+import { Engine, components } from '../../../packages/@dcl/ecs/src'
 import { testComponentSerialization } from './assertion'
 
 describe('Generated EnvironmentFog ProtoBuf', () => {

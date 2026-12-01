@@ -61,6 +61,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   const { segmentWriteKey, segmentApiHost } = sitesSegmentPublicConfig();
   // The Shop's own public write key (no fallback to Sites'); unset, Shop events are a no-op.
   const shopSegmentWriteKey = process.env.SHOP_SEGMENT_WRITE_KEY || process.env.VITE_SHOP_SEGMENT_WRITE_KEY || "";
+  // The sign-in pages' own public write key, the auth dapp's Segment source (no fallback); unset, they send nothing.
+  const authSegmentWriteKey = process.env.AUTH_SEGMENT_WRITE_KEY || process.env.VITE_AUTH_SEGMENT_WRITE_KEY || "";
   const docsBase = (typeof process !== "undefined" && process.env.DOCS_BASE) || "";
   const commitHash = (typeof process !== "undefined" && process.env.COMMIT_HASH) || "";
   const pulseServer = (typeof process !== "undefined" && process.env.PUBLIC_PULSE_SERVER) || "";
@@ -83,6 +85,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     segmentWriteKey,
     segmentApiHost,
     shopSegmentWriteKey,
+    authSegmentWriteKey,
     docsBase,
     commitHash,
     pulseServer,
@@ -192,7 +195,7 @@ export function RouteHeadScripts() {
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const data = useRouteLoaderData("root") as
-    | { thirdwebClientId?: string; walletConnectProjectId?: string; magicApiKey?: string; segmentWriteKey?: string; segmentApiHost?: string; shopSegmentWriteKey?: string; docsBase?: string; commitHash?: string; pulseServer?: string; catalystBase?: string; publicPageBase?: string; shopApiMode?: string; locale?: SitesLocale }
+    | { thirdwebClientId?: string; walletConnectProjectId?: string; magicApiKey?: string; segmentWriteKey?: string; segmentApiHost?: string; shopSegmentWriteKey?: string; authSegmentWriteKey?: string; docsBase?: string; commitHash?: string; pulseServer?: string; catalystBase?: string; publicPageBase?: string; shopApiMode?: string; locale?: SitesLocale }
     | undefined;
   const [selectedLocale, setLocale] = useState<SitesLocale>();
   const homeData = useRouteLoaderData("routes/_index") as { locale?: SitesLocale } | undefined;
@@ -205,6 +208,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     SEGMENT_WRITE_KEY: data?.segmentWriteKey ?? "",
     SEGMENT_API_HOST: data?.segmentApiHost ?? "",
     SHOP_SEGMENT_WRITE_KEY: data?.shopSegmentWriteKey ?? "",
+    AUTH_SEGMENT_WRITE_KEY: data?.authSegmentWriteKey ?? "",
     docsBase: data?.docsBase ?? "",
     commitHash: data?.commitHash ?? "",
     pulseServer: data?.pulseServer ?? "",

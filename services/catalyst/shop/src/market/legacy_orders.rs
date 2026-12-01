@@ -1286,6 +1286,58 @@ mod tests {
         db.drop().await;
     }
 
+    /// Report the same PostgreSQL cancellation as an over-budget write.
+    /// A nonempty insert of at most three rows fits the fixed deadline.
+    async fn install_write_deadline(pool: &PgPool, table: &str, pages_before_pause: i32) {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "CREATE SEQUENCE shop.test_write_attempt;
+             CREATE FUNCTION shop.test_write_deadline() RETURNS trigger LANGUAGE plpgsql AS $$
+             DECLARE
+                 page_rows bigint := (SELECT count(*) FROM inserted);
+                 budget interval := current_setting('statement_timeout')::interval;
+                 attempt bigint;
+             BEGIN
+                 IF page_rows = 0 THEN RETURN NULL; END IF;
+                 attempt := nextval('shop.test_write_attempt');
+                 IF budget < interval '15 seconds' THEN
+                     RAISE query_canceled USING MESSAGE = 'page exceeds the remaining pass budget';
+                 ELSIF budget > interval '15 seconds' THEN
+                     RAISE EXCEPTION 'expected the fixed 15s deadline';
+                 END IF;
+                 IF page_rows > 3 THEN
+                     IF attempt > 2 THEN RAISE EXCEPTION 'repeated oversized page'; END IF;
+                     RAISE query_canceled USING MESSAGE = 'page exceeds the fixed deadline';
+                 END IF;
+                 IF attempt = 3 + {pages_before_pause} THEN
+                     RAISE EXCEPTION 'test pass boundary';
+                 END IF;
+                 RETURN NULL;
+             END $$;
+             CREATE TRIGGER test_write_deadline AFTER INSERT ON shop.{table}
+             REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT
+             EXECUTE FUNCTION shop.test_write_deadline();"
+        )))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn rebuild_pass(
+        pool: &PgPool,
+        owner: &chain_walk::Owner,
+        lane: &RebuildLane,
+    ) -> anyhow::Result<bool> {
+        use std::time::{Duration, Instant};
+        run_rebuild(
+            pool,
+            ChainNet::Matic,
+            owner,
+            Instant::now() + Duration::from_secs(60),
+            lane,
+        )
+        .await
+    }
+
     #[tokio::test]
     async fn slow_private_pages_shrink_and_keep_their_size_across_passes() {
         let Some(db) =
@@ -1293,9 +1345,8 @@ mod tests {
         else {
             return;
         };
-        use std::time::{Duration, Instant};
         let (market, _) = markets();
-        for n in 1..=64_u8 {
+        for n in 1..=12_u8 {
             order_event(
                 &db.pool,
                 i64::from(n),
@@ -1311,61 +1362,29 @@ mod tests {
         }
         nft_cursor(&db.pool, 70, Some(70), Some(70)).await;
         open_matic(&db.pool).await;
-        sqlx::raw_sql(
-            "CREATE FUNCTION shop.test_slow_shadow_insert() RETURNS trigger LANGUAGE plpgsql AS $$
-             BEGIN PERFORM pg_sleep(0.05); RETURN NEW; END $$;
-             CREATE TRIGGER test_slow_shadow_insert BEFORE INSERT ON shop.legacy_order_build_event
-             FOR EACH ROW EXECUTE FUNCTION shop.test_slow_shadow_insert();",
-        )
-        .execute(&db.pool)
-        .await
-        .unwrap();
+        install_write_deadline(&db.pool, "legacy_order_build_event", 0).await;
         let index = NftIndex::new(ChainNet::Matic);
         let owner =
             chain_walk::test_owner(&db.pool, &index, &chain_walk::IndexSettings::default()).await;
-        let lane =
-            RebuildLane::with_limits(rebuild::REBUILD_ROWS_PER_STEP, Duration::from_millis(200));
-        let initial = lane.rows();
+        let lane = RebuildLane::with_limits(12, std::time::Duration::from_secs(15));
 
+        let pause = rebuild_pass(&db.pool, &owner, &lane).await.unwrap_err();
         assert!(
-            !run_rebuild(
-                &db.pool,
-                ChainNet::Matic,
-                &owner,
-                Instant::now() + Duration::from_millis(600),
-                &lane
-            )
-            .await
-            .unwrap()
+            pause.to_string().contains("test pass boundary"),
+            "{pause:#}"
         );
-        let reduced = lane.rows();
-        assert!(
-            reduced < initial,
-            "the application timeout must shrink the page"
-        );
+        assert_eq!(lane.rows(), 3, "both canceled writes must shrink the page");
         let position: i64 = sqlx::query_scalar("SELECT scan_block FROM shop.legacy_order_rebuild")
             .fetch_one(&db.pool)
             .await
             .unwrap();
-        assert_eq!(position, -1);
+        assert_eq!(position, -1, "none of the canceled pages committed");
 
-        assert!(
-            !run_rebuild(
-                &db.pool,
-                ChainNet::Matic,
-                &owner,
-                Instant::now() + Duration::from_millis(3300),
-                &lane
-            )
-            .await
-            .unwrap()
-        );
-        let position: i64 = sqlx::query_scalar("SELECT scan_block FROM shop.legacy_order_rebuild")
-            .fetch_one(&db.pool)
-            .await
-            .unwrap();
-        assert!(position > 0, "a smaller page must commit: {position}");
-        assert!(lane.rows() < reduced);
+        // The sequence survives the failed transactions. A reset to an
+        // oversized page on the next pass would hit the fixture's guard.
+        assert!(rebuild_pass(&db.pool, &owner, &lane).await.unwrap());
+        assert_eq!(book(&db.pool).await.len(), 12);
+        assert_eq!(book_through(&db.pool).await, Some(70));
         db.drop().await;
     }
 
@@ -1389,7 +1408,6 @@ mod tests {
         else {
             return;
         };
-        use std::time::{Duration, Instant};
 
         let (market, _) = markets();
         for n in 1..=12_u8 {
@@ -1411,39 +1429,49 @@ mod tests {
         while build_phase(&db.pool).await != "reconcile" {
             assert_eq!(step_matic(&db.pool, 12).await, RebuildStep::Batched);
         }
-        sqlx::raw_sql(
-            "CREATE FUNCTION shop.test_slow_live_write() RETURNS trigger LANGUAGE plpgsql AS $$
-             BEGIN PERFORM pg_sleep(0.07); RETURN NEW; END $$;
-             CREATE TRIGGER test_slow_live_write BEFORE INSERT ON shop.legacy_order
-             FOR EACH ROW EXECUTE FUNCTION shop.test_slow_live_write();",
-        )
-        .execute(&db.pool)
-        .await
-        .unwrap();
+        install_write_deadline(&db.pool, "legacy_order", 1).await;
         let index = NftIndex::new(ChainNet::Matic);
         let owner =
             chain_walk::test_owner(&db.pool, &index, &chain_walk::IndexSettings::default()).await;
-        let lane = RebuildLane::with_limits(12, Duration::from_millis(300));
-        let pass = |duration| {
-            run_rebuild(
-                &db.pool,
-                ChainNet::Matic,
-                &owner,
-                Instant::now() + duration,
-                &lane,
-            )
-        };
+        let lane = RebuildLane::with_limits(12, std::time::Duration::from_secs(15));
 
-        assert!(!pass(Duration::from_millis(980)).await.unwrap());
-        let first_page = book(&db.pool).await;
+        // Stop at a known page boundary so the assertion observes a
+        // committed partial book regardless of the runner's speed.
+        let pause = rebuild_pass(&db.pool, &owner, &lane).await.unwrap_err();
         assert!(
-            !first_page.is_empty() && first_page.len() < 12,
-            "{first_page:?}"
+            pause.to_string().contains("test pass boundary"),
+            "{pause:#}"
         );
+        assert_eq!(lane.rows(), 3, "both canceled writes must shrink the page");
+        let partial_book = book(&db.pool).await;
+        assert_eq!(partial_book.len(), 3);
+
+        // A pass with less than one full step left must yield when the
+        // write times out, preserving both its page size and saved key.
+        let applied_order = || {
+            sqlx::query_scalar::<_, String>(
+                "SELECT applied_order FROM shop.legacy_order_rebuild WHERE network = 'matic'",
+            )
+            .fetch_one(&db.pool)
+        };
+        let saved = applied_order().await.unwrap();
+        let shortened_deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         assert!(
-            lane.rows() < 12,
-            "the first page exceeded the fixed deadline"
+            !run_rebuild(&db.pool, ChainNet::Matic, &owner, shortened_deadline, &lane)
+                .await
+                .unwrap()
         );
+        let attempts: i64 = sqlx::query_scalar("SELECT last_value FROM shop.test_write_attempt")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            attempts, 5,
+            "the short-budget pass must attempt exactly one write"
+        );
+        assert_eq!(lane.rows(), 3);
+        assert_eq!(applied_order().await.unwrap(), saved);
+        assert_eq!(book(&db.pool).await, partial_book);
         assert!(book_through(&db.pool).await.is_none());
         assert!(!legacy_rows_published(&db.pool).await);
 
@@ -1451,7 +1479,7 @@ mod tests {
         // height, even while some of this book's live rows have committed.
         nft_cursor(&db.pool, 50, Some(50), Some(50)).await;
         assert!(!legacy_rows_published(&db.pool).await);
-        assert!(pass(Duration::from_secs(8)).await.unwrap());
+        assert!(rebuild_pass(&db.pool, &owner, &lane).await.unwrap());
         assert_eq!(book(&db.pool).await.len(), 12);
         assert_eq!(book_through(&db.pool).await, Some(50));
         assert!(!legacy_rows_published(&db.pool).await);

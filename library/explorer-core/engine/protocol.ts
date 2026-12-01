@@ -232,6 +232,7 @@ export type PageToScene =
   | PreviewAvatarRequest
   | PreviewFocusRequest
   | PreviewStageRequest
+  | PreviewNametagRequest
   | PreviewEmoteRequest
   | PreviewRotateRequest
   | PreviewZoomRequest
@@ -2261,6 +2262,9 @@ export interface CatalogPageMessage {
   catalog: CatalogKind
   items: Wearable[]
   total: number
+  /** The page could not be read (the catalyst request failed, or there is no player yet): its empty
+   *  `items` say nothing about the inventory. */
+  failed: boolean
   requestId: number
 }
 
@@ -2354,8 +2358,24 @@ export interface PreviewStageRequest {
  *  over the head for the nametag). */
 export type PreviewStageFraming = 'catalog' | 'names'
 
-/** Play an emote on the preview avatar once (the Shop trying one on); asked again, it plays again.
- *  `null` stops it. */
+/** The Shop's nametag over its preview avatar: the Explorer's own tag, which the engine draws over the head and
+ *  what the avatar wears, at the size the Shop's design draws it. `null` takes it away. */
+export interface PreviewNametagRequest {
+  kind: 'previewNametag'
+  nametag: PreviewNametag | null
+}
+
+/** What the Shop's nametag reads. A claimed NAME carries the verified badge; one that isn't is followed by `#`
+ *  and the end of the player's address. `color` is the name's (a claimed NAME's chosen one), else the engine's
+ *  for that name. */
+export interface PreviewNametag {
+  name: string
+  claimed: boolean
+  color?: { r: number; g: number; b: number }
+}
+
+/** Play an emote on the preview avatar (the Shop trying one on, the Backpack showing the selected one);
+ *  asked again, it plays again. `null` stops it. */
 export interface PreviewEmoteRequest {
   kind: 'previewEmote'
   urn: string | null

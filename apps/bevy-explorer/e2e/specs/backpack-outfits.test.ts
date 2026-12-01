@@ -91,7 +91,7 @@ const OUTFIT_LOAD_TIMEOUT_MS = 60_000
  *  answer again: it is a spinner, and no slot answers, until the avatar has loaded the outfit. */
 async function showOutfit(explorer: Explorer, slot: number): Promise<Selector> {
   const card = await pointAtCard(explorer, savedOutfit(slot))
-  // a saved outfit's EQUIP sits beside its card, not in it, so the card's text does not name it
+  // a saved outfit's EQUIP is in its slot beside the card's button, not in it, so the card's text does not name it
   return (await waitForAction(explorer, card, 'EQUIP', OUTFIT_LOAD_TIMEOUT_MS)).selector
 }
 

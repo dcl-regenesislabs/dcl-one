@@ -1,6 +1,8 @@
 /* from: shop@2d3bf62:app/src/components/TopCreators/TopCreators.styles.ts */
-.shop-chrome .shop-creators__viewport {
-  --rail-arrow-top: 50%;
+/* The track's gutter is 12px (6px on mobile); the design puts the creator dots 24px below the cards. */
+.shop-chrome .shop-creators {
+  --rail-gutter: 12px;
+  --rail-dots-gap: 24px;
 }
 .shop-chrome .shop-creators__track {
   display: grid;
@@ -10,7 +12,7 @@
   gap: 16px;
   overflow-x: auto;
   padding: 12px;
-  margin-left: -12px;
+  margin: 0 -12px;
   scroll-padding-inline: 12px;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
@@ -199,10 +201,13 @@
   }
 }
 @media (max-width: 768px) {
+  .shop-chrome .shop-creators {
+    --rail-gutter: 6px;
+  }
   .shop-chrome .shop-creators__track {
     grid-auto-columns: 94%;
     padding: 6px 0;
-    margin-left: 0;
+    margin: 0;
     scroll-padding-inline: 0;
   }
   .shop-chrome .shop-creator-card__avatar {

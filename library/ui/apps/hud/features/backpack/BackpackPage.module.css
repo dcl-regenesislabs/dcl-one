@@ -927,7 +927,8 @@
 .outfitEmpty:hover .outfitSave {
   display: flex;
 }
-.outfitFull:hover {
+.outfitFull:hover,
+.outfitFull:has(:focus-visible) {
   z-index: 2;
   transform: scale(1.02);
 }
@@ -947,12 +948,15 @@
   pointer-events: none;
   cursor: default;
 }
+/* A hovered or keyboard-focused saved outfit is framed and shows EQUIP, both within 12px of its slot:
+   the rows are 28px apart and the HUD canvas has no room to spread them, so anything further would
+   cover the slot below and its delete button. */
 .outfitHover {
   position: absolute;
   left: -12px;
   top: -12px;
   width: 261px;
-  height: 436px;
+  height: 384px;
   border-style: solid;
   border-width: 34.7px 25.9px 32.4px 25.3px;
   border-image: url('../../assets/backpack/hover-bg.webp') 59 44 55 43 fill / 34.7px 25.9px 32.4px 25.3px stretch;
@@ -960,7 +964,8 @@
   transition: transform var(--dur-tap) linear;
   pointer-events: none;
 }
-.outfitFull:hover .outfitHover {
+.outfitFull:hover .outfitHover,
+.outfitFull:has(:focus-visible) .outfitHover {
   transform: scale(1);
   pointer-events: auto;
 }
@@ -1016,7 +1021,8 @@
 .outfitEquipped .outfitRing {
   display: block;
 }
-.outfitFull:hover .outfitRing {
+.outfitFull:hover .outfitRing,
+.outfitFull:has(:focus-visible) .outfitRing {
   display: none;
 }
 .outfitDelete {
@@ -1040,9 +1046,9 @@
 }
 .outfitEquipBtn {
   position: absolute;
-  left: 0;
-  top: 365.5px;
-  width: 237px;
+  left: 10px;
+  bottom: 10px;
+  width: 217px;
   height: 46px;
   border: none;
   border-radius: var(--r-md);
@@ -1056,7 +1062,8 @@
   cursor: pointer;
   transition: opacity var(--dur-tap) linear;
 }
-.outfitFull:hover .outfitEquipBtn {
+.outfitFull:hover .outfitEquipBtn,
+.outfitFull:has(:focus-visible) .outfitEquipBtn {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1172,6 +1179,14 @@
   font-weight: var(--fw-semibold);
   line-height: 21px;
   text-align: center;
+}
+/* The modal's card has no detail column: it ends 628px past the grid's left edge. */
+.inModal .emptyState {
+  width: 628px;
+}
+.inModal .emptyText {
+  width: 580px;
+  text-wrap: balance;
 }
 .emptyLink {
   color: var(--brand);

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SettingsPanel } from '../../features/settings/SettingsPanel'
 import { setSettingsTab } from '../../features/settings/settingsTab'
@@ -200,6 +200,38 @@ describe('settings panel disabled controls', () => {
     expect(screen.getByRole('button', { name: 'Target Frame Rate' })).toBeEnabled()
     rerender(panel({ ...FPS, disabled: true }))
     expect(screen.getByRole('button', { name: 'Target Frame Rate' })).toBeDisabled()
+  })
+})
+
+describe('performance tab sections', () => {
+  beforeEach(() => setSettingsTab(null))
+
+  it('groups the rows under General, Avatars and Scene Loading, in that order', async () => {
+    const distant = base({ name: 'Distant Scene Rendering', category: 'performance', namedVariants: ['Off', 'Normal', 'Ultra'].map((name) => ({ name, description: '' })), value: 1, maxValue: 2 })
+    const list = [distant, ...['Far LOD Ring', 'Scene Threads', 'Max Avatars'].map((name) => base({ name, category: 'performance' }))]
+    const settings: SettingsState = { ...fakeSession().settings, open: true, list, set: vi.fn() }
+    render(<SettingsPanel lobbyStage={{ preset: 'halloween-2026', set: vi.fn() }} settings={settings} bindings={fakeSession().bindings} profile={fakeProfileState()} onNavigate={vi.fn()} />)
+    await userEvent.click(screen.getByRole('tab', { name: 'Performance' }))
+    const card = screen.getByRole('group', { name: 'Performance settings' })
+    expect(within(card).getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['General', 'Avatars', 'Scene Loading'])
+    // each row sits in the section under its heading, and only there
+    const section = (title: string): HTMLElement => screen.getByRole('heading', { level: 2, name: title }).closest('section') as HTMLElement
+    for (const [title, name] of [['General', 'Scene Threads'], ['Avatars', 'Max Avatars'], ['Scene Loading', 'Far LOD Ring']]) {
+      expect(within(section(title)).getAllByRole('slider')).toEqual([screen.getByRole('slider', { name })])
+    }
+    // the switch that turns the far rings off sits with them
+    expect(within(section('Scene Loading')).getByRole('button', { name: 'Distant Scene Rendering' })).toBeTruthy()
+  })
+
+  it('a scene loading ring counts parcels, and the imposter ring\'s last value reads No limit', async () => {
+    const ring = (name: string, value: number): Setting => base({ name, category: 'performance', value, minValue: 0, maxValue: 150 })
+    const list = [ring('Live Scene Ring', 1), ring('Near LOD Ring', 3), ring('Imposter Ring', 150)]
+    const settings: SettingsState = { ...fakeSession().settings, open: true, list, set: vi.fn() }
+    render(<SettingsPanel lobbyStage={{ preset: 'halloween-2026', set: vi.fn() }} settings={settings} bindings={fakeSession().bindings} profile={fakeProfileState()} onNavigate={vi.fn()} />)
+    await userEvent.click(screen.getByRole('tab', { name: 'Performance' }))
+    expect(screen.getByText('1 parcel')).toBeTruthy()
+    expect(screen.getByText('3 parcels')).toBeTruthy()
+    expect(screen.getByText('No limit')).toBeTruthy()
   })
 })
 

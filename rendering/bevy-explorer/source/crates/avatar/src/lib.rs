@@ -80,6 +80,7 @@ pub mod nametag;
 #[cfg(feature = "explorer")]
 pub mod npc_dynamics;
 pub mod pause_hidden;
+pub mod picture;
 pub mod point_at_ik;
 #[cfg(feature = "explorer")]
 pub mod point_at_marker;

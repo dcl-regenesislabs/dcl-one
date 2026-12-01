@@ -8,11 +8,24 @@
 //! ```
 //!
 //! `payload.json` is `{"baseUrl": <content url>, "payload": [{"entity", "destPath",
-//! "width", "height", "faceDestPath", "faceWidth", "faceHeight", "avatar"}]}`, where
-//! `avatar` is the profile metadata's `avatars[0].avatar`. Each entry writes a body
-//! render to `destPath` and a head render to `faceDestPath`, on a transparent
-//! background. An entry may also carry `faceZoom`, the head frame's height in metres
-//! (default 0.55, as the Godot client's `--avatar-renderer`).
+//! "width", "height", "faceDestPath", "faceWidth", "faceHeight", "faceZoom", "avatar"}]}`,
+//! where `avatar` is the profile metadata's `avatars[0].avatar`. As the Godot client's
+//! `--avatar-renderer` reads it, only `destPath` and `avatar` are required: `entity` is a
+//! label (default `avatar-<n>`), `width` and `height` default to 2048 x 2048, `faceWidth` and
+//! `faceHeight` to 256 x 256, `faceZoom` (the head frame's height in metres) to 0.55, and a
+//! destination without `.png` gets it appended. Each entry writes a body picture to
+//! `destPath` and, when `faceDestPath` is present and not empty, a head picture to it; both on
+//! a transparent background.
+//!
+//! The pictures: each shot is rendered 4 times as large on a side (less for a picture above
+//! 1024 x 1024, down to once at 4096 x 4096 and above: the render stays within 4096 x 4096
+//! pixels) and shrunk to the size asked for with a Lanczos-3 filter, in linear light, with the
+//! colour weighted by alpha (`avatar::picture::downscale`). The PNG has straight alpha, as the
+//! format specifies: a partially transparent pixel at an edge takes the colour of the opaque
+//! pixels beside it, so it composites on any background without a dark fringe. The bloom of a
+//! bright wearable (the glasses of `p4` in the reference set) is kept where it falls on
+//! the avatar; where it falls outside the silhouette the render's alpha is 0, so it is not in
+//! the picture.
 //!
 //! Framing, as production's pictures have it: both cameras are orthographic, on the
 //! avatar's front. The head camera is level at y = 1.70, 1.25 m away, and sees `faceZoom`
@@ -79,13 +92,15 @@ struct Payload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
-    entity: String,
+    /// a label for messages; `avatar-<n>` when absent
+    entity: Option<String>,
     dest_path: PathBuf,
-    width: u32,
-    height: u32,
-    face_dest_path: PathBuf,
-    face_width: u32,
-    face_height: u32,
+    width: Option<u32>,
+    height: Option<u32>,
+    /// no head picture when absent or empty
+    face_dest_path: Option<PathBuf>,
+    face_width: Option<u32>,
+    face_height: Option<u32>,
     /// the head frame's height in metres
     face_zoom: Option<f32>,
     avatar: serde_json::Value,
@@ -93,7 +108,10 @@ struct Entry {
 
 struct Shot {
     path: PathBuf,
+    /// the render, `avatar::picture::supersample_factor` times the picture on a side
     target: Handle<Image>,
+    /// the picture's size
+    size: (u32, u32),
     transform: Transform,
     /// the camera's lens: orthographic, as production's
     projection: Projection,
@@ -103,7 +121,8 @@ struct Job {
     entity: String,
     shape: AvatarShape,
     layer: RenderLayers,
-    shots: [Shot; 2],
+    /// the body picture, then the head picture when the entry has one
+    shots: Vec<Shot>,
 }
 
 #[derive(Resource)]
@@ -172,6 +191,46 @@ fn ortho(height: f32, distance: f32) -> Projection {
 /// the override, times the ambient brightness setting, times 20. It is far above one light
 /// unit, so the toon shader lights the avatar flat.
 const BACKPACK_AMBIENT_OVERRIDE: f32 = 5.0;
+
+/// The size of a picture as the payload gives it, else `default`.
+fn picture_size(
+    entity: &str,
+    what: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+    default: (u32, u32),
+) -> Result<(u32, u32), String> {
+    let (width, height) = (width.unwrap_or(default.0), height.unwrap_or(default.1));
+    if (1..=avatar::picture::MAX_SIDE).contains(&width)
+        && (1..=avatar::picture::MAX_SIDE).contains(&height)
+    {
+        Ok((width, height))
+    } else {
+        Err(format!(
+            "{entity}: the {what} picture is {width} x {height}, each side must be 1 to {}",
+            avatar::picture::MAX_SIDE
+        ))
+    }
+}
+
+/// A shot of a picture of `size`: its render target is the picture's size times the
+/// supersample factor.
+fn shot(
+    images: &mut Assets<Image>,
+    path: PathBuf,
+    size: (u32, u32),
+    transform: Transform,
+    projection: Projection,
+) -> Shot {
+    let factor = avatar::picture::supersample_factor(size.0, size.1);
+    Shot {
+        path: avatar::picture::png_path(&path),
+        target: target_image(images, size.0 * factor, size.1 * factor),
+        size,
+        transform,
+        projection,
+    }
+}
 
 fn target_image(images: &mut Assets<Image>, width: u32, height: u32) -> Handle<Image> {
     let mut image = Image::new_fill(
@@ -260,11 +319,38 @@ fn main() -> AppExit {
 
     let mut jobs = Vec::new();
     for (ix, entry) in payload.payload.into_iter().enumerate() {
-        let shape = match shape_of(&entry.entity, &entry.avatar) {
+        let entity = entry.entity.unwrap_or_else(|| format!("avatar-{ix}"));
+        let shape = match shape_of(&entity, &entry.avatar) {
             Ok(shape) => shape,
             Err(e) => return usage(&e),
         };
-        for path in [&entry.dest_path, &entry.face_dest_path] {
+        if entry.dest_path.as_os_str().is_empty() {
+            return usage(&format!("{entity}: destPath is empty"));
+        }
+        let body_size = match picture_size(
+            &entity,
+            "body",
+            entry.width,
+            entry.height,
+            avatar::picture::DEFAULT_BODY_SIZE,
+        ) {
+            Ok(size) => size,
+            Err(e) => return usage(&e),
+        };
+        let face_path = entry
+            .face_dest_path
+            .filter(|path| !path.as_os_str().is_empty());
+        let face_size = match picture_size(
+            &entity,
+            "face",
+            entry.face_width,
+            entry.face_height,
+            avatar::picture::DEFAULT_FACE_SIZE,
+        ) {
+            Ok(size) => size,
+            Err(e) => return usage(&e),
+        };
+        for path in std::iter::once(&entry.dest_path).chain(face_path.as_ref()) {
             if let Some(dir) = path.parent() {
                 if let Err(e) = std::fs::create_dir_all(dir) {
                     return usage(&format!("{}: {e}", dir.display()));
@@ -272,26 +358,30 @@ fn main() -> AppExit {
             }
         }
         let mut images = app.world_mut().resource_mut::<Assets<Image>>();
-        let body = Shot {
-            path: entry.dest_path,
-            target: target_image(&mut images, entry.width, entry.height),
+        let mut shots = vec![shot(
+            &mut images,
+            entry.dest_path,
+            body_size,
             // eye at (0, 1.25, -3.5) pitched 5 degrees down: the centre line meets the
             // avatar's plane at y = 1.25 - 3.5 * tan 5 degrees
-            transform: Transform::from_xyz(0.0, 1.25, -3.5)
+            Transform::from_xyz(0.0, 1.25, -3.5)
                 .looking_at(Vec3::Y * (1.25 - 3.5 * 5.0_f32.to_radians().tan()), Vec3::Y),
-            projection: ortho(2.5, 3.5 / 5.0_f32.to_radians().cos()),
-        };
-        let face = Shot {
-            path: entry.face_dest_path,
-            target: target_image(&mut images, entry.face_width, entry.face_height),
-            transform: Transform::from_xyz(0.0, 1.70, -1.25).looking_at(Vec3::Y * 1.70, Vec3::Y),
-            projection: ortho(entry.face_zoom.unwrap_or(0.55), 1.25),
-        };
+            ortho(2.5, 3.5 / 5.0_f32.to_radians().cos()),
+        )];
+        if let Some(path) = face_path {
+            shots.push(shot(
+                &mut images,
+                path,
+                face_size,
+                Transform::from_xyz(0.0, 1.70, -1.25).looking_at(Vec3::Y * 1.70, Vec3::Y),
+                ortho(entry.face_zoom.unwrap_or(0.55), 1.25),
+            ));
+        }
         jobs.push(Job {
-            entity: entry.entity,
+            entity,
             shape,
             layer: RenderLayers::layer(FIRST_LAYER + ix),
-            shots: [body, face],
+            shots,
         });
     }
 
@@ -358,7 +448,7 @@ fn drive_capture(
     processed: Query<(), With<AvatarProcessed>>,
     mut exit: EventWriter<AppExit>,
 ) {
-    let expected = jobs.jobs.len() * 2;
+    let expected: usize = jobs.jobs.iter().map(|job| job.shots.len()).sum();
     if state.captured {
         let written = state.written.lock_ignore_poison();
         if written.len() < expected {
@@ -405,6 +495,7 @@ fn drive_capture(
     for job in jobs.jobs.iter() {
         for shot in job.shots.iter() {
             let path = shot.path.clone();
+            let size = shot.size;
             let written = state.written.clone();
             commands
                 .spawn(Screenshot::image(shot.target.clone()))
@@ -414,9 +505,12 @@ fn drive_capture(
                         img.texture_descriptor.size.width,
                         img.texture_descriptor.size.height,
                     );
+                    // the render, shrunk to the picture's size (see the module doc)
                     let result = img
                         .data
-                        .and_then(|data| image::RgbaImage::from_raw(w, h, data))
+                        .filter(|data| data.len() == w as usize * h as usize * 4)
+                        .map(|data| avatar::picture::downscale(&data, (w, h), size))
+                        .and_then(|rgba| image::RgbaImage::from_raw(size.0, size.1, rgba))
                         .ok_or_else(|| format!("{}: no image data", path.display()))
                         .and_then(|buf| {
                             buf.save(&path)

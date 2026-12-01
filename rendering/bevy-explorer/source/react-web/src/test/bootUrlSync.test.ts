@@ -2,7 +2,8 @@
 // its live launch options, and the page drops the values that are only its host's defaults, so the
 // address bar keeps the entry url's own params. The host's default portables (the movement scene
 // its package ships) is one of them. boot.js is imported as the page does, over a stand-in for the
-// engine, with a boot config like the HUD's and an entry url with no ?portables=.
+// engine, with a boot config like the HUD's and an entry url with no ?portables=; a link's own
+// ?portables= is imported again under its entry url.
 
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 // boot.js reads window.__serviceUrl as it is evaluated: the host defines it there
@@ -14,7 +15,14 @@ vi.mock('../../../deploy/web/engine/engine.js', () => ({
   initEngine: () => Promise.resolve(),
   prepareRender: () => new Promise(() => undefined),
   start: vi.fn(),
-  applyOptionsToUrlParams: (_params: URLSearchParams, options: Record<string, unknown>) => synced.push(options),
+  // as engine.js writes them: a value set, an absent or empty one deleted
+  applyOptionsToUrlParams: (params: URLSearchParams, options: Record<string, unknown>) => {
+    synced.push(options)
+    for (const [name, value] of Object.entries(options)) {
+      if (value == null || value === false || value === '') params.delete(name)
+      else params.set(name, String(value))
+    }
+  },
   engine_home_scene: vi.fn(),
   engine_terms_accepted: vi.fn(),
   engine_crash_event: vi.fn(() => null),
@@ -26,11 +34,18 @@ vi.mock('../../../deploy/web/engine/engine.js', () => ({
 
 const MOVEMENT_SCENE = 'https://cdn.example/web/1.0.0/movement-scene/static/MovementScene'
 
+/** Loads boot.js as a page entered at `search` does. */
+async function boot(search: string): Promise<void> {
+  window.history.replaceState(null, '', '/' + search)
+  vi.resetModules()
+  // @ts-expect-error TS7016: plain JS served as is by the engine page, so it has no declarations
+  await import('../../../deploy/web/engine/boot.js')
+}
+
 beforeAll(async () => {
   vi.useFakeTimers()
   ;(window as { __bevyBootConfig?: object }).__bevyBootConfig = { systemScene: 'https://cdn.example/bridge', portables: MOVEMENT_SCENE }
-  // @ts-expect-error TS7016: plain JS served as is by the engine page, so it has no declarations
-  await import('../../../deploy/web/engine/boot.js')
+  await boot('')
 })
 
 /** What the page writes to its url for the options the engine echoes. */
@@ -41,6 +56,12 @@ function sync(options: Record<string, unknown>): Record<string, unknown> {
   return synced[0]!
 }
 
+/** The page's url after a sync of `options`. */
+function syncedUrl(options: Record<string, unknown>): URLSearchParams {
+  sync(options)
+  return new URLSearchParams(window.location.search)
+}
+
 describe('the url sync', () => {
   it("drops the host's default portables, as it drops its default ui scene", () => {
     expect(sync({ portables: MOVEMENT_SCENE, systemScene: 'https://cdn.example/bridge' })).toMatchObject({ portables: null, systemScene: null })
@@ -49,5 +70,14 @@ describe('the url sync', () => {
   it('keeps portables other than the default', () => {
     expect(sync({ portables: `${MOVEMENT_SCENE};globalpx.dcl.eth` }).portables).toBe(`${MOVEMENT_SCENE};globalpx.dcl.eth`)
     expect(sync({ portables: 'movecontroller.dcl.eth' }).portables).toBe('movecontroller.dcl.eth')
+  })
+
+  // The engine echoes no portables for an empty set or for its own default (DEFAULT_PORTABLES): the
+  // link's value stays, or a reload would run the host's default instead.
+  it("keeps a link's own portables, an empty set or the engine's default one too", async () => {
+    for (const portables of ['', 'movecontroller.dcl.eth']) {
+      await boot(`?portables=${portables}`)
+      expect(syncedUrl({ portables: null }).get('portables')).toBe(portables)
+    }
   })
 })

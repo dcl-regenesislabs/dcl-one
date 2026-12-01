@@ -389,14 +389,14 @@ window.addEventListener('wheel', forwardWheelToEngine)
 const WORLDS_PREFIX = `${window.__serviceUrl('worldsServer')}/world/`
 // captured from the ENTRY url (later syncs rewrite location.search)
 const explicitSystemScene = new URLSearchParams(window.location.search).has('systemScene')
-const explicitPortables = new URLSearchParams(window.location.search).has('portables')
+const entryPortables = new URLSearchParams(window.location.search).get('portables')
 // The values that mean "default" and are dropped from the url — the defaults only this page
 // knows (the engine already omits its own, e.g. the default portables). systemScene: null from the
 // engine = NO ui scene (systemScene=none); an explicit ?systemScene= boot override stays across
 // reloads, only the host's default scene is omitted. portables: likewise, the host's default (the
-// movement scene its package ships) is omitted and an explicit ?portables= stays. baseDomain: the
-// host always passes the resolved domain, so it is a url param only when it differs from what this
-// origin derives.
+// movement scene its package ships) is omitted, and an explicit ?portables= stays as the link gave
+// it (below), so a reload runs the same set. baseDomain: the host always passes the resolved
+// domain, so it is a url param only when it differs from what this origin derives.
 const urlValue = (name, value) => {
   switch (name) {
     case 'realm':
@@ -408,7 +408,7 @@ const urlValue = (name, value) => {
       value = value ?? 'none'
       return explicitSystemScene || value !== (config.systemScene ?? 'none') ? value : null
     case 'portables':
-      return explicitPortables || value !== config.portables ? value : null
+      return value !== config.portables ? value : null
     default:
       return value
   }
@@ -418,6 +418,8 @@ window.set_url_params = (optionsJson) => {
     const urlParams = new URLSearchParams(window.location.search)
     const options = Object.fromEntries(Object.entries(JSON.parse(optionsJson)).map(([name, raw]) => [name, urlValue(name, raw)]))
     applyOptionsToUrlParams(urlParams, options)
+    // the engine echoes no portables for an empty ?portables= (none) or for its own default set
+    if (entryPortables != null) urlParams.set('portables', entryPortables)
     // a `world=` link named the realm the sync now writes; one destination in the url
     urlParams.delete('world')
     history.replaceState(null, '', window.location.pathname + '?' + urlParams.toString())

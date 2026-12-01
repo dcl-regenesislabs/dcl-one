@@ -4,7 +4,6 @@ import { ShopCredits } from '../../foundations/icons/shop'
 import { GeneralWarning } from '../../foundations/icons/general'
 import { formatCredits } from '../../../shop/checkout/lib/currency'
 import { formatMana, type ManaWei } from '../../../shop/model/money'
-import type { CardPrice } from '../../../shop/discovery/cardPrice'
 import { t } from '../../../shop/discovery/intl'
 import { ShopManaMark } from './ShopManaMark'
 import styles from './ShopCataloguePrice.module.css'
@@ -74,7 +73,10 @@ export function ShopCataloguePrice({
   network,
   compactView = false
 }: {
-  price: CardPrice
+  price:
+    | { kind: 'credits'; credits: number; compareAt: number | null; mana: ManaWei | null }
+    | { kind: 'mana'; mana: ManaWei }
+    | { kind: 'creditsUnavailable' | 'manaAtCheckout' | 'soldOut' | 'notForSale' }
   network?: 'polygon' | 'ethereum'
   compactView?: boolean
 }) {

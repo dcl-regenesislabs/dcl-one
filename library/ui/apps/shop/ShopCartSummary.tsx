@@ -2,15 +2,20 @@
 // The total alone, as upstream draws it: the balance and a shortfall are not stated here, the rail buttons
 // below (PaymentCtas) are the choice, and the credits fallback opens the top-up.
 import { ShopManaAmount } from './ShopCurrencyAmount'
-import type { CartPartition } from '../../../shop/cart/partition'
 import { chainLabel } from '../../../shop/model/chain'
-import { creditsFloor, formatUsd } from '../../../shop/model/money'
+import { creditsFloor, formatUsd, type ManaWei, type UsdCents } from '../../../shop/model/money'
 
 import { ShopCatalogueCreditsAmount as ShopCredits } from './ShopCataloguePrice'
 import styles from './ShopCartSummary.module.css'
 
 export type CartSummaryProps = {
-  partition: CartPartition | null
+  partition: {
+    totals: { credits: { charged: UsdCents; quoted: UsdCents } }
+    groups: readonly {
+      key: { chainId: number }
+      total: { method: 'credits' } | { method: 'mana'; amount: ManaWei }
+    }[]
+  } | null
   units: number
 }
 

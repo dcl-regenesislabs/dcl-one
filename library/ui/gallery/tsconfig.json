@@ -19,6 +19,6 @@
       "@dcl/one-ui/foundations": ["../foundations/index.ts"]
     }
   },
-  "include": ["src", "test", "vite.config.ts", "../css-modules.d.ts"],
+  "include": ["src", "test", "vite.config.ts", "hudBuild.ts", "../css-modules.d.ts"],
   "exclude": ["src/hud", "test/hud"]
 }

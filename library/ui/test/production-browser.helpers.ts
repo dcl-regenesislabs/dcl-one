@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { build } from 'vite'
 import { afterAll, beforeAll } from 'vitest'
 import { releaseHarness } from './release-harness'
+import { HOST_PACKAGES, hudAliases, noHostPackages } from '../gallery/hudBuild'
 import { findBrowser, openSession } from '../figma/review/scripts/capture-browser.mjs'
 
 type FixtureHooks = {
@@ -56,12 +57,17 @@ export function productionBrowser(entry: string, hooks: FixtureHooks = { beforeA
             {
               find: /^@dcl\/one-ui\/foundations$/,
               replacement: path.join(root, 'foundations/index.ts')
-            }
+            },
+            // A fixture of the Explorer HUD (apps/hud) compiles under the names its hosts give it.
+            ...Object.entries(hudAliases).map(([find, replacement]) => ({ find, replacement }))
           ]
         },
+        // The packages the HUD's signer needs stay out, as in the gallery: a fixture that would load one fails to build.
+        plugins: [noHostPackages()],
         build: {
           outDir: scratch,
           emptyOutDir: true,
+          rolldownOptions: { external: [HOST_PACKAGES] },
           lib: {
             entry: path.join(root, entry),
             formats: ['es'],

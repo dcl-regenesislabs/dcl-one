@@ -983,6 +983,17 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   signed as the account, which only the Sites `/play` web shell can do, so the Explorer's own HUD
   shows none. unity-explorer shows the balance to a guest too and answers a press with its
   upgrade-account prompt; here a guest has no balance to read, and the amount is left out.
+- **Buy Credits is the web shell's dialog, on `/play` only.** BUY CREDITS in the rail's Shop
+  panel, the lobby's Credits, the Shop's Credits pill and the purchase dialog's "Buy credits" open
+  it: the packs, the payment page in another tab, then the Credits once the order is granted. The
+  pack order is signed with the login, which only the Sites `/play` web shell holds; no wallet
+  signs, so any account that is not a guest can buy. Elsewhere, and for a guest, BUY CREDITS opens
+  the web Shop's credits page. The order is watched as unity-explorer watches it (every 1.5 s for
+  a minute, then every 10 s for ten more), and closing the dialog stops nothing: a payment made
+  after is still granted, and the balance is read again. Two differences: an unknown pack says to
+  reload the page, not to restart the client, and an order the watch never saw paid says no
+  payment was seen yet, where unity-explorer keeps its waiting step. Its analytics events are not
+  reported.
 - **Media reopens on the web.** The web backend keeps unity-explorer's counts and delays: a
   failed URL source is reopened up to 5 times, 2, 4, 8, 16 and 32 s after each failure, the count
   restarts when the scene changes the source, and a source that gave up stays failed until the

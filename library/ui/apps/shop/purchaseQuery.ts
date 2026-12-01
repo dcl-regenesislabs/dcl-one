@@ -27,6 +27,7 @@ import {
   type ShopNamesMode,
   type ShopOperation
 } from './shopProtocol'
+import { CREDITS_EVENT, CREDITS_METHODS, CREDITS_PROTOCOL, isCreditsEvent, parseCreditsCapabilities } from './creditsProtocol'
 import { readBalance } from './balance'
 import { inWorldCart } from './cartStore'
 import type { PressedWith } from './ui/pressedWith'
@@ -54,7 +55,24 @@ export const purchaseQueries = {
       queryFn: readBalance,
       staleTime: 30_000,
       enabled: inShell && buyer != null
+    }),
+  /** Whether the shell opens its own Buy Credits dialog for this login. Under the purchase key: asked again with the login. */
+  buyCredits: () =>
+    queryOptions({
+      queryKey: ['shop', 'purchase', 'buyCredits'] as const,
+      queryFn: () => shellRequest(CREDITS_METHODS.capabilities).then((answer) => parseCreditsCapabilities(answer).available),
+      staleTime: 30_000,
+      enabled: inShell
     })
+}
+
+/** Opens the shell's Buy Credits dialog, where this login can buy there; undefined where it can't. */
+export function useBuyCredits(): ((input?: PressedWith) => void) | undefined {
+  const available = useQuery(purchaseQueries.buyCredits()).data === true
+  const open = useCallback((input?: PressedWith) => {
+    shellRequest(CREDITS_METHODS.open, { v: CREDITS_PROTOCOL, ...(input ? { input } : {}) }, BUY_TIMEOUT_MS).catch((e: unknown) => console.warn('[shop] Buy Credits could not open', e))
+  }, [])
+  return available ? open : undefined
 }
 
 /** The buyer's whole Credits, or undefined until known (signed out: never). */
@@ -160,10 +178,18 @@ export function useShopPurchase(onBackpack: () => void, names: ShopNameActions =
         }
       })
       .catch(() => {})
-    return onShellMessage(SHOP_EVENT, (message) => {
+    const stopOperations = onShellMessage(SHOP_EVENT, (message) => {
       const event = parseOperationEvent(message)
       if (event) act(event)
     })
+    // A pack order's Credits were granted: the balance changed.
+    const stopCredits = onShellMessage(CREDITS_EVENT, (message) => {
+      if (isCreditsEvent(message)) void queryClient.invalidateQueries({ queryKey: ['shop', 'credits'] })
+    })
+    return () => {
+      stopOperations()
+      stopCredits()
+    }
   }, [queryClient])
   const request = useCallback(async (items: ShopLine[], cart: boolean, input?: PressedWith): Promise<ShopOpening> => {
     if (!inShell || items.length === 0) return 'unavailable'

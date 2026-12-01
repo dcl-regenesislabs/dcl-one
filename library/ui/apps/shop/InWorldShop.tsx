@@ -43,10 +43,10 @@ import { useShopFlag } from './flagsQuery'
 import { homeQueries, useNewest, useShopOutfits, useTrending, type OutfitSummary } from './homeQuery'
 import { tryOnUrn, webNameOfferUrl, webNameTokenUrl, webNameUrl, webOutfitUrl, webShopUrl } from './itemLinks'
 import { NAME_RESALES_KEY, resalePageCount, useNameCheck, useNameResales, type NameResale } from './namesQuery'
-import { purchaseQueries, useCreditsBalance, useShopPurchase } from './purchaseQuery'
+import { purchaseQueries, useBuyCredits, useCreditsBalance, useShopPurchase } from './purchaseQuery'
 import { categoryGlyph, CreatorName, SelectedItemPanel, ShopCard } from './ShopItems'
 import { Button, EmptyState, MaskIcon, ScrollThumb, ShopCardSkeleton, Spinner } from '@dcl/one-ui'
-import { CreditsPill, EmoteControls, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopFilters, ShopHome, ShopNameCard, ShopNames, type PressedWith, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
+import { CreditsPill, EmoteControls, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopFilters, ShopHome, ShopNameCard, ShopNames, pressedWith, type PressedWith, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
 import styles from './InWorldShop.module.css'
 import { inShell } from '@explorer-core/lib/shell'
 
@@ -235,6 +235,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   const items = grid.data?.items ?? []
   const total = grid.data?.total ?? 0
   const credits = useCreditsBalance(shop.open ? (capabilities?.buyer ?? null) : null)
+  const buyCredits = useBuyCredits()
   // A simulated NAME's PREVIEW ON AVATAR: the NAME in the nametag over the avatar, on UNIQUE NAME, as it
   // would read once claimed. Nothing is saved: the profile's name stays as it is. Only the player who
   // rehearsed it sees it: another account signed in meanwhile gets nothing.
@@ -597,7 +598,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
             <div className={styles.searchWrap}>
               <SearchField variant="light" value={draft} onChange={setDraft} placeholder="Search" />
             </div>
-            {credits != null && <CreditsPill credits={credits} />}
+            {credits != null && <CreditsPill credits={credits} onBuy={buyCredits && ((e) => buyCredits(pressedWith(e)))} />}
             <div ref={cartArea} className={styles.cartArea}>
               <button
                 ref={cartButton}

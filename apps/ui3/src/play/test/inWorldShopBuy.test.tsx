@@ -238,6 +238,21 @@ describe('buying in the in-world Shop', () => {
     }
   })
 
+  it('makes the Credits balance the button to Buy Credits where the shell sells them, and reads it again once Credits are granted', async () => {
+    serveCatalogue()
+    answerShell()
+    const usual = shell.request.getMockImplementation()!
+    shell.request.mockImplementation(async (method: string, params?: unknown) =>
+      method === 'credits.capabilities' ? { v: 1, available: true } : method === 'credits.open' ? { v: 1 } : usual(method, params)
+    )
+    renderShop()
+    await userEvent.click(await screen.findByRole('button', { name: 'Credits balance: 700. Buy Credits' }))
+    expect(shell.request).toHaveBeenCalledWith('credits.open', { v: 1, input: 'pointer' })
+    balance = 950
+    act(() => shell.handlers.get('bevy-shell:credits')?.({ type: 'bevy-shell:credits', v: 1, state: 'credited' }))
+    expect(await screen.findByRole('button', { name: 'Credits balance: 950. Buy Credits' })).toBeTruthy()
+  })
+
   it('reads the balance again once the purchase succeeds, and goes to the Backpack when asked', async () => {
     serveCatalogue()
     answerShell()

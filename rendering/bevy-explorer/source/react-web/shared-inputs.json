@@ -3758,6 +3758,18 @@
       "path": "library/ui/apps/hud/features/credits",
       "entries": [
         {
+          "name": "CreditsTopUpPanel.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "CreditsTopUpPanel.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "topUpTypes.ts",
+          "kind": "regular"
+        },
+        {
           "name": "useCredits.ts",
           "kind": "regular"
         }
@@ -5156,6 +5168,10 @@
           "kind": "regular"
         },
         {
+          "name": "creditsTopUpPanel.test.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "design.ported.test.tsx",
           "kind": "regular"
         },
@@ -5976,6 +5992,10 @@
         },
         {
           "name": "catalogueQuery.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "creditsProtocol.ts",
           "kind": "regular"
         },
         {
@@ -10454,7 +10474,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/mockCredits.ts",
-      "sha256": "76d874c44cb3fc08f3a3650aee02930f4c7bb1adcb01c8a73c7e8dcecf6486a6"
+      "sha256": "083312d785e9d8ae0ac43e901c22b08c55d090aa06db6e818f84553f7edbe7e2"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/lib/mockGifting.ts",
@@ -11296,7 +11316,7 @@
     },
     {
       "path": "library/explorer-core/hostContract.ts",
-      "sha256": "1aa0d99506cc841707d61a1a4c3acb0bc9db205bc1d61144779e8c454f42bbd2"
+      "sha256": "6f2a6bbb813d9e524c25d31d26c3d4d4d4b54b2807f0d93b7eb165b858b419c6"
     },
     {
       "path": "library/explorer-core/lib/analytics.ts",
@@ -13543,8 +13563,20 @@
       "sha256": "1b4eef62cfc9191414633519f9ba51771e49853203a4f3b1422bd21209344ccf"
     },
     {
+      "path": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.module.css",
+      "sha256": "e857ee75e7f7b9c2c3a1a7ac1b5d392753d80993019b390594c5279f0f37ff05"
+    },
+    {
+      "path": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "sha256": "e217db90887517ccbfd7b4c60fc6665ae6170c10ccb762f0ce8211cfbd63b177"
+    },
+    {
+      "path": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "sha256": "b43aa5d6c6f69670abd7ec2f58115133c22e2539f48b10a5b1a8caa2438305d3"
+    },
+    {
       "path": "library/ui/apps/hud/features/credits/useCredits.ts",
-      "sha256": "884530981b5f4a1e0b04fad39f4493b2a9fab91a1a11ec964b2f7b96e04771b6"
+      "sha256": "29d69c9ac2d8625b210fd94e6a29ec9ff80cdeb0c641225c624d1920908e3c63"
     },
     {
       "path": "library/ui/apps/hud/features/debug/DebugPanel.module.css",
@@ -13980,7 +14012,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/lobby/LobbyHome.tsx",
-      "sha256": "3f51b66a2e98f5c0c3e36d2e4aa2bde9aa78c5f2dafc28ebb6b35801c1ccbda0"
+      "sha256": "34967daf43c085a615ed3f1d2f7d80065fad78bed7d4a5043c7cfee0af2b44db"
     },
     {
       "path": "library/ui/apps/hud/features/lobby/LobbyProfileMenu.module.css",
@@ -14472,7 +14504,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/sidebar/panels/ShopPanel.tsx",
-      "sha256": "e88a543b3477649c16f1b0715c1aec91609e0aa4ebd2177171142cead5caf846"
+      "sha256": "fa2bffe0bfe9d1dbaede1ea32633cb2b66ac5a3e7e17b6e0e4deebd0e950494d"
     },
     {
       "path": "library/ui/apps/hud/features/sidebar/panels/SystemPanel.tsx",
@@ -14720,7 +14752,11 @@
     },
     {
       "path": "library/ui/apps/hud/test/credits.test.tsx",
-      "sha256": "ddd0ef6b7ac85e5f5ee10228dca316f2457bb7718dbcd9af87eca9273643ec61"
+      "sha256": "74924384b879fb9b3310e4543e79fa4b940ce5d772b1fe3b7476f170ae5eb98f"
+    },
+    {
+      "path": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "sha256": "6f3a98e7a3a18d35c79913a61ad4bb6164d332748b823fed5ce72e0a761aa8f3"
     },
     {
       "path": "library/ui/apps/hud/test/design.ported.test.tsx",
@@ -27703,6 +27739,96 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/assets/sidebar-shop/credits.svg",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/assets/sidebar-shop/credits.svg",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/assets/sidebar-shop/credits.svg",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/design/index.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/useCredits.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/useCredits.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/apps/hud/features/credits/useCredits.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "to": "library/ui/index.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/hud/features/credits/useCredits.ts",
       "to": "library/explorer-core/lib/utm.ts",
       "kind": "native:runtime"
@@ -46090,6 +46216,51 @@
     {
       "from": "library/ui/apps/hud/test/credits.test.tsx",
       "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/design/ArmedButton.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/design/ArmedButton.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/design/ArmedButton.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
       "kind": "test:runtime"
     },
     {
@@ -70384,6 +70555,16 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/features/credits/CreditsTopUpPanel.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/features/credits/topUpTypes.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/features/credits/useCredits.ts",
       "kind": "type"
     },
@@ -71370,6 +71551,11 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/test/credits.test.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/hud/test/creditsTopUpPanel.test.tsx",
       "kind": "type"
     },
     {

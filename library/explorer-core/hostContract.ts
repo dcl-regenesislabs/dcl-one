@@ -116,6 +116,18 @@ export interface HostCredits {
   onChange(fn: () => void): () => void
 }
 
+/** The player's Credits balance, where the host's page can read it as the signed-in account (Sites /play). */
+export interface HostCredits {
+  /** The signed-in account's whole Credits; null where there is none to show (nobody signed in, a guest) and on any failure. */
+  balance(): Promise<number | null>
+  /** Calls `fn` when the balance may have changed; returns the unsubscribe. */
+  onChange(fn: () => void): () => void
+  /** Whether this session can buy Credits in the host's own dialog; false on any failure. */
+  canBuy(): Promise<boolean>
+  /** Opens the host's Buy Credits dialog, which lists the packs, opens the payment page and watches the order. */
+  buy(input?: 'pointer' | 'keyboard'): Promise<void>
+}
+
 export interface HudHost {
   /** The URL this host loads a profile image from: the native HUD routes profile images through its
    *  own proxy, the web hosts load them as given. */

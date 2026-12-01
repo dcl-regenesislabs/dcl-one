@@ -20,7 +20,6 @@ use bevy::{
     },
 };
 use bevy_console::ConsoleCommand;
-use boimp::{Imposter, ImposterBakePlugin, ImposterLoaderSettings, ImposterRenderPlugin};
 use common::{
     partition::PARCEL_SIZE,
     sets::RealmLifecycle,
@@ -35,14 +34,11 @@ use crate::{
     mips::{add_mips, TexelKind},
     terrain::{TerrainSet, TerrainSurface},
 };
-use impostor::{tree_impostor_plugin, TreeImpostor};
+use impostor::{atlas_files, atlas_settings, tree_impostor_plugin, TreeImpostor};
 use layout::{
     hidden_by_occupancy, TreeLayout, TreeLayoutLoader, TreeLayouts, GENESIS_LABEL, WORLDS_LABEL,
 };
-use lod::{
-    impostor_step_scale, update_lods, ImpostorDraw, ImpostorsEnabled, TreeInstances,
-    IMPOSTOR_SCALES,
-};
+use lod::{update_lods, ImpostorDraw, ImpostorsEnabled, ModelRange, TreeInstances};
 use material::{
     stone_material, surface_material, StoneMaterial, Surface, SurfaceMaterial, TreeMaterial,
     TreeSway, ALL_SURFACES,
@@ -67,11 +63,6 @@ pub(crate) struct LandscapeTreesPlugin;
 impl Plugin for LandscapeTreesPlugin {
     fn build(&self, app: &mut App) {
         embed_shaders(app);
-        let preview = app
-            .world()
-            .get_resource::<common::structs::PreviewMode>()
-            .is_some_and(|preview| preview.is_preview);
-        add_impostor_plugins(app, !preview);
         app.init_asset::<TreeLayout>()
             .init_asset::<TreeLayouts>()
             .init_asset_loader::<TreeLayoutLoader>()
@@ -83,31 +74,22 @@ impl Plugin for LandscapeTreesPlugin {
             .init_resource::<TreeWind>()
             .add_console_command::<TreeWindCommand, _>(tree_wind_command)
             .add_systems(Startup, setup)
-            .add_systems(Update, (add_texture_mips, apply_tree_wind, scale_impostors))
+            .add_systems(Update, (add_texture_mips, apply_tree_wind))
             .add_systems(
                 PostUpdate,
                 dress_trees.before(VisibilitySystems::CalculateBounds),
             );
-        // After the material's own plugin: plugins finish in the order they were added, and the
-        // bake pipeline is built from the material's pipeline.
         #[cfg(not(target_arch = "wasm32"))]
-        if !preview {
-            app.add_plugins(boimp::bake::ImposterBakeMaterialPlugin::<TreeMaterial>::default());
-            bake::add_bake_command(app);
+        {
+            let preview = app
+                .world()
+                .get_resource::<common::structs::PreviewMode>()
+                .is_some_and(|preview| preview.is_preview);
+            if !preview {
+                bake::add_bake_command(app);
+            }
         }
         add_spawn_systems(app);
-    }
-}
-
-/// boimp's plugins. Drawing needs its render plugin (its shaders and loader); outside preview
-/// mode the scene impostors bake, and their plugin's bake plugin brings the render plugin with
-/// it, so it is added here in its place, whichever of the two plugins is built first.
-fn add_impostor_plugins(app: &mut App, scenes_bake: bool) {
-    let bake = app.is_plugin_added::<ImposterBakePlugin>();
-    if scenes_bake && !bake {
-        app.add_plugins(ImposterBakePlugin);
-    } else if !bake && !app.is_plugin_added::<ImposterRenderPlugin>() {
-        app.add_plugins(ImposterRenderPlugin);
     }
 }
 
@@ -166,7 +148,8 @@ pub(crate) fn tree_impostor_shader() -> ShaderRef {
     )
 }
 
-/// The tree material's fragment stage when it is baked into an impostor.
+/// A surface's fragment stage while it is baked into an impostor.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn tree_bake_shader() -> ShaderRef {
     ShaderRef::Path(
         format!(
@@ -213,8 +196,6 @@ pub(crate) struct LandscapeTreeAssets {
     pub worlds: Handle<TreeLayout>,
     /// By prototype.
     pub scenes: [Handle<Scene>; 8],
-    /// By prototype, for those with an impostor, at scale 1.
-    pub impostors: [Option<Handle<Imposter>>; 8],
     /// By prototype, the model's first mesh: the stones collide with it.
     pub meshes: [Handle<Mesh>; 8],
 }
@@ -241,7 +222,7 @@ fn setup(
     mut materials: ResMut<Assets<TreeMaterial>>,
     mut stone_materials: ResMut<Assets<StoneMaterial>>,
     wind: Res<TreeWind>,
-    (mut meshes, impostor_materials): (ResMut<Assets<Mesh>>, Res<Assets<TreeImpostor>>),
+    (mut meshes, mut impostor_materials): (ResMut<Assets<Mesh>>, ResMut<Assets<TreeImpostor>>),
 ) {
     let mut textures = Vec::new();
     let surfaces: Vec<_> = ALL_SURFACES
@@ -290,32 +271,30 @@ fn setup(
         }
         asset_server.load(GltfAssetLabel::Scene(0).from_asset(path))
     });
+    let mut atlases = Vec::new();
     let impostors = std::array::from_fn(|index| {
         let prototype = &PROTOTYPES[index];
         prototype.lod.impostor.map(|_| {
-            asset_server.load_with_settings::<Imposter, ImposterLoaderSettings>(
-                format!("{IMPOSTOR_DIR}/{}.boimp", prototype.asset),
-                |settings| *settings = impostor_loader_settings(),
-            )
+            let [colour, normal_depth] = atlas_files(prototype.asset);
+            let colour: Handle<Image> = asset_server
+                .load_with_settings(format!("{IMPOSTOR_DIR}/{colour}"), atlas_settings(true));
+            let normal_depth: Handle<Image> = asset_server.load_with_settings(
+                format!("{IMPOSTOR_DIR}/{normal_depth}"),
+                atlas_settings(false),
+            );
+            atlases.extend([colour.clone(), normal_depth.clone()]);
+            impostor_materials.add(TreeImpostor::new(index, colour, normal_depth))
         })
     });
     commands.insert_resource(ImpostorDraw {
         cube: meshes.add(Cuboid::from_length(1.0)),
-        materials: std::array::from_fn(|index| {
-            if PROTOTYPES[index].lod.impostor.is_some() {
-                (0..IMPOSTOR_SCALES)
-                    .map(|_| impostor_materials.reserve_handle())
-                    .collect()
-            } else {
-                Vec::new()
-            }
-        }),
+        materials: impostors,
+        atlases,
     });
     commands.insert_resource(LandscapeTreeAssets {
         genesis: asset_server.load(format!("{LAYOUT}#{GENESIS_LABEL}")),
         worlds: asset_server.load(format!("{LAYOUT}#{WORLDS_LABEL}")),
         scenes,
-        impostors,
         meshes: model_meshes,
     });
     commands.insert_resource(TreeMaterials {
@@ -326,66 +305,21 @@ fn setup(
     });
 }
 
-/// Impostors loaded for `TreeImpostor`, which takes their bindings and cuts them out itself (the
-/// loader's alpha mode is unused), with their images kept on the GPU only. Each read blends the
-/// four nearest texels: just past its switch an impostor's texel spans about four screen pixels
-/// across, which one texel per read draws as a hard square.
-pub(crate) fn impostor_loader_settings() -> ImposterLoaderSettings {
-    ImposterLoaderSettings {
-        multisample: true,
-        alpha: 1.0,
-        alpha_blend: impostor::IMPOSTOR_CUTOFF,
-        multisample_amount: 0.99,
-        asset_usages: RenderAssetUsages::RENDER_WORLD,
-        ..default()
-    }
-}
-
-/// An impostor's size lives in its material: give each loaded impostor its material at each of
-/// its prototype's scale steps.
-fn scale_impostors(
-    mut events: EventReader<AssetEvent<Imposter>>,
-    assets: Option<Res<LandscapeTreeAssets>>,
-    draw: Option<Res<ImpostorDraw>>,
-    (imposters, mut materials): (Res<Assets<Imposter>>, ResMut<Assets<TreeImpostor>>),
-) {
-    let (Some(assets), Some(draw)) = (assets, draw) else {
-        events.clear();
-        return;
-    };
-    for event in events.read() {
-        let AssetEvent::LoadedWithDependencies { id } = event else {
-            continue;
-        };
-        let Some(prototype) = assets
-            .impostors
-            .iter()
-            .position(|handle| handle.as_ref().is_some_and(|handle| handle.id() == *id))
-        else {
-            continue;
-        };
-        let Some(base) = imposters.get(*id).map(TreeImpostor::from) else {
-            continue;
-        };
-        for (step, handle) in draw.materials[prototype].iter().enumerate() {
-            let mut scaled = base.clone();
-            scaled.data.center_and_scale.w *= impostor_step_scale(prototype, step);
-            materials.insert(handle.id(), scaled);
-        }
-    }
-}
-
-/// The textures load without mips: give them theirs, then let the main world drop its copy.
+/// The textures and the impostors' atlases load without mips: give them theirs, then let the
+/// main world drop its copy. An atlas's colour and normal are premultiplied by coverage, so its
+/// texels average as they are stored.
 fn add_texture_mips(
     mut events: EventReader<AssetEvent<Image>>,
     mut images: ResMut<Assets<Image>>,
     materials: Res<TreeMaterials>,
+    impostors: Res<ImpostorDraw>,
 ) {
     for event in events.read() {
         let AssetEvent::LoadedWithDependencies { id } = event else {
             continue;
         };
-        if !materials.textures.iter().any(|texture| texture.id() == *id) {
+        let textures = materials.textures.iter().chain(&impostors.atlases);
+        if !textures.into_iter().any(|texture| texture.id() == *id) {
             continue;
         }
         if let Some(image) = images.get_mut(*id) {
@@ -408,14 +342,16 @@ type ModelMesh = (
     &'static Mesh3d,
 );
 
-/// The models carry placeholder materials; swap in the surfaces' as their meshes spawn, and pad a
-/// swaying mesh's bounds by the wind's reach so it is not culled while it leans out of them. The
-/// padded bounds are worked out once per mesh, not once per spawned instance.
+/// The models carry placeholder materials; swap in the surfaces' as their meshes spawn, hand each
+/// mesh the range of distances its model shows over (`lod`), and pad a swaying mesh's bounds by
+/// the wind's reach so it is not culled while it leans out of them. The padded bounds are worked
+/// out once per mesh, not once per spawned instance.
 fn dress_trees(
     mut commands: Commands,
     materials: Res<TreeMaterials>,
     meshes: Res<Assets<Mesh>>,
     added: Query<ModelMesh, Added<MeshMaterial3d<StandardMaterial>>>,
+    (parents, ranges): (Query<&ChildOf>, Query<&ModelRange>),
     mut padded: Local<HashMap<(AssetId<Mesh>, Surface), Aabb>>,
 ) {
     for (entity, material, mesh) in &added {
@@ -423,7 +359,13 @@ fn dress_trees(
         else {
             continue;
         };
+        let range = parents
+            .iter_ancestors(entity)
+            .find_map(|ancestor| ranges.get(ancestor).ok());
         let mut entity = commands.entity(entity);
+        if let Some(range) = range {
+            entity.insert(range.0.clone());
+        }
         entity.remove::<MeshMaterial3d<StandardMaterial>>();
         match surface_material {
             SurfaceMaterial::Tree(handle) => entity.insert(MeshMaterial3d(handle.clone())),

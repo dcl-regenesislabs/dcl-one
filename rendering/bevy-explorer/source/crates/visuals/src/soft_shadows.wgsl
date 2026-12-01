@@ -5,6 +5,7 @@
     forward_io::{VertexOutput, FragmentOutput},
     mesh_view_bindings::{lights, view},
     pbr_fragment::pbr_input_from_standard_material,
+    pbr_functions,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     shadows,
 }
@@ -76,6 +77,10 @@ fn stone_color(rock: vec3<f32>, ground: vec3<f32>, world_y: f32, up: f32) -> vec
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    // over the end of its visibility range a mesh dithers out
+#ifdef VISIBILITY_RANGE_DITHER
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+#endif
 #ifdef LANDSCAPE_STONE
     // sampled before any branch, for its implicit derivatives
     let ground_uv = terrain_uv(in.world_position.xyz);

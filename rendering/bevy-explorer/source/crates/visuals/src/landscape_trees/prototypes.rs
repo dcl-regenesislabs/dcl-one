@@ -20,6 +20,9 @@ pub(crate) struct Prototype {
     pub scale_y: (f32, f32),
     /// The model's bounds at scale 1, in its own space: the lowest and highest corner.
     pub bounds: (Vec3, Vec3),
+    /// How far the model's farthest vertex lies from the centre of its bounds at scale 1, in
+    /// metres: the sphere an impostor's views frame.
+    pub reach: f32,
     pub lod: LodGroup,
 }
 
@@ -55,6 +58,7 @@ const fn uniform(
     radius: f32,
     scale: (f32, f32),
     bounds: (Vec3, Vec3),
+    reach: f32,
     lod: LodGroup,
 ) -> Prototype {
     Prototype {
@@ -65,6 +69,7 @@ const fn uniform(
         scale_xz: scale,
         scale_y: scale,
         bounds,
+        reach,
         lod,
     }
 }
@@ -98,6 +103,7 @@ pub(crate) const PROTOTYPES: [Prototype; 8] = [
         2.0,
         (2.0, 3.0),
         bounds([-0.73237, -0.39732, -0.57792], [0.66514, 0.64056, 0.68817]),
+        0.7746863,
         lod(
             [-0.033614576, 0.12162286, -0.05512464],
             1.3975023,
@@ -112,6 +118,7 @@ pub(crate) const PROTOTYPES: [Prototype; 8] = [
         2.0,
         (2.0, 3.0),
         bounds([-0.64222, -0.07378, -0.57108], [0.74117, 1.45790, 0.93536]),
+        0.8514114,
         lod(
             [0.04947543, 0.69205713, -0.18213958],
             1.5316815,
@@ -126,6 +133,7 @@ pub(crate) const PROTOTYPES: [Prototype; 8] = [
         1.0,
         (1.0, 4.0),
         bounds([-0.91136, -0.99551, -0.91199], [0.91136, 0.99551, 0.91199]),
+        1.062989,
         lod(
             [-0.0029865205, 0.0056033134, 0.001739651],
             2.0203369,
@@ -140,6 +148,7 @@ pub(crate) const PROTOTYPES: [Prototype; 8] = [
         1.0,
         (1.0, 4.0),
         bounds([-0.63233, -0.94767, -0.65405], [0.63233, 0.94767, 0.65405]),
+        0.9912071,
         lod(
             [-0.0047525465, -0.005103737, 0.01731342],
             1.9055371,
@@ -154,6 +163,7 @@ pub(crate) const PROTOTYPES: [Prototype; 8] = [
         1.0,
         (1.0, 4.0),
         bounds([-0.78184, -0.86630, -0.68400], [0.78184, 0.86630, 0.68400]),
+        0.98618567,
         lod(
             [0.012681067, 0.0, 0.0061148107],
             1.7325934,
@@ -171,6 +181,7 @@ pub(crate) const PROTOTYPES: [Prototype; 8] = [
             [-9.71206, -0.54140, -10.12533],
             [12.00655, 16.61907, 7.13523],
         ),
+        11.019656,
         lod(
             [1.1472416, 8.0388365, 1.4950495],
             21.718613,
@@ -188,6 +199,7 @@ pub(crate) const PROTOTYPES: [Prototype; 8] = [
             [-12.38087, -0.59927, -8.01219],
             [9.32198, 19.49918, 10.95658],
         ),
+        12.675734,
         lod(
             [-1.5294409, 9.449959, -1.4721947],
             21.70285,
@@ -205,6 +217,7 @@ pub(crate) const PROTOTYPES: [Prototype; 8] = [
             [-13.39215, -3.71510, -10.77876],
             [11.39806, 37.4105, 14.44978],
         ),
+        22.64599,
         lod(
             [-0.9970484, 16.8477, -1.8355103],
             41.125607,

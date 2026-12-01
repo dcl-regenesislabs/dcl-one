@@ -1330,23 +1330,30 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
     the player changes parcel) is listed, and one that draws its model or its impostor is an
     entity with that as its child; bevy batches the shared meshes. Unity hands the whole layout
     to a GPU instancing package that culls by distance.
-  - The trees and bushes far off draw impostors baked with boimp, the explorer's own impostor
-    library, from the converted models, instead of Unity's impostors, which come from a bought
-    package and are not read. They switch at the screen heights of Unity's own level-of-detail
-    groups, measured as Unity measures them (under the player camera's default field of view,
-    since Unity scales its bias so that zooming does not move the switches). The quality bias
-    is fixed at 1, that of Unity's middle preset (its three set 0.75, 1 and 1.25).
-  - The impostors draw in the main pass only, cut out at half coverage, with boimp's shaders in
-    a material of their own: boimp's own impostor material is blended (in the depth prepass it
-    would hide behind its own box), which would put every impostor in the sorted transparent
-    pass. Out of the prepass, ambient occlusion sees what stands behind an impostor. The main
-    pass's depth, which depth of field reads, holds the face of the impostor's box nearest the
-    camera rather than the tree it shows (the impostor shader writes no depth of its own), so the
-    blur takes the whole impostor at that face. They cast and receive no shadows. They are lit
-    by bevy's standard lighting, without the sky light and softened sun shadows the models'
-    material adds. An impostor's size lives in its material, so each prototype has 16 materials
-    over its scale range and an instance draws the nearest, at most a thirtieth of the range off
-    its own scale.
+  - The trees and bushes far off draw impostors baked here from the converted models, instead
+    of Unity's impostors, which come from a bought package and are not read. They switch at the
+    screen heights of Unity's own level-of-detail groups, measured as Unity measures them (under
+    the player camera's default field of view, since Unity scales its bias so that zooming does
+    not move the switches). The quality bias is fixed at 1, that of Unity's middle preset (its
+    three set 0.75, 1 and 1.25).
+  - A model dithers out over the last tenth of its range while its impostor dithers in, and the
+    impostor dithers out the same way at the end of its own; a stone dithers out into nothing.
+    The fade follows the distance, so a camera that stops inside it sees it held. Unity's
+    instancing profile cross-fades its levels too, over a quarter of a second from the moment
+    the level changes.
+  - An impostor is two atlases of 8 by 8 views over the upper hemisphere, 8 bits a channel with
+    mips: the base colour with its coverage, and the normal with the depth along the view. A
+    tree's views are 128 texels a side and a bush's 64, each framing the sphere its model's
+    farthest vertex reaches. Unity's hold 16 by 16 views over the whole sphere in atlases of
+    2048. The scene impostors' library, boimp, is not used for them: it stores a colour channel
+    in 16 levels and thins what a texel half covers, which suits a scene seen from afar and
+    not a tree that takes over from its model while it still stands a fifth of the view tall.
+  - The impostors draw in the main pass only, on the box of their model's bounds, cut out at
+    half coverage: the three views nearest the camera's are blended, each read where the view
+    ray meets its surface. Out of the prepass, ambient occlusion sees what stands behind an
+    impostor. The shader writes the depth of the surface it shows, so depth of field and
+    whatever draws after it meet the tree where its model would stand. They cast and receive no
+    shadows. They are lit as the models are, by the sun and the sky light, at a roughness of 1.
   - The stones draw their one model down to the screen height of the last of Unity's three
     meshes, and nothing below it; they have no impostor in Unity either.
   - An instance that draws nothing has no entity and no colliders. Unity keeps the colliders

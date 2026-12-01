@@ -2,17 +2,20 @@
 //! nothing beyond, at the reference's screen heights.
 //!
 //! An instance that draws something is one entity carrying its place and its colliders, with its
-//! model or its impostor as a child; the child changes only when the instance's class changes,
-//! and a culled instance has no entity at all, so the far landscape costs nothing but its entry
-//! in the list. The classes are worked out again only when the camera has moved a step, the
-//! instances in range have changed, or impostors are switched. As in the reference, the switches
-//! do not follow the camera's zoom: screen heights are measured under the player camera's
-//! default field of view.
+//! model, its impostor or, around the distance where one takes over from the other, both as
+//! children. Each child carries the range of distances it shows over: over the last tenth of the
+//! model's range the model dithers out while the impostor dithers in, pixel for pixel, and the
+//! impostor dithers out the same way at the end of its own. A culled instance has no entity at
+//! all, so the far landscape costs nothing but its entry in the list. What is spawned is worked
+//! out again only when the camera has moved a step, the instances in range have changed, or
+//! impostors are switched. As in the reference, the switches do not follow the camera's zoom:
+//! screen heights are measured under the player camera's default field of view.
 
 use bevy::{
     pbr::{NotShadowCaster, NotShadowReceiver},
     platform::collections::HashMap,
     prelude::*,
+    render::view::VisibilityRange,
 };
 use common::structs::{PrimaryCamera, PLAYER_CAMERA_FOV};
 
@@ -21,7 +24,8 @@ use super::{
 };
 use crate::{solids::prototype_solid, terrain::TerrainSurface};
 
-/// What an instance draws.
+/// What an instance shows at a screen height, its fades aside.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lod {
     Mesh,
@@ -33,15 +37,27 @@ pub(crate) enum Lod {
 /// heights apply as they are.
 pub(crate) const LOD_BIAS: f32 = 1.0;
 
-/// How far the camera moves, in metres, before the classes are worked out again. At the nearest
-/// switch (a small bush, about 30 m out) a step moves the switch by about 3%.
+/// How far the camera moves, in metres, before what is spawned is worked out again. At the
+/// nearest switch (a small bush, about 30 m out) a step moves the switch by about 3%.
 pub(crate) const LOD_STEP: f32 = 1.0;
 
-/// The impostor's scales per prototype, evenly over its scale range: each has its own material,
-/// since an impostor's size lives in its material. The nearest is at most 1/30 of the range off.
-pub(crate) const IMPOSTOR_SCALES: usize = 16;
+/// The share of a range, at its far end, over which what shows there dithers out and what
+/// follows dithers in: the reference's cross-fade width.
+pub(crate) const FADE: f32 = 0.1;
 
-/// The class of a prototype's instance that covers `screen_height` of the view.
+/// How far past the range it shows over a child stays spawned, as a share of the range's end: a
+/// range is measured from the child's own origin and what is spawned from the level-of-detail
+/// group's reference point, and an instance is worked out again only once the camera has moved
+/// [`LOD_TOLERANCE`] of its distance.
+const KEPT: f32 = 0.05;
+
+/// How much nearer than the model's fade the impostor's starts, as a share of the model's range:
+/// the two fades are measured from origins a little apart, and where they disagree a pixel
+/// shows both rather than neither.
+const LEAD: f32 = 0.02;
+
+/// What a prototype's instance shows when it covers `screen_height` of the view.
+#[cfg(test)]
 pub(crate) fn lod_for(prototype: usize, screen_height: f32) -> Lod {
     let lod = &PROTOTYPES[prototype].lod;
     if screen_height >= lod.mesh {
@@ -62,6 +78,7 @@ pub(crate) const REFERENCE_FOV: f32 = PLAYER_CAMERA_FOV;
 
 /// The share of the view's height that a prototype's group covers at `scale`, `distance` metres
 /// from the camera, as the reference measures it.
+#[cfg(test)]
 pub(crate) fn screen_height(prototype: usize, scale: f32, distance: f32) -> f32 {
     let size = PROTOTYPES[prototype].lod.size * scale;
     size * 0.5 / (distance.max(1e-3) * (REFERENCE_FOV * 0.5).tan()) * LOD_BIAS
@@ -72,34 +89,49 @@ pub(crate) fn switch_distance(prototype: usize, height: f32) -> f32 {
     PROTOTYPES[prototype].lod.size * 0.5 * LOD_BIAS / (height * (REFERENCE_FOV * 0.5).tan())
 }
 
-/// The impostor scale nearest to `scale`.
-pub(crate) fn impostor_scale_step(prototype: usize, scale: f32) -> usize {
-    let (low, high) = PROTOTYPES[prototype].scale_y;
-    let last = (IMPOSTOR_SCALES - 1) as f32;
-    ((scale - low) / (high - low) * last)
-        .round()
-        .clamp(0.0, last) as usize
+/// The distances at which an instance at `scale` leaves its model, and at which it draws nothing:
+/// the same when it has no impostor or `impostors` are off.
+pub(crate) fn range_ends(prototype: usize, scale: f32, impostors: bool) -> (f32, f32) {
+    let lod = &PROTOTYPES[prototype].lod;
+    let mesh = switch_distance(prototype, lod.mesh) * scale;
+    let far = match lod.impostor {
+        Some(impostor) if impostors => switch_distance(prototype, impostor) * scale,
+        _ => mesh,
+    };
+    (mesh, far)
 }
 
-pub(crate) fn impostor_step_scale(prototype: usize, step: usize) -> f32 {
-    let (low, high) = PROTOTYPES[prototype].scale_y;
-    low + (high - low) * step as f32 / (IMPOSTOR_SCALES - 1) as f32
+/// The distances an instance's model shows over: it dithers out over the end of its range.
+pub(crate) fn model_range(prototype: usize, scale: f32) -> VisibilityRange {
+    let (mesh, _) = range_ends(prototype, scale, false);
+    VisibilityRange {
+        start_margin: 0.0..0.0,
+        end_margin: mesh * (1.0 - FADE)..mesh,
+        use_aabb: false,
+    }
 }
 
-/// The impostor of an instance at `scale`: its scale step, and the transform under the instance
-/// that turns the unit cube it draws on into the model's bounds at the step's scale.
-pub(crate) fn impostor_transform(prototype: usize, scale: f32) -> (usize, Transform) {
-    let step = impostor_scale_step(prototype, scale);
-    let relative = impostor_step_scale(prototype, step) / scale;
+/// The distances an instance's impostor shows over: it dithers in as its model dithers out, a
+/// little ahead of it, and out over the end of its own range.
+pub(crate) fn impostor_range(prototype: usize, scale: f32) -> VisibilityRange {
+    let (mesh, far) = range_ends(prototype, scale, true);
+    let near = mesh * (1.0 - LEAD);
+    VisibilityRange {
+        start_margin: near - mesh * FADE..near,
+        end_margin: far * (1.0 - FADE)..far,
+        use_aabb: false,
+    }
+}
+
+/// The transform under an instance that turns the unit cube its impostor draws on into the
+/// model's bounds.
+pub(crate) fn impostor_transform(prototype: usize) -> Transform {
     let prototype = &PROTOTYPES[prototype];
-    (
-        step,
-        Transform {
-            translation: prototype.centre() * relative,
-            rotation: Quat::IDENTITY,
-            scale: prototype.size() * relative,
-        },
-    )
+    Transform {
+        translation: prototype.centre(),
+        rotation: Quat::IDENTITY,
+        scale: prototype.size(),
+    }
 }
 
 /// Whether instances past their model's range draw their impostor; without, they are culled.
@@ -112,12 +144,52 @@ impl Default for ImpostorsEnabled {
     }
 }
 
-/// What impostors draw with: the unit cube, and per prototype one material per scale step (none
-/// for a prototype without an impostor).
+/// What impostors draw with: the unit cube, per prototype its material (none for a prototype
+/// without an impostor), and the materials' atlases.
 #[derive(Resource, Default)]
 pub(crate) struct ImpostorDraw {
     pub cube: Handle<Mesh>,
-    pub materials: [Vec<Handle<TreeImpostor>>; 8],
+    pub materials: [Option<Handle<TreeImpostor>>; 8],
+    pub atlases: Vec<Handle<Image>>,
+}
+
+/// The range a model's meshes show over, on the model's root: `dress_trees` hands it to each
+/// mesh as the scene spawns it.
+#[derive(Component, Clone)]
+pub(crate) struct ModelRange(pub VisibilityRange);
+
+/// What an instance has spawned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Spawned {
+    pub model: bool,
+    pub impostor: bool,
+}
+
+impl Spawned {
+    fn any(self) -> bool {
+        self.model || self.impostor
+    }
+}
+
+/// What an instance `distance` metres away has spawned: its model while it shows, its impostor
+/// from where it starts to dither in to where it has dithered out, each kept a little longer
+/// ([`KEPT`]).
+pub(crate) fn spawned_at(prototype: usize, scale: f32, distance: f32, impostors: bool) -> Spawned {
+    let (mesh, far) = range_ends(prototype, scale, impostors);
+    let (model, impostor) = spawn_bounds(mesh, far);
+    Spawned {
+        model: distance < model,
+        impostor: far > mesh && distance >= impostor.0 && distance < impostor.1,
+    }
+}
+
+/// Where the model stops being spawned, and where the impostor starts and stops.
+fn spawn_bounds(mesh: f32, far: f32) -> (f32, (f32, f32)) {
+    let kept = |end: f32| end * KEPT + LOD_STEP;
+    (
+        mesh + kept(mesh),
+        (mesh * (1.0 - LEAD - FADE) - kept(mesh), far + kept(far)),
+    )
 }
 
 /// An instance of the layout in range on empty land.
@@ -128,15 +200,18 @@ struct Instance {
     /// On the terrain as it was when the instance was listed or last started to draw, and kept on
     /// it while it draws.
     transform: Transform,
-    lod: Lod,
+    spawned: Spawned,
     entity: Option<Entity>,
+    /// The children of `entity` that draw.
+    model: Option<Entity>,
+    impostor: Option<Entity>,
 }
 
 /// Parcels along a side of the square of land whose instances are worked out together.
 const CELL_PARCELS: i32 = 8;
 
 /// The instances of a square of land, and how far the camera may move from where they were last
-/// worked out before one of them could change class (none: at the next pass).
+/// worked out before one of them could change what it has spawned (none: at the next pass).
 #[derive(Default)]
 struct Cell {
     instances: Vec<Instance>,
@@ -147,7 +222,7 @@ struct Cell {
 #[derive(Resource, Default)]
 pub(crate) struct TreeInstances {
     cells: HashMap<IVec2, Cell>,
-    /// Something changed that the classes have not followed yet.
+    /// Something changed that the instances have not followed yet.
     changed: bool,
     /// Passes over the cells so far.
     passes: u64,
@@ -158,11 +233,17 @@ impl TreeInstances {
         self.cells.values().flat_map(|cell| &cell.instances)
     }
 
-    /// Instances per class: mesh, impostor, culled.
+    /// Instances by what they have spawned: a model (with or without its impostor), an impostor
+    /// alone, nothing.
     pub(crate) fn counts(&self) -> [usize; 3] {
         let mut counts = [0; 3];
         for instance in self.instances() {
-            counts[instance.lod as usize] += 1;
+            let class = match instance.spawned {
+                Spawned { model: true, .. } => 0,
+                Spawned { impostor: true, .. } => 1,
+                _ => 2,
+            };
+            counts[class] += 1;
         }
         counts
     }
@@ -196,19 +277,12 @@ impl TreeInstances {
         let mut materials = bevy::platform::collections::HashSet::new();
         let mut impostors = 0;
         for instance in self.instances() {
-            match instance.lod {
-                Lod::Mesh => {
-                    models.insert(instance.prototype);
-                }
-                Lod::Impostor => {
-                    impostors += 1;
-                    let scale = instance.transform.scale.y;
-                    materials.insert((
-                        instance.prototype,
-                        impostor_scale_step(instance.prototype, scale),
-                    ));
-                }
-                Lod::Culled => {}
+            if instance.spawned.model {
+                models.insert(instance.prototype);
+            }
+            if instance.spawned.impostor {
+                impostors += 1;
+                materials.insert(instance.prototype);
             }
         }
         let model_batches = models
@@ -250,8 +324,10 @@ impl TreeInstances {
                 index,
                 prototype,
                 transform,
-                lod: Lod::Culled,
+                spawned: Spawned::default(),
                 entity: None,
+                model: None,
+                impostor: None,
             });
             cell.checked = None;
         }
@@ -283,9 +359,9 @@ impl TreeInstances {
     }
 }
 
-/// How far past a switch, as a share of its distance, an instance may be before it switches:
-/// a far instance is worked out again only once the camera has moved this share of its
-/// distance, or as far as its nearest switch.
+/// How far past a bound, as a share of its distance, an instance may be before what it has
+/// spawned follows: a far instance is worked out again only once the camera has moved this share
+/// of its distance, or as far as its nearest bound.
 pub(crate) const LOD_TOLERANCE: f32 = 0.01;
 
 #[derive(Default)]
@@ -294,10 +370,10 @@ pub(crate) struct LodState {
     enabled: bool,
 }
 
-/// Work out the classes of the instances whose class may have changed, when something they
-/// depend on has changed, and change what those whose class changed draw. At most `SPAWN_BUDGET`
-/// instances that drew nothing start to draw in one pass, the nearest to the camera first; the
-/// others wait for the next frame's pass.
+/// Work out what the instances have spawned whose distance may have crossed a bound, when
+/// something they depend on has changed, and spawn or drop their children to match. At most
+/// `SPAWN_BUDGET` instances that drew nothing start to draw in one pass, the nearest to the
+/// camera first; the others wait for the next frame's pass.
 pub(crate) fn update_lods(
     mut commands: Commands,
     mut instances: ResMut<TreeInstances>,
@@ -332,19 +408,8 @@ pub(crate) fn update_lods(
     instances.passes += 1;
     let TreeInstances { cells, changed, .. } = &mut *instances;
 
-    // the distances at which each prototype at scale 1 leaves its model, and draws nothing
-    let switch = switch_distance;
-    let switches: [(f32, f32); 8] = std::array::from_fn(|prototype| {
-        let lod = &PROTOTYPES[prototype].lod;
-        let mesh = switch(prototype, lod.mesh);
-        let far = match lod.impostor {
-            Some(impostor) if enabled.0 => switch(prototype, impostor),
-            _ => mesh,
-        };
-        (mesh, far)
-    });
-
-    // instances that drew nothing and now draw: their horizontal distance, cell, index and class
+    // instances that drew nothing and now draw: their horizontal distance, cell, index and what
+    // they spawn
     let mut spawns = Vec::new();
     for (key, cell) in cells.iter_mut() {
         if let Some((at, slack)) = cell.checked {
@@ -358,26 +423,24 @@ pub(crate) fn update_lods(
             let scale = instance.transform.scale.y;
             let reference = instance.transform.transform_point(prototype.lod.reference);
             let distance = reference.distance(position);
-            let (mesh, far) = switches[instance.prototype];
-            let nearest = (distance - mesh * scale)
-                .abs()
-                .min((distance - far * scale).abs());
+            let (mesh, far) = range_ends(instance.prototype, scale, enabled.0);
+            let (model, impostor) = spawn_bounds(mesh, far);
+            let nearest = [model, impostor.0, impostor.1]
+                .into_iter()
+                .map(|bound| (distance - bound).abs())
+                .fold(f32::INFINITY, f32::min);
             slack = slack.min(nearest.max(distance * LOD_TOLERANCE));
-            let height = screen_height(instance.prototype, scale, distance);
-            let mut lod = lod_for(instance.prototype, height);
-            if lod == Lod::Impostor && !enabled.0 {
-                lod = Lod::Culled;
-            }
-            if lod == instance.lod {
+            let spawned = spawned_at(instance.prototype, scale, distance, enabled.0);
+            if spawned == instance.spawned {
                 continue;
             }
-            if instance.entity.is_none() && lod != Lod::Culled {
+            if instance.entity.is_none() && spawned.any() {
                 let horizontal = instance.transform.translation.xz().distance(position.xz());
-                spawns.push((horizontal, *key, index, lod));
+                spawns.push((horizontal, *key, index, spawned));
                 continue;
             }
-            instance.lod = lod;
-            switch_lod(&mut commands, instance, &draw, &assets, &surface);
+            instance.spawned = spawned;
+            spawn(&mut commands, instance, &draw, &assets, &surface);
         }
         // whatever the slack, the camera moves a step before anything is worked out again
         cell.checked = Some((position, slack.max(LOD_STEP)));
@@ -385,10 +448,10 @@ pub(crate) fn update_lods(
 
     spawns.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let later = spawns.split_off(spawns.len().min(SPAWN_BUDGET));
-    for (_, key, index, lod) in spawns {
+    for (_, key, index, spawned) in spawns {
         let instance = &mut cells.get_mut(&key).unwrap().instances[index];
-        instance.lod = lod;
-        switch_lod(&mut commands, instance, &draw, &assets, &surface);
+        instance.spawned = spawned;
+        spawn(&mut commands, instance, &draw, &assets, &surface);
     }
     // cells with instances still to draw are worked out again in the next frame
     for (_, key, _, _) in &later {
@@ -397,8 +460,9 @@ pub(crate) fn update_lods(
     *changed = !later.is_empty();
 }
 
-/// Change what an instance draws to its class.
-fn switch_lod(
+/// Spawn or drop an instance's entity and its children to match what it has spawned. A child
+/// that stays is left alone, so a model does not respawn as its impostor comes or goes.
+fn spawn(
     commands: &mut Commands,
     instance: &mut Instance,
     draw: &ImpostorDraw,
@@ -406,18 +470,15 @@ fn switch_lod(
     surface: &TerrainSurface,
 ) {
     let prototype = &PROTOTYPES[instance.prototype];
-    let entity = match (instance.entity, instance.lod) {
-        (Some(entity), Lod::Culled) => {
+    let entity = match (instance.entity, instance.spawned.any()) {
+        (Some(entity), false) => {
             commands.entity(entity).despawn();
-            instance.entity = None;
+            (instance.entity, instance.model, instance.impostor) = (None, None, None);
             return;
         }
-        (None, Lod::Culled) => return,
-        (Some(entity), _) => {
-            commands.entity(entity).despawn_related::<Children>();
-            entity
-        }
-        (None, _) => {
+        (None, false) => return,
+        (Some(entity), true) => entity,
+        (None, true) => {
             let translation = &mut instance.transform.translation;
             translation.y = surface.height(translation.x, -translation.z);
             let mut root = commands.spawn((
@@ -441,24 +502,44 @@ fn switch_lod(
             entity
         }
     };
-    if instance.lod == Lod::Mesh {
-        commands
-            .entity(entity)
-            .with_child(SceneRoot(assets.scenes[instance.prototype].clone()));
-    } else {
-        let scale = instance.transform.scale.y;
-        let (step, transform) = impostor_transform(instance.prototype, scale);
-        let material = draw.materials[instance.prototype]
-            .get(step)
-            .cloned()
-            .unwrap_or_default();
-        // boimp's impostor shader has no shadow pass, and the scene impostors receive none either
-        commands.entity(entity).with_child((
-            Mesh3d(draw.cube.clone()),
-            MeshMaterial3d(material),
-            transform,
-            NotShadowCaster,
-            NotShadowReceiver,
-        ));
+    let scale = instance.transform.scale.y;
+    match (instance.spawned.model, instance.model) {
+        (true, None) => {
+            let model = commands.spawn((
+                SceneRoot(assets.scenes[instance.prototype].clone()),
+                ModelRange(model_range(instance.prototype, scale)),
+                ChildOf(entity),
+            ));
+            instance.model = Some(model.id());
+        }
+        (false, Some(model)) => {
+            commands.entity(model).despawn();
+            instance.model = None;
+        }
+        _ => {}
+    }
+    match (instance.spawned.impostor, instance.impostor) {
+        (true, None) => {
+            let material = draw.materials[instance.prototype]
+                .clone()
+                .unwrap_or_default();
+            // the impostor's shader has no shadow pass, and the scene impostors receive none
+            // either
+            let impostor = commands.spawn((
+                Mesh3d(draw.cube.clone()),
+                MeshMaterial3d(material),
+                impostor_transform(instance.prototype),
+                impostor_range(instance.prototype, scale),
+                NotShadowCaster,
+                NotShadowReceiver,
+                ChildOf(entity),
+            ));
+            instance.impostor = Some(impostor.id());
+        }
+        (false, Some(impostor)) => {
+            commands.entity(impostor).despawn();
+            instance.impostor = None;
+        }
+        _ => {}
     }
 }

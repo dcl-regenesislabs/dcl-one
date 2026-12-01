@@ -1,83 +1,201 @@
-// Fragment stage of the landscape's tree and bush impostors: boimp's impostor fragment, cut out
-// at half coverage and drawn in the main pass only (no depth prepass, no shadows), so the depth
-// check below meets the scene's depth and never the impostor's own box.
+// Fragment stage of the landscape's tree and bush impostors. The impostor draws on the box of
+// its model's bounds: it blends the three baked views nearest the camera's, each read where the
+// view ray meets that view's surface, cuts the result out at half coverage, lights it like the
+// model and writes the surface's own depth. Main pass only (no depth prepass, no shadows).
 #import bevy_pbr::{
-    forward_io::FragmentOutput,
-    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
-    pbr_types::{STANDARD_MATERIAL_FLAGS_UNLIT_BIT, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
-    view_transformations::{direction_view_to_world, position_view_to_world, position_world_to_clip},
+    forward_io::VertexOutput,
+    mesh_bindings::mesh,
+    mesh_functions,
+    mesh_view_bindings::{lights, view},
+    pbr_functions,
+    pbr_types::{pbr_input_new, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT},
+    view_transformations::position_world_to_clip,
 }
-#import boimp::shared::{ImposterVertexOut, unpack_pbrinput, weighted_props}
-#import boimp::bindings::{imposter_data, sample_positions_from_camera_dir, sample_uvs_unbounded, sample_tile_material}
+
+#ifdef ENVIRONMENT_MAP
+#import bevy_pbr::{ambient, clustered_forward::ClusterableObjectIndexRanges, environment_map, lighting}
+#import "embedded://shaders/sky_envmap_lookup.wgsl"::{sky_envmap_input, sky_envmap_level, sky_envmap_light}
+
+// the ambient light of the models (soft_shadows.wgsl): the sky envmaps are the only ambient
+// light, and the sky reflections are levelled towards the flat ambient light
+override fn environment_map::compute_radiances(input: lighting::LayerLightingInput, clusterable_object_index_ranges: ptr<function, ClusterableObjectIndexRanges>, world_position: vec3<f32>, found_diffuse_indirect: bool) -> environment_map::EnvironmentMapRadiances {
+    let upper = sky_envmap_input(input);
+    let radiances = environment_map::compute_radiances(upper, clusterable_object_index_ranges, world_position, found_diffuse_indirect);
+    return sky_envmap_level(radiances, input, upper, lights.ambient_color);
+}
+
+override fn environment_map::environment_map_light(input: ptr<function, lighting::LightingInput>, clusterable_object_index_ranges: ptr<function, ClusterableObjectIndexRanges>, found_diffuse_indirect: bool) -> environment_map::EnvironmentMapLight {
+    return sky_envmap_light(input, clusterable_object_index_ranges, found_diffuse_indirect);
+}
+
+override fn ambient::ambient_light(world_position: vec4<f32>, world_normal: vec3<f32>, V: vec3<f32>, NdotV: f32, diffuse_color: vec3<f32>, specular_color: vec3<f32>, perceptual_roughness: f32, occlusion: vec3<f32>) -> vec3<f32> {
+    return vec3(0.0);
+}
+#endif
 
 const CUTOFF: f32 = 0.5;
 
+struct TreeImpostorData {
+    // the views along a side of the grid, in x; in y, the radius of the sphere they frame over
+    // the half diagonal of the box
+    grid: vec4<f32>,
+}
+
+@group(2) @binding(0) var<uniform> impostor: TreeImpostorData;
+// sRGB base colour premultiplied by coverage, and coverage
+@group(2) @binding(1) var colour_texture: texture_2d<f32>;
+@group(2) @binding(2) var atlas_sampler: sampler;
+// the normal premultiplied by coverage (0.5 is none), and the depth along the view
+@group(2) @binding(3) var normal_depth_texture: texture_2d<f32>;
+
+struct ImpostorOutput {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+
+// Where a direction (upwards or level) falls on the grid, in cells: the grid folds the upper
+// hemisphere into a square, the zenith at its centre and the horizon along its edges
+// (impostor.rs has the same mapping).
+fn grid_position(direction: vec3<f32>, grid: f32) -> vec2<f32> {
+    let t = direction.xz / (abs(direction.x) + abs(direction.y) + abs(direction.z));
+    return (vec2(t.x + t.y, t.x - t.y) * 0.5 + 0.5) * (grid - 1.0);
+}
+
+// The direction from the model to the camera of the view at a cell.
+fn view_direction(cell: vec2<f32>, grid: f32) -> vec3<f32> {
+    let e = cell / (grid - 1.0) * 2.0 - 1.0;
+    let t = vec2(e.x + e.y, e.x - e.y) * 0.5;
+    return normalize(vec3(t.x, 1.0 - abs(t.x) - abs(t.y), t.y));
+}
+
+// A view's tile in the atlas, read no nearer its edge than `margin`.
+fn tile_uv(uv: vec2<f32>, cell: vec2<f32>, grid: f32, margin: f32) -> vec2<f32> {
+    return (cell + clamp(uv, vec2(margin), vec2(1.0 - margin))) / grid;
+}
+
+struct ViewSample {
+    // base colour premultiplied by coverage, and coverage
+    colour: vec4<f32>,
+    // normal in the model's space, premultiplied by coverage
+    normal: vec3<f32>,
+    // depth along the view in radii from the centre, premultiplied by coverage
+    depth: f32,
+}
+
+// What the view at `cell` shows along the ray from `origin` (both in the model's space, in
+// metres from its centre).
+fn sample_view(cell: vec2<f32>, grid: f32, origin: vec3<f32>, ray: vec3<f32>, radius: f32, lod: f32, margin: f32) -> ViewSample {
+    let direction = view_direction(cell, grid);
+    let hint = select(vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, -1.0), abs(direction.y) > 0.9999);
+    let right = normalize(cross(hint, direction));
+    let up = cross(direction, right);
+    // the ray runs against the view's direction
+    let towards = min(dot(ray, direction), -0.05);
+    let height = dot(origin, direction);
+    // where the ray meets the plane through the centre, which the view was taken onto
+    let on_plane = origin + ray * (-height / towards);
+    let plane_uv = vec2(dot(on_plane, right), -dot(on_plane, up)) / (2.0 * radius) + 0.5;
+    let depth = textureSampleLevel(normal_depth_texture, atlas_sampler, tile_uv(plane_uv, cell, grid, margin), lod).a * 2.0 - 1.0;
+    // then where it meets the plane at the depth the view holds there
+    let on_surface = origin + ray * ((depth * radius - height) / towards);
+    let uv = vec2(dot(on_surface, right), -dot(on_surface, up)) / (2.0 * radius) + 0.5;
+    let at = tile_uv(uv, cell, grid, margin);
+    let colour = textureSampleLevel(colour_texture, atlas_sampler, at, lod);
+    let normal_depth = textureSampleLevel(normal_depth_texture, atlas_sampler, at, lod);
+
+    var out: ViewSample;
+    if all(uv >= vec2(0.0)) && all(uv <= vec2(1.0)) {
+        out.colour = colour;
+        out.normal = normal_depth.rgb * 2.0 - 1.0;
+        out.depth = (normal_depth.a * 2.0 - 1.0) * colour.a;
+    }
+    return out;
+}
+
 @fragment
-fn fragment(in: ImposterVertexOut) -> FragmentOutput {
-    var out: FragmentOutput;
+fn fragment(in: VertexOutput) -> ImpostorOutput {
+#ifdef VISIBILITY_RANGE_DITHER
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+#endif
 
-    let inv_rot = mat3x3(
-        in.inverse_rotation_0c,
-        in.inverse_rotation_1c,
-        in.inverse_rotation_2c,
+    // the box is the model's bounds: its centre, its turn and its size are the model's
+    let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+    let centre = world_from_local[3].xyz;
+    let size = vec3(
+        length(world_from_local[0].xyz),
+        length(world_from_local[1].xyz),
+        length(world_from_local[2].xyz),
     );
+    let rotation = mat3x3(
+        world_from_local[0].xyz / size.x,
+        world_from_local[1].xyz / size.y,
+        world_from_local[2].xyz / size.z,
+    );
+    // the views frame a sphere about the box's centre
+    let radius = 0.5 * length(size) * impostor.grid.y;
 
-    let camera_world_position = position_view_to_world(vec3<f32>(0.0));
+    // into the model's space: `v * rotation` turns `v` back by the model's turn
 #ifdef VIEW_PROJECTION_ORTHOGRAPHIC
-    let back_vec = direction_view_to_world(vec3<f32>(0.0, 0.0, 1.0));
+    let world_ray = -normalize(view.world_from_view[2].xyz);
+    let origin = (in.world_position.xyz - centre) * rotation;
+    let ray = world_ray * rotation;
+    let to_camera = -ray;
+    // a pixel's width in metres
+    let pixel = 2.0 / (view.clip_from_view[1][1] * view.viewport.w);
 #else
-    let back_vec = camera_world_position - in.world_position;
+    let world_ray = normalize(in.world_position.xyz - view.world_position);
+    let origin = (view.world_position - centre) * rotation;
+    let ray = world_ray * rotation;
+    let to_camera = normalize(origin);
+    let pixel = distance(in.world_position.xyz, view.world_position) * 2.0
+        / (view.clip_from_view[1][1] * view.viewport.w);
 #endif
-    // the grid covers no view from below the horizon: hold the horizon's
-#ifdef GRID_HEMISPHERICAL
-    let back = normalize(vec3<f32>(back_vec.x, max(back_vec.y, 0.0), back_vec.z));
-#else
-    let back = normalize(back_vec);
-#endif
+    // the grid holds no view from below the horizon: hold the horizon's
+    let level = normalize(vec3(to_camera.x, max(to_camera.y, 0.0), to_camera.z) + vec3(0.0, 1e-4, 0.0));
 
-    // every texel read happens here, before any branch
-    let samples = sample_positions_from_camera_dir(back * inv_rot);
-    let uv_a = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[0], in.content_half_extent);
-    let uv_b = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[1], in.content_half_extent);
-    let props_a = sample_tile_material(uv_a, samples.tile_indices[0], vec2(0.0));
-    let props_b = sample_tile_material(uv_b, samples.tile_indices[1], vec2(0.0));
-#ifndef GRID_HORIZONTAL
-    let uv_c = sample_uvs_unbounded(in.base_world_position, in.world_position, inv_rot, samples.tile_indices[2], in.content_half_extent);
-    let props_c = sample_tile_material(uv_c, samples.tile_indices[2], vec2(0.0));
-#endif
+    // the mip whose texels are a pixel wide, down to tiles of 8 texels
+    let grid = impostor.grid.x;
+    let tile = f32(textureDimensions(colour_texture).x) / grid;
+    let lod = clamp(log2(pixel * tile / (2.0 * radius)), 0.0, log2(tile) - 3.0);
+    let margin = 0.5 * exp2(ceil(lod)) / tile;
 
-    let weights = samples.tile_weights;
-    let props_ab = weighted_props(props_a, props_b, weights.x / max(weights.x + weights.y, 0.0001));
-#ifndef GRID_HORIZONTAL
-    let props = weighted_props(props_ab, props_c, (weights.x + weights.y) / (weights.x + weights.y + weights.z));
-#else
-    let props = props_ab;
-#endif
+    // the three views around the camera's direction, and their shares
+    let position = grid_position(level, grid);
+    let cell = min(floor(position), vec2(grid - 2.0));
+    let f = position - cell;
+    let second = cell + select(vec2(0.0, 1.0), vec2(1.0, 0.0), f.x > f.y);
+    let weights = vec3(1.0 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
+    let a = sample_view(cell, grid, origin, ray, radius, lod, margin);
+    let b = sample_view(second, grid, origin, ray, radius, lod, margin);
+    let c = sample_view(cell + 1.0, grid, origin, ray, radius, lod, margin);
 
-    if props.rgba.a < CUTOFF {
+    let colour = a.colour * weights.x + b.colour * weights.y + c.colour * weights.z;
+    if colour.a < CUTOFF {
         discard;
     }
+    let normal = a.normal * weights.x + b.normal * weights.y + c.normal * weights.z;
+    let depth = (a.depth * weights.x + b.depth * weights.y + c.depth * weights.z) / colour.a;
 
-#ifdef DEPTH_PREPASS
-    // the stored depth is the surface's offset from the impostor's centre along the view
-    let existing_depth_ndc = bevy_pbr::prepass_utils::prepass_depth(in.position, 0u);
-    let surface_ndc = position_world_to_clip(in.base_world_position + back * props.depth * imposter_data.center_and_scale.w);
-    if surface_ndc.z / surface_ndc.w < existing_depth_ndc {
-        discard;
-    }
-#endif
+    // the surface: where the ray meets the blended depth
+    let on_surface = origin + ray * ((depth * radius - dot(origin, level)) / min(dot(ray, level), -0.05));
+    let world_surface = centre + rotation * on_surface;
+    let clip = position_world_to_clip(world_surface);
 
-    var pbr_input = unpack_pbrinput(props, in.position);
-    pbr_input.N = inv_rot * normalize(pbr_input.N);
+    var pbr_input = pbr_input_new();
+    pbr_input.material.base_color = vec4(colour.rgb / colour.a, 1.0);
+    pbr_input.material.perceptual_roughness = 1.0;
+    pbr_input.frag_coord = in.position;
+    pbr_input.world_position = vec4(world_surface, 1.0);
+    pbr_input.N = rotation * normalize(normal + level * 1e-4);
     pbr_input.world_normal = pbr_input.N;
-    pbr_input.material.base_color.a = 1.0;
+    pbr_input.is_orthographic = view.clip_from_view[3].w == 1.0;
+    pbr_input.V = pbr_functions::calculate_view(pbr_input.world_position, pbr_input.is_orthographic);
+    pbr_input.flags = mesh[in.instance_index].flags;
 
-    if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
-        out.color = apply_pbr_lighting(pbr_input);
-    } else {
-        out.color = pbr_input.material.base_color;
-    }
+    var out: ImpostorOutput;
+    out.color = pbr_functions::apply_pbr_lighting(pbr_input);
     pbr_input.material.flags |= STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
-    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    out.color = pbr_functions::main_pass_post_lighting_processing(pbr_input, out.color);
+    out.depth = clip.z / clip.w;
     return out;
 }

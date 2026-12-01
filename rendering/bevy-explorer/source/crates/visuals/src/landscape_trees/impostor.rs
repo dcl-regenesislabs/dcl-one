@@ -1,74 +1,90 @@
-//! The material the landscape's impostors draw with: boimp's impostor, with its bindings and its
-//! vertex stage, drawn cut out in the main pass only.
+//! The landscape's impostors: a tree or bush photographed from a grid of directions over the upper
+//! hemisphere into two atlases, and the material that draws them.
 //!
-//! boimp's own material is blended: drawn in the depth prepass, an impostor writes its box's front
-//! face there, and its fragment stage then hides it behind that depth. Kept out of the prepass,
-//! the impostor's depth check meets the scene's depth only, so it can be cut out and drawn in
-//! the binned opaque passes, where instances sharing a material batch into one draw. Ambient
-//! occlusion, which reads the prepass, sees what stands behind an impostor; depth of field reads
-//! the main pass's depth, where an impostor leaves its box's nearest face.
+//! The colour atlas holds each view's base colour, premultiplied by its coverage in alpha; the
+//! other holds the surface normal, premultiplied the same way, and in alpha the surface's depth
+//! along the view. Both are plain 8 bit textures with mips, read with the sampler's own filter,
+//! so an impostor keeps its model's colours and thin parts up close to where it takes over.
+//!
+//! An impostor draws on the box of its model's bounds, in the main pass only: it blends the three
+//! views nearest the camera's, each shifted by its depth, lights the result like the model and
+//! writes the surface's own depth, so it meets the scene's depth where the model would.
 
 use bevy::{
-    pbr::{MaterialPipeline, MaterialPipelineKey},
+    image::{ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
     prelude::*,
-    render::{
-        mesh::MeshVertexBufferLayoutRef,
-        render_resource::{
-            AsBindGroup, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
-        },
-    },
+    render::render_resource::{AsBindGroup, ShaderRef},
 };
-use boimp::{
-    oct_coords::GRID_MASK,
-    render::{
-        INDEXED_FLAG, INDEXED_V2_FLAG, RENDER_MULTISAMPLE_FLAG, V2_HAS_HIGH_BYTE_FLAG,
-        V2_HAS_HIGH_NIBBLE_FLAG, V2_IDX10S_FLAG, V2_V3_FLAG, VERTEX_HANDLE,
-    },
-    GridMode, Imposter, ImposterData,
-};
+
+use super::prototypes::PROTOTYPES;
 
 /// Texels covered less than this are cut out (the impostor shader's `CUTOFF`).
 pub(crate) const IMPOSTOR_CUTOFF: f32 = 0.5;
 
-/// An impostor as boimp loads it, with the same bindings.
+/// Views along each side of the grid.
+pub(crate) const GRID_SIZE: u32 = 8;
+
+/// The direction from the model to the camera of the view at `cell` of a `grid` by `grid` grid:
+/// the grid folds the upper hemisphere into a square, the zenith at its centre and the horizon
+/// along its edges. `landscape_tree_impostor.wgsl` has the same mapping.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) fn view_direction(cell: UVec2, grid: u32) -> Vec3 {
+    let e = cell.as_vec2() / (grid - 1) as f32 * 2.0 - 1.0;
+    let t = Vec2::new(e.x + e.y, e.x - e.y) * 0.5;
+    Vec3::new(t.x, 1.0 - t.x.abs() - t.y.abs(), t.y).normalize()
+}
+
+/// Where `direction` (upwards or level) falls on the grid, in cells: the inverse of
+/// [`view_direction`].
+#[cfg(test)]
+pub(crate) fn grid_position(direction: Vec3, grid: u32) -> Vec2 {
+    let t = direction.xz() / (direction.x.abs() + direction.y.abs() + direction.z.abs());
+    (Vec2::new(t.x + t.y, t.x - t.y) * 0.5 + 0.5) * (grid - 1) as f32
+}
+
+/// The image axes of the view from `direction`: to the right and up, as a camera there looking
+/// back at the model holds them.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) fn view_axes(direction: Vec3) -> (Vec3, Vec3) {
+    let right = view_up_hint(direction).cross(direction).normalize();
+    (right, direction.cross(right))
+}
+
+/// The up a camera looking along `-direction` is given: the world's, or north for a view from
+/// straight above.
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(crate) fn view_up_hint(direction: Vec3) -> Vec3 {
+    if direction.y.abs() > 0.9999 {
+        Vec3::NEG_Z
+    } else {
+        Vec3::Y
+    }
+}
+
+/// The radius of the sphere a prototype's views frame, in metres at scale 1: its model's reach
+/// and a margin, which keeps the model off its tiles' edges.
+pub(crate) fn frame_radius(prototype: usize) -> f32 {
+    PROTOTYPES[prototype].reach * 1.04
+}
+
+/// An impostor's two atlases, of [`GRID_SIZE`] views a side.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(TreeImpostorKey)]
 pub(crate) struct TreeImpostor {
+    /// The views along a side of the grid, in x; in y, the radius of the sphere they frame over
+    /// the half diagonal of the model's bounds, the box the impostor draws on.
     #[uniform(0)]
-    pub data: ImposterData,
-    #[texture(1, dimension = "2d", sample_type = "u_int")]
-    pub pixels: Handle<Image>,
-    #[texture(2, dimension = "2d", sample_type = "u_int")]
-    pub indices: Handle<Image>,
-    #[texture(3, dimension = "2d", sample_type = "u_int")]
-    pub indices_hi: Handle<Image>,
-    #[texture(4, dimension = "2d", sample_type = "u_int")]
-    pub depth_palette: Handle<Image>,
+    pub grid: Vec4,
+    /// sRGB base colour premultiplied by coverage, and coverage.
+    #[texture(1)]
+    #[sampler(2)]
+    pub colour: Handle<Image>,
+    /// The normal in the model's space premultiplied by coverage (0.5 is none), and the surface's
+    /// depth along the view, from the far side of the model's sphere (0) to the near side (1).
+    #[texture(3)]
+    pub normal_depth: Handle<Image>,
 }
 
-impl From<&Imposter> for TreeImpostor {
-    fn from(imposter: &Imposter) -> Self {
-        Self {
-            data: imposter.data,
-            pixels: imposter.pixels.clone(),
-            indices: imposter.indices.clone(),
-            indices_hi: imposter.indices_hi.clone(),
-            depth_palette: imposter.depth_palette.clone(),
-        }
-    }
-}
-
-/// The stored format and grid of an impostor, which pick its shader variant.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(crate) struct TreeImpostorKey(u32);
-
-impl From<&TreeImpostor> for TreeImpostorKey {
-    fn from(impostor: &TreeImpostor) -> Self {
-        Self(impostor.data.flags)
-    }
-}
-
-/// The main pass only: no depth prepass and no shadows (boimp's stage has no shadow pass).
+/// The main pass only: no depth prepass and no shadows.
 pub(crate) fn tree_impostor_plugin() -> MaterialPlugin<TreeImpostor> {
     MaterialPlugin {
         prepass_enabled: false,
@@ -78,10 +94,6 @@ pub(crate) fn tree_impostor_plugin() -> MaterialPlugin<TreeImpostor> {
 }
 
 impl Material for TreeImpostor {
-    fn vertex_shader() -> ShaderRef {
-        VERTEX_HANDLE.into()
-    }
-
     fn fragment_shader() -> ShaderRef {
         super::tree_impostor_shader()
     }
@@ -89,48 +101,43 @@ impl Material for TreeImpostor {
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Mask(IMPOSTOR_CUTOFF)
     }
+}
 
-    /// boimp's variants: its grid, and the format the impostor is stored in.
-    fn specialize(
-        _: &MaterialPipeline<Self>,
-        descriptor: &mut RenderPipelineDescriptor,
-        _: &MeshVertexBufferLayoutRef,
-        key: MaterialPipelineKey<Self>,
-    ) -> Result<(), SpecializedMeshPipelineError> {
-        let flags = key.bind_group_data.0;
-        let grid = match flags & GRID_MASK {
-            mode if mode == GridMode::Hemispherical.as_flags() => "GRID_HEMISPHERICAL",
-            mode if mode == GridMode::Spherical.as_flags() => "GRID_SPHERICAL",
-            _ => "GRID_HORIZONTAL",
-        };
-        let mut defs = vec![grid];
-        if flags & RENDER_MULTISAMPLE_FLAG != 0 {
-            defs.push("MATERIAL_MULTISAMPLE");
+impl TreeImpostor {
+    pub(crate) fn new(
+        prototype: usize,
+        colour: Handle<Image>,
+        normal_depth: Handle<Image>,
+    ) -> Self {
+        let half_diagonal = (PROTOTYPES[prototype].size() * 0.5).length();
+        Self {
+            grid: Vec4::new(
+                GRID_SIZE as f32,
+                frame_radius(prototype) / half_diagonal,
+                0.0,
+                0.0,
+            ),
+            colour,
+            normal_depth,
         }
-        if flags & INDEXED_FLAG != 0 {
-            defs.push("INDEXED_PIXELS");
-        }
-        if flags & INDEXED_V2_FLAG != 0 {
-            defs.push("INDEXED_V2");
-            if flags & V2_V3_FLAG != 0 {
-                defs.push("INDEXED_V3");
-                if flags & V2_HAS_HIGH_NIBBLE_FLAG != 0 {
-                    defs.push("INDEXED_V3_12");
-                }
-            } else if flags & V2_IDX10S_FLAG != 0 {
-                defs.push("INDEXED_V2_10S");
-            } else if flags & V2_HAS_HIGH_NIBBLE_FLAG != 0 {
-                defs.push("INDEXED_V2_12");
-            } else if flags & V2_HAS_HIGH_BYTE_FLAG != 0 {
-                defs.push("INDEXED_V2_14");
-            }
-        }
-        descriptor.vertex.shader_defs.push(grid.into());
-        if let Some(fragment) = descriptor.fragment.as_mut() {
-            fragment
-                .shader_defs
-                .extend(defs.into_iter().map(Into::into));
-        }
-        Ok(())
     }
+}
+
+/// How an atlas loads: filtered between its texels and its mips, never wrapped. `srgb` for the
+/// colour atlas.
+pub(crate) fn atlas_settings(srgb: bool) -> impl Fn(&mut ImageLoaderSettings) + Send + Sync {
+    move |settings| {
+        settings.is_srgb = srgb;
+        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            mag_filter: ImageFilterMode::Linear,
+            min_filter: ImageFilterMode::Linear,
+            mipmap_filter: ImageFilterMode::Linear,
+            ..default()
+        });
+    }
+}
+
+/// The colour atlas's file name for a model, and the normal and depth atlas's.
+pub(crate) fn atlas_files(asset: &str) -> [String; 2] {
+    [format!("{asset}.colour.png"), format!("{asset}.normal.png")]
 }

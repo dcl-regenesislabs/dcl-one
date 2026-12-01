@@ -552,7 +552,8 @@ State, in every build:
 - `/landscape [ground|trees|grass|impostors] [true|false]`: the landscape layers as JSON:
   `ground`, `trees` and `grass` (each layer's toggle; `grass` covers the grass, flowers and
   reeds), `treeCount` (the trees, bushes and stones drawing a model or an impostor), `treeLods`
-  (those in range by what they draw: model, impostor, nothing), `grassParcels` (empty parcels
+  (those in range by what they draw: model, with its impostor while one fades into the other,
+  impostor alone, nothing), `grassParcels` (empty parcels
   carrying grass), `grassTufts` (grass tufts in their meshes), `loadDistance` (the scene load
   distance), `landscapeDistance` (how far the landscape reaches, in m), `treeWind` (whether the
   landscape sways, as `/tree_wind` sets it), `impostors` (whether distant trees and bushes draw
@@ -562,9 +563,10 @@ State, in every build:
   shows or hides that layer, or switches the impostors, in preview mode only. The debug panel's
   "Landscape" section binds it.
 - `/bake_landscape_impostors <out_dir>` (native, outside preview mode): bakes the trees' and
-  bushes' impostors into `<out_dir>/<model>.boimp`, as the embedded ones were made, replacing
-  the old files, and answers with the files written, or fails if one was not written or the bake
-  took over 300 s. The trees hold still while it runs.
+  bushes' impostors into `<out_dir>/<model>.colour.png` and `<out_dir>/<model>.normal.png`, as
+  the embedded ones were made, replacing the old files, and answers with the files written, or
+  fails if one was not written, the views changed while they were taken or the bake took over
+  300 s. The trees hold still while it runs.
 - `/media_state`: the loaded video players and audio streams as JSON, the Media player debug
   section's reading. On the web each row also carries the source's reopen state:
   `retryAttempt` (reopens since its last 5 s of playback), `retryFailures` (failures since the

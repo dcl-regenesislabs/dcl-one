@@ -17,17 +17,21 @@ use bevy::{
     window::ExitCondition,
     winit::WinitPlugin,
 };
-use boimp::{
-    asset_loader::ImposterLoader, bake::ImposterBakeMaterialPlugin, Imposter, ImposterBakePlugin,
-};
 
 use super::{
-    bake::{bake_radius, baked_prototypes, check_written, ImpostorBake, Stage, TILE_SIZE},
-    impostor::{tree_impostor_plugin, TreeImpostor},
+    bake::{
+        add_bake_systems, baked_prototypes, check_written, colour_tile, normal_tile, tile_size,
+        ImpostorBake, Stage,
+    },
+    impostor::{
+        atlas_files, frame_radius, grid_position, tree_impostor_plugin, view_axes, view_direction,
+        TreeImpostor, GRID_SIZE,
+    },
     layout::{TreeLayout, TreeLayouts},
     lod::{
-        impostor_step_scale, impostor_transform, lod_for, screen_height, switch_distance,
-        ImpostorDraw, ImpostorsEnabled, Lod, IMPOSTOR_SCALES,
+        impostor_range, impostor_transform, lod_for, model_range, range_ends, screen_height,
+        spawned_at, switch_distance, ImpostorDraw, ImpostorsEnabled, Lod, ModelRange, Spawned,
+        FADE,
     },
     material::{StoneMaterial, TreeMaterial},
     prototypes::PROTOTYPES,
@@ -96,24 +100,134 @@ fn screen_height_follows_the_view() {
     assert!((screen_height(5, 2.0, 200.0) - screen_height(5, 1.0, 100.0)).abs() < 1e-6);
 }
 
-/// An impostor scale step is never more than half a step from the instance's scale.
+/// The grid's views look down on the model or level with it, each cell's direction falls back on
+/// its cell, and a view's image axes are those of a camera there with the world's up.
 #[test]
-fn impostor_scale_steps_cover_the_range() {
-    for prototype in baked_prototypes() {
-        let (low, high) = PROTOTYPES[prototype].scale_y;
-        let half_step = (high - low) / (IMPOSTOR_SCALES - 1) as f32 * 0.5;
-        assert_eq!(impostor_step_scale(prototype, 0), low);
-        assert_eq!(impostor_step_scale(prototype, IMPOSTOR_SCALES - 1), high);
-        for byte in 0..=255u8 {
-            let scale = low + (high - low) * f32::from(byte) / 255.0;
-            let (step, transform) = impostor_transform(prototype, scale);
-            let stepped = impostor_step_scale(prototype, step);
-            assert!((stepped - scale).abs() <= half_step + 1e-6);
-            // the box is the model's bounds at the step's scale
-            let size = PROTOTYPES[prototype].size();
-            assert!((transform.scale * scale).abs_diff_eq(size * stepped, 1e-4));
+fn view_grid_covers_the_upper_hemisphere() {
+    for y in 0..GRID_SIZE {
+        for x in 0..GRID_SIZE {
+            let cell = UVec2::new(x, y);
+            let direction = view_direction(cell, GRID_SIZE);
+            assert!((direction.length() - 1.0).abs() < 1e-5);
+            assert!(direction.y > -1e-6, "{cell}: {direction}");
+            let edge = x == 0 || y == 0 || x == GRID_SIZE - 1 || y == GRID_SIZE - 1;
+            assert_eq!(
+                direction.y.abs() < 1e-5,
+                edge,
+                "{cell}: level on the edge only"
+            );
+            assert!(grid_position(direction, GRID_SIZE).abs_diff_eq(cell.as_vec2(), 1e-4));
+            let (right, up) = view_axes(direction);
+            assert!(right.dot(direction).abs() < 1e-5 && up.dot(direction).abs() < 1e-5);
+            assert!(
+                right.y.abs() < 1e-5 && up.y > 0.0,
+                "{cell}: the image stands upright"
+            );
+            let camera = Transform::default().looking_to(-direction, Vec3::Y);
+            assert!(camera.right().abs_diff_eq(right, 1e-4));
+            assert!(camera.up().abs_diff_eq(up, 1e-4));
         }
     }
+}
+
+/// The impostor draws on the box of its model's bounds.
+#[test]
+fn impostor_box_is_the_models_bounds() {
+    for prototype in baked_prototypes() {
+        let transform = impostor_transform(prototype);
+        assert_eq!(transform.scale, PROTOTYPES[prototype].size());
+        assert_eq!(transform.translation, PROTOTYPES[prototype].centre());
+        // the views frame a sphere inside the one around it, by the share its material holds
+        let half_diagonal = (transform.scale * 0.5).length();
+        assert!(frame_radius(prototype) < half_diagonal);
+        let material = TreeImpostor::new(prototype, default(), default());
+        assert!((material.grid.y * half_diagonal - frame_radius(prototype)).abs() < 1e-4);
+    }
+}
+
+/// Over the last tenth of its range a model dithers out while its impostor dithers in, and both
+/// are spawned wherever either shows; the impostor's own range ends the same way.
+#[test]
+fn model_and_impostor_overlap_over_the_fade() {
+    for prototype in baked_prototypes() {
+        for scale in [1.0, 2.5] {
+            let (mesh, far) = range_ends(prototype, scale, true);
+            let model = model_range(prototype, scale);
+            let impostor = impostor_range(prototype, scale);
+            assert_eq!(model.start_margin, 0.0..0.0);
+            assert_eq!(model.end_margin, mesh * (1.0 - FADE)..mesh);
+            assert_eq!(impostor.end_margin, far * (1.0 - FADE)..far);
+            // the impostor's fade is as long as the model's and starts no later
+            let lead = model.end_margin.start - impostor.start_margin.start;
+            assert!(lead > 0.0 && lead < mesh * 0.05, "{lead}");
+            let length = |range: &std::ops::Range<f32>| range.end - range.start;
+            assert!((length(&impostor.start_margin) - length(&model.end_margin)).abs() < 1e-3);
+
+            let model_only = Spawned {
+                model: true,
+                impostor: false,
+            };
+            let impostor_only = Spawned {
+                model: false,
+                impostor: true,
+            };
+            let both = Spawned {
+                model: true,
+                impostor: true,
+            };
+            let at = |distance| spawned_at(prototype, scale, distance, true);
+            assert_eq!(at(mesh * 0.5), model_only);
+            for distance in [impostor.start_margin.start, mesh * 0.95, mesh] {
+                assert_eq!(at(distance), both, "{distance}");
+            }
+            assert_eq!(at(mesh * 1.5), impostor_only);
+            assert_eq!(at(far), impostor_only);
+            assert_eq!(at(far * 1.2), Spawned::default());
+            // without impostors the model still dithers out, into nothing
+            let alone = |distance| spawned_at(prototype, scale, distance, false);
+            assert_eq!(alone(mesh), model_only);
+            assert_eq!(alone(mesh * 1.5), Spawned::default());
+        }
+    }
+}
+
+/// A shot averages down into its tile in linear light, premultiplied by its coverage; the normal
+/// under the colour shot's coverage, with the covered pixels' depth.
+#[test]
+fn shots_average_into_premultiplied_tiles() {
+    let side = 512usize;
+    // the left half of the shot covered: mid grey in the colour shot, a normal along +x with
+    // depth 0.75 in the other (0.5 encodes as 188 in sRGB, 1.0 as 255)
+    let mut colour = vec![0u8; side * side * 4];
+    let mut normal = vec![0u8; side * side * 4];
+    for row in 0..side {
+        for column in 0..side / 2 {
+            let at = (row * side + column) * 4;
+            colour[at..at + 4].copy_from_slice(&[188, 188, 188, 255]);
+            normal[at..at + 4].copy_from_slice(&[255, 188, 188, 191]);
+        }
+    }
+    let mask: Vec<u8> = colour.chunks_exact(4).map(|pixel| pixel[3]).collect();
+    // one texel for the whole shot: half covered
+    let texel = colour_tile(&colour, 1);
+    // half of 0.5 in linear light is 0.25, which sRGB stores as 137
+    assert!(texel[0].abs_diff(137) <= 1 && texel[1] == texel[0] && texel[2] == texel[0]);
+    assert!(texel[3].abs_diff(128) <= 1, "{texel:?}");
+    let texel = normal_tile(&normal, &mask, 1);
+    // half of +x about 0.5, and the covered half's depth
+    assert!(texel[0].abs_diff(191) <= 1, "{texel:?}");
+    assert!(
+        texel[1].abs_diff(128) <= 1 && texel[2].abs_diff(128) <= 1,
+        "{texel:?}"
+    );
+    assert!(texel[3].abs_diff(191) <= 1, "{texel:?}");
+    // two texels a side: the covered ones in full, the others empty with the middle depth
+    let texels = colour_tile(&colour, 2);
+    assert_eq!(texels[..4], [188, 188, 188, 255]);
+    assert_eq!(texels[4..8], [0, 0, 0, 0]);
+    let texels = normal_tile(&normal, &mask, 2);
+    assert!(texels[0] == 255 && texels[1].abs_diff(128) <= 1 && texels[3] == 191);
+    assert_eq!(texels[4..8], [128, 128, 128, 128]);
 }
 
 fn wait_loaded(app: &mut App, handles: &[UntypedHandle]) {
@@ -152,78 +266,43 @@ fn wait_loaded(app: &mut App, handles: &[UntypedHandle]) {
     }
 }
 
-fn impostor_app() -> App {
+/// The embedded atlases load as images of the grid's views at their prototype's tile size.
+#[test]
+fn impostor_atlases_load_embedded() {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
         AssetPlugin::default(),
         ImagePlugin::default(),
         assets::EmbedAssetsPlugin,
-    ))
-    .init_asset::<Imposter>()
-    .register_asset_loader(ImposterLoader);
+    ));
     app.finish();
     app.cleanup();
-    app
-}
-
-fn load_impostors(app: &mut App) -> Vec<(usize, Handle<Imposter>)> {
     let server = app.world().resource::<AssetServer>().clone();
-    let impostors: Vec<_> = baked_prototypes()
-        .map(|prototype| {
-            let handle: Handle<Imposter> = server.load(format!(
-                "{IMPOSTOR_DIR}/{}.boimp",
-                PROTOTYPES[prototype].asset
-            ));
-            (prototype, handle)
+    let atlases: Vec<(usize, Handle<Image>)> = baked_prototypes()
+        .flat_map(|prototype| {
+            atlas_files(PROTOTYPES[prototype].asset)
+                .map(|file| (prototype, server.load(format!("{IMPOSTOR_DIR}/{file}"))))
         })
         .collect();
-    let handles: Vec<_> = impostors
-        .iter()
-        .map(|(_, handle)| handle.clone().untyped())
-        .collect();
-    wait_loaded(app, &handles);
-    impostors
-}
-
-#[test]
-fn impostor_assets_load_embedded() {
-    let mut app = impostor_app();
-    let impostors = load_impostors(&mut app);
-    // the three trees and the two bushes
+    // the three trees and the two bushes, two atlases each
     assert_eq!(
-        impostors
+        atlases
             .iter()
             .map(|(prototype, _)| *prototype)
             .collect::<Vec<_>>(),
-        [0, 1, 5, 6, 7]
+        [0, 0, 1, 1, 5, 5, 6, 6, 7, 7]
     );
-}
-
-/// The impostor of a scale 1 instance (a bush's smallest, 2) stands as tall as its model: the box
-/// it draws on has the model's height, and the bake framed the model's bounds.
-#[test]
-fn impostor_matches_mesh_size() {
-    let mut app = impostor_app();
-    let impostors = load_impostors(&mut app);
-    let assets = app.world().resource::<Assets<Imposter>>();
-    for (prototype, handle) in impostors {
-        let scale = PROTOTYPES[prototype].scale_y.0.max(1.0);
-        let model = PROTOTYPES[prototype].size().y * scale;
-        let (_, transform) = impostor_transform(prototype, scale);
-        let height = transform.scale.y * scale;
-        assert!(
-            (height / model - 1.0).abs() < 0.05,
-            "{}: box {height} m, model {model} m",
-            PROTOTYPES[prototype].name
-        );
-        let radius = assets.get(&handle).unwrap().data.center_and_scale.w;
-        assert!(
-            (radius / bake_radius(prototype) - 1.0).abs() < 0.05,
-            "{}: baked radius {radius} m, bounds {} m",
-            PROTOTYPES[prototype].name,
-            bake_radius(prototype)
-        );
+    let handles: Vec<_> = atlases
+        .iter()
+        .map(|(_, handle)| handle.clone().untyped())
+        .collect();
+    wait_loaded(&mut app, &handles);
+    let images = app.world().resource::<Assets<Image>>();
+    for (prototype, handle) in atlases {
+        let image = images.get(&handle).unwrap();
+        let side = GRID_SIZE * tile_size(prototype);
+        assert_eq!(image.size(), UVec2::splat(side), "{:?}", handle.path());
     }
 }
 
@@ -261,20 +340,30 @@ fn bounds_match_the_models() {
     for (prototype, handle) in PROTOTYPES.iter().zip(&models) {
         let gltf = gltfs.get(handle).unwrap();
         let (mut min, mut max) = (Vec3::MAX, Vec3::MIN);
+        let mut reach = 0.0f32;
         for mesh in &gltf.meshes {
             for primitive in &meshes.get(mesh).unwrap().primitives {
-                let aabb = mesh_assets
-                    .get(&primitive.mesh)
-                    .unwrap()
-                    .compute_aabb()
-                    .unwrap();
+                let mesh = mesh_assets.get(&primitive.mesh).unwrap();
+                let aabb = mesh.compute_aabb().unwrap();
                 min = min.min(aabb.min().into());
                 max = max.max(aabb.max().into());
+                let positions = mesh
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                    .and_then(|positions| positions.as_float3())
+                    .unwrap();
+                for position in positions {
+                    reach = reach.max(Vec3::from_array(*position).distance(prototype.centre()));
+                }
             }
         }
         assert!(
             min.abs_diff_eq(prototype.bounds.0, 1e-4) && max.abs_diff_eq(prototype.bounds.1, 1e-4),
             "{}: {min} {max}",
+            prototype.name
+        );
+        assert!(
+            (reach - prototype.reach).abs() < 1e-3,
+            "{}: reach {reach}",
             prototype.name
         );
     }
@@ -357,6 +446,25 @@ fn lod_follows_the_camera() {
     app.update();
     assert_eq!(added.iter(app.world()).count(), 0, "nothing respawns");
 
+    // over the fade both are spawned, each with the range it shows over
+    let transform = *app.world().get::<Transform>(entity).unwrap();
+    let reference = transform.transform_point(PROTOTYPES[5].lod.reference);
+    let (mesh, _) = range_ends(5, transform.scale.y, true);
+    look_from(&mut app, reference + Vec3::X * mesh * 0.95);
+    let (_, _, mut fading) = drawn(&mut app, key).expect("drawn over the fade");
+    fading.sort_by_key(|drawn| *drawn == Drawn::Impostor);
+    assert_eq!(fading, [Drawn::Model, Drawn::Impostor]);
+    let children = app.world().get::<Children>(entity).unwrap().to_vec();
+    for child in children {
+        let world = app.world();
+        if let Some(range) = world.get::<ModelRange>(child) {
+            assert!(range.0 == model_range(5, transform.scale.y));
+        } else {
+            let range = world.get::<bevy::render::view::VisibilityRange>(child);
+            assert!(range == Some(&impostor_range(5, transform.scale.y)));
+        }
+    }
+
     look_from(&mut app, position + Vec3::new(5000.0, 2.0, 0.0));
     assert!(drawn(&mut app, key).is_none(), "culled");
 
@@ -410,10 +518,11 @@ fn zoom_leaves_the_classes_alone() {
     }
 }
 
-/// The plugin gives each loaded impostor a material per scale step, sized to the step.
+/// The plugin gives each prototype with an impostor its material, and the materials' atlases
+/// their mips.
 #[test]
-fn impostor_materials_follow_the_scale() {
-    use super::{dress_trees, scale_impostors, setup, TreeWind};
+fn impostor_materials_hold_their_atlases() {
+    use super::{add_texture_mips, dress_trees, setup, TreeWind};
 
     let mut app = App::new();
     app.add_plugins((
@@ -431,44 +540,42 @@ fn impostor_materials_follow_the_scale() {
     .init_asset::<TreeLayout>()
     .init_asset::<TreeMaterial>()
     .init_asset::<StoneMaterial>()
-    .init_asset::<Imposter>()
     .init_asset::<TreeImpostor>()
-    .register_asset_loader(ImposterLoader)
     .init_resource::<TreeWind>()
     .add_systems(Startup, setup)
-    .add_systems(Update, scale_impostors)
+    .add_systems(Update, add_texture_mips)
     .add_systems(PostUpdate, dress_trees);
     app.finish();
     app.cleanup();
     app.update();
-    let bases: Vec<_> = app
+    let atlases: Vec<_> = app
         .world()
-        .resource::<LandscapeTreeAssets>()
-        .impostors
+        .resource::<ImpostorDraw>()
+        .atlases
         .iter()
-        .flatten()
         .map(|handle| handle.clone().untyped())
         .collect();
-    assert_eq!(bases.len(), 5);
-    wait_loaded(&mut app, &bases);
+    assert_eq!(atlases.len(), 10);
+    wait_loaded(&mut app, &atlases);
     app.update();
 
-    let assets = app.world().resource::<LandscapeTreeAssets>();
     let draw = app.world().resource::<ImpostorDraw>();
-    let imposters = app.world().resource::<Assets<Imposter>>();
-    let scaled_materials = app.world().resource::<Assets<TreeImpostor>>();
-    for (prototype, base) in assets.impostors.iter().enumerate() {
-        let materials = &draw.materials[prototype];
-        let Some(base) = base else {
-            assert!(materials.is_empty());
+    let materials = app.world().resource::<Assets<TreeImpostor>>();
+    let images = app.world().resource::<Assets<Image>>();
+    for (prototype, material) in draw.materials.iter().enumerate() {
+        assert_eq!(
+            material.is_some(),
+            PROTOTYPES[prototype].lod.impostor.is_some()
+        );
+        let Some(material) = material.as_ref().and_then(|handle| materials.get(handle)) else {
             continue;
         };
-        assert_eq!(materials.len(), IMPOSTOR_SCALES);
-        let radius = imposters.get(base).unwrap().data.center_and_scale.w;
-        for (step, material) in materials.iter().enumerate() {
-            let scaled = scaled_materials.get(material).expect("a scaled material");
-            let expected = radius * impostor_step_scale(prototype, step);
-            assert!((scaled.data.center_and_scale.w - expected).abs() < 1e-4);
+        assert_eq!(material.grid.x, GRID_SIZE as f32);
+        for (atlas, srgb) in [(&material.colour, true), (&material.normal_depth, false)] {
+            let image = images.get(atlas).unwrap();
+            assert_eq!(image.texture_descriptor.format.is_srgb(), srgb);
+            // a tile of 64 or 128 texels has seven or eight levels below the grid's three
+            assert!(image.texture_descriptor.mip_level_count >= 10);
         }
     }
 }
@@ -492,22 +599,22 @@ fn windowless_renderer() -> App {
     app
 }
 
-/// A renderer with no window: the bake's plugins and the tree material.
+/// A renderer with no window: the tree material, the impostors' and the bake's.
 fn gpu_app() -> App {
     let mut app = windowless_renderer();
     app.add_plugins((
         assets::EmbedAssetsPlugin,
-        ImposterBakePlugin,
         MaterialPlugin::<TreeMaterial>::default(),
-        ImposterBakeMaterialPlugin::<TreeMaterial>::default(),
         tree_impostor_plugin(),
     ));
+    // the bake's system holds the wind while it runs
+    app.init_resource::<super::TreeWind>();
+    add_bake_systems(&mut app);
     super::embed_shaders(&mut app);
     app
 }
 
-/// The real landscape trees plugin finishes outside preview mode: its bake material plugin is
-/// built from the tree material's pipeline, so it has to be added after the material plugin.
+/// The real landscape trees plugin finishes outside preview mode, where it brings the bake.
 /// Needs a GPU, so `#[ignore]`d and skipped by CI:
 ///
 /// ```text
@@ -523,10 +630,10 @@ fn landscape_trees_plugin_finishes_outside_preview_mode() {
     app.cleanup();
 }
 
-/// The tree material's bake shader compiles on this machine's adapter: a leaf surface and the
-/// trunk baked by an impostor camera, beside a camera with the prepasses and a shadowing light
-/// that also draws two embedded impostors, one of each stored format (a small palette, Bush01,
-/// and a large one, Tree01). Needs a GPU, so `#[ignore]`d and skipped by CI:
+/// The trees' shaders compile on this machine's adapter: a leaf surface and the trunk as they
+/// draw, with the prepasses, a shadowing light and a range to dither out over, and as each pass
+/// of the bake writes them; and an embedded impostor, dithering in. Needs a GPU, so `#[ignore]`d
+/// and skipped by CI:
 ///
 /// ```text
 /// cargo test -p visuals tree_bake_shader_compiles -- --ignored --nocapture
@@ -540,15 +647,18 @@ fn tree_bake_shader_compiles() {
         render::{
             camera::RenderTarget,
             render_resource::{
-                CachedPipelineState, Extent3d, PipelineCache, PipelineDescriptor, TextureDimension,
-                TextureFormat, TextureUsages,
+                CachedPipelineState, Extent3d, PipelineCache, PipelineDescriptor, ShaderRef,
+                TextureDimension, TextureFormat, TextureUsages,
             },
             RenderApp,
         },
     };
-    use boimp::bake::{BakeState, ImposterBakeBundle, ImposterBakeCamera};
 
-    use super::material::{surface_material, Surface};
+    use super::{
+        bake::{Pass, TreeBake, TreeBakeMaterial},
+        impostor::atlas_settings,
+        material::{surface_material, Surface},
+    };
 
     let mut app = gpu_app();
     app.finish();
@@ -557,12 +667,60 @@ fn tree_bake_shader_compiles() {
     let server = app.world().resource::<AssetServer>().clone();
     let world = app.world_mut();
     let mut textures: Vec<UntypedHandle> = Vec::new();
-    let mut materials = Vec::new();
-    for surface in [Surface::LeafYellow, Surface::Trunk] {
+    let cube = world.resource_mut::<Assets<Mesh>>().add(
+        Mesh::from(Cuboid::new(0.5, 1.0, 0.5))
+            .with_generated_tangents()
+            .unwrap(),
+    );
+    for (x, surface) in [(-1.0, Surface::LeafYellow), (1.0, Surface::Trunk)] {
         let (material, loading) = surface_material(surface.spec(), &server, false);
         textures.extend(loading.into_iter().map(|texture| texture.untyped()));
-        materials.push(world.resource_mut::<Assets<TreeMaterial>>().add(material));
+        for (z, pass) in [(-2.0, Pass::Colour), (-4.0, Pass::Normal)] {
+            let baked = world
+                .resource_mut::<Assets<TreeBakeMaterial>>()
+                .add(TreeBakeMaterial {
+                    base: material.base.clone(),
+                    extension: TreeBake::new(pass),
+                });
+            world.spawn((
+                Mesh3d(cube.clone()),
+                MeshMaterial3d(baked),
+                Transform::from_xyz(x, 0.5, z),
+            ));
+        }
+        let material = world.resource_mut::<Assets<TreeMaterial>>().add(material);
+        world.spawn((
+            Mesh3d(cube.clone()),
+            MeshMaterial3d(material),
+            Transform::from_xyz(x, 0.5, 0.0),
+            model_range(5, 1.0),
+        ));
     }
+    let [colour, normal_depth] = atlas_files(PROTOTYPES[5].asset);
+    let colour: Handle<Image> =
+        server.load_with_settings(format!("{IMPOSTOR_DIR}/{colour}"), atlas_settings(true));
+    let normal_depth: Handle<Image> = server.load_with_settings(
+        format!("{IMPOSTOR_DIR}/{normal_depth}"),
+        atlas_settings(false),
+    );
+    textures.extend([colour.clone().untyped(), normal_depth.clone().untyped()]);
+    let impostor = world
+        .resource_mut::<Assets<TreeImpostor>>()
+        .add(TreeImpostor::new(5, colour, normal_depth));
+    let unit = world
+        .resource_mut::<Assets<Mesh>>()
+        .add(Cuboid::from_length(1.0));
+    world.spawn((
+        Mesh3d(unit),
+        MeshMaterial3d(impostor),
+        Transform::from_xyz(0.0, 1.5, 0.0),
+        // half way in at the camera's distance
+        bevy::render::view::VisibilityRange {
+            start_margin: 0.0..8.0,
+            end_margin: 100.0..110.0,
+            use_aabb: false,
+        },
+    ));
     let mut target = Image::new_fill(
         Extent3d {
             width: 64,
@@ -576,11 +734,6 @@ fn tree_bake_shader_compiles() {
     );
     target.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT;
     let target = world.resource_mut::<Assets<Image>>().add(target);
-    let cube = world.resource_mut::<Assets<Mesh>>().add(
-        Mesh::from(Cuboid::new(0.5, 1.0, 0.5))
-            .with_generated_tangents()
-            .unwrap(),
-    );
     world.spawn((
         Camera3d::default(),
         Camera {
@@ -598,114 +751,47 @@ fn tree_bake_shader_compiles() {
         },
         Transform::from_xyz(1.0, 3.0, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    for (x, material) in [-1.0, 1.0].into_iter().zip(materials) {
-        world.spawn((
-            Mesh3d(cube.clone()),
-            MeshMaterial3d(material),
-            Transform::from_xyz(x, 0.5, 0.0),
-        ));
-    }
-    let unit = world
-        .resource_mut::<Assets<Mesh>>()
-        .add(Cuboid::from_length(1.0));
-    let impostors: Vec<_> = [(-0.5, 0), (0.5, 5)]
-        .into_iter()
-        .map(|(x, prototype)| {
-            let impostor = server.load_with_settings::<Imposter, boimp::ImposterLoaderSettings>(
-                format!("{IMPOSTOR_DIR}/{}.boimp", PROTOTYPES[prototype].asset),
-                |settings| *settings = super::impostor_loader_settings(),
-            );
-            textures.push(impostor.clone().untyped());
-            (x, impostor)
-        })
-        .collect();
+    wait_loaded(&mut app, &textures);
 
-    let started = Instant::now();
-    while textures
-        .iter()
-        .any(|texture| !matches!(server.load_state(texture.id()), LoadState::Loaded))
-    {
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "the textures never loaded"
-        );
-        app.update();
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    // drawn as the trees draw them
-    for (x, impostor) in impostors {
-        let world = app.world_mut();
-        let material =
-            TreeImpostor::from(world.resource::<Assets<Imposter>>().get(&impostor).unwrap());
-        let material = world.resource_mut::<Assets<TreeImpostor>>().add(material);
-        world.spawn((
-            Mesh3d(unit.clone()),
-            MeshMaterial3d(material),
-            Transform::from_xyz(x, 1.5, 0.0),
-        ));
-    }
-    let mut camera = ImposterBakeCamera {
-        radius: 2.0,
-        grid_size: 2,
-        tile_size: 16,
-        multisample: 1,
-        grid_mode: boimp::GridMode::Hemispherical,
-        ..default()
-    };
-    camera.set_callback(|_| {});
-    let baker = app
-        .world_mut()
-        .spawn(ImposterBakeBundle {
-            camera,
-            transform: Transform::from_xyz(0.0, 0.5, 0.0),
-            ..default()
-        })
-        .id();
-
-    let started = Instant::now();
-    let impostor_shader = match super::tree_impostor_shader() {
-        bevy::render::render_resource::ShaderRef::Path(path) => server.load::<Shader>(path).id(),
+    let shader = |shader: ShaderRef| match shader {
+        ShaderRef::Path(path) => server.load::<Shader>(path).id(),
         _ => unreachable!(),
     };
+    let impostor_shader = shader(super::tree_impostor_shader());
+    let bake_shader = shader(super::tree_bake_shader());
+    let started = Instant::now();
+    let mut frames = 0;
     let (ok, baking, drawing, errors) = loop {
         app.update();
+        frames += 1;
         let cache = app.sub_app(RenderApp).world().resource::<PipelineCache>();
         let (mut ok, mut baking, mut drawing, mut pending) = (0, 0, 0, 0);
         let mut errors = Vec::new();
         for pipeline in cache.pipelines() {
-            let (bake, impostor) = match &pipeline.descriptor {
-                PipelineDescriptor::RenderPipelineDescriptor(descriptor) => (
-                    descriptor
-                        .label
-                        .as_ref()
-                        .is_some_and(|label| label.contains("imposter_bake_pipeline")),
-                    descriptor
-                        .fragment
-                        .as_ref()
-                        .is_some_and(|fragment| fragment.shader.id() == impostor_shader),
-                ),
-                _ => (false, false),
+            let fragment = match &pipeline.descriptor {
+                PipelineDescriptor::RenderPipelineDescriptor(descriptor) => descriptor
+                    .fragment
+                    .as_ref()
+                    .map(|fragment| fragment.shader.id()),
+                _ => None,
             };
             match &pipeline.state {
                 CachedPipelineState::Ok(_) => {
                     ok += 1;
-                    baking += usize::from(bake);
-                    drawing += usize::from(impostor);
+                    baking += usize::from(fragment == Some(bake_shader));
+                    drawing += usize::from(fragment == Some(impostor_shader));
                 }
                 CachedPipelineState::Err(error) => errors.push(error.to_string()),
                 _ => pending += 1,
             }
         }
-        let finished = app
-            .world()
-            .get::<ImposterBakeCamera>(baker)
-            .is_some_and(|camera| camera.state == BakeState::Finished);
-        if pending == 0 && (finished || !errors.is_empty()) {
+        // a few frames queue every pipeline; then they compile in the background
+        if frames > 20 && pending == 0 {
             break (ok, baking, drawing, errors);
         }
         assert!(
             started.elapsed() < Duration::from_secs(120),
-            "{pending} pipelines still compiling, bake finished: {finished}"
+            "{pending} pipelines still compiling"
         );
         std::thread::sleep(Duration::from_millis(1));
     };
@@ -717,8 +803,7 @@ fn tree_bake_shader_compiles() {
     );
     // the leaf (cut out) and the trunk (opaque) bake
     assert!(baking >= 2, "only {baking} bake pipelines compiled");
-    // the two stored formats, in the main pass only
-    assert!(drawing >= 2, "only {drawing} impostor pipelines compiled");
+    assert!(drawing >= 1, "no impostor pipeline compiled");
 }
 
 /// Bakes the impostors the client embeds, into `LANDSCAPE_IMPOSTORS_OUT` (the system's temporary
@@ -735,8 +820,7 @@ fn bake_landscape_impostors() {
     use bevy::render::view::VisibilitySystems;
 
     use super::{
-        add_texture_mips, apply_tree_wind, bake::add_bake_systems, dress_trees,
-        layout::TreeLayoutLoader, setup, TreeWind,
+        add_texture_mips, apply_tree_wind, dress_trees, layout::TreeLayoutLoader, setup, TreeWind,
     };
 
     let out_dir = std::env::var_os("LANDSCAPE_IMPOSTORS_OUT")
@@ -757,7 +841,6 @@ fn bake_landscape_impostors() {
             PostUpdate,
             dress_trees.before(VisibilitySystems::CalculateBounds),
         );
-    add_bake_systems(&mut app);
     app.finish();
     app.cleanup();
     let since = std::time::SystemTime::now();
@@ -779,20 +862,18 @@ fn bake_landscape_impostors() {
     assert!(app.world().resource::<TreeWind>().0, "the wind is back");
     assert_eq!(app.world().resource::<ImpostorBake>().error(), None);
 
-    let heights = app
-        .world()
-        .resource::<ImpostorBake>()
-        .heights
-        .lock()
-        .unwrap()
-        .clone();
+    let heights = app.world().resource::<ImpostorBake>().heights.clone();
     let mut misfits = Vec::new();
     for prototype in baked_prototypes() {
         let prototype_ = &PROTOTYPES[prototype];
-        let path = out_dir.join(format!("{}.boimp", prototype_.asset));
-        // written by this run, not left from an earlier one
-        check_written(&path, since).unwrap();
-        let bytes = std::fs::metadata(&path).unwrap().len();
+        let paths = app.world().resource::<ImpostorBake>().paths(prototype);
+        let mut bytes = 0;
+        for path in &paths {
+            // written by this run, not left from an earlier one
+            check_written(path, since).unwrap();
+            bytes += std::fs::metadata(path).unwrap().len();
+        }
+        let path = &paths[0];
         let height = heights
             .iter()
             .find(|(baked, _)| *baked == prototype)
@@ -802,12 +883,12 @@ fn bake_landscape_impostors() {
         println!(
             "{}: {bytes} bytes, radius {:.3} m, silhouette {height:.3} m of {model:.3} m",
             path.display(),
-            bake_radius(prototype)
+            frame_radius(prototype)
         );
         // A tree's trunk and crown reach its bounds' bottom and top, so its silhouette spans
         // them; a bush's leaf cards are cut out at their edges, so its silhouette lies inside
         // them. Either way nothing is cropped, and the frame's scale is the radius it was given.
-        let texel = bake_radius(prototype) * 2.0 / TILE_SIZE as f32;
+        let texel = frame_radius(prototype) * 2.0 / tile_size(prototype) as f32;
         let fits = if TREES.contains(&prototype) {
             (height / model - 1.0).abs() < 0.05
         } else {
@@ -865,7 +946,6 @@ fn lod_cost_at(distance: f32) {
             genesis: default(),
             worlds: default(),
             scenes: default(),
-            impostors: default(),
             meshes: default(),
         })
         .add_systems(Update, update_lods);
@@ -933,43 +1013,4 @@ fn lod_cost_at(distance: f32) {
          on a parcel change, the scan {scan:?} and the update of the list {replace:?}; \
          batches: {model_batches} of models, {impostor_batches} of impostors over {impostors} impostors"
     );
-}
-
-/// boimp's plugins go in once whichever of the landscape and the scene impostors is built first,
-/// and preview mode, where the scenes do not bake, gets the render plugin alone.
-#[test]
-fn impostor_plugins_are_added_once() {
-    use boimp::ImposterRenderPlugin;
-
-    use super::add_impostor_plugins;
-
-    let base = || {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Shader>()
-            .init_asset::<Mesh>()
-            .init_asset::<Image>();
-        app
-    };
-    // the scene impostors' plugin adds the bake plugin unless it is in already
-    let scenes = |app: &mut App| {
-        if !app.is_plugin_added::<ImposterBakePlugin>() {
-            app.add_plugins(ImposterBakePlugin);
-        }
-    };
-
-    let mut landscape_first = base();
-    add_impostor_plugins(&mut landscape_first, true);
-    scenes(&mut landscape_first);
-    assert!(landscape_first.is_plugin_added::<ImposterBakePlugin>());
-
-    let mut scenes_first = base();
-    scenes(&mut scenes_first);
-    add_impostor_plugins(&mut scenes_first, true);
-    assert!(scenes_first.is_plugin_added::<ImposterRenderPlugin>());
-
-    let mut preview = base();
-    add_impostor_plugins(&mut preview, false);
-    assert!(preview.is_plugin_added::<ImposterRenderPlugin>());
-    assert!(!preview.is_plugin_added::<ImposterBakePlugin>());
 }

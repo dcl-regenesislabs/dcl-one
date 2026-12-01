@@ -57,22 +57,53 @@ scene draws none.
   a shorter id), never the verified or official badge, and the voice bars while `talking` is
   set. As in a player's name, what follows a `#` in the name is dropped; a name with nothing
   before one reads `NPC`. The tag goes while the avatar is rebuilt for a new outfit, and comes
-  back once the new body is built. A scene entity that only restyles a player gets none, nor do
-  the HUD's preview avatars, which a system scene makes. Avatar modifier areas act on players,
-  so they do not hide these tags; a scene hides its avatar's tag by hiding the avatar.
+  back once the new body is built. A scene entity that only restyles a player gets none, nor,
+  from their name, do the HUD's preview avatars, which a system scene makes. Avatar modifier
+  areas act on players, so they do not hide these tags; a scene hides its avatar's tag by hiding
+  the avatar.
+- **A system scene puts a tag on its own avatar by call.** `SystemApi::SetAvatarShapeNametag`
+  (the bridge's `setAvatarShapeNametag`) names an entity, read in the system scene's own context,
+  and a tag or none; of several words on an entity in one engine update, the last counts. The
+  word doesn't name its scene, so it is taken only while there is one system scene. A tag
+  asked before the engine has the entity waits until that scene names it, and is dropped if the
+  entity dies or the scene goes. The engine keeps the tag on the entity as `SystemSceneNametag`
+  until it is taken away or the avatar's `AvatarShape` is removed, and makes it the avatar's
+  `NametagContent` once the avatar is built: the name; for a claimed NAME the verified badge and
+  no suffix, else `#` and the end of the id; the given colour or the engine's for the name; and a
+  size, a multiple of a player's from 0.25 to 4, by which the tag's mesh is scaled. The tag shows
+  for the camera that draws the avatar: it skips the range from the player's camera and inherits
+  the avatar's render layers. The in-world Shop's NAMEs pages put the NAME on their preview avatar
+  this way.
+- **A scene's plate is part of the avatar's tag.** `AvatarNametag` on a scene entity asks for a
+  plate over the name of the avatar the entity stands for: the local player, another player, or
+  an avatar the scene made, once its body is built. The avatar carries a `NametagPlate` beside
+  its `NametagContent`, and has its one tag for as long as it has either; the plate is more
+  quads in the tag's mesh, so it is placed, scaled, faded and hidden with the name. It floats
+  over the name's box and stays there while a bubble opens under it. An avatar with no name
+  (a scene avatar with a blank one) shows the plate alone, standing on the anchor. Only the
+  scene on the parcel the local player stands on plates avatars, and it plates another player
+  only while they stand in it too; a portable experience plates no one. While any scene asks
+  for a plate, the plates are worked out every frame from what the local player's scene holds,
+  so a plate goes with its component, its entity, its scene or the player who leaves; the other
+  players' places are read only when that scene plates one of them. A plate is for the player
+  it was written for: an entity id freed by a player who left comes back as a new generation.
+  While a mention's ring shows, the plate stands clear of it. The label is one line, cut with an ellipsis at the plate's widest; colours the scene
+  leaves out are the tag's own, and a border left out takes the fill's.
 - **The anchor on the CPU, the rest in the vertex shader.** After the avatar's bones are final,
   the tag's translation is set to the player's name-tag anchor: the highest of the head, toes and
   hips, plus the height of what the avatar wears above its head bone, measured in the head bone's
   bind space when the avatar is built. The anchor is relative to the player, so transform
   propagation places the tag from the player's transform of the same frame. The vertex shader
-  turns the tag to the camera plane, scales it by distance so that it keeps its size on screen,
+  turns the tag to the camera plane, scales it by distance under a perspective camera (not under
+  an orthographic one, such as a HUD preview's) so that it keeps its size on screen,
   and fades it over the second half of its 2 m to 40 m range. Nothing on an idle tag changes from
   frame to frame except, when its player moves, its place in the world. Its bounds are a cube
   around the anchor that covers the mesh at the far end of the range, where it is largest,
   sized against a scene's scale of its avatar. The anchor is worked out in the avatar's own
   units, so a scaled, turned or tilted avatar keeps its tag straight over its head.
-- **A name that should not show is hidden, not removed.** Out of range, hidden by an avatar
-  modifier area, beyond the avatar cap, blocked either way or banned from the scene's room, the
+- **A name that should not show is hidden, not removed.** An area that hides nametags hides the
+  name and its bubble, and leaves a scene's plate standing in the name's place. Out of range,
+  hidden by an avatar modifier area that hides avatars, beyond the avatar cap, blocked either way or banned from the scene's room, the
   local player in first person (with a scene's camera override applied), not visible (its own
   visibility or a parent's), scaled to nothing, or with nametags off:
   the tag's `Visibility` is hidden and the tag is left as it is. A tag out of view is culled by
@@ -96,7 +127,8 @@ scene draws none.
   and the main pass tonemaps them with everything else in the frame.
 - **What a peer sends is bounded and checked before it is drawn.** A bubble shows the first 100
   characters of a message on wrapped lines, with line breaks read as spaces; a community's name
-  shows its first 28 characters and a player's name its first 32. An unclaimed name shows the
+  shows its first 28 characters and a player's name its first 32. A scene's plate shows the
+  first 128 characters of its label, and its colour channels are kept between 0 and 1. An unclaimed name shows the
   last four characters of its address in lower case, and anything after a `#` in the name itself
   is dropped. The verified seal needs a claimed name on a profile that says it has a connected
   wallet. Both flags are the peer's word: nothing confirms them against the catalyst yet.
@@ -140,6 +172,8 @@ scene draws none.
 - Nametags no longer depend on the bridge scene loading or running, and a departed player's tag is
   freed in the frame the player despawns.
 - Changing how a tag looks needs an engine build; a scene deploy no longer changes it.
+- An orthographic `TextureCamera` in any scene, not only the HUD's preview, draws players' tags at
+  one size on screen, however far they stand.
 - Tags pass through tonemapping, bloom and anti-aliasing with the rest of the 3D pass. Their
   colours come out darker than specified: sampled from a frame of the web build (Chrome on an
   Apple M1 Pro, 2026-11-16), the `#161518` fill is about `#040506`, the `#43404A` border about
@@ -185,7 +219,6 @@ them, which halves the work in the frame.
 - Fill `OfficialWallets` with the profile data the dcl-one services send: the social service
   already marks official wallets on community messages.
 - Confirm a claimed name against the catalyst before drawing the verified seal.
-- The SDK's nametag plate (`AvatarNametag`).
 - A fallback font for CJK names.
 - Measure a crowd of twenty or more players before and after, and on a desktop build; decide
   from it whether one draw per tag needs batching.

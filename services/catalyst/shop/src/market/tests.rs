@@ -6,6 +6,14 @@
 //! tests also own the one-row `shop.trades_mirror` marker while they
 //! run. Without the variable those tests skip.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -116,23 +124,27 @@ pub(crate) mod support {
     /// rows: a configured reader that truly has nothing.
     pub async fn serve_empty_graph() -> String {
         use axum::routing::post;
-        let app = Router::new().route("/", post(|| async { axum::Json(json!({ "data": {} })) }));
+        let app = Router::new().route(
+            "/",
+            post(|| async { axum::Json(json!({ "data": { "nfts": [] } })) }),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         format!("http://{addr}/")
     }
 
-    /// Every reader configured and answering nothing: the state the
+    /// Every reader configured and answering nothing, and the nft walk on
+    /// (what the index holds is the caller's seed): the state the
     /// unknown-address fixtures replay against.
     pub async fn state_with_empty_readers(pool: Option<sqlx::PgPool>) -> SharedState {
         let url = serve_empty_graph().await;
-        let settings = Settings {
+        let settings = super::super::owned_items::test_support::walking(Settings {
             eth_collections_subgraph_url: Some(url.clone()),
             matic_collections_subgraph_url: Some(url.clone()),
             marketplace_subgraph_url: Some(url),
             ..Settings::for_tests()
-        };
+        });
         let state = Arc::new(MarketplaceState::new(
             pool.unwrap_or_else(lazy_pool),
             crate::http::Outbound::for_tests(),
@@ -193,9 +205,9 @@ const DB_FIXTURES: &[&str] = &[
     "profile-alias-200-unknown-address",
 ];
 
-/// Fixtures whose empty page is a configured reader's answer for an unknown
-/// address; without a reader the same routes answer the unavailable
-/// envelope, so these replay against readers that answer nothing.
+/// Fixtures whose empty page is a published nft index's answer for an
+/// unknown address; without it the same routes answer the unavailable
+/// envelope, so these replay against an empty, published index.
 const READER_FIXTURES: &[&str] = &[
     "users-wearables-200-unknown-address",
     "users-emotes-200-unknown-address",
@@ -335,13 +347,26 @@ async fn lambdas_fixtures_replay_exactly() {
         Some(state) => state,
         None => state_without_db(),
     };
-    let readers = support::state_with_empty_readers(Some(state.pool.clone())).await;
+    // The reader fixtures read an empty, published nft index of their own.
+    let own = support::OwnDb::create("fixtures").await;
+    if let Some(own) = &own {
+        super::owned_items::test_support::publish(
+            &own.pool,
+            &super::chain_walk::ChainNet::ALL,
+            true,
+            std::time::Duration::ZERO,
+        )
+        .await;
+    }
+    let readers = support::state_with_empty_readers(own.as_ref().map(|o| o.pool.clone())).await;
     let has_db = std::env::var("CATALYST_TEST_DATABASE_URL").is_ok();
     let mut failures = Vec::new();
     let mut replayed = 0;
     for path in fixture_files() {
         let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
-        if !has_db && DB_FIXTURES.contains(&stem.as_str()) {
+        if !has_db
+            && (DB_FIXTURES.contains(&stem.as_str()) || READER_FIXTURES.contains(&stem.as_str()))
+        {
             eprintln!("skipping {stem}: CATALYST_TEST_DATABASE_URL not set");
             continue;
         }
@@ -356,6 +381,9 @@ async fn lambdas_fixtures_replay_exactly() {
         if !notes.is_empty() {
             failures.push(format!("{stem}:\n    {}", notes.join("\n    ")));
         }
+    }
+    if let Some(own) = own {
+        own.drop().await;
     }
     assert!(replayed >= 10);
     assert!(
@@ -570,31 +598,28 @@ async fn by_owner_with_a_third_party_collection_validates_the_urn() {
     );
 }
 
-/// The explorer reads these lambdas: without a reader they answer the
-/// envelope, never an empty wardrobe (review finding 8).
+/// The explorer reads these lambdas: without the nft index (or the names
+/// reader) they answer the envelope, never an empty wardrobe (review
+/// finding 8), even with the collections subgraphs configured.
 #[tokio::test]
 async fn the_lambdas_answer_the_envelope_without_a_reader() {
     let state = state_without_db();
     for (uri, source) in [
         (
             "/lambdas/users/0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef/wearables",
-            "collections-subgraph:matic",
+            "nft-index",
         ),
         (
             "/lambdas/users/0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef/emotes",
-            "collections-subgraph:matic",
-        ),
-        (
-            "/lambdas/users/0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef/names",
-            "marketplace-subgraph",
+            "nft-index",
         ),
         (
             "/lambdas/collections/wearables-by-owner/0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "collections-subgraph:matic",
+            "nft-index",
         ),
         (
             "/lambdas/collections/emotes-by-owner/0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
-            "collections-subgraph:matic",
+            "nft-index",
         ),
     ] {
         let (status, body) = get_json(router(state.clone()), uri).await;
@@ -604,12 +629,32 @@ async fn the_lambdas_answer_the_envelope_without_a_reader() {
             "{uri}: {body}"
         );
     }
-    let eth_only = support::state_without_db_settings(Settings {
+    // The NAMEs on mainnet read the nft index, which another process may
+    // publish into this database: one that cannot be read is lamb2's 502.
+    // Off mainnet, without the subgraph, there is no NAME source at all.
+    let names = "/lambdas/users/0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef/names";
+    let (status, body) = get_json(router(state.clone()), names).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    let testnet = support::state_without_db_settings(Settings {
+        eth_network: "sepolia".into(),
+        ..Settings::for_tests()
+    });
+    let (status, body) = get_json(router(testnet), names).await;
+    assert_eq!(
+        (status, body["source"].as_str()),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some("marketplace-subgraph")
+        ),
+        "{body}"
+    );
+    let subgraphs_only = support::state_without_db_settings(Settings {
         eth_collections_subgraph_url: Some("https://subgraph.example/eth".into()),
+        matic_collections_subgraph_url: Some("https://subgraph.example/matic".into()),
         ..Settings::for_tests()
     });
     let (status, body) = get_json(
-        router(eth_only),
+        router(subgraphs_only),
         "/lambdas/users/0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef/wearables",
     )
     .await;
@@ -617,9 +662,9 @@ async fn the_lambdas_answer_the_envelope_without_a_reader() {
         (status, body["configure"].as_str()),
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            Some("MATIC_COLLECTIONS_SUBGRAPH_URL")
+            Some("MARKETPLACE_NFT_INDEX_ENABLED")
         ),
-        "one network is not the wardrobe: {body}"
+        "the subgraphs are no ownership source: {body}"
     );
 }
 
@@ -1255,7 +1300,6 @@ async fn catalog_reads_carry_as_of_and_prices_answer_503_past_their_budget() {
 
     mark("collections", 300).await.unwrap();
     mark("items", 5).await.unwrap();
-    state.mirror_ready.clear();
     let interval = state.settings.market.mirror_interval.as_secs();
     let (status, body) = get_json(app(), "/v1/catalog?first=1").await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1287,7 +1331,6 @@ async fn catalog_reads_carry_as_of_and_prices_answer_503_past_their_budget() {
     }
 
     mark("items", 120).await.unwrap();
-    state.mirror_ready.clear();
     for uri in [
         "/v1/catalog?first=1",
         "/v2/catalog?first=1",
@@ -1318,7 +1361,6 @@ async fn catalog_reads_carry_as_of_and_prices_answer_503_past_their_budget() {
         "the job off, the copy past its budget: {body}"
     );
     mark("items", 5).await.unwrap();
-    frozen.mirror_ready.clear();
     let (status, body) = get_json(super::market_router(frozen), "/v1/catalog?first=1").await;
     assert_eq!(status, StatusCode::OK, "the job off, a fresh copy: {body}");
     assert_eq!(body["as_of"], marker("items").await.as_str());
@@ -1350,7 +1392,6 @@ async fn without_a_subgraph_descriptive_reads_serve_the_recorded_copy() {
         .await
         .unwrap();
     let app = || super::market_router(state.clone());
-    state.mirror_ready.clear();
     for uri in DESCRIPTIVE {
         let (status, body) = get_json(app(), uri).await;
         assert_eq!(
@@ -1372,7 +1413,6 @@ async fn without_a_subgraph_descriptive_reads_serve_the_recorded_copy() {
     .execute(pool)
     .await
     .unwrap();
-    state.mirror_ready.clear();
     for uri in DESCRIPTIVE {
         let (status, body) = get_json(app(), uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}: {body}");
@@ -1448,6 +1488,7 @@ async fn mirrored_rows_never_overwrite_a_local_trade_and_the_routes_serve_them()
             ..Settings::for_tests()
         },
     ));
+    super::trade_events::tests::publish_cursors(pool).await;
     assert_eq!(
         trades::ready(&local_only).await.unwrap(),
         trades::Readiness::LocalAuthority,
@@ -1579,7 +1620,7 @@ async fn a_development_stack_reads_a_partial_order_book_only_when_asked() {
     };
     let state = support::state_without_db_settings(settings);
     assert_eq!(
-        trades::ready(&state).await.unwrap(),
+        trades::readiness(&state).await.unwrap(),
         trades::Readiness::Mirrored
     );
     assert!(
@@ -1601,6 +1642,7 @@ async fn a_leftover_mirrored_trade_counts_under_local_authority_only_within_the_
     let Some(state) = state_with_db(settings.clone()).await else {
         return;
     };
+    super::trade_events::tests::publish_cursors(&state.pool).await;
     assert_eq!(
         trades::ready(&state).await.unwrap(),
         trades::Readiness::LocalAuthority
@@ -1661,6 +1703,28 @@ async fn a_leftover_mirrored_trade_counts_under_local_authority_only_within_the_
         let (status, body) = get_json(router(state.clone()), &format!("/v1/trades/{id}")).await;
         assert_eq!(status, want, "{id}: {body}");
     }
+
+    for id in &ids {
+        crate::test_db::open_trade_verdict(pool, id).await;
+    }
+    super::owned_items::test_support::publish(
+        pool,
+        &[super::chain_walk::ChainNet::Matic],
+        false,
+        std::time::Duration::ZERO,
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO shop.nft (network, contract_address, token_id, owner, minted_block, minted_at, transferred_block, transferred_log, transferred_at)
+         SELECT lower(t.network), a.contract_address, n.token_id::numeric, t.signer, 1, 1, 1, 0, 1
+         FROM shop.trades t JOIN shop.trade_assets a ON a.trade_id = t.id
+         JOIN shop.trade_assets_erc721 n ON n.asset_id = a.id
+         WHERE t.id = $1::uuid AND a.direction = 'sent' ON CONFLICT DO NOTHING",
+    )
+    .bind(fresh)
+    .execute(pool)
+    .await
+    .unwrap();
 
     let book = |since: Option<chrono::NaiveDateTime>| {
         let ids = ids.clone();
@@ -2025,7 +2089,7 @@ async fn a_whole_list_upstream_is_walked_every_tick_within_the_detail_budget() {
     assert!(!m.in_progress() && m.completed_at.is_some());
     assert_eq!(mirrored_count(pool, &upstream).await, 205);
     assert!(
-        state.trades_list.lock().unwrap().is_none(),
+        state.trades_list.lock().is_none(),
         "a complete pass holds nothing"
     );
     visible.trades_ready.clear();
@@ -2249,7 +2313,7 @@ async fn the_venues_read_eth_rpc_url_on_mainnet_only() {
 }
 
 #[tokio::test]
-async fn the_committee_walk_reads_polygon_on_mainnet_when_trade_rpc_urls_has_no_137_entry() {
+async fn polygon_mainnet_walks_use_the_polygon_endpoint_if_no_chain_137_override_exists() {
     use super::chain_walk::ChainNet;
     let settings = |network: &str, trade: Option<&str>| {
         let mut s = Settings::for_tests();
@@ -2261,20 +2325,97 @@ async fn the_committee_walk_reads_polygon_on_mainnet_when_trade_rpc_urls_has_no_
     };
     let fallback = settings("mainnet", None);
     assert_eq!(
-        fallback.committee_rpc_url(ChainNet::Matic).as_deref(),
+        fallback.polygon_mainnet_rpc_url().as_deref(),
         Some("https://polygon.example/")
     );
     assert_eq!(fallback.chain_rpc_url(ChainNet::Matic), None);
-    assert_eq!(fallback.committee_rpc_url(ChainNet::Ethereum), None);
     let listed = settings("mainnet", Some("137=https://matic.example/"));
     assert_eq!(
-        listed.committee_rpc_url(ChainNet::Matic).as_deref(),
+        listed.polygon_mainnet_rpc_url().as_deref(),
         Some("https://matic.example/")
     );
     let sepolia = settings("sepolia", None);
     assert_eq!(
-        sepolia.committee_rpc_url(ChainNet::Matic),
+        sepolia.polygon_mainnet_rpc_url(),
         None,
         "off mainnet RPC_ENDPOINT_POLYGON is another chain"
     );
+}
+
+/// The committee index is walked, and the Builder's curation console reads a
+/// missing publication as this deployment's own lag, only where its job runs:
+/// the switch on a node serving mainnet Polygon with a Polygon mainnet RPC.
+#[tokio::test]
+async fn the_committee_is_walked_only_where_its_job_can_run() {
+    let state = |network: &str, committee: bool, polygon: Option<&str>| {
+        let mut s = Settings::for_tests();
+        s.eth_network = network.to_string();
+        s.polygon_rpc_url = polygon.map(str::to_string);
+        s.market.indexes.committee_enabled = committee;
+        if network == "sepolia" {
+            s.market.indexes.chain_id_ethereum = 11_155_111;
+            s.market.indexes.chain_id_matic = 80_002;
+        }
+        support::state_without_db_settings(s)
+    };
+    let rpc = Some("https://polygon.example/");
+    assert!(state("mainnet", true, rpc).walks_committee());
+    assert!(
+        !state("mainnet", true, None).walks_committee(),
+        "no Polygon RPC: the job is not scheduled"
+    );
+    assert!(!state("mainnet", false, rpc).walks_committee());
+    assert!(
+        !state("sepolia", true, rpc).walks_committee(),
+        "a testnet schedules no committee walk"
+    );
+    // Without the RPC nothing is scheduled, but the cursor stays monitored
+    // (its URL unset): the misconfiguration is an alertable gap.
+    use super::chain_walk::{ChainNet, INDEXER_COMMITTEE};
+    let missing = state("mainnet", true, None);
+    assert!(
+        super::chain_jobs::projections(&missing, ChainNet::Matic, Some(false))
+            .iter()
+            .all(|job| !job.lease.starts_with("committee-index")),
+        "no committee job without an RPC"
+    );
+    let monitored = super::chain_jobs::expected_cursors(&missing, ChainNet::Matic, Some(false));
+    assert!(
+        monitored
+            .iter()
+            .any(|(index, url)| index.indexer() == INDEXER_COMMITTEE && url.is_none()),
+        "the committee cursor is monitored with no URL"
+    );
+    let walked = state("mainnet", true, rpc);
+    assert!(
+        super::chain_jobs::projections(&walked, ChainNet::Matic, Some(false))
+            .iter()
+            .any(|job| job.lease.starts_with("committee-index"))
+    );
+}
+
+#[tokio::test]
+async fn the_third_party_registry_projection_requires_its_switch_and_polygon_endpoint() {
+    use super::chain_walk::{ChainNet, INDEXER_THIRD_PARTY_REGISTRY};
+    let make_state = |enabled, endpoint| {
+        let mut settings = Settings::for_tests();
+        settings.market.indexes.third_party_registry_enabled = enabled;
+        settings.polygon_rpc_url = endpoint;
+        support::state_without_db_settings(settings)
+    };
+    let rpc = "https://polygon.example/";
+    for (enabled, endpoint) in [(false, Some(rpc.to_owned())), (true, None)] {
+        let state = make_state(enabled, endpoint);
+        assert!(super::chain_jobs::projections(&state, ChainNet::Matic, Some(false)).is_empty());
+    }
+    let state = make_state(true, Some(rpc.to_owned()));
+    assert!(super::chain_jobs::projections(&state, ChainNet::Ethereum, Some(false)).is_empty());
+    let projections = super::chain_jobs::projections(&state, ChainNet::Matic, Some(false));
+    let [projection] = projections.as_slice() else {
+        panic!("expected one Polygon registry projection");
+    };
+    assert_eq!(projection.lease, "third-party-registry-index-matic");
+    assert_eq!(projection.url, rpc);
+    assert_eq!((projection.make)().indexer(), INDEXER_THIRD_PARTY_REGISTRY);
+    assert_eq!((projection.make)().chain_id(), 137);
 }

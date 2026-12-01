@@ -1,29 +1,26 @@
-// Shop item preview with avatar, wearable, and emote states.
+// Shop item preview with avatar, wearable, and emote states. On the web the avatar is the wearable-preview iframe that
+// decentraland.org's Shop embeds; inside the Explorer it is the Explorer's own preview host, fed the worn outfit.
 
 import { useEffect, useState } from "react";
+import { PreviewSurface, WebItemPreview } from "@dcl/one-ui/apps/shop/preview";
 
 import { fetchProfile } from "../../../data/catalyst/profile";
 import type { AvatarStatus } from "../../../wearable-preview/avatar";
 import WearablePreview from "../../../wearable-preview/WearablePreview";
 import type { OutfitData } from "../../../wearable-preview/outfit";
-import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { useShopWallet } from "../../wallet/context";
-import { avatarShape as profileShape, BASE_MALE, itemShapes, shapeLabel, type BodyShapeUrn } from "@shop/detail/lib/bodyShape";
+import { avatarShape as profileShape, BASE_MALE, itemShapes, type BodyShapeUrn } from "@shop/detail/lib/bodyShape";
 import { pickRenderer } from "../lib/pickRenderer";
+import { decidePreviewDevice } from "../lib/previewDevice";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchWearableRules, keepEquipped, sharedEntityBase } from "../lib/wearable-rules";
 import { fetchEmoteClipUrl } from "../lib/emoteBase64";
 import { useShopQuery } from "../../discovery/query";
-import "./itempreview.css";
+import { REMOTE_FLAG, useRemoteFlagState } from "../../discovery/lib/remoteFlags";
 
-const VIEW_TEXT = { previewMode: "Preview mode", onAvatar: "On avatar", itemView: "Item", playEmote: "Play emote" };
-
-// The three.js scene starts loading with the page, beside the outfit reads, not after them; only where this page
-// draws it (WebGL, and no Explorer preview host).
-if (typeof window !== "undefined" && pickRenderer().reason !== "no-webgl" && !window.dclAvatarPreviewExpected && !window.dclAvatarPreview) {
-  void import("../../../wearable-preview/avatar").catch(() => {});
-}
+// The Explorer draws the preview itself and announces it before it is ready (bevy-host.ts).
+const insideExplorer = () => typeof window !== "undefined" && (!!window.dclAvatarPreview || !!window.dclAvatarPreviewExpected);
 
 const wornItemUrn = (urn: string) => {
   const p = urn.split(":");
@@ -56,7 +53,9 @@ function defaultProfileFor(key: string): string {
   return `default${(h % 159) + 1}`;
 }
 
-export default function ItemPreview({ item, avatarShape = null, renderer }: { item: CatalogItem; avatarShape?: BodyShapeUrn | null; renderer?: "full" | "lite" }) {
+type ItemPreviewProps = { item: CatalogItem; avatarShape?: BodyShapeUrn | null; renderer?: "full" | "lite" };
+
+function ExplorerItemPreview({ item, avatarShape = null, renderer }: ItemPreviewProps) {
   const [show3d, setShow3d] = useState(renderer === "full");
   useEffect(() => {
     if (!renderer && pickRenderer().reason !== "no-webgl") setShow3d(true);
@@ -96,7 +95,18 @@ export default function ItemPreview({ item, avatarShape = null, renderer }: { it
   const clip = useShopQuery(isEmote && urn && show3d && !waiting ? ["emote-clip", urn, body] : null, (signal) => fetchEmoteClipUrl(urn!, body, signal), { staleMs: 30 * 60_000 });
 
   return (
-    <div className="shop-preview" data-status={show3d ? shownStatus : "thumbnail"}>
+    <PreviewSurface
+      name={item.name}
+      status={show3d ? shownStatus : "thumbnail"}
+      thumbnail={!preview3d || shownStatus !== "ready" ? item.thumbnail : undefined}
+      overlay={preview3d}
+      loading={preview3d && shownStatus === "loading" && !item.thumbnail}
+      unavailable={show3d && failed}
+      view={show3d && canPreview && !failed && !isEmote ? { current: view, select: setView } : undefined}
+      emote={show3d && canPreview && !failed && isEmote && status === "ready" ? { replay, play: () => setReplay((n) => n + 1) } : undefined}
+      show={!show3d && canPreview ? () => setShow3d(true) : undefined}
+      shapeNote={mismatch ? body : undefined}
+    >
       {scene ? (
         <WearablePreview
           base={base}
@@ -111,55 +121,46 @@ export default function ItemPreview({ item, avatarShape = null, renderer }: { it
           onStatus={setStatus}
         />
       ) : null}
-      {item.thumbnail && (!preview3d || shownStatus !== "ready") ? (
-        <img className={preview3d ? "shop-preview__thumb shop-preview__thumb--cover" : "shop-preview__thumb"} src={item.thumbnail} alt={item.name} />
-      ) : null}
-      {preview3d && shownStatus === "loading" && !item.thumbnail ? (
-        <div className="shop-preview__loading" role="status">
-          {t("itemDetail.previewLoading")}
-        </div>
-      ) : null}
-      {show3d && failed ? (
-        <p className="shop-preview__note" role="status">
-          {t("itemDetail.previewUnavailable")}
-        </p>
-      ) : null}
-      {show3d && canPreview && !failed && !isEmote ? (
-        <div className="shop-preview__toggle" role="group" aria-label={VIEW_TEXT.previewMode} data-testid="preview-toggle">
-          <button type="button" data-active={view === "avatar" || undefined} aria-pressed={view === "avatar"} aria-label={VIEW_TEXT.onAvatar} onClick={() => setView("avatar")}>
-            <span className="shop-preview__toggle-label">{VIEW_TEXT.onAvatar}</span>
-            <span className="shop-preview__toggle-ico" aria-hidden>
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor"><circle cx="10" cy="5" r="3" /><path d="M4 18c0-4 2.7-7 6-7s6 3 6 7z" /></svg>
-            </span>
-          </button>
-          <button type="button" data-active={view === "item" || undefined} aria-pressed={view === "item"} aria-label={VIEW_TEXT.itemView} onClick={() => setView("item")}>
-            <span className="shop-preview__toggle-label">{VIEW_TEXT.itemView}</span>
-            <span className="shop-preview__toggle-ico" aria-hidden>
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="currentColor"><path d="M7 3 3 5.5 4.5 9 6 8.3V17h8V8.3l1.5.7L17 5.5 13 3c-.5 1.3-1.6 2-3 2s-2.5-.7-3-2z" /></svg>
-            </span>
-          </button>
-        </div>
-      ) : null}
-      {show3d && canPreview && !failed && isEmote && status === "ready" ? (
-        <div className="shop-preview__playbar" data-testid="emote-playbar">
-          <button type="button" className="shop-preview__play" onClick={() => setReplay((n) => n + 1)} aria-label={VIEW_TEXT.playEmote}>
-            <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden><path d="M6 4v12l10-6z" /></svg>
-          </button>
-          <span className="shop-preview__track" aria-hidden>
-            <span key={replay} className="shop-preview__knob" />
-          </span>
-        </div>
-      ) : null}
-      {!show3d && canPreview ? (
-        <button type="button" className="shop-preview__show" onClick={() => setShow3d(true)} data-testid="show-3d">
-          {t("itemDetail.showPreview")}
-        </button>
-      ) : null}
-      {mismatch ? (
-        <p className="shop-preview__note" data-testid="shape-note">
-          {t("itemDetail.shownOnBody", { shape: shapeLabel(body) })}
-        </p>
-      ) : null}
-    </div>
+    </PreviewSurface>
   );
+}
+
+function WebPreviewHost({ item, avatarShape = null, renderer }: ItemPreviewProps) {
+  const urn = item.urn ?? itemUrn(item);
+  const canPreview = !!urn && item.category !== "ens";
+  const [show3d, setShow3d] = useState(renderer === "full");
+  // Read on the client only: the device decides between Unity and Babylon, and whether to mount at all without WebGL.
+  // An item with no preview (a NAME) never asks, so it never pays for the link probe.
+  const [fullDevice, setFullDevice] = useState<boolean | null>(renderer ? renderer === "full" : null);
+  useEffect(() => {
+    if (renderer || !canPreview) return;
+    return decidePreviewDevice((decision) => {
+      setFullDevice(decision.renderer === "full");
+      if (decision.reason !== "no-webgl") setShow3d(true);
+    });
+  }, [renderer, canPreview]);
+  const { account } = useShopWallet();
+  const wanted = canPreview && show3d;
+  const profile = useShopQuery(wanted && account ? ["wearer-profile", account] : null, (signal) => fetchProfile(account!, { signal }), { staleMs: 5 * 60_000 });
+  const unityFlag = useRemoteFlagState(REMOTE_FLAG.unityWearablePreview, wanted);
+  const bevyFlag = useRemoteFlagState(REMOTE_FLAG.bevyAvatarPreview, wanted);
+  const ownBody = account ? profile.data?.avatar?.bodyShape : null;
+  return (
+    <WebItemPreview
+      item={item}
+      urn={urn}
+      avatarShape={avatarShape}
+      fullDevice={fullDevice}
+      show3d={show3d}
+      onShow={() => setShow3d(true)}
+      account={account}
+      ownBody={ownBody}
+      profileLoading={profile.isLoading}
+      unityFlag={unityFlag}
+      bevyFlag={bevyFlag}
+    />
+  );
+}
+export default function ItemPreview(props: ItemPreviewProps) {
+  return insideExplorer() ? <ExplorerItemPreview {...props} /> : <WebPreviewHost {...props} />;
 }

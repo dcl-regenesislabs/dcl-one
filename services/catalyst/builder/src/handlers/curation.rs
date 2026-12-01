@@ -9,11 +9,13 @@ use crate::auth::{authorize_admin, signed_path};
 use crate::http::{ApiData, ApiError};
 use crate::onchain::{self, CommitteeMemberOut, ReviewRowOut};
 
-/// `data` payload of `GET /v1/collections/curation`.
+/// `data` payload of `GET /v1/collections/curation`. `collections` is `null`
+/// on a node that cannot list the queue (it does not read both collections
+/// subgraphs), never an empty queue there; `committee` is always listed.
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, export_to = "builder/"))]
 pub struct CurationCollectionsOut {
-    pub collections: Vec<ReviewRowOut>,
+    pub collections: Option<Vec<ReviewRowOut>>,
     pub committee: Vec<CommitteeMemberOut>,
 }
 
@@ -74,8 +76,17 @@ fn parse_uuid(raw: &str) -> Result<Uuid, ApiError> {
 }
 
 /// The curation queue: the committee's current members from the Polygon
-/// committee index (empty until it is published) and the collections under
-/// review from the collections subgraphs (empty without a reader).
+/// committee index, and the collections under review from the collections
+/// subgraphs. A node that does not read both collections subgraphs
+/// ([`onchain::configured`]), or whose read of them fails, cannot list the
+/// queue: it answers its committee with `collections: null`, never an empty
+/// queue. The committee stays
+/// readable there, since Sites reads it from this route to grant the Creator
+/// Hub curator seat. A current committee publication is
+/// listed whichever process maintains it. Without one, a deployment that
+/// walks the index ([`crate::Settings::committee_index_walked`]) answers 503,
+/// never an empty committee, since the publication is its own lag; one that
+/// does not walk it lists no indexed members.
 pub async fn get_curation_collections(
     State(state): State<SharedState>,
     OriginalUri(original): OriginalUri,
@@ -83,21 +94,36 @@ pub async fn get_curation_collections(
     headers: HeaderMap,
 ) -> Result<Json<ApiData<CurationCollectionsOut>>, ApiError> {
     admin(&state, &headers, "get", &original, &uri).await?;
+    let reader = state
+        .market
+        .as_deref()
+        .filter(|m| onchain::configured(Some(m)));
 
     let committee = match crate::committee::current_members(state.items.pool()).await {
-        Ok(members) => onchain::shape_committee(members.unwrap_or_default()),
+        Ok(Some(members)) => onchain::shape_committee(members),
+        Ok(None) if !state.settings.committee_index_walked => onchain::shape_committee(Vec::new()),
+        Ok(None) => {
+            return Err(ApiError::http(
+                503,
+                "the curation committee index is not published (catching up or stale)",
+            ));
+        }
         Err(error) => {
             tracing::warn!(error = %error, "committee read failed");
             return Err(ApiError::http(503, "committee unavailable"));
         }
     };
-    let collections = match state
-        .market
-        .as_deref()
-        .filter(|m| onchain::configured(Some(m)))
-    {
-        Some(market) => onchain::collections_under_review(market).await?,
-        None => Vec::new(),
+    // Once the committee is known it is answered: a queue that can't be read
+    // here (no reader, or an upstream failure) is `null`, never `[]`.
+    let collections = match reader {
+        Some(market) => match onchain::collections_under_review(market).await {
+            Ok(rows) => Some(rows),
+            Err(error) => {
+                tracing::warn!(%error, "curation queue unavailable: answering the committee alone");
+                None
+            }
+        },
+        None => None,
     };
 
     Ok(Json(ApiData::ok(CurationCollectionsOut {
@@ -205,7 +231,7 @@ mod tests {
         use serde_json::json;
 
         let envelope = ApiData::ok(CurationCollectionsOut {
-            collections: Vec::new(),
+            collections: Some(Vec::new()),
             committee: Vec::new(),
         });
         let old = json!({

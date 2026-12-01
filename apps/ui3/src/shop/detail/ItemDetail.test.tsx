@@ -2,11 +2,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { GeneralMana, GeneralPolygonMana } from "@dcl/one-ui";
 import { shopCart } from "../cart/store";
 import { invalidateShopQueries } from "../discovery/query";
-import { COLLECTION, ITEM_ID, ITEM_META, RESALE_WEARABLE, RESELLER, ShopHarness, TOKEN_ID, catalogClient, catalogTransport, defaultAnswers, fixtureHost, type CatalogAnswers, type CatalogScenario, type SessionKind } from "../discovery/fixtures";
+import { COLLECTION, CREATOR, ITEM_ID, ITEM_META, L1_MINT, PRIMARY_WEARABLE, RESALE_WEARABLE, tokenNft, RESELLER, ShopHarness, TOKEN_ID, catalogClient, catalogTransport, defaultAnswers, fixtureHost, type CatalogAnswers, type CatalogScenario, type SessionKind } from "../discovery/fixtures";
 import type { TransportRequest } from "@shop/api/signer";
-import { encodeTokenId } from "./lib/token-id";
+import { encodeTokenId, itemIdFromTokenId } from "./lib/token-id";
 import { createShopClient, type ShopClient } from "../api";
 import { BOOK } from "@shop/payment/fixtures";
 import { fixtureOfferSource, type OfferScenario } from "./fixtures";
@@ -50,11 +51,11 @@ function itemPage(opts: { session?: SessionKind; scenario?: CatalogScenario; ove
   );
 }
 
-function tokenPage(opts: { session?: SessionKind; offers?: OfferScenario; host?: ReturnType<typeof fixtureHost>; client?: ShopClient; tokenId?: string } = {}) {
+function tokenPage(opts: { session?: SessionKind; offers?: OfferScenario; host?: ReturnType<typeof fixtureHost>; client?: ShopClient; tokenId?: string; state?: unknown } = {}) {
   return render(
     <ShopHarness
       path="/shop/token/:contractAddress/:tokenId"
-      entry={`/shop/token/${COLLECTION}/${opts.tokenId ?? TOKEN_ID}`}
+      entry={{ pathname: `/shop/token/${COLLECTION}/${opts.tokenId ?? TOKEN_ID}`, state: opts.state }}
       session={opts.session ?? "web3"}
       offers={opts.offers ? fixtureOfferSource(opts.offers) : undefined}
       host={opts.host}
@@ -92,6 +93,18 @@ describe("the item route (a collection item, sold by its creator)", () => {
     expect(screen.queryByTestId("buy-modal")).toBeNull();
   });
 
+  it("opens the rarity hint on hover and dismisses it with Escape", async () => {
+    itemPage({ offers: { kind: "storeMint" } });
+    const link = await screen.findByRole("link", { name: /^epic$/i });
+    fireEvent.mouseEnter(link);
+    const hint = await screen.findByRole("tooltip");
+    expect(link).toHaveAccessibleDescription(hint.textContent!);
+    expect(link).toHaveAccessibleName(/^epic$/i);
+    fireEvent.keyDown(link, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(link).not.toHaveAttribute("aria-describedby");
+  });
+
   it("lists the item's resales as MANA-only offers, never with their feed credit figure", async () => {
     onTestFinished(marketplaceOn());
     itemPage({ offers: { kind: "storeMint" } });
@@ -117,6 +130,8 @@ describe("the item route (a collection item, sold by its creator)", () => {
       invalidateShopQueries();
       const view = itemPage({ session, overrides: resaleOnly, offers: { kind: "resale" } });
       expect(await screen.findByText("Not for sale")).toBeTruthy();
+      const info = screen.getByRole("img", { name: "Availability information" });
+      expect(info).toHaveAttribute("aria-description", "This item isn't listed for sale right now. Get notified when it becomes available.");
       expect(screen.queryByTestId("price-mana")).toBeNull();
       expect(asked.length).toBeGreaterThan(0);
       expect(asked.every((t) => t === "primary")).toBe(true);
@@ -177,6 +192,104 @@ describe("the item route (a collection item, sold by its creator)", () => {
     invalidateShopQueries();
     itemPage({ session: "web3", overrides: related, offers: { kind: "storeMint" } });
     await waitFor(() => expect(asked).toContain(null));
+  });
+
+  it("an Ethereum item's related rail reads its anchor on Ethereum", async () => {
+    const networks: (string | null)[] = [];
+    const overrides: CatalogAnswers = {
+      "/v1/items": { data: [{ ...ITEM_META, name: L1_MINT.name, urn: undefined, chainId: 1, network: "ETHEREUM" }], total: 1 },
+      "/v3/catalog/related": (url: URL) => {
+        networks.push(url.searchParams.get("network"));
+        return { data: [] };
+      },
+    };
+    itemPage({ session: "web2", itemId: L1_MINT.itemId!, overrides });
+    expect(await screen.findByRole("heading", { level: 1, name: L1_MINT.name })).toBeTruthy();
+    await waitFor(() => expect(networks.length).toBeGreaterThan(0));
+    expect(networks).toEqual(networks.map(() => "ETHEREUM"));
+  });
+
+  it("a Polygon item at an address Ethereum shares: its rail reads Polygon's anchor and keeps Ethereum's item at the same contract and ID", async () => {
+    const networks: (string | null)[] = [];
+    const ethereumTwin = { ...PRIMARY_WEARABLE, tradeId: "trade-ethereum-7", name: "Nacho Hat on Ethereum", network: "ETHEREUM", chainId: 1 };
+    const overrides: CatalogAnswers = {
+      "/v3/catalog/related": (url: URL) => {
+        networks.push(url.searchParams.get("network"));
+        return { data: [ethereumTwin] };
+      },
+    };
+    itemPage({ session: "web2", overrides, offers: { kind: "storeMint" } });
+    const rail = await screen.findByTestId("detail-rail");
+    expect(await within(rail).findByText("Nacho Hat on Ethereum")).toBeTruthy();
+    expect(networks.length).toBeGreaterThan(0);
+    expect(networks).toEqual(networks.map(() => "MATIC"));
+  });
+
+  it("an Ethereum listing whose metadata read finds its Polygon twin: the rail still reads Ethereum's anchor", async () => {
+    // The metadata read names no network, and the fixture's answers item 3 with a Polygon row (chain 137).
+    const networks: (string | null)[] = [];
+    const overrides: CatalogAnswers = {
+      "/v3/catalog/related": (url: URL) => {
+        networks.push(url.searchParams.get("network"));
+        return { data: [] };
+      },
+    };
+    itemPage({ session: "web2", itemId: L1_MINT.itemId!, overrides });
+    expect(await screen.findByRole("heading", { level: 1, name: L1_MINT.name })).toBeTruthy();
+    await waitFor(() => expect(networks.length).toBeGreaterThan(0));
+    expect(networks).toEqual(networks.map(() => "ETHEREUM"));
+  });
+
+  it("an item only its metadata names, by network and with no chain: the rail reads that network, not the placeholder's", async () => {
+    const networks: (string | null)[] = [];
+    const overrides: CatalogAnswers = {
+      "/v3/catalog/unified": () => ({ data: [], total: 0 }),
+      "/v1/items": { data: [{ ...ITEM_META, name: "Name-only Boots", urn: undefined, chainId: undefined, network: "ETHEREUM" }], total: 1 },
+      "/v3/catalog/related": (url: URL) => {
+        networks.push(url.searchParams.get("network"));
+        return { data: [] };
+      },
+    };
+    itemPage({ session: "web2", overrides });
+    expect(await screen.findByRole("heading", { level: 1, name: "Name-only Boots" })).toBeTruthy();
+    await waitFor(() => expect(networks.length).toBeGreaterThan(0));
+    expect(networks).toEqual(networks.map(() => "ETHEREUM"));
+  });
+
+  it("the rail's related read waits while the page's placeholder is all it has", async () => {
+    let release = (): void => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    const answers = defaultAnswers();
+    const networks: (string | null)[] = [];
+    const creatorReads: string[] = [];
+    const overrides: CatalogAnswers = {
+      "/v3/catalog/unified": async (url: URL) => {
+        await held;
+        return answers["/v3/catalog/unified"]!(url);
+      },
+      "/v1/items": async (url: URL) => {
+        await held;
+        return answers["/v1/items"]!(url);
+      },
+      "/v3/catalog/items": (url: URL) => {
+        if (url.searchParams.get("creator")) creatorReads.push(url.searchParams.get("creator")!);
+        return answers["/v3/catalog/items"]!(url);
+      },
+      "/v3/catalog/related": (url: URL) => {
+        networks.push(url.searchParams.get("network"));
+        return { data: [] };
+      },
+    };
+    itemPage({ session: "web2", itemId: L1_MINT.itemId!, overrides });
+    // The collection and creator tiers settle on the collection's own creator; the item's rows are still out.
+    await waitFor(() => expect(creatorReads.length).toBeGreaterThan(0));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(networks).toEqual([]);
+    await act(async () => release());
+    await waitFor(() => expect(networks.length).toBeGreaterThan(0));
+    expect(networks).toEqual(networks.map(() => "ETHEREUM"));
   });
 
   /** Opens Buy now's dialog and waits for it to settle on a screen. */
@@ -380,6 +493,71 @@ describe("the token route (one existing copy)", () => {
     expect(nftReads.length).toBeGreaterThan(0);
   });
 
+  it("an Ethereum collections-v1 token: the rail reads its own item, not the one its ID would shift to", async () => {
+    // A v1 token ID doesn't carry its item: 42 would shift to item 0. The NFT row resolves it to item 7.
+    expect(itemIdFromTokenId("42")).toBe("0");
+    const row = tokenNft();
+    const nft = { ...row.nft, id: `${COLLECTION}-42`, tokenId: "42", issuedId: "42", itemId: ITEM_ID, network: "ETHEREUM", chainId: 1 };
+    const ethereumRow = (itemId: string, name: string) => ({ ...L1_MINT, itemId, name, tradeId: `trade-ethereum-${itemId}` });
+    const asked: { itemId: string | null; network: string | null }[] = [];
+    const client = catalogClient("ok", {
+      "/v1/nfts": (url: URL) => (url.searchParams.get("tokenId") === "42" && !url.searchParams.get("owner") ? { data: [{ ...row, nft, order: null }], total: 1 } : { data: [], total: 0 }),
+      "/v3/catalog/related": (url: URL) => {
+        asked.push({ itemId: url.searchParams.get("itemId"), network: url.searchParams.get("network") });
+        return { data: [ethereumRow("0", "Other Boots"), ethereumRow(ITEM_ID, "Self Boots")] };
+      },
+    });
+    tokenPage({ tokenId: "42", session: "web2", client });
+    const rail = await screen.findByTestId("detail-rail");
+    expect(await within(rail).findByText("Other Boots")).toBeTruthy();
+    expect(within(rail).queryByText("Self Boots")).toBeNull();
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked).toEqual(asked.map(() => ({ itemId: ITEM_ID, network: "ETHEREUM" })));
+  });
+
+  /** Ethereum token 42 at the collection's address, whose NFT row names no catalogue item, and the rail's reads. */
+  function itemlessEthereumToken() {
+    const row = tokenNft();
+    const nft = { ...row.nft, id: `${COLLECTION}-42`, tokenId: "42", issuedId: "42", itemId: null, network: "ETHEREUM", chainId: 1 };
+    const asked: { itemId: string | null; network: string | null }[] = [];
+    const creatorReads: string[] = [];
+    const answers = defaultAnswers();
+    const client = catalogClient("ok", {
+      "/v1/nfts": (url: URL) => (url.searchParams.get("tokenId") === "42" && !url.searchParams.get("owner") ? { data: [{ ...row, nft, order: null }], total: 1 } : { data: [], total: 0 }),
+      "/v3/catalog/items": (url: URL) => {
+        if (url.searchParams.get("creator")) creatorReads.push(url.searchParams.get("creator")!);
+        return answers["/v3/catalog/items"]!(url);
+      },
+      "/v3/catalog/related": (url: URL) => {
+        asked.push({ itemId: url.searchParams.get("itemId"), network: url.searchParams.get("network") });
+        return { data: [] };
+      },
+    });
+    return { client, asked, creatorReads };
+  }
+
+  /** A card's item for token 42 at the collection's address, as the navigation hands it over. */
+  const tokenCard = (network: string, chainId: number, itemId: string) => ({
+    item: { id: `card-${network}-42`, name: "Card Boots", creator: CREATOR, contractAddress: COLLECTION, itemId, tokenId: "42", category: "wearable", rarity: "common", network, chainId, thumbnail: "", priceCredits: 0, gender: null, isSmart: false },
+  });
+
+  it("an Ethereum token with no catalogue item and a Polygon card for the same token ID: the related read waits", async () => {
+    const { client, asked, creatorReads } = itemlessEthereumToken();
+    tokenPage({ tokenId: "42", session: "web2", client, state: tokenCard("MATIC", 137, "9") });
+    await waitFor(() => expect(creatorReads.length).toBeGreaterThan(0));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(asked).toEqual([]);
+  });
+
+  it("an Ethereum token with no catalogue item and an Ethereum card for it: the rail reads the card's item", async () => {
+    const { client, asked } = itemlessEthereumToken();
+    tokenPage({ tokenId: "42", session: "web2", client, state: tokenCard("ETHEREUM", 1, ITEM_ID) });
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    expect(asked).toEqual(asked.map(() => ({ itemId: ITEM_ID, network: "ETHEREUM" })));
+  });
+
   it("before the quote answers, a resale still shows MANA only", async () => {
     tokenPage({ session: "web3" });
     const panel = await screen.findByTestId("payment-panel");
@@ -492,6 +670,45 @@ describe("a LAND legacy order, bought from its token page", () => {
       expect((calls[0]![1] as { args: readonly unknown[] }).args[1]).toBe(4000n * 10n ** 18n);
       expect((calls[1]![1] as { args: readonly unknown[] }).args).toEqual([BOOK.land, BigInt(TOKEN_ID), 4000n * 10n ** 18n]);
       expect(shopCart.getSnapshot().lines).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("web3: a bought order keeps its success up, and the page reads the token again only once it closes", async () => {
+    const wallet = fakeWallet({ chainId: 1 });
+    const restore = fakeChain({ contracts: { [manaToken(CHAIN.ETHEREUM).address]: { abi: ERC20_ABI, answer: () => 0n } } });
+    let tokenReads = 0;
+    try {
+      const nfts = (url: URL) => {
+        if (url.searchParams.get("tokenId")) tokenReads += 1;
+        return url.searchParams.get("owner") && url.searchParams.get("owner") !== RESELLER ? { data: [], total: 0 } : { data: [PARCEL_ROW], total: 1 };
+      };
+      const client = catalogClient("ok", { "/v1/nfts": nfts, "/v1/items": { data: [], total: 0 }, "/v3/catalog/unified": { data: [], total: 0 } });
+      const host = fixtureHost("web3", wallet.address as EvmAddress, { provider: () => wallet });
+      render(
+        <ShopHarness path="/shop/token/:contractAddress/:tokenId" entry={`/shop/token/${BOOK.land}/${TOKEN_ID}`} session="web3" host={host} client={client} offers={fixtureOfferSource({ kind: "parcel" })}>
+          <ItemDetailRoute />
+        </ShopHarness>,
+      );
+      const buy = await screen.findByTestId("cta-buy");
+      await waitFor(() => expect(buy).toBeEnabled());
+      fireEvent.click(buy);
+      const dialog = await screen.findByTestId("legacy-order-buy");
+      const confirm = within(dialog).getByTestId("order-buy");
+      await waitFor(() => expect(confirm).toBeEnabled());
+      const before = tokenReads;
+      await act(async () => fireEvent.click(confirm));
+      expect(await within(dialog).findByText(/Purchase complete/)).toBeTruthy();
+      // Not read under the success: the read drops the token until it answers, and would take the dialog with it.
+      // A whole task later (the page's reads answer as promises), still none.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(tokenReads).toBe(before);
+      expect(screen.getByTestId("legacy-order-buy")).toBeTruthy();
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(tokenReads).toBeGreaterThan(before));
+      expect(screen.queryByTestId("legacy-order-buy")).toBeNull();
     } finally {
       restore();
     }
@@ -622,8 +839,10 @@ describe("latest sales and owners", () => {
     const seen = { sales: [] as URL[], owners: [] as URL[] };
     itemPage({ overrides: { ...answers(seen), "/v1/sales": () => ({ data: [{ ...sale(1), chainId: 1, network: "ETHEREUM" }, sale(2)], total: 2 }) } });
     const rows = within(await screen.findByTestId("latest-sales")).getAllByTestId("sale-row");
-    expect(rows[0]!.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 13 14");
-    expect(rows[1]!.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 24 24");
+    const ethereum = render(<GeneralMana />).container.firstElementChild!;
+    const polygon = render(<GeneralPolygonMana />).container.firstElementChild!;
+    expect(rows[0]!.querySelector("svg")?.innerHTML).toBe(ethereum.innerHTML);
+    expect(rows[1]!.querySelector("svg")?.innerHTML).toBe(polygon.innerHTML);
   });
 
   it("says a later page failed, with a retry, instead of an empty table", async () => {

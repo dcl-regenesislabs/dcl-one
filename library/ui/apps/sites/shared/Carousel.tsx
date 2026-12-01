@@ -9,7 +9,8 @@ import {
   type PointerEvent,
   type ReactNode
 } from 'react'
-import { Button } from '../shared/Button/Button'
+import { Button } from '../../../components/Button/Button'
+import { PaginationDots } from '../../../components/PaginationDots/PaginationDots'
 import { GeneralLeftArrow, GeneralRightArrow } from '../../../foundations/icons'
 import styles from './Carousel.module.css'
 
@@ -300,26 +301,28 @@ function Carousel<T>({
       {total > 1 ? (
         <>
           <div className={`${styles.arrow} ${styles.arrowStart}`}>
-            <Button variant="quaternary" aria-label={labels.previous} onClick={() => move(-1)}>
+            <Button
+              size="lg"
+              variant="quaternary"
+              aria-label={labels.previous}
+              onClick={() => move(-1)}
+            >
               <GeneralLeftArrow size={24} aria-hidden="true" />
             </Button>
           </div>
           <div className={`${styles.arrow} ${styles.arrowEnd}`}>
-            <Button variant="quaternary" aria-label={labels.next} onClick={() => move(1)}>
+            <Button size="lg" variant="quaternary" aria-label={labels.next} onClick={() => move(1)}>
               <GeneralRightArrow size={24} aria-hidden="true" />
             </Button>
           </div>
           <div className={styles.dots}>
-            {items.map((item, index) => (
-              <button
-                key={getKey(item)}
-                type="button"
-                className={index === current ? `${styles.dot} ${styles.dotActive}` : styles.dot}
-                aria-label={labels.goTo(index + 1)}
-                aria-current={index === current ? 'true' : undefined}
-                onClick={() => go(index)}
-              />
-            ))}
+            <PaginationDots
+              appearance="plain"
+              count={total}
+              current={current}
+              onSelect={go}
+              pageLabel={labels.goTo}
+            />
           </div>
         </>
       ) : null}

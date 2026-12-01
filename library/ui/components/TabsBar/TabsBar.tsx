@@ -1,14 +1,33 @@
 import type { HTMLAttributes, KeyboardEvent, ReactNode } from 'react'
-import { useLayoutEffect, useRef, type AnchorHTMLAttributes, type ComponentType } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type AnchorHTMLAttributes,
+  type ComponentType
+} from 'react'
 import { Tabs } from '../Tabs/Tabs'
 import styles from './TabsBar.module.css'
 import { assertNavigationEntries, isPlainLinkClick } from '../../link.helpers'
+import { breakpoints } from '../../foundations/layout/layout'
 
 type PanelTabsBarProps = {
+  /**
+   * `hud` is the Explorer HUD's strip, holding `Tabs` of the same appearance. Its variants are `pill` (filled
+   * pills, the selected one orange), `underline` (bare upper-case labels on a hairline, the selected one
+   * underlined), `section` and `shop` (large icon pills) and `subtab` (tall labels with a thick underline).
+   */
+  appearance?: 'default' | 'hud'
+  /**
+   * By default: `underline`, `compact` (the transparent underline bar) or `pill` (rounded filter tabs).
+   * `section`, `shop` and `subtab` exist for `appearance="hud"` only: the default appearance draws them as
+   * `underline`. The `hud` appearance has no `compact`, and draws it as `pill`, as it does without a variant.
+   */
+  variant?: 'underline' | 'compact' | 'pill' | 'section' | 'shop' | 'subtab'
+  /** For `appearance="hud"`: equal-width tabs across the strip, with centred labels. Ignored otherwise. */
+  fill?: boolean
   label: string
   children: ReactNode
-  /** `compact` is the transparent underline bar. `pill` spaces rounded filter tabs. */
-  variant?: 'underline' | 'compact' | 'pill'
   /**
    * The bar's inline padding. Without it the variant's own (the Figma 64px for `underline`, none for
    * `pill`); `content` lines the first tab up with a page's content column: 16px, 32px from 1024px.
@@ -16,25 +35,76 @@ type PanelTabsBarProps = {
   inset?: 'content'
   /** Scrolls sideways instead of overflowing, with room inside the scroller for the tabs' focus ring. */
   scrollable?: boolean
+  /**
+   * `vertical` stacks the tabs in a column from 1024px wide, as decentraland.org's help center does; narrower, they
+   * wrap onto rows. While the column is on screen it has `aria-orientation="vertical"` and Up and Down move between
+   * the tabs as well as Left and Right; the rows keep Left and Right only, so Up and Down scroll the page. For
+   * `variant="pill"` of the default appearance only; other variants and `appearance="hud"` ignore it.
+   */
+  orientation?: 'horizontal' | 'vertical'
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'role' | 'aria-label'>
 
 const KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End'])
+const VERTICAL_KEYS = new Set([...KEYS, 'ArrowUp', 'ArrowDown'])
+const NEXT_KEYS = new Set(['ArrowRight', 'ArrowDown'])
+/* Matches the column breakpoint in TabsBar.module.css (.vertical); range syntax leaves no gap at fractional widths. */
+const COLUMN_QUERY = `(width >= ${breakpoints.desktop}px)`
+
+function subscribeColumn(onChange: () => void) {
+  if (typeof window.matchMedia !== 'function') return () => {}
+  const query = window.matchMedia(COLUMN_QUERY)
+  query.addEventListener('change', onChange)
+  return () => query.removeEventListener('change', onChange)
+}
+const isColumn = () =>
+  typeof window.matchMedia !== 'function' || window.matchMedia(COLUMN_QUERY).matches
+const noopSubscribe = () => () => {}
+/** The server renders the desktop column; the client corrects it after hydration on narrow screens. */
+const isColumnOnServer = () => true
+
+/** Whether a vertical tab list is currently drawn as a column rather than wrapped rows. */
+function useColumnLayout(vertical: boolean) {
+  const column = useSyncExternalStore(
+    vertical ? subscribeColumn : noopSubscribe,
+    vertical ? isColumn : isColumnOnServer,
+    isColumnOnServer
+  )
+  return vertical && column
+}
+const HUD_VARIANT = {
+  pill: 'hudPill',
+  underline: 'hudUnderline',
+  section: 'hudSection',
+  shop: 'hudShop',
+  subtab: 'hudSubtab'
+} as const
 
 /** A tab list: arrows, Home and End move focus between its tabs; a button tab is also activated. */
 function PanelTabsBar({
   label,
   children,
-  variant = 'underline',
+  appearance = 'default',
+  variant,
+  fill = false,
   inset,
   scrollable = false,
+  orientation = 'horizontal',
   className,
   onKeyDown,
   ...rest
 }: PanelTabsBarProps) {
+  const vertical = orientation === 'vertical' && appearance !== 'hud' && variant === 'pill'
+  const column = useColumnLayout(vertical)
+  const keys = column ? VERTICAL_KEYS : KEYS
+  const look =
+    appearance === 'hud'
+      ? [styles[HUD_VARIANT[!variant || variant === 'compact' ? 'pill' : variant]], fill && styles.hudFill]
+      : [styles[variant === 'compact' || variant === 'pill' ? variant : 'underline']]
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event)
-    if (event.defaultPrevented || !KEYS.has(event.key)) return
-    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'))
+    if (event.defaultPrevented || !keys.has(event.key)) return
+    // A disabled tab is shown but skipped, like a static heading standing in the strip.
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]:not(:disabled)'))
     const current = tabs.indexOf(event.target as HTMLElement)
     if (current < 0) return
     event.preventDefault()
@@ -44,7 +114,7 @@ function PanelTabsBar({
         ? 0
         : event.key === 'End'
           ? last
-          : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+          : (current + (NEXT_KEYS.has(event.key) ? 1 : -1) + tabs.length) % tabs.length
     const tab = tabs[next]!
     tab.focus()
     if (tab instanceof HTMLButtonElement) tab.click()
@@ -53,10 +123,12 @@ function PanelTabsBar({
     <div
       {...rest}
       role="tablist"
-      aria-label={label}
+      aria-label={label || undefined}
+      aria-orientation={vertical ? (column ? 'vertical' : undefined) : rest['aria-orientation']}
       className={[
         styles.root,
-        styles[variant],
+        ...look,
+        vertical && styles.vertical,
         inset === 'content' && styles.insetContent,
         scrollable && styles.scrollable,
         className
@@ -76,6 +148,10 @@ export type TabsBarItem = Readonly<{
   href: string
   /** Hide inactive routes on narrow layouts; the controlled current route remains visible. */
   hiddenOnMobile?: boolean
+  /** A shortcut shown only on screens up to 768px wide. */
+  mobileOnly?: boolean
+  /** Apply the campaign gradient to the label while retaining the standard underline and focus ring. */
+  accent?: 'campaign'
 }>
 /** Render one native anchor and forward children, className, data-label, aria-current and events. */
 export type TabsBarLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
@@ -87,7 +163,9 @@ export type TabsBarLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
 type SharedProps = {
   /** Caller-owned route configuration. IDs, labels and destinations must be non-empty. */
   items: readonly TabsBarItem[]
-  activeId: string
+  activeId: string | null
+  /** Describes the active route link from the current page. */
+  current?: 'page' | 'true'
   label?: string
   onSelect?: (id: string) => void
   /** The app adapter forwards anchor attributes and owns client routing and intent prefetch. */
@@ -100,9 +178,12 @@ export type TabsBarNavigationProps = SharedProps & {
   children?: never
   variant?: never
 } & (
-    | { page?: 'create'; search?: never; actions?: never }
+    | { page?: 'create'; layout?: never; search?: never; actions?: never }
+    | { page: 'shop'; layout: 'links'; search?: never; actions?: never }
+    | { page: 'blog'; layout?: never; search: ReactNode; actions?: never }
     | {
         page: 'shop' | 'learn'
+        layout?: never
         /** Explicit caller-owned content, including empty or loading states. */
         search: ReactNode
         actions: ReactNode
@@ -112,8 +193,10 @@ export type TabsBarNavigationProps = SharedProps & {
 /** Navigation precedes caller-owned controls in visual and keyboard order at every size. */
 function NavigationTabsBar({
   page = 'create',
+  layout,
   items,
   activeId,
+  current = 'page',
   label = 'Sections',
   onSelect,
   LinkComponent,
@@ -121,14 +204,14 @@ function NavigationTabsBar({
   search,
   actions
 }: TabsBarNavigationProps) {
-  if (!['create', 'shop', 'learn'].includes(page)) throw new Error('Unsupported TabsBar page')
+  if (!['create', 'shop', 'learn', 'blog'].includes(page)) throw new Error('Unsupported TabsBar page')
   assertNavigationEntries(items, (href) => typeof href === 'string' && !!href.trim(), {
     id: 'TabsBar item IDs must be unique non-empty strings',
     entry: 'TabsBar routes require a non-empty label and href'
   })
   const listRef = useRef<HTMLUListElement>(null)
   const routeLayout = JSON.stringify(
-    items.map((item) => [item.id, item.label, item.href, !!item.hiddenOnMobile])
+    items.map((item) => [item.id, item.label, item.href, !!item.hiddenOnMobile, !!item.mobileOnly])
   )
   useLayoutEffect(() => {
     const list = listRef.current
@@ -147,7 +230,7 @@ function NavigationTabsBar({
     /* Keep the current route clear of the fades: the scroll padding is the fade width. */
     const revealCurrent = () => {
       if (!list.isConnected) return
-      const current = list.querySelector<HTMLElement>('[aria-current="page"]')
+      const current = list.querySelector<HTMLElement>('[aria-current]')
       if (!current) return
       const frame = list.getBoundingClientRect()
       const route = current.getBoundingClientRect()
@@ -200,6 +283,7 @@ function NavigationTabsBar({
     <nav
       aria-label={label.trim() || 'Sections'}
       data-page={page}
+      data-layout={layout}
       className={[styles.routeRoot, className].filter(Boolean).join(' ')}
     >
       <div className={styles.routeNavigation} data-region="navigation">
@@ -212,6 +296,8 @@ function NavigationTabsBar({
               <li
                 key={item.id}
                 className={styles.routeItem}
+                data-mobile-only={(item.mobileOnly && item.id !== activeId) || undefined}
+                data-accent={item.accent}
                 data-mobile-hidden={(item.hiddenOnMobile && item.id !== activeId) || undefined}
               >
                 {LinkComponent ? (
@@ -220,7 +306,7 @@ function NavigationTabsBar({
                     prefetch="intent"
                     data-label={item.label}
                     className={styles.routeLink}
-                    aria-current={item.id === activeId ? 'page' : undefined}
+                    aria-current={item.id === activeId ? current : undefined}
                     onClick={select}
                   >
                     <span className={styles.routeText}>{item.label}</span>
@@ -231,6 +317,7 @@ function NavigationTabsBar({
                     href={item.href}
                     label={item.label}
                     selected={item.id === activeId}
+                    current={current}
                     className={styles.routeLink}
                     onClick={select}
                   />
@@ -240,14 +327,16 @@ function NavigationTabsBar({
           })}
         </ul>
       </div>
-      {page !== 'create' ? (
+      {page !== 'create' && layout !== 'links' ? (
         <div className={styles.routeControls} data-region="controls">
           <div className={styles.routeSearch} data-region="search">
             {search}
           </div>
-          <div className={styles.routeActions} data-region="actions">
-            {actions}
-          </div>
+          {page !== 'blog' && (
+            <div className={styles.routeActions} data-region="actions">
+              {actions}
+            </div>
+          )}
         </div>
       ) : null}
     </nav>
@@ -260,6 +349,7 @@ type TabsBarComponentProps =
       mode?: 'panel'
       items?: never
       activeId?: never
+      current?: never
       page?: never
       search?: never
       actions?: never

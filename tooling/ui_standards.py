@@ -21,9 +21,33 @@ when the file records a stylesheet that is not there, so a move or a removal
 is a reviewed change of the floor. `--write-token-floor` records the current
 counts after a deliberate change; it leaves out a stylesheet with no use of
 either kind, which is the floor of an unlisted one.
+
+`--shared-imports` is a check over the whole tree: a script under apps/, library/
+(outside library/ui itself) or tooling/ that names a `@dcl/one-ui/<path>` module
+fails, because shared UI comes only from the `@dcl/one-ui` entry
+(docs/ui-standards.md, "Shared UI: library/ui"). Public stylesheets keep their paths. In-world Shop
+and HUD modules that require host aliases can use their app subpaths. Only the
+listed Shop adapters and AvatarStage test import the public web preview entry.
+Its internal modules and stylesheets are private, including for HUD consumers.
+A script under apps/ that imports a library/ui module by a relative path
+(`import`, `export ... from`, `import()`, `require()`, `vi.mock()`) fails the same
+way; stylesheets and the Node-only Figma review tooling listed in
+SHARED_RELATIVE_TOOLING keep their paths.
+
+`--kit-ceiling` is a check: for every component kit under KIT_PATHS (app-owned
+kits whose consumers can already import library/ui/components) it fails when the
+number of tracked component files is above what tooling/ui-kit-ceiling.json
+records or above the kit's count at the base revision (`--base`, default: the
+merge base with origin/main), and when that file records a higher ceiling than
+the base revision's. A kit may only shrink, whether or not a removal lowered the
+ceiling. After removing a component, `--write-kit-ceiling` records the current
+counts; it refuses one above the recorded or the base ceiling. A count below the
+ceiling passes, so two changes that lower the same ceiling cannot fail the
+default branch together (docs/adr/2026-11-24-library-ui-single-source.md).
 """
 import argparse
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -202,8 +226,10 @@ def added_lines(diff):
 
 
 def git(*args):
+    # Decode as UTF-8, not the locale encoding (cp1252 on Windows): Git writes paths as UTF-8. surrogateescape keeps
+    # the bytes of a path or source file that is not valid UTF-8, so the path still opens and the file is still checked.
     return subprocess.run(['git', '-c', 'core.quotePath=false', *args], cwd=ROOT, check=True,
-                          capture_output=True, text=True).stdout
+                          capture_output=True, encoding='utf-8', errors='surrogateescape').stdout
 
 
 def names(command, *args):
@@ -354,6 +380,95 @@ def check(base='HEAD', staged=False):
     return issues
 
 
+SHARED_IMPORT_ROOTS = ('apps/', 'library/', 'tooling/')
+SHARED_IMPORT_EXTENSIONS = SCRIPT_EXTENSIONS + ('.mts', '.cts')
+SHOP_PREVIEW_ENTRY = '@dcl/one-ui/apps/shop/preview'
+SHARED_UI_DEEP = re.compile(r'^@dcl/one-ui/(?!apps/(?:shop|hud)/)(?!\S*\.css(?:\?\S*)?$)[\w.-]\S*$')
+# Preserve the isolated lazy chunk and mock the exact module that LivePromo loads.
+LAZY_ANIMATED_BACKGROUND = '@dcl/one-ui/components/AnimatedBackground/AnimatedBackground'
+SHARED_IMPORT_KEPT = frozenset(
+    (f'apps/ui3/src/shop/discovery/components/{name}', LAZY_ANIMATED_BACKGROUND)
+    for name in ('LivePromo.tsx', 'LivePromo.test.tsx')
+) | {
+    ('apps/ui3/src/shop/detail/components/ItemPreview.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/ui3/src/shop/detail/components/AvatarStage.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/ui3/src/shop/detail/components/AvatarStage.test.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/ui3/src/shop/discovery/components/LivePromo.tsx', SHOP_PREVIEW_ENTRY),
+    ('apps/creator-hub/packages/inspector/src/components/ui/Tooltip.ts',
+     '@dcl/one-ui/components/Tooltip/Tooltip'),
+}
+
+
+# library/ui files apps/ may import by relative path: Node-only Figma review tooling, not UI, which the entry does
+# not export (library/ui/package.json, "Node-only Figma tooling in figma/").
+SHARED_RELATIVE_TOOLING = frozenset({
+    'library/ui/figma/review/scripts/capture-browser.mjs',  # the headless browser launcher of the capture tests
+})
+STYLESHEET_SPECIFIER = re.compile(r'\.css(?:\?\S*)?$')
+
+
+def module_specifiers(text):
+    """The string literals in source text that name a module: import/export ... from, side-effect import, import(),
+    require() and vi.mock()/vi.doMock(). Comments are dropped and other strings (a path for fs, a test fixture) are
+    not specifiers."""
+    items = tokens(text)
+    found = []
+    for index, (kind, value) in enumerate(items):
+        if kind != 'string':
+            continue
+        before = [item[1] for item in items[max(0, index - 4):index]]
+        if before[-1:] in (['from'], ['import']):
+            found.append(value)
+        elif before[-1:] == ['('] and (before[-2:-1] in (['import'], ['require'])
+                                       or before[-4:-1] in (['vi', '.', 'mock'], ['vi', '.', 'doMock'])):
+            found.append(value)
+    return found
+
+
+def relative_shared_imports(name, text):
+    """The relative specifiers in a file's source that reach into library/ui for a module other than a stylesheet or
+    the listed tooling."""
+    found = []
+    for specifier in module_specifiers(text):
+        if not specifier.startswith(('./', '../')) or STYLESHEET_SPECIFIER.search(specifier):
+            continue
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(name), specifier.split('?')[0]))
+        if (target == 'library/ui' or target.startswith('library/ui/')) and target not in SHARED_RELATIVE_TOOLING:
+            found.append(specifier)
+    return found
+
+
+def deep_shared_imports(text):
+    """The @dcl/one-ui/<path> specifiers in source text that name shared code, comments excluded."""
+    return [value for kind, value in tokens(text) if kind == 'string' and
+            (value == SHOP_PREVIEW_ENTRY or value.startswith(SHOP_PREVIEW_ENTRY + '/') or SHARED_UI_DEEP.match(value))]
+
+
+def shared_import_issues(paths, read):
+    """One issue per file in scope that imports shared UI by path instead of from @dcl/one-ui."""
+    issues = []
+    for name in sorted(paths):
+        if (not name.startswith(SHARED_IMPORT_ROOTS) or name.startswith('library/ui/')
+                or not name.endswith(SHARED_IMPORT_EXTENSIONS)):
+            continue
+        text = read(name)
+        if name.startswith('apps/') and 'library/ui' in text:
+            for specifier in relative_shared_imports(name, text):
+                issues.append(f"{name}: import {specifier!r} from '@dcl/one-ui' instead")
+        if '@dcl/one-ui/' not in text:
+            continue
+        for specifier in deep_shared_imports(text):
+            if (name, specifier) in SHARED_IMPORT_KEPT:
+                continue
+            if specifier.startswith(SHOP_PREVIEW_ENTRY + '/'):
+                issues.append(f'{name}: {specifier!r} is private to the Shop web preview')
+            elif specifier == SHOP_PREVIEW_ENTRY:
+                issues.append(f'{name}: {specifier!r} is restricted to the listed Shop web preview adapters')
+            else:
+                issues.append(f"{name}: import {specifier!r} from '@dcl/one-ui' instead")
+    return issues
+
+
 TOKENS_CSS = ROOT / 'library' / 'ui' / 'foundations' / 'spacing' / 'spacing.css'
 SKIPPED_DIRECTORIES = {'node_modules', 'build', 'dist', '.react-router'}
 # The CSS named colours, less the keywords that are not a literal value (transparent, currentColor, inherit).
@@ -454,7 +569,8 @@ PRIMITIVES_CSS = ROOT / 'apps' / 'ui3' / 'src' / 'atoms' / 'primitives.css'
 # The parity pages, their chrome and the shared components: surfaces that have moved onto library/ui.
 FLOOR_PATHS = ('apps/sites/src/features', 'apps/sites/src/pages', 'apps/ui3/src/web', 'apps/ui3/src/explorer/pages',
                'apps/ui3/src/landings', 'library/ui/components', 'library/ui/apps/sites/profile',
-               'library/ui/apps/sites/CopyAddress.module.css', 'library/ui/apps/sites/cast')
+               'library/ui/apps/sites/CopyAddress.module.css', 'library/ui/apps/sites/cast',
+               'library/ui/apps/sites/social', 'library/ui/apps/sites/invite')
 PROPERTY_DEFINITION = re.compile(r'(?<![\w-])(--[\w-]+)\s*:')
 VAR_USE = re.compile(r'var\(\s*(--[\w-]+)')
 
@@ -498,6 +614,98 @@ def floor_issues(floor, current):
     return issues
 
 
+KIT_FILE = 'tooling/ui-kit-ceiling.json'
+# App-owned component kits that library/ui/components replaces, and whose consumers can already import
+# @dcl/one-ui. The apps/ui3 atoms, the Explorer HUD's kit and the inspector's join when the surfaces that
+# build from them can (docs/adr/2026-11-24-library-ui-single-source.md).
+KIT_PATHS = ('apps/ui3/src/components', 'library/ui/apps/sites/shared')
+KIT_TEST = re.compile(r'\.(?:test|spec|stories)\.[jt]sx$')
+
+
+def kit_counts(files, paths=KIT_PATHS):
+    """The number of component files (.tsx and .jsx, tests and stories aside) among the given paths under each kit."""
+    components = [name for name in files if name.endswith(COMPONENT_EXTENSIONS) and not KIT_TEST.search(name)]
+    return {kit: sum(1 for name in components if name.startswith(kit + '/')) for kit in paths}
+
+
+def tracked_kit_files(paths=KIT_PATHS):
+    """The tracked files under the kits that are in the working tree, so the count is what CI sees."""
+    return sorted(name for name in names(('ls-files',), '--', *paths) if (ROOT / name).is_file())
+
+
+def read_kit_ceiling(text):
+    """The recorded ceiling, or ValueError when it is not an object of whole, non-negative counts."""
+    ceiling = json.loads(text)
+    if not isinstance(ceiling, dict) or not all(
+            type(count) is int and count >= 0 for count in ceiling.values()):
+        raise ValueError('expected an object that maps each kit path to a whole number')
+    return ceiling
+
+
+def base_kit_ceiling(base):
+    """The ceiling the base revision records, or None when it records none."""
+    try:
+        text = git('show', f'{base}:{KIT_FILE}')
+    except subprocess.CalledProcessError:
+        return None
+    return read_kit_ceiling(text)
+
+
+def kit_issues(ceiling, current):
+    """Each kit that grew above its ceiling and each ceiling entry that names no kit. A kit below its
+    ceiling passes: two changes that each remove a component from one kit record the same lower ceiling,
+    and the tree they leave together is below it."""
+    issues = [f'{name}: the ceiling records a kit that is not in KIT_PATHS; run --write-kit-ceiling'
+              for name in sorted(ceiling.keys() - current.keys())]
+    for name, count in sorted(current.items()):
+        recorded = ceiling.get(name, 0)
+        if count > recorded:
+            issues.append(f'{name}: {count} component files, the ceiling is {recorded}; '
+                          'add shared components to library/ui/components instead')
+    return issues
+
+
+def raised_ceilings(limits, values):
+    """Each kit whose value is above the limit recorded for it. A kit without a limit is new and passes."""
+    return [f'{name}: {value} is above the recorded ceiling of {limits[name]}; a ceiling is never raised'
+            for name, value in sorted(values.items()) if name in limits and value > limits[name]]
+
+
+def base_kit_counts(base, paths=KIT_PATHS):
+    """The component files each kit holds at the base revision."""
+    return kit_counts(git('ls-tree', '-r', '--name-only', '-z', base, '--', *paths).split('\0'), paths)
+
+
+def grown_kits(earlier, before, current):
+    """Each kit the base revision already capped that now holds more component files than it did there,
+    so a kit cannot grow back into the room a removal left under its ceiling."""
+    return [f'{name}: {count} component files, the base revision has {before[name]}; a kit only shrinks'
+            for name, count in sorted(current.items()) if name in earlier and count > before.get(name, count)]
+
+
+def kit_ceiling(base, write=False):
+    """The issues of the kit ceiling check against the working tree and the base revision. With `write`,
+    record the current counts instead when none of them is above the recorded or the base ceiling."""
+    file = ROOT / KIT_FILE
+    recorded = read_kit_ceiling(file.read_text(encoding='utf-8')) if file.exists() else None
+    earlier = base_kit_ceiling(base) or {}
+    current = kit_counts(tracked_kit_files())
+    if write:
+        limits = dict(earlier)
+        for name, count in (recorded or {}).items():
+            limits[name] = min(count, limits.get(name, count))
+        issues = raised_ceilings(limits, current)
+        if not issues:
+            file.write_text(json.dumps(current, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        return issues
+    if recorded is None:
+        raise ValueError(f'{KIT_FILE} is missing')
+    # A kit above its ceiling is reported once, by kit_issues.
+    within = {name: count for name, count in current.items() if count <= recorded.get(name, 0)}
+    grown = grown_kits(earlier, base_kit_counts(base), within) if earlier else []
+    return kit_issues(recorded, current) + raised_ceilings(earlier, recorded) + grown
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', help='Compare changes with this Git revision (default: merge base with origin/main)')
@@ -508,7 +716,36 @@ def main():
                         help='Check the token floor of the stylesheets under FLOOR_PATHS instead')
     parser.add_argument('--write-token-floor', action='store_true',
                         help='Record the current token counts as the floor')
+    parser.add_argument('--shared-imports', action='store_true',
+                        help='Check that shared UI is imported from @dcl/one-ui, not by path')
+    parser.add_argument('--kit-ceiling', action='store_true',
+                        help='Check that the component kits under KIT_PATHS have not grown')
+    parser.add_argument('--write-kit-ceiling', action='store_true',
+                        help='Record the current kit sizes as the ceiling')
     args = parser.parse_args()
+    if args.write_kit_ceiling or args.kit_ceiling:
+        try:
+            base = resolve_base(args.base) if args.base else default_base()
+            issues = kit_ceiling(base, write=args.write_kit_ceiling)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f'UI standards kit ceiling could not run: {error}', file=sys.stderr)
+            return 2
+        if issues:
+            print('\n'.join(issues), file=sys.stderr)
+            return 1
+        if args.kit_ceiling:
+            print(f'UI standards: kit ceiling holds for {len(KIT_PATHS)} component kits')
+        return 0
+    if args.shared_imports:
+        def read(name):
+            return (ROOT / name).read_text(encoding='utf-8', errors='replace')
+        tracked = names(('ls-files',), '--', *SHARED_IMPORT_ROOTS)
+        issues = shared_import_issues({name for name in tracked if (ROOT / name).is_file()}, read)
+        if issues:
+            print('\n'.join(issues), file=sys.stderr)
+            return 1
+        print('UI standards: shared UI is imported from @dcl/one-ui')
+        return 0
     if args.tokens:
         print('\n'.join(tokens_report(args.tokens)))
         return 0

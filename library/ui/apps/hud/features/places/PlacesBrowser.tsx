@@ -4,13 +4,14 @@
 // `onPick(place)` action.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BrowseLoading, Button, CheckBold, ChevronDown, EmptyState, Heart, Pin, Search } from '../../design'
+import { CheckBold, ChevronDown, Heart, Pin, Search } from '../../design'
 import { PlaceCard } from './PlaceCard'
 import { usePlaces, type PlacesSection, type PlacesSort } from './usePlaces'
 import { isHiddenPlace, type DiscoverPlace } from '@explorer-core/features/places/placesApi'
 import { CAT_ICONS } from '../map/mapArt'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import styles from './PlacesPage.module.css'
+import { BrowseLoading, Button, EmptyState } from '@dcl/one-ui'
 
 type Pill = 'explore' | 'recent' | 'favourites' | 'my'
 // Recent is the public feed, newest first: the HUD keeps no visit history.
@@ -31,6 +32,12 @@ const SORT_OPTIONS: { label: string; value: PlacesSort }[] = [
 ]
 
 const SEARCH_DEBOUNCE_MS = 300
+
+// An empty personal section, signed in or not. A guest is asked to sign in, in the words of decentraland.org/places.
+const EMPTY_SECTION: Record<Exclude<PlacesSection, 'all'>, { title: string; subtitle: string; signedOut: string }> = {
+  favourites: { title: 'No favourites yet', subtitle: "You haven't favourited any places yet.", signedOut: 'Sign in and favourite places to find them here.' },
+  my: { title: 'No places of your own', subtitle: 'Places you own will show up here.', signedOut: 'Sign in to see the places you created.' }
+}
 
 function CompassGlyph(): React.JSX.Element {
   return (
@@ -79,7 +86,7 @@ export function PlacesBrowser({
   columns?: number
   onPick: (place: DiscoverPlace) => void
 }): React.JSX.Element {
-  const { places: list, loading, loadingMore, hasMore, loadMore, retry, error, search, setSearch, category, setCategory, sort, setSort, section, setSection } = usePlaces(account)
+  const { places: list, loading, loadingMore, hasMore, loadMore, retry, error, signedOut, search, setSearch, category, setCategory, sort, setSort, section, setSection } = usePlaces(account)
   // Local input value, debounced into the hook's `search` so we don't refetch on every keystroke.
   const [draft, setDraft] = useState(search)
   const [sortOpen, setSortOpen] = useState(false)
@@ -183,14 +190,8 @@ export function PlacesBrowser({
           <EmptyState
             variant="inline"
             icon={section === 'favourites' ? <Heart size={34} /> : <Pin size={34} />}
-            title={section === 'favourites' ? 'No favourites yet' : section === 'my' ? 'No places of your own' : 'No results'}
-            subtitle={
-              section === 'favourites'
-                ? 'Sign in and favourite places to find them here.'
-                : section === 'my'
-                  ? 'Places you own will show up here.'
-                  : 'Nothing matched your search.'
-            }
+            title={section === 'all' ? 'No results' : EMPTY_SECTION[section].title}
+            subtitle={section === 'all' ? 'Nothing matched your search.' : signedOut ? EMPTY_SECTION[section].signedOut : EMPTY_SECTION[section].subtitle}
           />
         ) : (
           <div className={styles.grid} style={columns != null ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}>
@@ -203,7 +204,7 @@ export function PlacesBrowser({
           <EmptyState variant="inline" tone="error" title="Couldn't load more places" subtitle={error} actions={[{ label: 'Retry', onClick: retry }]} />
         )}
         {!loading && !error && hasMore && (
-          <Button variant="secondary" className={styles.more} disabled={loadingMore} onClick={loadMore}>
+          <Button appearance="hud" variant="secondary" className={styles.more} disabled={loadingMore} onClick={loadMore}>
             {loadingMore ? 'Loading more…' : 'Load more places'}
           </Button>
         )}

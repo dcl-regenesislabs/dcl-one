@@ -7,7 +7,8 @@
 //! the one module `service` registers; every procedure is answered from
 //! `social.*` over the ONE pool (`db`) and fans its events out in-process
 //! (`pubsub`; local delivery). Online status is reconstructed independently on
-//! every replica from the complete Pulse topology over the existing comms NATS link.
+//! every replica from Pulse islands, verified World room events over NATS, and
+//! complete LiveKit occupancy reads.
 //!
 //! Voice needs LiveKit: call persistence and media operations use the gatekeeper's
 //! `VoiceRooms` seam (`comms::gatekeeper::voice::rooms`), which its state
@@ -29,10 +30,8 @@
 //! method on `/social-rpc/health/live`,
 //! `GET /social-rpc/v1/users/{address}/privacy-settings` and a 404
 //! `{"error":"Not Found"}` for every other `/social-rpc/*` path or method,
-//! those wrapped routes carry `Access-Control-Allow-Origin: *`. The configured
-//! GET metrics path reads a filtered view of the existing recorder without CORS;
-//! then the bearer-gated
-//! `/admin/social/*` (`admin`). The procedures' HTTP twins on the social-api
+//! those wrapped routes carry `Access-Control-Allow-Origin: *`. The admin router
+//! serves the bearer-gated `/admin/social/*` endpoints. The procedures' HTTP twins on the social-api
 //! host are `http::router`, which `social::router` mounts beside the
 //! communities routes.
 
@@ -43,8 +42,14 @@ pub mod db;
 mod fanout;
 pub mod http;
 pub use crate::shared::rpc::{drpc, handshake};
+mod declarations;
 pub mod limits;
+pub use declarations::FAMILIES;
 mod metrics;
+#[cfg(test)]
+pub(crate) fn metrics_builder() -> anyhow::Result<dcl_metrics::PrometheusBuilder> {
+    dcl_metrics::Registry::new(&[FAMILIES])?.builder(dcl_metrics::PrometheusBuilder::new())
+}
 pub mod profiles;
 pub mod proto;
 pub mod pubsub;
@@ -55,6 +60,13 @@ pub mod voice;
 pub mod ws;
 
 #[cfg(test)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
 pub(crate) mod tests;
 
 use std::sync::Arc;
@@ -124,11 +136,6 @@ pub struct Settings {
     /// Source COMMIT_HASH string; absent returns empty, without build fallback.
     pub commit_hash: Option<String>,
     pub current_version: Option<String>,
-    pub metrics_path: Option<String>,
-    pub metrics_bearer_token: Option<String>,
-    pub metrics_reset_at_night: bool,
-    /// Existing process recorder; this route installs no exporter or listener.
-    pub metrics_handle: Option<crate::comms::metrics::PrometheusHandle>,
     pub profile_source: Option<Arc<crate::communities::profiles::RegistryReader>>,
 }
 
@@ -154,10 +161,6 @@ impl Default for Settings {
             writes_enabled: true,
             commit_hash: None,
             current_version: None,
-            metrics_path: None,
-            metrics_bearer_token: None,
-            metrics_reset_at_night: false,
-            metrics_handle: None,
             profile_source: None,
         }
     }
@@ -167,11 +170,11 @@ impl Settings {
     pub(crate) fn auth_timeout(&self) -> Duration {
         let configured = self
             .ws_auth_timeout_ms
-            .unwrap_or(self.auth_window_secs as f64 * 1000.0);
+            .unwrap_or(crate::casts::approx_f64(self.auth_window_secs) * 1000.0);
         // Node setTimeout inserts into an integer millisecond bucket and uses
         // one millisecond outside its supported positive signed-32-bit range.
         let ms = if (1.0..=i32::MAX as f64).contains(&configured) {
-            configured.trunc() as u64
+            crate::casts::f64_to_u64(configured.trunc())
         } else {
             1
         };
@@ -183,7 +186,7 @@ impl Settings {
     pub(crate) fn auth_signature_expiration(&self) -> Duration {
         let ms = self
             .ws_auth_signature_expiration_ms
-            .unwrap_or(self.auth_window_secs as f64 * 1000.0);
+            .unwrap_or(crate::casts::approx_f64(self.auth_window_secs) * 1000.0);
         if ms.is_nan() || ms <= 0.0 {
             return Duration::ZERO;
         }
@@ -236,11 +239,6 @@ impl State {
         eip1654: Option<Arc<dyn Eip1654Validator>>,
     ) -> Self {
         metrics::register();
-        if settings.metrics_reset_at_night {
-            tracing::warn!(
-                "WKC_METRICS_RESET_AT_NIGHT is configured; social-view reset remains unsupported; the shared recorder is preserved"
-            );
-        }
         ctx.admission().configure(settings.admission);
         ctx.friendship_limiter()
             .configure(settings.friendship_limits);
@@ -257,7 +255,8 @@ impl State {
         }
     }
 
-    pub(crate) fn initial_fanout_ready(&self) -> bool {
+    /// Whether Social RPC can admit sockets after initial fanout setup.
+    pub fn initial_fanout_ready(&self) -> bool {
         self.fanout_ready
             .lock()
             .as_ref()
@@ -419,10 +418,7 @@ pub fn router(state: Arc<State>) -> Router {
         .route("/social-rpc/{*rest}", any(not_found))
         .layer(axum::middleware::map_response(allow_any_origin))
         .nest("/admin/social", admin::router())
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            metrics::serve_if_requested,
-        ))
+        .layer(axum::middleware::from_fn(metrics::record_request))
         .with_state(state)
 }
 
@@ -444,7 +440,7 @@ pub(super) async fn not_found() -> Response {
 async fn status(AxumState(state): AxumState<Arc<State>>) -> Json<serde_json::Value> {
     let current_time = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0);
     Json(json!({
         "version": state.settings.current_version.as_deref().unwrap_or(""),

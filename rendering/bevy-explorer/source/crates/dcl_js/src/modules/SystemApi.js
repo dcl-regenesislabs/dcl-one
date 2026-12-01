@@ -82,6 +82,21 @@ module.exports.setSetting = async function(name, value) {
     await op_set_setting(name, value);
 }
 
+// the settings list (as getSettings): the list now, then again whenever a value or choice changes
+module.exports.getSettingsStream = async function() {
+  const rid = await Deno.core.ops.op_get_settings_stream();
+
+  async function* streamGenerator() {
+    while (true) {
+      const next = await Deno.core.ops.op_read_settings_stream(rid);
+      if (next === null) break;
+      yield next;
+    }
+  }
+
+  return streamGenerator();
+}
+
 module.exports.kernelFetch = async function (body) { 
     const headers = await Deno.core.ops.op_kernel_fetch_headers(body.url, body.init?.method, body.meta);
 
@@ -254,6 +269,7 @@ module.exports.liveSceneInfo = async function() {
 // { 
 //   realm: string, // about_url (e.g. `realm-provider.decentraland.org/main`)
 //   parcel: Vector2,
+//   pinned: bool, // false = the signed-in account has no home
 // }
 module.exports.getHomeScene = async function() {
     return await Deno.core.ops.op_get_home_scene()
@@ -267,6 +283,10 @@ module.exports.setHomeScene = async function(args) {
     await Deno.core.ops.op_set_home_scene(args.realm, args.parcel)
 }
 
+module.exports.clearHomeScene = async function() {
+    await Deno.core.ops.op_clear_home_scene()
+}
+
 // { preset: string, layer: number, feet: Vector3 } draws the lobby's stage around the preview
 // avatar for the camera on that layer; null takes it down. Bridge (super-user) scene only.
 module.exports.setLobbyStage = async function(stage) {
@@ -277,6 +297,11 @@ module.exports.setLobbyStage = async function(stage) {
 // the engine: the service's override, else its composition from the base domain
 module.exports.getServiceUrls = async function() {
     return Object.fromEntries(await Deno.core.ops.op_get_service_urls())
+}
+
+// string[]: the official wallets the nametags mark, lowercase 0x addresses
+module.exports.getOfficialWallets = async function() {
+    return await Deno.core.ops.op_get_official_wallets()
 }
 
 // {
@@ -372,6 +397,17 @@ module.exports.setChatBubbleText = function(messageId, message) {
     Deno.core.ops.op_set_chat_bubble_text(messageId, message)
 }
 
+// put the engine's nametag on one of this scene's avatars (an AvatarShape entity), or take it away (null)
+// type AvatarShapeNametag = {
+//   name: string,
+//   claimed: boolean,          // the verified badge and no `#` suffix
+//   color?: { r: number, g: number, b: number }, // absent: the engine's colour for the name
+//   scale: number,             // the tag's size on screen, 1 being a player's tag
+// }
+module.exports.setAvatarShapeNametag = function(entity, nametag) {
+    Deno.core.ops.op_set_avatar_shape_nametag(entity, nametag ?? null)
+}
+
 // get reactions to chat messages (the local user's included) as a stream
 // type ChatReaction = {
 //   channel: string, // "Nearby" or the DM partner's wallet
@@ -397,6 +433,32 @@ module.exports.getChatReactionStream = async function() {
 // add or remove the local user's reaction to a chat message
 module.exports.sendChatReaction = function(channel, messageId, emoji, remove) {
   Deno.core.ops.op_send_chat_reaction(channel, messageId, emoji, remove ?? false)
+}
+
+// get situational reactions as they play (the local user's included) as a stream; nothing
+// arrives while the "Chat Reactions" setting is off
+// type Reaction = {
+//   from: string,
+//   emoji: string,
+// }
+module.exports.getReactionStream = async function() {
+  const rid = await Deno.core.ops.op_get_reaction_stream();
+
+  async function* streamGenerator() {
+    while (true) {
+      const next = await Deno.core.ops.op_read_reaction_stream(rid);
+      if (next === null) break;
+      yield next;
+    }
+  }
+
+  return streamGenerator();
+}
+
+// the local user reacts with an emoji, shown over their avatar; an emoji the wire has no
+// index for does nothing
+module.exports.sendReaction = function(emoji) {
+  Deno.core.ops.op_send_reaction(emoji)
 }
 
 module.exports.quit = function() {
@@ -514,7 +576,8 @@ module.exports.setMicEnabled = function(enabled) {
     Deno.core.ops.op_set_mic_enabled(enabled);
 }
 
-// [{ userId: string, hideAvatar: bool, hideProfile: bool }]
+// [{ userId: string, hideAvatar: bool, hideProfile: bool, pulseAbsent: bool }]
+// An entry can report Pulse absence with both hide flags false.
 module.exports.getAvatarModifiers = async function() {
     return await Deno.core.ops.op_get_avatar_modifiers();
 }

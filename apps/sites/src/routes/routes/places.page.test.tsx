@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps, ReactNode } from "react";
 import { createRoutesStub, useLocation, Outlet, RouterContextProvider } from "react-router";
@@ -15,7 +15,7 @@ import { openSignIn } from "@/features/components/auth/signin-store";
 import { primeRemoteFlags } from "@dcl/one-ui/apps/shop/remote-flags";
 
 import Places, { clientLoader, resetPlacesFlagsRead } from "./places";
-import { track } from "@/core/lib/telemetry/track";
+import { page, track } from "@/core/lib/telemetry/track";
 
 vi.hoisted(() =>
   Object.assign(window, {
@@ -27,7 +27,7 @@ vi.hoisted(() =>
 const auth = vi.hoisted(() => ({ current: { isConnected: false, identity: null as null | { signer: string } } }));
 vi.mock("@/data/lib/auth/context", () => ({ useAuth: () => auth.current }));
 vi.mock("@/features/components/auth/signin-store", () => ({ openSignIn: vi.fn() }));
-vi.mock("@/core/lib/telemetry/track", () => ({ track: vi.fn() }));
+vi.mock("@/core/lib/telemetry/track", () => ({ track: vi.fn(), page: vi.fn() }));
 vi.mock("@/features/components/chrome/SitesLayout", () => ({ default: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/data/lib/catalyst/places/destinations", async (original) => ({
   ...(await original<typeof import("@/data/lib/catalyst/places/destinations")>()),
@@ -114,6 +114,13 @@ const pageOf = (prefix: string) => Array.from({ length: 48 }, (_, i) => destinat
 const owner = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
 const LOAD_ERROR = "Something went wrong loading places.";
 
+
+/** Opens the category Dropdown and presses the named option. */
+async function pickCategory(user: ReturnType<typeof userEvent.setup>, select: HTMLElement, name: string) {
+  await user.click(select);
+  await user.click(await screen.findByRole("option", { name }));
+}
+
 describe("Places page", () => {
   let user: ReturnType<typeof userEvent.setup>;
   let client: QueryClient;
@@ -171,6 +178,11 @@ describe("Places page", () => {
 
       it("should retain the existing root session for click analytics", () => {
         expect(track).toHaveBeenCalledWith("place_card_clicked", expect.anything(), { sid: "root-session", story: "misc/browse-places" });
+      });
+
+      it("should send the legacy Places page view once with the root session", () => {
+        expect(page).toHaveBeenCalledTimes(1);
+        expect(page).toHaveBeenCalledWith("Places — Decentraland", {}, { sid: "root-session" });
       });
     });
 
@@ -244,7 +256,7 @@ describe("Places page", () => {
         ({ user } = renderPage("/places", DESKTOP, true));
         await screen.findByRole("alert");
         [select] = screen.getAllByRole("combobox", { name: "Category" });
-        await user.selectOptions(select!, "music");
+        await pickCategory(user, select!, "Music");
       });
 
       it("should read normally", async () => {
@@ -255,7 +267,7 @@ describe("Places page", () => {
       describe("and the view changes back to all", () => {
         beforeEach(async () => {
           await screen.findByRole("link", { name: "Music place" });
-          await user.selectOptions(select!, "all");
+          await pickCategory(user, select!, "Any Category");
         });
 
         it("should still read normally", async () => {
@@ -401,7 +413,7 @@ describe("Places page", () => {
         serve({ browse: [destination()] });
         ({ user } = renderPage());
         const [select] = await screen.findAllByRole("combobox", { name: "Category" });
-        await user.selectOptions(select!, "music");
+        await pickCategory(user, select!, "Music");
       });
 
       it("should put the category in ?category", () => {
@@ -676,13 +688,11 @@ describe("Places page", () => {
         expect(within(dialog).getByText("Come by")).toBeTruthy();
       });
 
-      it("should trap focus and close on Escape, returning focus to the card", async () => {
-        expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
-        await user.tab({ shift: true });
-        expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Copy link" }));
-        await user.tab();
-        expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
-        await user.keyboard("{Escape}");
+      it("should open the shared scene dialog and close on Escape, returning focus to the card", () => {
+        expect(dialog.tagName).toBe("DIALOG");
+        expect(dialog.getAttribute("data-layout")).toBe("scene");
+        // The native dialog keeps focus inside in a browser; jsdom does not move it, so Escape goes to the dialog.
+        fireEvent.keyDown(dialog, { key: "Escape" });
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(document.activeElement).toBe(link);
       });

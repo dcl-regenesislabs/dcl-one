@@ -6,6 +6,7 @@ use analytics::segment_system::SegmentConfig;
 use bevy::{
     asset::{io::Reader, AssetLoader, LoadContext},
     diagnostic::FrameCount,
+    ecs::{schedule::ScheduleConfigs, system::ScheduleSystem},
     math::{FloatOrd, Vec3Swizzles},
     platform::collections::{HashMap, HashSet},
     prelude::*,
@@ -15,27 +16,31 @@ use bevy::{
 
 use common::{
     partition::{scene_partition, Tier},
-    sets::RealmLifecycle,
+    sets::{PostUpdateSets, RealmLifecycle},
     structs::{
         server_mode, AppConfig, AppError, CurrentRealm, EditorMode, GlobalCrdtStateUpdate,
-        IVec2Arg, NearbyVoiceDisabled, PreviewMode, PrimaryCamera, ReadsMapPins, SceneJsFile,
-        SceneLoadDistance, SceneMeta, SceneTime, StartupScenes, WorldHold,
+        IVec2Arg, NearbyVoiceDisabled, PlayerParcelChanged, PreviewMode, PrimaryCamera,
+        ReadsMapPins, SceneJsFile, SceneLoadDistance, SceneMeta, SceneTime, StartupScenes,
+        WorldHold,
     },
     terrain::{Occupancy, TerrainChange, TerrainTargets, BORDER_PADDING},
     util::{TaskExt, TryPushChildrenEx},
 };
-use comms::global_crdt::{CrdtContexts, GlobalCrdtState};
+use comms::{
+    global_crdt::{CrdtContexts, GlobalCrdtState},
+    SceneBanGate,
+};
 use dcl_component::{
     proto_components::sdk::components::{PbMainCamera, PbRealmInfo, PbVisibilityComponent},
     DclReader, DclWriter, SceneComponentId, SceneEntityId,
 };
 use dcl_types::{
     interface::{crdt_context::CrdtContext, CrdtComponentInterfaces, CrdtStore, CrdtType},
-    SceneElapsedTime, SceneId, SceneResponse, SceneResponseSender,
+    SceneElapsedTime, SceneId, SceneResponse, SceneResponseSender, SceneWake,
 };
 use ipfs::{
-    ipfs_path::IpfsPath, ActiveEntityTask, EntityDefinition, IpfsAssetServer, RealmInitialLocation,
-    SceneIpfsLocation,
+    bevy_variants::VariantEntityKind, ipfs_path::IpfsPath, ActiveEntityTask, ActiveScenesTask,
+    EntityDefinition, IpfsAssetServer, RealmInitialLocation, SceneIpfsLocation,
 };
 use scene_material::{BoundRegion, SceneBounds, FIXED_SCENE_HEIGHT};
 use system_bridge::{LiveSceneInfo, SystemApi, SystemBridge};
@@ -94,6 +99,7 @@ impl Plugin for SceneLifecyclePlugin {
         app.init_resource::<CurrentSceneLoading>();
         app.init_resource::<LiveScenes>();
         app.init_resource::<ScenePointers>();
+        app.init_resource::<SceneList>();
         app.init_resource::<PortableScenes>();
         app.init_asset::<SerializedCrdtStore>();
         app.init_asset_loader::<CrdtLoader>();
@@ -111,17 +117,30 @@ impl Plugin for SceneLifecyclePlugin {
                 .in_set(SceneSets::Init),
         );
 
-        app.add_systems(
-            PostUpdate,
-            (
-                process_realm_change,
-                load_active_entities.run_if(not(resource_exists::<WorldHold>)),
-                process_scene_lifecycle,
-            )
-                .chain()
-                .in_set(RealmLifecycle),
-        );
+        app.add_event::<PlayerParcelChanged>();
+        app.add_systems(PostUpdate, player_parcel_report());
+
+        app.add_systems(PostUpdate, realm_lifecycle_systems().in_set(RealmLifecycle));
     }
+}
+
+/// The player parcel report, where the plugin runs it. A teleport in `Update` moves the player at
+/// once and defers its `OutOfWorld`: here both are in place, with the frame's movement.
+fn player_parcel_report() -> ScheduleConfigs<ScheduleSystem> {
+    report_player_parcel
+        .after(PostUpdateSets::PlayerUpdate)
+        .into_configs()
+}
+
+/// The realm lifecycle, in the order the plugin runs it.
+fn realm_lifecycle_systems() -> ScheduleConfigs<ScheduleSystem> {
+    (
+        process_realm_change,
+        load_active_entities.run_if(not(resource_exists::<WorldHold>)),
+        process_scene_lifecycle,
+    )
+        .chain()
+        .into_configs()
 }
 
 #[derive(Component, Debug)]
@@ -202,7 +221,9 @@ pub(crate) fn load_scene_entity(
         // the scene's Bevy variants manifest, alongside its entity file rather than after it:
         // the entity id is all it needs (`load_urn` has registered a urn's own content server)
         if let Some(id) = id {
-            ipfas.ipfs().request_bevy_variants(&id);
+            ipfas
+                .ipfs()
+                .request_bevy_variants(&id, VariantEntityKind::Scene);
         }
 
         commands.try_insert((
@@ -768,6 +789,7 @@ pub(crate) fn initialize_scene(
             scene_context.platform = Some("mobile".to_owned());
         }
 
+        let wake = SceneWake::default();
         let (main_sx, kill_guard) = spawn_scene(
             context.crdt_store.clone(),
             scene_context,
@@ -780,6 +802,7 @@ pub(crate) fn initialize_scene(
             inspected,
             super_user.map(|_| su_bridge.sender.clone()),
             scene_origin,
+            wake.clone(),
         );
 
         context.inspected = inspected;
@@ -791,6 +814,7 @@ pub(crate) fn initialize_scene(
             handle: SceneThreadHandle {
                 sender: main_sx,
                 kill_guard,
+                wake,
             },
             in_flight: true,
         };
@@ -961,8 +985,9 @@ pub struct ScenePointers {
     bake_clip: Option<(IVec2, IVec2)>,
     crcs: Vec<Vec<Option<u32>>>,
     terrain: TerrainTargets,
-    // The realm lists its scenes up front (a World) and they have all resolved, so a parcel none
-    // of them covers is empty rather than unknown; there is no pointer request to answer for it.
+    // The realm's scenes are all placed (a World's listed scenes, or its content server
+    // listing every active scene), so a parcel none of them covers is empty rather than unknown;
+    // there is no pointer request to answer for it.
     all_scenes_known: bool,
     // each named scene's base parcel by hash, from its `scene.json` as the realm listed it: a far
     // LOD is placed from it without loading the scene's entity definition. Cleared with the
@@ -984,6 +1009,28 @@ impl Default for ScenePointers {
             bases: Default::default(),
             generation: 0,
         }
+    }
+}
+
+/// A parcel's occupancy for the landscape: outside the realm's bounds empty, then its resolved
+/// pointer, then empty when every scene is known, else unknown.
+fn landscape_occupancy(
+    pointers: &HashMap<IVec2, PointerResult>,
+    realm_bounds: (IVec2, IVec2),
+    all_scenes_known: bool,
+    parcel: IVec2,
+) -> Occupancy {
+    if realm_bounds.0.cmpgt(realm_bounds.1).any() {
+        return Occupancy::Unknown;
+    }
+    if parcel.cmplt(realm_bounds.0).any() || parcel.cmpgt(realm_bounds.1).any() {
+        return Occupancy::Empty;
+    }
+    match pointers.get(&parcel) {
+        Some(PointerResult::Exists { .. }) => Occupancy::Occupied,
+        Some(PointerResult::Nothing) => Occupancy::Empty,
+        None if all_scenes_known => Occupancy::Empty,
+        None => Occupancy::Unknown,
     }
 }
 
@@ -1011,7 +1058,40 @@ impl ScenePointers {
             .or_else(|| self.all_scenes_known.then_some(&PointerResult::NOTHING))
     }
 
-    /// The realm's listed scenes are placed: parcels none of them covers are empty from now on.
+    /// A parcel's occupancy for the landscape (terrain and trees): its resolved pointer when there
+    /// is one, else unknown.
+    pub fn occupancy(&self, parcel: IVec2) -> Occupancy {
+        landscape_occupancy(
+            &self.pointers,
+            self.realm_bounds,
+            self.all_scenes_known,
+            parcel,
+        )
+    }
+
+    /// The hash of the scene on `parcel`, or why the parcel has none (yet). A scene refused to
+    /// the player is still the parcel's scene here: [`Self::admitted_hash`] tells those apart.
+    pub(crate) fn scene_hash(&self, parcel: IVec2) -> Result<&str, NoParcelScene> {
+        match self.get(parcel) {
+            Some(PointerResult::Exists { hash, .. }) => Ok(hash),
+            Some(PointerResult::Nothing) => Err(NoParcelScene::Empty),
+            None => Err(NoParcelScene::Unresolved),
+        }
+    }
+
+    /// The hash of the scene on `parcel` that the local player is let into, or why there is
+    /// none (yet): [`Self::scene_hash`], with a scene `bans` refuses the player answered as
+    /// [`NoParcelScene::Refused`]. A refused scene has no live root and gets none, so the
+    /// teleport's release of the player and the settling commands (`util::settle`) both read
+    /// this and wait for no scene there.
+    pub fn admitted_hash(&self, parcel: IVec2, bans: &SceneBanGate) -> Result<&str, NoParcelScene> {
+        match self.scene_hash(parcel) {
+            Ok(hash) if bans.is_banned(hash) => Err(NoParcelScene::Refused),
+            other => other,
+        }
+    }
+
+    /// The realm's scenes are all placed: parcels none of them covers are empty from now on.
     pub fn set_all_scenes_known(&mut self) {
         if !self.all_scenes_known {
             self.all_scenes_known = true;
@@ -1067,22 +1147,10 @@ impl ScenePointers {
             all_scenes_known,
             ..
         } = self;
-        let (realm_bounds, all_scenes_known) = (*realm_bounds, *all_scenes_known);
+        let (pointers, realm_bounds, all_scenes_known) =
+            (&*pointers, *realm_bounds, *all_scenes_known);
         terrain.resolve(
-            |parcel| {
-                if realm_bounds.0.cmpgt(realm_bounds.1).any() {
-                    return Occupancy::Unknown;
-                }
-                if parcel.cmplt(realm_bounds.0).any() || parcel.cmpgt(realm_bounds.1).any() {
-                    return Occupancy::Empty;
-                }
-                match pointers.get(&parcel) {
-                    Some(PointerResult::Exists { .. }) => Occupancy::Occupied,
-                    Some(PointerResult::Nothing) => Occupancy::Empty,
-                    None if all_scenes_known => Occupancy::Empty,
-                    None => Occupancy::Unknown,
-                }
-            },
+            |parcel| landscape_occupancy(pointers, realm_bounds, all_scenes_known, parcel),
             pointers.iter().filter_map(|(parcel, result)| {
                 matches!(result, PointerResult::Exists { .. }).then_some(*parcel)
             }),
@@ -1144,7 +1212,7 @@ impl ScenePointers {
     /// Changes whenever what `get` answers may have changed, so a reader can keep what it worked
     /// out from the pointers until then. Change detection on the resource cannot tell, since
     /// `crc` and the terrain take it mutably.
-    pub(crate) fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.generation
     }
 
@@ -1230,6 +1298,33 @@ impl PointerResult {
     const NOTHING: Self = Self::Nothing;
 }
 
+/// Why a parcel has no live scene (yet): what the parcel lookups ([`ScenePointers::scene_hash`],
+/// [`ScenePointers::admitted_hash`], `ContainingScene::parcel_scene`) answer instead of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoParcelScene {
+    /// The parcel's pointer has not resolved.
+    Unresolved,
+    /// The parcel has no scene.
+    Empty,
+    /// The parcel's scene refuses the local player (a scene or world ban): it is not loaded
+    /// for them. Only the lookups that take the ban gate answer this.
+    Refused,
+    /// The parcel's scene is known and has not spawned.
+    NotSpawned,
+}
+
+impl NoParcelScene {
+    /// The reason, as the scene readouts print it.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::Unresolved => "Waiting for the parcel's scene definition.",
+            Self::Empty => "There is no scene on this parcel.",
+            Self::Refused => "The scene on this parcel refuses this player.",
+            Self::NotSpawned => "Waiting for the parcel scene to load.",
+        }
+    }
+}
+
 impl PointerResult {
     pub fn hash_and_urn(&self) -> Option<(String, Option<String>)> {
         match self {
@@ -1277,6 +1372,7 @@ pub fn process_realm_change(
     current_realm: Res<CurrentRealm>,
     mut segment_config: Option<ResMut<SegmentConfig>>,
     player: Query<Entity, With<PrimaryUser>>,
+    teleport_target: Res<RealmInitialLocation>,
 ) {
     if current_realm.is_changed() {
         // move to oow on realm change
@@ -1285,7 +1381,13 @@ pub fn process_realm_change(
             .ok()
             .and_then(|p| commands.get_entity(p).ok())
         {
-            commands.try_insert(OutOfWorld);
+            // A realm change that says where to land starts a landing of its own. Without one,
+            // a landing already under way goes on in the new realm, on the spawn point it names.
+            if *teleport_target == RealmInitialLocation::None {
+                commands.try_insert_if_new(OutOfWorld::default());
+            } else {
+                commands.try_insert(OutOfWorld::default());
+            }
         }
 
         info!(
@@ -1305,6 +1407,84 @@ pub fn process_realm_change(
     }
 }
 
+/// The player's parcel, the scene the realm lists there and whether the player is in world, as
+/// analytics reports them.
+fn report_player_parcel(
+    // `GlobalTransform` lags this frame's placement until `TransformPropagate`; `in_world` must
+    // match the parcel
+    player: Query<(&Transform, Has<OutOfWorld>), With<PrimaryUser>>,
+    pointers: Res<ScenePointers>,
+    mut last: Local<Option<PlayerParcelChanged>>,
+    mut changes: EventWriter<PlayerParcelChanged>,
+) {
+    let Ok((player, out_of_world)) = player.single() else {
+        return;
+    };
+    let parcel = vec3_to_parcel(player.translation);
+    let in_world = !out_of_world;
+    let scene = pointers.get(parcel).map(|pointer| match pointer {
+        PointerResult::Nothing => None,
+        PointerResult::Exists { hash, .. } => Some(hash.as_str()),
+    });
+    if last.as_ref().is_some_and(|last| {
+        last.parcel == parcel
+            && last.scene.as_ref().map(Option::as_deref) == scene
+            && last.in_world == in_world
+    }) {
+        return;
+    }
+    let change = PlayerParcelChanged {
+        old: last.as_ref().map(|last| last.parcel),
+        parcel,
+        scene: scene.map(|scene| scene.map(str::to_owned)),
+        in_world,
+    };
+    changes.write(change.clone());
+    *last = Some(change);
+}
+
+/// A realm's one-request scene list (`IpfsIo::active_scenes`), asked once per realm that does
+/// not list its scenes itself. The debug panel shows it (`/scene_list_state`).
+#[derive(Resource)]
+pub(crate) enum SceneList {
+    /// Not asked for, and why.
+    NotAsked(&'static str),
+    Pending {
+        task: ActiveScenesTask,
+        asked_at: web_time::Instant,
+    },
+    Placed {
+        scenes: usize,
+        from_kept_copy: bool,
+        took: Duration,
+    },
+    /// The content server does not list them: parcels resolve by range.
+    FellBack { reason: String, took: Duration },
+}
+
+impl Default for SceneList {
+    fn default() -> Self {
+        SceneList::NotAsked("no realm")
+    }
+}
+
+impl SceneList {
+    fn settled(&self) -> bool {
+        matches!(self, SceneList::Placed { .. } | SceneList::FellBack { .. })
+    }
+}
+
+/// A `"x,y"` pointer as a parcel.
+fn pointer_parcel(pointer: &str) -> Option<IVec2> {
+    let (x, y) = pointer.split_once(',')?;
+    Some(IVec2::new(x.parse().ok()?, y.parse().ok()?))
+}
+
+/// A city loader realm sources each scene entity from its own content server.
+fn city_loader_urn(id: &str, scene_server: &str) -> String {
+    format!("urn:decentraland:entity:{id}?=&baseUrl={scene_server}/contents/")
+}
+
 fn load_active_entities(
     current_realm: Res<CurrentRealm>,
     player: Query<(Entity, &GlobalTransform), With<PrimaryUser>>,
@@ -1319,22 +1499,25 @@ fn load_active_entities(
     mut stored_parcels: Local<(IVec2, Vec<(f32, IVec2)>)>,
     mut teleport_target: ResMut<RealmInitialLocation>,
     mut pending_teleport: Local<bool>,
+    mut city_scenes: ResMut<SceneList>,
 ) {
-    let teleport_components = |parcel: IVec2| -> (Transform, OutOfWorld) {
-        (
-            Transform::from_translation(Vec3::new(
-                (parcel.x as f32 + 0.5) * 16.0,
-                0.0,
-                (parcel.y as f32 + 0.5) * -16.0,
-            )),
-            OutOfWorld,
-        )
-    };
+    let teleport_components =
+        |parcel: IVec2, spawn_point: Option<String>| -> (Transform, OutOfWorld) {
+            (
+                Transform::from_translation(Vec3::new(
+                    (parcel.x as f32 + 0.5) * 16.0,
+                    0.0,
+                    (parcel.y as f32 + 0.5) * -16.0,
+                )),
+                OutOfWorld { spawn_point },
+            )
+        };
 
     if current_realm.is_changed() {
         *fetch_count = 100;
         // drop current request
         *pointer_request = None;
+        *city_scenes = SceneList::default();
         // clear stored parcels
         *stored_parcels = (IVec2::MAX, Vec::default());
 
@@ -1371,11 +1554,16 @@ fn load_active_entities(
 
         // A teleport that named this realm: land on its parcel now that the realm is live. The
         // out-of-world sweep holds the player until the parcel resolves against the new realm.
-        if let RealmInitialLocation::Parcel(parcel) = *teleport_target {
+        if let RealmInitialLocation::Parcel {
+            parcel,
+            spawn_point,
+        } = &*teleport_target
+        {
+            let (parcel, spawn_point) = (*parcel, spawn_point.clone());
             if !current_realm.about_url.is_empty() {
                 if let Ok((player_entity, _)) = player.single() {
                     if let Ok(mut commands) = commands.get_entity(player_entity) {
-                        commands.try_insert(teleport_components(parcel));
+                        commands.try_insert(teleport_components(parcel, spawn_point));
                         debug!("change to realm with target parcel -> none ({parcel})");
                         *teleport_target = RealmInitialLocation::None;
                     }
@@ -1383,7 +1571,10 @@ fn load_active_entities(
             }
         }
 
-        if !current_realm.about_url.is_empty() && *teleport_target == RealmInitialLocation::Base {
+        if let (false, RealmInitialLocation::Base { spawn_point }) =
+            (current_realm.about_url.is_empty(), &*teleport_target)
+        {
+            let spawn_point = spawn_point.clone();
             let has_scene_urns = current_realm.config.lists_scenes();
 
             if !has_scene_urns {
@@ -1397,7 +1588,7 @@ fn load_active_entities(
                         } else {
                             Default::default()
                         };
-                        commands.try_insert(teleport_components(parcel));
+                        commands.try_insert(teleport_components(parcel, spawn_point));
                         debug!(
                             "change to no scene realm -> none ({} in {}/{} = {})",
                             vec3_to_parcel(player_transform.translation()),
@@ -1412,7 +1603,7 @@ fn load_active_entities(
                 // the world's manifest says where to land, as it does for unity-explorer
                 if let Ok((player_entity, _)) = player.single() {
                     if let Ok(mut commands) = commands.get_entity(player_entity) {
-                        commands.try_insert(teleport_components(parcel));
+                        commands.try_insert(teleport_components(parcel, spawn_point));
                         debug!("change to world with spawn parcel -> none ({parcel})");
                         *teleport_target = RealmInitialLocation::None;
                     }
@@ -1429,12 +1620,12 @@ fn load_active_entities(
         return;
     };
 
-    let teleport_on_resolve = match *teleport_target {
-        RealmInitialLocation::None | RealmInitialLocation::Parcel(_) => {
+    let teleport_on_resolve = match &*teleport_target {
+        RealmInitialLocation::None | RealmInitialLocation::Parcel { .. } => {
             *pending_teleport = false;
             None
         }
-        RealmInitialLocation::Base => {
+        RealmInitialLocation::Base { .. } => {
             if *pending_teleport {
                 error!("pending ...");
                 Some(
@@ -1453,6 +1644,97 @@ fn load_active_entities(
     };
 
     let has_scene_urns = current_realm.config.lists_scenes();
+    // a run that loads nothing by distance (an orchestrated server) has no use for the whole map
+    let loads_by_distance = range.load.max(range.load_imposter) > 0.0;
+    let wants_scene_list = !has_scene_urns && loads_by_distance;
+    let not_asked = if has_scene_urns {
+        Some("the realm lists its scenes")
+    } else if !loads_by_distance {
+        Some("nothing loads by distance")
+    } else if current_realm.address.is_empty() {
+        Some("no realm")
+    } else if ipfas.active_endpoint().is_none() {
+        Some("the realm has no content server")
+    } else {
+        None
+    };
+
+    // A realm whose content server lists all its active scenes places them in one request. Until
+    // it answers, only the player's own parcel resolves below, so the scene they start or land in
+    // loads at once; a server without the route leaves the whole range to resolve there.
+    if let Some(reason) = not_asked {
+        if matches!(*city_scenes, SceneList::NotAsked(was) if was != reason) {
+            *city_scenes = SceneList::NotAsked(reason);
+        }
+    } else {
+        match &mut *city_scenes {
+            SceneList::NotAsked(_) => {
+                *city_scenes = SceneList::Pending {
+                    task: ipfas
+                        .ipfs()
+                        .active_scenes(current_realm.config.city_loader_content_server.as_deref()),
+                    asked_at: web_time::Instant::now(),
+                };
+            }
+            SceneList::Pending { task, asked_at } => match task.complete() {
+                None => (),
+                // an empty list would mark the whole realm empty: take it as no list
+                Some(Ok(list)) if !list.scenes.is_empty() => {
+                    let scenes = list.scenes;
+                    *city_scenes = SceneList::Placed {
+                        scenes: scenes.len(),
+                        from_kept_copy: list.from_kept_copy,
+                        took: asked_at.elapsed(),
+                    };
+                    info!("placed the realm's {} active scenes", scenes.len());
+                    let scene_server = current_realm.config.city_loader_content_server.as_deref();
+                    for scene in scenes {
+                        let urn = scene_server.map(|server| city_loader_urn(&scene.id, server));
+                        // a far LOD's mesh is relative to it (`scene_lod`)
+                        if let Some(base) = scene.base.as_deref().and_then(pointer_parcel) {
+                            pointers.set_base(&scene.id, base);
+                        }
+                        for parcel in scene.pointers.iter().filter_map(|p| pointer_parcel(p)) {
+                            // the list can be a few seconds old: a parcel resolved on its own
+                            // meanwhile keeps that answer
+                            if pointers.pointers.contains_key(&parcel) {
+                                continue;
+                            }
+                            if let Some(new_bounds) = pointers.insert(
+                                parcel,
+                                PointerResult::Exists {
+                                    hash: scene.id.clone(),
+                                    urn: urn.clone(),
+                                },
+                            ) {
+                                for mut context in global_crdt.iter_mut() {
+                                    context.set_bounds(new_bounds.0, new_bounds.1);
+                                }
+                            }
+                        }
+                    }
+                    pointers.set_all_scenes_known();
+                    // every parcel is known now: drop the range queue
+                    *stored_parcels = (IVec2::MAX, Vec::default());
+                }
+                Some(result) => {
+                    let reason = result
+                        .err()
+                        .map_or("it is empty".to_owned(), |e| e.to_string());
+                    info!("no active scene list ({reason}); resolving parcels by range");
+                    *city_scenes = SceneList::FellBack {
+                        reason,
+                        took: asked_at.elapsed(),
+                    };
+                    // widen the queue from the player's parcel to the range
+                    *stored_parcels = (IVec2::MAX, Vec::default());
+                }
+            },
+            SceneList::Placed { .. } | SceneList::FellBack { .. } => (),
+        }
+    }
+
+    let awaiting_scene_list = wants_scene_list && !city_scenes.settled();
 
     if pointer_request.is_none()
         && !current_realm.address.is_empty()
@@ -1463,17 +1745,18 @@ fn load_active_entities(
             .as_ivec2();
 
         if focus_parcel != stored_parcels.0 {
-            let mut required_parcels: Vec<_> = parcels_in_range(
-                focus,
-                range.load.max(range.load_imposter),
-                pointers.min(),
-                pointers.max(),
-            )
-            .into_iter()
-            .filter_map(|(parcel, distance)| {
-                pointers.get(parcel).is_none().then_some((distance, parcel))
-            })
-            .collect();
+            let radius = if awaiting_scene_list {
+                0.0
+            } else {
+                range.load.max(range.load_imposter)
+            };
+            let mut required_parcels: Vec<_> =
+                parcels_in_range(focus, radius, pointers.min(), pointers.max())
+                    .into_iter()
+                    .filter_map(|(parcel, distance)| {
+                        pointers.get(parcel).is_none().then_some((distance, parcel))
+                    })
+                    .collect();
             required_parcels.sort_by_key(|(distance, _)| FloatOrd(-distance));
             *stored_parcels = (focus_parcel, required_parcels);
         }
@@ -1620,27 +1903,18 @@ fn load_active_entities(
                 if let Some(scene_server) = current_realm.config.city_loader_content_server.as_ref()
                 {
                     // city loader requires we source the scene entity from the city server as well (unless otherwise specified)
-                    urn = Some(format!(
-                        "urn:decentraland:entity:{}?=&baseUrl={}/contents/",
-                        active_entity.id, scene_server
-                    ));
+                    urn = Some(city_loader_urn(&active_entity.id, scene_server));
                 }
             }
 
-            let parcel = |pointer: &str| {
-                let (x, y) = pointer.split_once(',')?;
-                let x = x.parse::<i32>().ok()?;
-                let y = y.parse::<i32>().ok()?;
-                Some(IVec2::new(x, y))
-            };
             let parcels = meta
                 .scene
                 .parcels
                 .iter()
-                .filter_map(|pointer| parcel(pointer))
+                .filter_map(|pointer| pointer_parcel(pointer))
                 .collect::<Vec<_>>();
             // a far LOD's mesh is relative to it (`scene_lod`)
-            if let Some(base) = parcel(&meta.scene.base) {
+            if let Some(base) = pointer_parcel(&meta.scene.base) {
                 pointers.set_base(&active_entity.id, base);
             }
 
@@ -1651,7 +1925,11 @@ fn load_active_entities(
             {
                 if let Ok(mut commands) = commands.get_entity(player_entity) {
                     let parcel = parcels.first().copied().unwrap_or_default();
-                    commands.try_insert(teleport_components(parcel));
+                    let spawn_point = match &*teleport_target {
+                        RealmInitialLocation::Base { spawn_point } => spawn_point.clone(),
+                        _ => None,
+                    };
+                    commands.try_insert(teleport_components(parcel, spawn_point));
                     debug!("resolved the target -> none (@ {parcel})");
                 }
                 *teleport_target = RealmInitialLocation::None;
@@ -1742,6 +2020,7 @@ pub fn process_scene_lifecycle(
     preview_mode: Res<PreviewMode>,
     mut current_scene_loading_res: ResMut<CurrentSceneLoading>,
     startup_scenes: Option<Res<StartupScenes>>,
+    bans: SceneBanGate,
     time: Res<Time>,
     config: Res<AppConfig>,
 ) {
@@ -1845,6 +2124,12 @@ pub fn process_scene_lifecycle(
         }
     }));
     keep_scene_ids.extend(ring_scenes(rings.live_keep.into()));
+
+    let allowed = |scene: &(String, Option<String>)| {
+        portable_ids.contains(scene) || !bans.is_banned(&scene.0)
+    };
+    required_scene_ids.retain(|scene, _| allowed(scene));
+    keep_scene_ids.retain(allowed);
 
     // record which scene entities we should keep
     let keep_entities: HashMap<_, _> = keep_scene_ids

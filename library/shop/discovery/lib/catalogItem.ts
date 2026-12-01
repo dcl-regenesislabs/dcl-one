@@ -2,6 +2,7 @@
 
 import type { CreatorProfile } from "@catalyst-api/market/CreatorProfile";
 import type { ShopCoupon } from "@catalyst-api/market/ShopCoupon";
+import { isEthereum, isPolygon } from "../../model/chain";
 
 export type Gender = "male" | "female" | "unisex" | null;
 export type ListingAcquisition = "trade" | "store";
@@ -69,6 +70,24 @@ export type RawCollectionItem = {
     emote?: { category?: string; loop?: boolean; hasSound?: boolean; hasGeometry?: boolean; description?: string };
   };
 };
+
+/** An item's network as the catalogue names it (`/v3/catalog/related`'s `network`). */
+export type CatalogNetwork = "ETHEREUM" | "MATIC";
+
+/**
+ * The catalogue's name for an item's network: from its chain, else from its `network`. Ethereum and Polygon contracts
+ * can share an address, so a contract and item ID name one item only with this.
+ */
+export function catalogNetwork(item: { chainId?: number | null; network?: string | null }): CatalogNetwork | undefined {
+  if (typeof item.chainId === "number") {
+    if (isEthereum(item.chainId)) return "ETHEREUM";
+    if (isPolygon(item.chainId)) return "MATIC";
+  }
+  const named = item.network?.toUpperCase();
+  if (named === "ETHEREUM") return "ETHEREUM";
+  if (named === "MATIC" || named === "POLYGON") return "MATIC";
+  return undefined;
+}
 
 export function toGender(bodyShapes?: string[]): Gender {
   if (!bodyShapes || bodyShapes.length === 0) return null;

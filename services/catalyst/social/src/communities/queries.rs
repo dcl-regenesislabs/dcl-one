@@ -306,7 +306,7 @@ type ListRow = (
     i64,
 );
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "one argument per list filter")]
 pub async fn list(
     pool: &PgPool,
     pagination: &Pagination,
@@ -562,7 +562,7 @@ pub async fn list(
         )
         .collect();
     let total = if only_with_active_voice_chat {
-        results.len() as i64
+        crate::casts::len_i64(results.len())
     } else {
         total
     };
@@ -748,7 +748,8 @@ pub async fn admin_list(
 }
 
 /// The suspension CHECK ties `suspended_at`/`suspended_by` to the flag, so
-/// both directions set all four columns together.
+/// both directions set all four columns together. Suspension is local
+/// moderation and leaves the import's metadata edit timestamp intact.
 pub async fn set_suspended(
     pool: &PgPool,
     id: CommunityId,
@@ -760,7 +761,7 @@ pub async fn set_suspended(
         sqlx::query(
             "UPDATE social.communities \
              SET suspended = TRUE, suspended_at = timezone('UTC', now()), suspended_by = $2, \
-                 suspension_reason = $3, updated_at = timezone('UTC', now()) \
+                 suspension_reason = $3 \
              WHERE id = $1",
         )
         .bind(id)
@@ -773,7 +774,7 @@ pub async fn set_suspended(
         sqlx::query(
             "UPDATE social.communities \
              SET suspended = FALSE, suspended_at = NULL, suspended_by = NULL, \
-                 suspension_reason = NULL, updated_at = timezone('UTC', now()) \
+                 suspension_reason = NULL \
              WHERE id = $1",
         )
         .bind(id)
@@ -1338,8 +1339,8 @@ pub async fn active_voice_for_user(
                     community_id: status.community_id.as_uuid(),
                     community_name: name.clone(),
                     is_member: *member,
-                    participant_count: status.participant_count as i32,
-                    moderator_count: status.moderator_count as i32,
+                    participant_count: crate::casts::clamp_i32(status.participant_count),
+                    moderator_count: crate::casts::clamp_i32(status.moderator_count),
                 })
         })
         .collect())

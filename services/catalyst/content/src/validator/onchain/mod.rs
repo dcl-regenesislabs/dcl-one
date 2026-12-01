@@ -37,11 +37,6 @@ use crate::http::{Outbound, RetryDecision, retry_with_backoff};
 
 pub use items::v1_collection_contract;
 
-/// A collection URN naming no item the ownership check can ask about.
-pub(crate) fn is_malformed_item(urn: &str) -> bool {
-    matches!(items::item_ref(urn), items::ItemRef::Malformed)
-}
-
 sol! {
     interface Checker {
         function checkLAND(address _sender, address _land, address _estate, int256 _x, int256 _y) external view returns (bool);
@@ -182,13 +177,15 @@ struct L2Contracts {
 static CONTRACTS: LazyLock<VendoredContracts> =
     LazyLock::new(|| serde_json::from_str(CONTRACTS_JSON).expect("vendored contracts.json"));
 
+/// An `ETH_NETWORK` as a static label: `mainnet`, `sepolia`, else `unknown`.
+fn l1_network(eth_network: &str) -> &'static str {
+    crate::shared::network::ChainPair::from_eth_network(eth_network)
+        .map_or("unknown", |pair| pair.names().0)
+}
+
 /// The L2 network paired with an `ETH_NETWORK`.
 fn l2_network(eth_network: &str) -> Option<&'static str> {
-    match eth_network {
-        "mainnet" => Some("polygon"),
-        "sepolia" => Some("amoy"),
-        _ => None,
-    }
+    crate::shared::network::ChainPair::from_eth_network(eth_network).map(|pair| pair.names().1)
 }
 
 /// The `eth_chainId` each network's RPC answers.
@@ -266,7 +263,13 @@ fn transient(e: &BlockError) -> bool {
 
 /// One block, read again after a [`transient`] error, each wait doubling with
 /// up to as much again in jitter.
-async fn read_block(http: &Outbound, url: &str, tag: BlockTag) -> Result<BlockInfo, BlockError> {
+/// Each retry counts in `dcl_block_fetch_retries_total` under `network`.
+async fn read_block(
+    http: &Outbound,
+    url: &str,
+    network: &'static str,
+    tag: BlockTag,
+) -> Result<BlockInfo, BlockError> {
     let rpc = Rpc::new(http, url).with_timeout(BLOCK_READ_TIMEOUT);
     let rpc = &rpc;
     let mut attempt = 0;
@@ -285,6 +288,7 @@ async fn read_block(http: &Outbound, url: &str, tag: BlockTag) -> Result<BlockIn
                 Ok(match rpc.block(tag).await {
                     Err(e) if !last && transient(&e) => {
                         tracing::debug!(error = %e, ?tag, attempt, "block read failed, asking again");
+                        crate::series::block_fetch_retried(network);
                         RetryDecision::Retry {
                             after: Some(wait),
                             rate_limited: false,
@@ -311,18 +315,21 @@ struct Chain {
     /// The blocks of recent entity timestamps (ms), when they were found.
     memo: parking_lot::Mutex<HashMap<i64, (Instant, Blocks)>>,
     name: &'static str,
+    /// `mainnet`, `sepolia`, `polygon` or `amoy`.
+    network: &'static str,
     chain_id: Option<u64>,
 }
 
 impl Chain {
-    fn new(http: Outbound, url: String, name: &'static str, chain_id: Option<u64>) -> Self {
+    fn new(http: Outbound, url: String, name: &'static str, network: &'static str) -> Self {
         Self {
             http,
             url,
             search: BlockSearch::new(),
             memo: parking_lot::Mutex::new(HashMap::new()),
             name,
-            chain_id,
+            network,
+            chain_id: chain_id(network),
         }
     }
 
@@ -332,13 +339,16 @@ impl Chain {
 
     async fn block_at(&self, timestamp: i64) -> Result<Option<BlockInfo>, ValidatorError> {
         self.search
-            .block_at(timestamp, |tag| read_block(&self.http, &self.url, tag))
+            .block_at(timestamp, |tag| {
+                read_block(&self.http, &self.url, self.network, tag)
+            })
             .await
             .map_err(|e| query_failed(&format!("{} block lookup", self.name), e))
     }
 
-    /// The blocks of an entity timestamp, searched once per timestamp while
-    /// the memo holds them.
+    /// The blocks of an entity timestamp. Only final answers are memoized: a
+    /// timestamp whose bounds reach past the head (a fresh deploy) is searched
+    /// again, one `latest` read per access check.
     async fn blocks_for(&self, timestamp_ms: i64) -> Result<Blocks, ValidatorError> {
         if let Some((found, blocks)) = self.memo.lock().get(&timestamp_ms)
             && found.elapsed() < BLOCKS_MEMO_TTL
@@ -358,6 +368,10 @@ impl Chain {
                 at_deployment.map_or(n, |at| n.min(at))
             }),
         };
+        // A head-bound answer moves as blocks are mined: a retry must read the head again.
+        if !(self.search.is_final(upper, at) && self.search.is_final(lower, before)) {
+            return Ok(blocks);
+        }
         let mut memo = self.memo.lock();
         if memo.len() >= BLOCKS_MEMO_CAP {
             memo.clear();
@@ -656,13 +670,13 @@ impl OnChainAccess {
         l1_url: Option<String>,
         l2_url: Option<String>,
     ) -> Self {
-        let l1 = match (CONTRACTS.l1.get(eth_network), l1_url) {
+        let l1 = match (CONTRACTS.l1.get(l1_network(eth_network)), l1_url) {
             (None, _) => Err(format!(
                 "ETH_NETWORK {eth_network} has no checker contracts"
             )),
             (_, None) => Err("no L1 RPC is configured (ETH_RPC_URL)".to_string()),
             (Some(c), Some(url)) => Ok(L1 {
-                chain: Chain::new(http.clone(), url, "L1", chain_id(eth_network)),
+                chain: Chain::new(http.clone(), url, "L1", l1_network(eth_network)),
                 contracts: c.clone(),
             }),
         };
@@ -673,7 +687,7 @@ impl OnChainAccess {
             )),
             (_, None) => Err("no L2 RPC is configured (RPC_ENDPOINT_POLYGON)".to_string()),
             (Some(c), Some(url)) => Ok(L2 {
-                chain: Chain::new(http, url, "L2", l2_name.and_then(chain_id)),
+                chain: Chain::new(http, url, "L2", l2_name.unwrap_or("unknown")),
                 contracts: c.clone(),
             }),
         };
@@ -730,14 +744,18 @@ impl OnChainAccess {
         Ok(())
     }
 
-    /// The last L1 block at or before `timestamp_ms`, from the same search the
-    /// access checks use; `None` before the first block.
-    pub async fn l1_block_at(&self, timestamp_ms: i64) -> Result<Option<u64>, ValidatorError> {
+    /// The L1 block `@dcl/crypto` asks a contract wallet at for `timestamp_ms`
+    /// (`Blocks.getDate(ts, false)`): the last block strictly before it, block 1 before the
+    /// first blocks. From the same search the access checks use.
+    pub async fn l1_verification_block(&self, timestamp_ms: i64) -> Result<u64, ValidatorError> {
         let chain = &self.l1()?.chain;
+        // Block timestamps are whole seconds: strictly before `ms / 1000` is at or before
+        // the second of `ms - 1`.
+        let before = timestamp_ms.saturating_sub(1).div_euclid(1000);
         let block = self
-            .within_deadline("L1 block", chain.block_at(timestamp_ms.div_euclid(1000)))
+            .within_deadline("L1 block", chain.block_at(before))
             .await?;
-        Ok(block.map(|b| b.number))
+        Ok(block.map_or(1, |b| b.number.max(1)))
     }
 
     /// Per parcel, whether `address` may deploy on it (owner, operator,

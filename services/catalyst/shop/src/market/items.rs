@@ -8,9 +8,10 @@
 //! poller archives (`economy.price_snapshots`); without a spot younger than
 //! `price::store::SNAPSHOT_MAX_AGE` it answers the price envelope, never a
 //! price from a constant.
-//! `/v1/trendings` ranks the last week's sales read from the collections
-//! subgraphs (a reader, 10 min, at most 1,000 sales per network) and
-//! hydrates the winners through the items query.
+//! `/v1/trendings` ranks the last week's sales (`trending_sales`, at most
+//! 1,000 per network: the published sales history on the same snapshot
+//! where the node serves the mainnet sales index, else the collections
+//! subgraphs' `sales`) and hydrates the winners through the items query.
 
 use crate::types::{ASSET_TYPE_USD_PEGGED_MANA, ManaUsdRate};
 use std::collections::HashMap;
@@ -20,17 +21,18 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::http::header::CACHE_CONTROL;
 use axum::response::{IntoResponse, Response};
-use chrono::Utc;
+use chrono::{NaiveTime, Utc};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::Row;
 
 use super::catalog::{
     Builder, FRAGMENT_SMART_WEARABLE_V1, FRAGMENT_WEARABLE_V1, FRAGMENT_WEARABLE_V2,
     WEARABLE_ITEM_TYPES, escape_like, expand_urn_network_forms, unified_trades_cte, v3_minter_expr,
 };
-use super::mirrors::require_priced;
-use super::readers::{self, Ttl, cached, int_of, str_of};
+use super::catalogue::{self, Access, CatalogueRead, Purpose};
+use super::mirrors::Mirror;
+use super::readers::{self, Ttl, cached, int_of};
 use super::shop::{MAX_USD_WEI, SHOP_SORT_VALUES, ShopSortBy};
 use super::wire::{
     ApiError, ChainId, DataTotal, NETWORK_VALUES, NFT_CATEGORY_VALUES, Network, NftCategory,
@@ -228,9 +230,16 @@ pub fn parse_ether(value: &str) -> Option<String> {
     }
 }
 
-fn parse_price_param(p: &Params, key: &str) -> Result<Option<String>, ApiError> {
+/// A `minPrice`/`maxPrice` filter in MANA, as wei ([`parse_ether`]): absent
+/// when missing or blank, a 400 naming the parameter where ethers would
+/// throw. The legacy marketplace API read every MANA price filter this way
+/// (`parsePrice`): items, catalog, nfts and stats; sales and prices take wei.
+pub(crate) fn parse_price_param(p: &Params, key: &str) -> Result<Option<String>, ApiError> {
     match p.get_string(key, None) {
+        // Past 78 digits of wei the amount is beyond uint256: a 400 here, not
+        // a failed read further down (the subgraph's `searchOrderPrice_gte`).
         Some(raw) if !raw.trim().is_empty() => parse_ether(&raw)
+            .filter(|wei| wei.trim_start_matches('-').len() <= 78)
             .map(Some)
             .ok_or_else(|| ApiError::bad_request(format!("Invalid {key} value: {raw}"))),
         _ => Ok(None),
@@ -248,8 +257,8 @@ fn parse_optional_bool(p: &Params, key: &str) -> Option<bool> {
 pub fn parse_filters(pairs: &[(String, String)]) -> Result<ItemFilters, ApiError> {
     let p = Params::new(pairs);
     Ok(ItemFilters {
-        first: p.get_number("first", None).map(|f| f as i64),
-        skip: p.get_number("skip", None).map(|f| f as i64),
+        first: p.get_integer("first"),
+        skip: p.get_integer("skip"),
         category: p
             .get_value("category", NFT_CATEGORY_VALUES, None)
             .and_then(|s| NftCategory::parse(&s)),
@@ -659,7 +668,9 @@ pub fn build_items_query(
         .to_string(),
     };
     let where_clause = super::wire::where_from(&wheres);
-    const TRADE_LATERAL: &str = "LEFT JOIN LATERAL (SELECT * FROM unified_trades u WHERE u.type = 'public_item_order' AND u.contract_address_sent = items.contract_address AND u.item_id = items.item_id ORDER BY u.id::text DESC LIMIT 1) ut ON TRUE";
+    // An item's open listing is on the item's own network: the two networks'
+    // contracts can share an address.
+    const TRADE_LATERAL: &str = "LEFT JOIN LATERAL (SELECT * FROM unified_trades u WHERE u.type = 'public_item_order' AND u.contract_address_sent = items.contract_address AND u.item_id = items.item_id AND lower(u.network) = items.network ORDER BY u.id::text DESC LIMIT 1) ut ON TRUE";
     if count_only {
         // The count carries no window and joins the open trade only when a
         // predicate reads it: the approved default page is then one
@@ -820,12 +831,15 @@ fn key_fixed_rows(f: &ItemFilters) -> Option<i64> {
 /// first page came back short, one key-only count when it is full.
 async fn run_items(
     state: &MarketplaceState,
+    read: &mut CatalogueRead,
     f: &ItemFilters,
     rate: Option<&str>,
     catalog: Option<&CatalogItemsParams>,
 ) -> Result<(Vec<sqlx::postgres::PgRow>, i64), ApiError> {
-    let now = Utc::now().naive_utc();
+    // The read's clock: the trades check decided on the same instant.
+    let now = read.now.naive_utc();
     let since = super::trades::mirrored_since(&state.settings, now);
+    let conn = &mut *read.tx;
     let whole = key_fixed_rows(f).map(|rows| ItemFilters {
         first: Some(rows),
         skip: None,
@@ -840,34 +854,36 @@ async fn run_items(
         false,
     );
     let mut rows = sqlx::query_with(sqlx::AssertSqlSafe(sql), args)
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *conn)
         .await?;
     let (limit, offset) = (clamp_first(f.first, DEFAULT_LIMIT), clamp_skip(f.skip));
     let total = if whole.is_some() {
-        let total = rows.len() as i64;
+        let total = crate::market::casts::len_i64(rows.len());
         rows = rows
             .into_iter()
-            .skip(offset as usize)
-            .take(limit as usize)
+            .skip(crate::market::casts::page(offset))
+            .take(crate::market::casts::page(limit))
             .collect();
         total
-    } else if offset == 0 && (rows.len() as i64) < limit {
-        rows.len() as i64
+    } else if offset == 0 && crate::market::casts::len_i64(rows.len()) < limit {
+        crate::market::casts::len_i64(rows.len())
     } else {
         let (sql, args) = build_items_query(f, rate, catalog, now, since, true);
         sqlx::query_with(sqlx::AssertSqlSafe(sql), args)
-            .fetch_one(&state.pool)
+            .fetch_one(&mut *conn)
             .await?
             .get("count")
     };
     Ok((rows, total))
 }
 
+/// The items `f` selects, read in `read`'s snapshot.
 pub async fn list_items(
     state: &MarketplaceState,
+    read: &mut CatalogueRead,
     f: &ItemFilters,
 ) -> Result<(Vec<Item>, i64), ApiError> {
-    let (rows, total) = run_items(state, f, None, None).await?;
+    let (rows, total) = run_items(state, read, f, None, None).await?;
     Ok((rows.iter().map(row_to_item).collect(), total))
 }
 
@@ -909,7 +925,7 @@ pub async fn mana_usd_rate(state: &MarketplaceState) -> Result<ManaUsdRate, Resp
         tracing::error!(error = %e, "price_snapshots read failed");
         super::internal_server_error()
     })?;
-    let budget = crate::price::store::SNAPSHOT_MAX_AGE.as_secs() as i64;
+    let budget = i64::try_from(crate::price::store::SNAPSHOT_MAX_AGE.as_secs()).unwrap_or(i64::MAX);
     match (
         v["rate"].as_str().and_then(ManaUsdRate::parse_usd_per_mana),
         v["taken_at"].as_i64(),
@@ -929,46 +945,95 @@ pub async fn mana_usd_rate(state: &MarketplaceState) -> Result<ManaUsdRate, Resp
     }
 }
 
-/// The items mirror and the trades mirror (the open item trade every row
-/// carries: `tradeId`, the trade price, `isOnSale`) must both have a pass,
-/// the items one within its money budget (the minter price).
-async fn require_sources(state: &MarketplaceState) -> Result<(), Response> {
-    require_priced(state).await?;
-    super::trades::require_ready(state).await
+/// [`priced_read`] as a [`catalogue::preflight`]: the gate and the trades
+/// check, with no copy recorded for the answer unless the route says this
+/// read supplied it ([`CatalogueRead::note`], [`CatalogueRead::stamp`]).
+pub(crate) async fn priced_preflight(
+    state: &MarketplaceState,
+    scope: Option<Network>,
+) -> Result<CatalogueRead, Response> {
+    let mut read = catalogue::preflight(
+        state,
+        Purpose::Priced,
+        &[Mirror::Items],
+        scope.map(Network::graph),
+    )
+    .await?;
+    read.trades_ready(state).await?;
+    Ok(read)
+}
+
+/// The read an items route answers from: the catalogue (every row carries
+/// the minter price and `available`, so priced: [`catalogue::begin`]) over
+/// `scope`, and the trades mirror's pass and verdicts (the open item trade
+/// every row carries: `tradeId`, the trade price, `isOnSale`), read in the
+/// same snapshot at the same instant.
+pub(crate) async fn priced_read(
+    state: &MarketplaceState,
+    scope: Option<Network>,
+) -> Result<CatalogueRead, Response> {
+    let mut read = catalogue::begin(
+        state,
+        Purpose::Priced,
+        &[Mirror::Items],
+        scope.map(Network::graph),
+        Access::ReadOnly,
+    )
+    .await?;
+    read.trades_ready(state).await?;
+    Ok(read)
 }
 
 pub async fn get_items(
     State(state): State<SharedState>,
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> Response {
-    if let Err(envelope) = require_sources(&state).await {
-        return envelope;
-    }
     let filters = match parse_filters(&pairs) {
         Ok(f) => f,
         Err(e) => return e.into_response(),
     };
-    match list_items(&state, &filters).await {
-        Ok((data, total)) => Json(DataTotal { data, total }).into_response(),
-        Err(e) => e.into_response(),
+    let mut read = match priced_read(&state, filters.network).await {
+        Ok(read) => read,
+        Err(envelope) => return envelope,
+    };
+    let (mut data, total) = match list_items(&state, &mut read, &filters).await {
+        Ok(page) => page,
+        Err(e) => return readers::index_api_error(e),
+    };
+    // The picks are no catalogue rows: the read's connection goes back first,
+    // so their pool read never waits on the one this request holds.
+    drop(read);
+    let ids = data.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+    let counts = match super::lists::picks_stats(&state.pool, &ids, None).await {
+        Ok(stats) => stats
+            .into_iter()
+            .map(|s| (s.item_id, s.count))
+            .collect::<HashMap<_, _>>(),
+        Err(e) => return readers::index_api_error(e),
+    };
+    for item in &mut data {
+        item.picks.count = counts.get(&item.id).copied().unwrap_or_default();
     }
+    Json(DataTotal { data, total }).into_response()
 }
 
 /// `/v3/catalog/items` for these parameters: the page and its total, or the
 /// response a source that cannot answer gives (the search dropdown reads
 /// the same grid).
-#[allow(clippy::result_large_err)]
+/// `rate` is read before the catalogue read opens: no pool work waits while
+/// the read holds its connection.
 pub async fn catalog_items_page(
     state: &MarketplaceState,
+    read: &mut CatalogueRead,
     pairs: &[(String, String)],
+    rate: ManaUsdRate,
 ) -> Result<(Vec<CreditCatalogItem>, i64), Response> {
-    require_sources(state).await?;
     let filters = parse_filters(pairs).map_err(IntoResponse::into_response)?;
     let catalog = parse_catalog_items_params(pairs);
-    let rate = rate_to_numeric_string(mana_usd_rate(state).await?);
-    let (rows, total) = run_items(state, &filters, Some(&rate), Some(&catalog))
+    let rate = rate_to_numeric_string(rate);
+    let (rows, total) = run_items(state, read, &filters, Some(&rate), Some(&catalog))
         .await
-        .map_err(IntoResponse::into_response)?;
+        .map_err(readers::index_api_error)?;
     let data = rows
         .iter()
         .map(|r| CreditCatalogItem {
@@ -983,7 +1048,19 @@ pub async fn get_catalog_items(
     State(state): State<SharedState>,
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> Response {
-    match catalog_items_page(&state, &pairs).await {
+    let scope = match parse_filters(&pairs) {
+        Ok(f) => f.network,
+        Err(e) => return e.into_response(),
+    };
+    let rate = match mana_usd_rate(&state).await {
+        Ok(rate) => rate,
+        Err(envelope) => return envelope,
+    };
+    let mut read = match priced_read(&state, scope).await {
+        Ok(read) => read,
+        Err(envelope) => return envelope,
+    };
+    match catalog_items_page(&state, &mut read, &pairs, rate).await {
         Ok((data, total)) => Json(DataTotal { data, total }).into_response(),
         Err(r) => r,
     }
@@ -992,76 +1069,35 @@ pub async fn get_catalog_items(
 const TRENDING_DEFAULT_SIZE: i64 = 20;
 const SALES_CUT: f64 = 0.6;
 const VOLUME_CUT: f64 = 0.4;
-pub const TRENDING_SALES_LIMIT: i64 = 1000;
 pub const TRENDING_WINDOW_DAYS: i64 = 7;
-
-const SALES_QUERY: &str = r#"
-query recentSales($from: BigInt!, $first: Int!) {
-  sales(first: $first, orderBy: timestamp, orderDirection: desc, where: { timestamp_gt: $from }) {
-    id
-    searchItemId
-    searchContractAddress
-    price
-    timestamp
-    type
-    seller
-    buyer
-    item { id creator }
-  }
-}"#;
 
 /// Midnight UTC `days` ago as unix seconds, the anchor upstream derived.
 pub fn midnight_days_ago(days: i64) -> i64 {
     let date = Utc::now() - chrono::Duration::days(days);
     date.date_naive()
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
+        .and_time(NaiveTime::MIN)
         .and_utc()
         .timestamp()
-}
-
-/// The last `days` of `sales` on every configured collections subgraph, at
-/// most [`TRENDING_SALES_LIMIT`] per network, memoized 10 min.
-pub async fn recent_sales(state: &MarketplaceState, days: i64) -> Result<Vec<Value>, Response> {
-    let urls = readers::require_both_collections(state)?;
-    let from = midnight_days_ago(days);
-    let mut out = Vec::new();
-    for (network, url) in urls {
-        let key = format!("sales:{}:{from}", network.db_name());
-        let data = cached(state, Ttl::M10, key, || async {
-            readers::query(
-                state,
-                url,
-                SALES_QUERY,
-                json!({ "from": from.to_string(), "first": TRENDING_SALES_LIMIT }),
-            )
-            .await
-        })
-        .await
-        .map_err(|e| readers::upstream_failed("/v1/trendings", &e))?;
-        out.extend(readers::rows(&data, "sales"));
-    }
-    Ok(out)
 }
 
 fn volume_of(item: &Item, sales_count: i64) -> u128 {
     item.price
         .parse::<u128>()
         .unwrap_or(0)
-        .saturating_mul(sales_count.max(0) as u128)
+        .saturating_mul(u128::try_from(sales_count).unwrap_or(0))
 }
 
 /// The old selection: 60% of the slots to the most sold, 40% to the biggest
 /// current-price volume among the rest, only items still on sale, then the
 /// V8-compatible deterministic shuffle.
-pub fn select_trending(
-    order: &[(String, String)],
-    counts: &HashMap<(String, String), i64>,
-    mut fetched: HashMap<(String, String), Item>,
+pub fn select_trending<K: std::hash::Hash + Eq + Clone>(
+    order: &[K],
+    counts: &HashMap<K, i64>,
+    mut fetched: HashMap<K, Item>,
     size: i64,
 ) -> Vec<Item> {
     let mut owned: Vec<Item> = Vec::new();
-    let mut index: HashMap<(String, String), usize> = HashMap::new();
+    let mut index: HashMap<K, usize> = HashMap::new();
     for key in order {
         if let Some(it) = fetched.remove(key) {
             index.insert(key.clone(), owned.len());
@@ -1074,7 +1110,13 @@ pub fn select_trending(
         .map(|(i, k)| (i, counts[k]))
         .collect();
     by_sales.sort_by_key(|b| std::cmp::Reverse(b.1));
-    let sales_cap = ((size as f64) * SALES_CUT).floor() as usize;
+    let size_f = f64::from(super::casts::clamp_i32(size));
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a share of `size`; `as` saturates a negative one to 0"
+    )]
+    let sales_cap = (size_f * SALES_CUT).floor() as usize;
     let mut chosen_sales: Vec<usize> = Vec::new();
     for (order_i, _) in &by_sales {
         if chosen_sales.len() >= sales_cap {
@@ -1102,7 +1144,12 @@ pub fn select_trending(
             .unwrap_or(0);
         vb.cmp(&va)
     });
-    let volume_cap = ((size as f64) * VOLUME_CUT).floor() as usize;
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a share of `size`; `as` saturates a negative one to 0"
+    )]
+    let volume_cap = (size_f * VOLUME_CUT).floor() as usize;
     let mut chosen_volume: Vec<usize> = Vec::new();
     for (order_i, _) in &by_volume {
         if chosen_volume.len() >= volume_cap {
@@ -1129,67 +1176,132 @@ pub fn select_trending(
     out
 }
 
+/// The catalogue rows of `sold`, each item on its own network, all of them
+/// before the selection ranks. The catalogue's ids name no network, so each
+/// network's ids are read with that network's filter, in batches the item
+/// reader returns whole (it caps a page at [`super::wire::MAX_PAGE_LIMIT`]
+/// rows).
+async fn sold_items(
+    state: &MarketplaceState,
+    read: &mut CatalogueRead,
+    sold: &[super::trending_sales::ItemKey],
+    include_social_emotes: bool,
+) -> Result<HashMap<super::trending_sales::ItemKey, Item>, ApiError> {
+    let mut fetched = HashMap::new();
+    for network in [Network::Ethereum, Network::Matic] {
+        let ids: Vec<String> = sold
+            .iter()
+            .filter(|(n, _, _)| n == network.db_name())
+            .map(|(_, c, i)| format!("{c}-{i}"))
+            .collect();
+        for batch in ids.chunks(usize::try_from(super::wire::MAX_PAGE_LIMIT).unwrap_or(1)) {
+            let filters = ItemFilters {
+                first: Some(crate::market::casts::len_i64(batch.len())),
+                ids: batch.to_vec(),
+                network: Some(network),
+                include_social_emotes,
+                ..Default::default()
+            };
+            let (items, _) = list_items(state, read, &filters).await?;
+            for it in items {
+                let key = (
+                    it.network.db_name().to_string(),
+                    it.contract_address.clone(),
+                    it.item_id.clone(),
+                );
+                fetched.insert(key, it);
+            }
+        }
+    }
+    Ok(fetched)
+}
+
 pub async fn get_trendings(
     State(state): State<SharedState>,
     _headers: HeaderMap,
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> Response {
     let p = Params::new(&pairs);
-    let size = p
-        .get_number("size", None)
-        .map(|v| v as i64)
-        .unwrap_or(TRENDING_DEFAULT_SIZE);
+    let size = p.get_integer("size").unwrap_or(TRENDING_DEFAULT_SIZE);
     let include_social_emotes =
         p.get_string("includeSocialEmotes", None).as_deref() != Some("false");
-    if let Err(envelope) = require_sources(&state).await {
-        return envelope;
-    }
-    let cache_control = [(CACHE_CONTROL, "public,max-age=3600,s-maxage=3600")];
+    let cache_control = [(CACHE_CONTROL, "no-cache")];
+    // Without the mainnet sales index the signal is the subgraph reader's:
+    // the gate first, on a short read, then the call with no connection
+    // held, then the read again, rechecked, for the rows.
+    let fetched = if super::trending_sales::native(&state) {
+        None
+    } else {
+        if let Err(envelope) = priced_preflight(&state, None).await {
+            return envelope;
+        }
+        if size <= 0 {
+            return (cache_control, Json(json!({ "data": [] }))).into_response();
+        }
+        match super::trending_sales::subgraph_sales(&state, TRENDING_WINDOW_DAYS).await {
+            Ok(sales) => Some(sales),
+            Err(envelope) => return envelope,
+        }
+    };
+    let mut read = match priced_read(&state, None).await {
+        Ok(read) => read,
+        Err(envelope) => return envelope,
+    };
     if size <= 0 {
         return (cache_control, Json(json!({ "data": [] }))).into_response();
     }
-    let sales = match recent_sales(&state, TRENDING_WINDOW_DAYS).await {
-        Ok(s) => s,
-        Err(envelope) => return envelope,
+    // The native signal, on the rows' own snapshot.
+    let (published, sales) = match fetched {
+        Some(sales) => (None, sales),
+        None => {
+            match super::trending_sales::recent(&state, &mut read.tx, TRENDING_WINDOW_DAYS).await {
+                Ok((published, sales)) => (Some(published), sales),
+                Err(envelope) => return envelope,
+            }
+        }
     };
-    let mut counts: HashMap<(String, String), i64> = HashMap::new();
-    let mut order: Vec<(String, String)> = Vec::new();
-    for sale in &sales {
-        let item_id = str_of(sale, "searchItemId");
-        let contract = str_of(sale, "searchContractAddress").to_lowercase();
-        if item_id.is_empty() || contract.is_empty() {
+    let mut counts: HashMap<super::trending_sales::ItemKey, i64> = HashMap::new();
+    let mut order: Vec<super::trending_sales::ItemKey> = Vec::new();
+    for sale in sales {
+        if sale.contract_address.is_empty() || sale.item_id.is_empty() {
             continue;
         }
-        let key = (contract, item_id);
+        // Each item on its own network: the two networks' contracts can
+        // share an address.
+        let key = sale.item();
         if !counts.contains_key(&key) {
             order.push(key.clone());
         }
         *counts.entry(key).or_insert(0) += 1;
     }
     if counts.is_empty() {
+        if let Err(envelope) = super::trending_sales::ensure_fresh(published.as_ref()) {
+            return envelope;
+        }
         return (cache_control, Json(json!({ "data": [] }))).into_response();
     }
-    let filters = ItemFilters {
-        ids: order.iter().map(|(c, i)| format!("{c}-{i}")).collect(),
-        first: Some(order.len() as i64),
-        include_social_emotes,
-        ..Default::default()
+    let fetched = match sold_items(&state, &mut read, &order, include_social_emotes).await {
+        Ok(fetched) => fetched,
+        Err(e) => return readers::index_api_error(e),
     };
-    let got = match list_items(&state, &filters).await {
-        Ok((items, _)) => items,
-        Err(e) => return e.into_response(),
-    };
-    let fetched: HashMap<(String, String), Item> = got
-        .into_iter()
-        .map(|it| ((it.contract_address.clone(), it.item_id.clone()), it))
-        .collect();
     let data = select_trending(&order, &counts, fetched, size);
     let _ = int_of;
+    // The page answers only while the sales it ranked are still published.
+    if let Err(envelope) = super::trending_sales::ensure_fresh(published.as_ref()) {
+        return envelope;
+    }
     (cache_control, Json(json!({ "data": data }))).into_response()
 }
 
 /// seedrandom's ARC4 first double, and the V8-sort-compatible shuffle the
 /// marketplace-server used to spread a rail (`sort(() => seedrandom(a+b)() - 0.5)`).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "a port of seedrandom: the JS ToInt32 and byte wraps are the algorithm"
+)]
 pub mod seedrandom {
     const WIDTH: u32 = 256;
     const CHUNKS: u32 = 6;
@@ -1498,8 +1610,22 @@ mod tests {
                 && parse_ether("").is_none()
         );
         assert_eq!(parse_ether("-0").unwrap(), "0");
+        // As ethers v6: leading zeros and a bare trailing point parse; whitespace,
+        // a sign, an exponent and hex do not.
+        assert_eq!(parse_ether("01").unwrap(), "1000000000000000000");
+        assert_eq!(parse_ether("5.").unwrap(), "5000000000000000000");
+        assert_eq!(parse_ether("-1").unwrap(), "-1000000000000000000");
+        for bad in [" 1", "1 ", "+1", "1e18", "0x10", ".", "-", "1.2.3"] {
+            assert!(parse_ether(bad).is_none(), "{bad:?}");
+        }
         let err = parse_filters(&pairs(&[("minPrice", "abc")])).unwrap_err();
         assert_eq!(err.message(), "Invalid minPrice value: abc");
+        // Past 78 digits of wei (beyond uint256) a bound is a 400, not a failed read.
+        let at_cap = "9".repeat(60);
+        assert!(parse_filters(&pairs(&[("maxPrice", &at_cap)])).is_ok());
+        let past = "9".repeat(61);
+        let err = parse_filters(&pairs(&[("maxPrice", &past)])).unwrap_err();
+        assert_eq!(err.message(), format!("Invalid maxPrice value: {past}"));
         let f = parse_filters(&pairs(&[
             ("maxPrice", "2"),
             ("sortBy", "cheapest"),
@@ -1719,7 +1845,7 @@ mod tests {
             assert!(v[key].is_number(), "{key} is a number on the old wire: {v}");
         }
         assert!(v["price"].is_string() && v["itemId"].is_string(), "{v}");
-        assert_eq!(v["tradeId"], Value::Null);
+        assert_eq!(v["tradeId"], serde_json::Value::Null);
         assert_eq!(v["category"], "wearable");
     }
 

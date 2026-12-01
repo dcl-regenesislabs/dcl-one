@@ -1,4 +1,4 @@
-use bevy::{platform::collections::HashMap, prelude::*};
+use bevy::prelude::*;
 use common::{sets::SceneSets, structs::MonotonicTimestamp};
 use dcl_component::{
     proto_components::{
@@ -8,7 +8,7 @@ use dcl_component::{
             TriggerAreaEventType, TriggerAreaMeshType,
         },
     },
-    SceneComponentId, SceneEntityId,
+    SceneComponentId,
 };
 use dcl_types::interface::{ComponentPosition, CrdtType};
 
@@ -18,7 +18,7 @@ use crate::{
     update_world::{
         mesh_collider::{
             add_collider_systems, ColliderId, ColliderType, HasCollider, MeshCollider,
-            MeshColliderShape, SceneColliderData,
+            MeshColliderShape, SceneColliderData, RAYCAST_EPSILON,
         },
         AddCrdtInterfaceExt,
     },
@@ -87,248 +87,363 @@ impl Plugin for TriggerAreaPlugin {
     }
 }
 
-#[derive(Component)]
+/// The overlaps a trigger area reported last and the scene tick it reported them at: a stay goes
+/// out once per scene tick, an enter or exit when the overlaps change. `inputs` is what the
+/// overlaps were computed from.
+#[derive(Component, Default)]
 pub struct ActiveTriggers {
-    pub scene: HashMap<ColliderId, u32>,
-    pub avatars: HashMap<ColliderId, u32>,
-    pub pointer: HashMap<ColliderId, u32>,
+    scene: Vec<ColliderId>,
+    avatars: Vec<ColliderId>,
+    pointer: Vec<ColliderId>,
+    tick: u32,
+    inputs: Option<OverlapInputs>,
 }
 
-fn update_triggers(
+/// Everything a trigger area's overlap queries read besides its own definition.
+#[derive(Clone, Copy, PartialEq)]
+struct OverlapInputs {
+    scene: Entity,
+    collision_mask: u32,
+    /// [`SceneColliderData::layers_version`] of the scene's colliders on the trigger's layers,
+    /// which include the trigger's own collider
+    scene_layers: u64,
+    /// the same for the avatar colliders, 0 when the trigger ignores players
+    avatar_layers: u64,
+    /// the pointer ray, `None` when the trigger ignores the pointer
+    pointer_ray: Option<Ray3d>,
+}
+
+/// Where the overlaps `update_triggers` reports came from.
+#[derive(Clone, Copy)]
+enum OverlapSource {
+    /// the scene's own colliders
+    Scene,
+    /// the avatar colliders
+    Avatar,
+    /// the pointer ray, reported with a placeholder id
+    Pointer,
+}
+
+/// What `update_triggers` reports one overlap kind with, for one trigger area this frame.
+struct TriggerReport<'a, 'w, 's> {
+    transforms: &'a Query<'w, 's, &'static GlobalTransform>,
+    container: &'a ContainerEntity,
+    /// the area's collision mask, which an avatar's reported layers are limited to
+    collision_mask: u32,
+    /// the world position of the scene's origin, which reported positions are relative to
+    scene_origin: Vec3,
+    /// the area's position, relative to the scene
+    translation: Vec3,
+    rotation: Quat,
+    timestamp: &'a MonotonicTimestamp<PbTriggerAreaResult>,
+    tick: u32,
+}
+
+impl TriggerReport<'_, '_, '_> {
+    /// The entity that entered, stayed or left: its collider's layers, and the transform of the
+    /// entity that holds the collider, its position relative to the scene. For a scene collider
+    /// the layers are all of its own, and the entity is the scene entity, which for a glTF
+    /// collider is the container rather than the mesh node. For an avatar collider the layers are
+    /// those the area's mask holds (an avatar is on `CL_PLAYER`, and the local one also on
+    /// `CL_MAIN_PLAYER`, whatever the area asks for), and the entity is the avatar, its height
+    /// taken as is, like the player transform the scene receives. The pointer reports neither.
+    ///
+    /// By an exit the collider can be gone: its layers are then 0, and an avatar's transform is
+    /// empty, while a scene entity that outlives its collider still reports its transform.
+    fn trigger(
+        &self,
+        scene: &RendererSceneContext,
+        colliders: &SceneColliderData,
+        source: OverlapSource,
+        collider_id: &ColliderId,
+    ) -> Trigger {
+        let layers = || {
+            colliders
+                .get_collider(collider_id)
+                .map_or(0, |collider| collider.collision_groups().memberships.bits())
+        };
+        let (layers, holder, origin) = match source {
+            OverlapSource::Scene => (
+                layers(),
+                scene.bevy_entity(collider_id.entity),
+                self.scene_origin,
+            ),
+            OverlapSource::Avatar => (
+                layers() & self.collision_mask,
+                colliders.get_collider_entity(collider_id),
+                self.scene_origin * Vec3::new(1.0, 0.0, 1.0),
+            ),
+            OverlapSource::Pointer => (0, None, Vec3::ZERO),
+        };
+        let transform = holder
+            .and_then(|entity| self.transforms.get(entity).ok())
+            .map(GlobalTransform::to_scale_rotation_translation);
+        Trigger {
+            entity: collider_id.entity.as_proto_u32().unwrap(),
+            layers,
+            position: transform.map(|(_, _, t)| Vector3::world_vec_from_vec3(&(t - origin))),
+            rotation: transform.map(|(_, r, _)| r.into()),
+            scale: transform.map(|(s, _, _)| Vector3::abs_vec_from_vec3(&s)),
+        }
+    }
+
+    fn send(
+        &self,
+        scene: &mut Mut<RendererSceneContext>,
+        colliders: &SceneColliderData,
+        source: OverlapSource,
+        collider_id: &ColliderId,
+        ty: TriggerAreaEventType,
+    ) {
+        let result = PbTriggerAreaResult {
+            triggered_entity: self.container.container_id.as_proto_u32().unwrap(),
+            triggered_entity_position: Some(Vector3::world_vec_from_vec3(&self.translation)),
+            triggered_entity_rotation: Some(self.rotation.into()),
+            event_type: ty as i32,
+            timestamp: self.timestamp.next_timestamp(),
+            trigger: Some(self.trigger(scene, colliders, source, collider_id)),
+        };
+        scene.update_crdt(
+            SceneComponentId::TRIGGER_AREA_RESULT,
+            CrdtType::GO_ENT,
+            self.container.container_id,
+            &result,
+        );
+    }
+
+    /// Exits and stays for `previous` (reported at `previous_tick`), then enters, against `current`.
+    /// `colliders` hold the ids `source` reports, see [`Self::trigger`].
+    fn events(
+        &self,
+        scene: &mut Mut<RendererSceneContext>,
+        colliders: &SceneColliderData,
+        source: OverlapSource,
+        previous: &[ColliderId],
+        previous_tick: u32,
+        current: &[ColliderId],
+    ) {
+        for prev_collider in previous {
+            if current.contains(prev_collider) {
+                if previous_tick != self.tick {
+                    // send only 1 stay per scene tick
+                    self.send(
+                        scene,
+                        colliders,
+                        source,
+                        prev_collider,
+                        TriggerAreaEventType::TaetStay,
+                    );
+                }
+            } else {
+                self.send(
+                    scene,
+                    colliders,
+                    source,
+                    prev_collider,
+                    TriggerAreaEventType::TaetExit,
+                );
+            }
+        }
+
+        for new_collider in current {
+            if !previous.contains(new_collider) {
+                self.send(
+                    scene,
+                    colliders,
+                    source,
+                    new_collider,
+                    TriggerAreaEventType::TaetEnter,
+                );
+            }
+        }
+    }
+}
+
+/// Reports each trigger area's enters, exits and stays to its scene.
+///
+/// A trigger area's overlaps are a function of its collider and collision mask, the scene's
+/// colliders on its mask's layers, the avatar colliders on those layers and the pointer ray. Every
+/// change to a collider (added, removed, moved, reshaped, switched on or off) goes through
+/// `SceneColliderData`, which stamps the layers of the collider it changed, and a trigger's
+/// collider is on its own mask's layers. So while the stamps for the mask, the mask, the collider
+/// and the ray hold, the queries would return what they returned last time: the overlaps are
+/// reused, and an area whose scene has not ticked since has nothing to report.
+pub(super) fn update_triggers(
     mut commands: Commands,
-    trigger_areas: Query<(
+    mut trigger_areas: Query<(
         Entity,
         &ContainerEntity,
         Ref<MeshCollider<CtTrigger>>,
-        &HasCollider<CtTrigger>,
+        Ref<HasCollider<CtTrigger>>,
         &GlobalTransform,
-        Option<&ActiveTriggers>,
+        Option<&mut ActiveTriggers>,
     )>,
-    mut scenes: Query<(&mut RendererSceneContext, &mut SceneColliderData)>,
+    mut scenes: Query<(
+        &mut RendererSceneContext,
+        &mut SceneColliderData,
+        &GlobalTransform,
+    )>,
     mut avatar_colliders: ResMut<AvatarColliders>,
-    triggers: Query<(&MeshCollider<CtTrigger>, &GlobalTransform)>,
+    transforms: Query<&'static GlobalTransform>,
     pointer_ray: Res<PointerRay>,
     timestamp: Res<MonotonicTimestamp<PbTriggerAreaResult>>,
 ) {
-    let make_trigger = |colliders: &SceneColliderData, collider_id: &ColliderId| -> Trigger {
-        colliders
-            .get_collider_entity(collider_id)
-            .and_then(|e| triggers.get(e).ok())
-            .map(|(collider, gt)| {
-                let (s, r, t) = gt.to_scale_rotation_translation();
-                Trigger {
-                    entity: collider_id.entity.as_proto_u32().unwrap(),
-                    layers: collider.collision_mask,
-                    position: Some(Vector3::world_vec_from_vec3(&t)),
-                    rotation: Some(r.into()),
-                    scale: Some(Vector3::abs_vec_from_vec3(&s)),
-                }
-            })
-            .unwrap_or_else(|| Trigger {
-                entity: collider_id.entity.as_proto_u32().unwrap(),
-                layers: 0,
-                position: None,
-                rotation: None,
-                scale: None,
-            })
-    };
+    const PLAYER_LAYERS: u32 = ColliderLayer::ClPlayer as u32 | ColliderLayer::ClMainPlayer as u32;
+    const POINTER_LAYER: u32 = ColliderLayer::ClPointer as u32;
+    let no_triggers = ActiveTriggers::default();
 
-    let make_result = |colliders: &SceneColliderData,
-                       container: &ContainerEntity,
-                       translation: Vec3,
-                       rotation: Quat,
-                       timestamp: &MonotonicTimestamp<PbTriggerAreaResult>,
-                       collider_id: &ColliderId,
-                       ty: TriggerAreaEventType|
-     -> PbTriggerAreaResult {
-        PbTriggerAreaResult {
-            triggered_entity: container.container_id.as_proto_u32().unwrap(),
-            triggered_entity_position: Some(Vector3::world_vec_from_vec3(&translation)),
-            triggered_entity_rotation: Some(rotation.into()),
-            event_type: ty as i32,
-            timestamp: timestamp.next_timestamp(),
-            trigger: Some(make_trigger(colliders, collider_id)),
-        }
-    };
-
-    let make_events = |colliders: &SceneColliderData,
-                       active_colliders: &HashMap<ColliderId, u32>,
-                       new_colliders: &Vec<ColliderId>,
-                       container: &ContainerEntity,
-                       translation: Vec3,
-                       rotation: Quat,
-                       tick: u32,
-                       timestamp: &MonotonicTimestamp<PbTriggerAreaResult>|
-     -> Vec<(SceneEntityId, PbTriggerAreaResult)> {
-        let mut results = Vec::default();
-
-        for (prev_collider, prev_frame) in active_colliders {
-            if new_colliders.contains(prev_collider) {
-                if prev_frame != &tick {
-                    // send only 1 stay per scene tick
-                    results.push((
-                        container.container_id,
-                        make_result(
-                            colliders,
-                            container,
-                            translation,
-                            rotation,
-                            timestamp,
-                            prev_collider,
-                            TriggerAreaEventType::TaetStay,
-                        ),
-                    ));
-                }
-            } else {
-                results.push((
-                    container.container_id,
-                    make_result(
-                        colliders,
-                        container,
-                        translation,
-                        rotation,
-                        timestamp,
-                        prev_collider,
-                        TriggerAreaEventType::TaetExit,
-                    ),
-                ));
-            }
-        }
-
-        for new_collider in new_colliders {
-            if !active_colliders.contains_key(new_collider) {
-                results.push((
-                    container.container_id,
-                    make_result(
-                        colliders,
-                        container,
-                        translation,
-                        rotation,
-                        timestamp,
-                        new_collider,
-                        TriggerAreaEventType::TaetEnter,
-                    ),
-                ));
-            }
-        }
-
-        results
-    };
-
-    for (entity, container, trigger_def, collider, gt, maybe_active) in trigger_areas.iter() {
-        let Ok((mut scene, mut colliders)) = scenes.get_mut(container.root) else {
+    for (entity, container, trigger_def, collider, gt, mut maybe_active) in trigger_areas.iter_mut()
+    {
+        let Ok((mut scene, mut colliders, scene_transform)) = scenes.get_mut(container.root) else {
             continue;
         };
 
+        let mask = trigger_def.collision_mask;
+        let inputs = OverlapInputs {
+            scene: container.root,
+            collision_mask: mask,
+            scene_layers: colliders.layers_version(mask),
+            avatar_layers: if mask & PLAYER_LAYERS != 0 {
+                avatar_colliders.collider_data.layers_version(mask)
+            } else {
+                0
+            },
+            pointer_ray: pointer_ray.0.filter(|_| mask & POINTER_LAYER != 0),
+        };
+        let previous = maybe_active.as_deref().unwrap_or(&no_triggers);
+        let known = previous
+            .inputs
+            .filter(|_| !trigger_def.is_changed() && !collider.is_changed());
+        let scene_known = known.is_some_and(|known| {
+            (known.scene, known.collision_mask, known.scene_layers)
+                == (inputs.scene, inputs.collision_mask, inputs.scene_layers)
+        });
+        let avatars_known =
+            scene_known && known.is_some_and(|known| known.avatar_layers == inputs.avatar_layers);
+        let pointer_known =
+            scene_known && known.is_some_and(|known| known.pointer_ray == inputs.pointer_ray);
+        if avatars_known && pointer_known && previous.tick == scene.last_update_frame {
+            continue;
+        }
+
         let (_, rotation, translation) = gt.to_scale_rotation_translation();
+        let scene_origin = scene_transform.translation();
+        let report = TriggerReport {
+            transforms: &transforms,
+            container,
+            collision_mask: mask,
+            scene_origin,
+            translation: translation - scene_origin,
+            rotation,
+            timestamp: &timestamp,
+            tick: scene.last_update_frame,
+        };
 
         // get intersecting colliders
-        let new_colliders = colliders.intersect_id(&collider.0, trigger_def.collision_mask);
-
-        let empty_active = HashMap::default();
-        let mut results = make_events(
+        let new_colliders = (!scene_known).then(|| colliders.intersect_id(&collider.0, mask));
+        report.events(
+            &mut scene,
             &colliders,
-            maybe_active
-                .as_ref()
-                .map(|a| &a.scene)
-                .unwrap_or(&empty_active),
-            &new_colliders,
-            container,
-            translation,
-            rotation,
-            scene.last_update_frame,
-            &timestamp,
+            OverlapSource::Scene,
+            &previous.scene,
+            previous.tick,
+            new_colliders.as_deref().unwrap_or(&previous.scene),
         );
 
         // get avatar colliders
-        let mut new_avatars = Default::default();
-        if trigger_def.collision_mask
-            & (ColliderLayer::ClPlayer as u32 | ColliderLayer::ClMainPlayer as u32)
-            != 0
-        {
-            new_avatars = colliders
-                .get_collider(&collider.0)
-                .map(|c| {
-                    avatar_colliders
-                        .collider_data
-                        .intersect_collider(c, trigger_def.collision_mask)
-                })
-                .unwrap_or_default();
-            results.extend(make_events(
+        let new_avatars = if mask & PLAYER_LAYERS != 0 {
+            let new_avatars = (!avatars_known).then(|| {
+                colliders
+                    .get_collider(&collider.0)
+                    .map(|c| avatar_colliders.collider_data.intersect_collider(c, mask))
+                    .unwrap_or_default()
+            });
+            report.events(
+                &mut scene,
                 &avatar_colliders.collider_data,
-                maybe_active
-                    .as_ref()
-                    .map(|a| &a.avatars)
-                    .unwrap_or(&empty_active),
-                &new_avatars,
-                container,
-                translation,
-                rotation,
-                scene.last_update_frame,
-                &timestamp,
-            ));
+                OverlapSource::Avatar,
+                &previous.avatars,
+                previous.tick,
+                new_avatars.as_deref().unwrap_or(&previous.avatars),
+            );
+            new_avatars
         } else {
-            Default::default()
-        }
+            Some(Vec::new())
+        };
 
         // get pointer ray
-        let mut new_pointers = Default::default();
-        if trigger_def.collision_mask & (ColliderLayer::ClPointer as u32) != 0 {
-            if let Some(ray) = pointer_ray.0 {
-                let pointer_hit = colliders.cast_ray_nearest(
-                    ray.origin,
-                    ray.direction.as_vec3(),
-                    f32::MAX,
-                    ColliderLayer::ClPointer as u32,
-                    false,
-                    true,
-                    Some(&collider.0),
-                );
-
-                new_pointers = if pointer_hit.is_some() {
-                    vec![ColliderId::default()]
-                } else {
-                    Vec::default()
-                };
-
-                results.extend(make_events(
+        let new_pointers = match inputs.pointer_ray {
+            Some(ray) => {
+                let new_pointers = (!pointer_known).then(|| {
+                    // the pointer is in the area when the ray hits the area no farther than any
+                    // solid collider on the pointer layer. As for hover, other trigger areas hide
+                    // nothing, and a collider the ray starts inside is skipped, so an area
+                    // containing the ray's origin is not entered. Unlike hover, the ray is not
+                    // clipped to the scene. An area switched off (too small) is not entered.
+                    let direction = ray.direction.as_vec3();
+                    let pointed = colliders
+                        .get_collider(&collider.0)
+                        .is_some_and(|area| area.is_enabled())
+                        .then(|| {
+                            colliders.cast_ray_at(&collider.0, ray.origin, direction, f32::MAX)
+                        })
+                        .flatten()
+                        .is_some_and(|area_toi| {
+                            colliders
+                                .cast_ray_nearest(
+                                    ray.origin,
+                                    direction,
+                                    area_toi + RAYCAST_EPSILON as f32,
+                                    POINTER_LAYER,
+                                    true,
+                                    false,
+                                    Some(&collider.0),
+                                )
+                                .is_none_or(|hit| area_toi <= hit.toi + RAYCAST_EPSILON as f32)
+                        });
+                    if pointed {
+                        vec![ColliderId::default()]
+                    } else {
+                        Vec::new()
+                    }
+                });
+                report.events(
+                    &mut scene,
                     &colliders,
-                    maybe_active
-                        .as_ref()
-                        .map(|a| &a.pointer)
-                        .unwrap_or(&empty_active),
-                    &new_pointers,
-                    container,
-                    translation,
-                    rotation,
-                    scene.last_update_frame,
-                    &timestamp,
-                ));
+                    OverlapSource::Pointer,
+                    &previous.pointer,
+                    previous.tick,
+                    new_pointers.as_deref().unwrap_or(&previous.pointer),
+                );
+                new_pointers
+            }
+            None => Some(Vec::new()),
+        };
+
+        let tick = scene.last_update_frame;
+        match maybe_active.as_deref_mut() {
+            Some(active) => {
+                if let Some(new_colliders) = new_colliders {
+                    active.scene = new_colliders;
+                }
+                if let Some(new_avatars) = new_avatars {
+                    active.avatars = new_avatars;
+                }
+                if let Some(new_pointers) = new_pointers {
+                    active.pointer = new_pointers;
+                }
+                active.tick = tick;
+                active.inputs = Some(inputs);
+            }
+            None => {
+                commands.entity(entity).try_insert(ActiveTriggers {
+                    scene: new_colliders.unwrap_or_default(),
+                    avatars: new_avatars.unwrap_or_default(),
+                    pointer: new_pointers.unwrap_or_default(),
+                    tick,
+                    inputs: Some(inputs),
+                });
             }
         }
-
-        for (scene_ent, trigger) in results {
-            scene.update_crdt(
-                SceneComponentId::TRIGGER_AREA_RESULT,
-                CrdtType::GO_ENT,
-                scene_ent,
-                &trigger,
-            );
-        }
-
-        commands.entity(entity).try_insert(ActiveTriggers {
-            scene: new_colliders
-                .into_iter()
-                .map(|c| (c, scene.last_update_frame))
-                .collect(),
-            avatars: new_avatars
-                .into_iter()
-                .map(|c| (c, scene.last_update_frame))
-                .collect(),
-            pointer: new_pointers
-                .into_iter()
-                .map(|c| (c, scene.last_update_frame))
-                .collect(),
-        });
     }
 }

@@ -4,24 +4,27 @@
 // decentraland/auth is Apache-2.0.
 // decentraland.org's sign-in, on this site: Google, Apple, Discord and X through Magic, email codes through thirdweb,
 // browser and phone wallets directly; every session lasts a month, as upstream's. Upstream's Fortmatic option goes
-// through decentraland-connect, which this site does not carry, so it is not wired yet.
+// through decentraland-connect, which this site does not carry, so the page does not offer it.
 
-import logo from "@dcl/one-ui/apps/sites/assets/dcl-logo.svg?url";
-import { DesktopLogin } from "@dcl/one-ui/apps/sites/auth/DesktopLogin";
+import { dclLogoUrl as logo, DesktopLogin, Button } from "@dcl/one-ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 
-import { Button } from "@dcl/one-ui";
 
+import { checkClockSync } from "@/data/lib/auth/clock-sync";
 import { useAuth } from "@/data/lib/auth/context";
 import { isIdentityExpired } from "@/data/lib/auth/expiry";
 import { beginShellBrowserSignIn, isDesktopShell } from "@/data/lib/auth/native-shell";
-import { getIdentity, setIdentity } from "@/data/lib/auth/session";
-import { recordSignIn } from "@/data/lib/auth/signin-kind";
+import { getIdentity, getSuspendedWalletSigner, setBrowserWalletIdentity } from "@/data/lib/auth/session";
+import { browserWalletRdnsFor } from "@/data/lib/auth/signin-kind";
+import type { AuthIdentity } from "@/data/lib/auth/types";
+import { browserWalletProvider, getConnectedAddress, selectWallet } from "@/data/lib/auth/wallet";
+
+import type { MobileSignIn } from "../mobile/mobile-flow";
+import { isTestAuthEmail, sendTestAuthCode, verifyTestAuthCode, type TestAuthConfig } from "../mobile/test-auth";
 
 import appleIcon from "./assets/apple.svg?url";
 import coinbaseIcon from "./assets/coinbase.svg?url";
 import discordIcon from "./assets/discord.svg?url";
-import fortmaticIcon from "./assets/fortmatic.png?url";
 import googleIcon from "./assets/google.svg?url";
 import background1 from "./assets/image-new1.webp?url";
 import background2 from "./assets/image-new2.webp?url";
@@ -34,7 +37,7 @@ import walletConnectIcon from "./assets/wallet-connect.png?url";
 import xIcon from "./assets/x.svg?url";
 import { t } from "./copy";
 import { failureState, hasMetaMask, signInWithBrowserWallet, walletFor, type ConnectionState } from "./flow";
-import { ConnectionModal, EmailLoginModal, type PairingCode } from "./LoginModals";
+import { ClockSyncModal, ConnectionModal, EmailLoginModal, type PairingCode } from "./LoginModals";
 import { rememberEmail, SESSION_MS, startMagicSignIn } from "./magic";
 import styles from "./LoginPage.module.css";
 import {
@@ -47,13 +50,13 @@ import {
   type ConnectionOption,
 } from "./options";
 import { safeRedirectTarget } from "./redirect";
+import { useAuthTracker, type LoginType } from "../telemetry";
 
 const BACKGROUNDS = [background1, background2, background3, background4, background5, background6];
 const ROTATE_MS = 5_000;
 
 const ICONS: Record<ConnectionOption, string | null> = {
   metamask: metamaskIcon,
-  fortmatic: fortmaticIcon,
   coinbase: coinbaseIcon,
   "wallet-connect": walletConnectIcon,
   google: googleIcon,
@@ -223,17 +226,69 @@ export type LoginPageProps = {
   magicApiKey: string | null;
   /** A method the player already picked in the Explorer: started once the page knows its layout, if it offers it. */
   loginMethod?: ConnectionOption | null;
+  walletSwitch?: boolean;
+  /** A link for someone without an account yet: the title asks them to create one, until they say they have one. */
+  newUser?: boolean;
+  /**
+   * The mobile app's sign-in (/auth/mobile): the page signs the player in as usual, with a session of `sessionMs`, then
+   * hands it to `onSignedIn` instead of going on to the site. A signed-in visitor is not sent on, and a social sign-in
+   * carries `mobile` through the provider so /auth/callback hands its session over the same way.
+   */
+  handoff?: LoginHandoff;
+  /**
+   * The sign-in relay (`/auth-api` or `AUTH_API_URL`), whose clock a new session's is checked against before going on.
+   * Without it the check is skipped.
+   */
+  authApiUrl?: string | null;
 };
 
-export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, loginMethod = null }: LoginPageProps) {
+export type LoginHandoff = {
+  mobile: MobileSignIn;
+  sessionMs: number;
+  /** The mobile BFF's test accounts, or null where there are none. */
+  testAuth: TestAuthConfig | null;
+  /**
+   * Called with the session and how it was made (null if the page didn't make it): the success is counted only once the
+   * app has the session (MobileHandoff's `onHandedOff`).
+   */
+  onSignedIn: (identity: AuthIdentity, signedIn: { type: LoginType; method: ConnectionOption } | null) => void;
+};
+
+export default function LoginPage({
+  redirectTo,
+  layoutVariant,
+  magicApiKey,
+  loginMethod = null,
+  walletSwitch = false,
+  newUser = false,
+  handoff,
+  authApiUrl = null,
+}: LoginPageProps) {
+  const sessionMs = handoff?.sessionMs ?? SESSION_MS;
+  const [isNewUser, setIsNewUser] = useState(newUser);
   const auth = useAuth();
+  const tracker = useAuthTracker();
+  // A session made: onboarding's checkpoint 2, and the funnel's success. For the app's handoff the success waits until
+  // the app has the session, and carries the method, as upstream's mobile flow does (MobileHandoff); on the website the
+  // click carries the method.
+  const handedOver = useRef<{ type: LoginType; method: ConnectionOption } | null>(null);
+  const signedIn = useCallback(
+    (identity: AuthIdentity, type: LoginType, method: ConnectionOption) => {
+      tracker.checkpointReached(identity.signer, method);
+      if (handoff) handedOver.current = { type, method };
+      else tracker.loginSuccess(identity.signer, type);
+    },
+    [tracker, handoff],
+  );
   const [client, setClient] = useState<Client | null>(null);
   const [modal, setModal] = useState<Modal | null>(null);
-  const [pending, setPending] = useState<ConnectionOption | null>(null);
+  const [pending, setPending] = useState<{ option: ConnectionOption | null; walletRdns?: string } | null>(null);
   const [showMore, setShowMore] = useState(false);
   const [emailBusy, setEmailBusy] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [otpEmail, setOtpEmail] = useState<string | null>(null);
+  // Whether the code was sent by the mobile BFF for a test account, so it is answered there too.
+  const [testAuthEmail, setTestAuthEmail] = useState(false);
   const walletConnect = useRef<AbortController | null>(null);
   // Each sign-in attempt's number; closing the modal or starting another makes an older attempt's answers stale.
   const attempt = useRef(0);
@@ -249,10 +304,15 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
       desktopShell: isDesktopShell(),
     });
   }, []);
-  useEffect(() => () => walletConnect.current?.abort(), []);
+  useEffect(() => () => {
+    attempt.current++;
+    walletConnect.current?.abort();
+  }, []);
   // A reader who is already signed in goes straight on, as upstream sends them.
   // The store is read directly: during hydration `useAuth` still reports the server's empty session.
   useEffect(() => {
+    // The mobile app's sign-in wants a session of its own, whatever this browser holds.
+    if (handoff) return;
     const identity = getIdentity();
     if (identity && !isIdentityExpired(identity)) {
       window.location.replace(safeRedirectTarget(redirectTo, new URL(window.location.href)));
@@ -273,13 +333,56 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
   const target = useCallback(() => safeRedirectTarget(redirectTo, new URL(window.location.href)), [redirectTo]);
   const returnToSite = useCallback(() => window.location.assign(target()), [target]);
   const metamask = client?.metamask ?? false;
-  const finish = useCallback(() => {
-    setModal({ state: "redirecting", detail: null, pairing: null });
-    returnToSite();
-  }, [returnToSite]);
+  // A session made, but the device's clock is off from the relay's: what would have happened next waits on the warning.
+  const [clockWarning, setClockWarning] = useState<{ proceed: () => void } | null>(null);
+
+  const goOn = useCallback(
+    (identity: AuthIdentity | null) => {
+      if (handoff) {
+        // Every sign-in here makes a session of its own, so there is always one to hand over.
+        if (!identity) {
+          setModal({ state: "error-generic", detail: null, pairing: null });
+          return;
+        }
+        setModal(null);
+        handoff.onSignedIn(identity, handedOver.current);
+        return;
+      }
+      setModal({ state: "redirecting", detail: null, pairing: null });
+      returnToSite();
+    },
+    [handoff, returnToSite],
+  );
+
+  // As upstream's sign-in does once a session is made: a clock the relay would disagree with is said before going on,
+  // since every signed request after this would fail without a word. The check is best-effort (checkClockSync).
+  const finish = useCallback(
+    // `mine`: the attempt this sign-in belongs to, taken before whatever it awaited. A finish for one the reader has
+    // since left (closed the wait, started another way in, left the page) does nothing.
+    (identity: AuthIdentity | null, mine: number = attempt.current) => {
+      if (attempt.current !== mine) return;
+      if (!authApiUrl || !identity) {
+        goOn(identity);
+        return;
+      }
+      setModal({ state: "validating", detail: null, pairing: null });
+      // Closing the wait, or starting another way in, moves the attempt on: this check's answer is then dropped.
+      void checkClockSync(authApiUrl).then((inSync) => {
+        if (attempt.current !== mine) return;
+        // Only a clock the relay disagrees with is said; one it couldn't check for (null) goes on.
+        if (inSync !== false) {
+          goOn(identity);
+          return;
+        }
+        setModal(null);
+        setClockWarning({ proceed: () => goOn(identity) });
+      });
+    },
+    [authApiUrl, goOn],
+  );
 
   const connect = useCallback(
-    async (option: ConnectionOption) => {
+    async (option: ConnectionOption | null, walletRdns?: string) => {
       if (option === "email") {
         const input = document.getElementById("dcl-email-input");
         input?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -288,43 +391,66 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
       }
       const mine = ++attempt.current;
       const live = () => attempt.current === mine;
-      setPending(option);
+      setPending({ option, walletRdns });
+      if (option) tracker.loginClick(option, SOCIAL_OPTIONS.includes(option) ? "web2" : "web3");
+      const method: ConnectionOption = option ?? "metamask";
       walletConnect.current?.abort();
 
-      if (SOCIAL_OPTIONS.includes(option)) {
+      if (option && SOCIAL_OPTIONS.includes(option)) {
         if (!magicApiKey) {
           setModal({ state: "error-generic", detail: "Social sign-in is not configured on this site.", pairing: null });
           return;
         }
         setModal({ state: "redirecting", detail: null, pairing: null });
         try {
-          await startMagicSignIn(magicApiKey, option, target());
+          await startMagicSignIn(magicApiKey, option, target(), handoff?.mobile ?? null);
         } catch (err) {
+          tracker.loginError(err, "Social sign-in");
           if (live()) setModal({ state: "error-generic", detail: err instanceof Error ? err.message : null, pairing: null });
         }
         return;
       }
 
-      if (option === "fortmatic") {
-        setModal({ state: "error-connection-failed", detail: "Fortmatic sign-in is not available on this site yet.", pairing: null });
-        return;
-      }
-
-      const browserWallet = option === "metamask" ? walletFor("metamask") ?? "injected" : option === "coinbase" ? walletFor("coinbase") : null;
+      const browserWallet = walletRdns ?? (option === "metamask" ? walletFor("metamask") ?? "injected" : option === "coinbase" ? walletFor("coinbase") : null);
       if (browserWallet) {
         let askedToSign = false;
         try {
-          const identity = await signInWithBrowserWallet(browserWallet, SESSION_MS, (phase) => {
-            askedToSign = phase === "signing";
-            if (live()) setModal({ state: phase, detail: null, pairing: null });
-          });
-          if (!live()) return;
-          recordSignIn(identity.signer, "web3");
-          setIdentity(identity);
-          rememberEmail(null);
-          finish();
+          const signIn = async () => {
+            if (!live()) return;
+            // Never in a handoff: the app gets a session signed for it, not one this browser already holds.
+            const active = !handoff && walletRdns && getIdentity();
+            if (active && !isIdentityExpired(active) && browserWalletProvider(browserWallet)) {
+              selectWallet(browserWallet);
+              if ((await getConnectedAddress()) === active.signer) {
+                if (live()) {
+                  signedIn(active, "web3", method);
+                  finish(active);
+                }
+                return;
+              }
+              if (!live()) return;
+            }
+            const identity = await signInWithBrowserWallet(browserWallet, sessionMs, (phase) => {
+              askedToSign = phase === "signing";
+              if (live()) setModal({ state: phase, detail: null, pairing: null });
+            });
+            if (!live()) return;
+            setBrowserWalletIdentity(identity, browserWallet);
+            rememberEmail(null);
+            signedIn(identity, "web3", method);
+            finish(identity);
+          };
+          // Tabs on this origin wait for the signing tab to publish its session before asking the wallet again.
+          if (walletRdns && navigator.locks) {
+            setModal({ state: "connecting", detail: null, pairing: null });
+            await navigator.locks.request("dcl:browser-wallet-switch", signIn);
+          } else {
+            await signIn();
+          }
         } catch (err) {
-          if (live()) setModal({ ...failureState(err, askedToSign), pairing: null });
+          const failure = failureState(err, askedToSign);
+          tracker.loginError(err, "Browser wallet sign-in");
+          if (live()) setModal({ ...failure, pairing: null });
         }
         return;
       }
@@ -334,7 +460,7 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
       walletConnect.current = request;
       setModal({ state: "connecting", detail: null, pairing: null });
       try {
-        const session = await auth.connectWalletConnect({ signal: request.signal, expirationMs: SESSION_MS });
+        const session = await auth.connectWalletConnect({ signal: request.signal, expirationMs: sessionMs });
         if (request.signal.aborted) {
           session.cancel();
           return;
@@ -345,23 +471,31 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
         if (request.signal.aborted) return;
         if (identity) {
           rememberEmail(null);
-          finish();
+          signedIn(identity, "web3", method);
+          finish(identity);
         } else setModal({ state: "error-connection-failed", detail: null, pairing: null });
       } catch (err) {
-        if (!request.signal.aborted) setModal({ ...failureState(err, false), pairing: null });
+        if (!request.signal.aborted) {
+          const failure = failureState(err, false);
+          tracker.loginError(err, "WalletConnect sign-in");
+          setModal({ ...failure, pairing: null });
+        }
       }
     },
-    [auth, finish, magicApiKey, target],
+    [auth, finish, handoff, magicApiKey, sessionMs, signedIn, target, tracker],
   );
 
   // The method picked in the Explorer, started once, as its button would; one the layout doesn't offer, or
   // one that fails or is closed, leaves the page's own options.
   const requested = useRef(false);
   useEffect(() => {
-    if (requested.current || client == null || client.desktopShell || loginMethod == null || loginMethod === "email") return;
+    if (requested.current || client == null || client.desktopShell) return;
     requested.current = true;
-    if (layoutOffers(layout, loginMethod)) void connect(loginMethod);
-  }, [client, layout, loginMethod, connect]);
+    const signer = walletSwitch ? getSuspendedWalletSigner() : null;
+    const walletRdns = signer && browserWalletRdnsFor(signer);
+    if (typeof walletRdns === "string") void connect(null, walletRdns);
+    else if (loginMethod && loginMethod !== "email" && layoutOffers(layout, loginMethod)) void connect(loginMethod);
+  }, [client, layout, loginMethod, walletSwitch, connect]);
 
   const closeModal = useCallback(() => {
     attempt.current++;
@@ -375,8 +509,13 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
     async (email: string) => {
       setEmailBusy(true);
       setEmailError(null);
+      tracker.loginClick("email", "web2");
       try {
-        await auth.startEmailSignIn(email);
+        // A test account of the mobile app gets its code from the mobile BFF, unless the BFF refuses the address.
+        const viaTestAuth =
+          !!handoff?.testAuth && isTestAuthEmail(email, handoff.testAuth) && (await sendTestAuthCode(email, handoff.testAuth));
+        if (!viaTestAuth) await auth.startEmailSignIn(email);
+        setTestAuthEmail(viaTestAuth);
         setOtpEmail(email);
       } catch (err) {
         const message = err instanceof Error ? err.message : "";
@@ -387,21 +526,52 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
         setEmailBusy(false);
       }
     },
-    [auth],
+    [auth, handoff, tracker],
   );
 
   const verifyCode = useCallback(
     async (code: string) => {
       if (!otpEmail) return;
+      // Taken before the verification: a page left meanwhile does nothing with its answer.
+      const mine = attempt.current;
+      if (testAuthEmail && handoff?.testAuth) {
+        // The BFF answers the code with the test account's identity, signed on its side; nothing is kept here.
+        const identity = await verifyTestAuthCode(otpEmail, code, handoff.testAuth);
+        if (attempt.current !== mine) return;
+        tracker.otpVerified();
+        signedIn(identity, "web2", "email");
+        setOtpEmail(null);
+        finish(identity, mine);
+        return;
+      }
       // The failure itself reaches the modal, which words a network drop or a refused code apart.
-      const identity = await auth.verifyEmailSignIn(otpEmail, code, { expirationMs: SESSION_MS, rethrow: true });
-      if (!identity) throw new Error(t("email_login_modal.invalid_or_expired"));
+      let identity: AuthIdentity | null;
+      try {
+        identity = await auth.verifyEmailSignIn(otpEmail, code, { expirationMs: sessionMs, rethrow: true });
+        if (attempt.current !== mine) return;
+        if (!identity) throw new Error(t("email_login_modal.invalid_or_expired"));
+      } catch (err) {
+        tracker.otpFailed(err);
+        throw err;
+      }
+      tracker.otpVerified();
+      signedIn(identity, "web2", "email");
       rememberEmail(otpEmail);
       setOtpEmail(null);
-      finish();
+      finish(identity, mine);
     },
-    [auth, finish, otpEmail],
+    [auth, finish, handoff, otpEmail, sessionMs, signedIn, testAuthEmail, tracker],
   );
+
+  const resendCode = useCallback(async () => {
+    if (!otpEmail) return;
+    // A test account's code comes from the BFF, which is also what checks it.
+    if (testAuthEmail && handoff?.testAuth) {
+      if (!(await sendTestAuthCode(otpEmail, handoff.testAuth))) throw new Error(t("email_login_modal.failed_resend"));
+      return;
+    }
+    await auth.startEmailSignIn(otpEmail);
+  }, [auth, handoff, otpEmail, testAuthEmail]);
 
   const busy = pending !== null && modal !== null;
 
@@ -416,7 +586,7 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
                 <img className={styles.logo} src={logo} alt="Decentraland" width={48} height={48} />
               </div>
               <div className={styles.content}>
-                <h1 className={styles.title}>{t("connection.title")}</h1>
+                <h1 className={styles.title}>{t(isNewUser ? "connection.title_new_user" : "connection.title")}</h1>
                 {client?.desktopShell ? (
                   <DesktopLogin beginSignIn={beginShellBrowserSignIn} onSignedIn={returnToSite} />
                 ) : (
@@ -448,9 +618,28 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
                 </div>
               ) : null}
             </div>
+            {isNewUser ? (
+              <p className={styles.newUserInfo}>
+                {t("login.already_have_account")}{" "}
+                <button type="button" onClick={() => setIsNewUser(false)}>
+                  {t("login.sign_in")}
+                </button>
+              </p>
+            ) : null}
           </div>
         </div>
       </div>
+      {clockWarning ? (
+        <ClockSyncModal
+          continueLabel={t(handoff ? "clock_sync_modal.continue" : "clock_sync_modal.continue_to_site")}
+          onContinue={() => {
+            const { proceed } = clockWarning;
+            setClockWarning(null);
+            proceed();
+          }}
+          onClose={() => setClockWarning(null)}
+        />
+      ) : null}
       {modal ? (
         <ConnectionModal
           state={modal.state}
@@ -458,9 +647,9 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
           pairing={modal.pairing}
           onClose={closeModal}
           onTryAgain={() => {
-            const option = pending;
+            const retry = pending;
             closeModal();
-            if (option) void connect(option);
+            if (retry) void connect(retry.option, retry.walletRdns);
           }}
         />
       ) : null}
@@ -468,7 +657,11 @@ export default function LoginPage({ redirectTo, layoutVariant, magicApiKey, logi
         <EmailLoginModal
           email={otpEmail}
           verify={verifyCode}
-          resend={() => auth.startEmailSignIn(otpEmail)}
+          resend={async () => {
+            // Counted once a new code is on its way, as upstream does: a refused resend sends none.
+            await resendCode();
+            tracker.otpResent();
+          }}
           onBack={() => setOtpEmail(null)}
           onClose={() => setOtpEmail(null)}
         />

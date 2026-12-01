@@ -153,7 +153,7 @@ describe('when a native Button becomes unavailable', () => {
 })
 
 describe('when using the native Button contract', () => {
-  it.each(['primary', 'secondary', 'tertiary', 'quaternary', 'inverse'] as const)(
+  it.each(['primary', 'secondary', 'secondaryLight', 'tertiary', 'quaternary', 'inverse'] as const)(
     'should render %s with consumer content and a leading icon',
     (variant) => {
       render(
@@ -162,6 +162,24 @@ describe('when using the native Button contract', () => {
         </Button>
       )
       expect(screen.getByRole('button', { name: 'Join the world' })).toHaveClass('wide')
+    }
+  )
+
+  describe.each(['primary', 'outline'] as const)(
+    'when a destructive %s button is disabled',
+    (variant) => {
+      it('should preserve the destructive tone and block activation', async () => {
+        const click = vi.fn()
+        render(
+          <Button variant={variant} tone="danger" disabled onClick={click}>
+            Remove
+          </Button>
+        )
+        const button = screen.getByRole('button', { name: 'Remove' })
+        expect(button).toHaveAttribute('data-tone', 'danger')
+        await userEvent.click(button)
+        expect(click).not.toHaveBeenCalled()
+      })
     }
   )
 
@@ -589,5 +607,465 @@ describe('when an untyped caller passes dangerouslySetInnerHTML', () => {
           .dangerouslySetInnerHTML
       ).toEqual({ __html: injected })
     })
+  })
+})
+
+describe('when a Button is set inline in running text', () => {
+  it('should carry the inline look and keep its label as given', () => {
+    render(<Button variant="inline">0xabc (Ana)</Button>)
+    const button = screen.getByRole('button', { name: '0xabc (Ana)' })
+    expect(button).toHaveAttribute('data-variant', 'inline')
+    expect(button).toHaveAttribute('type', 'button')
+    expect(button.querySelector('[data-button-label]')?.textContent).toBe('0xabc (Ana)')
+  })
+
+  it('should call its handler once per press', async () => {
+    const onClick = vi.fn()
+    render(
+      <Button variant="inline" onClick={onClick}>
+        AudioHotLab
+      </Button>
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'AudioHotLab' }))
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('should ignore activation while disabled', async () => {
+    const onClick = vi.fn()
+    render(
+      <Button variant="inline" disabled onClick={onClick}>
+        AudioHotLab
+      </Button>
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'AudioHotLab' }))
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('should stay a link when given an href', () => {
+    render(
+      <Button variant="inline" href="/profile/0xabc">
+        AudioHotLab
+      </Button>
+    )
+    const link = screen.getByRole('link', { name: 'AudioHotLab' })
+    expect(link).toHaveAttribute('href', '/profile/0xabc')
+    expect(link).toHaveAttribute('data-variant', 'inline')
+  })
+
+  // Checked by the typecheck, not at run time: each line fails to compile without its directive.
+  it('should not type-check with a size, an icon, a content layout, a loading state or as icon-only', () => {
+    // @ts-expect-error An inline Button takes the text's size.
+    void (<Button variant="inline" size="sm" label="Ana" />)
+    // @ts-expect-error An inline Button has no icon slot.
+    void (<Button variant="inline" startIcon={<svg />} label="Ana" />)
+    // @ts-expect-error An inline Button keeps its label at its own width.
+    void (<Button variant="inline" contentLayout="fill" label="Ana" />)
+    // @ts-expect-error An inline Button has no loading state.
+    void (<Button variant="inline" loading label="Ana" />)
+    // @ts-expect-error An inline Button is text, never icon-only.
+    void (<Button variant="inline" iconOnly aria-label="Ana" />)
+  })
+})
+
+describe('when a Button takes the hud appearance', () => {
+  describe('and it renders a button', () => {
+    it('should default to the primary variant and the md size, with no radius override', () => {
+      render(<Button appearance="hud">Save</Button>)
+      const button = screen.getByRole('button', { name: 'Save' })
+      expect(button).toHaveAttribute('type', 'button')
+      expect(button).toHaveAttribute('data-variant', 'primary')
+      expect(button).toHaveAttribute('data-size', 'md')
+      expect(button).not.toHaveAttribute('data-radius')
+      expect(button).not.toHaveAttribute('appearance')
+    })
+
+    it("should carry its variant, size and radius and keep the caller's class", () => {
+      render(
+        <Button appearance="hud" variant="ghost" size="bare" radius="pill" className="mine">
+          Close
+        </Button>
+      )
+      const button = screen.getByRole('button', { name: 'Close' })
+      expect(button).toHaveAttribute('data-variant', 'ghost')
+      expect(button).toHaveAttribute('data-size', 'bare')
+      expect(button).toHaveAttribute('data-radius', 'pill')
+      expect(button).toHaveClass('mine')
+    })
+
+    it('should lay its children out as its own children, with no wrapper', () => {
+      render(
+        <Button appearance="hud">
+          <i data-testid="glyph" />
+          <span>Jump in</span>
+        </Button>
+      )
+      const button = screen.getByRole('button', { name: 'Jump in' })
+      expect(screen.getByTestId('glyph').parentElement).toBe(button)
+      expect(button.querySelector('[data-button-label]')).toBeNull()
+    })
+
+    it('should name itself from label when it has no children', () => {
+      render(<Button appearance="hud" label="Retry" />)
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    })
+
+    it('should hand its element to a ref', () => {
+      const ref = createRef<HTMLButtonElement>()
+      render(
+        <Button appearance="hud" ref={ref}>
+          Save
+        </Button>
+      )
+      expect(ref.current).toBe(screen.getByRole('button', { name: 'Save' }))
+    })
+
+    it('should submit its form only as a submit button', async () => {
+      const submit = preventSubmit()
+      render(
+        <form onSubmit={submit}>
+          <Button appearance="hud">Plain</Button>
+          <Button appearance="hud" type="submit">
+            Send
+          </Button>
+        </form>
+      )
+      await userEvent.click(screen.getByRole('button', { name: 'Plain' }))
+      expect(submit).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+      expect(submit).toHaveBeenCalledTimes(1)
+    })
+
+    it('should not answer a click while disabled', async () => {
+      const onClick = vi.fn()
+      render(
+        <Button appearance="hud" disabled onClick={onClick}>
+          Send
+        </Button>
+      )
+      const button = screen.getByRole('button', { name: 'Send' })
+      expect(button).toBeDisabled()
+      await userEvent.click(button)
+      expect(onClick).not.toHaveBeenCalled()
+    })
+
+    it('should stay enabled and answer a click while only announced as disabled', async () => {
+      const onClick = vi.fn()
+      render(
+        <Button appearance="hud" aria-disabled="true" onClick={onClick}>
+          Send
+        </Button>
+      )
+      const button = screen.getByRole('button', { name: 'Send' })
+      expect(button).not.toBeDisabled()
+      await userEvent.click(button)
+      expect(onClick).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('and it renders a link', () => {
+    it('should render an anchor with the same look', () => {
+      render(
+        <Button appearance="hud" href="/shop" size="sm">
+          Shop
+        </Button>
+      )
+      const link = screen.getByRole('link', { name: 'Shop' })
+      expect(link).toHaveAttribute('href', '/shop')
+      expect(link).toHaveAttribute('data-size', 'sm')
+      expect(link).not.toHaveAttribute('type')
+    })
+
+    it('should protect a link that opens another tab', () => {
+      render(
+        <Button appearance="hud" href="https://example.com" target="_blank" rel="noopener">
+          Open
+        </Button>
+      )
+      expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute(
+        'rel',
+        'noopener noreferrer'
+      )
+    })
+
+    it('should keep a disabled link a link that answers no click', () => {
+      const onClick = vi.fn()
+      render(
+        <Button appearance="hud" href="/shop" disabled onClick={onClick}>
+          Shop
+        </Button>
+      )
+      const link = screen.getByRole('link', { name: 'Shop' })
+      expect(link).toHaveAttribute('data-disabled')
+      expect(fireEvent.click(link)).toBe(false)
+      expect(onClick).not.toHaveBeenCalled()
+    })
+
+    it('should run the click of an enabled link and mark it with no disabled hook', async () => {
+      const onClick = vi.fn((event: { preventDefault: () => void }) => event.preventDefault())
+      render(
+        <Button appearance="hud" href="/shop" onClick={onClick}>
+          Shop
+        </Button>
+      )
+      const link = screen.getByRole('link', { name: 'Shop' })
+      expect(link).not.toHaveAttribute('data-disabled')
+      await userEvent.click(link)
+      expect(onClick).toHaveBeenCalledTimes(1)
+    })
+
+    it('should drop the destination of a disabled link', () => {
+      render(
+        <Button appearance="hud" href="/shop" disabled>
+          Shop
+        </Button>
+      )
+      const link = screen.getByText('Shop')
+      expect(link).not.toHaveAttribute('href')
+      expect(link).toHaveAttribute('aria-disabled', 'true')
+    })
+  })
+})
+
+describe('when a hud Button is an icon control', () => {
+  it('should default to the ghost fill and the md size, and report that it is not pressed', () => {
+    render(<Button appearance="hud" control="square" aria-label="Close" />)
+    const button = screen.getByRole('button', { name: 'Close' })
+    expect(button).toHaveAttribute('type', 'button')
+    expect(button).toHaveAttribute('data-shape', 'square')
+    expect(button).toHaveAttribute('data-variant', 'ghost')
+    expect(button).toHaveAttribute('data-size', 'md')
+    expect(button).not.toHaveAttribute('data-active')
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    expect(button).not.toHaveAttribute('control')
+  })
+
+  it("should carry its shape, fill and size and keep the caller's class", () => {
+    render(
+      <Button appearance="hud" control="pill" variant="faint" size="sm" className="mine">
+        3 online
+      </Button>
+    )
+    const button = screen.getByRole('button', { name: '3 online' })
+    expect(button).toHaveAttribute('data-shape', 'pill')
+    expect(button).toHaveAttribute('data-variant', 'faint')
+    expect(button).toHaveAttribute('data-size', 'sm')
+    expect(button).toHaveClass('mine')
+  })
+
+  it('should carry a shape, which the plain hud button does not', () => {
+    render(
+      <>
+        <Button appearance="hud">Plain</Button>
+        <Button appearance="hud" control="circle" aria-label="Menu" />
+      </>
+    )
+    expect(screen.getByRole('button', { name: 'Plain' })).not.toHaveAttribute('data-shape')
+    expect(screen.getByRole('button', { name: 'Menu' })).toHaveAttribute('data-shape', 'circle')
+  })
+
+  it('should not report a link as pressed', () => {
+    render(
+      <Button appearance="hud" control="pill" href="/shop" active>
+        Shop
+      </Button>
+    )
+    const link = screen.getByRole('link', { name: 'Shop' })
+    expect(link).not.toHaveAttribute('aria-pressed')
+    expect(link).toHaveAttribute('data-active')
+  })
+
+  it('should mark an active control and report it as pressed', () => {
+    render(<Button appearance="hud" control="circle" active aria-label="People" />)
+    const button = screen.getByRole('button', { name: 'People' })
+    expect(button).toHaveAttribute('data-active')
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('should drop aria-pressed when the caller clears it', () => {
+    render(
+      <Button
+        appearance="hud"
+        control="square"
+        active
+        aria-pressed={undefined}
+        aria-expanded
+        aria-label="More options"
+      />
+    )
+    const button = screen.getByRole('button', { name: 'More options' })
+    expect(button).not.toHaveAttribute('aria-pressed')
+    expect(button).toHaveAttribute('data-active')
+  })
+
+  it('should not call onClick while disabled', async () => {
+    const onClick = vi.fn()
+    render(
+      <Button appearance="hud" control="circle" disabled onClick={onClick} aria-label="Mute" />
+    )
+    const button = screen.getByRole('button', { name: 'Mute' })
+    expect(button).toBeDisabled()
+    await userEvent.click(button)
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('should drop the destination of a disabled link', () => {
+    render(
+      <Button appearance="hud" control="pill" href="/shop" disabled>
+        Shop
+      </Button>
+    )
+    const link = screen.getByText('Shop')
+    expect(link).not.toHaveAttribute('href')
+    expect(link).toHaveAttribute('data-disabled')
+  })
+})
+
+describe('when a hud Button is a header button', () => {
+  it('should render a circle with no fill, size or pressed state', () => {
+    render(<Button appearance="hud" control="header" aria-label="Close" />)
+    const button = screen.getByRole('button', { name: 'Close' })
+    expect(button).toHaveAttribute('data-shape', 'circle')
+    expect(button).not.toHaveAttribute('data-variant')
+    expect(button).not.toHaveAttribute('data-size')
+    expect(button).not.toHaveAttribute('aria-pressed')
+  })
+
+  it('should render a pill around its children', () => {
+    render(
+      <Button appearance="hud" control="headerPill" className="mine">
+        <span>Ada</span>
+      </Button>
+    )
+    const button = screen.getByRole('button', { name: 'Ada' })
+    expect(button).toHaveAttribute('data-shape', 'pill')
+    expect(button).toHaveClass('mine')
+    expect(button.querySelector('[data-button-label]')).toBeNull()
+  })
+})
+
+describe('when a Button names the default appearance', () => {
+  it('should render as it does without the prop', () => {
+    render(<Button appearance="default">Join</Button>)
+    const button = screen.getByRole('button', { name: 'Join' })
+    expect(button).toHaveAttribute('data-size', 'xl')
+    expect(button).not.toHaveAttribute('appearance')
+    expect(button.querySelector('[data-button-label]')).not.toBeNull()
+  })
+})
+
+describe('when an icon-only Button is round', () => {
+  it.each([
+    [24, 'text'],
+    [28, 'dark'],
+    [34, 'outline']
+  ] as const)('should carry its %ipx diameter and the %s look', (round, variant) => {
+    render(
+      <Button variant={variant} iconOnly round={round} aria-label="Copy">
+        <svg data-testid="glyph" />
+      </Button>
+    )
+    const button = screen.getByRole('button', { name: 'Copy' })
+    expect(button).toHaveAttribute('data-round', String(round))
+    expect(button).toHaveAttribute('data-variant', variant)
+    expect(button).toHaveAttribute('data-icon-only', 'true')
+  })
+
+  it('should stay a link with its destination when given an href', () => {
+    render(
+      <Button
+        variant="outline"
+        iconOnly
+        round={34}
+        href="https://example.com/share"
+        target="_blank"
+        aria-label="Share (opens in a new tab)"
+      >
+        <svg />
+      </Button>
+    )
+    const link = screen.getByRole('link', { name: 'Share (opens in a new tab)' })
+    expect(link).toHaveAttribute('href', 'https://example.com/share')
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'))
+    expect(link).toHaveAttribute('data-round', '34')
+  })
+
+  it('should ignore activation while disabled', async () => {
+    const onClick = vi.fn()
+    render(
+      <Button variant="text" iconOnly round={24} aria-label="Copy" disabled onClick={onClick}>
+        <svg />
+      </Button>
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(onClick).not.toHaveBeenCalled()
+  })
+
+  it('should take no round look on a Button with a text label', () => {
+    // An untyped caller: the types allow `round` on icon-only Buttons only.
+    const props = { round: 24, variant: 'text' } as unknown as ComponentProps<typeof Button>
+    render(<Button {...props}>Copy</Button>)
+    expect(screen.getByRole('button', { name: 'Copy' })).not.toHaveAttribute('data-round')
+  })
+
+  it('should not type-check without the icon-only contract or with another look', () => {
+    // @ts-expect-error A round Button is icon-only.
+    void (<Button variant="text" round={24} label="Copy" />)
+    // @ts-expect-error A round Button takes the text, outline or dark look.
+    void (<Button variant="primary" iconOnly round={24} aria-label="Copy" />)
+    // @ts-expect-error A round Button has no size: its diameter is its size.
+    void (<Button variant="text" iconOnly round={24} size="sm" aria-label="Copy" />)
+    // @ts-expect-error The diameters are 24, 28 and 34px.
+    void (<Button variant="text" iconOnly round={30} aria-label="Copy" />)
+    expect(true).toBe(true)
+  })
+})
+
+describe('when an icon-only Button sets its icon size', () => {
+  it.each([14, 16, 20, 24] as const)('should carry the %ipx icon size', (iconSize) => {
+    render(
+      <Button variant="text" size="sm" iconOnly iconSize={iconSize} aria-label="Next">
+        <svg />
+      </Button>
+    )
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveAttribute(
+      'data-icon-size',
+      String(iconSize)
+    )
+  })
+
+  it('should accept the iconOnly variant', () => {
+    render(
+      <Button variant="iconOnly" iconSize={20} aria-label="Share">
+        <svg />
+      </Button>
+    )
+    expect(screen.getByRole('button', { name: 'Share' })).toHaveAttribute('data-icon-size', '20')
+  })
+
+  it('should take no icon size on a Button with a text label', () => {
+    const props = { iconSize: 16 } as unknown as ComponentProps<typeof Button>
+    render(<Button {...props}>Next</Button>)
+    const button = screen.getByRole('button', { name: 'Next' })
+    expect(button).not.toHaveAttribute('data-icon-size')
+    expect(button).not.toHaveAttribute('data-round')
+  })
+
+  it('should not type-check on a Button with a text label', () => {
+    // @ts-expect-error An icon size needs an icon-only Button.
+    void (<Button iconSize={16}>Next</Button>)
+    expect(true).toBe(true)
+  })
+})
+
+describe('when a default Button sets neither round nor icon size', () => {
+  it('should render neither attribute', () => {
+    render(
+      <Button variant="text" size="sm" iconOnly aria-label="Next">
+        <svg />
+      </Button>
+    )
+    const button = screen.getByRole('button', { name: 'Next' })
+    expect(button).not.toHaveAttribute('data-round')
+    expect(button).not.toHaveAttribute('data-icon-size')
   })
 })

@@ -1,4 +1,4 @@
-import { Entity } from '../../packages/@dcl/ecs'
+import type { Entity } from '../../packages/@dcl/ecs'
 import { components } from '../../packages/@dcl/ecs/src'
 import { ReactEcs, Input } from '../../packages/@dcl/react-ecs/src'
 import { Color4 } from '../../packages/@dcl/sdk/math'
@@ -16,7 +16,9 @@ describe('Ui Input - smooth typing', () => {
       <Input
         uiTransform={{ width: 100 }}
         value={inputValue}
-        onChange={(val) => { inputValue = val ?? '' }}
+        onChange={(val) => {
+          inputValue = val ?? ''
+        }}
         placeholder="type here"
       />
     )
@@ -47,7 +49,9 @@ describe('Ui Input - smooth typing', () => {
       <Input
         uiTransform={{ width: 100 }}
         value={inputValue}
-        onChange={(val) => { inputValue = val ?? '' }}
+        onChange={(val) => {
+          inputValue = val ?? ''
+        }}
         placeholder="type here"
       />
     )

@@ -605,7 +605,7 @@
       },
       "files": {
         "library/ui/figma/MAINTENANCE.md": {
-          "sha256": "82555a9334f21354fee8b4220547406993042eaf7f35acdbf0e3551975ea4f2c",
+          "sha256": "7368ba2514bd4e9f065f58ccd00362d3c6126f63c55274eee1ba06250634ef25",
           "fds": null,
           "deviation": [
             "live-access-removed",
@@ -725,14 +725,15 @@
           "sha256": "d0c58eb095df77821434ee9305f71768cd9fd45142e20644bdd421b51d715492"
         },
         "library/ui/figma/figma.config.json": {
-          "sha256": "da4a9ae4f51f110d9badbf10e7b52cad8da3f5cbd1614285e7767f531ca76feb",
+          "sha256": "d11918273bc19c99613c6eda2d078d5c85811238be5e6de659915bd2e9d01475",
           "fds": {
             "path": "dcl-mcp-figma/figma.config.json",
             "sha256": "bbdff04e92ef00d38110f067b97882744179f82b842dc7e770f478c8ca9f0efe"
           },
           "deviation": [
             "port:7ade025b",
-            "responsive-viewport"
+            "responsive-viewport",
+            "button-figma-name"
           ]
         },
         "library/ui/figma/image-metadata-allow.json": {
@@ -2423,12 +2424,12 @@
           "deviation": "predates"
         },
         "library/ui/figma/src/capture/image-metadata-scan.test.ts": {
-          "sha256": "ab65fb32a37fbfbb9de0a5e07f6d9dbdb99611878c4e2d61a4a2b178e32a573a",
+          "sha256": "09380e47671e8d716957423ffbdc3c115dfe60b324b187915e4f01e6034997ab",
           "fds": null,
           "deviation": "capture-removed"
         },
         "library/ui/figma/src/capture/image-metadata-scan.ts": {
-          "sha256": "21873cb14a0beff38c0d2a0a35850bc3cb19e704dacec24c2228ca130afd111a",
+          "sha256": "33b13956337001b28068a8b303ccb8b0c94d72e2cdffa7c8efa042b40c2cc86c",
           "fds": null,
           "deviation": "dcl-one-only"
         },
@@ -2509,7 +2510,7 @@
           ]
         },
         "library/ui/figma/src/cli.ts": {
-          "sha256": "d1a59fba14af4f2f7f6570ae303c98caccd318d0fc131146f406170b444c8d4b",
+          "sha256": "3f4459bb8f839652d19a153f6f8342114732a19217b89ea19199c9e527ac70bc",
           "fds": {
             "path": "dcl-mcp-figma/src/cli.ts",
             "sha256": "e90f73241aaa4750f564e48c836d169a903a24cbcc53fb2b2d55952aa5b9eda4"
@@ -2659,14 +2660,14 @@
           ]
         },
         "library/ui/figma/src/contract/manifest-refresh.test.ts": {
-          "sha256": "faa97cffd3d7024cb5ae2400811a33cf9b8e02f775222598ee093097e5cbe5dd",
+          "sha256": "a4dd2042a94e6ab0b3cce2a0c8fc9f9ee3d1bd67c70ffecd79cff0b09e790167",
           "fds": null,
           "deviation": [
             "mapping-manifest"
           ]
         },
         "library/ui/figma/src/contract/manifest-refresh.ts": {
-          "sha256": "63933bb37e7c1b5a79d16b33b16fb96af5f5ea6600ccc657229395f8655700b1",
+          "sha256": "7391ab333a864faaf66bec1236ef98398a56f8a9b265821be56d225b15908080",
           "fds": null,
           "deviation": [
             "mapping-manifest"
@@ -4427,7 +4428,7 @@
           }
         },
         "library/ui/figma/test/image-metadata.test.ts": {
-          "sha256": "e2aaa470f7076f2801b6ac39c4074730ce4db9ce0e5d2cd3d51aea9892fab2f8",
+          "sha256": "d22b53fcdf285cde112333706ef769c8993e8fe1d26e53fb5e67ae1f3bac749b",
           "fds": null,
           "deviation": [
             "dcl-one-only",
@@ -4503,6 +4504,7 @@
         "bot-review-279": "Review findings on the capture-free head: port-verification treats a head with no upstream.lock.json (a branch cut before library/ui existed) as no port to verify, and still fails a changed lock without a matching record; retire writes the committed figma/ledger/retirements.json instead of the gitignored cache, where the next fetch-source erased it and nothing committed it: it is dcl-one-only like the orphan ledger, fetch-source overlays it onto the cache's retirements.json (tracked wins, so one ledger is effective), every reader (loadRetirements, the snapshot source, the guard) reads it, and a strict schema admits only node ids, plain-text names and reasons with no link, and repository-relative paths; it starts byte-identical to figma-design-system's copy, so the pinned capture digest is unchanged; the orphan ledger readers and writers use the committed figma/ledger/orphaned-assets.json; sync refuses a config whose snapshotDir is not the figma/figma-snapshot it guards; fetch-source rejects a capture path that is empty, absolute, holds . or .. or a backslash, or resolves outside the snapshot folder, sealed or not; image fills replace an SVG whose <use> draws raster data and trim a quoted url(); the Foundations icon tiles pass active to icons with an active state; key-guard also scans the bytes of an LFS pointer; the url scan reads its allowlist from the pull request head",
         "bot-review-279-b": "Bot review follow-up on the capture-free head: the fetch-source cache swap moves the previous cache back when the rename of the staged cache fails, so a failed swap keeps the verified cache; fetch-source and lock-digests accept only the exact repository https://github.com/decentraland/figma-design-system, so a lock edit cannot point the port at a fork; image fills and the safe-SVG rules share one raster rule, any data: image that is not SVG in any letter case, instead of a fixed PNG, JPEG, GIF and WebP list; the privileged key scan reads its url allowlist from the default branch checked out in trusted/, never from the scanned head; a Review capture command sent after the session closed, or on a socket that is no longer open, is rejected at once instead of waiting out the CDP timeout; and retired components are dropped before component name resolution, so a live namesake of a retired component keeps its published name and the retired one is never validated.",
         "bot-review-279-c": "Bot review follow-up on the review build server: check-build answers a malformed percent-encoded path with 400 instead of throwing URIError, and serves only files inside the build directory (path.relative containment, 403 otherwise) so a sibling directory sharing the prefix is not disclosed; the key-scan workflow test drops a dead SKIP_CONCLUSION assignment.",
+        "button-figma-name": "Resolve the verified lower-case Figma button set name to the existing Button export.",
         "cache-hardening": "A capture marker that is not a JSON object is an FdsCacheError; the Figma token comes from the environment only, with no .env file; retire refuses a config whose snapshotDir is not the figma/figma-snapshot it reads; retirement writing stays (figma-design-system is retired after the POC) and runs only on a staged copy of a cache that runSync or retire verified first, proven by retirement-verified.test.ts.",
         "capture-port-readiness": "Capture startup polls empty, partial and invalid DevTools port records with 100 ms waits within the 30-second elapsed deadline, configurable through startTimeoutMs, and reaches the endpoint only after a complete numeric port in 1..65535. Fake process and CDP regressions check readiness, exhaustion, cancellation identity and profile cleanup.",
         "capture-removed": "The Figma capture and everything derived from its imagery leave this tree (owner decision): figma/figma-snapshot, the frozen test copy figma/test/fixtures/figma-snapshot, the Review evidence (references, renders, Figma icon exports, fidelity.json), the generated image-fill assets, references.json and promotion.json. Two pins: revision stays the code base the ported files and their deviations are compared against, and snapshot.revision is the capture commit. pnpm figma fetch-source (figma/src/sources/fds-source.ts) fetches the capture commit into a temporary repository, rewrites each capture file keyless (stripFileKey, stripImageMetadata, encodePageFileName, this tree's paths), overlays this tree's orphan ledger figma/ledger/orphaned-assets.json, and accepts the result only when it matches the snapshot digest table above; at 9c6dfbe6 it reproduces the removed capture byte for byte except pages.json, which differs only in how it escapes non-ASCII text, and orphaned-assets.json, which fetch-source takes from this tree, and regeneration from it changes nothing but the image fills. Generated components take imageFills from figma.config.json: the Review uses a neutral placeholder instead of an exported image fill. The Review is a gallery of the generated components; its icons render through the generated icon components. Relocated guard, both halves named: lock-digests.mjs fails on any tracked file under figma/ that differs from, is missing from or is not pinned in files; port-verification.mjs requires library/ui/port-verification.json, the record of the real-capture checks (fetch-source, diff, check-mappings, review-manifest, navbar-bounds) for this exact lock, FDS commit and figma/ tree, whenever the lock changes. figma diff, figma guard against the base, check-mappings, promotion-verify, review-manifest and review:check no longer run in this repository's CI; they run where the capture lives. Follow-up: figma-design-system CI publishes a verdict per candidate commit and replaces the local record. Removed with the evidence they produced or checked: capture-review.mjs, capture-scope.mjs (so the aad3791 port above no longer applies), capture-animations.mjs, check-evidence.mjs, check-review.mjs, review-signature.mjs, scripts/freeze-test-snapshot.mjs, capture-retry.mjs (the staged renders/fidelity publisher) and their tests; capture-browser.mjs (which now defines its own CaptureTimeout), browser-args.mjs and capture-teardown.mjs stay for the build checks. Promotion is reduced to its eligibility rule (figma/src/promotion/eligibility.ts, used by check-mappings): the seal, its verification, promote-reviewed, their mappings and scope modules, the CLI commands promotion-manifest, promotion-verify and promote-reviewed, the guard's seal check and their tests are removed, because their input lives in figma-design-system. Unit tests read the hand-written figma/test/fixtures/synthetic-snapshot.",
@@ -4890,7 +4892,7 @@
   "publicComponents": {
     "files": {
       "generation.json": {
-        "sha256": "718ddf637826593c3d47d94c23b3f59fa0491d72eb41abea36cd83dd0c9c1044",
+        "sha256": "2529f99a79a690c0b42cb7e7a06746ab72605ad88b9f2ca522ef099eeda45f0e",
         "origin": {
           "kind": "generated",
           "source": "{\"repository\":\"https://github.com/decentraland/figma-design-system\",\"codeRevision\":\"9c6dfbe61b2c218ff0b820841aac722df4ebd8aa\",\"snapshotRevision\":\"9c6dfbe61b2c218ff0b820841aac722df4ebd8aa\",\"digestTableHash\":\"bcd458ff2f008acd71b32ebc15b85a20cd7a4efc6dece1336f18cebdb7bbb097\"}",

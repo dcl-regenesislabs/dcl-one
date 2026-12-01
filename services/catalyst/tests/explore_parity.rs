@@ -25,8 +25,7 @@ use catalyst::explore::places::mirror as places_mirror;
 use catalyst::explore::places::voting_power::MIN_USER_ACTIVITY;
 use catalyst::explore::{ExploreState, Settings, router};
 
-#[path = "support/db.rs"]
-mod db;
+use crate::db;
 
 const PLACES_ADMIN_TOKEN: &str = "harness-places-admin-token";
 const DATA_TEAM_TOKEN: &str = "harness-data-team-token";
@@ -690,7 +689,7 @@ const RESET_TABLES: &[&str] = &[
 /// A profile deployment this node holds for `address`, as the content
 /// deployers store it: a `profile` entity whose pointer is the lowercase
 /// address, read back by `/lambdas/profiles` and gatsby's `withAuthProfile()`
-/// port (`explore/src/events/profiles.rs::local_profile`). The seed deletes
+/// port (`explore/src/events/profiles.rs::profile`). The seed deletes
 /// every profile deployment first, so the entity id may be random.
 async fn deploy_profile(pool: &PgPool, address: &str) {
     let address = address.to_ascii_lowercase();
@@ -799,9 +798,9 @@ async fn reseed(
                 .map(|c| c.as_str().unwrap().to_string())
                 .collect::<Vec<String>>(),
         )
-        .bind(place["likes"].as_i64().unwrap() as i32)
-        .bind(place["dislikes"].as_i64().unwrap() as i32)
-        .bind(place["favorites"].as_i64().unwrap() as i32)
+        .bind(i32::try_from(place["likes"].as_i64().unwrap()).unwrap())
+        .bind(i32::try_from(place["dislikes"].as_i64().unwrap()).unwrap())
+        .bind(i32::try_from(place["favorites"].as_i64().unwrap()).unwrap())
         .bind(place["deployed_at"].as_str().unwrap())
         .bind(place["disabled"].as_bool().unwrap())
         .bind(place["highlighted"].as_bool().unwrap())
@@ -1582,7 +1581,7 @@ fn check_invariant(inv: &str, body: &Value, text: &str) -> Result<(), String> {
         let Ok(n) = strip_trailing_note(n).parse::<i64>() else {
             return unparseable();
         };
-        let len = items()?.len() as i64;
+        let len = i64::try_from(items()?.len()).unwrap();
         return match count_op(op, len, n) {
             Some(true) => Ok(()),
             Some(false) => Err(format!("data.length is {len}, expected {op} {n}")),
@@ -2019,7 +2018,7 @@ fn is_skipped(id: &str) -> bool {
 /// code `RP` upstream's PUT schema refuses, and `GET /api/status` with the
 /// node's mirror state). They are checked like every
 /// other entry but are never a known gap: a failure is a regression.
-const ACCEPTED_ENTRIES: [&str; 14] = [
+const ACCEPTED_ENTRIES: [&str; 11] = [
     "places.status.shape",
     "events.status.envelope",
     "events.sitemap.events_page_negative",
@@ -2029,9 +2028,6 @@ const ACCEPTED_ENTRIES: [&str; 14] = [
     "events.create.x_decimal",
     "events.patch.duration_decimal",
     "events.schedules.post_image_not_http",
-    "events.profiles.list_edit_any_profile",
-    "events.profiles.get_by_id_edit_any_profile",
-    "events.profiles.patch_by_id_edit_any_profile",
     "places.put_rating.rp_accepted",
     "worlds.put_rating.rp_accepted",
 ];
@@ -2437,7 +2433,10 @@ async fn scale_dataset(pool: &PgPool, owner: &str) {
         let start = format!("2031-{month:02}-{day:02}T10:00:00.000Z");
         let finish = format!("2031-{month:02}-{day:02}T11:00:00.000Z");
         let mut event = event_json(&id, owner, &start, &finish);
-        let (x, y) = ((i % 150) as i64, (i / 150) as i64);
+        let (x, y) = (
+            i64::try_from(i % 150).unwrap(),
+            i64::try_from(i / 150).unwrap(),
+        );
         set(
             &mut event,
             &[

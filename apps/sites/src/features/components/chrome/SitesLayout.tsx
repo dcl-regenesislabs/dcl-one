@@ -1,13 +1,19 @@
 import { useContext, useId, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { NavCreditsBalance } from "@dcl/one-ui";
-import { useChromeAuth } from "@dcl/one-ui/components/AppChrome/chrome-auth";
-import SiteLayout from "@dcl/one-ui/components/AppChrome/SiteLayout";
-import SitesFooter, { type FooterCopy } from "@dcl/one-ui/apps/sites/chrome/SitesFooter";
-import SitesSectionNavigation, { type SitesSectionItem } from "@dcl/one-ui/apps/sites/chrome/SitesSectionNavigation";
-import { ProfileNavigationContext } from "@dcl/one-ui/apps/sites/chrome/profile-navigation";
-import { SITES_NAV_AREAS, type SitesNavId } from "@dcl/one-ui/apps/sites/chrome/sites-navigation";
+import {
+  SitesFooter,
+  SitesLocaleContext,
+  type FooterCopy,
+  SitesSectionNavigation,
+  type SitesSectionItem,
+  ProfileNavigationContext,
+  SITES_NAV_AREAS,
+  type SitesNavId,
+  useChromeAuth,
+  SiteLayout,
+  NavCreditsBalance,
+} from "@dcl/one-ui";
 import { creditsBalanceQuery, formatCreditsBalance } from "@shop/credits/balance-query";
 import { docsUrl } from "@web-core/docs";
 import { subscribeSiteNewsletter } from "@web-core/newsletter";
@@ -15,6 +21,7 @@ import { subscribeSiteNewsletter } from "@web-core/newsletter";
 import { sitesShopClient } from "@/data/lib/auth/shop-client";
 
 import SitesTopBar from "./SitesTopBar";
+import { sitesNavigationLabel } from "./sites-navigation-copy";
 import styles from "./SitesLayout.module.css";
 
 type SitesLayoutProps = {
@@ -52,6 +59,7 @@ export default function SitesLayout({
   const pageId = useId();
   const auth = useChromeAuth();
   const profile = useContext(ProfileNavigationContext);
+  const locale = useContext(SitesLocaleContext)?.locale ?? "en";
   const isIn = signedIn ?? auth.signedIn;
   const address = account ?? auth.account;
   const layoutClass = overlayNav === "mobile" ? styles.mobileOverlay : overlayNav ? styles.overlay : undefined;
@@ -78,7 +86,7 @@ export default function SitesLayout({
       sections={section ? (closeMenu) => <SitesSectionNavigation {...section} closeMenu={closeMenu} /> : undefined}
     >
       <div className={styles.body}>
-        <a className={styles.skip} href={`#${pageId}`}>Skip to content</a>
+        <a className={styles.skip} href={`#${pageId}`}>{sitesNavigationLabel(locale, "Skip to content")}</a>
         <div className={styles.page} id={pageId} tabIndex={-1}>{children}</div>
         <SitesFooter footerCopy={footerCopy} docsUrl={docsUrl} onSubscribe={subscribeSiteNewsletter} />
       </div>

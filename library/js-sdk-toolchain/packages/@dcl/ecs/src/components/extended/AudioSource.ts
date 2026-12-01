@@ -1,13 +1,12 @@
-import { Entity, IEngine } from '../../engine'
-import { LastWriteWinElementSetComponentDefinition } from '../../engine/component'
+import type { Entity, IEngine } from '../../engine'
+import type { LastWriteWinElementSetComponentDefinition } from '../../engine/component'
 import { AudioSource } from '../generated/index.gen'
-import { PBAudioSource } from '../generated/pb/decentraland/sdk/components/audio_source.gen'
+import type { PBAudioSource } from '../generated/pb/decentraland/sdk/components/audio_source.gen'
 
 /**
  * @public
  */
-export interface AudioSourceComponentDefinitionExtended
-  extends LastWriteWinElementSetComponentDefinition<PBAudioSource> {
+export interface AudioSourceComponentDefinitionExtended extends LastWriteWinElementSetComponentDefinition<PBAudioSource> {
   /**
    * @public
    *
@@ -46,7 +45,7 @@ export function defineAudioSourceComponent(
         ...existing,
         audioClipUrl: src,
         playing: true,
-        currentTime: resetCursor ? 0 : existing?.currentTime ?? 0
+        currentTime: resetCursor ? 0 : (existing?.currentTime ?? 0)
       })
 
       return true

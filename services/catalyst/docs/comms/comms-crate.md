@@ -15,7 +15,7 @@ separate from the current runtime described here.
 - Services talk over core NATS, at most once; it was kept over gRPC, Zenoh and Postgres NOTIFY because it alone covers per-key events, snapshots, fan-out and request/reply.
 - The gatekeeper runs inside the primary `catalyst serve`; only the primary serves `/ws`. Pulse runs as `catalyst pulse`. The community chat message router runs as its own binary, `catalyst-message-router` (crate `services/catalyst/message-router`), outside `catalyst`, so a libwebrtc fault cannot stop `serve`.
 - The shared vocabulary lives in comms; ban status has one answer, comms moderation; the MLS delivery service stays in social.
-- Friends' online status comes from Pulse's islands snapshot. Room occupancy and capacity stay on LiveKit as an interim; the target is Pulse.
+- Friends' and community co-members' online status comes from Pulse's islands snapshot united with World presence: room joins and leaves applied on every replica as they arrive, corrected by each replica's complete LiveKit reads ([ADR](../../../../docs/adr/2026-11-21-world-presence-counts-as-online.md)). Room occupancy and capacity stay on LiveKit as an interim; the target is Pulse.
 - Pulse retains unfinished takeover work in memory; gatekeeper alone applies LiveKit cleanup, confirms completion and mints under the authoritative token floor.
 - Pulse and the native Bevy client use one pinned, patched ENet source in `library/vendor/rusty_enet`. Each keeps its own transport driver; channel 1 explicitly bypasses local sender throttling while retaining sequenced-unreliable semantics. Pulse implements the opt-in 8192 payload/65536 charged queued bytes/256 command native receive boundary, with typed terminal early reason 16 and exact release; shared Explorer defaults/outgoing limits remain. Ordinary/connected event adapters preserve session ownership. No service/process/channel is added. Check current acceptance evidence in the task report before making runtime claims.
 - Public Pulse V4 and Archipelago native/negotiated V4 authentication are separate proposed capabilities, deferred pending a separate user verdict. Ordinary signed `/ws` and its configured ownership remain supported. Profile announcements require nonnegative, strictly increasing versions but do not consume the teleport/emote budget; emote IDs follow the baseline without a separate 512-character cap.
@@ -34,9 +34,9 @@ separate from the current runtime described here.
 | `gatekeeper::voice`, `streaming`, `streaming_jobs`, `streaming::cast` | `serve` | private and community voice; stream access, LiveKit Ingress, streaming expiry; Cast 2.0 (`/cast/*`): stream links, streamer, watcher and presentation-bot tokens over the same stream credential, presenters in the scene room's metadata. Unlike the pinned comms-gatekeeper, a stream key is revoked once the wallet that generated it would no longer be given it (scene admin removed, platform ban, world permission or ownership lost): publisher tokens check it, and the key job checks every active key. The same checks, and `GET /scene-stream-access`, revoke a key once the scene of its room is redeployed or gone, where the pinned comms-gatekeeper answers that key and publishes into the old room until the next stream link. The `streaming` flag follows LiveKit's ingress state where the pinned comms-gatekeeper applies `ingress_started` and `ingress_ended` in arrival order: the streaming job raises and lowers it, an `ingress_ended` is ignored while the ingress is live, and a stream link asks before it replaces an idle credential |
 | `cast_presenter` | `serve`, one `cast-bot` process per session | Cast presentations at `/cast-presenter-service/presentations`: PDF slides rendered in `serve` and published into the scene room by a `cast-bot` process (`services/catalyst/cast-bot`, the only LiveKit participant code outside the Explorer), commands from the room's presenters over the data channel, sessions in memory |
 | `gatekeeper::reports` | `serve` | the player report intake at `/report-user` (`/api/reports/players/presign`, the evidence `PUT`s, `/api/reports/players`); the moderator token reads `/api/reports` |
-| `gatekeeper::webhook`, `events` | `serve` | the one LiveKit webhook; a typed nine-field `RoomEvent` to `RoomEventSink` and `RoomEventStore` |
+| `gatekeeper::webhook`, `events` | `serve` | the LiveKit webhook; a typed `RoomEvent` to `RoomEventSink` and `RoomEventStore`, with canonical room events published on `comms.room_events.v1` |
 | `gatekeeper::bus` | `serve` | `serve`'s one NATS link |
-| `presence`, `topology` | every `serve` | `/live-data`, `/wallet/{w}/connected-world`, capacity counts from LiveKit occupancy; social online from Pulse's topology |
+| `presence`, `topology` | every `serve` | `/live-data`, `/wallet/{w}/connected-world`, capacity counts from LiveKit occupancy; social online from Pulse's topology united with World join/leave events and LiveKit reads |
 | `protocol` | all | Pulse proto, legacy archipelago, `bus`, `room_authority`: the only module the services share |
 | `rooms`, `world_identity`, `access`, `limits` (from `shared`), `worlds_envelope`, `writes`, `signed_fetch`, `deny_list` | library | the vocabulary worlds and social use |
 | `catalyst-message-router` (its own crate) | `catalyst-message-router` | community chat: a LiveKit participant on the private messages room that relays a member's message to the community's members (§ Message router) |
@@ -58,9 +58,9 @@ the player report routes under the gatekeeper's own mount (the intake is the
 | `interfaces::SocialDirectory` | `social::comms_directory::Directory` | privacy, friendships, community roles; notices inserted on the caller's transaction |
 | `interfaces::NameOwnerReader` | root `serve_adapters::ShopNameOwners` over shop `MarketplaceState::name_owner` | name ownership for Admin Toolkit targets |
 | `gatekeeper::events::RoomEventSink` | `worlds::core::CoreState` | worlds' join/leave access log |
-| `gatekeeper::events::RoomEventStore` | `social::badges::presence::EventSink` | every verified join/leave, stored before the webhook answers (503 on failure) |
+| `gatekeeper::events::RoomEventStore` | `social::badges::presence::EventSink`, root `serve_adapters::CreditsRoomEvents` | verified joins and leaves, durably offered to each enabled consumer before the webhook answers (503 on failure) |
+| `presence::Presence::session_observed_at` | root `serve` passes it to the Shop seasonal goal worker | fresh, complete roster evidence of a specific room, wallet and participant session |
 | `interfaces::PulseGeneration` | root `pulse_generation`, using `jobs::Leases` | immutable committed audience/epoch/source UUID and local lease-loss cancellation; no assignment persistence |
-| `stats::http::MetricsMatcher` | root `metrics_matcher` | fallible configured route evaluation on the pinned embedded engine; one async permit retained inside each submitted blocking operation |
 
 | Comms offers | Consumers |
 |---|---|
@@ -83,6 +83,32 @@ Scene admin grants (`social.scene_admins`) use the same place: the world scene's
 UUID, or the base parcel of a Genesis scene (`ActiveDeployment::place_key`). A
 redeploy of the same place keeps the admins, their stream key access and their
 presenter control. A scene on a different place starts without them.
+
+Streaming notices retain one normalized recipient snapshot: owner, applicable
+LAND/World permission holders and explicit scene admins. Explore captures the
+Genesis admins, and each World scene admin with its granter, in the catalogue
+removal event before a pre-maintenance re-grant can overwrite grant timing or
+granter; World admins are told only after their saved granter's authority is
+checked; fallback enrichment reads retained grants after safety
+cleanup commits. External lookup outages leave notification resolution pending.
+Each accepted recipient has a durable cursor so bounded retries resume without
+starving later wallets. Credential issuance
+saves the bound `admin_place_key`; Explore freezes exact active/retiring world
+keys into removal events before delayed catalogue cleanup. Scene insertion
+clears catalogue evidence, while queued events and their recipients stay fixed.
+Historical feed seeding performs cleanup without notifying old removals.
+Explore's identity trigger retains displaced exact bindings in
+`explore.world_scene_binding` (`world_name`, `entity_id`, `identity`) without
+Social writes or row locks. Comms reads that evidence after a failed legacy
+binding lookup, even if the scene retires before retry. Saved exact
+credential/context keys take precedence. Original place context is captured
+before binding recovery and checkpointed before further fallible deferred work;
+a saved snapshot survives catalogue deletion and is never replaced by live data.
+SQL failures and timeouts remain pending. A successful missing or ambiguous
+canonical World binding instead records an unresolvable state and completes
+for independently established owner/permission holders and preserved recipients,
+skipping local-admin enrichment. No admin authority is inferred from overlapping
+parcels.
 
 A stream key is checked again at once when PostgreSQL announces a deployment
 or a change of a world's scenes, owner or grants (`streaming::cast::listen`;
@@ -136,6 +162,13 @@ This is a deployment requirement, not an automated restore orchestrator. See the
 Runtime admission under complete generation churn and rollout readiness remain
 unverified pending acceptance evidence.
 
+On SIGTERM or SIGINT, `catalyst pulse` sends one ENet disconnect with reason
+`Graceful` (1) to each connected ENet peer, including peers still authenticating.
+If the datagram is lost or the process is killed, the client detects the loss
+on its own timer. While Pulse is running, it sets both ENet timeout bounds to
+five seconds on each connection. ENet measures outstanding reliable traffic,
+including pings, when deciding that a peer is unreachable.
+
 ## Services and how they talk
 
 | Link | Channel |
@@ -146,7 +179,7 @@ unverified pending acceptance evidence.
 | message router → gatekeeper | `POST /internal/message-router/token/v1` with the dedicated HMAC key `MESSAGE_ROUTER_KEY`, at start and on every reconnect |
 | message router → social tables | shared SQL reads of `social.communities` and `social.community_members` on its own pool (`DATABASE.md` "Message router workload") |
 | Explorer ↔ message router | data packets on the private messages room, topic `community:<id>` |
-| gatekeeper → `multiplayer-hosting` | `RoomEvent` on `comms.room_events.v1` (defined, not yet published) |
+| gatekeeper → every `serve`, `multiplayer-hosting` | `RoomEvent` on `comms.room_events.v1`: each replica applies World joins and leaves to its social online view |
 | `multiplayer-hosting` → gatekeeper / engine | public routes / stdin-stdout JSON lines |
 
 `/ws` limits : `WS_MAX_SOCKETS` (default 3,000, sized by the 10 ms-per-socket
@@ -261,6 +294,19 @@ private address), `MESSAGE_ROUTER_KEY` or `MESSAGE_ROUTER_KEY_FILE`, and optiona
 Build it with `cargo build -p catalyst-message-router --features livekit`; without the
 feature the crate's library and tests build without libwebrtc.
 
+The APIs image carries it at `/bin/catalyst-message-router` (`nix build .#message-router`,
+`infra/packages/message-router.nix`). `serve` never starts it. A deployment runs one container
+of the APIs digest with that entrypoint and no command, one replica (the Explorer addresses
+replica 0 only), restarted on every exit, after `schema` has run:
+
+- router: `DATABASE_URL`, `MESSAGE_ROUTER_TOKEN_URL` (serve's private address; a host name
+  other than `localhost` needs https), `MESSAGE_ROUTER_KEY` or `MESSAGE_ROUTER_KEY_FILE`,
+  `MESSAGE_ROUTER_REPLICA=0`, `MESSAGE_ROUTER_LIVEKIT_URL` for the SFU's private address, and
+  `MESSAGE_ROUTER_METRICS_BIND=0.0.0.0:5007` when a probe outside the container reads
+  `/health/ready`;
+- `serve`: the same `MESSAGE_ROUTER_KEY`, and `MESSAGE_ROUTER_IDENTITY_PREFIX`
+  `message-router-prd` on decentraland.org or `message-router-dev` elsewhere.
+
 ## Statistics ownership and runtime
 
 Pulse owns a separate legacy statistics population. Authenticated decoded positions enter a
@@ -277,7 +323,7 @@ timer delays the healthy change path. A gap retains the previous view until a
 watermarked complete recovery arrives. HTTP, about/realms and each archive pass
 retain one immutable snapshot across projection and content I/O. Cold state remains an empty
 successful view, and an outage retains the last complete snapshot without public peer expiry.
-Social keeps its existing topology subscription and LiveKit keeps occupancy authority.
+Social keeps its existing topology subscription, united with World presence, and LiveKit keeps occupancy authority.
 Hot-scene HTTP and archive enrichment use serve's existing content pool and shared
 content denylist, preserving selected local document order before projection,
 stable count sorting and top-100 selection. Thumbnails name `CONTENT_URL`, or
@@ -296,13 +342,7 @@ encoding is outside it. Overflow or failed publication discards the pending pref
 and checkpoint in favor of a new complete recovery. Sequential encoding awaits do
 not prevent an already-started blocking encode from outliving publisher cancellation.
 
-Stats and connector hosts have separate real request registries, bearer-protected scrapes,
-optional operating-system collectors, and reset after the first successful scrape strictly
-past the previous reset's local midnight plus 24 hours. Histogram maintenance runs
-at each recording boundary, independent of successful scrapes. Readiness reports
-the original `server` check from the actual listener lifecycle;
-NATS and content add no probes. Rust exposes actual available process measurements rather than
-invented Node/V8 series. Node-specific default runtime metrics remain a compatibility gap.
+Stats and connector requests use the shared HTTP metrics on the serve process's private `/metrics` endpoint. Readiness reports the `server` check from the listener lifecycle. Serve samples connector diagnostics every 15 seconds. Pulse registers simulation and cluster metrics in its own process. See the [scrape addresses and recording conventions](../../../../docs/adr/2026-11-24-shared-service-metrics.md).
 
 ## Bus messages
 
@@ -322,7 +362,7 @@ Types, subjects and caps: `comms::protocol::bus`. Record reviewed channel contra
 | Statistics observation | connector → Pulse | `archipelago.statistics.observations.v2` | ≤64 KiB and broker limit; queue 1,024; 2 s including registration | Pulse incarnation/generation and increasing cursor; at most once; no event retry | `serve` pub, Pulse sub |
 | Statistics changes and recovery | Pulse → every `serve` | `archipelago.statistics.snapshots.v1` | each frame ≤min(64 KiB, broker limit); transfer ≤64 MiB; changes on observation; recovery requested every 5 s at transfer boundaries | finite queued prefix, then complete checkpoint; retain last complete view on gaps | Pulse pub, `serve` sub |
 | Control position | connector → Pulse | `archipelago.control.position.v1` | 640 B | next heartbeat | `serve` pub, Pulse sub |
-| Room event | webhook → `multiplayer-hosting` | `comms.room_events.v1` | 4 KiB | reconcile via `GET /scene-participants` | `serve` pub, `multiplayer-hosting` sub only |
+| Room event | webhook → every `serve`, `multiplayer-hosting` | `comms.room_events.v1` | 4 KiB; never fails the webhook | duplicates and disorder are harmless (per-sid, leave is final); each replica's 30 s complete LiveKit read; `GET /scene-participants` | `serve` pub and sub, `multiplayer-hosting` sub |
 
 A publish returns after bounded local SDK acceptance: `Submitted` proves neither broker authorization nor delivery. Require per-process NATS credentials and subject permissions matching the producer/consumer table. Verify deployment enforcement through the private release review.
 
@@ -341,8 +381,13 @@ its protobuf types belong above Comms in the module layers.
 The version-1 envelope contains a process UUID and a tagged event: a normalized
 recipient plus friendship, block or private-call protobuf; community voice plus
 scope and optional excluded creator; community membership status; community
-deletion; or an immutable payload reference. The decoder checks version, kind,
-UUIDs, normalized wallet identities, status enums and the permitted protobuf arm.
+deletion; an accepted friendship's two wallets, which each replica announces to
+its own sockets from its own topology; or an immutable payload reference. The
+decoder checks version, kind, UUIDs, normalized wallet identities, status enums
+and the permitted protobuf arm. A message it rejects increments
+`social_event_delivery_dropped` (`undecodable_inbound`). During a rolling
+upgrade, a replica that predates an event kind rejects it, so its sockets miss
+that event until the replica is upgraded.
 Private REQUESTED includes only the caller, ACCEPTED alone may carry credentials,
 and neither private parties nor closure notices can be added by another arm.
 Private acceptance reads the caller's credential before publishing ACCEPTED, then
@@ -650,4 +695,4 @@ as `authoritative-server`):
 
 Read the architecture decisions, divergence findings and readiness evidence supplied for the task before planning or claiming deployment. Record missing implementation, measured capacity, live-client verification and required private security review there. Public ownership guidance does not itself establish readiness.
 
-Default process metrics use actual OS data: fractional user/system/total CPU, process start time and resident bytes on Windows and Linux; Linux additionally exposes virtual/data-segment bytes and open/max file descriptors. The Linux CPU source has kernel clock-tick resolution. Unavailable measurements are omitted; Node/V8 runtime measurements are not synthesized. `WKC_METRICS_COLLECT_DEFAULT=false` disables these collectors.
+Default process metrics use actual OS data: fractional user/system/total CPU, process start time and resident bytes on Windows and Linux; Linux additionally exposes virtual/data-segment bytes and open/max file descriptors. The Linux CPU source has kernel clock-tick resolution. Unavailable measurements are omitted; Node/V8 runtime measurements are not synthesized. The private process scrape samples the OS once per request.

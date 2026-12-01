@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use sqlx::{PgPool, Row};
 
 use super::MarketplaceState;
+use super::casts::{self, OutOfRange};
 use super::chain_walk::{ChainNet, INDEXER_NFT, ready_cursor};
 use crate::jobs::{Jobs, PeriodicCfg};
 
@@ -80,12 +81,17 @@ impl Default for CoOwnershipOptions {
     }
 }
 
+/// A matrix id or offset as an index; a negative one is out of bounds.
+fn ix(v: i32) -> usize {
+    usize::try_from(v).unwrap_or(usize::MAX)
+}
+
 /// The per-item weight vector's L2 norm over the damped weights.
 pub fn compute_norms(matrix: &AcquisitionMatrix) -> Vec<f64> {
     let mut norms = vec![0.0f64; matrix.item_count];
     for (i, item) in matrix.items.iter().enumerate() {
         let weight = matrix.weights[i] as f64;
-        norms[*item as usize] += weight * weight;
+        norms[ix(*item)] += weight * weight;
     }
     for norm in norms.iter_mut() {
         *norm = norm.sqrt();
@@ -94,8 +100,13 @@ pub fn compute_norms(matrix: &AcquisitionMatrix) -> Vec<f64> {
 }
 
 /// The hoarder damping: a wallet's own dot product is `1 / sqrt(size)`.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "the factor is in (0, 1], which f32 holds"
+)]
 pub fn damp(wallet_size: usize) -> f32 {
-    (wallet_size.max(1) as f64).powf(-0.25) as f32
+    let size = u32::try_from(wallet_size.max(1)).unwrap_or(u32::MAX);
+    f64::from(size).powf(-0.25) as f32
 }
 
 /// For every anchor item, the top-K candidate items most often held by the
@@ -113,7 +124,10 @@ pub fn build_co_ownership_neighbors(
     let mut column_of = vec![-1i32; item_count];
     for item in 0..item_count {
         if is_candidate.get(item).copied().unwrap_or(false) && norms[item] > 0.0 {
-            column_of[item] = columns.len() as i32;
+            let Ok(column) = i32::try_from(columns.len()) else {
+                break;
+            };
+            column_of[item] = column;
             columns.push(item);
         }
     }
@@ -133,16 +147,19 @@ pub fn build_co_ownership_neighbors(
         dot.fill(0.0);
         support.fill(0);
         for wallet in 0..matrix.wallet_count {
-            let from = matrix.offsets[wallet] as usize;
-            let to = matrix.offsets[wallet + 1] as usize;
+            let from = ix(matrix.offsets[wallet]);
+            let to = ix(matrix.offsets[wallet + 1]);
             let mut hits = 0usize;
             for i in from..to {
                 if hits >= in_block.len() {
                     break;
                 }
-                let column = column_of[matrix.items[i] as usize];
-                if column >= block_start as i32 && column < block_end as i32 {
-                    in_block[hits] = (column as usize) - block_start;
+                // Not a candidate (-1) or outside the block: skipped.
+                if let Ok(column) = usize::try_from(column_of[ix(matrix.items[i])])
+                    && column >= block_start
+                    && column < block_end
+                {
+                    in_block[hits] = column - block_start;
                     in_block_weight[hits] = matrix.weights[i] as f64;
                     hits += 1;
                 }
@@ -151,13 +168,15 @@ pub fn build_co_ownership_neighbors(
                 continue;
             }
             for i in from..to {
-                let anchor = matrix.items[i] as usize;
+                let anchor = ix(matrix.items[i]);
                 let anchor_weight = matrix.weights[i] as f64;
-                let anchor_column = column_of[anchor] - block_start as i32;
+                let anchor_column = usize::try_from(column_of[anchor])
+                    .ok()
+                    .and_then(|c| c.checked_sub(block_start));
                 let base = anchor * width;
                 for j in 0..hits {
                     let column = in_block[j];
-                    if column as i32 == anchor_column {
+                    if Some(column) == anchor_column {
                         continue;
                     }
                     dot[base + column] += anchor_weight * in_block_weight[j];
@@ -326,7 +345,7 @@ ORDER BY h.wallet";
 pub struct MatrixBuilder {
     offsets: Vec<i32>,
     items: Vec<i32>,
-    index: HashMap<String, usize>,
+    index: HashMap<String, i32>,
     keys: Vec<ItemKey>,
     wallet: Option<String>,
     scratch: String,
@@ -340,10 +359,19 @@ impl MatrixBuilder {
         }
     }
 
-    pub fn push(&mut self, wallet: &str, network: &str, contract: &str, item: &str) {
+    /// Fails once the matrix outgrows its `i32` ids and offsets.
+    pub fn push(
+        &mut self,
+        wallet: &str,
+        network: &str,
+        contract: &str,
+        item: &str,
+    ) -> Result<(), OutOfRange> {
+        // Every offset, the final one included, fits.
+        casts::len_i32(self.items.len() + 1)?;
         if self.wallet.as_deref() != Some(wallet) {
             if self.wallet.is_some() {
-                self.offsets.push(self.items.len() as i32);
+                self.offsets.push(casts::len_i32(self.items.len())?);
             }
             self.wallet = Some(wallet.to_string());
         }
@@ -357,14 +385,15 @@ impl MatrixBuilder {
         let id = match self.index.get(self.scratch.as_str()) {
             Some(id) => *id,
             None => {
-                let id = self.keys.len();
+                let id = casts::len_i32(self.keys.len())?;
                 self.index.insert(self.scratch.clone(), id);
                 self.keys
                     .push((network.to_string(), contract.to_string(), item.to_string()));
                 id
             }
         };
-        self.items.push(id as i32);
+        self.items.push(id);
+        Ok(())
     }
 
     pub fn pairs(&self) -> usize {
@@ -374,15 +403,14 @@ impl MatrixBuilder {
     /// The matrix (weights from each wallet's size) and the item keys by id.
     pub fn finish(mut self) -> (AcquisitionMatrix, Vec<ItemKey>) {
         if self.wallet.is_some() {
-            self.offsets.push(self.items.len() as i32);
+            // `push` keeps the length within `i32`.
+            self.offsets
+                .push(i32::try_from(self.items.len()).unwrap_or(i32::MAX));
         }
         let wallet_count = self.offsets.len() - 1;
         let mut weights = vec![0.0f32; self.items.len()];
         for wallet in 0..wallet_count {
-            let (from, to) = (
-                self.offsets[wallet] as usize,
-                self.offsets[wallet + 1] as usize,
-            );
+            let (from, to) = (ix(self.offsets[wallet]), ix(self.offsets[wallet + 1]));
             weights[from..to].fill(damp(to - from));
         }
         let item_count = self.keys.len();
@@ -400,12 +428,14 @@ impl MatrixBuilder {
 }
 
 /// The matrix of `rows` (wallet-ordered): [`MatrixBuilder`] over a slice.
-pub fn build_matrix(rows: &[(String, ItemKey)]) -> (AcquisitionMatrix, Vec<ItemKey>) {
+pub fn build_matrix(
+    rows: &[(String, ItemKey)],
+) -> Result<(AcquisitionMatrix, Vec<ItemKey>), OutOfRange> {
     let mut builder = MatrixBuilder::new();
     for (wallet, (network, contract, item)) in rows {
-        builder.push(wallet, network, contract, item);
+        builder.push(wallet, network, contract, item)?;
     }
-    builder.finish()
+    Ok(builder.finish())
 }
 
 /// The longest the holdings scan may stream before the rebuild gives up (the
@@ -491,8 +521,8 @@ async fn rebuild_locked(
         {
             let mut stream = sqlx::query(HOLDINGS_SQL)
                 .bind(networks)
-                .bind(MIN_WALLET_ITEMS as i64)
-                .bind(MAX_WALLET_ITEMS as i64)
+                .bind(casts::len_i64(MIN_WALLET_ITEMS))
+                .bind(casts::len_i64(MAX_WALLET_ITEMS))
                 .fetch(&mut *tx);
             while let Some(r) = stream.try_next().await? {
                 builder.push(
@@ -500,7 +530,7 @@ async fn rebuild_locked(
                     r.try_get::<&str, _>("network")?,
                     r.try_get::<&str, _>("contract_address")?,
                     r.try_get::<&str, _>("item_id")?,
-                );
+                )?;
                 if builder.pairs().is_multiple_of(65_536)
                     && started.elapsed() > HOLDINGS_SCAN_DEADLINE
                 {
@@ -554,8 +584,12 @@ async fn rebuild_locked(
         cols.3.push(b.0.clone());
         cols.4.push(b.1.clone());
         cols.5.push(b.2.clone());
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a similarity in (0, 1], stored as real"
+        )]
         cols.6.push((row.sim.min(1.0)) as f32);
-        cols.7.push(row.support as i32);
+        cols.7.push(casts::to_i32(row.support)?);
         cols.8.push(*r);
     }
     let mut tx = pool.begin().await?;
@@ -590,9 +624,9 @@ async fn rebuild_locked(
              rows_written = EXCLUDED.rows_written, source_folded_block_matic = EXCLUDED.source_folded_block_matic, source_folded_block_ethereum = EXCLUDED.source_folded_block_ethereum",
     )
     .bind(ALGORITHM)
-    .bind(wallets as i32)
-    .bind(keys.len() as i32)
-    .bind(neighbours.len() as i32)
+    .bind(casts::len_i32(wallets)?)
+    .bind(casts::len_i32(keys.len())?)
+    .bind(casts::len_i32(neighbours.len())?)
     .bind(matic_block)
     .bind(ethereum_block)
     .execute(&mut *tx)
@@ -652,17 +686,23 @@ pub async fn status(pool: &PgPool) -> Value {
     }
 }
 
-/// A scored neighbour of the request's seeds: its wire id, the summed
-/// similarity and the seed that contributed most.
+/// A scored neighbour of the request's seeds: its network and wire id, the
+/// summed similarity and the seed that contributed most (its network and
+/// wire id). The two networks' contracts can share an address, so a
+/// neighbour is its network and wire id.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scored {
+    pub network: String,
     pub id: String,
     pub score: f64,
+    pub seed_network: String,
     pub seed: String,
 }
 
 /// The neighbours of `seeds` (wire `contract-itemId` ids on their network),
-/// minus `exclude`, strongest first, at most `limit`. Empty when no build
+/// minus `exclude`, strongest first, at most `limit`. An `exclude` entry is
+/// a `network:contract-itemId` key, leaving out that network's item, or a
+/// bare `contract-itemId`, leaving out both networks'. Empty when no build
 /// exists.
 pub async fn neighbours_of(
     pool: &PgPool,
@@ -675,17 +715,29 @@ pub async fn neighbours_of(
         .cloned()
         .map(|(n, c, i)| (n, c, i, 1.0))
         .collect();
-    weighted_neighbours_of(pool, &weighted, exclude, limit).await
+    weighted_neighbours_of(pool, &weighted, exclude, None, limit).await
 }
 
 /// [`neighbours_of`] with a weight per seed (how much that signal is worth:
 /// what the avatar wears outranks a holding): a neighbour scores the sum of
 /// its similarities times its seeds' weights, and its seed is the one that
 /// contributed most.
-pub async fn weighted_neighbours_of(
-    pool: &PgPool,
+///
+/// With an `owner`, every item that wallet holds is left out too, read in
+/// the same statement (so on the caller's snapshot) before the limit: all
+/// its holdings, not only those its seeds were drawn from. The held items
+/// are distinct catalogue keys, at most the catalogue's size, and the test
+/// is a `NOT IN` the planner hashes once. It runs on the scored candidates
+/// (each neighbour once, after grouping, which a `MATERIALIZED` CTE keeps
+/// from being pushed down to every edge), so a wallet of thousands costs a
+/// hash probe per candidate, not a scan of its holdings. Every key column
+/// is non-null (a Polygon token's `item_id IS NOT NULL`, an Ethereum
+/// token's catalogue item), as `NOT IN` needs.
+pub async fn weighted_neighbours_of<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
     seeds: &[(String, String, String, f64)],
     exclude: &[String],
+    owner: Option<&str>,
     limit: i64,
 ) -> Result<Vec<Scored>, sqlx::Error> {
     if seeds.is_empty() {
@@ -701,56 +753,79 @@ pub async fn weighted_neighbours_of(
         items.push(i.clone());
         weights.push(*w);
     }
-    let rows = sqlx::query(
-        "WITH seed AS (SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $6::float8[]) AS s(network, contract_address, item_id, weight)) \
-         SELECT nb.neighbor_contract_address || '-' || nb.neighbor_item_id::text AS id, sum(nb.sim * s.weight)::float8 AS score, \
-                (array_agg(nb.contract_address || '-' || nb.item_id::text ORDER BY nb.sim * s.weight DESC))[1] AS seed \
-         FROM seed s JOIN shop.item_neighbors nb \
-           ON nb.network = s.network AND nb.contract_address = s.contract_address AND nb.item_id = s.item_id::numeric \
-         WHERE NOT (nb.neighbor_contract_address || '-' || nb.neighbor_item_id::text) = ANY($4) \
-         GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT $5",
-    )
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "WITH seed AS (SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $6::float8[]) AS s(network, contract_address, item_id, weight)), \
+              held AS (SELECT DISTINCT network, contract_address, item_id FROM ({held}) h), \
+              scored AS MATERIALIZED ( \
+                SELECT nb.neighbor_network AS network, nb.neighbor_contract_address AS contract_address, nb.neighbor_item_id AS item_id, \
+                       sum(nb.sim * s.weight)::float8 AS score, \
+                       (array_agg(nb.network ORDER BY nb.sim * s.weight DESC, nb.network, nb.contract_address, nb.item_id))[1] AS seed_network, \
+                       (array_agg(nb.contract_address || '-' || nb.item_id::text ORDER BY nb.sim * s.weight DESC, nb.network, nb.contract_address, nb.item_id))[1] AS seed \
+                FROM seed s JOIN shop.item_neighbors nb \
+                  ON nb.network = s.network AND nb.contract_address = s.contract_address AND nb.item_id = s.item_id::numeric \
+                WHERE NOT (nb.neighbor_contract_address || '-' || nb.neighbor_item_id::text) = ANY($4) \
+                  AND NOT (nb.neighbor_network || ':' || nb.neighbor_contract_address || '-' || nb.neighbor_item_id::text) = ANY($4) \
+                GROUP BY 1, 2, 3) \
+         SELECT network, contract_address || '-' || item_id::text AS id, score, seed_network, seed FROM scored \
+         WHERE (network, contract_address, item_id) NOT IN (SELECT network, contract_address, item_id FROM held) \
+         ORDER BY score DESC, id, network LIMIT $5",
+        held = held_rows("$7"),
+    )))
     .bind(&nets)
     .bind(&contracts)
     .bind(&items)
     .bind(exclude)
     .bind(limit)
     .bind(&weights)
-    .fetch_all(pool)
+    .bind(owner.map(str::to_ascii_lowercase))
+    .fetch_all(executor)
     .await?;
     Ok(rows
         .iter()
         .map(|r| Scored {
+            network: r.get("network"),
             id: r.get("id"),
             score: r.get("score"),
+            seed_network: r.get("seed_network"),
             seed: r.get("seed"),
         })
         .collect())
 }
 
+/// The items the wallet in parameter `owner` (a bind like `$1`) holds, one
+/// row per held token: a Polygon v2 token names its item ID, and an Ethereum
+/// v1 token names its item through its collection's URN and wearable ID.
+/// Columns: `network`, `contract_address`, `item_id`, `transferred_at`.
+fn held_rows(owner: &str) -> String {
+    format!(
+        "SELECT n.network, n.contract_address, n.item_id, n.transferred_at FROM shop.nft n \
+         WHERE n.owner = {owner} AND n.network = 'matic' AND n.item_id IS NOT NULL \
+         UNION ALL \
+         SELECT i.network, i.contract_address, i.item_id, n.transferred_at FROM shop.nft n \
+         JOIN shop.collections c ON c.network = n.network AND c.contract_address = n.contract_address \
+         JOIN shop.items i ON i.urn = c.urn || ':' || n.wearable_id \
+         WHERE n.owner = {owner} AND n.network = 'ethereum' AND n.wearable_id IS NOT NULL"
+    )
+}
+
 /// A wallet's held items (the seeds its holdings give), most recently
 /// received first, at most `limit`.
-pub async fn held_items(
-    pool: &PgPool,
+pub async fn held_items<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
     wallet: &str,
     limit: i64,
 ) -> Result<Vec<(String, String, String)>, sqlx::Error> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT network, contract_address, item_id FROM ( \
              SELECT DISTINCT ON (network, contract_address, item_id) network, contract_address, item_id::text AS item_id, transferred_at FROM ( \
-                 SELECT n.network, n.contract_address, n.item_id, n.transferred_at FROM shop.nft n \
-                 WHERE n.owner = $1 AND n.network = 'matic' AND n.item_id IS NOT NULL \
-               UNION ALL \
-                 SELECT i.network, i.contract_address, i.item_id, n.transferred_at FROM shop.nft n \
-                 JOIN shop.collections c ON c.network = n.network AND c.contract_address = n.contract_address \
-                 JOIN shop.items i ON i.urn = c.urn || ':' || n.wearable_id \
-                 WHERE n.owner = $1 AND n.network = 'ethereum' AND n.wearable_id IS NOT NULL \
+                 {held} \
              ) h ORDER BY network, contract_address, item_id, transferred_at DESC \
          ) d ORDER BY transferred_at DESC LIMIT $2",
-    )
+        held = held_rows("$1"),
+    )))
     .bind(wallet.to_ascii_lowercase())
     .bind(limit)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
     Ok(rows
         .iter()
@@ -765,17 +840,25 @@ pub async fn held_items(
 }
 
 /// Whether a neighbours build exists (the personalised rail's source).
-pub async fn built(pool: &PgPool) -> bool {
+pub async fn built<'e>(executor: impl sqlx::PgExecutor<'e>) -> bool {
     sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM shop.item_neighbors_meta WHERE id = 1)",
     )
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
     .unwrap_or(false)
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_possible_wrap,
+        clippy::cast_precision_loss,
+        reason = "test fixtures use small literal values"
+    )]
+
     use super::*;
 
     /// Wallets as item-index lists, folded with the hoarder damping.
@@ -912,7 +995,7 @@ mod tests {
             ("a".to_string(), k("2")),
             ("b".to_string(), k("2")),
         ];
-        let (m, keys) = build_matrix(&rows);
+        let (m, keys) = build_matrix(&rows).expect("a small matrix");
         assert_eq!(keys, vec![k("1"), k("2")]);
         assert_eq!(
             (m.wallet_count, m.item_count, m.offsets.clone()),

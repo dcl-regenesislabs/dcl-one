@@ -9,6 +9,7 @@ import { SessionProvider } from '../../features/session/SessionContext'
 import type { EngineSession } from '../../features/session/useEngineSession'
 import { fakeSession } from '../harness'
 import { eventAt } from './eventFixtures'
+import { receiveProfile, resetProfileStore, setProfileRequester } from '../../features/session/profileStore'
 
 vi.mock('@explorer-core/features/map/mapApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@explorer-core/features/map/mapApi')>()),
@@ -120,6 +121,29 @@ describe('place detail', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it("shows the creator's initial on their colour when the creator's picture fails to load", () => {
+    const creator = '0x00000000000000000000000000000000c0ffee01'
+    setProfileRequester(() => undefined)
+    try {
+      receiveProfile(creator, { address: creator, name: 'Builder', picture: 'https://faces/place-creator.png', hasClaimedName: true, nameColor: { r: 0, g: 0, b: 1 }, isGuest: false })
+      show(fakeSession(), { ...PLAZA, creator_address: creator })
+      const button = screen.getByRole('button', { name: "Open Builder's passport" })
+      fireEvent.error(button.querySelector('img')!)
+      expect(button.querySelector('img')).toBeNull()
+      expect(button).toHaveTextContent('B')
+      expect(screen.getByRole('button', { name: "Open Builder's passport" })).toBe(button)
+    } finally {
+      resetProfileStore()
+    }
+  })
+
+  it('offers no Set as Home to a guest with no account', () => {
+    const session = fakeSession()
+    show({ ...session, map: { ...session.map, canPinHome: false } }, PLAZA)
+    expect(screen.getByRole('button', { name: 'Favorite' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Set as Home' })).toBeNull()
+  })
+
   it("makes the place home by its base parcel", () => {
     const session = fakeSession()
     const update = show(session, PLAZA)
@@ -127,18 +151,19 @@ describe('place detail', () => {
     expect(home).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(home)
     expect(session.map.setHome).toHaveBeenCalledWith(DEFAULT_REALM, { x: 0, y: 0 })
-    update({ ...session, homeScene: () => ({ realm: null, parcel: '0,0' }) })
+    update({ ...session, homeScene: () => ({ realm: null, parcel: '0,0', pinned: true }) })
     expect(screen.getByRole('button', { name: 'Set as Home' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('shows home pressed when any parcel of the place is home, known before the engine answers, and sets nothing then', () => {
+  it('shows home pressed when any parcel of the place is home, known before the engine answers, and takes the home back when pressed', () => {
     const session = fakeSession()
-    session.homeScene = () => ({ realm: null, parcel: '1,0' })
+    session.homeScene = () => ({ realm: null, parcel: '1,0', pinned: true })
     show(session, PLAZA)
     const home = screen.getByRole('button', { name: 'Set as Home' })
     expect(home).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(home)
     expect(session.map.setHome).not.toHaveBeenCalled()
+    expect(session.map.clearHome).toHaveBeenCalledTimes(1)
   })
 
   it('makes a world home by its name, and offers it no navigation', () => {

@@ -1,11 +1,10 @@
+import type { Entity, PBPointerEvents_Entry } from '@dcl/sdk/ecs'
 import {
-  Entity,
   engine,
   Transform,
   MeshRenderer,
   MeshCollider,
   InputAction,
-  PBPointerEvents_Entry,
   PointerEvents,
   PointerEventType,
   InteractionType
@@ -48,7 +47,7 @@ createCube(13, 1, 15, [
       priority: 0
     },
     interactionType: InteractionType.CURSOR
-    }
+  }
 ])
 
 createCube(11, 1, 15, [

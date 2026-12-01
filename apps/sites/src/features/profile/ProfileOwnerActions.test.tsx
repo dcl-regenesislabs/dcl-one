@@ -22,7 +22,10 @@ const net = vi.hoisted(() => ({
 }));
 
 vi.mock("@/data/lib/friends/friends", () => ({ fetchFriendsCount: net.count, fetchFriendsPage: net.list }));
-vi.mock("@ui/data/hooks/useCommunityProfiles", () => ({ fetchCommunityProfiles: net.summaries }));
+vi.mock("@/data/lib/catalyst/social/member-profiles", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/data/lib/catalyst/social/member-profiles")>()),
+  fetchMemberProfiles: net.summaries,
+}));
 vi.mock("@/data/lib/auth/index", () => ({ useAuth: () => ({ identity }) }));
 vi.mock("./hooks", () => ({ useProfileFlags: () => ({ data: { referral: net.referralEnabled } }) }));
 
@@ -60,7 +63,7 @@ describe("Profile owner's Friends dialog", () => {
     const trigger = await screen.findByRole("button", { name: "21 Friends" });
     expect(net.list).not.toHaveBeenCalled();
     await user.click(trigger);
-    expect(await screen.findByRole("dialog", { name: "Friends" })).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: "Friends (21)" })).toBeTruthy();
     expect(await screen.findByText("Friends are unavailable right now.")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Try again" }));
@@ -78,13 +81,13 @@ describe("Profile owner's Friends dialog", () => {
     show(<ProfileFriendsCount address={ME} />);
 
     await user.click(await screen.findByRole("button", { name: "21 Friends" }));
-    expect(await screen.findByRole("link", { name: "Sam" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /Sam/ })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Load more" }));
-    expect(screen.getByRole("link", { name: "Sam" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Sam/ })).toBeTruthy();
     expect(net.summaries.mock.calls[1]?.[0]).toEqual([NEXT]);
     finish({ [NEXT]: { name: "Lee" } });
 
-    expect(await screen.findByRole("link", { name: "Lee" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: /Lee/ })).toBeTruthy();
     expect(net.summaries.mock.calls.map(([addresses]) => addresses)).toEqual([[FIRST], [NEXT]]);
   });
 

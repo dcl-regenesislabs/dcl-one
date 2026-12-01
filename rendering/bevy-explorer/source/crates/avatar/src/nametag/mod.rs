@@ -11,19 +11,25 @@ pub mod bubble;
 mod diagnostics;
 pub mod layout;
 mod material;
-mod text;
+mod plate;
+pub(crate) mod text;
 
 use alloy_core::primitives::Address;
 use bevy::{
-    app::PropagateStop, color::Mix, ecs::system::SystemParam, math::Vec3A, pbr::NotShadowCaster,
-    platform::collections::HashSet, prelude::*, render::primitives::Aabb,
+    app::PropagateStop,
+    color::Mix,
+    ecs::system::SystemParam,
+    math::Vec3A,
+    pbr::NotShadowCaster,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+    render::primitives::Aabb,
 };
 use common::{
     feature_flags::{FeatureFlags, FlagsSource},
     sets::{PostUpdateSets, SceneSets},
     structs::{
-        AppConfig, AttachPoints, CameraView, MicState, PlayerModifiers, PrimaryCamera,
-        PrimaryPlayerRes, PrimaryUser,
+        AppConfig, AttachPoints, CameraView, MicState, PrimaryCamera, PrimaryPlayerRes, PrimaryUser,
     },
     util::AsH160,
 };
@@ -32,24 +38,29 @@ use comms::{
     nearby_mutes::NearbyMutes,
     profile::{name_color::name_color, CurrentUserProfile, UserProfile},
     speaking::Speaking,
-    BlockedOrBanned,
 };
 use console::{AddDebugSection, DoAddConsoleCommand};
-use dcl_component::proto_components::sdk::components::PbAvatarShape;
+use dcl_component::{
+    proto_components::sdk::components::{PbAvatarNametag, PbAvatarShape},
+    SceneComponentId, SceneEntityId,
+};
+use dcl_types::interface::ComponentPosition;
 use scene_material::highlight::Highlight;
 use scene_runner::{
     initialize_scene::SuperUserScene,
+    renderer_context::RendererSceneContext,
     update_world::{
         avatar_modifier_area::HiddenNametag,
         text_shape::{GlyphAtlasMaintenance, GlyphAtlases, Page, Pending},
+        AddCrdtInterfaceExt,
     },
     SceneEntity,
 };
-use system_bridge::SystemApi;
+use system_bridge::{AvatarShapeNametag, SystemApi};
 
 use crate::{
-    dynamic_nametag::{avatar_units, smallest_scale, NametagHeadOffset, NametagsVisible},
-    AvatarSelection, AvatarShape, BeyondMaxAvatars,
+    dynamic_nametag::{smallest_scale, NametagHeadOffset, NametagsVisible, Overhead},
+    AvatarSelection, AvatarShape,
 };
 
 use self::{
@@ -59,11 +70,13 @@ use self::{
         ChatBubbleRetext, MAX_COMMUNITY_NAME_CHARS, MAX_MESSAGE_CHARS, MAX_NAME_CHARS,
     },
     layout::{
-        layout, message_container, BubbleProgress, Header, TagLayout, Voice, BORDER,
+        layout, message_container, BubbleProgress, Header, PlateLayout, TagLayout, Voice, BORDER,
         COMMUNITY_FONT_SIZE, CORNER_RADIUS, DM_TAG_FONT_SIZE, LINE_HEIGHT, MENTION_RING,
-        MESSAGE_FONT_SIZE, NAME_FONT_SIZE,
+        MESSAGE_FONT_SIZE, NAME_FONT_SIZE, PLATE_BORDER, PLATE_FONT_SIZE, PLATE_MAX_LABEL_WIDTH,
+        PLATE_RADIUS,
     },
     material::{quad_mesh, Icon, NametagMaterial, Quad},
+    plate::{resolve_plates, AvatarNametag, NametagPlate},
     text::{glyph_use, GlyphBudget, Shaped, Span, TextShaper},
 };
 
@@ -125,7 +138,9 @@ impl Plugin for NametagPlugin {
             Update,
             (
                 resolve_content,
+                set_system_scene_nametags,
                 resolve_scene_avatar_content,
+                resolve_plates,
                 resolve_voice,
                 show_tags,
                 retext_from_bridge,
@@ -138,6 +153,7 @@ impl Plugin for NametagPlugin {
                 // a rebuilt atlas has moved every glyph: bind and build from where they are now
                 .after(GlyphAtlasMaintenance),
         )
+        .add_systems(Update, answer_official_wallets.in_set(SceneSets::PostLoop))
         .add_systems(
             PostUpdate,
             place_tags
@@ -146,7 +162,12 @@ impl Plugin for NametagPlugin {
         )
         .add_observer(forget_content)
         .add_observer(spawn_tag)
-        .add_observer(despawn_tag);
+        .add_observer(despawn_unnamed_tag)
+        .add_observer(despawn_unplated_tag);
+        app.add_crdt_lww_component::<PbAvatarNametag, AvatarNametag>(
+            SceneComponentId::AVATAR_NAMETAG,
+            ComponentPosition::Any,
+        );
         app.add_console_command::<diagnostics::NametagStateCommand, _>(diagnostics::nametag_state)
             .add_console_command::<diagnostics::NametagBubbleCommand, _>(
                 diagnostics::nametag_bubble,
@@ -196,7 +217,7 @@ pub struct NametagAssets {
     material: Handle<NametagMaterial>,
     font: Handle<Font>,
     /// The glyph atlas pages the material binds, and their sizes.
-    bound: [Option<(AssetId<Image>, u32)>; 2],
+    bound: text::BoundPages,
 }
 
 fn load_assets(
@@ -209,7 +230,7 @@ fn load_assets(
 ) {
     let font = Font::try_from_bytes(include_bytes!("fonts/Inter_18pt-SemiBold.ttf").to_vec())
         .expect("the embedded nametag font is a font");
-    let atlas = atlases.get_or_create(text::ATLAS, &mut images);
+    let atlas = atlases.get_or_create(text::ATLAS.key, &mut images);
     let page = |page| atlas.page_image(page).map(|(image, _)| image.clone());
     commands.insert_resource(NametagAssets {
         material: materials.add(NametagMaterial {
@@ -235,7 +256,13 @@ pub struct NametagContent {
     pub color: Color,
     pub verified: bool,
     pub official: bool,
+    /// How large the tag draws on screen, as a multiple of a player's: 1 but on a system scene's
+    /// avatar that was given a larger one ([`SystemSceneNametag`]).
+    pub scale: f32,
 }
+
+/// The sizes a system scene may give its avatar's tag, as a multiple of a player's.
+const SYSTEM_TAG_SCALES: std::ops::RangeInclusive<f32> = 0.25..=4.0;
 
 impl NametagContent {
     fn from_profile(profile: &UserProfile, official: &OfficialWallets) -> Self {
@@ -261,6 +288,7 @@ impl NametagContent {
             official: address
                 .as_h160()
                 .is_some_and(|address| official.0.contains(&address)),
+            scale: 1.0,
         }
     }
 
@@ -277,17 +305,47 @@ impl NametagContent {
             name => name,
         };
         let name = capped(name, MAX_NAME_CHARS);
-        let suffix = match shape.id.char_indices().rev().nth(3) {
-            // never cut: `capped` is here to keep a control character off the tag
-            Some((last4, _)) => format!("#{}", capped(&shape.id[last4..], 4)),
-            None => "#0000".to_owned(),
-        };
         Some(Self {
             color: name_color(&name, &shape.id, false),
             name,
-            suffix,
+            suffix: id_suffix(&shape.id),
             verified: false,
             official: false,
+            scale: 1.0,
+        })
+    }
+
+    /// What a system scene's avatar shows: the tag the scene put on it. A claimed NAME carries
+    /// the verified badge and no suffix; one that isn't, the end of the avatar's id, as a scene
+    /// avatar's does. The colour is the given one, else the engine's for that name. The id is
+    /// read in lower case, as a player's address is for their own tag, so a checksummed address
+    /// gives the same hue and suffix. `None` for a blank name, which asks for no tag.
+    fn from_system(tag: &AvatarShapeNametag, shape: &PbAvatarShape) -> Option<Self> {
+        let name = tag.name.split('#').next().unwrap_or_default().trim();
+        if name.is_empty() {
+            return None;
+        }
+        let name = capped(name, MAX_NAME_CHARS);
+        let id = shape.id.to_lowercase();
+        let color = match &tag.color {
+            Some(color) => Color::srgb(color.r, color.g, color.b),
+            None => name_color(&name, &id, tag.claimed),
+        };
+        Some(Self {
+            color,
+            suffix: match tag.claimed {
+                true => String::new(),
+                false => id_suffix(&id),
+            },
+            name,
+            verified: tag.claimed,
+            official: false,
+            scale: match tag.scale.is_finite() {
+                true => tag
+                    .scale
+                    .clamp(*SYSTEM_TAG_SCALES.start(), *SYSTEM_TAG_SCALES.end()),
+                false => 1.0,
+            },
         })
     }
 
@@ -298,6 +356,21 @@ impl NametagContent {
         ]
     }
 }
+
+/// `#` and the last four characters of a scene avatar's id; zeros for an id shorter than that.
+fn id_suffix(id: &str) -> String {
+    match id.char_indices().rev().nth(3) {
+        // never cut: `capped` is here to keep a control character off the tag
+        Some((last4, _)) => format!("#{}", capped(&id[last4..], 4)),
+        None => "#0000".to_owned(),
+    }
+}
+
+/// On one of a system scene's avatars: the tag the scene put on it
+/// (`SystemApi::SetAvatarShapeNametag`). A system scene's avatars get no tag from their
+/// [`AvatarShape`]'s name, only this way. It goes when the shape is removed.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub(crate) struct SystemSceneNametag(pub AvatarShapeNametag);
 
 /// On a scene's avatar whose [`AvatarShape`] was read for its nametag, until the shape changes.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -313,11 +386,17 @@ pub struct NametagVoice(pub Voice);
 /// A player's tag, a child of the player, and what its mesh was last built from.
 #[derive(Component, Default)]
 struct Nametag {
-    /// The name should show; a tag that should not is hidden and left as it is.
+    /// The tag should show; one that should not is hidden and left as it is.
     shown: bool,
+    /// The name should show, on a tag that does: without it the tag is its plate alone.
+    name_shown: bool,
     name: Option<Shaped>,
     /// What `name` was shaped from.
     named: Option<NametagContent>,
+    /// The plate's label; `None` for a plate with nothing written on it.
+    plate: Option<Shaped>,
+    /// What `plate` was shaped from.
+    plated: Option<NametagPlate>,
     built: Option<Built>,
     /// The mesh waits for glyphs to be rastered.
     awaiting: bool,
@@ -327,7 +406,9 @@ struct Nametag {
 
 /// What a tag's mesh was built from: the tag is rebuilt when any of it differs.
 struct Built {
-    content: NametagContent,
+    /// The name drawn; `None` for a plate alone.
+    content: Option<NametagContent>,
+    plate: Option<NametagPlate>,
     voice: Voice,
     /// The glyph atlas' generation the mesh samples.
     generation: u32,
@@ -539,10 +620,105 @@ fn resolve_content(
     }
 }
 
+/// On a system scene's root: its last word on the tag of each of its entities that the engine
+/// doesn't have yet, a tag or none. It goes with the scene.
+#[derive(Component, Default)]
+pub(crate) struct PendingSystemNametags(HashMap<SceneEntityId, Option<AvatarShapeNametag>>);
+
+/// The system scene's word on the tag of one of its avatars: put on it, or taken away. Only the
+/// last word on an entity in an engine update counts. The entity is read in the system scene's
+/// own context, so no other scene's entity can be reached. The word doesn't say which scene sent
+/// it, so it is taken only while there is one system scene: with two (one going as another
+/// comes), it could land on the other's entity of the same number. The scene's word can come before the
+/// engine has the entity: it waits on the scene's root ([`PendingSystemNametags`]) until the
+/// scene names the entity, and a tag waiting for an entity that died is dropped; a word to take
+/// it away has nothing to wait for. The scene's `AvatarShape` may come later still: the tag waits
+/// on the entity, and shows once the avatar is built.
+fn set_system_scene_nametags(
+    mut commands: Commands,
+    mut requests: EventReader<SystemApi>,
+    mut system_scenes: Query<
+        (
+            Entity,
+            &RendererSceneContext,
+            Option<&mut PendingSystemNametags>,
+        ),
+        With<SuperUserScene>,
+    >,
+    tagged: Query<Option<&SystemSceneNametag>>,
+) {
+    let words: Vec<_> = requests
+        .read()
+        .filter_map(|request| match request {
+            SystemApi::SetAvatarShapeNametag { entity, nametag } => {
+                Some((SceneEntityId::from_proto_u32(*entity), nametag.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let scenes = system_scenes.iter().count();
+    let words = match scenes {
+        1 => words,
+        _ if words.is_empty() => words,
+        0 => {
+            warn!(
+                "no system scene to take {} nametag words: dropped",
+                words.len()
+            );
+            Vec::new()
+        }
+        _ => {
+            warn!(
+                "{scenes} system scenes: their nametag words can't be told apart and are dropped"
+            );
+            Vec::new()
+        }
+    };
+    for (root, context, pending) in &mut system_scenes {
+        if words.is_empty() && pending.as_ref().is_none_or(|pending| pending.0.is_empty()) {
+            continue;
+        }
+        let mut owned = HashMap::default();
+        let waiting = match pending {
+            Some(pending) => &mut pending.into_inner().0,
+            None => &mut owned,
+        };
+        // a later word on an entity replaces an earlier one
+        waiting.extend(words.iter().cloned());
+        waiting.retain(|&entity, nametag| {
+            let Some((avatar, current)) = context
+                .bevy_entity(entity)
+                .and_then(|avatar| tagged.get(avatar).ok().map(|current| (avatar, current)))
+            else {
+                // a tag waits for the entity, unless it died
+                return nametag.is_some() && !context.is_dead(entity);
+            };
+            match nametag {
+                Some(nametag) if current.is_none_or(|current| current.0 != *nametag) => {
+                    commands
+                        .entity(avatar)
+                        .try_insert(SystemSceneNametag(nametag.clone()));
+                }
+                None if current.is_some() => {
+                    commands.entity(avatar).try_remove::<SystemSceneNametag>();
+                }
+                _ => {}
+            }
+            false
+        });
+        if !owned.is_empty() {
+            commands
+                .entity(root)
+                .try_insert(PendingSystemNametags(owned));
+        }
+    }
+}
+
 /// Names the avatars a scene made, while they have a body that is built: without one the tag
 /// would sit at their feet. A scene entity that only restyles a player has no
-/// [`AvatarSelection`] and gets no tag, and nor do the avatars the HUD previews, which a system
-/// scene makes. One the scene marks as talking is [`Speaking`], as in a call: a scene that
+/// [`AvatarSelection`] and gets no tag. The avatars the HUD previews, which a system scene
+/// makes, show only the tag the system scene puts on them ([`SystemSceneNametag`]), never one
+/// from their name. One the scene marks as talking is [`Speaking`], as in a call: a scene that
 /// turns nearby voice off leaves its bars up.
 fn resolve_scene_avatar_content(
     mut commands: Commands,
@@ -551,6 +727,7 @@ fn resolve_scene_avatar_content(
             Entity,
             &SceneEntity,
             Ref<AvatarShape>,
+            Option<Ref<SystemSceneNametag>>,
             Option<&NametagContent>,
             Option<&SceneAvatarNametag>,
             Has<Speaking>,
@@ -563,6 +740,7 @@ fn resolve_scene_avatar_content(
         ),
     >,
     system_scenes: Query<(), With<SuperUserScene>>,
+    mut untagged: RemovedComponents<SystemSceneNametag>,
     dropped: Query<
         Entity,
         (
@@ -574,14 +752,23 @@ fn resolve_scene_avatar_content(
             )>,
         ),
     >,
+    mut unshaped: RemovedComponents<AvatarShape>,
+    system_tagged: Query<(), With<SystemSceneNametag>>,
 ) {
-    for (avatar, scene_entity, shape, current, marker, speaking) in &avatars {
-        if marker.is_some() && !shape.is_changed() {
+    // a system scene took its tag away: the avatar is read again
+    let untagged: HashSet<Entity> = untagged.read().collect();
+    for (avatar, scene_entity, shape, system_tag, current, marker, speaking) in &avatars {
+        if marker.is_some()
+            && !shape.is_changed()
+            && !system_tag.as_ref().is_some_and(Ref::is_changed)
+            && !untagged.contains(&avatar)
+        {
             continue;
         }
-        let content = (!system_scenes.contains(scene_entity.root))
-            .then(|| NametagContent::from_shape(&shape.0))
-            .flatten();
+        let content = match system_scenes.contains(scene_entity.root) {
+            true => system_tag.and_then(|tag| NametagContent::from_system(&tag.0, &shape.0)),
+            false => NametagContent::from_shape(&shape.0),
+        };
         // an avatar with no tag is marked too: its shape is not read again until it changes
         let resolved = SceneAvatarNametag {
             named: content.is_some(),
@@ -615,6 +802,12 @@ fn resolve_scene_avatar_content(
             .entity(avatar)
             .try_remove::<(NametagContent, SceneAvatarNametag, Speaking)>();
     }
+    // the tag a system scene put on its avatar goes with the avatar's shape
+    for avatar in unshaped.read() {
+        if system_tagged.contains(avatar) {
+            commands.entity(avatar).try_remove::<SystemSceneNametag>();
+        }
+    }
 }
 
 fn forget_content(trigger: Trigger<OnRemove, UserProfile>, mut commands: Commands) {
@@ -623,38 +816,80 @@ fn forget_content(trigger: Trigger<OnRemove, UserProfile>, mut commands: Command
         .try_remove::<NametagContent>();
 }
 
-/// A player with something to show gets their tag, as their child: it goes when they do.
+/// An avatar with a name or a plate to show gets its tag, as its child: it goes when they do.
+/// One tag, whichever comes first.
 fn spawn_tag(
-    trigger: Trigger<OnAdd, NametagContent>,
+    trigger: Trigger<OnAdd, (NametagContent, NametagPlate)>,
     mut commands: Commands,
     assets: Res<NametagAssets>,
 ) {
-    commands.entity(trigger.target()).with_child((
-        Nametag::default(),
-        Transform::default(),
-        Visibility::Hidden,
-        Mesh3d::default(),
-        MeshMaterial3d(assets.material.clone()),
-        Aabb::default(),
-        NotShadowCaster,
-        // the hover glow is the avatar's
-        PropagateStop::<Highlight>::default(),
-    ));
+    let owner = trigger.target();
+    let material = assets.material.clone();
+    commands.queue(move |world: &mut World| {
+        let tagged = world.get::<Children>(owner).is_some_and(|children| {
+            children
+                .iter()
+                .any(|child| world.get::<Nametag>(child).is_some())
+        });
+        let Ok(mut owner) = world.get_entity_mut(owner) else {
+            return;
+        };
+        if tagged {
+            return;
+        }
+        owner.with_child((
+            Nametag::default(),
+            Transform::default(),
+            Visibility::Hidden,
+            Mesh3d::default(),
+            MeshMaterial3d(material),
+            Aabb::default(),
+            NotShadowCaster,
+            // the hover glow is the avatar's
+            PropagateStop::<Highlight>::default(),
+        ));
+    });
 }
 
-fn despawn_tag(
+/// The tag is its owner's own child.
+fn despawn_tags_of(
+    owner: Entity,
+    commands: &mut Commands,
+    children: &Query<&Children>,
+    tags: &Query<(), With<Nametag>>,
+) {
+    for child in children.get(owner).into_iter().flatten() {
+        if tags.contains(*child) {
+            commands.entity(*child).try_despawn();
+        }
+    }
+}
+
+fn despawn_unnamed_tag(
     trigger: Trigger<OnRemove, NametagContent>,
     mut commands: Commands,
     children: Query<&Children>,
+    plated: Query<(), With<NametagPlate>>,
     tags: Query<(), With<Nametag>>,
 ) {
-    let player = trigger.target();
-    for child in children.iter_descendants(player) {
-        if tags.contains(child) {
-            commands.entity(child).try_despawn();
-        }
+    let owner = trigger.target();
+    if !plated.contains(owner) {
+        despawn_tags_of(owner, &mut commands, &children, &tags);
     }
-    commands.entity(player).try_remove::<ChatBubble>();
+    commands.entity(owner).try_remove::<ChatBubble>();
+}
+
+fn despawn_unplated_tag(
+    trigger: Trigger<OnRemove, NametagPlate>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    named: Query<(), With<NametagContent>>,
+    tags: Query<(), With<Nametag>>,
+) {
+    let owner = trigger.target();
+    if !named.contains(owner) {
+        despawn_tags_of(owner, &mut commands, &children, &tags);
+    }
 }
 
 /// The voice badge of a player: bars while they speak, a hushed mark instead when the local
@@ -696,20 +931,11 @@ fn resolve_voice(
     }
 }
 
-/// Where names are seen from.
-struct TagView {
-    position: Vec3,
-    first_person: bool,
-}
-
-impl TagView {
-    /// Whether the name of a player standing at `player` shows: in range, and not the local
-    /// player's own seen through their eyes. A name out of view is left to frustum culling.
-    fn shows(&self, player: Vec3, is_local: bool) -> bool {
-        let distance = player.distance_squared(self.position);
-        (MIN_DISTANCE * MIN_DISTANCE..=MAX_DISTANCE * MAX_DISTANCE).contains(&distance)
-            && !(is_local && self.first_person)
-    }
+/// Whether the name of a player standing at `player` is in range of a camera at `camera`. A
+/// name out of view is left to frustum culling.
+fn in_range(player: Vec3, camera: Vec3) -> bool {
+    (MIN_DISTANCE * MIN_DISTANCE..=MAX_DISTANCE * MAX_DISTANCE)
+        .contains(&player.distance_squared(camera))
 }
 
 fn tag_opacity(distance: f32) -> f32 {
@@ -721,19 +947,20 @@ fn tag_scale(distance: f32, fov: f32) -> f32 {
     (fov * 0.5).tan() * SCREEN_SCALE * distance * UNIT
 }
 
-/// Decide which names show. One that doesn't is only hidden: its tag, and its message, stay.
+/// Decide which tags show, and which of those with their name. A name a scene's area hides
+/// leaves the plate standing. One that doesn't show is only hidden: its tag, and its message,
+/// stay.
 fn show_tags(
     visible: Res<NametagsVisible>,
     camera: Query<(&Transform, &PrimaryCamera)>,
     players: Query<
         (
             &GlobalTransform,
-            Has<PrimaryUser>,
+            Overhead,
             Has<HiddenNametag>,
-            Has<BeyondMaxAvatars>,
-            Has<BlockedOrBanned>,
-            Option<&PlayerModifiers>,
-            Option<&InheritedVisibility>,
+            Has<SystemSceneNametag>,
+            Has<NametagContent>,
+            Has<NametagPlate>,
         ),
         With<AttachPoints>,
     >,
@@ -742,28 +969,27 @@ fn show_tags(
     let Ok((camera_transform, camera)) = camera.single() else {
         return;
     };
-    let view = TagView {
-        position: camera_transform.translation,
-        first_person: camera.view() == CameraView::FirstPerson,
-    };
+    let first_person = camera.view() == CameraView::FirstPerson;
 
     for (owner, mut nametag) in &mut tags {
-        let shown = visible.0
-            && players.get(owner.parent()).is_ok_and(
-                |(transform, is_local, hidden, beyond_max, blocked, modifiers, drawn)| {
-                    !hidden
-                        && !beyond_max
-                        && !blocked
-                        && !modifiers.is_some_and(|modifiers| modifiers.hide)
-                        // a scene hides its avatars by their visibility, their parents' or a
-                        // scale of nothing
-                        && drawn.is_none_or(|drawn| drawn.get())
-                        && avatar_units(transform).is_some()
-                        && view.shows(transform.translation(), is_local)
-                },
-            );
+        let (shown, name_shown) = players
+            .get(owner.parent())
+            .ok()
+            .filter(|(transform, overhead, _, system_tag, ..)| {
+                overhead.shows(&visible, transform, first_person)
+                    // a system scene's avatar is drawn by its own camera, on its own layer: its
+                    // tag shows for that camera, wherever the player's is
+                    && (*system_tag || in_range(transform.translation(), camera_transform.translation))
+            })
+            .map_or((false, false), |(_, _, hidden, _, named, plated)| {
+                let name_shown = named && !hidden;
+                (name_shown || plated, name_shown)
+            });
         if nametag.shown != shown {
             nametag.shown = shown;
+        }
+        if nametag.name_shown != name_shown {
+            nametag.name_shown = name_shown;
         }
     }
 }
@@ -783,6 +1009,15 @@ fn retext_from_bridge(
                 message_id: message_id.clone(),
                 message: message.clone(),
             });
+        }
+    }
+}
+
+/// The HUD marks the same wallets official as the nametags.
+fn answer_official_wallets(mut requests: EventReader<SystemApi>, wallets: Res<OfficialWallets>) {
+    for request in requests.read() {
+        if let SystemApi::GetOfficialWallets(sender) = request {
+            sender.send(wallets.0.iter().map(|a| format!("{a:#x}")).collect());
         }
     }
 }
@@ -890,14 +1125,12 @@ fn follow_glyph_atlas(
     mut assets: ResMut<NametagAssets>,
     mut materials: ResMut<Assets<NametagMaterial>>,
 ) {
-    let atlas = atlases.get_or_create(text::ATLAS, &mut images);
-    let pages = [Page::Sdf, Page::Color].map(|page| atlas.page_image(page));
-    let current = pages.map(|page| page.map(|(image, size)| (image.id(), size)));
-    if assets.bound == current {
+    let atlas = atlases.get_or_create(text::ATLAS.key, &mut images);
+    // most frames nothing has moved, and the assets are not marked changed
+    let assets = assets.bypass_change_detection();
+    let Some([sdf, bitmap]) = text::rebind(atlas, &mut assets.bound) else {
         return;
-    }
-    let [sdf, bitmap] = pages.map(|page| page.map(|(image, _)| image.clone()));
-    assets.bound = current;
+    };
     if let Some(material) = materials.get_mut(&assets.material) {
         material.sdf = sdf.unwrap_or_default();
         material.bitmap = bitmap;
@@ -938,12 +1171,19 @@ impl TagBuilder<'_, '_> {
         tag: Entity,
         player: Entity,
         nametag: &mut Nametag,
-        content: &NametagContent,
+        content: Option<&NametagContent>,
+        plate: Option<&NametagPlate>,
         voice: Voice,
         mut bubble: Option<Mut<ChatBubble>>,
         mesh: &mut Mut<Mesh3d>,
     ) -> bool {
-        if !nametag.shown {
+        // a name that went, where one that is only hidden may come back: its glyphs are let go
+        if content.is_none() && nametag.named.take().is_some() {
+            nametag.name = None;
+            self.keep_glyphs(tag, nametag, None);
+        }
+        let content = content.filter(|_| nametag.shown && nametag.name_shown);
+        let Some(content) = content else {
             // a message whose time ran out unseen is not shown later
             if bubble
                 .as_deref()
@@ -952,8 +1192,11 @@ impl TagBuilder<'_, '_> {
                 self.commands.entity(player).remove::<ChatBubble>();
                 self.keep_glyphs(tag, nametag, None);
             }
-            return false;
-        }
+            if !nametag.shown {
+                return false;
+            }
+            return self.finish(frame, tag, nametag, None, plate, voice, None, mesh);
+        };
 
         // shaped once for what it says, however long its glyphs take to be rastered
         let content_changed = nametag.named.as_ref() != Some(content);
@@ -997,36 +1240,108 @@ impl TagBuilder<'_, '_> {
         if content_changed || step.texts_changed {
             self.keep_glyphs(tag, nametag, texts);
         }
+        self.finish(
+            frame,
+            tag,
+            nametag,
+            Some((content, header)),
+            plate,
+            voice,
+            Some((&step, texts)),
+            mesh,
+        )
+    }
 
+    /// Rebuild the mesh of a tag that shows when what it was built from differs: its name, if
+    /// that shows, with its bubble, and its plate. Returns whether the tag draws.
+    fn finish(
+        &mut self,
+        frame: &mut Frame,
+        tag: Entity,
+        nametag: &mut Nametag,
+        named: Option<(&NametagContent, Header)>,
+        plate: Option<&NametagPlate>,
+        voice: Voice,
+        bubble: Option<(&BubbleStep, Option<&BubbleTexts>)>,
+        mesh: &mut Mut<Mesh3d>,
+    ) -> bool {
+        let (step, texts) = bubble.unzip();
+        let texts = texts.flatten();
+        let progress = step.map(|step| step.progress).unwrap_or_default();
+        let texts_changed = step.is_some_and(|step| step.texts_changed);
+
+        if nametag.plated.as_ref() != plate {
+            nametag.plate = plate.and_then(|plate| {
+                self.shaper.shape_ellipsized(
+                    tag,
+                    &plate.label,
+                    plate.label_color,
+                    PLATE_FONT_SIZE,
+                    PLATE_MAX_LABEL_WIDTH,
+                )
+            });
+            nametag.plated = plate.cloned();
+            self.keep_glyphs(tag, nametag, texts);
+        }
+
+        let content = named.as_ref().map(|(content, _)| *content);
+        let scale = content.map_or(1.0, |content| content.scale);
         let dirty = nametag.awaiting
-            || step.texts_changed
+            || texts_changed
             || nametag.built.as_ref().is_none_or(|built| {
-                built.content != *content
+                built.content.as_ref() != content
+                    || built.plate.as_ref() != plate
                     || built.voice != voice
                     || built.generation != frame.generation
-                    || built.progress != step.progress
+                    || built.progress != progress
             });
         if dirty {
             let mut quads = Vec::new();
-            let drawn = tag_quads(
-                &layout(&header, &step.progress),
-                step.progress.mention,
-                voice,
-                nametag.name.as_ref(),
-                texts,
-                &mut self.shaper,
-                &mut frame.budget,
-                &mut quads,
-            );
+            let name = named.as_ref().map(|(_, header)| layout(header, &progress));
+            let mut drawn = match &name {
+                Some(name) => tag_quads(
+                    name,
+                    progress.mention,
+                    voice,
+                    nametag.name.as_ref(),
+                    texts,
+                    &mut self.shaper,
+                    &mut frame.budget,
+                    &mut quads,
+                ),
+                None => Ok(()),
+            };
+            if let (Ok(()), Some(plate)) = (&drawn, plate) {
+                let label = nametag.plate.as_ref();
+                drawn = plate_quads(
+                    &layout::plate(
+                        label.map_or(Vec2::ZERO, |label| label.size),
+                        // clear of the mention ring, which is drawn whole as it fades in
+                        name.as_ref().map(|name| {
+                            name.root.inflate(if progress.mention > 0.0 {
+                                MENTION_RING
+                            } else {
+                                0.0
+                            })
+                        }),
+                    ),
+                    plate,
+                    label,
+                    &mut self.shaper,
+                    &mut frame.budget,
+                    &mut quads,
+                );
+            }
             match drawn {
                 Ok(()) => {
-                    nametag.reach = self.write_mesh(mesh, &quads);
+                    nametag.reach = self.write_mesh(mesh, &quads, scale);
                     nametag.awaiting = false;
                     nametag.built = Some(Built {
-                        content: content.clone(),
+                        content: content.cloned(),
+                        plate: plate.cloned(),
                         voice,
                         generation: frame.generation,
-                        progress: step.progress,
+                        progress,
                     });
                 }
                 Err(Pending { .. }) => nametag.awaiting = true,
@@ -1045,16 +1360,19 @@ impl TagBuilder<'_, '_> {
     /// The tag's glyphs, the bubble's included while it is up, are its to keep in the atlas.
     fn keep_glyphs(&mut self, tag: Entity, nametag: &Nametag, bubble: Option<&BubbleTexts>) {
         self.commands.entity(tag).insert(glyph_use(
+            &text::ATLAS,
             nametag
                 .name
                 .iter()
+                .chain(&nametag.plate)
                 .chain(bubble.into_iter().flat_map(BubbleTexts::iter)),
         ));
     }
 
-    /// Replace the tag's mesh with `quads`. Returns how far it reaches from the anchor.
-    fn write_mesh(&mut self, mesh: &mut Mut<Mesh3d>, quads: &[Quad]) -> f32 {
-        let (tag_mesh, reach) = quad_mesh(quads);
+    /// Replace the tag's mesh with `quads`, drawn `scale` times a player's size. Returns how far
+    /// it reaches from the anchor.
+    fn write_mesh(&mut self, mesh: &mut Mut<Mesh3d>, quads: &[Quad], scale: f32) -> f32 {
+        let (tag_mesh, reach) = quad_mesh(quads, scale);
         if mesh.0 == Handle::default() {
             mesh.0 = self.meshes.add(tag_mesh);
         } else {
@@ -1071,21 +1389,32 @@ impl TagBuilder<'_, '_> {
 fn build_tags(
     time: Res<Time<Real>>,
     mut tags: Query<(Entity, &ChildOf, &mut Nametag, &mut Mesh3d, &mut Visibility)>,
-    mut owners: Query<(&NametagContent, &NametagVoice, Option<&mut ChatBubble>)>,
+    mut owners: Query<(
+        Option<&NametagContent>,
+        Option<&NametagPlate>,
+        &NametagVoice,
+        Option<&mut ChatBubble>,
+    )>,
     mut builder: TagBuilder,
 ) {
     let mut frame = builder.frame(time.elapsed_secs_f64());
     for (tag, owner, mut nametag, mut mesh, mut visibility) in &mut tags {
         let player = owner.parent();
-        let Ok((content, voice, bubble)) = owners.get_mut(player) else {
+        let Ok((content, plate, voice, bubble)) = owners.get_mut(player) else {
             continue;
         };
+        if content.is_none() && plate.is_none() {
+            // its name and its plate went in one go
+            builder.commands.entity(tag).try_despawn();
+            continue;
+        }
         let draws = builder.build(
             &mut frame,
             tag,
             player,
             &mut nametag,
             content,
+            plate,
             voice.0,
             bubble,
             &mut mesh,
@@ -1230,10 +1559,34 @@ fn tag_quads(
     Ok(())
 }
 
+/// A scene's plate: its border, its fill, and its label kept inside them.
+fn plate_quads(
+    layout: &PlateLayout,
+    plate: &NametagPlate,
+    label: Option<&Shaped>,
+    shaper: &mut TextShaper,
+    budget: &mut GlyphBudget,
+    quads: &mut Vec<Quad>,
+) -> Result<(), Pending> {
+    let inside = layout.rect.inflate(-PLATE_BORDER);
+    quads.push(Quad::rect(layout.rect, PLATE_RADIUS, plate.border));
+    quads.push(Quad::rect(
+        inside,
+        PLATE_RADIUS - PLATE_BORDER,
+        plate.background,
+    ));
+    if let Some(label) = label {
+        shaper.quads(label, layout.label, Some(inside), budget, quads)?;
+    }
+    Ok(())
+}
+
 /// Stand each tag on its player's anchor. The player's transform carries it from there, and
 /// the shader turns, sizes and fades it; its bounds cover it at its largest, when farthest.
 /// The shader leaves out a scene's scale of its avatar, which the bounds, the avatar's child,
-/// take: they are sized against it.
+/// take: they are sized against it. The bounds assume the player's perspective camera at the far
+/// end of the range; they still cover a tag under an orthographic `TextureCamera` (a HUD preview),
+/// which keeps one size, because such a view is much shorter than that range.
 fn place_tags(
     camera: Query<&Projection, With<PrimaryCamera>>,
     owners: Query<(&AttachPoints, &GlobalTransform)>,

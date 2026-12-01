@@ -40,6 +40,7 @@
 # shared-backend
 /library/dcl-auth/ @decentraland/apis
 /library/dcl-http/ @decentraland/apis
+/library/dcl-metrics/ @decentraland/apis
 /library/catalyst-api/ @decentraland/apis
 /services/catalyst/fed/ @decentraland/apis
 /services/catalyst/jobs/ @decentraland/apis
@@ -53,11 +54,14 @@
 
 # protocol
 /library/protocol/ @decentraland/client @decentraland/apis
+/.github/workflows/protocol.yml @decentraland/client @decentraland/apis
+/.github/workflows/protocol-release.yml @decentraland/client @decentraland/apis
 
 # sdk
 # UNASSIGNED /library/js-sdk-toolchain/
 # UNASSIGNED /library/hashing/
 # UNASSIGNED /.github/workflows/sdk.yml
+# UNASSIGNED /.github/workflows/sdk-release.yml
 
 # database
 /schemas/ @decentraland/apis
@@ -80,6 +84,7 @@
 /.github/workflows/cast-presenter.yml @decentraland/apis
 /library/vendor/rusty_enet/ @decentraland/apis
 /library/dcl-livekit-token/ @decentraland/apis
+/services/catalyst/comms-e2e/ @decentraland/apis
 
 # pulse
 /services/catalyst/comms/src/pulse/ @decentraland/apis
@@ -90,6 +95,8 @@
 /library/ui/ @decentraland/web-applications
 /library/web-core/ @decentraland/web-applications
 /tooling/creators-e2e/ @decentraland/web-applications
+/tooling/ui-kit-ceiling.json @decentraland/web-applications
+/tooling/ui-token-floor.json @decentraland/web-applications
 
 # async
 /library/async/ @decentraland/web-applications @decentraland/apis
@@ -106,7 +113,6 @@
 /apps/ui3/src/explorer/ @decentraland/web-applications
 
 # creator-ui
-/apps/ui3/src/editor/ @decentraland/web-applications
 /apps/ui3/editor-scene/ @decentraland/web-applications
 /apps/creator-hub/ @decentraland/web-applications
 /.github/workflows/creator-hub-*.yml @decentraland/web-applications
@@ -143,9 +149,8 @@
 # uuav-native
 /library/uuav/ @decentraland/client
 /tooling/uuav/ @decentraland/client
-/tooling/native-lock/ @decentraland/client
-/.github/workflows/uuav-native.yml @decentraland/client
-/.github/workflows/uuav-verify.yml @decentraland/client
+/infra/packages/uuav.nix @decentraland/client
+/.github/workflows/uuav.yml @decentraland/client
 
 # avatar-preview
 /rendering/avatar-preview/ @decentraland/client

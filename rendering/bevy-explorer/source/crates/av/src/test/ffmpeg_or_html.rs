@@ -1,10 +1,6 @@
 use bevy::{
-    diagnostic::FrameCountPlugin,
-    log::{Level, LogPlugin},
-    platform::collections::HashSet,
-    prelude::*,
-    state::app::StatesPlugin,
-    time::TimePlugin,
+    diagnostic::FrameCountPlugin, platform::collections::HashSet, prelude::*,
+    state::app::StatesPlugin, time::TimePlugin,
 };
 use common::structs::{AudioSettings, PrimaryCameraRes};
 use dcl_component::{
@@ -13,7 +9,9 @@ use dcl_component::{
 };
 use dcl_types::SceneId;
 use ipfs::IpfsIoPlugin;
-use livestream_manager::{plugin::LivestreamManagerPlugin, ActiveReceiver, ReceiverImage};
+use livestream_manager::{
+    plugin::LivestreamManagerPlugin, ActiveReceiver, ReceiverImage, LIVEKIT_CURRENT_STREAM,
+};
 use scene_runner::{
     renderer_context::RendererSceneContext, update_world::material::VideoTextureOutput,
     ContainerEntity, SceneRunnerPlugin,
@@ -22,14 +20,26 @@ use scene_runner::{
 use wasm_bindgen_test::*;
 
 use crate::{
-    plugin::AVPlayerPlugin, AVPlayer, AVSinks, AudioStream, InScene, ShouldBePlaying, Stream,
-    VideoPlayer, LIVEKIT_VIDEO_STREAM,
+    plugin::AVPlayerCorePlugin, AVPlayer, AVSinks, AudioStream, InScene, ShouldBePlaying, Stream,
+    VideoPlayer,
 };
 
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test_configure!(run_in_browser);
 
-const EXAMPLE_VIDEO: &str = "https://example.com/video.mp4";
+fn stalled_media_url() -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // One listening socket that never accepts keeps FFmpeg stalled on connect without
+        // hitting the network; std::net::TcpListener's backlog (128) is far above what this
+        // test binary opens.
+        static SERVER: std::sync::OnceLock<std::net::TcpListener> = std::sync::OnceLock::new();
+        let server = SERVER.get_or_init(|| std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+        format!("http://{}/video.mp4", server.local_addr().unwrap())
+    }
+    #[cfg(target_arch = "wasm32")]
+    "https://example.com/video.mp4".to_owned()
+}
 
 macro_rules! test_component {
     ($app:expr, $entity:expr, $component:ty, $expected:expr) => {
@@ -68,19 +78,38 @@ fn test_components<T: AVPlayer>(
     test_component!(app, entity, AVSinks<T>, media);
 }
 
+fn record_commands<T: AVPlayer>(
+    app: &mut App,
+    entity: Entity,
+) -> tokio::sync::mpsc::UnboundedReceiver<media::AVCommand> {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    app.world_mut()
+        .get_mut::<AVSinks<T>>(entity)
+        .unwrap()
+        .command_sender = Some(sender);
+    receiver
+}
+
+fn assert_disposed_once(mut commands: tokio::sync::mpsc::UnboundedReceiver<media::AVCommand>) {
+    assert!(matches!(
+        commands.try_recv().unwrap(),
+        media::AVCommand::Dispose
+    ));
+    assert!(matches!(
+        commands.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+    ));
+}
+
 fn min_test_app() -> App {
+    test_logging::init();
     let mut app = App::new();
 
     app.add_plugins((
-        LogPlugin {
-            level: Level::DEBUG,
-            ..Default::default()
-        },
         IpfsIoPlugin {
             preview: false,
             starting_realm: None,
             content_server_override: None,
-            assets_root: Default::default(),
             num_slots: 1,
         },
         AssetPlugin::default(),
@@ -96,7 +125,7 @@ fn min_test_app() -> App {
     app.add_plugins((
         SceneRunnerPlugin,
         LivestreamManagerPlugin,
-        AVPlayerPlugin,
+        AVPlayerCorePlugin,
         bevy_console::ConsolePlugin,
     ));
 
@@ -142,7 +171,7 @@ fn test_insert_audio_stream() {
         .world_mut()
         .spawn((
             AudioStream(PbAudioStream {
-                url: EXAMPLE_VIDEO.to_owned(),
+                url: stalled_media_url(),
                 ..Default::default()
             }),
             ContainerEntity {
@@ -168,6 +197,11 @@ fn test_insert_audio_stream() {
         false,
         true,
     );
+    let commands = record_commands::<AudioStream>(&mut app, audio_stream);
+    app.world_mut()
+        .entity_mut(audio_stream)
+        .insert(AudioStream(PbAudioStream::default()));
+    assert_disposed_once(commands);
 }
 
 #[test]
@@ -232,7 +266,7 @@ fn test_insert_empty_audio_stream() {
 
 #[test]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
-fn test_insert_livekit_audio_stream() {
+fn livekit_audio_stream_is_not_a_livestream_receiver() {
     let mut app = min_test_app();
 
     let renderer_context = app
@@ -262,7 +296,7 @@ fn test_insert_livekit_audio_stream() {
         .world_mut()
         .spawn((
             AudioStream(PbAudioStream {
-                url: LIVEKIT_VIDEO_STREAM.to_owned(),
+                url: LIVEKIT_CURRENT_STREAM.to_owned(),
                 ..Default::default()
             }),
             ContainerEntity {
@@ -288,6 +322,30 @@ fn test_insert_livekit_audio_stream() {
         false,
         true,
     );
+    #[cfg(feature = "ffmpeg")]
+    {
+        use dcl_component::proto_components::sdk::components::VideoState;
+        let mut state = app
+            .world()
+            .get::<AVSinks<AudioStream>>(audio_stream)
+            .unwrap()
+            .state
+            .clone();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    state.wait_for(|state| *state == VideoState::VsError),
+                )
+                .await
+                .expect("unsupported LiveKit audio URL must fail promptly")
+                .expect("the worker must publish its error state");
+            });
+    }
+    app.world_mut().entity_mut(audio_stream).despawn();
 }
 
 #[test]
@@ -322,7 +380,7 @@ fn test_insert_video_player() {
         .world_mut()
         .spawn((
             VideoPlayer(PbVideoPlayer {
-                src: EXAMPLE_VIDEO.to_owned(),
+                src: stalled_media_url(),
                 ..Default::default()
             }),
             ContainerEntity {
@@ -442,7 +500,7 @@ fn test_insert_livekit_video_player() {
         .world_mut()
         .spawn((
             VideoPlayer(PbVideoPlayer {
-                src: LIVEKIT_VIDEO_STREAM.to_owned(),
+                src: LIVEKIT_CURRENT_STREAM.to_owned(),
                 ..Default::default()
             }),
             ContainerEntity {
@@ -502,7 +560,7 @@ fn test_removing_video_player() {
         .world_mut()
         .spawn((
             VideoPlayer(PbVideoPlayer {
-                src: EXAMPLE_VIDEO.to_owned(),
+                src: stalled_media_url(),
                 ..Default::default()
             }),
             ContainerEntity {
@@ -582,7 +640,7 @@ fn test_removing_livekit_video_player() {
         .world_mut()
         .spawn((
             VideoPlayer(PbVideoPlayer {
-                src: LIVEKIT_VIDEO_STREAM.to_owned(),
+                src: LIVEKIT_CURRENT_STREAM.to_owned(),
                 ..Default::default()
             }),
             ContainerEntity {
@@ -662,7 +720,7 @@ fn test_livekit_video_player_without_should_be_playing_should_not_be_receiver() 
         .world_mut()
         .spawn((
             VideoPlayer(PbVideoPlayer {
-                src: LIVEKIT_VIDEO_STREAM.to_owned(),
+                src: LIVEKIT_CURRENT_STREAM.to_owned(),
                 ..Default::default()
             }),
             ContainerEntity {
@@ -768,7 +826,7 @@ fn test_livekit_video_player_without_should_be_playing_should_not_be_receiver() 
 
 #[test]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
-pub(super) fn test_source_change() {
+fn test_source_change() {
     let mut app = min_test_app();
 
     let renderer_context = app
@@ -835,12 +893,14 @@ pub(super) fn test_source_change() {
         .0
         .clone();
 
+    let commands = record_commands::<VideoPlayer>(&mut app, video_player);
     app.world_mut()
         .entity_mut(video_player)
         .insert(VideoPlayer(PbVideoPlayer {
-            src: EXAMPLE_VIDEO.to_owned(),
+            src: stalled_media_url(),
             ..Default::default()
         }));
+    assert_disposed_once(commands);
 
     test_components::<VideoPlayer>(
         &mut app,
@@ -870,7 +930,7 @@ pub(super) fn test_source_change() {
     app.world_mut()
         .entity_mut(video_player)
         .insert(VideoPlayer(PbVideoPlayer {
-            src: LIVEKIT_VIDEO_STREAM.to_owned(),
+            src: LIVEKIT_CURRENT_STREAM.to_owned(),
             ..Default::default()
         }));
 
@@ -902,7 +962,7 @@ pub(super) fn test_source_change() {
     app.world_mut()
         .entity_mut(video_player)
         .insert(VideoPlayer(PbVideoPlayer {
-            src: EXAMPLE_VIDEO.to_owned(),
+            src: stalled_media_url(),
             ..Default::default()
         }));
 
@@ -934,7 +994,7 @@ pub(super) fn test_source_change() {
     app.world_mut()
         .entity_mut(video_player)
         .insert(VideoPlayer(PbVideoPlayer {
-            src: EXAMPLE_VIDEO.to_owned(),
+            src: stalled_media_url(),
             ..Default::default()
         }));
 
@@ -1033,7 +1093,7 @@ fn is_black(app: &App, image: &Handle<Image>) -> bool {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 fn test_clearing_a_video_source_shows_black() {
     let mut app = min_test_app();
-    let video_player = spawn_playing_video_player(&mut app, EXAMPLE_VIDEO);
+    let video_player = spawn_playing_video_player(&mut app, &stalled_media_url());
     let video_handle = video_texture_output(&app, video_player);
 
     app.world_mut()
@@ -1052,7 +1112,7 @@ fn test_clearing_a_video_source_shows_black() {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
 fn test_clearing_a_stream_source_shows_black() {
     let mut app = min_test_app();
-    let video_player = spawn_playing_video_player(&mut app, LIVEKIT_VIDEO_STREAM);
+    let video_player = spawn_playing_video_player(&mut app, LIVEKIT_CURRENT_STREAM);
     let stream_handle = video_texture_output(&app, video_player);
 
     app.world_mut()
@@ -1100,7 +1160,7 @@ fn test_despawn_av_player() {
         .world_mut()
         .spawn((
             VideoPlayer(PbVideoPlayer {
-                src: EXAMPLE_VIDEO.to_owned(),
+                src: stalled_media_url(),
                 ..Default::default()
             }),
             ContainerEntity {
@@ -1114,4 +1174,107 @@ fn test_despawn_av_player() {
         .id();
 
     app.world_mut().entity_mut(video_player).despawn();
+}
+
+#[test]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+fn selected_cast_track_is_a_stream_without_a_url_decoder() {
+    let mut app = min_test_app();
+    let screen = spawn_playing_video_player(&mut app, "livekit-video://speaker/TR_camera");
+    assert!(app.world().entity(screen).contains::<Stream>());
+    assert!(!app
+        .world()
+        .entity(screen)
+        .contains::<AVSinks<VideoPlayer>>());
+}
+
+#[test]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test)]
+fn selected_cast_source_switches_back_to_automatic_and_clears() {
+    use livestream_manager::SelectedVideoReceiver;
+    let mut app = min_test_app();
+    let screen = spawn_playing_video_player(&mut app, "livekit-video://stream:camera/TR_camera");
+    assert_eq!(
+        app.world()
+            .get::<SelectedVideoReceiver>(screen)
+            .unwrap()
+            .0
+            .identity,
+        "stream:camera"
+    );
+    for src in ["livekit-video://speaker/TR_screen", LIVEKIT_CURRENT_STREAM] {
+        app.world_mut()
+            .entity_mut(screen)
+            .insert(VideoPlayer(PbVideoPlayer {
+                src: src.to_owned(),
+                ..Default::default()
+            }));
+        assert!(app.world().get::<Stream>(screen).is_some());
+        assert!(app.world().get::<ActiveReceiver>(screen).is_some());
+        assert!(!app
+            .world()
+            .entity(screen)
+            .contains::<AVSinks<VideoPlayer>>());
+        assert_eq!(
+            app.world().get::<SelectedVideoReceiver>(screen).is_none(),
+            src == LIVEKIT_CURRENT_STREAM
+        );
+    }
+    app.world_mut()
+        .entity_mut(screen)
+        .insert(VideoPlayer(PbVideoPlayer::default()));
+    assert!(app.world().get::<Stream>(screen).is_none());
+    assert!(app.world().get::<SelectedVideoReceiver>(screen).is_none());
+    assert!(app.world().get::<ReceiverImage>(screen).is_none());
+    assert!(is_black(&app, &video_texture_output(&app, screen)));
+}
+
+#[cfg(all(feature = "ffmpeg", not(target_arch = "wasm32")))]
+pub(super) fn test_stalled_source_shutdown() {
+    use std::{
+        io::Read,
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut app = min_test_app();
+    let ipfs = app.world().resource::<ipfs::IpfsResource>().clone();
+    let sinks = crate::video_stream::av_sinks::<VideoPlayer>(
+        ipfs,
+        format!("http://{}/stalled.mp4", listener.local_addr().unwrap()),
+        "hash".to_owned(),
+        Some(Handle::default()),
+        true,
+        false,
+    );
+    app.world_mut().spawn(sinks);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut connection = loop {
+        match listener.accept() {
+            Ok((connection, _)) => {
+                connection.set_nonblocking(false).unwrap();
+                break connection;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < deadline,
+                    "FFmpeg never opened the local source"
+                );
+                std::thread::park_timeout(Duration::from_millis(10));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    connection
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut request = [0; 4];
+    connection.read_exact(&mut request).unwrap();
+    assert_eq!(&request, b"GET ");
+    drop(app);
+    assert!(crate::video_stream::join_av_threads(Duration::from_secs(
+        10
+    )));
 }

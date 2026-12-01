@@ -5,8 +5,8 @@
 //! `/v2/addresses/{address}/contributions`) and the probes (`/ping`,
 //! `/ready`). The old handlers read the squid `parcel`/`estate`/`data`
 //! tables; v2 has no squid database, so the token id, the name and the
-//! estate membership come from the mirrored tile grid (upstream fills a
-//! tile's `name` and `tokenId` from the same LAND data), the token id is
+//! estate membership come from the built tile grid (which fills a tile's
+//! `name` and `tokenId` from the same LAND data), the token id is
 //! derived from the coordinates when the grid carries none, and the
 //! description is empty (the grid has no description column). An estate the
 //! grid does not hold answers from the LAND index when that index proves it
@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 
 use super::super::Shared;
 use super::{Grid, http_cache};
+use crate::casts;
 use crate::land_authz::DissolvedEstate;
 
 #[derive(Debug, Clone, Serialize)]
@@ -148,18 +149,22 @@ pub fn contributions_for(address: &str) -> Value {
 /// y in the low 128 (`land_authz::decode_land_token_id` is the inverse),
 /// as the decimal string the old squid rows carried.
 pub fn encode_land_token_id(x: i32, y: i32) -> String {
-    let hi = U256::from((x as i128) as u128).wrapping_shl(128);
-    let lo = U256::from((y as i128) as u128);
+    let hi = U256::from(i128::from(x).cast_unsigned()).wrapping_shl(128);
+    let lo = U256::from(i128::from(y).cast_unsigned());
     (hi | lo).to_string()
 }
 
 /// A decimal LAND token id back to its coordinates (the low 32 bits of
 /// each half carry the sign, as the SQL twin decodes them).
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "keeps the low 32 bits of each half by design"
+)]
 pub fn decode_land_token_id(decimal: &str) -> Option<(i32, i32)> {
     let v = U256::from_str_radix(decimal.trim(), 10).ok()?;
     let hi: u128 = v.wrapping_shr(128).to::<u128>();
     let lo: u128 = (v & U256::from(u128::MAX)).to::<u128>();
-    Some((hi as u32 as i32, lo as u32 as i32))
+    Some(((hi as u32).cast_signed(), (lo as u32).cast_signed()))
 }
 
 fn finalize(mut resp: Response, last: i64) -> Response {
@@ -170,10 +175,6 @@ fn finalize(mut resp: Response, last: i64) -> Response {
         http_cache::DEFAULT_SWR,
     );
     resp
-}
-
-fn not_ready() -> Response {
-    (StatusCode::SERVICE_UNAVAILABLE, "Not ready").into_response()
 }
 
 fn not_found() -> Response {
@@ -275,7 +276,7 @@ pub(crate) fn dissolved_estate_nft(
 fn estate_document(state: &Shared, id: &str, name: String, coords: &[(i32, i32)]) -> NftMetadata {
     let mut attributes = vec![NftAttribute {
         trait_type: "Size".into(),
-        value: coords.len() as i64,
+        value: casts::len_i64(coords.len()),
         display_type: "number".into(),
     }];
     append_proximity(&mut attributes, coords);
@@ -311,12 +312,13 @@ fn validated(headers: &HeaderMap, last: i64, resp: impl FnOnce() -> Response) ->
     }
 }
 
+/// A grid answer, or, without a grid, the unavailable envelope as it is:
+/// never a 304 or a cache policy, which would keep it past the first grid.
 fn with_grid(state: &Shared, headers: &HeaderMap, f: impl FnOnce(&Grid) -> Response) -> Response {
-    let last = state.map.last_updated_at();
-    validated(headers, last, || match state.map.snapshot() {
-        Some(grid) => f(&grid),
-        None => not_ready(),
-    })
+    let Some(grid) = state.map.snapshot() else {
+        return state.map.unavailable();
+    };
+    validated(headers, grid.last_updated_at, || f(&grid))
 }
 
 /// An estate id as the grid and the LAND index both spell it: the decimal
@@ -386,10 +388,10 @@ pub async fn get_estate(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    let last = state.map.last_updated_at();
     let Some(grid) = state.map.snapshot() else {
-        return validated(&headers, last, not_ready);
+        return state.map.unavailable();
     };
+    let last = grid.last_updated_at;
     let Some(id) = canonical_estate_id(&id) else {
         return validated(&headers, last, || {
             (StatusCode::FORBIDDEN, "Invalid id").into_response()
@@ -405,10 +407,10 @@ pub async fn get_token(
     headers: HeaderMap,
     Path((address, id)): Path<(String, String)>,
 ) -> Response {
-    let last = state.map.last_updated_at();
     let Some(grid) = state.map.snapshot() else {
-        return validated(&headers, last, not_ready);
+        return state.map.unavailable();
     };
+    let last = grid.last_updated_at;
     let addr = address.to_lowercase();
     if addr == state.settings.estate_contract_address
         && let Some(id) = canonical_estate_id(&id)
@@ -508,7 +510,7 @@ pub async fn ready(State(state): State<Shared>) -> Response {
     if state.map.is_ready() {
         (StatusCode::OK, "ok").into_response()
     } else {
-        not_ready()
+        state.map.unavailable()
     }
 }
 
@@ -655,7 +657,6 @@ mod tests {
         Grid::from_tiles(
             [("1,1".to_string(), tile)].into(),
             1,
-            None,
             chrono::Utc::now().naive_utc(),
         )
     }
@@ -817,7 +818,6 @@ mod tests {
                 db.pool.clone(),
                 crate::http::Outbound::for_tests(),
                 land_settings.clone(),
-                None,
             )
         )));
         for (status, _) in estate_and_token(&state, "501").await {

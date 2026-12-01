@@ -129,7 +129,7 @@ impl Storage {
                 if COPY_FALLBACKS.fetch_add(1, Ordering::Relaxed) == 0 {
                     warn!(%error, src = %src.display(), "store_file: hard link failed, copying instead (is the upload spool on another filesystem?)");
                 }
-                metrics::counter!("storage_store_file_copy_fallbacks").increment(1);
+                crate::COPY_FALLBACKS.handle([]).increment(1);
                 std::fs::copy(&src, &staging_target)?;
             }
             // Windows requires a writable handle to flush the staged bytes.
@@ -422,7 +422,8 @@ impl OpenedContent {
         if start >= self.size {
             return Ok(Bytes::new());
         }
-        let len = (end.min(self.size - 1) - start + 1) as usize;
+        // Lossless where usize is 64 bits.
+        let len = usize::try_from(end.min(self.size - 1) - start + 1).unwrap_or(usize::MAX);
         self.file.seek(std::io::SeekFrom::Start(start)).await?;
         let mut buf = vec![0u8; len];
         let mut filled = 0;
@@ -470,6 +471,7 @@ impl OpenedContent {
 }
 
 #[cfg(unix)]
+#[allow(unsafe_code, reason = "sets file times by path through libc")]
 fn set_times_to_now(path: &Path) -> std::io::Result<()> {
     use std::os::unix::ffi::OsStrExt;
 

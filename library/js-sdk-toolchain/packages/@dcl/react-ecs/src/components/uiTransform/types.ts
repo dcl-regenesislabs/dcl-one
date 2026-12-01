@@ -1,5 +1,5 @@
-import { Color4 } from '@dcl/ecs/dist/components/generated/pb/decentraland/common/colors.gen'
-import { ScaleUnit } from '../types'
+import type { Color4 } from '@dcl/ecs/dist/components/generated/pb/decentraland/common/colors.gen'
+import type { ScaleUnit } from '../types'
 
 /**
  * unit value specified. i.e. 1 || '100%' || '1px' || '10vw'
@@ -59,14 +59,7 @@ export type JustifyType = 'flex-start' | 'center' | 'flex-end' | 'space-between'
  * @public
  */
 export type AlignType =
-  | 'auto'
-  | 'flex-start'
-  | 'center'
-  | 'flex-end'
-  | 'stretch'
-  | 'baseline'
-  | 'space-between'
-  | 'space-around'
+  'auto' | 'flex-start' | 'center' | 'flex-end' | 'stretch' | 'baseline' | 'space-between' | 'space-around'
 
 /**
  * @public

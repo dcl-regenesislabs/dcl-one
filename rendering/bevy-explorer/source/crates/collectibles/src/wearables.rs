@@ -19,7 +19,10 @@ use bevy::{
 use serde::Deserialize;
 
 use common::util::{TaskCompat, TaskExt};
-use ipfs::{ipfs_path::ContentPathExt, EntityDefinitionLoader, IpfsAssetServer};
+use ipfs::{
+    bevy_variants::VariantEntityKind, ipfs_path::ContentPathExt, EntityDefinitionLoader,
+    IpfsAssetServer,
+};
 
 pub struct WearablePlugin;
 
@@ -65,8 +68,17 @@ pub struct WearableData {
     pub replaces: Vec<WearableCategory>,
     pub removes_default_hiding: Option<Vec<String>>,
     pub outline_compatible: Option<bool>,
+    /// A value that is not a boolean reads as absent: the content server takes any from a peer.
+    #[serde(default, deserialize_with = "boolean_or_absent")]
+    pub use_vertex_color: Option<bool>,
     /// Read by [`spring_bone_models`], which tolerates a block that does not parse.
     pub spring_bones: Option<serde_json::Value>,
+}
+
+fn boolean_or_absent<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    Ok(serde_json::Value::deserialize(deserializer)?.as_bool())
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -295,6 +307,7 @@ impl WearableCategory {
 pub struct WearableModel {
     pub gltf: Handle<Gltf>,
     pub outline_compatible: bool,
+    pub use_vertex_color: bool,
     /// The spring-bone parameters the wearable declares for this model file, by bone name.
     pub spring_bones: Option<Arc<SpringBoneModel>>,
 }
@@ -337,6 +350,10 @@ impl CollectibleType for Wearable {
 
     fn extension() -> &'static str {
         "wearable"
+    }
+
+    fn variant_entity_kind() -> VariantEntityKind {
+        VariantEntityKind::Wearable
     }
 
     fn data_extension() -> &'static str {
@@ -443,6 +460,9 @@ impl AssetLoader for WearableLoader {
                     .with_settings::<GltfLoaderSettings>(|s| {
                         s.load_cameras = false;
                         s.load_lights = false;
+                        // the avatar reads its materials' emissive strengths from the source,
+                        // then drops it (avatar::drop_emissive_strengths)
+                        s.include_source = true;
                         s.load_meshes = RenderAssetUsages::MAIN_WORLD;
                         s.load_materials = RenderAssetUsages::RENDER_WORLD;
                         s.transfer_priority = RenderAssetTransferPriority::Priority(2);
@@ -517,6 +537,7 @@ impl AssetLoader for WearableLoader {
                         model: model.clone().map(|gltf| WearableModel {
                             gltf,
                             outline_compatible: meta.data.outline_compatible.unwrap_or(true),
+                            use_vertex_color: meta.data.use_vertex_color.unwrap_or(false),
                             spring_bones: spring_bones.clone(),
                         }),
                         texture: texture.clone(),
@@ -688,6 +709,29 @@ mod screenshot_reference_tests {
             "ipfs://images/screenshots/reference.png",
         ] {
             assert!(!screenshot_reference(&AssetPath::parse(path)), "{path}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod use_vertex_color_tests {
+    use super::*;
+
+    #[test]
+    fn a_wearable_asks_for_its_vertex_colours_in_its_data() {
+        let data = |flag: &str| {
+            serde_json::from_str::<WearableData>(&format!(
+                r#"{{"tags": [], "category": "hat", "representations": [], "hides": [],
+                    "replaces": []{flag}}}"#
+            ))
+            .unwrap()
+            .use_vertex_color
+        };
+        assert_eq!(data(r#", "useVertexColor": true"#), Some(true));
+        assert_eq!(data(r#", "useVertexColor": false"#), Some(false));
+        assert_eq!(data(""), None);
+        for no_boolean in ["null", r#""true""#, "1", "[true]"] {
+            assert_eq!(data(&format!(r#", "useVertexColor": {no_boolean}"#)), None);
         }
     }
 }

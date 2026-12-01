@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { Component } from './generateComponent'
+import type { Component } from './generateComponent'
 import generateExportedTypes from './generateExportedTypes'
 
 function importComponent(component: Component) {
@@ -15,7 +15,16 @@ function exportComponent(component: Component) {
   return `export * from './pb/decentraland/sdk/components/${component.componentFile}.gen'`
 }
 
-const GROWN_ONLY_COMPONENTS = ['PointerEventsResult', 'VideoEvent', 'AvatarEmoteCommand', 'AudioEvent', 'TriggerAreaResult', 'AssetLoadLoadingState', 'ExplorerUiEventsResult', 'ExplorerItemPurchaseResult']
+const GROWN_ONLY_COMPONENTS = [
+  'PointerEventsResult',
+  'VideoEvent',
+  'AvatarEmoteCommand',
+  'AudioEvent',
+  'TriggerAreaResult',
+  'AssetLoadLoadingState',
+  'ExplorerUiEventsResult',
+  'ExplorerItemPurchaseResult'
+]
 function isGrowOnlyValueSet(component: Component): boolean {
   return GROWN_ONLY_COMPONENTS.includes(component.componentPascalName)
 }

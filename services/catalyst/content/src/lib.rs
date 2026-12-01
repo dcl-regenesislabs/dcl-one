@@ -30,12 +30,15 @@ pub(crate) use dcl_auth as auth;
 pub(crate) use dcl_http as http;
 
 pub use crate::shared::cache;
+pub mod collections_v1;
 mod connection;
 pub use crate::shared::{cors, nul_guard, query_params};
 pub mod entity;
 pub mod errors;
 pub mod formatters;
+pub mod metrics;
 pub mod queries;
+pub mod series;
 pub mod sync_types;
 pub mod validation;
 pub mod validator;
@@ -147,6 +150,8 @@ pub struct Settings {
     pub profile_images_public_url: String,
     pub realm_name: Option<String>,
     pub entities_cache_control_max_age: u64,
+    /// False when `SYNC_ENTITY_TYPES` leaves scenes out: the node holds only the scenes it was asked for.
+    pub syncs_scenes: bool,
     /// nginx `X-Accel-Redirect` prefix for GET /contents; `None` streams the blob itself.
     pub storage_x_accel_base: Option<String>,
     /// `MAP_SATELLITE_BASE_URL`; unset, /about advertises no satellite view.
@@ -274,6 +279,10 @@ impl Settings {
             profile_images_public_url: format!("{public_url}/profile-images/"),
             realm_name: non_empty(&config.node.realm_name),
             entities_cache_control_max_age: config.node.entities_cache_control_max_age,
+            syncs_scenes: sync::parse_entity_types(&config.content.sync_entity_types)
+                .ok()
+                .flatten()
+                .is_none_or(|types| types.contains("scene")),
             storage_x_accel_base: non_empty(&config.node.storage_x_accel_base),
             map_satellite_base_url: map.satellite_base,
             map_parcel_view_url: map.parcel_view,
@@ -353,6 +362,7 @@ impl Settings {
             profile_images_public_url: "http://localhost/profile-images/".to_string(),
             realm_name: None,
             entities_cache_control_max_age: 10,
+            syncs_scenes: true,
             storage_x_accel_base: None,
             map_satellite_base_url: Some("http://127.0.0.1:5162/satellite".to_string()),
             map_parcel_view_url: "http://127.0.0.1:5162/v1/minimap.png".to_string(),
@@ -474,6 +484,7 @@ impl SyncStatus {
     }
 
     pub fn set_state(&self, state: SyncState) {
+        sync::metrics::sync_state(&state);
         *self.state.write() = state;
     }
 
@@ -484,6 +495,11 @@ impl SyncStatus {
             SyncState::PartiallySynced { .. } | SyncState::Syncing => "Syncing",
             SyncState::Failed => "Failed",
         }
+    }
+
+    /// Whether the sync state can serve content according to the realm's /about.
+    pub fn is_ready(&self) -> bool {
+        about::content_is_healthy(self.state_name())
     }
 
     /// Set when the process serves unsynced while `SYNC_SOURCE` names a peer
@@ -663,11 +679,13 @@ impl ContentState {
     ) -> Self {
         let denylist = storage.denylist().clone();
         let upload_budget = upload_admission::UploadBudget::new(
+            "memory",
             settings
                 .max_in_memory_deployment_bytes
                 .max(create_entity::max_heap_share(&settings)),
         );
         let spool_budget = upload_admission::UploadBudget::new(
+            "disk",
             settings
                 .max_in_flight_upload_bytes
                 .max(create_entity::max_spool_footprint(&settings)),
@@ -688,6 +706,12 @@ impl ContentState {
         );
         let content_get_limit =
             content_get_limit::ContentGetLimit::new(&settings.content_get_limit);
+        series::build_info(
+            &settings.version,
+            settings.commit_hash.as_deref(),
+            &settings.eth_network,
+        );
+        series::partial_capacity(settings.partial_uploads.global_bytes);
         Self {
             pool,
             settings,
@@ -716,6 +740,14 @@ impl ContentState {
             sniffed: parking_lot::Mutex::new(hashlink::LruCache::new(SNIFFED_ENTRIES)),
             sniffed_ranges: parking_lot::Mutex::new(hashlink::LruCache::new(SNIFFED_RANGES)),
         }
+    }
+
+    /// Whether the scenes in the database are all the scenes there are: synced, not a partial
+    /// copy of a peer, and not a node that syncs other types only.
+    pub fn holds_every_scene(&self) -> bool {
+        self.settings.syncs_scenes
+            && self.sync.is_type_ready("scene")
+            && !self.sync.is_unsynced_copy()
     }
 
     pub fn challenge(&self) -> String {
@@ -833,6 +865,10 @@ fn content_routes(state: &SharedState, max_deploy_body: usize) -> Router<SharedS
         .route(
             "/entities/active/collections/{collectionUrn}",
             get(active_entities::get_entities_by_collection),
+        )
+        .route(
+            "/entities/active/scenes",
+            get(active_entities::get_active_scenes),
         )
         .route(
             "/entities/active",

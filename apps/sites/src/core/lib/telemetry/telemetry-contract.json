@@ -11,6 +11,168 @@
     }
   },
   "events": {
+    "Click": {
+      "loose": false,
+      "props": {
+        "card": {
+          "kind": "string",
+          "optional": true
+        },
+        "click_id": {
+          "kind": "string",
+          "optional": true
+        },
+        "clicked_at": {
+          "kind": "number",
+          "optional": true
+        },
+        "download_target": {
+          "kind": "enum-string",
+          "values": [
+            "app_store",
+            "creator_hub",
+            "desktop_installer",
+            "epic",
+            "google_play"
+          ],
+          "optional": true
+        },
+        "event": {
+          "kind": "enum-string",
+          "values": [
+            "Download"
+          ],
+          "optional": true
+        },
+        "mac_arch": {
+          "kind": "enum-string",
+          "values": [
+            "apple_silicon",
+            "intel",
+            "unknown"
+          ],
+          "optional": true
+        },
+        "os": {
+          "kind": "enum-string",
+          "values": [
+            "Android",
+            "Windows",
+            "iOS",
+            "macOS"
+          ],
+          "optional": true
+        },
+        "place": {
+          "kind": "enum-string",
+          "values": [
+            "Creator Hub Success Footer",
+            "Creators Blog",
+            "Creators Connect",
+            "Creators Create",
+            "Creators Faqs",
+            "Creators Hero",
+            "Creators Learn",
+            "Creators Live Scenes",
+            "Creators Why",
+            "Download",
+            "Landing Catch The Vibe",
+            "Landing Come Hang Out",
+            "Landing Explore",
+            "Landing Hero",
+            "Landing Weekly Rituals",
+            "come-hang-out",
+            "come-hang-out-platform-switch",
+            "download-page",
+            "landing-hero-epic",
+            "landing-hero-platform-switch"
+          ],
+          "optional": false
+        },
+        "section": {
+          "kind": "string",
+          "optional": true
+        },
+        "tab": {
+          "kind": "string",
+          "optional": true
+        },
+        "title": {
+          "kind": "string",
+          "optional": true
+        },
+        "track_called_at": {
+          "kind": "number",
+          "optional": false
+        },
+        "track_deferred": {
+          "kind": "boolean",
+          "optional": false
+        },
+        "track_delivered_at": {
+          "kind": "number",
+          "optional": false
+        },
+        "utm_campaign": {
+          "kind": "string",
+          "optional": true
+        },
+        "utm_content": {
+          "kind": "string",
+          "optional": true
+        },
+        "utm_medium": {
+          "kind": "string",
+          "optional": true
+        },
+        "utm_org": {
+          "kind": "string",
+          "optional": true
+        },
+        "utm_source": {
+          "kind": "string",
+          "optional": true
+        },
+        "utm_term": {
+          "kind": "string",
+          "optional": true
+        }
+      }
+    },
+    "Section Viewed": {
+      "loose": false,
+      "props": {
+        "mobile": {
+          "kind": "boolean",
+          "optional": false
+        },
+        "section_viewed": {
+          "kind": "enum-string",
+          "values": [
+            "Creators Blog",
+            "Creators Connect",
+            "Creators Create",
+            "Creators Faqs",
+            "Creators Learn",
+            "Creators Live Scenes",
+            "Creators Why"
+          ],
+          "optional": false
+        },
+        "track_called_at": {
+          "kind": "number",
+          "optional": false
+        },
+        "track_deferred": {
+          "kind": "boolean",
+          "optional": false
+        },
+        "track_delivered_at": {
+          "kind": "number",
+          "optional": false
+        }
+      }
+    },
     "bd_activity_opened": {
       "loose": false,
       "props": {
@@ -2989,82 +3151,6 @@
         }
       }
     },
-    "lp_community_created": {
-      "loose": false,
-      "props": {
-        "community_id": {
-          "kind": "string",
-          "optional": true
-        },
-        "stub": {
-          "kind": "unknown",
-          "optional": false
-        }
-      }
-    },
-    "lp_community_gate_viewed": {
-      "loose": false,
-      "props": {}
-    },
-    "lp_community_review_reached": {
-      "loose": false,
-      "props": {
-        "places": {
-          "kind": "number",
-          "optional": false
-        },
-        "privacy": {
-          "kind": "enum-string",
-          "values": [
-            "private",
-            "public"
-          ],
-          "optional": false
-        },
-        "visibility": {
-          "kind": "enum-string",
-          "values": [
-            "all",
-            "unlisted"
-          ],
-          "optional": false
-        }
-      }
-    },
-    "lp_community_started": {
-      "loose": false,
-      "props": {}
-    },
-    "lp_community_submit_attempted": {
-      "loose": false,
-      "props": {
-        "privacy": {
-          "kind": "enum-string",
-          "values": [
-            "private",
-            "public"
-          ],
-          "optional": false
-        },
-        "visibility": {
-          "kind": "enum-string",
-          "values": [
-            "all",
-            "unlisted"
-          ],
-          "optional": false
-        }
-      }
-    },
-    "lp_community_submit_failed": {
-      "loose": false,
-      "props": {
-        "error": {
-          "kind": "string",
-          "optional": true
-        }
-      }
-    },
     "lp_creatorhub_docs_clicked": {
       "loose": false,
       "props": {}
@@ -3304,19 +3390,6 @@
         },
         "source": {
           "kind": "string",
-          "optional": false
-        }
-      }
-    },
-    "lp_invite_rewards_viewed": {
-      "loose": false,
-      "props": {
-        "accepted": {
-          "kind": "number",
-          "optional": false
-        },
-        "current_tier": {
-          "kind": "number",
           "optional": false
         }
       }

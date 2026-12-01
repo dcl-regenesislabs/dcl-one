@@ -4,6 +4,7 @@
 // of the relay uses (relayStart below). The engine's own glue is never loaded here.
 import initSceneRuntime, * as sceneRuntimeExports from "./pkg-scene/dcl_scene_wasm.js";
 import { relayCopyWasm } from "./relay_copy.js";
+import { sandboxPolicyInForce } from "./sandbox_policy.js";
 import { createSceneFetch } from "./scene_fetch.js";
 
 // The capability the trusted super-user scene is given below. Captured before the scrub so the
@@ -15,7 +16,12 @@ const workerPostMessage = self.postMessage.bind(self);
 const workerClose = self.close.bind(self);
 // The node's routing map, given by INIT_WORKER before scene code exists; null until then.
 let sceneRoutes = null;
-self.fetch = createSceneFetch(self.fetch.bind(self), () => sceneRoutes);
+const nativeFetch = self.fetch.bind(self);
+// Remove the native fetch, WebTransport and font APIs before installing the scene fetch.
+for (const name of ["fetch", "WebTransport", "FontFace", "fonts"]) {
+  deleteFromPrototypeChain(self, name);
+}
+self.fetch = createSceneFetch(nativeFetch, () => sceneRoutes);
 // Stack traces are only ever formatted the default way: scene code can't install a formatter.
 Object.defineProperty(Error, "prepareStackTrace", {
   get: () => undefined,
@@ -90,10 +96,7 @@ const allowListES2020 = [
 // the global and go with a plain delete; attributes like navigator.storage live on a prototype, and
 // deleting them off the instance silently succeeds without removing anything.
 function deleteFromPrototypeChain(obj, name) {
-  for (let o = obj; o != null; o = Object.getPrototypeOf(o)) {
-    if (Object.prototype.hasOwnProperty.call(o, name)) return delete o[name];
-  }
-  return false;
+  for (let o = obj; o != null; o = Object.getPrototypeOf(o)) delete o[name];
 }
 
 const jsContext = Object.create(null);
@@ -439,6 +442,22 @@ function tearDown() {
 const relayAtomicsStore = Atomics.store;
 const relayAtomicsLoad = Atomics.load;
 const relayAtomicsWait = Atomics.wait;
+// Waiting for the engine's send (crates/dcl_wasm/src/relay_wake.rs, `RelayWake`): the view of the
+// wake word is a view of engine memory, so it only ever goes to these captured functions.
+const relayWaitAsync = Atomics.waitAsync;
+const relayThen = Function.prototype.call.bind(Promise.prototype.then);
+const relayDefineProperty = Object.defineProperty;
+// Calls `f` once the wait's promise settles. `then`, even captured, reads the promise's
+// `constructor` and that constructor's `Symbol.species`, both of which scene code can redefine on
+// `Promise.prototype` and `Promise`: a getter that throws, or a constructor that never calls back,
+// would stop the relay for good. The promise gets its own `constructor`, undefined, so `then`
+// reads neither and chains with the built-in Promise. The descriptor has no prototype, so a
+// `get` or `set` scene code put on Object.prototype can't make it invalid.
+const relayOnSettled = (promise, f) => {
+  relayDefineProperty(promise, "constructor", { __proto__: null, value: undefined });
+  relayThen(promise, f);
+};
+const RelayInt32Array = Int32Array;
 const relaySetTimeout = setTimeout;
 const relayPostTask = self.scheduler?.postTask?.bind(self.scheduler);
 const relayLog = {
@@ -559,6 +578,11 @@ async function relayStart(compiledModule, sharedMemory, sceneModule) {
   if (!got) throw new Error("no scene in the relay queue");
   // from the engine's side, not the scene runtime's
   sceneId = BigInt.asUintN(64, enter(() => relay.relay_scene_id()));
+  // the word the engine bumps when it sends this scene something; undefined: the relay polls on a
+  // 1 ms sleep
+  // an i32 without the glue: as unsigned, for an address past 2 GiB
+  const wakePtr = enter(() => relay.relay_wake_ptr()) >>> 0;
+  const wakeView = wakePtr ? new RelayInt32Array(sharedMemory.buffer, wakePtr, 1) : undefined;
 
   let done = false;
   let finishRequested = false;
@@ -585,14 +609,26 @@ async function relayStart(compiledModule, sharedMemory, sceneModule) {
   // prototype, so reading its members can't reach anything scene code defined.
   const sleep = (ms, f) =>
     relayPostTask ? relayPostTask(f, { __proto__: null, delay: ms }) : relaySetTimeout(f, ms);
+  // idle wait for the engine's send: at most the poll's 1 ms, so what wakes no one (global updates,
+  // the kill flag, the scene's own replies) is still seen within a poll interval
+  const RELAY_IDLE_MS = 1;
+  // a wait that failed to start has been logged
+  let waitFailed = false;
   const step = () => {
     if (done) return;
     let killed = 0;
     let moved = 0;
+    let wake = 0;
+    let seen = 0;
     try {
       enter(() => {
         killed = relay.relay_killed();
-        if (!killed) moved = relay.relay_pump();
+        if (!killed) {
+          wake = wakeView ? relay.relay_wake_mode() : 0;
+          // before the pump: a send after this changes the word, so the wait below can't miss it
+          if (wake) seen = relayAtomicsLoad(wakeView, 0);
+          moved = relay.relay_pump();
+        }
       });
       if (checkFailure()) killed = 1;
     } catch (e) {
@@ -612,7 +648,27 @@ async function relayStart(compiledModule, sharedMemory, sceneModule) {
       }
       return;
     }
-    sleep(moved ? 0 : 1, step);
+    if (moved || !wake) {
+      sleep(moved ? 0 : 1, step);
+      return;
+    }
+    // outside A (IN_RUST clear), so the engine may terminate the worker during the wait
+    try {
+      const waited = relayWaitAsync(wakeView, 0, seen, RELAY_IDLE_MS);
+      if (waited.async) relayOnSettled(waited.value, step);
+      // "not-equal": the engine sent something since the load
+      else sleep(0, step);
+    } catch (e) {
+      // Nothing scheduled the next step, so without this the relay would stop and its scene
+      // with it, silently. The step sleeps the poll's 1 ms instead, as a relay the engine does
+      // not wake; the next step tries the wait again. Logged once: a wait that fails, fails
+      // every millisecond.
+      if (!waitFailed) {
+        waitFailed = true;
+        relayLog.error(`[Relay] scene ${sceneId}: waiting for the engine's send failed; polling`, e);
+      }
+      sleep(1, step);
+    }
   };
   step();
 }
@@ -655,6 +711,14 @@ self.onmessage = async (event) => {
       return;
     }
 
+    const policyInForce = await sandboxPolicyInForce();
+    if (!policyInForce && event.data.payload.retryIfPolicyMissing) {
+      // Let the host replace this worker before it takes a scene from the relay queue.
+      postToEngine({ type: "POLICY_RETRY" });
+      workerClose();
+      return;
+    }
+
     try {
       setPhase("relay start");
       await relayStart(compiledModule, sharedMemory, event.data.payload.sceneModule);
@@ -687,6 +751,12 @@ self.onmessage = async (event) => {
 
       // self.close();
     });
+
+    if (!policyInForce) {
+      postToEngine({ type: "POLICY_MISSING" });
+      tearDown();
+      return;
+    }
 
     try {
       setPhase("scene construction");

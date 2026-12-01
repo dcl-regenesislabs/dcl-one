@@ -19,6 +19,7 @@ import { shellResponse } from '@explorer-core/lib/shellReply'
 import type { ShellShop, ShellShopWallet } from './shop/purchase'
 import type { ShellDonate } from './donate/donation'
 import type { ShellGift } from './gift/gifting'
+import type { ShellTopUp } from './credits/topUp'
 
 // Runs the web shell on Sites' /play page: mounts the app document (/play/app.html) in an iframe of its
 // own process, answers its identity/sign requests, and registers the service worker that gives the
@@ -135,21 +136,56 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
 
   // The in-world Shop's purchases (shop/purchase), loaded on the app's first shop.* request: this page
   // holds the login and the wallet, shows the buyer the purchase dialog over the app and signs.
-  // Shop, Donate and Gift share the one dialog over the app: each refuses as busy while another's is up.
+  // Shop, Donate, Gift and Buy Credits share the one dialog over the app: each refuses as busy while another's is up.
   let loadedShop: ShellShop | null = null
   let loadedDonate: ShellDonate | null = null
   let loadedGift: ShellGift | null = null
+  let loadedCredits: ShellTopUp | null = null
   const shopWallet = loadOnce(async () => (await options.shopWallet?.()) ?? null)
+  // Buy Credits (shell/credits), loaded on the app's first credits.* request and with the Shop, whose purchase
+  // dialog opens it. It signs the pack order with the login alone: no wallet.
+  const shellCredits: () => Promise<ShellTopUp> = loadOnce(() =>
+    Promise.all([import('./credits/topUp'), import('./credits/overlay')]).then(([topUp, overlay]) => {
+      loadedCredits = topUp.createShellTopUp({
+        login: currentLogin,
+        ui: overlay.createTopUpOverlay(() => frame?.focus()),
+        post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
+        openPayment: () => {
+          const tab = window.open('', '_blank')
+          return {
+            go: (url) => {
+              if (!tab || tab.closed) return
+              // The payment page gets no handle on this page.
+              tab.opener = null
+              tab.location.replace(url)
+            },
+            close: () => tab?.close()
+          }
+        },
+        otherDialogOpen: () => loadedShop?.dialogOpen() === true || loadedDonate?.dialogOpen() === true || loadedGift?.dialogOpen() === true
+      })
+      return loadedCredits
+    })
+  )
+  // The Credits balance before the Shop's code is loaded (the lobby asks as it shows, at every start): read without
+  // the purchase code, its dialog or the wallet (shop/balance). Nobody and a guest have none, and load nothing.
+  const balanceRead = loadOnce(() => import('./shop/balance'))
+  async function balanceBeforeShop(): Promise<unknown> {
+    const login = currentLogin()
+    if (!login || login.guest) return null
+    return (await balanceRead()).readShellBalance(currentLogin)
+  }
   const shellShop: () => Promise<ShellShop> = loadOnce(() =>
-    Promise.all([import('./shop/purchase'), import('./shop/overlay'), shopWallet()]).then(([purchase, overlay, wallet]) => {
+    Promise.all([import('./shop/purchase'), import('./shop/overlay'), shopWallet(), shellCredits()]).then(([purchase, overlay, wallet]) => {
       loadedShop = purchase.createShellShop({
         login: currentLogin,
         wallet,
         ui: overlay.createShopOverlay(() => frame?.focus()),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
         openExternal: (url) => void window.open(url, '_blank', 'noopener'),
+        buyCredits: () => loadedCredits?.open() === true,
         signIn: () => leave(() => location.assign(authLoginUrl(authReturnUrl(entryUrl)))),
-        otherDialogOpen: () => loadedDonate?.dialogOpen() === true || loadedGift?.dialogOpen() === true
+        otherDialogOpen: () => loadedDonate?.dialogOpen() === true || loadedGift?.dialogOpen() === true || loadedCredits?.dialogOpen() === true
       })
       return loadedShop
     })
@@ -163,7 +199,7 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
         ui: overlay.createDonateOverlay(() => frame?.focus()),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
         openExternal: (url) => void window.open(url, '_blank', 'noopener'),
-        otherDialogOpen: () => loadedShop?.dialogOpen() === true || loadedGift?.dialogOpen() === true
+        otherDialogOpen: () => loadedShop?.dialogOpen() === true || loadedGift?.dialogOpen() === true || loadedCredits?.dialogOpen() === true
       })
       return loadedDonate
     })
@@ -177,7 +213,7 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
         ui: overlay.createGiftOverlay(() => frame?.focus()),
         post: (event) => frame?.contentWindow?.postMessage(event, location.origin),
         openExternal: (url) => void window.open(url, '_blank', 'noopener'),
-        otherDialogOpen: () => loadedShop?.dialogOpen() === true || loadedDonate?.dialogOpen() === true
+        otherDialogOpen: () => loadedShop?.dialogOpen() === true || loadedDonate?.dialogOpen() === true || loadedCredits?.dialogOpen() === true
       })
       return loadedGift
     })
@@ -208,13 +244,17 @@ export function mountPlayShell(options: PlayShellOptions = {}): void {
       case 'bevy-shell:request': {
         const method = typeof m.method === 'string' ? m.method : ''
         const response = await shellResponse(m.id, async () =>
-          method.startsWith('shop.')
+          method === 'shop.balance' && loadedShop == null
+            ? balanceBeforeShop()
+            : method.startsWith('shop.')
             ? (await shellShop()).request(method, m.params)
             : method.startsWith('donate.')
               ? (await shellDonate()).request(method, m.params)
               : method.startsWith('gift.')
                 ? (await shellGift()).request(method, m.params)
-                : request(m.method, m.params)
+                : method.startsWith('credits.')
+                  ? (await shellCredits()).request(method, m.params)
+                  : request(m.method, m.params)
         )
         f.contentWindow?.postMessage(response, location.origin)
         break

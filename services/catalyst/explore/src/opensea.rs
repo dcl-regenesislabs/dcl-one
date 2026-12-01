@@ -9,7 +9,7 @@
 //!
 //! Resolution, in the old order: this node's own data first (the node
 //! script read the squid `nft` table; v2 has no squid, so a LAND or Estate
-//! token answers from the mirrored tile grid, as `/api/v2/contracts/.../
+//! token answers from the built tile grid, as `/api/v2/contracts/.../
 //! tokens/...` does, and a collections-v2 item token from the `shop.items`
 //! mirror), then CryptoKitties' API for its contract, then the chain:
 //! `tokenURI(id)` (ERC-721) or `uri(id)` with `{id}` substituted (ERC-1155)
@@ -322,7 +322,10 @@ pub fn decode_abi_string(hex_result: Option<&str>) -> Option<String> {
         let end = at.checked_add(32)?;
         let w = raw.get(at..end)?;
         let v = U256::from_be_slice(w);
-        (v.bit_len() <= 48).then(|| v.to::<u64>() as usize)
+        if v.bit_len() > 48 {
+            return None;
+        }
+        usize::try_from(v.to::<u64>()).ok()
     };
     let off = word(0)?;
     let len = word(off).unwrap_or(0);
@@ -746,7 +749,7 @@ pub async fn answer(state: &Shared, req: &NftRequest, now: NaiveDateTime) -> Res
         return json_response(StatusCode::NOT_FOUND, body);
     }
     let lock = state.opensea.locks.claim(&key);
-    let response = async {
+    async {
         let _guard = lock.lock().await;
         if let Ok(Some(c)) = read_cache(&state.pool, req).await
             && c.resolved_at >= fresh_after
@@ -793,8 +796,7 @@ pub async fn answer(state: &Shared, req: &NftRequest, now: NaiveDateTime) -> Res
             },
         }
     }
-    .await;
-    response
+    .await
 }
 
 async fn get_nft(

@@ -44,12 +44,33 @@ const MEM_CACHE_BYTES: usize = 64 << 20;
 /// A bundle is tens of MB at most; anything past this is not a bundle.
 pub const BODY_CAP: usize = 256 << 20;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(120);
+/// Upstream reads in flight at once. Each buffers a whole object before it
+/// lands in the file cache, and every uncached key is a read of its own, so
+/// a burst of distinct misses is bounded here. The slot covers the read
+/// only: a fetched body stays in memory, outside this bound, until its
+/// client has read it, as a body served from the file cache does.
+const UPSTREAM_IN_FLIGHT: usize = 16;
+/// How long a miss waits for an upstream slot before it answers 503.
+const UPSTREAM_SLOT_WAIT: Duration = Duration::from_secs(10);
+
+/// A miss that found no upstream slot within [`UPSTREAM_SLOT_WAIT`].
+#[derive(Debug)]
+struct UpstreamBusy;
+
+impl std::fmt::Display for UpstreamBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("asset-bundle CDN upstream busy")
+    }
+}
+
+impl std::error::Error for UpstreamBusy {}
 pub const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(600);
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
 pub struct Cache {
     pub store: Arc<FileCache>,
     supply: Supply<String>,
+    upstream_reads: tokio::sync::Semaphore,
 }
 
 impl Cache {
@@ -60,6 +81,7 @@ impl Cache {
             .with_context(|| format!("initializing the ab-cdn cache at {}", dir.display()))?;
         Ok(Self {
             supply: Supply::new(store.clone(), MEM_CACHE_BYTES),
+            upstream_reads: tokio::sync::Semaphore::new(UPSTREAM_IN_FLIGHT),
             store,
         })
     }
@@ -131,6 +153,12 @@ async fn fetch_upstream(state: &Shared, key: &str) -> anyhow::Result<Option<Vec<
     let url = format!("{}/{key}", state.settings.sources.ab_cdn);
     let target = state.settings.guarded_url(&url)?;
     let shown = super::mirror::shown(&url);
+    let Ok(slot) =
+        tokio::time::timeout(UPSTREAM_SLOT_WAIT, state.ab_cdn.upstream_reads.acquire()).await
+    else {
+        return Err(UpstreamBusy.into());
+    };
+    let _slot = slot.context("ab-cdn upstream limit closed")?;
     let resp = state
         .http
         .get(target)
@@ -189,6 +217,7 @@ async fn object(State(state): State<Shared>, Path(path): Path<String>) -> Respon
             resp
         }
         Ok(Served::Miss) => StatusCode::NOT_FOUND.into_response(),
+        Err(err) if err.is::<UpstreamBusy>() => super::map::busy("asset-bundle CDN busy"),
         Err(err) => {
             tracing::warn!(error = %format!("{err:#}"), key, "ab-cdn read-through failed");
             (StatusCode::BAD_GATEWAY, "asset-bundle CDN upstream failed").into_response()
@@ -251,6 +280,27 @@ mod tests {
         ] {
             assert_eq!(object_key(bad), None, "{bad:?}");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_miss_with_every_upstream_slot_taken_answers_503_without_a_request() {
+        let state = crate::api::tests_support::state_without_db().await;
+        let _taken = state
+            .ab_cdn
+            .upstream_reads
+            .acquire_many(u32::try_from(UPSTREAM_IN_FLIGHT).unwrap())
+            .await
+            .unwrap();
+        let started = tokio::time::Instant::now();
+        let resp = object(
+            State(state.clone()),
+            Path("v1/a-bundle-this-node-does-not-hold_mac".to_string()),
+        )
+        .await;
+        assert_eq!(started.elapsed(), UPSTREAM_SLOT_WAIT);
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(resp.headers()[header::RETRY_AFTER], "5");
     }
 
     #[test]

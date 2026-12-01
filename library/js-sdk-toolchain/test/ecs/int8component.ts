@@ -1,12 +1,13 @@
-import { ByteBuffer, ComponentType, Entity, IEngine } from '../../packages/@dcl/ecs/src/engine'
-import { ISchema } from '../../packages/@dcl/ecs/src/schemas/ISchema'
+import type { ByteBuffer, Entity, IEngine } from '../../packages/@dcl/ecs/src/engine'
+import { ComponentType } from '../../packages/@dcl/ecs/src/engine'
+import type { ISchema } from '../../packages/@dcl/ecs/src/schemas/ISchema'
 import { componentNumberFromName } from '../../packages/@dcl/ecs/src/components/component-number'
 import {
   createGetCrdtMessagesForLww,
   createDumpLwwFunctionFromCrdt,
   createUpdateLwwFromCrdt
 } from '../../packages/@dcl/ecs/src/engine/lww-element-set-component-definition'
-import * as components from '../../packages/@dcl/ecs/src/components'
+import type * as components from '../../packages/@dcl/ecs/src/components'
 
 export const componentName = 'int8'
 export const ID = componentNumberFromName(componentName)
@@ -52,11 +53,11 @@ export const int8Component = (engine: IEngine) => {
     },
     create: function (entity: Entity, val?: number) {
       if (data.has(entity)) throw new Error(`Entity already has component`)
-      data.set(entity, (val || 0) % 256 | 0)
+      data.set(entity, ((val || 0) % 256) | 0)
       dirtyIterator.add(entity)
     },
     createOrReplace: function (entity: Entity, val?: any) {
-      data.set(entity, (val || 0) % 256 | 0)
+      data.set(entity, ((val || 0) % 256) | 0)
       dirtyIterator.add(entity)
       lastSentData.delete(entity)
     },

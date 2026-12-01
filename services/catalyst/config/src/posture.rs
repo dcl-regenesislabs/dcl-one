@@ -14,6 +14,8 @@
 
 use std::fmt::Write as _;
 
+use catalyst_shared::network::ChainPair;
+
 use crate::config::Config;
 
 pub const ENV: &str = "NODE_POSTURE";
@@ -136,9 +138,131 @@ fn set(lookup: &Lookup, key: &str) -> Option<String> {
     lookup(key).filter(|v| !v.trim().is_empty())
 }
 
-/// The chain endpoints and contracts the mirror preset knows are mainnet's.
+/// Some mirror preset jobs and endpoints cover only mainnet.
 fn mainnet(lookup: &Lookup) -> bool {
-    lookup("ETH_NETWORK").is_none_or(|n| n.trim().is_empty() || n.trim() == "mainnet")
+    set(lookup, "ETH_NETWORK")
+        .is_none_or(|n| ChainPair::from_eth_network(&n) == Some(ChainPair::Mainnet))
+}
+
+fn sepolia(lookup: &Lookup) -> bool {
+    set(lookup, "ETH_NETWORK").and_then(|n| ChainPair::from_eth_network(&n))
+        == Some(ChainPair::Testnet)
+}
+
+#[derive(Clone, Copy)]
+struct CollectionsNetwork {
+    names: [&'static str; 2],
+    replay_start: &'static str,
+    replay_stop: &'static str,
+}
+
+const ETH_COLLECTIONS: CollectionsNetwork = CollectionsNetwork {
+    names: ["ethereum", "mainnet"],
+    replay_start: "MARKETPLACE_INDEX_START_BLOCK_ETHEREUM",
+    replay_stop: "MARKETPLACE_INDEX_STOP_BLOCK_ETHEREUM",
+};
+const MATIC_COLLECTIONS: CollectionsNetwork = CollectionsNetwork {
+    names: ["matic", "polygon"],
+    replay_start: "MARKETPLACE_INDEX_START_BLOCK_MATIC",
+    replay_stop: "MARKETPLACE_INDEX_STOP_BLOCK_MATIC",
+};
+
+fn owns_collections(raw: &str, names: [&str; 2]) -> bool {
+    raw.split(',')
+        .map(str::trim)
+        .any(|name| names.iter().any(|alias| name.eq_ignore_ascii_case(alias)))
+}
+
+fn walks_mainnet_collections(lookup: &Lookup) -> bool {
+    mainnet(lookup)
+        && lookup("MARKETPLACE_COLLECTIONS_INDEX_ENABLED")
+            .is_none_or(|value| value.trim() == "true")
+        && set(lookup, "MARKETPLACE_INDEX_CHAIN_ID_ETHEREUM")
+            .is_none_or(|value| value.trim() == "1")
+        && set(lookup, "MARKETPLACE_INDEX_CHAIN_ID_MATIC").is_none_or(|value| value.trim() == "137")
+}
+
+fn default_collections_ownership(lookup: &Lookup) -> Option<String> {
+    Some(
+        [MATIC_COLLECTIONS, ETH_COLLECTIONS]
+            .into_iter()
+            .filter(|network| can_default_to_projection(lookup, *network))
+            .map(|network| network.names[0])
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
+fn can_default_to_projection(lookup: &Lookup, network: CollectionsNetwork) -> bool {
+    walks_mainnet_collections(lookup)
+        && set(lookup, network.replay_start).is_none()
+        && set(lookup, network.replay_stop).is_none()
+}
+
+/// Whether the collections index owns `network` for the posture's mirror
+/// defaults: it walks mainnet collections unbounded on that network (no
+/// replay start or stop block, as the default ownership list requires) and
+/// `MARKETPLACE_COLLECTIONS_INDEX_OWNS` (expanded before the rows that ask)
+/// names the network. A bounded network listed explicitly keeps its mirror
+/// and source, which its bounded projection needs.
+fn collections_owned(lookup: &Lookup, network: CollectionsNetwork) -> bool {
+    can_default_to_projection(lookup, network)
+        && lookup("MARKETPLACE_COLLECTIONS_INDEX_OWNS")
+            .is_some_and(|owns| owns_collections(&owns, network.names))
+}
+
+/// Why a mainnet mirror node keeps the collections subgraphs although the
+/// collections index owns both networks: the Builder's on-chain routes
+/// (`builder/src/onchain.rs`) read them, for Builder and the web Shop's Sell
+/// page, until they read the collections index (#2806).
+pub const BUILDER_READS_COLLECTIONS: &str = "the Builder on-chain routes read it (Builder and the web \
+     Shop's Sell page) until they read the collections index (#2806)";
+
+/// The chain pair's collections subgraph, on every mirror node. A testnet
+/// chain reads its own. On mainnet it feeds the mirror of a network the
+/// collections index leaves to it, and the Builder's on-chain routes
+/// ([`BUILDER_READS_COLLECTIONS`]), so it stays set even when the index owns
+/// the network.
+fn collections_source(testnet: Option<&'static str>, mainnet_url: &'static str) -> Option<String> {
+    Some(testnet.unwrap_or(mainnet_url).into())
+}
+
+fn eth_collections_source(lookup: &Lookup) -> Option<String> {
+    let testnet = (set(lookup, "MARKETPLACE_INDEX_CHAIN_ID_ETHEREUM").as_deref()
+        == Some("11155111"))
+    .then_some("https://subgraph.decentraland.org/collections-ethereum-sepolia");
+    collections_source(
+        testnet,
+        "https://subgraph.decentraland.org/collections-ethereum-mainnet",
+    )
+}
+
+fn matic_collections_source(lookup: &Lookup) -> Option<String> {
+    let testnet = (set(lookup, "MARKETPLACE_INDEX_CHAIN_ID_MATIC").as_deref() == Some("80002"))
+        .then_some("https://subgraph.decentraland.org/collections-matic-amoy");
+    collections_source(
+        testnet,
+        "https://subgraph.decentraland.org/collections-matic-mainnet",
+    )
+}
+
+/// The collections and items mirrors run unless the collections index owns
+/// both networks, which then fills the whole catalogue itself.
+fn mirrors_default(lookup: &Lookup) -> Option<String> {
+    let owned = [ETH_COLLECTIONS, MATIC_COLLECTIONS]
+        .into_iter()
+        .all(|network| collections_owned(lookup, network));
+    Some((!owned).to_string())
+}
+
+/// Decentraland's marketplace subgraph, off mainnet: a mainnet node reads
+/// LAND and DCL NAMEs from its own indexes.
+fn marketplace_subgraph(lookup: &Lookup) -> Option<String> {
+    (!mainnet(lookup)).then(|| "https://subgraph.decentraland.org/marketplace".into())
+}
+
+fn third_party_registry_subgraph(lookup: &Lookup) -> Option<String> {
+    (!mainnet(lookup)).then(|| "https://subgraph.decentraland.org/tpr-matic-mainnet".into())
 }
 
 fn credits_manager(lookup: &Lookup) -> Option<String> {
@@ -251,6 +375,11 @@ const ROWS: &[Row] = &[
     ),
     upstream(
         "mirrors",
+        "EVENTS_FEATURE_FLAGS_URL",
+        "https://feature-flags.decentraland.org",
+    ),
+    upstream(
+        "mirrors",
         "SHOP_FEATURE_FLAGS_URL",
         "https://feature-flags.decentraland.org",
     ),
@@ -277,15 +406,9 @@ const ROWS: &[Row] = &[
     ),
     upstream(
         "mirrors",
-        "EXPLORER_MAP_SOURCE_URL",
-        "https://api.decentraland.org",
-    ),
-    upstream(
-        "mirrors",
         "WORLD_MANIFEST_UPSTREAM_URL",
         "https://places-dcf8abb.s3.amazonaws.com/WorldManifest.json",
     ),
-    mirrored("mirrors", "MARKETPLACE_MIRRORS_ENABLED"),
     upstream(
         "mirrors",
         "TRADES_SYNC_UPSTREAM_URL",
@@ -293,32 +416,91 @@ const ROWS: &[Row] = &[
     ),
     // Development only: no posture serves an order book before its first complete pass.
     same("mirrors", "TRADES_SERVE_PARTIAL", "false"),
-    upstream(
+    row(
+        "mirrors",
+        "MARKETPLACE_INDEX_CHAIN_ID_ETHEREUM",
+        From("Sepolia when ETH_NETWORK selects it", |env| {
+            sepolia(env).then(|| "11155111".into())
+        }),
+        Default("Ethereum mainnet"),
+        Default("Ethereum mainnet"),
+    ),
+    row(
+        "mirrors",
+        "MARKETPLACE_INDEX_CHAIN_ID_MATIC",
+        From("Amoy when ETH_NETWORK selects Sepolia", |env| {
+            sepolia(env).then(|| "80002".into())
+        }),
+        Default("Polygon mainnet"),
+        Default("Polygon mainnet"),
+    ),
+    row(
+        "mirrors",
+        "MARKETPLACE_COLLECTIONS_INDEX_OWNS",
+        From(
+            "Ethereum and Polygon when walking mainnet collections",
+            default_collections_ownership,
+        ),
+        Is(""),
+        Is(""),
+    ),
+    row(
         "mirrors",
         "ETH_COLLECTIONS_SUBGRAPH_URL",
-        "https://subgraph.decentraland.org/collections-ethereum-mainnet",
+        From(
+            "collections subgraph of the served ethereum chain, for its mirror and, on mainnet, the Builder on-chain routes until #2806",
+            eth_collections_source,
+        ),
+        Is(""),
+        Is(""),
     ),
-    upstream(
+    row(
         "mirrors",
         "MATIC_COLLECTIONS_SUBGRAPH_URL",
-        "https://subgraph.decentraland.org/collections-matic-mainnet",
+        From(
+            "collections subgraph of the served matic chain, for its mirror and, on mainnet, the Builder on-chain routes until #2806",
+            matic_collections_source,
+        ),
+        Is(""),
+        Is(""),
     ),
-    upstream(
+    // After the ownership and the sources it follows.
+    row(
+        "mirrors",
+        "MARKETPLACE_MIRRORS_ENABLED",
+        From(
+            "on, unless the collections index owns both networks",
+            mirrors_default,
+        ),
+        Is("false"),
+        Is("false"),
+    ),
+    row(
         "mirrors",
         "MARKETPLACE_SUBGRAPH_URL",
-        "https://subgraph.decentraland.org/marketplace",
+        From(
+            "Decentraland's marketplace subgraph off mainnet",
+            marketplace_subgraph,
+        ),
+        Is(""),
+        Is(""),
     ),
     upstream(
         "mirrors",
         "NFT_WORKER_BASE_URL",
         "https://nfts.decentraland.org",
     ),
-    // The approved third-party providers, lamb2's and the catalyst's default
-    // registry on Polygon mainnet.
-    upstream(
+    // Mirrors configured for testnet can read the Polygon registry before
+    // they have a separate mainnet RPC and a published registry index.
+    row(
         "mirrors",
         "THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL",
-        "https://subgraph.decentraland.org/tpr-matic-mainnet",
+        From(
+            "Polygon registry subgraph when ETH_NETWORK is a testnet",
+            third_party_registry_subgraph,
+        ),
+        Is(""),
+        Is(""),
     ),
     // lamb2's explorer backpack lists chain-owned tokens only; listing this
     // node's escrow grants too stays an operator's opt-in under every posture,
@@ -326,26 +508,15 @@ const ROWS: &[Row] = &[
     // with `CONTENT_ESCROW_LEASE_OWNERSHIP_ENABLED=true`.
     same("lambdas", "EXPLORER_ESCROW_GRANTS_ENABLED", "false"),
     // lamb2's `/collections/wearables` takes `collectionId`, `wearableId`
-    // and `textSearch` only: a mirror answers the same; island and journey
-    // also take this node's extended filters.
-    row(
-        "lambdas",
-        "LAMBDAS_CATALOG_EXTENSIONS_ENABLED",
-        Is("false"),
-        Is("true"),
-        Is("true"),
-    ),
-    // lamb2's LAND subgraph: parcel operators and permissions until the
-    // land-authz index is published.
-    upstream(
-        "mirrors",
-        "LAND_SUBGRAPH_URL",
-        "https://subgraph.decentraland.org/land-manager",
-    ),
+    // and `textSearch` by default; operators can opt in to extended filters.
+    same("lambdas", "LAMBDAS_CATALOG_EXTENSIONS_ENABLED", "false"),
     mirrored("indexes", "MARKETPLACE_NFT_INDEX_ENABLED"),
     mirrored("indexes", "MARKETPLACE_TRADE_EVENTS_INDEX_ENABLED"),
     mirrored("indexes", "MARKETPLACE_SALES_INDEX_ENABLED"),
     mirrored("indexes", "MARKETPLACE_COMMITTEE_INDEX_ENABLED"),
+    mirrored("indexes", "MARKETPLACE_THIRD_PARTY_REGISTRY_INDEX_ENABLED"),
+    // Account inventory and lifetime creator rankings require the factory walk.
+    mirrored("indexes", "MARKETPLACE_COLLECTIONS_INDEX_ENABLED"),
     // The MANA transfer walk stays an operator's opt-in under every posture.
     same(
         "indexes",
@@ -621,13 +792,21 @@ pub fn resolve(env: &Lookup) -> anyhow::Result<Option<(Posture, Expansion)>> {
 /// Expands `NODE_POSTURE` into this process's environment. Runs first in
 /// `main`, before any other thread exists and before clap reads the
 /// environment.
-pub fn apply_to_process_env() -> anyhow::Result<Option<Posture>> {
+///
+/// # Safety
+///
+/// No other thread may exist: it writes the process environment.
+#[allow(
+    unsafe_code,
+    reason = "the posture is applied by writing the process environment"
+)]
+pub unsafe fn apply_to_process_env() -> anyhow::Result<Option<Posture>> {
     let env = |key: &str| std::env::var_os(key).map(|v| v.to_string_lossy().into_owned());
     let Some((posture, vars)) = resolve(&env)? else {
         return Ok(None);
     };
     for (key, value) in vars {
-        // SAFETY: called from `main` before the runtime or any other thread starts.
+        // SAFETY: the caller guarantees this is the only thread.
         unsafe { std::env::set_var(key, value) };
     }
     Ok(Some(posture))
@@ -694,6 +873,105 @@ pub fn startup_line(config: &Config) -> String {
     }
 }
 
+/// The line a mainnet `serve` logs at startup about the subgraph fallbacks
+/// it still reads: each one set and why it stayed on, or that none is.
+/// The mirror posture keeps both mainnet collections subgraphs, for the
+/// mirror of a network the collections index leaves to it and for the
+/// Builder's on-chain routes; it sets no marketplace or registry subgraph and
+/// no mirror over owned networks. Anything else on was set explicitly, in the
+/// environment or the arguments. A node that does not project the mainnet
+/// catalogue (another posture, or the index off) says so rather than that the
+/// marketplace reads its own indexes. `None` off mainnet, where the subgraphs
+/// are the sources.
+pub fn subgraph_fallbacks_line(config: &Config) -> Option<String> {
+    if ChainPair::from_eth_network(&config.node.eth_network) != Some(ChainPair::Mainnet) {
+        return None;
+    }
+    let market = &config.marketplace;
+    let projects = market.marketplace_collections_index_enabled
+        && market.marketplace_index_chain_id_ethereum == 1
+        && market.marketplace_index_chain_id_matic == 137;
+    let bounded = |network: CollectionsNetwork| {
+        if network.names == ETH_COLLECTIONS.names {
+            market.marketplace_index_start_block_ethereum.is_some()
+                || market.marketplace_index_stop_block_ethereum.is_some()
+        } else {
+            market.marketplace_index_start_block_matic.is_some()
+                || market.marketplace_index_stop_block_matic.is_some()
+        }
+    };
+    // As the posture's defaults count it: a bounded network keeps its mirror.
+    let owned = |network: CollectionsNetwork| {
+        projects
+            && !bounded(network)
+            && owns_collections(&market.marketplace_collections_index_owns, network.names)
+    };
+    let upstreams = &config.market_upstreams;
+    let mut kept: Vec<String> = Vec::new();
+    for (key, url, network) in [
+        (
+            "ETH_COLLECTIONS_SUBGRAPH_URL",
+            &upstreams.eth_collections_subgraph_url,
+            ETH_COLLECTIONS,
+        ),
+        (
+            "MATIC_COLLECTIONS_SUBGRAPH_URL",
+            &upstreams.matic_collections_subgraph_url,
+            MATIC_COLLECTIONS,
+        ),
+    ] {
+        if Config::non_empty(url).is_none() {
+            continue;
+        }
+        let why = if !owned(network) && market.marketplace_mirrors_enabled {
+            format!(
+                "the collections mirror fills the {} catalogue",
+                network.names[0]
+            )
+        } else if !owned(network) {
+            format!(
+                "the collections index leaves the {} catalogue to a mirror, which is off on this \
+                 node (MARKETPLACE_MIRRORS_ENABLED=false)",
+                network.names[0]
+            )
+        } else {
+            BUILDER_READS_COLLECTIONS.to_string()
+        };
+        kept.push(format!("{key} ({why})"));
+    }
+    for (key, url) in [
+        (
+            "MARKETPLACE_SUBGRAPH_URL",
+            &upstreams.marketplace_subgraph_url,
+        ),
+        (
+            "THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL",
+            &config.validator.third_party_registry_l2_subgraph_url,
+        ),
+    ] {
+        if Config::non_empty(url).is_some() {
+            kept.push(format!("{key} (set explicitly (environment or arguments))"));
+        }
+    }
+    if market.marketplace_mirrors_enabled
+        && [ETH_COLLECTIONS, MATIC_COLLECTIONS].into_iter().all(owned)
+    {
+        kept.push(
+            "MARKETPLACE_MIRRORS_ENABLED (set explicitly (environment or arguments): the collections index owns both networks)"
+                .to_string(),
+        );
+    }
+    Some(if kept.is_empty() && projects {
+        "mainnet subgraph fallbacks: none; the marketplace reads its own indexes".to_string()
+    } else if kept.is_empty() {
+        "mainnet subgraph fallbacks: none set; the collections index is not enabled for the \
+         mainnet chain pair, so the routes that need it answer 503"
+            .to_string()
+    } else {
+        format!("mainnet subgraph fallbacks on: {}", kept.join("; "))
+    })
+}
+
 /// The combinations serve and the indexer refuse to start with. `env` is the
 /// process environment.
 pub fn check(config: &Config, env: &Lookup) -> anyhow::Result<()> {
@@ -723,7 +1001,7 @@ pub fn check(config: &Config, env: &Lookup) -> anyhow::Result<()> {
         return Ok(());
     };
     if posture == Posture::Mirror {
-        refuse_unfiltered_profiles(config)?;
+        refuse_unfiltered_profiles(config, env)?;
     }
     if posture != Posture::Mirror {
         let name = posture.name();
@@ -751,64 +1029,195 @@ pub fn check(config: &Config, env: &Lookup) -> anyhow::Result<()> {
         refuse_third_party_secrets(posture, env)?;
     }
     if posture == Posture::Mirror {
-        refuse_chain_read_third_party(config, env)?;
+        refuse_blank_nft_worker(config)?;
     }
     Ok(())
 }
 
-/// A DCL NAME world's owner is its NAME's holder, read from
-/// `MARKETPLACE_SUBGRAPH_URL`; without it no DCL NAME world has an owner. A
-/// `serve` taking world writes is refused without the reader, unless it
-/// skips the chain checks (`IGNORE_BLOCKCHAIN_ACCESS_CHECKS`), which gets the
-/// warning returned here and serves personal worlds only. The indexer takes
-/// no world writes, so only `serve` runs this.
+fn walks_catalogue(config: &Config) -> bool {
+    let market = &config.marketplace;
+    market.marketplace_nft_index_enabled
+        && ChainPair::from_eth_network(&config.node.eth_network).map(|pair| pair.chain_ids())
+            == Some((
+                market.marketplace_index_chain_id_ethereum,
+                market.marketplace_index_chain_id_matic,
+            ))
+}
+
+/// A DCL NAME world's owner is its NAME's holder. A node that walks the nft
+/// index (`MARKETPLACE_NFT_INDEX_ENABLED` for its chain pair) reads it there, so
+/// world writes need nothing more: while the index is not current, a DCL
+/// NAME world's owner writes answer 503. A node that does not reads
+/// `MARKETPLACE_SUBGRAPH_URL`; without it no DCL NAME world has an owner, so
+/// a `serve` taking world writes is refused, unless it skips the chain checks
+/// (`IGNORE_BLOCKCHAIN_ACCESS_CHECKS`), which gets the warning returned here
+/// and serves personal worlds only. The indexer takes no world writes, so
+/// only `serve` runs this.
 pub fn worlds_names_reader(config: &Config) -> anyhow::Result<Option<&'static str>> {
+    let walks = walks_catalogue(config);
     if !config.worlds.worlds_writes_enabled
+        || walks
         || Config::non_empty(&config.market_upstreams.marketplace_subgraph_url).is_some()
     {
         return Ok(None);
     }
     if !config.validator.ignore_blockchain_access_checks {
         anyhow::bail!(
-            "WORLDS_WRITES_ENABLED=true needs MARKETPLACE_SUBGRAPH_URL, the DCL NAME holder reader: \
-             set it, or IGNORE_BLOCKCHAIN_ACCESS_CHECKS=true on a node without chain access"
+            "WORLDS_WRITES_ENABLED=true needs a DCL NAME holder reader: the nft index \
+             (MARKETPLACE_NFT_INDEX_ENABLED=true for the configured chain pair) or MARKETPLACE_SUBGRAPH_URL. Set one, or \
+             IGNORE_BLOCKCHAIN_ACCESS_CHECKS=true on a node without chain access"
         );
     }
     Ok(Some(
-        "MARKETPLACE_SUBGRAPH_URL is unset: DCL NAME worlds have no owner here, only personal worlds take owner writes",
+        "neither the nft index nor MARKETPLACE_SUBGRAPH_URL reads DCL NAMEs here: DCL NAME worlds have no owner, only personal worlds take owner writes",
     ))
 }
 
-/// A mirror replaces a Catalyst whose lambdas always check the profiles'
-/// items and names against their owner: the collections and marketplace
-/// subgraphs the posture names may not be blanked (an island, with no
-/// ownership source, serves the items as deployed).
-fn refuse_unfiltered_profiles(config: &Config) -> anyhow::Result<()> {
+/// Wearable and emote ownership is read from the nft index alone, which a
+/// node walks with `MARKETPLACE_NFT_INDEX_ENABLED` for its catalogue pair. A node that
+/// names a collections subgraph and does not walk the index gets the
+/// warning returned here: the subgraph checks no ownership.
+pub fn unchecked_profile_items(config: &Config) -> Option<&'static str> {
+    let walks = walks_catalogue(config);
     let upstreams = &config.market_upstreams;
-    let blank: Vec<&str> = [
+    let subgraph = Config::non_empty(&upstreams.eth_collections_subgraph_url).is_some()
+        || Config::non_empty(&upstreams.matic_collections_subgraph_url).is_some();
+    (subgraph && !walks).then_some(
+        "a collections subgraph URL is set, but this node does not walk the nft index \
+         (MARKETPLACE_NFT_INDEX_ENABLED off, or ETH_NETWORK and the chain pair disagree): the subgraphs check \
+         no ownership, so profiles and outfits are served as deployed and the owned wearable and \
+         emote routes answer the nft-index unavailable envelope",
+    )
+}
+
+/// A walking mirror checks wearables, emotes and DCL NAMEs against the
+/// catalogue for its chain pair. A testnet mirror without a walk checks
+/// names through the configured graph and serves items as deployed.
+fn refuse_unfiltered_profiles(config: &Config, env: &Lookup) -> anyhow::Result<()> {
+    if !walks_catalogue(config)
+        && ChainPair::from_eth_network(&config.node.eth_network) != Some(ChainPair::Mainnet)
+    {
+        if Config::non_empty(&config.market_upstreams.marketplace_subgraph_url).is_none() {
+            anyhow::bail!(
+                "{ENV}=mirror off mainnet checks every profile's names against their owner through \
+                 the marketplace subgraph, but MARKETPLACE_SUBGRAPH_URL is empty: unset it to read \
+                 Decentraland's subgraph"
+            );
+        }
+        return Ok(());
+    }
+    if !config.marketplace.marketplace_nft_index_enabled {
+        anyhow::bail!(
+            "{ENV}=mirror checks every profile's wearables, emotes and names against the nft index, \
+             but MARKETPLACE_NFT_INDEX_ENABLED is off: unset it to walk the index"
+        );
+    }
+    let market = &config.marketplace;
+    let projects = market.marketplace_collections_index_enabled
+        && ChainPair::from_eth_network(&config.node.eth_network) == Some(ChainPair::Mainnet)
+        && market.marketplace_index_chain_id_ethereum == 1
+        && market.marketplace_index_chain_id_matic == 137;
+    let upstreams = &config.market_upstreams;
+    for (key, url, network, bounded) in [
         (
             "ETH_COLLECTIONS_SUBGRAPH_URL",
             &upstreams.eth_collections_subgraph_url,
+            ETH_COLLECTIONS,
+            market.marketplace_index_start_block_ethereum.is_some()
+                || market.marketplace_index_stop_block_ethereum.is_some(),
         ),
         (
             "MATIC_COLLECTIONS_SUBGRAPH_URL",
             &upstreams.matic_collections_subgraph_url,
+            MATIC_COLLECTIONS,
+            market.marketplace_index_start_block_matic.is_some()
+                || market.marketplace_index_stop_block_matic.is_some(),
         ),
-        (
-            "MARKETPLACE_SUBGRAPH_URL",
-            &upstreams.marketplace_subgraph_url,
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| Config::non_empty(value).is_none().then_some(key))
-    .collect();
-    if !blank.is_empty() {
+    ] {
+        let owns =
+            projects && owns_collections(&market.marketplace_collections_index_owns, network.names);
+        let has_url = Config::non_empty(url).is_some();
+        if owns && bounded && !(market.marketplace_mirrors_enabled && has_url) {
+            let [name, _] = network.names;
+            let (start, stop) = (network.replay_start, network.replay_stop);
+            anyhow::bail!(
+                "{ENV}=mirror cannot rely on a bounded {name} projection without a mirror. \
+                 Remove the {start} or {stop} override, or remove {name} from \
+                 MARKETPLACE_COLLECTIONS_INDEX_OWNS, enable MARKETPLACE_MIRRORS_ENABLED and set {key}"
+            );
+        }
+        // The posture expanded from the environment's ownership: a network it
+        // took as owned got no mirror (on mainnet its source stays set, for the
+        // Builder routes). A command-line override that hands the network back
+        // leaves it with no catalogue writer unless the effective settings
+        // give it a mirror and a source.
+        let assumed_owned = walks_mainnet_collections(env)
+            && env("MARKETPLACE_COLLECTIONS_INDEX_OWNS")
+                .or_else(|| default_collections_ownership(env))
+                .is_some_and(|owns| owns_collections(&owns, network.names));
+        if assumed_owned && !owns && !(market.marketplace_mirrors_enabled && has_url) {
+            let [name, _] = network.names;
+            anyhow::bail!(
+                "{ENV}=mirror expanded from an environment in which the collections index owns \
+                 {name}, so it left {name}'s mirror off, but the arguments hand {name} back \
+                 (MARKETPLACE_COLLECTIONS_INDEX_OWNS or MARKETPLACE_COLLECTIONS_INDEX_ENABLED on \
+                 the command line): nothing would fill its catalogue. Set them in the environment \
+                 instead, or also pass MARKETPLACE_MIRRORS_ENABLED=true (and {key} if it is blank)"
+            );
+        }
+        if market.marketplace_mirrors_enabled && !owns && !has_url {
+            anyhow::bail!(
+                "{ENV}=mirror walks the nft index over the contracts its collections mirror finds, \
+                 but {key} is empty: that network's mirror has nothing to read and its ownership \
+                 never publishes. Unset it to read Decentraland's subgraph, or set \
+                 MARKETPLACE_MIRRORS_ENABLED=false on a node whose catalogue another node fills"
+            );
+        }
+    }
+    // The list a mirror derives from its own endpoints, or the explicit
+    // one; a `_FILE` is read after this check, and
+    // [`refuse_unwalkable_polygon`] checks what it held.
+    let from_file = env("TRADE_RPC_URLS_FILE").is_some_and(|v| !v.trim().is_empty());
+    if let Some(raw) = config.marketplace.trade_rpc_urls.as_deref()
+        && !from_file
+        && config.marketplace.marketplace_index_chain_id_matic == 137
+        && !names_chain(raw, 137)
+    {
         anyhow::bail!(
-            "{ENV}=mirror checks every profile's wearables, emotes and names against their owner, \
-             but {} {} empty: unset {} to read Decentraland's subgraphs",
-            blank.join(", "),
-            if blank.len() == 1 { "is" } else { "are" },
-            if blank.len() == 1 { "it" } else { "them" },
+            "{ENV}=mirror walks the nft index on chains 1 and 137, but TRADE_RPC_URLS names no \
+             137= endpoint: add one, or unset it to use RPC_ENDPOINT_POLYGON"
+        );
+    }
+    Ok(())
+}
+
+/// Whether the list binds an endpoint to this chain.
+fn names_chain(raw: &str, expected: u64) -> bool {
+    raw.split(',').any(|entry| {
+        entry.split_once('=').is_some_and(|(chain, url)| {
+            chain.trim().parse::<u64>() == Ok(expected) && !url.trim().is_empty()
+        })
+    })
+}
+
+/// Check the resolved endpoints after secret files and network defaults
+/// have been read. The Amoy walk also accepts the node's Polygon endpoint.
+fn refuse_unwalkable_polygon(config: &Config) -> anyhow::Result<()> {
+    if !walks_catalogue(config) {
+        return Ok(());
+    }
+    let raw = config.marketplace.trade_rpc_urls.as_deref().unwrap_or("");
+    if config.marketplace.marketplace_index_chain_id_matic == 80002 {
+        anyhow::ensure!(
+            names_chain(raw, 80002)
+                || Config::non_empty(&config.economy.rpc_endpoint_polygon).is_some(),
+            "{ENV}=mirror needs an Amoy endpoint in TRADE_RPC_URLS or RPC_ENDPOINT_POLYGON"
+        );
+    } else if !names_chain(raw, 137) {
+        anyhow::bail!(
+            "{ENV}=mirror walks the nft index on chains 1 and 137, but the TRADE_RPC_URLS it read \
+             (TRADE_RPC_URLS_FILE included) names no 137= endpoint: add one, or unset both to use \
+             RPC_ENDPOINT_POLYGON"
         );
     }
     Ok(())
@@ -817,8 +1226,16 @@ fn refuse_unfiltered_profiles(config: &Config) -> anyhow::Result<()> {
 /// The follower switches, in table order: the keys island and journey
 /// refuse switched on.
 pub fn followers() -> impl Iterator<Item = &'static str> {
-    ROWS.iter().filter(|row| follows(row)).map(|row| row.key)
+    ROWS.iter()
+        .filter(|row| follows(row))
+        .map(|row| row.key)
+        .chain(COMPUTED_FOLLOWERS.iter().copied())
 }
+
+/// Follower switches whose mirror value is computed (on unless something
+/// else fills their data) rather than a plain `true`: island and journey
+/// refuse them switched on all the same.
+const COMPUTED_FOLLOWERS: &[&str] = &["MARKETPLACE_MIRRORS_ENABLED"];
 
 /// A follower switch: on under mirror, off under island and journey.
 fn follows(row: &Row) -> bool {
@@ -845,6 +1262,7 @@ fn refuse_followers(posture: Posture, env: &Lookup) -> anyhow::Result<()> {
         .iter()
         .filter(|row| follows(row))
         .map(|row| row.key)
+        .chain(COMPUTED_FOLLOWERS.iter().copied())
         .chain(["MARKETPLACE_MANA_TRANSFERS_INDEX_ENABLED"])
         .filter(|key| env(key).is_some_and(|v| switched_on(&v)))
         .collect();
@@ -867,43 +1285,12 @@ fn refuse_followers(posture: Posture, env: &Lookup) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A mirror serves the public third-party routes, which lamb2 answers from
-/// the registry subgraph and the NFT worker: without
-/// `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL` every route lists no provider, and
-/// without `NFT_WORKER_BASE_URL` the chain path leaves an open mapping's
-/// tokens out, so a mirror may blank neither. A registry URL held in its
-/// `_FILE` is read after this check, so `refuse_blank_registry_file` checks it.
-fn refuse_chain_read_third_party(config: &Config, env: &Lookup) -> anyhow::Result<()> {
-    if set(env, REGISTRY_FILE).is_none()
-        && Config::non_empty(&config.validator.third_party_registry_l2_subgraph_url).is_none()
-    {
-        anyhow::bail!(
-            "{ENV}=mirror lists the approved third-party providers from the registry subgraph, \
-             as lamb2 does, but {REGISTRY} is empty: unset it to read Decentraland's registry"
-        );
-    }
+/// A mirror needs the NFT worker to include tokens from open mappings.
+fn refuse_blank_nft_worker(config: &Config) -> anyhow::Result<()> {
     if Config::non_empty(&config.market_upstreams.nft_worker_base_url).is_none() {
         anyhow::bail!(
             "{ENV}=mirror answers the third-party wearables from the NFT worker, as lamb2 does, \
              but NFT_WORKER_BASE_URL is empty: unset it to read Decentraland's worker"
-        );
-    }
-    Ok(())
-}
-
-/// The third-party registry a mirror may not blank, and the credential file
-/// that may hold it.
-const REGISTRY: &str = "THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL";
-const REGISTRY_FILE: &str = "THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL_FILE";
-
-/// The mirror's registry check once the secret files are read: a
-/// `THIRD_PARTY_REGISTRY_L2_SUBGRAPH_URL_FILE` with no URL in it.
-fn refuse_blank_registry_file(config: &Config) -> anyhow::Result<()> {
-    if Config::non_empty(&config.validator.third_party_registry_l2_subgraph_url).is_none() {
-        anyhow::bail!(
-            "{ENV}=mirror lists the approved third-party providers from the registry subgraph, \
-             as lamb2 does, but {REGISTRY_FILE} holds no URL: put the registry URL in it, or \
-             unset it and {REGISTRY} to read Decentraland's registry"
         );
     }
     Ok(())
@@ -924,8 +1311,10 @@ pub const ANY_HOST: &[(&str, &str)] = &[
     ("MARKETPLACE_BASE_URL", LINK),
     ("NOTIFICATIONS_SERVICE_BASE_URL", LINK),
     ("SHOP_BASE_URL", LINK),
+    ("SHOP_EMAIL_ASSETS_URL", LINK),
     ("SHOP_ITEM_BASE_URL", LINK),
     ("EVENTS_BASE_URL", LINK),
+    ("EVENTS_SITE_URL", LINK),
     ("JUMP_IN_SITE_URL", LINK),
     ("PLACES_BASE_URL", LINK),
     ("CREDITS_CHECKOUT_CANCEL_URL", LINK),
@@ -1111,8 +1500,7 @@ fn outside_host(posture: Posture, key: &str, host: &str) -> anyhow::Error {
 }
 
 /// The same refusal over the secrets, once their `<NAME>_FILE`s are read: an
-/// RPC endpoint or token URL held in a credential file. A mirror instead
-/// checks the third-party registry its `_FILE` may hold.
+/// RPC endpoint or token URL held in a credential file.
 pub fn refuse_remote_secrets(config: &mut Config) -> anyhow::Result<()> {
     let Some(posture) = config
         .node
@@ -1123,7 +1511,7 @@ pub fn refuse_remote_secrets(config: &mut Config) -> anyhow::Result<()> {
         return Ok(());
     };
     if posture == Posture::Mirror {
-        return refuse_blank_registry_file(config);
+        return refuse_unwalkable_polygon(config);
     }
     let own = own_hosts(config);
     let values: Vec<(&'static str, String)> = config
@@ -1155,6 +1543,7 @@ const THIRD_PARTY_SECRETS: &[(&str, Option<&str>, &str)] = &[
         "SendGrid's mail API",
     ),
     ("SLACK_BOT_TOKEN", None, "Slack Web API"),
+    ("MAGIC_SECRET_KEY", None, "Magic account deletion API"),
     (
         "ANALYTICS_API_TOKEN",
         Some("ANALYTICS_API_URL"),

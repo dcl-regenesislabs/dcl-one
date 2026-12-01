@@ -1,18 +1,16 @@
+import { SitesLocaleContext, sitesLanguage, type SitesLocaleHandle, sitesFooterCopy, AnimatedBackground, Hero, WhatsOn, CatchTheVibe, WeeklyRituals, ComeHangOut } from "@dcl/one-ui";
 import { useContext, useEffect, useRef } from "react";
 
 import SitesLayout from "@/features/components/chrome/SitesLayout";
-import { SitesLocaleContext, sitesLanguage, type SitesLocaleHandle } from "@dcl/one-ui/apps/sites/chrome/sites-locale";
-import { homeCopy } from "@/features/home/locale";
-import { sitesFooterCopy } from "@dcl/one-ui/apps/sites/chrome/footer-copy";
+import { homeCopy, homeLiveActivity } from "@/features/home/locale";
 import { parseCookies } from "@/core/lib/telemetry/session";
-import { AnimatedBackground } from "@dcl/one-ui/apps/sites/shared/AnimatedBackground/AnimatedBackground";
-import { Hero } from "@dcl/one-ui/apps/sites/home/Hero";
-import { WhatsOn } from "@dcl/one-ui/apps/sites/home/WhatsOn";
-import { CatchTheVibe } from "@dcl/one-ui/apps/sites/home/CatchTheVibe";
-import { WeeklyRituals } from "@dcl/one-ui/apps/sites/home/WeeklyRituals";
-import { ComeHangOut } from "@dcl/one-ui/apps/sites/home/ComeHangOut";
 import { homeEventHref } from "@/features/home/links";
 import { homeDownloadActions } from "@/features/home/actions";
+import { googlePlayHref } from "@/features/download/google-play";
+import { withDownloadClicks } from "@/features/home/download-clicks";
+import { trackDownloadClick } from "@/features/download/download-click";
+import { homeClicks } from "@/features/home/clicks";
+import { trackLegacyClick, useLegacyTrackScope } from "@/core/lib/telemetry/legacy-click";
 import { whatsOnCards } from "@/features/home/cards.server";
 import { detectPlatform } from "@/features/download/options";
 import {
@@ -25,6 +23,7 @@ import { loadDownloadCounts } from "@/data/lib/download/counts.server";
 import { explorerInstallersUrl } from "@/data/lib/catalyst/bases";
 import { loadHomeLive } from "@/data/lib/catalyst/landings/home.server";
 import { sidLoader } from "@/core/lib/telemetry/page-loader";
+import { useAnalyticsUserId } from "@/core/lib/telemetry/page-view";
 import { track } from "@/core/lib/telemetry/track";
 
 import { homeMeta, publicBase } from "../lib/social-meta";
@@ -58,6 +57,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
     content,
     downloads: downloads ?? DOWNLOADS_FALLBACK,
     platform: detectPlatform(request.headers.get("user-agent")),
+    googlePlay: googlePlayHref(new URL(request.url).search),
     installers: explorerInstallersUrl() !== null,
     cards: whatsOnCards(cards, profiles),
     faces: Object.fromEntries(
@@ -71,10 +71,12 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 }
 
 export default function Home({ loaderData }: Route.ComponentProps) {
-  const { sid, platform, installers, downloads, cards, faces } = loaderData;
+  const { sid, platform, installers, downloads, cards, faces, googlePlay } = loaderData;
 
   const locale = useContext(SitesLocaleContext)?.locale ?? loaderData.locale;
   const copy = homeCopy[locale];
+  const userId = useAnalyticsUserId();
+  const scope = useLegacyTrackScope();
   const viewed = useRef(false);
   useEffect(() => {
     if (viewed.current) return;
@@ -82,12 +84,11 @@ export default function Home({ loaderData }: Route.ComponentProps) {
     track("lp_discover_viewed", {}, { sid, story: STORY });
   }, [sid]);
 
-  const { hero, hangOut, store, alternateStore } = homeDownloadActions(
-    platform,
-    downloads,
-    installers,
-    copy.download,
+  const { hero, hangOut, store, alternateStore, hangOutStore } = withDownloadClicks(
+    homeDownloadActions(platform, downloads, installers, copy.download, googlePlay),
+    (click) => trackDownloadClick(click, { sid, userId, scope }),
   );
+  const clicks = homeClicks((click) => trackLegacyClick(click, { sid, userId, scope }));
   const labels = {
     previous: copy.slides.previous,
     next: copy.slides.next,
@@ -118,11 +119,19 @@ export default function Home({ loaderData }: Route.ComponentProps) {
         />
         <WhatsOn
           title={copy.whatsOn.title}
-          labels={copy.whatsOn}
+          labels={{ ...copy.whatsOn, activity: homeLiveActivity(locale) }}
           carouselLabels={labels}
-          viewAll={{ label: copy.whatsOn.view_all, href: "/events" }}
+          viewAll={{ label: copy.whatsOn.view_all, href: "/events", onClick: clicks.viewAll }}
           background={<AnimatedBackground />}
-          cards={cards}
+          cards={cards.map(({ started, ...card }) => {
+            const label = started?.labels[locale];
+            return {
+              ...card,
+              started: started && label ? { dateTime: started.dateTime, label } : undefined,
+            };
+          })}
+          onCardClick={clicks.whatsOnCard}
+          onJumpInClick={clicks.whatsOnJumpIn}
         />
         <CatchTheVibe
           title={copy.vibe}
@@ -138,11 +147,12 @@ export default function Home({ loaderData }: Route.ComponentProps) {
               avatarUrl: faces[clip.address] ?? undefined,
             },
           }))}
-          hangOut={{ label: copy.hangOutNow, href: "/play/" }}
+          hangOut={{ label: copy.hangOutNow, href: "/play/", onClick: clicks.hangOut }}
         />
         <WeeklyRituals
           title={copy.rituals.title}
           labels={labels}
+          onCardClick={clicks.ritual}
           cards={WEEKLY_RITUALS.map((ritual) => ({
             id: ritual.id,
             title: copy.rituals[ritual.id],
@@ -155,7 +165,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           title={copy.hangOut}
           background={<AnimatedBackground />}
           actions={hangOut}
-          store={store}
+          store={hangOutStore}
         />
       </main>
     </SitesLayout>

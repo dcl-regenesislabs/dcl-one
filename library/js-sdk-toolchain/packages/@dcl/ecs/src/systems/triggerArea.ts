@@ -1,7 +1,8 @@
 import * as components from '../components'
-import { DeepReadonlyObject, Entity, IEngine } from '../engine'
+import type { DeepReadonlyObject, Entity, IEngine } from '../engine'
 import { EntityState } from '../engine/entity'
-import { PBTriggerAreaResult, TriggerAreaEventType } from '../components'
+import type { PBTriggerAreaResult } from '../components'
+import { TriggerAreaEventType } from '../components'
 
 /**
  * @public
@@ -279,10 +280,7 @@ export function createTriggerAreaEventsSystem(engine: IEngine): TriggerAreaEvent
       // Pass 2: synthesize per-tick onStay callbacks
       // -----------------------------------------------------------------------
       // Only run if an onStay callback is registered and there are tracked triggerers.
-      if (
-        data.triggerCallbackMap.has(TriggerAreaEventType.TAET_STAY) &&
-        data.insideTriggerers.size > 0
-      ) {
+      if (data.triggerCallbackMap.has(TriggerAreaEventType.TAET_STAY) && data.insideTriggerers.size > 0) {
         const onStay = data.triggerCallbackMap.get(TriggerAreaEventType.TAET_STAY)!
         const currentTimestamp = Date.now()
         for (const [triggererEntity, cachedResult] of data.insideTriggerers) {

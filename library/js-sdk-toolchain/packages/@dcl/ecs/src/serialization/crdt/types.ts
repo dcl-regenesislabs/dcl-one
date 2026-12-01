@@ -1,4 +1,4 @@
-import { Entity, uint32 } from '../../engine/entity'
+import type { Entity, uint32 } from '../../engine/entity'
 
 /**
  * @public
@@ -168,9 +168,7 @@ export type CrdtMessage =
  * @public
  */
 export type CrdtNetworkMessageBody =
-  | PutNetworkComponentMessageBody
-  | DeleteComponentNetworkMessageBody
-  | DeleteEntityNetworkMessageBody
+  PutNetworkComponentMessageBody | DeleteComponentNetworkMessageBody | DeleteEntityNetworkMessageBody
 
 /**
  * @public

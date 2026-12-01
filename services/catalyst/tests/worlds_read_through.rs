@@ -35,8 +35,7 @@ use catalyst::worlds::mirror::MirrorSettings;
 use catalyst::worlds::policy::{PersonalWorldsPolicy, Policy};
 use catalyst::worlds::{Settings, WorldReadThrough, WorldsState};
 
-#[path = "support/db.rs"]
-mod db;
+use crate::db;
 
 /// The readers' guard: longer than any fill here, so the answer is the fill's.
 const WAIT: Duration = Duration::from_secs(30);
@@ -169,6 +168,16 @@ async fn fake_subgraph(
 ) -> Json<Value> {
     let mut st = s.lock();
     st.requests += 1;
+    // The NAME's holder by label (worlds asks who holds a world's NAME).
+    if let Some(label) = body["variables"]["name"].as_str() {
+        let nfts: Vec<Value> = st
+            .names
+            .iter()
+            .filter(|(_, names)| names.iter().any(|n| n.to_lowercase() == label))
+            .map(|(owner, _)| json!({"id": format!("name-{label}"), "owner": {"id": owner}}))
+            .collect();
+        return Json(json!({"data": {"nfts": nfts}}));
+    }
     let owner = body["variables"]["owner"].as_str().unwrap_or_default();
     let first_page = body["variables"]["idFrom"]
         .as_str()
@@ -320,7 +329,7 @@ async fn add_scenes(fake: &Shared, world: &str, count: usize) -> Vec<String> {
             "version": "v3",
             "type": "scene",
             "pointers": [parcel],
-            "timestamp": 1_700_000_000_000i64 + i as i64,
+            "timestamp": 1_700_000_000_000i64 + i64::try_from(i).unwrap(),
             "content": [{"file": "main.js", "hash": file_hash}],
             "metadata": {
                 "main": "main.js",
@@ -407,11 +416,10 @@ impl Node {
             },
         ));
         index.allow_loopback_for_tests();
-        let policy = Arc::new(Policy::new(
-            pool.clone(),
-            PersonalWorldsPolicy::disabled(),
-            Some(index),
-        ));
+        let policy = Arc::new(
+            Policy::new(pool.clone(), PersonalWorldsPolicy::disabled(), Some(index))
+                .with_subgraph_names(),
+        );
         let state = Arc::new(WorldsState::new(
             pool,
             storage.clone(),

@@ -8,9 +8,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
-import Button from "../../atoms/Button";
-import Tooltip from "../../atoms/Tooltip";
-import EmptyState from "../../components/EmptyState";
+import { Button, EmptyState, ShopBadgeSkeleton, Tooltip } from "@dcl/one-ui";
 import { useCart } from "../cart/store";
 import { itemAsset, tokenAsset, type AssetId } from "@shop/model/asset";
 import { parseEvmAddress, shortAddress, sameAddress } from "@shop/model/address";
@@ -26,7 +24,7 @@ import { fetchCatalogItems, fetchCollection, fetchCollectionItems, fetchRelatedI
 import { cardEligibility } from "@shop/discovery/cardPrice";
 import { cartInputFor } from "../discovery/components/AssetCard";
 import { useMarketplace } from "../market/access";
-import { BadgeSkeleton, DetailCollection, DetailCreator } from "./components/DetailBadges";
+import { DetailCollection, DetailCreator } from "./components/DetailBadges";
 import Icon from "../discovery/components/Icon";
 import IndexNotice from "../discovery/components/IndexNotice";
 import Rail from "../discovery/components/Rail";
@@ -47,6 +45,7 @@ import { itemRoute, routeSegment, tokenRoute } from "../discovery/lib/routes";
 import { saleDiscountPct, saleUnitsHint } from "@shop/discovery/lib/sale";
 import { mergeSuggestions, SUGGESTIONS_TARGET } from "../discovery/lib/suggestions";
 import { invalidateShopQueries, useShopQuery } from "../discovery/query";
+import { useReadOnClose } from "./lib/useReadOnClose";
 import {
   fetchClassicItemOrders,
   fetchItemMeta,
@@ -67,6 +66,7 @@ import PaymentPanel from "./components/PaymentPanel";
 import ResaleOffers from "./components/ResaleOffers";
 import { ItemOwners, LatestSales } from "./components/TradeHistory";
 import { itemIdFromTokenId } from "./lib/token-id";
+import { railIdentity } from "./lib/railIdentity";
 import { DialogBoundary, preloadable } from "./lib/preloadable";
 import { itemUrn } from "@shop/detail/lib/urn";
 import { fetchVrmExportBlocked } from "./lib/wearable-rules";
@@ -430,7 +430,30 @@ export default function ItemDetail() {
   const videoQ = useShopQuery(current.isSmart && pageItemId ? ["item-video", contractAddress, pageItemId] : null, (signal) => fetchItemVideoUrl(contractAddress, pageItemId!, signal), { staleMs: 30 * 60_000 });
   const permissionsQ = useShopQuery(current.isSmart && urnForTraits ? ["item-permissions", urnForTraits] : null, (signal) => fetchSmartWearableRequiredPermissions(urnForTraits!, signal), { staleMs: 30 * 60_000 });
 
-  const railAnchor = useMemo(() => ({ id: current.id, contractAddress, itemId: pageItemId, tokenId: routeTokenId ?? undefined }), [current.id, contractAddress, pageItemId, routeTokenId]);
+  // The anchor: the network and catalogue item ID of what the page shows, from the row that names it (lib/railIdentity).
+  // Ethereum and Polygon contracts can share an address, so the rail reads and leaves out this network's item only.
+  const passedItem = useMemo(() => {
+    const passed = (location.state as RouteState)?.item;
+    if (!passed || !sameAddress(passed.contractAddress, contractAddress)) return null;
+    return (isTokenRoute ? passed.tokenId === routeTokenId : passed.itemId === routeItemId) ? passed : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const { network: railNetwork, itemId: railItemId } = useMemo(
+    () =>
+      railIdentity({
+        routeItemId,
+        routeTokenId,
+        shown: isTokenRoute ? [token, tokenResale] : [listing],
+        passed: passedItem,
+        // Read by the item ID a token ID shifts to, which an Ethereum token's isn't.
+        meta: isTokenRoute ? null : meta,
+      }),
+    [routeItemId, routeTokenId, isTokenRoute, token, tokenResale, listing, passedItem, meta],
+  );
+  const railAnchor = useMemo(
+    () => ({ id: current.id, contractAddress, itemId: railItemId, tokenId: routeTokenId ?? undefined, network: railNetwork }),
+    [current.id, contractAddress, railItemId, routeTokenId, railNetwork],
+  );
   const collectionItemsQ = useShopQuery(validContract ? ["rail-collection", contractAddress] : null, (signal) => fetchCollectionItems(contractAddress, { first: 20 }, shopReads(signal)), { staleMs: 60_000 });
   const siblingsSettled = !!collectionItemsQ.data || !!collectionItemsQ.error;
   const collectionCount = useMemo(() => mergeSuggestions({ collection: collectionItemsQ.data?.items ?? [] }, railAnchor).items.length, [collectionItemsQ.data, railAnchor]);
@@ -443,9 +466,12 @@ export default function ItemDetail() {
     [collectionItemsQ.data, creatorItemsQ.data, railAnchor],
   );
   const relatedQ = useShopQuery(
-    needsPadding && creatorSettled && withCreatorCount < SUGGESTIONS_TARGET && validContract && pageItemId ? ["rail-related", contractAddress, pageItemId, SUGGESTIONS_TARGET, listingScope] : null,
+    // It waits for a row that names the network and the item: the page's placeholder names neither.
+    needsPadding && creatorSettled && withCreatorCount < SUGGESTIONS_TARGET && validContract && railItemId && railNetwork
+      ? ["rail-related", contractAddress, railItemId, railNetwork, SUGGESTIONS_TARGET, listingScope]
+      : null,
     // A resale card is the Marketplace's: without it the rail suggests primary sales only.
-    (signal) => fetchRelatedItems(contractAddress, pageItemId!, { first: SUGGESTIONS_TARGET, listingType: listingTypeFor(marketplace) }, shopReads(signal)),
+    (signal) => fetchRelatedItems(contractAddress, railItemId!, { first: SUGGESTIONS_TARGET, listingType: listingTypeFor(marketplace), network: railNetwork }, shopReads(signal)),
     { staleMs: 60_000 },
   );
   const rail = useMemo(
@@ -475,8 +501,17 @@ export default function ItemDetail() {
   const atStockCap = !!cartLine && cartLine.quantity >= stockCap;
 
   const saleActive = useSaleActive({ priceCredits: current.priceCredits, compareAtCredits: current.compareAtCredits, saleEndsAt: current.saleEndsAt });
+  const [rarityAnchor, setRarityAnchor] = useState<HTMLElement | null>(null);
+  const [availabilityAnchor, setAvailabilityAnchor] = useState<HTMLSpanElement | null>(null);
   const [resaleListOpen, setResaleListOpen] = useState(false);
   const [buyingOrder, setBuyingOrder] = useState<{ order: LegacyOrderRef; quoted: ManaWei | null } | null>(null);
+  // An order that went out (confirmed, or still confirming) has the page read again once its dialog closes, or the page
+  // unmounts, not while it shows: the read drops the token until it answers, and would take the dialog with it.
+  const { arm: readOrderAgainOnClose, fire: readIfOrdered } = useReadOnClose(invalidateShopQueries);
+  const closeOrderBuy = () => {
+    setBuyingOrder(null);
+    readIfOrdered();
+  };
   const [buyingMixed, setBuyingMixed] = useState<{ line: CartAddInput; offer: PurchaseOffer; mixed: MixedPayment } | null>(null);
   // Buy now's dialog (upstream's BuyModal); `resume` when the page is back from the credits top-up it started. The query
   // alone opens nothing: only this tab's record of the purchase this account confirmed does (credits/returns.ts).
@@ -532,10 +567,12 @@ export default function ItemDetail() {
     return (
       <div className="shop-page" data-testid="item-not-found">
         <EmptyState
+          appearance="shop"
+          titleAs="h2"
           icon={<Icon name="cart" size={44} />}
           title={t("itemDetail.notAvailableTitle")}
           subtitle={t("itemDetail.notAvailableBody")}
-          actions={[{ label: t("notFound.cta"), onClick: () => navigate(`${SHOP_BASE}/items`) }]}
+          actions={<Button size="md" onClick={() => navigate(`${SHOP_BASE}/items`)}>{t("notFound.cta")}</Button>}
         />
       </div>
     );
@@ -676,13 +713,13 @@ export default function ItemDetail() {
                 {favItemId ? <FavoriteButton contractAddress={contractAddress} itemId={favItemId} name={current.name} placement="title" /> : null}
               </div>
               <div className="shop-detail__chips">
-                <Tooltip label={rarityTip(rarity)} side="top" className="shop-pdp__tip">
+                <Tooltip anchor={rarityAnchor} label={rarityTip(rarity)} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
                   {rarityHref(rarity) ? (
-                    <Link className="shop-detail__chip" data-variant="rarity" to={rarityHref(rarity)!} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties} data-testid="detail-rarity-link">
+                    <Link ref={setRarityAnchor} className="shop-detail__chip" data-variant="rarity" to={rarityHref(rarity)!} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties} data-testid="detail-rarity-link">
                       {rarityLabel(rarity)}
                     </Link>
                   ) : (
-                    <span className="shop-detail__chip" data-variant="rarity" tabIndex={0} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties}>
+                    <span ref={setRarityAnchor} className="shop-detail__chip" data-variant="rarity" tabIndex={0} style={{ "--chip-bg": rarityCardPalette(rarity).label } as CSSProperties}>
                       {rarityLabel(rarity)}
                     </span>
                   )}
@@ -772,7 +809,7 @@ export default function ItemDetail() {
                   {collectionQ.data?.name ? (
                     <DetailCollection contractAddress={contractAddress} name={collectionQ.data.name} thumbnails={collectionThumbs} label={(name) => <>{t("itemDetail.collection")} {name}</>} />
                   ) : collectionPending ? (
-                    <BadgeSkeleton testId="collection-loading" />
+                    <ShopBadgeSkeleton testId="collection-loading" />
                   ) : null}
                   {showOwner ? (
                     <div className="shop-pdp__col">
@@ -851,8 +888,8 @@ export default function ItemDetail() {
                       <div className="shop-pay__pricecol">
                         <div className="shop-pay__price" data-variant="none" data-testid="item-price">
                           <span>{outOfStock ? t("itemDetail.soldOut") : t("itemDetail.notForSale")}</span>
-                          <Tooltip label={NOT_FOR_SALE_HINT} side="top" className="shop-pdp__tip">
-                            <span className="shop-pay__info" tabIndex={0} role="img" aria-label={NOT_FOR_SALE_HINT}>
+                          <Tooltip anchor={availabilityAnchor} label={NOT_FOR_SALE_HINT} side="top" keepInViewport maxWidth={240} arrow tipClassName="shop-pdp__tip">
+                            <span ref={setAvailabilityAnchor} className="shop-pay__info" tabIndex={0} role="img" aria-label="Availability information" aria-description={NOT_FOR_SALE_HINT}>
                               <Icon name="info" size={14} />
                             </span>
                           </Tooltip>
@@ -947,7 +984,8 @@ export default function ItemDetail() {
         onClose={() => {
           setBuyNow(null);
           setBuyingMixed(null);
-          setBuyingOrder(null);
+          // Through the order dialog's own close: an order that went out before the error still has the page read again.
+          closeOrderBuy();
         }}
       >
         <Suspense fallback={null}>
@@ -976,8 +1014,9 @@ export default function ItemDetail() {
               tokenId={routeTokenId}
               order={buyingOrder.order}
               quoted={buyingOrder.quoted}
-              onClose={() => setBuyingOrder(null)}
-              onDone={() => invalidateShopQueries()}
+              onClose={closeOrderBuy}
+              onDone={readOrderAgainOnClose}
+              onPending={readOrderAgainOnClose}
             />
           ) : null}
         </Suspense>

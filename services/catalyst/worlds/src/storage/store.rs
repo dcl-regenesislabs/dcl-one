@@ -24,6 +24,7 @@
 //! storage-serving processes a read may be stale for up to the TTL after
 //! another process's write, as on upstream's replicas.
 
+use crate::shared::casts::len_i64;
 use crate::shared::now_utc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -64,7 +65,7 @@ pub struct SizeInfo {
 }
 
 pub fn value_size_bytes(serialized: &str) -> i64 {
-    serialized.len() as i64
+    len_i64(serialized.len())
 }
 
 fn prefix_pattern(prefix: Option<&str>) -> Option<String> {
@@ -988,6 +989,32 @@ mod tests {
         assert_eq!(
             quota_lock_key("player-storage", &genesis, Some("0xabc")),
             "player-storage:main:1,1:0xabc"
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_indexes_support_world_quota_exclusion() {
+        let Some(pool) = crate::db::scratch::pool(1).await else {
+            return;
+        };
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query("SET LOCAL enable_seqscan = off")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let statement = size_info_sql("world_storage", &ns("foo.dcl.eth", "0,0"), "");
+        let plan: Vec<String> =
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {statement}")))
+                .bind("foo.dcl.eth")
+                .bind("world")
+                .bind("key")
+                .fetch_all(&mut *tx)
+                .await
+                .unwrap();
+        assert!(
+            plan.iter()
+                .any(|line| line.contains("world_scene_place_retired_identity_idx")),
+            "{plan:?}"
         );
     }
 

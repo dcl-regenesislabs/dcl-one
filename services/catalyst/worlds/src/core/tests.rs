@@ -4,6 +4,11 @@
 //! one another. The name authority is a marketplace subgraph stub on the
 //! loopback (the old tests seeded squid's `ens`/`nft` tables).
 
+#![allow(
+    clippy::cast_possible_wrap,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::sync::Arc;
 
 use axum::Router;
@@ -137,6 +142,29 @@ async fn fixture_on_pool(
     settings: Settings,
     blocked_world_names: &str,
 ) -> Fixture {
+    fixture_with_names(
+        pool,
+        personal,
+        forward_to,
+        ens,
+        settings,
+        blocked_world_names,
+        None,
+    )
+    .await
+}
+
+/// [`fixture_on_pool`] whose policy reads its DCL NAMEs from `name_source`
+/// instead of the marketplace subgraph fake (`names`).
+async fn fixture_with_names(
+    pool: PgPool,
+    personal: PersonalWorldsPolicy,
+    forward_to: Option<&str>,
+    ens: Option<(Arc<crate::ens::EnsResolver>, i64)>,
+    settings: Settings,
+    blocked_world_names: &str,
+    name_source: Option<Arc<dyn crate::chain_index::names::NameAuthority>>,
+) -> Fixture {
     let (market, names) = index_with_names().await;
     let dir = std::env::temp_dir().join(format!(
         "catalyst-worlds-core-{}-{}",
@@ -144,9 +172,14 @@ async fn fixture_on_pool(
         Uuid::new_v4().simple()
     ));
     let storage = Arc::new(Storage::from_config(&dir).await.unwrap());
-    let mut policy = Policy::new(pool.clone(), personal, Some(market.clone())).with_name_deny_list(
-        Arc::new(super::names::NameDenyList::new(blocked_world_names)),
-    );
+    let policy = Policy::new(pool.clone(), personal, Some(market.clone()));
+    let policy = match name_source {
+        Some(source) => policy.with_name_authority(Some(source)),
+        None => policy.with_subgraph_names(),
+    };
+    let mut policy = policy.with_name_deny_list(Arc::new(super::names::NameDenyList::new(
+        blocked_world_names,
+    )));
     if let Some((resolver, cap)) = ens {
         policy = policy.with_ens(Some(resolver), cap);
     }
@@ -311,7 +344,10 @@ async fn deployment_with(
     deployment_at(wallet, world, title, base, pointers, nav_thumb, thumb, now).await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one argument per deployment field"
+)]
 async fn deployment_at(
     wallet: &Wallet,
     world: &WorldName,
@@ -488,6 +524,7 @@ async fn deploy(
             replacement,
             forward_to: None,
             quota: None,
+            name_check: None,
         },
     )
     .await
@@ -662,6 +699,7 @@ async fn a_name_transfer_moves_ownership_on_the_next_publish() {
     f.names.forget(&old.address);
     f.names.set(&new.address, world.label());
     f.market.graph.names.clear();
+    f.market.graph.name_owner.clear();
 
     let body = post_entity(
         &f.app,
@@ -2534,6 +2572,18 @@ async fn settings_spawn_validation_runs_inside_the_update_transaction() {
         assert_eq!(err.status(), 400, "{err:?}");
         err.public_message()
     };
+    let take_pending_refresh = |world: &WorldName| {
+        let pool = f.pool.clone();
+        let world = world.key().to_owned();
+        async move {
+            sqlx::query("DELETE FROM explore.world_place_updates WHERE world_name = $1")
+                .bind(world)
+                .execute(&pool)
+                .await
+                .unwrap()
+                .rows_affected()
+        }
+    };
 
     let spawnless = world_name();
     let err = store::update_world_settings(
@@ -2567,6 +2617,11 @@ async fn settings_spawn_validation_runs_inside_the_update_transaction() {
     )
     .await
     .unwrap();
+    assert_eq!(
+        take_pending_refresh(&world).await,
+        1,
+        "deploy queues refresh"
+    );
     let err = store::update_world_settings(
         &f.pool,
         &world,
@@ -2578,6 +2633,11 @@ async fn settings_spawn_validation_runs_inside_the_update_transaction() {
     .await
     .expect_err("a spawn outside the world shape is refused");
     assert!(bad_request(err).contains("must be within the world shape rectangle"));
+    assert_eq!(
+        take_pending_refresh(&world).await,
+        0,
+        "rejected spawn queues nothing"
+    );
     assert_eq!(
         store::get_world_settings(&f.pool, &world)
             .await
@@ -2599,6 +2659,25 @@ async fn settings_spawn_validation_runs_inside_the_update_transaction() {
     .expect("in-shape spawn");
     assert_eq!(updated.spawn_coordinates.as_deref(), Some("0,1"));
     assert_eq!(old_spawn.as_deref(), Some("0,0"));
+    assert_eq!(
+        take_pending_refresh(&world).await,
+        1,
+        "spawn edit queues refresh"
+    );
+    store::store_access_for_owner(&f.pool, &world, &owner, &AccessSetting::Unrestricted)
+        .await
+        .unwrap();
+    assert_eq!(
+        take_pending_refresh(&world).await,
+        1,
+        "access edit queues refresh"
+    );
+    assert_eq!(store::undeploy_world(&f.pool, &world).await.unwrap(), 1);
+    assert_eq!(
+        take_pending_refresh(&world).await,
+        1,
+        "undeploy queues refresh"
+    );
 }
 
 #[tokio::test]
@@ -5117,20 +5196,31 @@ async fn local_publishes_are_forwarded_unchanged_and_replaced_ones_superseded() 
         404,
     )
     .await;
-    let page = expect(
-        &f.app,
-        Case::new("get", "/admin/forwarding?status=accepted&limit=1000").bearer(ADMIN_TOKEN),
-        200,
-    )
-    .await;
-    let listed: Vec<&Value> = page["forwards"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| &r["entityId"])
-        .collect();
-    assert!(listed.contains(&&json!(second.entity_id)));
-    assert!(listed.contains(&&json!(other.entity_id)));
+    // Paged from just past each row, the newest accepted record is that
+    // one, whatever other tests queue on the shared database meanwhile.
+    for entity_id in [&second.entity_id, &other.entity_id] {
+        let id: i64 =
+            sqlx::query_scalar("SELECT id FROM worlds.forward_outbox WHERE entity_id = $1")
+                .bind(entity_id)
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+        let page = expect(
+            &f.app,
+            Case::new(
+                "get",
+                format!(
+                    "/admin/forwarding?status=accepted&before={}&limit=1",
+                    id + 1
+                ),
+            )
+            .bearer(ADMIN_TOKEN),
+            200,
+        )
+        .await;
+        assert_eq!(page["forwards"].as_array().unwrap().len(), 1, "{page}");
+        assert_eq!(page["forwards"][0]["entityId"], json!(entity_id));
+    }
     expect(
         &f.app,
         Case::new("get", "/admin/forwarding?status=bogus").bearer(ADMIN_TOKEN),
@@ -5428,7 +5518,8 @@ async fn a_stalled_settings_upload_answers_the_upstream_timeout_text() {
         f.pool.clone(),
         PersonalWorldsPolicy::disabled(),
         Some(f.market.clone()),
-    );
+    )
+    .with_subgraph_names();
     let app = router(Arc::new(CoreState::new(
         f.pool.clone(),
         f.storage.clone(),
@@ -7659,6 +7750,7 @@ async fn a_deploy_reusing_a_blob_the_collector_removed_is_deferred_under_the_sto
                     replacement: &Deploy::Owner,
                     forward_to: None,
                     quota: None,
+                    name_check: None,
                 },
             )
             .await
@@ -7725,7 +7817,6 @@ fn notices_of(
     f.social
         .user_notifications
         .lock()
-        .unwrap()
         .iter()
         .filter(|n| n.kind == kind && &n.recipient == to)
         .cloned()
@@ -8169,6 +8260,66 @@ async fn the_quota_pass_blocks_owners_over_their_allowance_and_lifts_stale_block
 }
 
 #[tokio::test]
+async fn permission_allow_lists_reject_malformed_wallets_and_clear_on_null() {
+    use super::notices::{PERMISSION_GRANTED, PERMISSION_REVOKED};
+
+    let Some(f) = fixture().await else { return };
+    let (world, owner, granted, other) = (
+        world_name(),
+        Wallet::random(),
+        Wallet::random(),
+        Wallet::random(),
+    );
+    f.names.set(&owner.address, world.label());
+    let permissions_path = format!("/world/{}/permissions", world.display());
+    for permission in ["deployment", "streaming"] {
+        let edit_path = format!("{permissions_path}/{permission}");
+        let valid = json!({ "type": "allow-list", "wallets": [granted.display()] }).to_string();
+        expect(
+            &f.app,
+            Case::new("post", &edit_path)
+                .signed_meta(&owner, &valid)
+                .await,
+            204,
+        )
+        .await;
+        for wallets in [json!(other.display()), json!([other.display(), 42])] {
+            let invalid = json!({ "type": "allow-list", "wallets": wallets }).to_string();
+            expect(
+                &f.app,
+                Case::new("post", &edit_path)
+                    .signed_meta(&owner, &invalid)
+                    .await,
+                400,
+            )
+            .await;
+            let permissions = expect(&f.app, Case::new("get", &permissions_path), 200).await;
+            assert_eq!(
+                permissions["permissions"][permission]["wallets"],
+                json!([granted.address.as_str()]),
+            );
+        }
+
+        let clear = json!({ "type": "allow-list", "wallets": null }).to_string();
+        expect(
+            &f.app,
+            Case::new("post", &edit_path)
+                .signed_meta(&owner, &clear)
+                .await,
+            204,
+        )
+        .await;
+        let permissions = expect(&f.app, Case::new("get", &permissions_path), 200).await;
+        assert_eq!(permissions["permissions"][permission]["wallets"], json!([]));
+    }
+    assert_eq!(
+        notices_of(&f, PERMISSION_REVOKED, &granted.address).len(),
+        2
+    );
+    assert!(notices_of(&f, PERMISSION_GRANTED, &other.address).is_empty());
+}
+
+#[tokio::test]
 async fn permission_edits_notify_each_address_actually_changed() {
     use super::notices::{PERMISSION_GRANTED, PERMISSION_REVOKED};
     let Some(f) = fixture().await else { return };
@@ -8262,7 +8413,6 @@ async fn permission_edits_notify_each_address_actually_changed() {
         .social
         .user_notifications
         .lock()
-        .unwrap()
         .iter()
         .rfind(|n| n.recipient == d.address)
         .map(|n| n.kind)
@@ -8357,6 +8507,7 @@ async fn concurrent_first_publishes_by_different_holders_report_the_replaced_own
                     replacement: &Deploy::Owner,
                     forward_to: None,
                     quota: None,
+                    name_check: None,
                 },
             )
             .await
@@ -8421,6 +8572,11 @@ async fn the_owner_reconcile_follows_a_name_transfer() {
         200,
     )
     .await;
+    sqlx::query("DELETE FROM explore.world_place_updates WHERE world_name = $1")
+        .bind(world.key())
+        .execute(&f.pool)
+        .await
+        .unwrap();
     sqlx::query("UPDATE worlds.worlds SET access_type = 'allow-list' WHERE name = $1")
         .bind(world.key())
         .execute(&f.pool)
@@ -8460,6 +8616,14 @@ async fn the_owner_reconcile_follows_a_name_transfer() {
         stored_owner(&f.pool, &world).await.as_deref(),
         Some(new.address.as_str())
     );
+    let queued: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM explore.world_place_updates WHERE world_name = $1)",
+    )
+    .bind(world.key())
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(queued, "the reconciled owner queues a place refresh");
     assert_eq!(
         stored_owner(&f.pool, &unresolved).await.as_deref(),
         Some(ens_owner.address.as_str()),
@@ -8579,6 +8743,7 @@ async fn a_new_holder_publishes_then_the_reconcile_finds_nothing_to_change() {
     f.names.forget(&old.address);
     f.names.set(&new.address, world.label());
     f.market.graph.names.clear();
+    f.market.graph.name_owner.clear();
     post_entity(
         &f.app,
         &deployment(&new, &world, "After", "0,0", &["0,0"]).await,
@@ -8630,7 +8795,7 @@ async fn one_edit_notifies_every_added_and_removed_address() {
             "{address}"
         );
     }
-    f.social.user_notifications.lock().unwrap().clear();
+    f.social.user_notifications.lock().clear();
 
     let added: Vec<Address> = (0..125).map(|_| Wallet::random().address).collect();
     let wallets: Vec<&str> = std::iter::once(original[0].as_str())
@@ -8926,6 +9091,7 @@ async fn concurrent_publishes_cannot_overrun_the_allowance_together() {
                     replacement: &Deploy::Owner,
                     forward_to: None,
                     quota: Some(&charge),
+                    name_check: None,
                 },
             )
             .await
@@ -9019,6 +9185,8 @@ async fn a_quota_block_follows_the_live_name_holder() {
         .unwrap();
 }
 
+mod names_fence;
+mod names_unavailable;
 mod partial_uploads;
 mod reprocess_ab;
 

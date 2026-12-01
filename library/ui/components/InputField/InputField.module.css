@@ -10,6 +10,12 @@
   .label {
     composes: text626f64792f6d642d7374726f6e67 from '../../foundations/typography/text-styles.module.css';
   }
+  /* A flex box, so a label given as elements lays them out in their own type, without this line's height. */
+  .label:not([data-hidden]) {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
   .description,
   .error {
     composes: text626f64792f736d from '../../foundations/typography/text-styles.module.css';
@@ -115,7 +121,7 @@
     padding: 0;
     line-height: 19.36px;
   }
-  .root[data-surface='explorer'] .error {
+  .errorRow[data-surface='explorer'] .error {
     min-height: 17px;
     color: var(--dcl-feedback-error);
     line-height: 16.94px;
@@ -204,6 +210,11 @@
   .nativeSelect {
     color-scheme: dark;
   }
+  /* The browser draws the arrow at the select's end edge and the text up to it; the end padding sits
+     between them, the same 8px the frame keeps between a field and its icons. */
+  .webField .nativeSelect {
+    padding-inline-end: var(--dcl-space-8);
+  }
   .webField .nativeTextarea {
     padding: var(--dcl-space-8) 0;
     resize: vertical;
@@ -213,17 +224,28 @@
 @layer dcl.components {
   .errorRow {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: var(--dcl-space-4);
     min-width: 0;
     color: var(--dcl-feedback-error);
+  }
+  /* The icon keeps its box and sits in the middle of the message's first line, where a one-line message has it:
+     a message that wraps keeps it beside its first line. The offset is half of the line's height less the icon's. */
+  .errorIcon {
+    flex: none;
+  }
+  .errorRow[data-surface='web'] .errorIcon {
+    margin-block-start: calc((21px - 16px) / 2);
+  }
+  .errorRow[data-surface='explorer'] .errorIcon {
+    margin-block-start: calc((17px - 15px) / 2);
   }
   .root[data-surface='web'] .status {
     flex-direction: column;
     align-items: stretch;
     gap: var(--dcl-space-4);
   }
-  .root[data-surface='web'] .error {
+  .errorRow[data-surface='web'] .error {
     line-height: 21px;
   }
   .webField .input::selection {

@@ -1,10 +1,13 @@
 import * as ui from '@dcl/one-ui'
 import * as foundations from '@dcl/one-ui/foundations'
+import * as shopUi from '../../apps/shop'
+import * as sitesUi from '../../apps/sites'
 import { describe, expect, it } from 'vitest'
 import { componentExports, coverageProblems } from '../src/coverage'
 import { entries, exclusions } from '../src/examples'
 
-const components = componentExports(ui, foundations)
+// The gallery accounts for shared components. App-scoped compositions have their own consumers.
+const components = componentExports(ui, { ...foundations, ...sitesUi, ...shopUi })
 const page = (name: string, shown: string[]) => ({
   name,
   components: shown,

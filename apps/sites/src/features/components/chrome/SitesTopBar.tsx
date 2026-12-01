@@ -7,6 +7,15 @@ import {
 } from "react";
 import { useLocation } from "react-router";
 import {
+  SitesNotificationsDialog,
+  notificationMedia,
+  dclLogoUrl as logo,
+  dclNameUrl as wordmark,
+  SitesLocaleContext,
+  type ChromeTopBarProps,
+  useChromeAuth,
+  ChromeLink,
+  useSiteLayout,
   decentralandPublicNavSections,
   NavBar,
   GeneralMarketplace,
@@ -16,6 +25,7 @@ import {
   GeneralSecondaryBarSettingsOutline,
   GeneralSecondaryBarWearables,
   type NavBarLinkProps,
+  WebSelect,
 } from "@dcl/one-ui";
 import { chainLabel } from "@shop/model/chain";
 import { browserProvider, web3Usable } from "@/data/lib/auth/shop-wallet";
@@ -26,10 +36,6 @@ import { useManaBalance } from "@ui/shop/credits/hooks";
 import { useWalletAccount } from "@dcl/one-ui/apps/shop/wallet-account";
 import { useWalletChain } from "@ui/shop/wallet/context";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
-import type { ChromeTopBarProps } from "@dcl/one-ui/components/AppChrome/chrome-nav";
-import { useChromeAuth } from "@dcl/one-ui/components/AppChrome/chrome-auth";
-import ChromeLink from "@dcl/one-ui/components/AppChrome/ChromeLink";
-import { useSiteLayout } from "@dcl/one-ui/components/AppChrome/SiteLayout";
 import {
   categoryForType,
   notificationBody,
@@ -39,11 +45,8 @@ import {
   relativeTime,
   unreadCount,
 } from "@web-core/notifications/notificationsView";
-import SitesNotificationsDialog, { notificationMedia } from "@dcl/one-ui/apps/sites/chrome/SitesNotificationsDialog";
-import logo from "@dcl/one-ui/apps/sites/assets/dcl-logo.svg?url";
-import wordmark from "@dcl/one-ui/apps/sites/assets/dcl_name.svg?url";
-import { SitesLocaleContext } from "@dcl/one-ui/apps/sites/chrome/sites-locale";
 import { useMarketplaceHere } from "@/data/lib/shop/marketplace-access";
+import { sitesNavigationLabel } from "./sites-navigation-copy";
 import { navProfileCopy } from "./nav-profile-copy";
 import { useChromeNotifications } from "./useChromeNotifications";
 import styles from "./SitesTopBar.module.css";
@@ -100,9 +103,8 @@ function ProfileNetwork({ provider, label, ethereum, polygon }: { provider: Eip1
   const { chainId, pendingChainId, switchTo } = useWalletChain(provider);
   if (chainId === null) return null;
   return (
-    <select
+    <WebSelect
       aria-label={label}
-      className={styles.profileNetwork}
       value={pendingChainId ?? chainId}
       disabled={pendingChainId !== null}
       onChange={(event) => void switchTo(Number(event.currentTarget.value))}
@@ -112,7 +114,7 @@ function ProfileNetwork({ provider, label, ethereum, polygon }: { provider: Eip1
       ) : null}
       <option value={ethereum}>{chainLabel(ethereum)}</option>
       <option value={polygon}>{chainLabel(polygon)}</option>
-    </select>
+    </WebSelect>
   );
 }
 
@@ -266,7 +268,11 @@ export default function SitesTopBar({
   const bare = landing && !isIn;
   const { desktop, mobile } = bare
     ? { desktop: [], mobile: [] }
-    : decentralandPublicNavSections(active, pathname, { search, marketplaceEligible });
+    : decentralandPublicNavSections(active, pathname, {
+        search,
+        marketplaceEligible,
+        translateLabel: (label) => sitesNavigationLabel(locale, label),
+      });
   const avatarColor = profileMatches ? auth.avatarColor : undefined;
   return (
     <>

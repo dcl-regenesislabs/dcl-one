@@ -1,6 +1,4 @@
 // from: catalyrst/crates/catalyrst-pulse/tests/webtransport_wire.rs
-#[path = "support/wt_client.rs"]
-mod wt_client;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use prost::Message as _;
@@ -18,7 +16,7 @@ use catalyst::comms::pulse::transport::webtransport::framing::{datagram_frame, s
 use catalyst::comms::pulse::transport::webtransport::{WtConfig, WtHost};
 use catalyst::comms::pulse::transport::{Host, HostConfig, Transports};
 
-use wt_client::{Client, ClientConfig, ClientEvent};
+use catalyst::comms::pulse::transport::webtransport::client::{Client, ClientConfig, ClientEvent};
 
 const ROOT_KEY: &str = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 const EPH_KEY: &str = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
@@ -34,10 +32,11 @@ fn dev_cert() -> (String, String, Vec<u8>) {
 }
 
 fn now_ms() -> i64 {
-    SystemTime::now()
+    let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
-        .as_millis() as i64
+        .as_millis();
+    i64::try_from(ms).unwrap()
 }
 
 async fn signed_handshake(ts_ms: i64) -> (Vec<u8>, String) {
@@ -129,7 +128,7 @@ fn serve_and_connect() -> (tokio::runtime::Runtime, Client) {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         cert_pem,
         key_pem,
-        slot_base: ENET_CAPACITY as u32,
+        slot_base: u32::try_from(ENET_CAPACITY).unwrap(),
         slot_capacity: 64,
         max_datagram_bytes: 1200,
         max_message_bytes: MAX_MESSAGE_BYTES,
@@ -147,7 +146,8 @@ fn serve_and_connect() -> (tokio::runtime::Runtime, Client) {
         })
         .await
         .unwrap();
-        let transports = Transports::with_webtransport(enet, ENET_CAPACITY as u32, wt, events);
+        let transports =
+            Transports::with_webtransport(enet, u32::try_from(ENET_CAPACITY).unwrap(), wt, events);
         tokio::spawn(PulseServer::new().serve(transports, 50));
     });
 

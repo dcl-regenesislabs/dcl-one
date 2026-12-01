@@ -4,21 +4,22 @@
 import { MOCK_SWITCHES } from '@explorer-core/engine/mockBridge'
 import { describe, expect, it } from 'vitest'
 import { WEB_PARAMS } from '@explorer-core/engine/generated'
+import { AUTOPILOT_PARAMS } from '@explorer-core/lib/webParams'
 import { acceptedEntryParams, entryRealm, unrecognisedEntryParams } from '../lib/entryParams'
 
 describe('acceptedEntryParams', () => {
   it('is every link-settable engine param plus the page switches, with a doc each', () => {
     const accepted = acceptedEntryParams()
     const names = accepted.map((p) => p.name)
-    // /play carries no benchmark run, so `autopilot` is not something a link can set here
-    for (const p of WEB_PARAMS) expect(names.includes(p.name)).toBe(p.delivery !== 'host' && p.name !== 'autopilot')
+    // /play carries no benchmark run, so the autopilot's params are not something a link can set here
+    for (const p of WEB_PARAMS) expect(names.includes(p.name)).toBe(p.delivery !== 'host' && !AUTOPILOT_PARAMS.includes(p.name))
     for (const p of accepted) expect(p.doc.length).toBeGreaterThan(0)
     expect(new Set(names).size).toBe(names.length)
     expect(names).toContain('guest')
     expect(names).toContain('fps')
     expect(names).toContain('pulseCertificateHash')
     // host-forced and debug switches are known, not advertised
-    for (const internal of ['native', 'hud', 'mock', 'gate', 'simerror']) expect(names).not.toContain(internal)
+    for (const internal of ['native', 'hud', 'mock', 'gate', 'simerror', 'sceneLoop']) expect(names).not.toContain(internal)
   })
 })
 
@@ -26,6 +27,8 @@ describe('unrecognisedEntryParams', () => {
   it('is empty for a link made of accepted params only', () => {
     expect(unrecognisedEntryParams(new URLSearchParams('?realm=x&position=1,2&mock=1&preview&world=boedo'))).toEqual([])
     expect(unrecognisedEntryParams(new URLSearchParams('?native=1&hud=0&gate=gpu&gpuGuide=1&simerror=realm&debugPanel=1'))).toEqual([])
+    // the engine's boot.js reads the scene loop mode from this page's url
+    expect(unrecognisedEntryParams(new URLSearchParams('?sceneLoop=both&realm=x'))).toEqual([])
     // the shell's guest wallet choice (features/auth/guest.ts) is the page's own
     expect(unrecognisedEntryParams(new URLSearchParams('?guestWallet=thirdweb'))).toEqual([])
     // campaign links: Segment reads them, never called out

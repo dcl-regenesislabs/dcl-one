@@ -114,6 +114,7 @@
       "paths": [
         "/library/dcl-auth/",
         "/library/dcl-http/",
+        "/library/dcl-metrics/",
         "/library/catalyst-api/",
         "/services/catalyst/fed/",
         "/services/catalyst/jobs/",
@@ -134,7 +135,9 @@
         "@decentraland/apis"
       ],
       "paths": [
-        "/library/protocol/"
+        "/library/protocol/",
+        "/.github/workflows/protocol.yml",
+        "/.github/workflows/protocol-release.yml"
       ]
     },
     {
@@ -144,7 +147,8 @@
       "paths": [
         "/library/js-sdk-toolchain/",
         "/library/hashing/",
-        "/.github/workflows/sdk.yml"
+        "/.github/workflows/sdk.yml",
+        "/.github/workflows/sdk-release.yml"
       ]
     },
     {
@@ -187,7 +191,8 @@
         "/services/catalyst/cast-bot/",
         "/.github/workflows/cast-presenter.yml",
         "/library/vendor/rusty_enet/",
-        "/library/dcl-livekit-token/"
+        "/library/dcl-livekit-token/",
+        "/services/catalyst/comms-e2e/"
       ]
     },
     {
@@ -211,7 +216,9 @@
         "/apps/ui3/",
         "/library/ui/",
         "/library/web-core/",
-        "/tooling/creators-e2e/"
+        "/tooling/creators-e2e/",
+        "/tooling/ui-kit-ceiling.json",
+        "/tooling/ui-token-floor.json"
       ]
     },
     {
@@ -257,7 +264,6 @@
         "@decentraland/web-applications"
       ],
       "paths": [
-        "/apps/ui3/src/editor/",
         "/apps/ui3/editor-scene/",
         "/apps/creator-hub/",
         "/.github/workflows/creator-hub-*.yml",
@@ -308,16 +314,15 @@
     },
     {
       "id": "uuav-native",
-      "description": "UUAV native video player: the client crate the Explorer links, the sandboxed uuav-helper, the committed runtime set and its lock, the native build and verification workflows",
+      "description": "UUAV native video player: the client crate the Explorer links, the sandboxed uuav-helper, the Nix-built runtime set and its workflow",
       "owners": [
         "@decentraland/client"
       ],
       "paths": [
         "/library/uuav/",
         "/tooling/uuav/",
-        "/tooling/native-lock/",
-        "/.github/workflows/uuav-native.yml",
-        "/.github/workflows/uuav-verify.yml"
+        "/infra/packages/uuav.nix",
+        "/.github/workflows/uuav.yml"
       ]
     },
     {

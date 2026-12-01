@@ -1,12 +1,12 @@
-import { LastWriteWinElementSetComponentDefinition, Entity, IEngine } from '../../engine'
-import {
-  Material,
+import type { LastWriteWinElementSetComponentDefinition, Entity, IEngine } from '../../engine'
+import type {
   MaterialTransparencyMode,
   PBMaterial,
   PBMaterial_PbrMaterial,
   PBMaterial_UnlitMaterial
 } from '../generated/index.gen'
-import {
+import { Material } from '../generated/index.gen'
+import type {
   AvatarTexture,
   Texture,
   TextureFilterMode,
@@ -14,7 +14,7 @@ import {
   TextureWrapMode,
   VideoTexture
 } from '../generated/types.gen'
-import { Color3, Color4 } from '../generated/pb/decentraland/common/colors.gen'
+import type { Color3, Color4 } from '../generated/pb/decentraland/common/colors.gen'
 
 /**
  * @public
@@ -483,7 +483,10 @@ function ensureTextureStructure(mat: PBMaterial, field: TextureField): Texture {
  * Provides getters/setters that read/write to the nested material structure.
  */
 class FlatTextureAccessor implements FlatTexture {
-  constructor(private getMaterial: () => PBMaterial, private field: TextureField) {}
+  constructor(
+    private getMaterial: () => PBMaterial,
+    private field: TextureField
+  ) {}
 
   get src(): string | undefined {
     const mat = this.getMaterial()
@@ -730,7 +733,10 @@ class FlatMaterialAccessor implements FlatMaterial {
  * Provides only getters for read-only access to the nested material structure.
  */
 class ReadonlyFlatTextureAccessor implements ReadonlyFlatTexture {
-  constructor(private getMaterial: () => PBMaterial, private field: TextureField) {}
+  constructor(
+    private getMaterial: () => PBMaterial,
+    private field: TextureField
+  ) {}
 
   get src(): string | undefined {
     const mat = this.getMaterial()

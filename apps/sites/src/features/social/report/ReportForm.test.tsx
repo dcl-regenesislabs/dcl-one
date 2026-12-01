@@ -24,7 +24,23 @@ vi.mock("@/data/lib/auth/context", () => ({
 vi.mock("../../components/chrome/SitesLayout", () => ({
   default: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
-vi.mock("@dcl/one-ui/apps/sites/shared/AnimatedBackground/AnimatedBackground", () => ({ AnimatedBackground: () => null }));
+vi.mock("@dcl/one-ui", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@dcl/one-ui")>()),
+  AnimatedBackground: () => null,
+}));
+
+/** How an error message is drawn: its row, the row's surface, the message's own class and the warning icon. */
+function errorLine(message: string) {
+  const text = screen.getByText(message);
+  const row = text.parentElement!;
+  const icon = row.querySelector("svg");
+  return {
+    row: row.className,
+    surface: row.getAttribute("data-surface"),
+    message: text.className,
+    icon: icon && [icon.getAttribute("class"), icon.getAttribute("width"), icon.getAttribute("height"), icon.getAttribute("aria-hidden")],
+  };
+}
 
 afterEach(() => {
   cleanup();
@@ -257,6 +273,58 @@ describe("when a signed-in visitor submits an incomplete report", () => {
     expect(screen.getByRole("textbox", { name: "Reported User Wallet", description: /Please enter a valid wallet address/ })).toBe(target);
   });
 
+  it("should name each field by its label text alone and describe it with its helper and error", async () => {
+    await user.click(screen.getByRole("button", { name: "Submit Report" }));
+    const reason = screen.getByRole("combobox", {
+      name: "Reason for Report",
+      description: "Select the option that best describes the issue. Please choose a reason",
+    });
+    expect(reason.getAttribute("aria-invalid")).toBe("true");
+    expect(reason.getAttribute("aria-required")).toBe("true");
+    const description = screen.getByRole("textbox", {
+      name: "Description",
+      description: /^The more detail you provide.*Describe what happened\..*Please include a description/,
+    });
+    expect(description.getAttribute("aria-invalid")).toBe("true");
+    const comments = screen.getByRole("textbox", { name: "Additional Comments", description: "Provide any extra information that might help moderators investigate." });
+    expect(comments.hasAttribute("aria-invalid")).toBe(false);
+    expect(screen.getByRole("textbox", { name: "Your Wallet Address", description: /Reports are tied to your wallet/ })).toBeTruthy();
+  });
+
+  it("should draw the evidence and confirmation errors as the shared error line the description error uses", async () => {
+    await user.click(screen.getByRole("button", { name: "Submit Report" }));
+    const description = errorLine("Please include a description of your report");
+    expect(description.icon).toEqual([expect.any(String), "16", "16", "true"]);
+    expect(errorLine("Please upload the evidence of your issue")).toEqual(description);
+    expect(errorLine("You must confirm this information is accurate")).toEqual(description);
+    expect(document.getElementById("report-field-5-error")?.textContent).toBe("Please upload the evidence of your issue");
+    expect(screen.getByRole("button", { name: "Add File", description: /Please upload the evidence of your issue$/ })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "I confirm this report is accurate.", description: "You must confirm this information is accurate" })).toBeTruthy();
+  });
+
+  it("should show no evidence or confirmation error before the first submit", () => {
+    expect(document.getElementById("report-field-5-error")).toBeNull();
+    expect(document.getElementById("report-confirm-error")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "I confirm this report is accurate." }).hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("should remove the confirmation error and its description once the box is checked", async () => {
+    await user.click(screen.getByRole("button", { name: "Submit Report" }));
+    const confirm = screen.getByRole("checkbox", { name: "I confirm this report is accurate." });
+    await user.click(confirm);
+    expect(document.getElementById("report-confirm-error")).toBeNull();
+    expect(screen.queryByText("You must confirm this information is accurate")).toBeNull();
+    expect(confirm.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("should clear a field's error once its value is valid", async () => {
+    await user.click(screen.getByRole("button", { name: "Submit Report" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Reason for Report" }), "harassment");
+    const reason = screen.getByRole("combobox", { name: "Reason for Report", description: "Select the option that best describes the issue." });
+    expect(reason.hasAttribute("aria-invalid")).toBe(false);
+    expect(screen.queryByText("Please choose a reason")).toBeNull();
+  });
+
   it("should focus Add File and describe the missing evidence after earlier fields are completed", async () => {
     await user.type(screen.getByRole("textbox", { name: "Reported User Wallet" }), "0x2222222222222222222222222222222222222222");
     await user.selectOptions(screen.getByRole("combobox", { name: "Reason for Report" }), "harassment");
@@ -391,6 +459,12 @@ describe("when evidence files are selected", () => {
       expect(screen.getByRole("alert").textContent).toBe(
         "notes.txt is not a supported file type. empty.png is empty. large.png exceeded the 5MB limit.",
       );
+      expect(errorLine("notes.txt is not a supported file type. empty.png is empty. large.png exceeded the 5MB limit.").icon).toEqual([
+        expect.any(String),
+        "16",
+        "16",
+        "true",
+      ]);
       expect(screen.getAllByRole("button", { name: /^Remove / })).toHaveLength(1);
       expect(screen.getByRole("button", { name: "Remove evidence-0.png" })).toBeTruthy();
     });

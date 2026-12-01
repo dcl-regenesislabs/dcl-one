@@ -28,6 +28,53 @@ def producers(outcome='success'):
     return [{'name': name, 'status': 'completed', 'conclusion': outcome} for name in ci.PRODUCERS.values()]
 
 
+def path_packages(source):
+    """{package name: directory} of each manifest the workspace at `source` reaches: its members and
+    every path that a dependency, a workspace dependency or a patch names, followed in turn."""
+    workspace = tomllib.loads((source / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']
+    queue = [source, *(path for member in workspace.get('members', ()) for path in source.glob(member))]
+    found, seen = {}, set()
+    while queue:
+        directory = queue.pop().resolve()
+        if directory in seen or not (directory / 'Cargo.toml').is_file():
+            continue
+        seen.add(directory)
+        manifest = tomllib.loads((directory / 'Cargo.toml').read_text(encoding='utf-8'))
+        if 'package' in manifest:
+            found[manifest['package']['name']] = directory
+        tables = [manifest.get('workspace', {}).get('dependencies', {}), *manifest.get('patch', {}).values()]
+        for section in (manifest, *manifest.get('target', {}).values()):
+            tables += [section.get(kind, {}) for kind in ('dependencies', 'dev-dependencies', 'build-dependencies')]
+        queue += [directory / spec['path'] for table in tables for spec in table.values()
+                  if isinstance(spec, dict) and 'path' in spec]
+    return found
+
+
+def locked_path_dependencies(source, crate, root):
+    """The directories, relative to `root`, of `crate` and of each package without a registry or git
+    source that it reaches in `source`'s Cargo.lock: its path dependencies, for every target and
+    feature the lock resolved, a path patch included."""
+    packages = tomllib.loads((source / 'Cargo.lock').read_text(encoding='utf-8'))['package']
+
+    def locked(dependency):
+        # Cargo.lock names a dependency `name`, `name version` or `name version (source)`.
+        name, *rest = dependency.split(' ', 2)
+        match = [package for package in packages if package['name'] == name
+                 and rest[:1] in ([], [package['version']]) and rest[1:] in ([], [f'({package.get("source")})'])]
+        assert len(match) == 1, dependency
+        return match[0]
+
+    reached, queue = set(), [locked(crate)]
+    while queue:
+        package = queue.pop()
+        if 'source' not in package and package['name'] not in reached:
+            reached.add(package['name'])
+            queue += map(locked, package.get('dependencies', ()))
+    directories = path_packages(source)
+    assert reached <= directories.keys(), f'no manifest found for {sorted(reached - directories.keys())}'
+    return {directories[name].relative_to(root).as_posix() + '/' for name in reached}
+
+
 class WorkflowTest(unittest.TestCase):
 
     def test_avatar_preview_boot_contract_is_selected_for_its_inputs(self):
@@ -61,6 +108,10 @@ class WorkflowTest(unittest.TestCase):
                         (pin.get('git'), pin.get('rev')),
                         (expected.get('git'), expected.get('rev')),
                     )
+        # Cargo writes unused patches to the lockfile in an order that changes between runs, so a
+        # --locked build of the preview fails now and then: it repeats only the pins it uses.
+        lock = (ci.ROOT / 'rendering/avatar-preview/Cargo.lock').read_text()
+        self.assertNotIn('[[patch.unused]]', lock)
 
     @staticmethod
     def upstream_commit_cache(job):
@@ -76,6 +127,18 @@ class WorkflowTest(unittest.TestCase):
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(any(fnmatch.fnmatchcase(path.lstrip('/'), pattern) for pattern in ci.IMAGES_INPUTS))
+
+    def test_every_path_the_play_contract_reads_is_watched_by_image_selection(self):
+        # The Sites image carries the Explorer build play.nix verifies, the avatar preview among it: a change
+        # to any path that build is checked against has to rebuild the image, or the old build keeps serving.
+        contract = (ci.ROOT / 'infra/packages/play.nix').read_text()
+        listed = contract.split('lib.fileset.maybeMissing (root + p)) [', 1)[1].split(']', 1)[0]
+        paths = re.findall(r'(?<![\w.-])/([\w.-][\w./-]*)', listed)
+        self.assertIn('rendering/avatar-preview', paths)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue(any(fnmatch.fnmatchcase(candidate, pattern)
+                                    for candidate in (path, path + '/file') for pattern in ci.IMAGES_INPUTS))
 
     def test_workflow_filters_watch_the_in_tree_crates_and_only_this_workflow_watches_the_patch_tool(self):
         def watched(name, path):
@@ -118,7 +181,7 @@ class WorkflowTest(unittest.TestCase):
                      "if: steps.guards.outputs.provenance == 'true'\n        run: python3 tooling/vendor-provenance.py"):
             self.assertIn(step, source)
         # A change to only a pin, the upstream check, its tests or a provenance tool starts the run.
-        for event, end in (('push', 'pull_request'), ('pull_request', 'workflow_dispatch')):
+        for event, end in (('push', 'pull_request'),):
             block = workflow.split('  ' + event + ':', 1)[1].split('  ' + end + ':', 1)[0]
             patterns = [line.strip()[2:] for line in block.splitlines() if line.strip().startswith('- ')]
             for name in ('rendering/bevy-explorer/patches/winit/source.toml', 'tooling/upstream-drift.py',
@@ -307,7 +370,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_shared_reader_and_fixture_changes_schedule_both_workflow_events(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text()
-        for event, end in (('push', 'pull_request'), ('pull_request', 'workflow_dispatch')):
+        for event, end in (('push', 'pull_request'),):
             block = workflow.split('  ' + event + ':', 1)[1].split('  ' + end + ':', 1)[0]
             patterns = [line.strip()[2:] for line in block.splitlines() if line.strip().startswith('- ')]
             for name in ('tooling/hud_shared_inputs.py', 'tooling/tests/test_hud_shared_inputs.py',
@@ -347,9 +410,8 @@ class WorkflowTest(unittest.TestCase):
         block = ''.join(lines[:next(i for i, line in enumerate(lines) if line[:1] not in (' ', '#'))])
         self.assertIn("  group: bevy-explorer-ci-${{ github.event.pull_request.number && format('pr-{0}', "
                       "github.event.pull_request.number) || github.ref }}\n", block)
-        # Marking a draft ready does not cancel the run whose web build the smoke job waits for.
-        self.assertIn("  cancel-in-progress: ${{ github.event.action != 'ready_for_review' && "
-                      "(github.event_name == 'pull_request' || github.ref != 'refs/heads/main') }}\n", block)
+        self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
+                      "github.ref != 'refs/heads/main' }}\n", block)
 
     def test_the_desktop_build_waits_for_the_proof_of_every_patched_source(self):
         workflow = (ci.ROOT / '.github/workflows/bevy-explorer-desktop.yml').read_text(encoding='utf-8')
@@ -404,6 +466,29 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertEqual(workflow.count('gh run cancel'), 1)
 
+    def test_the_gate_requires_every_check_build_and_test(self):
+        workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
+        jobs = dict(re.findall(r'(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', workflow.split('\njobs:\n', 1)[1]))
+        gate = jobs['gate']
+        # A path filter on pull requests would leave a required gate waiting for ever.
+        pull_request = workflow.split('\n  pull_request:\n', 1)[1].split('\n  workflow_dispatch:\n', 1)[0]
+        self.assertNotIn('paths:', pull_request)
+        self.assertIn('    name: Explorer CI gate\n', gate)
+        needs = set(re.search(r'(?m)^    needs: \[([^\]]*)\]', gate).group(1).replace(' ', '').split(','))
+        unchecked = {'gate', 'stop-builds', 'publish-web', 'rollout-web', 'headless-packages', 'web-pr-target',
+                     'preview-cleanup'}
+        self.assertEqual(needs, set(jobs) - unchecked)
+        self.assertIn('RESULTS: ${{ toJSON(needs) }}', gate)
+        # An earlier run's gate stands until the next one reports: a held draft or an unmerged close fails.
+        self.assertIn("    if: ${{ always() && !(github.event.action == 'closed' && github.event.pull_request.merged) }}\n",
+                      gate)
+        self.assertIn('      held: ${{ steps.plan.outputs.held }}\n', jobs['changes'])
+        self.assertIn('HELD: ${{ needs.changes.outputs.held }}', gate)
+        self.assertIn('if [ "$HELD" = true ]; then', gate)
+        self.assertIn('if [ "$ACTION" = closed ]; then', gate)
+        development = (ci.ROOT / '.github/workflows/development.yml').read_text(encoding='utf-8')
+        self.assertIn('    types: [opened, synchronize, reopened, ready_for_review]\n', development)
+
     def test_the_headless_smoke_runs_for_thirty_seconds(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
         job = workflow.split('\n  headless-smoke:\n', 1)[1].split('\n  fmt:\n', 1)[0]
@@ -442,10 +527,41 @@ class WorkflowTest(unittest.TestCase):
                       job)
         self.assertIn("verify-engine .cache/bevy-engine ${{ env.BEVY_WEB_OPT == 'optimized' && '--production' || '' }}\n",
                       job)
-        self.assertIn("build-web.py --engine-cache ../../../.cache/bevy-engine "
+        self.assertIn("build-web.py --engine-cache ../../../.cache/bevy-engine --preview-cache ../../../.cache/avatar-preview "
                       "${{ env.BEVY_WEB_OPT == 'unoptimized' && '--no-opt' || '' }} --shared-build\n", job)
         self.assertIn('          path: .cache/bevy-engine\n'
                       '          key: ${{ steps.engine-cache.outputs.cache-primary-key }}\n', job)
+
+    def test_the_avatar_preview_is_compiled_once_per_input_and_only_main_saves_its_target(self):
+        workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
+        job = workflow.split('\n  build-deploy-web:\n', 1)[1].split('\n  package-web:\n', 1)[0]
+        self.assertIn('          key=$(python3 tooling/play-artifact.py preview-inputs)\n', job)
+        # As the engine: a PR may take main's optimized preview, main never an unoptimized one.
+        self.assertIn('          key: avatar-preview-v1-${{ env.BEVY_WEB_OPT }}-${{ steps.preview-inputs.outputs.key }}\n'
+                      '          restore-keys: avatar-preview-v1-optimized-${{ steps.preview-inputs.outputs.key }}\n', job)
+        self.assertIn("verify-preview .cache/avatar-preview ${{ env.BEVY_WEB_OPT == 'optimized' && '--production' || '' }}\n",
+                      job)
+        # The compilers are set up when either the engine or the preview is compiled.
+        either = ("(steps.engine-cache.outputs.cache-matched-key == '' || "
+                  "steps.preview-cache.outputs.cache-matched-key == '')")
+        for step in ('Install the web build tools from the flake', 'Install the pinned WASM binding generator and optimizer',
+                     'Stamp rust-src with the toolchain date so cached build-std artifacts stay fresh'):
+            with self.subTest(step=step):
+                self.assertIn(f'      - name: {step}\n        if: {either}\n', job)
+        self.assertIn(f"      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16\n"
+                      f"        if: {either}\n", job)
+        restore = job.index('Restore the avatar preview target cache')
+        times = job.index("bevy-mtimes.py\" restore ../../avatar-preview/target")
+        build = job.index('      - name: Build and test the local web app')
+        record = job.index("bevy-mtimes.py\" record ../../avatar-preview/target")
+        save = job.index('      - name: Save the avatar preview target cache\n'
+                         "        if: github.ref == 'refs/heads/main' && ")
+        self.assertLess(restore, times)
+        self.assertLess(times, build)
+        self.assertLess(build, record)
+        self.assertLess(record, save)
+        self.assertIn('          path: .cache/avatar-preview\n'
+                      '          key: ${{ steps.preview-cache.outputs.cache-primary-key }}\n', job)
 
     def test_pr_web_builds_restore_the_unoptimised_target_that_main_saves(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
@@ -564,7 +680,7 @@ class SelectionTest(unittest.TestCase):
         self.base = self.commit()
 
     def git(self, *args):
-        return subprocess.check_output(['git', '-c', 'user.name=CI', '-c', 'user.email=ci@example.invalid',
+        return subprocess.check_output(['git', '-c', 'user.name=CI', '-c', 'user.email=ci@example.invalid', '-c', 'commit.gpgsign=false',
                                         *args], cwd=self.root, text=True).strip()
 
     def write(self, name, value):
@@ -626,6 +742,7 @@ class SelectionTest(unittest.TestCase):
         for name in ('build.rs', 'crates/assets/build.rs', 'crates/dcl_component/build_quant.rs',
                      'local-harness/benchmark/src/main.rs', 'local-harness/web-driver/driver.mjs',
                      'crates/platform/src/native/deeplink/windows.rs', 'crates/platform/src/native/deeplink/macos.rs',
+                     'crates/platform/src/native.rs', 'crates/platform/src/native/dm_history.rs',
                      'deploy/macos/Info.plist'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
@@ -635,6 +752,8 @@ class SelectionTest(unittest.TestCase):
     def test_platform_neutral_source_and_protos_skip_only_the_native_matrix(self):
         for name in ('rendering/bevy-explorer/source/src/lib.rs', 'rendering/bevy-explorer/source/assets/image.png',
                      'rendering/bevy-explorer/source/crates/example/Cargo.toml',
+                     'rendering/bevy-explorer/source/crates/platform/src/wasm.rs',
+                     'rendering/bevy-explorer/source/crates/platform/src/native_util.rs',
                      'library/protocol/proto/decentraland/common/vectors.proto'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
@@ -687,8 +806,26 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {'web'})
 
+    def test_avatar_preview_changes_build_and_publish_it_with_the_web_app(self):
+        # The web lane compiles, packages and publishes the preview (play-artifact.py); the native
+        # lanes never build it. Its prose selects nothing.
+        for name in ('src/lib.rs', 'Cargo.lock', 'web/preview.js', 'web/index.html', 'tools/package.py'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write('rendering/avatar-preview/' + name, 'changed')
+                selected = ci.select(before, self.commit())
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
+                                  if selected[lane]}, {'web'})
+        before = self.git('rev-parse', 'HEAD')
+        self.write('rendering/avatar-preview/README.md', 'prose')
+        selected = ci.select(before, self.commit())
+        self.assertFalse(any(selected[lane] for lane in (*ci.LANES, 'native-matrix', 'scenes')))
+
     def test_shared_hud_sources_validate_web_only(self):
         for name in SHARED:
+            if name in ci.GATEWAY_HUD_INPUTS:
+                # the route contract also reads it (test_the_web_hud_gateway_resolvers_select_...)
+                continue
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
                 self.write(name, 'changed')
@@ -709,10 +846,9 @@ class SelectionTest(unittest.TestCase):
                 selected = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes') if selected[lane]}, lanes)
 
-    def test_library_ui_outside_the_hud_entries_selects_nothing(self):
-        for name in ('library/ui/figma/src/cli.ts', 'library/ui/index.ts', 'library/ui/index.tsx',
-                     'library/ui/components/NavBar/NavBar.tsx',
-                     'library/ui/components/NavBar/NavBar.module.css', 'library/ui/upstream.lock.json'):
+    def test_library_ui_files_outside_the_checked_graph_select_nothing(self):
+        for name in ('library/ui/figma/src/cli.ts', 'library/ui/figma/review/src/review.tsx',
+                     'library/ui/templates/component/Component.tsx', 'library/ui/upstream.lock.json'):
             with self.subTest(path=name):
                 before = self.git('rev-parse', 'HEAD')
                 self.write(name, 'changed')
@@ -831,16 +967,19 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual([held[lane] for lane in ('clippy', 'test', 'headless', 'web', 'native-matrix')],
                          ['true', 'false', 'false', 'true', 'false'])
         self.assertIn('draft: test, headless wait until it is ready for review', held['reason'])
+        self.assertEqual(held['held'], 'true')
         for pull_request in ({'draft': False}, {'draft': True, 'labels': [{'name': 'ci:engine'}]}, {},
                              {'draft': 'true'}, {'draft': True, 'labels': 'ci:engine'}):
             values = self.run_main('plan', merge, self.base, pr, **pull_request)
             self.assertEqual([values[lane] for lane in ('clippy', 'test', 'headless', 'web')], ['true'] * 4, pull_request)
             self.assertNotIn('draft', values['reason'])
+            self.assertNotIn('held', values)
 
     def test_a_draft_with_no_held_job_selected_reports_nothing(self):
         _, pr, merge = self.pr_merge('apps/sites/main-only.ts', 'docs/only-docs.md')
         values = self.run_main('plan', merge, self.base, pr, draft=True)
         self.assertNotIn('draft', values['reason'])
+        self.assertNotIn('held', values)
 
     def test_the_draft_hold_names_jobs_on_larger_runners_and_never_the_web_job(self):
         workflow = (Path(__file__).parents[2] / ci.WORKFLOW).read_text(encoding='utf-8')
@@ -905,6 +1044,17 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {'test'})
 
+    def test_the_web_hud_gateway_resolvers_select_the_route_contract_and_the_web_lane(self):
+        for name in ('rendering/bevy-explorer/source/react-web/src/lib/baseDomain.ts',
+                     'rendering/bevy-explorer/source/react-web/src/lib/bootMode.ts',
+                     'library/explorer-core/lib/gateway.ts'):
+            with self.subTest(path=name):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(name, 'changed')
+                selected = ci.plan('pull_request', before, self.commit(), '')
+                self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes') if selected[lane]},
+                                 {'test', 'web'})
+
     def test_upstream_watch_and_manual_packaging_are_not_ci_build_inputs(self):
         for name in ('upstream', 'desktop', 'rollout-manual'):
             self.write(f'.github/workflows/bevy-explorer-{name}.yml', 'changed')
@@ -927,6 +1077,14 @@ class SelectionTest(unittest.TestCase):
             self.assertTrue(selected['headless'])
             self.assertFalse(selected['web'])
             self.assertFalse(selected['test'])
+
+    def test_avatar_preview_page_change_rebuilds_images(self):
+        # The page Sites serves at /avatar-preview/ comes from this tree: changing only it must still
+        # build the images, or dcl.dev keeps the previous page.
+        self.write('rendering/avatar-preview/web/index.html', 'changed')
+        head = self.commit()
+        self.assertTrue(ci.consumer_changed(self.base, head, 'images'))
+        self.assertTrue(ci.select(self.base, head)['web'])
 
     def test_image_only_change_selects_consumer_without_engine(self):
         self.write('apps/sites/server.ts', 'changed')
@@ -1119,6 +1277,84 @@ class SelectionTest(unittest.TestCase):
                 result = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes') if result[lane]}, expected)
 
+    def test_the_relay_wake_browser_test_follows_its_crates_bevy_fork_tools_and_workflow(self):
+        cases = {
+            'rendering/bevy-explorer/source/crates/dcl_wasm/src/relay_wake.rs': True,
+            'rendering/bevy-explorer/source/crates/dcl_wasm/Cargo.toml': True,
+            'rendering/bevy-explorer/source/crates/common/src/lib.rs': True,
+            'rendering/bevy-explorer/source/crates/console/src/lib.rs': True,
+            'rendering/bevy-explorer/source/crates/dcl_component/build.rs': True,
+            'rendering/bevy-explorer/source/crates/dcl_js/src/modules/EngineApi.js': True,
+            'rendering/bevy-explorer/source/crates/dcl_types/src/lib.rs': True,
+            'rendering/bevy-explorer/source/crates/platform/src/lib.rs': True,
+            'rendering/bevy-explorer/source/crates/system_api_types/src/lib.rs': True,
+            'rendering/bevy-explorer/source/crates/system_bridge/src/lib.rs': True,
+            'rendering/bevy-explorer/vendor/rpc-rust/rpc/src/lib.rs': True,
+            'library/protocol/proto/decentraland/sdk/components/transform.proto': True,
+            'rendering/bevy-explorer/patches/bevy/series/0080-web-worker.patch': True,
+            'rendering/bevy-explorer/patches/bevy/source.toml': True,
+            'rendering/bevy-explorer/source/Cargo.toml': True,
+            'rendering/bevy-explorer/source/.cargo/config.toml': True,
+            'apps/bevy-explorer/install-web-tools.py': True,
+            'apps/bevy-explorer/install-tools.sh': True,
+            'tooling/bevy-target-cache.py': True,
+            'tooling/bevy-mtimes.py': True,
+            'flake.lock': True,
+            ci.WORKFLOW: True,
+            'rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs': False,
+            'rendering/bevy-explorer/source/crates/dcl_deno/src/lib.rs': False,
+            'rendering/bevy-explorer/vendor/bevy_dui/src/lib.rs': False,
+            'rendering/bevy-explorer/patches/wgpu/source.toml': False,
+            'rendering/bevy-explorer/source/deploy/web/engine/sandbox_worker.js': False,
+            'apps/bevy-explorer/build-web.py': False,
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(path, 'changed')
+                self.assertEqual(ci.select(before, self.commit())['relay-wake'], expected)
+        self.assertTrue(ci.full_selection('Manual full run')['relay-wake'])
+
+    def test_on_main_the_relay_wake_browser_test_follows_the_web_baseline(self):
+        self.write('rendering/bevy-explorer/source/crates/dcl_wasm/src/lib.rs', 'relay change')
+        changed = self.commit()
+        self.write('apps/bevy-explorer/nginx.conf', 'web change')
+        head = self.commit()
+        for web, expected in ((self.base, True), (changed, False)):
+            with self.subTest(web=web):
+                baselines = {**dict.fromkeys(ci.LANES, self.base), 'web': web}
+                with patch.object(ci, 'main_baselines', return_value=baselines):
+                    self.assertEqual(ci.plan('push', self.base, head, 'example/project')['relay-wake'], expected)
+
+    def test_the_movement_scene_checks_follow_the_scene_and_the_workflow(self):
+        cases = {
+            'rendering/bevy-explorer/source/movement-scene/src/vertical.ts': True,
+            'rendering/bevy-explorer/source/movement-scene/test/run.mjs': True,
+            'rendering/bevy-explorer/source/movement-scene/package.json': True,
+            'rendering/bevy-explorer/source/movement-scene/pnpm-lock.yaml': True,
+            ci.WORKFLOW: True,
+            'rendering/bevy-explorer/source/movement-scene/README.md': False,
+            'rendering/bevy-explorer/source/crates/avatar/src/animate.rs': False,
+            'rendering/bevy-explorer/source/react-web/bridge-scene/src/index.ts': False,
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                before = self.git('rev-parse', 'HEAD')
+                self.write(path, 'changed')
+                self.assertEqual(ci.select(before, self.commit())['movement-scene'], expected)
+        self.assertTrue(ci.full_selection('Manual full run')['movement-scene'])
+
+    def test_on_main_the_movement_scene_checks_follow_the_web_baseline(self):
+        self.write('rendering/bevy-explorer/source/movement-scene/src/index.ts', 'scene change')
+        changed = self.commit()
+        self.write('apps/bevy-explorer/nginx.conf', 'web change')
+        head = self.commit()
+        for web, expected in ((self.base, True), (changed, False)):
+            with self.subTest(web=web):
+                baselines = {**dict.fromkeys(ci.LANES, self.base), 'web': web}
+                with patch.object(ci, 'main_baselines', return_value=baselines):
+                    self.assertEqual(ci.plan('push', self.base, head, 'example/project')['movement-scene'], expected)
+
     def test_unknown_inputs_and_shared_protoc_changes_run_all_platforms_and_scenes(self):
         for path in ('apps/bevy-explorer/future-build-input', 'apps/bevy-explorer/install-protoc.py',
                      'tooling/bevy-ci.py', 'tooling/bevy-mtimes.py', 'tooling/bevy-target-cache.py'):
@@ -1277,6 +1513,41 @@ class SelectionTest(unittest.TestCase):
         selected = ci.select(self.base, self.commit())
         self.assertTrue(selected['scenes'])
         self.assertFalse(any(selected[lane] for lane in (*ci.LANES, 'native-matrix')))
+
+
+class RelayWakeCrateDirsTest(unittest.TestCase):
+    """RELAY_WAKE_CRATE_DIRS lists by hand the directories of the crates the relay wake browser test
+    compiles. A path dependency that dcl_wasm gains, directly or through another crate, must fail here
+    until the list names it."""
+
+    def test_the_list_names_dcl_wasm_and_every_path_dependency_it_reaches(self):
+        self.assertEqual(sorted(locked_path_dependencies(ci.ROOT / ci.SOURCE, 'dcl_wasm', ci.ROOT.resolve())),
+                         sorted(ci.RELAY_WAKE_CRATE_DIRS))
+
+    def test_a_transitive_vendored_or_patched_path_dependency_is_found(self):
+        files = {
+            'source/Cargo.toml': '[workspace]\nmembers = ["crates/*"]\n'
+                                 '[workspace.dependencies]\na = { path = "crates/a" }\nb = { path = "../vendor/b" }\n'
+                                 '[patch.crates-io]\nc = { path = "../vendor/c" }\n',
+            'source/crates/top/Cargo.toml': '[package]\nname = "top"\n[dependencies]\na = { workspace = true }\n',
+            'source/crates/a/Cargo.toml': '[package]\nname = "a"\n'
+                                          "[target.'cfg(target_arch = \"wasm32\")'.dependencies]\nb = { workspace = true }\n",
+            'source/crates/other/Cargo.toml': '[package]\nname = "other"\n',
+            'vendor/b/Cargo.toml': '[package]\nname = "b"\n[dependencies]\nc = "1"\n',
+            'vendor/c/Cargo.toml': '[package]\nname = "c"\n',
+            'source/Cargo.lock': ''.join(
+                f'[[package]]\nname = "{name}"\nversion = "{version}"\n{extra}\n' for name, version, extra in (
+                    ('top', '0.1.0', 'dependencies = ["a", "serde"]'), ('a', '0.1.0', 'dependencies = ["b"]'),
+                    ('b', '0.1.0', 'dependencies = ["c 1.0.0"]'), ('c', '1.0.0', ''), ('other', '0.1.0', ''),
+                    ('serde', '1.0.0', 'source = "registry+https://github.com/rust-lang/crates.io-index"'))),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for path, text in files.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text, encoding='utf-8')
+            self.assertEqual(locked_path_dependencies(root / 'source', 'top', root),
+                             {'source/crates/top/', 'source/crates/a/', 'vendor/b/', 'vendor/c/'})
 
 
 class SceneSuiteTest(unittest.TestCase):

@@ -6,7 +6,7 @@
 // dialog (purchaseQuery); resales, anything not sold in Credits, and buying outside the shell open on the
 // web Shop. ADD TO CART keeps such a sale in the in-world cart (cartStore), whose popover under the
 // header's cart button buys them all at once through the same dialog. Names is where a NAME is picked: the
-// typed NAME shows over the avatar in a nametag, as it will read once claimed, and CLAIM NAME registers it
+// typed NAME shows over the avatar in the engine's nametag, as it will read once claimed, and CLAIM NAME registers it
 // on the web Shop; RESALE NAME lists the NAMEs on resale, each bought on the web Marketplace. Where the shell
 // rehearses NAME purchases (its capabilities' `namesMode: 'simulation'`, a testnet build that turned it on),
 // CLAIM NAME opens that rehearsal instead, and its PREVIEW ON AVATAR shows the NAME over the avatar here,
@@ -20,10 +20,9 @@ import { BASE_FEMALE, BASE_MALE, type BodyShapeUrn } from '@shop/detail/lib/body
 import { hostOr } from '@shop-host'
 import { REMOTE_FLAG } from '@shop/discovery/lib/rolloutFlags'
 import { NAME_MAX_LENGTH, NAME_MIN_LENGTH, sanitizeNameInput } from '@shop/names/name'
-import { Button, Chip, ChevronDown, ChevronLeft, EmptyState, MaskIcon, OptionMenu, Pager, ScrollThumb, SearchField, showConfirm, showToast, Spinner, Tabs, type TabItem } from '@hud/design'
-import { resolveNameColor, userNameColor } from '@explorer-core/engine/nameColor'
+import { Chip, ChevronDown, ChevronLeft, OptionMenu, Pager, SearchField, showConfirm, showToast, Tabs, type TabItem } from '@hud/design'
 import { addressSuffix } from '@explorer-core/engine/profileEdit'
-import type { EngineViewportRegion, PreviewFocus, Wearable } from '@explorer-core/engine/protocol'
+import type { EngineViewportRegion, PreviewFocus, PreviewNametag, PreviewStageFraming, Wearable } from '@explorer-core/engine/protocol'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { splitName } from '@explorer-core/lib/identity'
 import { subscribeHudScale } from '@explorer-core/lib/hudScale'
@@ -44,10 +43,10 @@ import { useShopFlag } from './flagsQuery'
 import { homeQueries, useNewest, useShopOutfits, useTrending, type OutfitSummary } from './homeQuery'
 import { tryOnUrn, webNameOfferUrl, webNameTokenUrl, webNameUrl, webOutfitUrl, webShopUrl } from './itemLinks'
 import { NAME_RESALES_KEY, resalePageCount, useNameCheck, useNameResales, type NameResale } from './namesQuery'
-import { purchaseQueries, useCreditsBalance, useShopPurchase } from './purchaseQuery'
+import { purchaseQueries, useBuyCredits, useCreditsBalance, useManaBalance, useShopPurchase } from './purchaseQuery'
 import { categoryGlyph, CreatorName, SelectedItemPanel, ShopCard } from './ShopItems'
-import { ShopCardSkeleton } from '@dcl/one-ui'
-import { AvatarNametag, CreditsPill, EmoteControls, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopFilters, ShopHome, ShopNameCard, ShopNames, type PressedWith, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
+import { Button, EmptyState, MaskIcon, ScrollThumb, ShopCardSkeleton, Spinner } from '@dcl/one-ui'
+import { CreditsPill, EmoteControls, ManaPill, PriceTag, ShopCart, ShopCartBadge, ShopCartToast, ShopFilters, ShopHome, ShopNameCard, ShopNames, pressedWith, type PressedWith, type ShopHomeOutfitOffer, type ShopNamesTab } from './ui'
 import styles from './InWorldShop.module.css'
 import { inShell } from '@explorer-core/lib/shell'
 
@@ -69,6 +68,10 @@ const SEARCH_DEBOUNCE_MS = 350
 const THUMB_LENGTH = 203
 /** The stage image (assets/stage.jpg) is the design's 1920×1080 frame, its top 70px under the top bar. */
 const STAGE = { width: 1920, height: 1080, top: 70 }
+/** What Names' nametag reads while no NAME is typed, in the design's silver (DCL/Silver, #a09ba8). The engine draws
+ *  the tag, so the colour goes to it as numbers, which a CSS token can't reach. */
+export const NAMETAG_PLACEHOLDER = 'YourName'
+const NAMETAG_PLACEHOLDER_COLOR = { r: 160 / 255, g: 155 / 255, b: 168 / 255 }
 /** How long "1 Item Added to Cart" stays up. */
 const TOAST_MS = 3000
 type Rect = { x: number; y: number; width: number; height: number }
@@ -84,9 +87,11 @@ export interface InWorldShopProps {
   preview: (urns: string[] | null) => void
   /** Frames the preview avatar, whose framing the Backpack shares. */
   focus: (focus: PreviewFocus) => void
-  /** Where the page draws its stage image, for the engine to draw the same behind the avatar; null restores
-   *  the Backpack's backdrop. */
-  stage: (rect: Rect | null) => void
+  /** Where the page draws its stage image, for the engine to draw the same behind the avatar, and how the page
+   *  draws the avatar; null restores the Backpack's backdrop. */
+  stage: (rect: Rect | null, framing?: PreviewStageFraming) => void
+  /** The nametag the engine draws over the preview avatar; null takes it away. */
+  nametag: (nametag: PreviewNametag | null) => void
   /** Plays an emote on the preview avatar (again on every call); null stops it. */
   emote: (urn: string | null) => void
   /** Turns the preview avatar by these degrees (a drag over it). */
@@ -125,7 +130,7 @@ async function openWebShop(url: string | null, where: 'Shop' | 'Marketplace' = '
   if (go) window.open(url, '_blank', 'noopener')
 }
 
-export default function InWorldShop({ shop, profile, onNavigate, setEngineViewport, equipped, preview, focus, stage, emote, rotate, zoom, noEngine = false, emoteTryOn = !noEngine }: InWorldShopProps): React.JSX.Element | null {
+export default function InWorldShop({ shop, profile, onNavigate, setEngineViewport, equipped, preview, focus, stage, nametag, emote, rotate, zoom, noEngine = false, emoteTryOn = !noEngine }: InWorldShopProps): React.JSX.Element | null {
   // The Shop opens on the wearables catalogue, as the design's every frame of this flow does.
   const [section, setSection] = useState<Section>('wearables')
   const queryClient = useQueryClient()
@@ -144,9 +149,6 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   const [resalePage, setResalePage] = useState(0)
   const resaleScroller = useRef<HTMLDivElement>(null)
   const [nameDraft, setNameDraft] = useState('')
-  const [nameFocused, setNameFocused] = useState(false)
-  // A zoomed preview hides the nametag: it would sit over the avatar's head.
-  const [zoomed, setZoomed] = useState(false)
   // Each ADD TO CART shows the toast again (its key restarts it).
   const [toast, setToast] = useState(0)
   const cartArea = useRef<HTMLDivElement>(null)
@@ -233,6 +235,8 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   const items = grid.data?.items ?? []
   const total = grid.data?.total ?? 0
   const credits = useCreditsBalance(shop.open ? (capabilities?.buyer ?? null) : null)
+  const buyCredits = useBuyCredits()
+  const mana = useManaBalance(shop.open ? (capabilities?.buyer ?? null) : null)
   // A simulated NAME's PREVIEW ON AVATAR: the NAME in the nametag over the avatar, on UNIQUE NAME, as it
   // would read once claimed. Nothing is saved: the profile's name stays as it is. Only the player who
   // rehearsed it sees it: another account signed in meanwhile gets nothing.
@@ -243,7 +247,6 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     setSection('names')
     setNameTab('unique')
     setNameDraft(name)
-    setNameFocused(false)
     showToast('Preview only: your profile’s name hasn’t changed.')
   }, [])
   const purchase = useShopPurchase(() => onNavigate('backpack'), { onPreviewName: previewName })
@@ -310,13 +313,21 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     setNameTab('unique')
     setResalePage(0)
     setNameDraft('')
-    setNameFocused(false)
-    setZoomed(false)
     restoreLook()
     stopEmote()
   }, [shop.open, focus, restoreLook, stopEmote])
   useEffect(() => restoreLook, [restoreLook])
   useEffect(() => stopEmote, [stopEmote])
+
+  // Names draws the avatar smaller and lower than the catalogue does, with room over its head for the nametag. A
+  // change of page tells the engine again, the stage staying up (the effect below would take it down and back).
+  const framing: PreviewStageFraming = section === 'names' ? 'names' : 'catalog'
+  const framingRef = useRef(framing)
+  const pushStage = useRef<(() => void) | null>(null)
+  useLayoutEffect(() => {
+    framingRef.current = framing
+    pushStage.current?.()
+  }, [framing])
 
   // The engine draws the stage image behind the avatar where the page draws it, so the avatar's window
   // shows no seam: the backdrop's top-left, the image 70px above it, at the reference canvas's scale.
@@ -326,18 +337,47 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     const push = (): void => {
       const r = el.getBoundingClientRect()
       const scale = el.offsetHeight > 0 ? r.height / el.offsetHeight : 1
-      stage({ x: r.left, y: r.top - STAGE.top * scale, width: STAGE.width * scale, height: STAGE.height * scale })
+      stage({ x: r.left, y: r.top - STAGE.top * scale, width: STAGE.width * scale, height: STAGE.height * scale }, framingRef.current)
     }
     push()
+    pushStage.current = push
     const ro = new ResizeObserver(push)
     ro.observe(el)
     const unsubscribe = subscribeHudScale(push)
     return () => {
+      pushStage.current = null
       ro.disconnect()
       unsubscribe()
       stage(null)
     }
   }, [shop.open, noEngine, stage])
+
+  // The nametag the engine draws over the avatar on Names. On UNIQUE NAME, the NAME being picked as it will read
+  // once claimed (in a claimed NAME's colour), or the design's silver "YourName" while nothing is typed. On RESALE
+  // NAME, the player's own name as it reads now: a claimed NAME in its chosen colour, else the engine's hue and the
+  // end of the address. None there until the profile has a name: the placeholder's badge would show a claimed NAME
+  // the player may not have.
+  const own = splitName(profile.data?.name ?? '')
+  const ownClaimed = profile.data?.hasClaimedName === true
+  const ownColor = profile.data?.nameColor
+  const tag: PreviewNametag | null =
+    !shop.open || section !== 'names'
+      ? null
+      : namesTab === 'unique'
+        ? nameDraft === ''
+          ? { name: NAMETAG_PLACEHOLDER, claimed: true, color: NAMETAG_PLACEHOLDER_COLOR }
+          : { name: nameDraft, claimed: true }
+        : own.base === ''
+          ? null
+          : { name: own.base, claimed: ownClaimed, ...(ownClaimed && ownColor != null ? { color: ownColor } : {}) }
+  const tagKey = tag == null ? null : JSON.stringify(tag)
+  const tagRef = useRef(tag)
+  tagRef.current = tag
+  // Told once per change of what it reads, and taken away when the Shop closes or unmounts.
+  useEffect(() => {
+    nametag(tagKey == null ? null : tagRef.current)
+  }, [nametag, tagKey])
+  useEffect(() => () => nametag(null), [nametag])
 
   if (!shop.open) return null
 
@@ -510,11 +550,6 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
   const openNameResale = (resale: NameResale): void => void openWebShop(webNameTokenUrl(resale.contract, resale.tokenId), 'Marketplace')
 
   const p = profile.data
-  // Over the avatar on RESALE NAME: the player's own name as it reads now (a claimed NAME's colour, or the
-  // reference hue and the #last-four of an unclaimed one).
-  const own = splitName(p?.name ?? '')
-  const ownAddress = (p?.address ?? '').toLowerCase()
-  const ownClaimed = p?.hasClaimedName === true
   const sortLabel = CATALOGUE_SORTS.find((s) => s.id === filters.sort)?.label ?? CATALOGUE_SORTS[0].label
   // A new page or filter set shows the last rows, dimmed, until it answers.
   const stale = grid.isPlaceholderData
@@ -542,7 +577,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
           <div className={styles.tools}>
             <>
                 <div className={styles.menuWrap}>
-                  <Button variant="light" className={styles.toolBtn} aria-expanded={menu === 'filters'} onClick={() => setMenu((m) => (m === 'filters' ? null : 'filters'))}>
+                  <Button appearance="hud" variant="light" className={styles.toolBtn} aria-expanded={menu === 'filters'} onClick={() => setMenu((m) => (m === 'filters' ? null : 'filters'))}>
                     <MaskIcon src={filterIcon} size={24} />
                     Filters
                     <ChevronDown size={18} />
@@ -552,7 +587,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                   )}
                 </div>
                 <div className={styles.menuWrap}>
-                  <Button variant="light" className={`${styles.toolBtn} ${styles.sortBtn}`} aria-label={`Sort by: ${sortLabel}`} aria-expanded={menu === 'sort'} onClick={() => setMenu((m) => (m === 'sort' ? null : 'sort'))}>
+                  <Button appearance="hud" variant="light" className={`${styles.toolBtn} ${styles.sortBtn}`} aria-label={`Sort by: ${sortLabel}`} aria-expanded={menu === 'sort'} onClick={() => setMenu((m) => (m === 'sort' ? null : 'sort'))}>
                     Sort by
                     <ChevronDown size={18} />
                   </Button>
@@ -564,7 +599,8 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
             <div className={styles.searchWrap}>
               <SearchField variant="light" value={draft} onChange={setDraft} placeholder="Search" />
             </div>
-            {credits != null && <CreditsPill credits={credits} />}
+            {credits != null && <CreditsPill credits={credits} onBuy={buyCredits && ((e) => buyCredits(pressedWith(e)))} />}
+            {mana != null && <ManaPill mana={mana} />}
             <div ref={cartArea} className={styles.cartArea}>
               <button
                 ref={cartButton}
@@ -626,38 +662,17 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
             {!noEngine && (
               <AvatarDragSurface
                 onRotate={rotate}
-                onZoom={(z, anchor) => {
-                  setZoomed(z > 1)
-                  zoom(z, anchor)
-                }}
+                onZoom={zoom}
               />
             )}
           </div>
-          {section === 'names' &&
-            !zoomed &&
-            (namesTab === 'unique' ? (
-              // The NAME being picked, over the avatar as it will read once claimed (in a claimed NAME's colour).
-              <AvatarNametag className={styles.nametag} name={nameDraft} typing={nameFocused} color={userNameColor(nameDraft, ownAddress, true)} />
-            ) : (
-              // The player's own name, as it reads today. None until the profile has one: the empty nametag's
-              // placeholder and badge would show a claimed NAME the player may not have.
-              own.base !== '' && (
-                <AvatarNametag
-                  className={styles.nametag}
-                  name={own.base}
-                  claimed={ownClaimed}
-                  suffix={own.tag || addressSuffix(ownAddress)}
-                  color={resolveNameColor(own.base, ownAddress, ownClaimed, p?.nameColor)}
-                />
-              )
-            ))}
           {playing != null && (
             // The design's EMOTE controls, over the avatar while an emote plays.
             <EmoteControls className={styles.emoteControls} onStop={stopEmote} />
           )}
           {grid.isPending && isCatalogue(section) && (
             <div className={styles.avatarLoading} role="status" aria-label="Loading the avatar">
-              <Spinner variant="shop" size={64} />
+              <Spinner variant="thick" size={64} />
             </div>
           )}
           <section className={styles.content} aria-label={section === 'all' ? 'Shop home' : section === 'emotes' ? 'Emotes' : section === 'names' ? 'Names' : 'Wearables'}>
@@ -711,7 +726,6 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
                 onChange={typeName}
                 clean={cleanName}
                 maxLength={NAME_TYPED_MAX}
-                onFocusChange={setNameFocused}
                 minLength={NAME_MIN_LENGTH}
                 limit={NAME_MAX_LENGTH}
                 suffix={addressSuffix(p?.address ?? '') || null}

@@ -1,6 +1,6 @@
 //! `/satellite/{z}/{x}/{y}`: the 256 px satellite pyramid (zoom 0 to 9 over
 //! the 512x512-parcel world), painted from the 17x17-parcel top-down region
-//! renders over the parcel grid of the mirrored tile grid.
+//! renders over the parcel grid of the built tile grid.
 //!
 //! The renders come out of the rendering rig behind the dev gateway, not from
 //! this node. The old `catalyrst-satellite-mirror` timer copied them into a
@@ -27,6 +27,11 @@
 //! is never served from a stale tile. Decoded regions sit in a byte-budgeted
 //! LRU (`SATELLITE_SOURCE_BUDGET_MB`), encoded tiles in an entry-bounded one
 //! (`SATELLITE_OUTPUT_ENTRIES`), and one decode per region runs at a time.
+//! At most `MAX_CONCURRENT_RENDERS` tiles render at once, one render per tile,
+//! and a render paints its regions in batches of `RENDER_BATCH_BYTES`; a miss
+//! that cannot start within `RENDER_QUEUE_WAIT` answers 503. Past the source
+//! budget, the renders in flight hold at most `MAX_CONCURRENT_RENDERS` times a
+//! batch, one region and one decode.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash;
@@ -47,6 +52,7 @@ use super::Shared;
 use super::map::Grid;
 use super::map::tiles::TileType;
 use super::mirror::{self, Conditional};
+use crate::casts;
 use crate::jobs::JobContext;
 use crate::storage::Storage;
 
@@ -58,6 +64,38 @@ pub const DEFAULT_OUTPUT_ENTRIES: usize = 4096;
 const MANIFEST_CAP: usize = 1 << 20;
 const MANIFEST_MAX_REGIONS: usize = 16_384;
 const REGION_CAP: usize = 32 << 20;
+/// The most a region may decode to (RGBA). A region is 17 parcels a side and
+/// the deepest zoom draws a parcel 256 px wide, so 4352 px a side (72 MiB)
+/// is all a tile can show; a PNG of [`REGION_CAP`] bytes can declare far more.
+/// Decoding a PNG that is not RGBA holds its own pixels beside the RGBA ones,
+/// up to 1.75 times this for a moment.
+const REGION_DECODED_CAP: u64 = 128 << 20;
+/// Tiles rendered at once. A render holds its slot from its first region
+/// read to its encoded tile, so past the source budget each holds at most a
+/// batch ([`RENDER_BATCH_BYTES`]), the region that closed it
+/// ([`REGION_DECODED_CAP`]) and one decode: about 420 MiB a render in the
+/// worst case, 1.7 GiB across them.
+const MAX_CONCURRENT_RENDERS: usize = 4;
+/// Decoded bytes one render holds before it paints them and drops its own
+/// references: a low zoom overlaps every region, far past the source budget
+/// when the thumbnails are absent. A region the source LRU still holds stays
+/// in memory under that budget.
+const RENDER_BATCH_BYTES: usize = 64 << 20;
+/// How long a miss waits for its tile's render and a render slot, together,
+/// before it answers 503.
+const RENDER_QUEUE_WAIT: Duration = Duration::from_secs(10);
+
+/// A miss that could not start rendering within [`RENDER_QUEUE_WAIT`].
+#[derive(Debug)]
+pub struct RenderBusy;
+
+impl std::fmt::Display for RenderBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("satellite renderer busy")
+    }
+}
+
+impl std::error::Error for RenderBusy {}
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(60);
 const REGION_TIMEOUT: Duration = Duration::from_secs(300);
 const COORD_BOUND: i32 = 512;
@@ -101,11 +139,21 @@ const GRID_MIN_PX: f64 = 12.0;
 
 fn darken(c: [u8; 4]) -> [u8; 4] {
     [
-        (c[0] as u32 * 85 / 100) as u8,
-        (c[1] as u32 * 85 / 100) as u8,
-        (c[2] as u32 * 85 / 100) as u8,
+        mean_u8(u32::from(c[0]) * 85, 100),
+        mean_u8(u32::from(c[1]) * 85, 100),
+        mean_u8(u32::from(c[2]) * 85, 100),
         c[3],
     ]
+}
+
+/// `sum / n` as a channel, where `sum` is at most `n` times 255.
+#[inline]
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "a weighted mean of u8 channels is at most 255"
+)]
+fn mean_u8(sum: u32, n: u32) -> u8 {
+    (sum / n) as u8
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -243,6 +291,10 @@ pub struct SatelliteState {
     sources: Mutex<Lru<String, Arc<Region>>>,
     decoding: crate::keyed_locks::KeyedLocks<String>,
     output: Mutex<Lru<TileKey, CachedTile>>,
+    /// One render per tile at a time: concurrent misses share its result.
+    rendering: crate::keyed_locks::KeyedLocks<TileKey>,
+    renders: tokio::sync::Semaphore,
+    render_batch_bytes: usize,
     empty_png: Bytes,
     #[cfg(test)]
     overlap_scans: std::sync::atomic::AtomicUsize,
@@ -258,6 +310,9 @@ impl SatelliteState {
             sources: Mutex::new(Lru::new(source_budget_bytes)),
             decoding: crate::keyed_locks::KeyedLocks::default(),
             output: Mutex::new(Lru::new(output_entries)),
+            rendering: crate::keyed_locks::KeyedLocks::default(),
+            renders: tokio::sync::Semaphore::new(MAX_CONCURRENT_RENDERS),
+            render_batch_bytes: RENDER_BATCH_BYTES,
             empty_png: Bytes::from(empty),
             #[cfg(test)]
             overlap_scans: std::sync::atomic::AtomicUsize::new(0),
@@ -325,7 +380,8 @@ impl SatelliteState {
 
     /// The PNG of tile `z/x/y`, `None` outside the pyramid. Regions whose
     /// blob is missing from the store are skipped (logged), as the old
-    /// renderer skipped an unreadable file.
+    /// renderer skipped an unreadable file. A miss that cannot start its
+    /// render in time is a [`RenderBusy`] error.
     pub async fn tile_png(
         &self,
         storage: &Storage,
@@ -380,10 +436,33 @@ impl SatelliteState {
         let bytes = if overlap.is_empty() && base.is_none() {
             self.empty_png.clone()
         } else {
-            let mut regions = Vec::with_capacity(overlap.len());
+            // One deadline for both waits: a miss behind another render of
+            // its tile does not start a second wait when that one gives up.
+            let deadline = tokio::time::Instant::now() + RENDER_QUEUE_WAIT;
+            let flight = self.rendering.claim(&key);
+            let Ok(_rendering) = tokio::time::timeout_at(deadline, flight.lock()).await else {
+                return Err(RenderBusy.into());
+            };
+            // The render this one waited behind may have stored the tile.
+            if let Some(hit) = self.output.lock().get(&key)
+                && hit.generation == index.generation
+                && hit.base_tag == base_tag
+            {
+                return Ok(Some(hit.bytes));
+            }
+            let Ok(slot) = tokio::time::timeout_at(deadline, self.renders.acquire()).await else {
+                return Err(RenderBusy.into());
+            };
+            let _slot = slot.context("satellite render limit closed")?;
+            let mut canvas: Option<Vec<u8>> = None;
+            let mut regions = Vec::new();
+            let mut held = 0usize;
             for (cx, cy, cid) in overlap {
                 match self.region(storage, &cid).await {
-                    Ok(Some(r)) => regions.push((cx, cy, r)),
+                    Ok(Some(r)) => {
+                        held += r.bytes();
+                        regions.push((cx, cy, r));
+                    }
                     Ok(None) => {
                         tracing::warn!(cx, cy, blob = %cid, "satellite region blob missing from the store; skipped")
                     }
@@ -391,12 +470,26 @@ impl SatelliteState {
                         tracing::warn!(cx, cy, blob = %cid, error = %format!("{e:#}"), "satellite region unreadable; skipped")
                     }
                 }
+                if held >= self.render_batch_bytes {
+                    let (batch, base) = (std::mem::take(&mut regions), base.clone());
+                    held = 0;
+                    canvas = Some(
+                        tokio::task::spawn_blocking(move || {
+                            let mut out =
+                                canvas.unwrap_or_else(|| new_canvas(z, x, y, base.as_deref()));
+                            paint_regions(&mut out, z, x, y, &batch);
+                            out
+                        })
+                        .await
+                        .context("satellite render task")?,
+                    );
+                }
             }
             let empty = self.empty_png.clone();
             tokio::task::spawn_blocking(move || {
-                render_tile(z, x, y, &regions, base.as_deref())
-                    .map(Bytes::from)
-                    .unwrap_or(empty)
+                let mut out = canvas.unwrap_or_else(|| new_canvas(z, x, y, base.as_deref()));
+                paint_regions(&mut out, z, x, y, &regions);
+                encode_tile(out).map(Bytes::from).unwrap_or(empty)
             })
             .await
             .context("satellite render task")?
@@ -420,7 +513,7 @@ impl SatelliteState {
             return Ok(Some(r));
         }
         let lock = self.decoding.claim(&cid.to_string());
-        let result = async {
+        async {
             let _guard = lock.lock().await;
             if let Some(r) = self.sources.lock().get(&cid.to_string()) {
                 return Ok(Some(r));
@@ -441,8 +534,7 @@ impl SatelliteState {
                 .insert(cid.to_string(), region.clone(), region.bytes());
             Ok(Some(region))
         }
-        .await;
-        result
+        .await
     }
 
     #[cfg(test)]
@@ -452,6 +544,15 @@ impl SatelliteState {
 }
 
 fn decode_region(raw: &[u8]) -> anyhow::Result<Region> {
+    // The declared size is checked before the decoder allocates for it.
+    let (w, h) = png_dimensions(raw).context("region is not a PNG")?;
+    let decoded = u64::from(w)
+        .checked_mul(u64::from(h))
+        .and_then(|pixels| pixels.checked_mul(4));
+    anyhow::ensure!(
+        decoded.is_some_and(|bytes| bytes <= REGION_DECODED_CAP),
+        "region is {w}x{h}, which decodes past {REGION_DECODED_CAP} bytes"
+    );
     let pm = Pixmap::decode_png(raw)
         .map_err(|e| anyhow::anyhow!("region is not a decodable PNG: {e}"))?;
     let (w, h) = (pm.width(), pm.height());
@@ -459,49 +560,60 @@ fn decode_region(raw: &[u8]) -> anyhow::Result<Region> {
         w,
         h,
         ppp: w as f64 / REGION_PARCELS,
-        data: pm.data().to_vec(),
+        data: pm.take(),
     })
 }
 
-fn render_tile(
-    z: i32,
-    x: i32,
-    y: i32,
-    regions: &[(i32, i32, Arc<Region>)],
-    base: Option<&Grid>,
-) -> Option<Vec<u8>> {
+/// The tile's pixels before any region: the parcel base layer, or nothing.
+fn new_canvas(z: i32, x: i32, y: i32, base: Option<&Grid>) -> Vec<u8> {
+    let (wx0, _wx1, _wy0, wy1) = tile_world_bounds(z, x, y);
+    let mut out = vec![0u8; (TILE_PX * TILE_PX * 4) as usize];
+    if let Some(base) = base {
+        paint_base(
+            &mut out,
+            base,
+            wx0,
+            wy1,
+            parcels_per_tile(z) / TILE_PX as f64,
+        );
+    }
+    out
+}
+
+fn encode_tile(out: Vec<u8>) -> Option<Vec<u8>> {
+    Pixmap::from_vec(out, IntSize::from_wh(TILE_PX, TILE_PX)?)?
+        .encode_png()
+        .ok()
+}
+
+/// Paints `regions` over `out` in order; a tile painted in several calls is
+/// the tile painted in one.
+fn paint_regions(out: &mut [u8], z: i32, x: i32, y: i32, regions: &[(i32, i32, Arc<Region>)]) {
     let (wx0, _wx1, _wy0, wy1) = tile_world_bounds(z, x, y);
 
     let ppp_out = parcels_per_tile(z) / TILE_PX as f64;
 
-    let mut out = vec![0u8; (TILE_PX * TILE_PX * 4) as usize];
-
-    if let Some(base) = base {
-        paint_base(&mut out, base, wx0, wy1, ppp_out);
-    }
-
     for (cx, cy, region) in regions {
         let (cx, cy) = (*cx, *cy);
-        let rx0 = (cx - REGION_HALF) as f64;
-        let ry_top = (cy + REGION_HALF + 1) as f64;
-        let ry_bot = (cy - REGION_HALF) as f64;
+        let rx0 = f64::from(cx - REGION_HALF);
+        let ry_top = f64::from(cy + REGION_HALF + 1);
+        let ry_bot = f64::from(cy - REGION_HALF);
 
-        let ox_lo = (((cx - REGION_HALF) as f64 - wx0) / ppp_out)
-            .floor()
-            .max(0.0) as i32;
-        let ox_hi = (((cx + REGION_HALF + 1) as f64 - wx0) / ppp_out).ceil() as i32;
-        let ox_hi = ox_hi.min(TILE_PX as i32);
-        let oy_lo = ((wy1 - ry_top) / ppp_out).floor().max(0.0) as i32;
-        let oy_hi = ((wy1 - ry_bot) / ppp_out).ceil() as i32;
-        let oy_hi = oy_hi.min(TILE_PX as i32);
+        // Bounds below 0 clamp to 0, which leaves the same (possibly empty) range.
+        let ox_lo = casts::f64_u32(((rx0 - wx0) / ppp_out).floor());
+        let ox_hi = casts::f64_u32(((f64::from(cx + REGION_HALF + 1) - wx0) / ppp_out).ceil());
+        let ox_hi = ox_hi.min(TILE_PX);
+        let oy_lo = casts::f64_u32(((wy1 - ry_top) / ppp_out).floor());
+        let oy_hi = casts::f64_u32(((wy1 - ry_bot) / ppp_out).ceil());
+        let oy_hi = oy_hi.min(TILE_PX);
 
         let fp = ppp_out * region.ppp;
-        let samples = (fp.round() as i32).clamp(1, MAX_SAMPLES);
+        let samples = casts::f64_i32(fp.round()).clamp(1, MAX_SAMPLES);
 
         for oy in oy_lo..oy_hi {
-            let world_y = wy1 - (oy as f64 + 0.5) * ppp_out;
+            let world_y = wy1 - (f64::from(oy) + 0.5) * ppp_out;
             for ox in ox_lo..ox_hi {
-                let world_x = wx0 + (ox as f64 + 0.5) * ppp_out;
+                let world_x = wx0 + (f64::from(ox) + 0.5) * ppp_out;
 
                 let sc = (world_x - rx0) * region.ppp;
                 let sr = (ry_top - world_y) * region.ppp;
@@ -512,18 +624,22 @@ fn render_tile(
                 let (mut r, mut g, mut b, mut a, mut hit, mut seen) =
                     (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
                 for sy in 0..samples {
-                    let fy = sr + (sy as f64 + 0.5) / samples as f64 * fp - fp / 2.0;
-                    let py = fy.floor() as i32;
-                    if py < 0 || py >= region.h as i32 {
+                    let fy = sr + (f64::from(sy) + 0.5) / f64::from(samples) * fp - fp / 2.0;
+                    let Ok(py) = u32::try_from(casts::f64_i32(fy.floor())) else {
+                        continue;
+                    };
+                    if py >= region.h {
                         continue;
                     }
                     for sx in 0..samples {
-                        let fx = sc + (sx as f64 + 0.5) / samples as f64 * fp - fp / 2.0;
-                        let px = fx.floor() as i32;
-                        if px < 0 || px >= region.w as i32 {
+                        let fx = sc + (f64::from(sx) + 0.5) / f64::from(samples) * fp - fp / 2.0;
+                        let Ok(px) = u32::try_from(casts::f64_i32(fx.floor())) else {
+                            continue;
+                        };
+                        if px >= region.w {
                             continue;
                         }
-                        let i = ((py as u32 * region.w + px as u32) * 4) as usize;
+                        let i = ((py * region.w + px) * 4) as usize;
                         seen += 1;
                         if region.data[i..i + 4] == VOID {
                             continue;
@@ -538,30 +654,26 @@ fn render_tile(
                 if hit == 0 {
                     continue;
                 }
-                let o = ((oy as u32 * TILE_PX + ox as u32) * 4) as usize;
+                let o = ((oy * TILE_PX + ox) * 4) as usize;
                 let src = [
-                    (r / hit) as u8,
-                    (g / hit) as u8,
-                    (b / hit) as u8,
-                    (a / hit) as u8,
+                    mean_u8(r, hit),
+                    mean_u8(g, hit),
+                    mean_u8(b, hit),
+                    mean_u8(a, hit),
                 ];
                 if hit == seen || out[o + 3] == 0 {
                     out[o..o + 4].copy_from_slice(&src);
                 } else {
                     // Coverage blend over whatever the base painted here.
                     for c in 0..4 {
-                        let under = out[o + c] as u32;
-                        let over = src[c] as u32;
-                        out[o + c] = ((over * hit + under * (seen - hit)) / seen) as u8;
+                        let under = u32::from(out[o + c]);
+                        let over = u32::from(src[c]);
+                        out[o + c] = mean_u8(over * hit + under * (seen - hit), seen);
                     }
                 }
             }
         }
     }
-
-    Pixmap::from_vec(out, IntSize::from_wh(TILE_PX, TILE_PX)?)?
-        .encode_png()
-        .ok()
 }
 
 // Paint the parcel grid under a tile: one lookup per output pixel, colour by tile type,
@@ -576,14 +688,14 @@ fn paint_base(out: &mut [u8], base: &Grid, wx0: f64, wy1: f64, ppp_out: f64) {
     let grid = px_per_parcel >= GRID_MIN_PX;
     let mut last: Option<LastParcel> = None;
     for oy in 0..TILE_PX {
-        let world_y = wy1 - (oy as f64 + 0.5) * ppp_out;
-        let py = world_y.floor() as i32;
+        let world_y = wy1 - (f64::from(oy) + 0.5) * ppp_out;
+        let py = casts::f64_i32(world_y.floor());
         // Top edge of the parcel is its highest world row: the first pixel row that
         // maps into it.
-        let top_edge = grid && ((wy1 - oy as f64 * ppp_out).floor() as i32 != py);
+        let top_edge = grid && (casts::f64_i32((wy1 - f64::from(oy) * ppp_out).floor()) != py);
         for ox in 0..TILE_PX {
-            let world_x = wx0 + (ox as f64 + 0.5) * ppp_out;
-            let px = world_x.floor() as i32;
+            let world_x = wx0 + (f64::from(ox) + 0.5) * ppp_out;
+            let px = casts::f64_i32(world_x.floor());
             let (color, top, left) = match last {
                 Some((coords, c, t, l)) if coords == (px, py) => (c, t, l),
                 _ => {
@@ -597,7 +709,7 @@ fn paint_base(out: &mut [u8], base: &Grid, wx0: f64, wy1: f64, ppp_out: f64) {
                     (c, tile.top, tile.left)
                 }
             };
-            let left_edge = grid && ((wx0 + ox as f64 * ppp_out).floor() as i32 != px);
+            let left_edge = grid && (casts::f64_i32((wx0 + f64::from(ox) * ppp_out).floor()) != px);
             let c = if (top_edge && !top) || (left_edge && !left) {
                 darken(color)
             } else {
@@ -655,6 +767,7 @@ pub async fn tile(
             resp
         }
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) if e.is::<RenderBusy>() => super::map::busy("satellite renderer busy"),
         Err(e) => super::internal_error("rendering the satellite tile", format!("{e:#}")),
     }
 }
@@ -676,7 +789,7 @@ pub fn parse_manifest(body: &[u8]) -> anyhow::Result<Vec<(i32, i32)>> {
                 && (-(COORD_BOUND as i64)..=COORD_BOUND as i64).contains(&cy),
             "manifest region {cx},{cy} is outside the world"
         );
-        out.push((cx as i32, cy as i32));
+        out.push((i32::try_from(cx)?, i32::try_from(cy)?));
     }
     out.sort_unstable();
     out.dedup();
@@ -827,7 +940,7 @@ pub async fn run_pass(state: &Shared, ctx: &JobContext, now: NaiveDateTime) -> a
             "{MIRROR}: {} regions listed, {} fetched, {} unchanged, {} resumed, {} thumbs absent, {} pruned",
             counts.listed, counts.fetched, counts.not_modified, counts.resumed_skips, counts.missing_thumbs, counts.pruned
         ));
-        Ok(mirror::PassOutcome { items: counts.listed as i64, cursor: None })
+        Ok(mirror::PassOutcome { items: casts::len_i64(counts.listed), cursor: None })
     })
     .await
 }
@@ -1018,6 +1131,10 @@ async fn mirror_region(
         } => {
             let (width, height) = png_dimensions(&body)
                 .with_context(|| format!("{} is not a PNG", mirror::shown(&url)))?;
+            let (width, height) = (i32::try_from(width), i32::try_from(height));
+            let (Ok(width), Ok(height)) = (width, height) else {
+                anyhow::bail!("{} is too large for a region", mirror::shown(&url));
+            };
             let body = Bytes::from(body);
             let (check, cid) = {
                 let body = body.clone();
@@ -1058,9 +1175,9 @@ async fn mirror_region(
             .bind(cy)
             .bind(variant.as_str())
             .bind(&cid)
-            .bind(body.len() as i64)
-            .bind(width as i32)
-            .bind(height as i32)
+            .bind(casts::len_i64(body.len()))
+            .bind(width)
+            .bind(height)
             .bind(last_modified)
             .bind(etag)
             .execute(&state.pool)
@@ -1102,7 +1219,6 @@ mod tests {
         Arc::new(Grid::from_tiles(
             tiles,
             stamp,
-            None,
             chrono::Utc::now().naive_utc(),
         ))
     }
@@ -1363,6 +1479,125 @@ mod tests {
         assert_eq!(png_dimensions(&png), Some((68, 68)));
         assert_eq!(png_dimensions(b"GIF89a....................."), None);
         assert_eq!(png_dimensions(&png[..20]), None);
+    }
+
+    #[test]
+    fn a_region_declaring_more_than_the_decoded_cap_is_refused_before_decoding() {
+        let mut png = void_region_with_white_origin();
+        assert!(decode_region(&png).is_ok());
+        // 60000 x 60000 in the IHDR: 14.4 GB of RGBA.
+        png[16..20].copy_from_slice(&60_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&60_000u32.to_be_bytes());
+        let refused = decode_region(&png).err().expect("an oversized region");
+        assert!(refused.to_string().contains("decodes past"), "{refused}");
+    }
+
+    #[test]
+    fn a_region_whose_declared_size_overflows_is_refused() {
+        let mut png = void_region_with_white_origin();
+        // 2^31 x 2^31 x 4 is 2^64: the product must not wrap to a small size.
+        png[16..20].copy_from_slice(&(1u32 << 31).to_be_bytes());
+        png[20..24].copy_from_slice(&(1u32 << 31).to_be_bytes());
+        let refused = decode_region(&png).err().expect("an oversized region");
+        assert!(refused.to_string().contains("decodes past"), "{refused}");
+    }
+
+    /// A region of one opaque colour, 4 px a parcel.
+    fn solid_region(color: tiny_skia::Color) -> Vec<u8> {
+        let mut pm = Pixmap::new(17 * 4, 17 * 4).unwrap();
+        pm.fill(color);
+        pm.encode_png().unwrap()
+    }
+
+    /// Two regions that overlap on parcels 0..=8: the later one paints over
+    /// the earlier, so their order shows in the tile.
+    fn overlapping_regions() -> [(i32, i32, Vec<u8>); 2] {
+        [
+            (
+                0,
+                0,
+                solid_region(tiny_skia::Color::from_rgba8(200, 0, 0, 255)),
+            ),
+            (
+                8,
+                0,
+                solid_region(tiny_skia::Color::from_rgba8(0, 0, 200, 255)),
+            ),
+        ]
+    }
+
+    #[test]
+    fn regions_painted_in_batches_match_one_pass() {
+        let regions = overlapping_regions()
+            .map(|(cx, cy, png)| (cx, cy, Arc::new(decode_region(&png).unwrap())));
+        let base = grid(&[(0, 0, "road"), (17, 0, "plaza")], 1);
+        let (z, x, y) = (4, 8, 7);
+
+        let mut whole = new_canvas(z, x, y, Some(&base));
+        paint_regions(&mut whole, z, x, y, &regions);
+
+        let mut batched = new_canvas(z, x, y, Some(&base));
+        paint_regions(&mut batched, z, x, y, &regions[..1]);
+        paint_regions(&mut batched, z, x, y, &regions[1..]);
+        assert_eq!(batched, whole);
+
+        let mut reversed = new_canvas(z, x, y, Some(&base));
+        paint_regions(&mut reversed, z, x, y, &regions[1..]);
+        paint_regions(&mut reversed, z, x, y, &regions[..1]);
+        assert_ne!(reversed, whole, "the overlap shows the paint order");
+    }
+
+    #[tokio::test]
+    async fn a_tile_rendered_in_several_batches_is_the_tile_rendered_in_one() {
+        let (store, _tmp) = storage().await;
+        let mut rows = Vec::new();
+        for (cx, cy, png) in overlapping_regions() {
+            let cid = crate::auth::hash::hash_bytes_v1(&png);
+            store.store(&cid, Bytes::from(png)).await.unwrap();
+            rows.push((cx, cy, Variant::Full, cid));
+        }
+        let base = grid(&[(0, 0, "road")], 1);
+
+        let one = SatelliteState::new(1 << 20, 64);
+        one.install(rows.clone());
+        let whole = one
+            .tile_png(&store, 5, 16, 15, Some(base.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Every region closes a batch.
+        let mut several = SatelliteState::new(1 << 20, 64);
+        several.render_batch_bytes = 1;
+        several.install(rows);
+        let batched = several
+            .tile_png(&store, 5, 16, 15, Some(base))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batched, whole);
+        assert_eq!(pixel(&whole, 4, 250), [0, 0, 200, 255], "the later region");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_miss_with_every_render_slot_taken_answers_busy_at_the_deadline() {
+        let (store, _tmp) = storage().await;
+        let st = SatelliteState::new(1 << 20, 64);
+        // The blob is never read: the miss gives up before its first region.
+        st.install(vec![(0, 0, Variant::Full, "absent".to_string())]);
+        let _taken = st
+            .renders
+            .acquire_many(u32::try_from(MAX_CONCURRENT_RENDERS).unwrap())
+            .await
+            .unwrap();
+        let started = tokio::time::Instant::now();
+        // Three misses on one tile wait behind each other and one deadline.
+        let misses =
+            futures::future::join_all((0..3).map(|_| st.tile_png(&store, 9, 256, 255, None)));
+        for miss in misses.await {
+            assert!(miss.expect_err("a busy renderer").is::<RenderBusy>());
+        }
+        assert_eq!(started.elapsed(), RENDER_QUEUE_WAIT);
     }
 
     #[test]

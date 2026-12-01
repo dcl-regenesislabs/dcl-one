@@ -15,7 +15,7 @@ const NATIVE_RECEIVE_POLICY: enet::ReceivePolicy = enet::ReceivePolicy {
     maximum_queued_bytes: 65536,
     maximum_queued_commands: 256,
 };
-pub(crate) const RELAY_TIMEOUT_MS: u32 = 5000;
+const ENET_PEER_TIMEOUT_MS: u32 = 5000;
 /// How often the socket warns about the datagrams errors cost it; the metric counts every one.
 const SOCKET_ERROR_WARNING_INTERVAL: Duration = Duration::from_secs(10);
 /// Receive errors one `receive` call skips before it hands the service loop back.
@@ -46,6 +46,8 @@ pub enum Event {
         /// Source IP, when the transport knows it at connect time (WebTransport). ENet leaves
         /// this `None`; the server resolves it via [`Host::peer_ip`].
         ip: Option<String>,
+        /// Immutable WebTransport connection ID for refusing this connection even after slot reuse.
+        webtransport_connection: Option<u64>,
     },
     Receive {
         peer: PeerId,
@@ -219,7 +221,7 @@ impl WarningThrottle {
 /// test produces what the operating system reports without making the network misbehave.
 #[cfg(test)]
 #[derive(Clone, Default)]
-pub(crate) struct SocketFaults(std::sync::Arc<std::sync::Mutex<FaultQueues>>);
+pub(crate) struct SocketFaults(std::sync::Arc<parking_lot::Mutex<FaultQueues>>);
 
 #[cfg(test)]
 #[derive(Default)]
@@ -231,16 +233,16 @@ struct FaultQueues {
 #[cfg(test)]
 impl SocketFaults {
     pub(crate) fn fail_next_send(&self, error: std::io::Error) {
-        self.0.lock().unwrap().send.push_back(error);
+        self.0.lock().send.push_back(error);
     }
 
     pub(crate) fn fail_next_receive(&self, error: std::io::Error) {
-        self.0.lock().unwrap().receive.push_back(error);
+        self.0.lock().receive.push_back(error);
     }
 
     /// Faults no socket call has returned yet.
     pub(crate) fn pending(&self) -> usize {
-        let queues = self.0.lock().unwrap();
+        let queues = self.0.lock();
         queues.send.len() + queues.receive.len()
     }
 
@@ -248,7 +250,7 @@ impl SocketFaults {
         &self,
         queue: impl FnOnce(&mut FaultQueues) -> &mut std::collections::VecDeque<std::io::Error>,
     ) -> Option<std::io::Error> {
-        queue(&mut self.0.lock().unwrap()).pop_front()
+        queue(&mut self.0.lock()).pop_front()
     }
 }
 
@@ -277,9 +279,20 @@ impl ManualClock {
     }
 
     pub(crate) fn advance(&self, by: Duration) {
-        self.0
-            .fetch_add(by.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
+        self.0.fetch_add(
+            crate::casts::millis(by),
+            std::sync::atomic::Ordering::SeqCst,
+        );
     }
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "ENet ids index the host's peer_limit slots; the server builds it with ENET_CAPACITY (4095)"
+)]
+#[inline]
+fn from_enet_peer(id: enet::PeerID) -> PeerId {
+    id.0 as PeerId
 }
 
 fn to_enet_peer(id: PeerId) -> enet::PeerID {
@@ -368,7 +381,7 @@ impl Host {
             .inner
             .connect(addr, channels as usize, 0)
             .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
-        Ok(peer.id().0 as PeerId)
+        Ok(from_enet_peer(peer.id()))
     }
 
     /// An error is the socket's own: what is left once [`ReadySocket`] has carried on through the
@@ -381,21 +394,28 @@ impl Host {
                 channel_id,
                 kind,
             }) => Ok(Some(Event::ReceiveLimitExceeded {
-                peer: peer.0 as PeerId,
+                peer: from_enet_peer(peer),
                 channel: channel_id,
                 kind,
             })),
             Some(enet::EventNoRef::Connect { peer, .. }) => {
-                self.application_peers.remove(&(peer.0 as PeerId));
+                // Apply both bounds on every connect, including when ENet recycles the slot.
+                self.inner.peer_mut(peer).set_timeout(
+                    0,
+                    ENET_PEER_TIMEOUT_MS,
+                    ENET_PEER_TIMEOUT_MS,
+                );
+                self.application_peers.remove(&(from_enet_peer(peer)));
                 Ok(Some(Event::Connect {
-                    peer: peer.0 as PeerId,
+                    peer: from_enet_peer(peer),
                     ip: None,
+                    webtransport_connection: None,
                 }))
             }
             Some(enet::EventNoRef::Disconnect { peer, .. }) => {
-                self.application_peers.remove(&(peer.0 as PeerId));
+                self.application_peers.remove(&(from_enet_peer(peer)));
                 Ok(Some(Event::Disconnect {
-                    peer: peer.0 as PeerId,
+                    peer: from_enet_peer(peer),
                 }))
             }
             Some(enet::EventNoRef::Receive {
@@ -405,7 +425,7 @@ impl Host {
             }) => {
                 let packet = Packet::from_enet(channel_id, &packet);
                 Ok(Some(Event::Receive {
-                    peer: peer.0 as PeerId,
+                    peer: from_enet_peer(peer),
                     channel: channel_id,
                     packet,
                 }))
@@ -435,6 +455,13 @@ impl Host {
             self.inner.flush();
         }
         Ok(())
+    }
+
+    pub(super) fn disconnect_connected(&mut self, reason: u32) {
+        for peer in self.inner.connected_peers_mut() {
+            // ENet sends this notice immediately, so closing the socket doesn't strand it.
+            peer.disconnect_now(reason);
+        }
     }
 
     pub async fn send(&mut self, peer: PeerId, packet: Packet) -> std::io::Result<()> {
@@ -493,13 +520,6 @@ impl Host {
             .map_err(|error| std::io::Error::other(format!("application send: {error:?}")))
     }
 
-    pub fn set_relay_timeout(&mut self, peer: PeerId, relay: bool) {
-        let bound = if relay { RELAY_TIMEOUT_MS } else { 0 };
-        if let Some(p) = self.inner.get_peer_mut(to_enet_peer(peer)) {
-            p.set_timeout(0, bound, bound);
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn peer_timeout(&mut self, peer: PeerId) -> Option<(u32, u32)> {
         let debug = format!("{:?}", self.inner.get_peer_mut(to_enet_peer(peer))?);
@@ -527,6 +547,67 @@ mod tests {
 
     fn loopback() -> SocketAddr {
         "127.0.0.1:0".parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn enet_timeout_retires_a_silent_peer_on_each_use_of_a_slot() {
+        let config = HostConfig {
+            bind: loopback(),
+            max_peers: 1,
+            channel_limit: 3,
+        };
+        let clock = ManualClock::new();
+        let mut server = Host::bind_with_clock(config.clone(), clock.clone())
+            .await
+            .unwrap();
+        let address = server.local_addr().unwrap();
+
+        for _ in 0..2 {
+            let mut client = Host::bind(config.clone()).await.unwrap();
+            client.connect(address, 3).unwrap();
+            let peer = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    if let Some(Event::Connect { peer, .. }) = server.service().await.unwrap() {
+                        break peer;
+                    }
+                    if let Some(Event::Connect { .. }) = client.service().await.unwrap() {
+                        // A nonzero RTT keeps the default retransmission-count timeout from
+                        // triggering at five seconds and masking a missing flat deadline.
+                        clock.advance(Duration::from_millis(120));
+                    }
+                }
+            })
+            .await
+            .expect("ENet handshake did not complete");
+            assert_eq!(peer, 0);
+            drop(client);
+
+            // Keep a reliable packet unacknowledged. Native ENet checks the deadline on retransmit.
+            let silent_since = clock.now();
+            server
+                .send(peer, Packet::reliable(0, vec![1]))
+                .await
+                .unwrap();
+            server.flush();
+            loop {
+                clock.advance(Duration::from_millis(50));
+                let elapsed = clock.now() - silent_since;
+                assert!(
+                    elapsed <= Duration::from_secs(8),
+                    "silent ENet peer kept past {elapsed:?}"
+                );
+                if let Some(Event::Disconnect { peer: disconnected }) =
+                    server.service().await.unwrap()
+                {
+                    assert_eq!(disconnected, peer);
+                    assert!(
+                        elapsed >= Duration::from_secs(5),
+                        "peer timed out after {elapsed:?}"
+                    );
+                    break;
+                }
+            }
+        }
     }
 
     #[tokio::test]

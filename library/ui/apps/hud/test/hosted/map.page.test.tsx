@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DEFAULT_REALM } from '@hud-host'
 import type { SceneToPage } from '@explorer-core/engine/protocol'
@@ -9,11 +9,26 @@ import type { EventData } from '@explorer-core/engine/protocol'
 import { mapLayers } from '@explorer-core/features/map/mapLayersStore'
 import { mapPins } from '@explorer-core/features/map/mapPins'
 import { navigation } from '@explorer-core/features/map/navigation'
+import { dispatchCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { eventOf, placeOf } from '@explorer-core/test/mapFixtures'
 import { MapPage } from '../../features/map/MapPage'
 import { MARKER_ART } from '../../features/map/mapArt'
+import chromeStyles from '../../features/map/MapChrome.module.css'
 import type { MapState, TravelOutcome } from '../../features/session/useEngineSession'
 import { fakeProfileState, fakeSession } from '../harness'
+
+const host = vi.hoisted(() => ({
+  donations: null as null | { available: () => Promise<boolean>; tippable: (place: unknown) => Promise<boolean>; open: (place: unknown, input?: string) => Promise<void>; onSent: () => () => void }
+}))
+vi.mock('@hud-host', async (importOriginal) => {
+  const real = await importOriginal<object>()
+  return {
+    ...real,
+    get donations() {
+      return host.donations
+    }
+  }
+})
 
 const place = (id: string, title: string, positions: string[], extra: Partial<DiscoverPlace> = {}): DiscoverPlace =>
   placeOf({
@@ -85,7 +100,7 @@ function serve(services: Services = {}): MapRequest[] {
 
 function renderMap(over: Partial<MapState> = {}, genesis = true, compact?: { onTravel: () => void }): MapState {
   const session = fakeSession()
-  const map: MapState = { ...session.map, open: true, teleportToPlace: vi.fn(() => 'sent' as const), changeRealm: vi.fn(() => 'sent' as const), toggle: vi.fn(), setHome: vi.fn(), ...over }
+  const map: MapState = { ...session.map, open: true, teleportToPlace: vi.fn(() => 'sent' as const), changeRealm: vi.fn(() => 'sent' as const), toggle: vi.fn(), setHome: vi.fn(), clearHome: vi.fn(), ...over }
   const minimap = genesis ? session.minimap : { ...session.minimap, satelliteView: null }
   render(<MapPage map={map} minimap={minimap} profile={fakeProfileState()} gallery={session.gallery} compact={compact} onNavigate={vi.fn()} />)
   return map
@@ -105,6 +120,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  host.donations = null
   vi.restoreAllMocks()
   setMapTransport(null)
   fixMapPublicReads(null)
@@ -137,6 +153,15 @@ describe('map page controls', () => {
     for (const name of ['Layers', 'Center on home', 'Center on me', 'Zoom in', 'Zoom out']) {
       expect(within(controls).getByRole('button', { name })).toBeInTheDocument()
     }
+  })
+
+  it("wraps the category chips only in the lobby's section modal", () => {
+    serve()
+    renderMap()
+    expect(screen.getByRole('group', { name: 'Categories' }).parentElement).not.toHaveClass(chromeStyles.categoriesWrap)
+    cleanup()
+    renderMap({}, true, { onTravel: vi.fn() })
+    expect(screen.getByRole('group', { name: 'Categories' }).parentElement).toHaveClass(chromeStyles.categoriesWrap)
   })
 
   it('stops zooming at the closest and the farthest view', async () => {
@@ -189,22 +214,20 @@ describe('map layers', () => {
     expect(within(view()).queryByRole('button', { name: 'Friday Party' })).not.toBeInTheDocument()
   })
 
-  it('draws the quest pins of portable experiences, with their own icon, and hides them with their layer', async () => {
+  it('draws the quest pins of portable experiences, each as the default pin, and hides them with their layer', async () => {
     serve({ places: [place('p', 'Plaza', ['10,-5'])] })
     renderMap()
     act(() =>
       mapPins.receive([
-        { id: 'bafypx:512', x: 10, y: -5, title: 'Memory Grid', icon: null },
-        { id: 'bafypx:513', x: 3, y: 2, title: 'Tile Tally', icon: 'https://content.test/tile_tally.png' },
-        { id: 'bafypx:514', x: 4, y: 2, title: '   ', icon: null }
+        { id: 'bafypx:512', x: 10, y: -5, title: 'Memory Grid' },
+        { id: 'bafypx:513', x: 3, y: 2, title: 'Tile Tally' },
+        { id: 'bafypx:514', x: 4, y: 2, title: '   ' }
       ])
     )
     expect(marker('Pin at 4, 2')).toHaveAttribute('data-marker', 'pins')
     const memory = marker('Memory Grid')
     expect(memory).toHaveAttribute('data-marker', 'pins')
     expect(within(view()).queryByText('Memory Grid')).not.toBeInTheDocument()
-    expect(marker('Tile Tally').querySelector('img')).toHaveAttribute('src', 'https://content.test/tile_tally.png')
-    fireEvent.error(marker('Tile Tally').querySelector('img')!)
     expect(marker('Tile Tally').querySelector('img')).toHaveAttribute('src', MARKER_ART.quest)
 
     await userEvent.click(screen.getByRole('button', { name: 'Layers' }))
@@ -215,7 +238,7 @@ describe('map layers', () => {
   it('opens the place under a quest pin when it is clicked', async () => {
     serve({ places: [place('p', 'Plaza', ['10,-5'])] })
     renderMap()
-    act(() => mapPins.receive([{ id: 'bafypx:512', x: 10, y: -5, title: 'Memory Grid', icon: null }]))
+    act(() => mapPins.receive([{ id: 'bafypx:512', x: 10, y: -5, title: 'Memory Grid' }]))
     await userEvent.click(marker('Memory Grid'))
     expect(await within(panel()).findByRole('heading', { name: 'Plaza' })).toBeInTheDocument()
   })
@@ -240,6 +263,39 @@ describe('map layers', () => {
     expect(within(layers).getByRole('radio', { name: 'Parcels' })).toBeChecked()
     expect(within(layers).getByRole('radio', { name: 'Satellite' })).not.toBeChecked()
     expect(view().querySelector('img[src*="/v1/map.png"]')).not.toBeNull()
+  })
+})
+
+describe('the parcels map age', () => {
+  const MINUTE = 60_000
+
+  async function pickMap(name: 'Parcels' | 'Satellite'): Promise<void> {
+    if (screen.queryByRole('region', { name: 'Layers' }) == null) await userEvent.click(screen.getByRole('button', { name: 'Layers' }))
+    await userEvent.click(within(screen.getByRole('region', { name: 'Layers' })).getByRole('radio', { name }))
+  }
+
+  it('says how long ago the map API last found its grid current, on the parcels map only', async () => {
+    fixMapPublicReads({ pois: [], peers: [], gridAge: { checkedAt: Date.now() - 12 * MINUTE, skew: 0 } })
+    serve()
+    renderMap()
+    expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument()
+    await pickMap('Parcels')
+    expect(await screen.findByText('Updated 12 min ago')).toBeInTheDocument()
+
+    await pickMap('Satellite')
+    expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a grid found current in the last five minutes', { checkedAt: Date.now() - 4 * MINUTE, skew: 0 }],
+    ['no age', null]
+  ])('shows no age for %s', async (_case, gridAge) => {
+    fixMapPublicReads({ pois: [], peers: [], gridAge })
+    serve()
+    renderMap()
+    await pickMap('Parcels')
+    await act(async () => {})
+    expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument()
   })
 })
 
@@ -424,9 +480,9 @@ describe('map place panel', () => {
     expect(vi.mocked(map.setHome)).toHaveBeenCalledWith(DEFAULT_REALM, { x: -20, y: 60 })
   })
 
-  it('marks the home on the map, and keeps it home when pressed again', async () => {
+  it('marks the home on the map, and takes the home back when pressed again', async () => {
     serve({ search: [CLUB], places: [CLUB] })
-    const map = renderMap({ home: { realm: null, parcel: '-20,60' } })
+    const map = renderMap({ home: { realm: null, parcel: '-20,60', pinned: true } })
     expect(marker('Home')).toBeInTheDocument()
     await search('club')
     await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
@@ -434,6 +490,26 @@ describe('map place panel', () => {
     expect(home).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(home)
     expect(vi.mocked(map.setHome)).not.toHaveBeenCalled()
+    expect(vi.mocked(map.clearHome)).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers no Set as Home to a guest with no account, and still marks the home it starts in', async () => {
+    serve({ search: [PLAZA], places: [PLAZA] })
+    renderMap({ home: { realm: null, parcel: '-20,60', pinned: true }, canPinHome: false })
+    expect(document.querySelector('[data-marker="home"]')).not.toBeNull()
+    await search('plaza')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Genesis Plaza/ }))
+    expect(await within(panel()).findByRole('button', { name: 'Dislike' })).toBeInTheDocument()
+    expect(within(panel()).queryByRole('button', { name: 'Set as Home' })).toBeNull()
+  })
+
+  it('shows no home for an account that pinned none', async () => {
+    serve({ search: [PLAZA], places: [PLAZA] })
+    renderMap({ home: { realm: null, parcel: '0,0', pinned: false } })
+    expect(document.querySelector('[data-marker="home"]')).toBeNull()
+    await search('plaza')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Genesis Plaza/ }))
+    expect(await within(panel()).findByRole('button', { name: 'Set as Home' })).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('makes a world home by its name, and jumps in to it by its realm', async () => {
@@ -451,9 +527,27 @@ describe('map place panel', () => {
     expect(vi.mocked(map.changeRealm)).toHaveBeenCalledWith('mansion.dcl.eth')
   })
 
+  it('offers Donate for a world by its name, and for a place of the city by its parcel', async () => {
+    const tippable = vi.fn(async () => true)
+    const open = vi.fn(async () => {})
+    host.donations = { available: async () => true, tippable, open, onSent: () => () => {} }
+    const world = place('w', 'Mansion', ['0,0'], { world_name: 'Mansion.dcl.eth' })
+    serve({ search: [world, CLUB] })
+    renderMap()
+    await search('mansion')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Mansion/ }))
+    await userEvent.click(await within(panel()).findByRole('button', { name: 'Donate' }))
+    expect(tippable).toHaveBeenLastCalledWith({ world: 'mansion.dcl.eth' })
+    expect(open).toHaveBeenLastCalledWith({ world: 'mansion.dcl.eth' }, 'pointer')
+    await userEvent.click(within(panel()).getByRole('button', { name: 'Back' }))
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    await userEvent.click(await within(panel()).findByRole('button', { name: 'Donate' }))
+    expect(open).toHaveBeenLastCalledWith({ parcel: { x: -20, y: 60 } }, 'pointer')
+  })
+
   it('opens the home place from the home control', async () => {
     serve({ places: [CLUB] })
-    renderMap({ home: { realm: null, parcel: '-20,60' } })
+    renderMap({ home: { realm: null, parcel: '-20,60', pinned: true } })
     await userEvent.click(screen.getByRole('button', { name: 'Center on home' }))
     expect(await within(panel()).findByRole('heading', { name: 'Sugar Club' })).toBeInTheDocument()
     expect(within(panel()).getByRole('button', { name: 'Set as Home' })).toHaveAttribute('aria-pressed', 'true')
@@ -478,6 +572,28 @@ describe('map place panel', () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/jump/?position=-20,60'))
     expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
     vi.unstubAllGlobals()
+  })
+
+  it('the share menu takes the focus only from the keyboard, and Cancel closes it however it opened', async () => {
+    serve({ search: [CLUB] })
+    renderMap()
+    await search('club')
+    await userEvent.click(await within(panel()).findByRole('button', { name: /Sugar Club/ }))
+    const share = await within(panel()).findByRole('button', { name: 'Share' })
+    await userEvent.click(share)
+    expect(within(panel()).getByRole('menu')).toBeInTheDocument()
+    expect(document.body).toHaveFocus()
+    act(() => {
+      dispatchCancelLayer()
+    })
+    expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
+    share.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(within(within(panel()).getByRole('menu')).getByRole('menuitem', { name: 'Share on X' })).toHaveFocus()
+    act(() => {
+      dispatchCancelLayer()
+    })
+    expect(within(panel()).queryByRole('menu')).not.toBeInTheDocument()
   })
 
   it("lists the place's photos with their count, and says so when there are none", async () => {

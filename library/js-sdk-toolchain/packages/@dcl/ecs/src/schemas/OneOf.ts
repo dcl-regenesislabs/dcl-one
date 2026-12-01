@@ -1,7 +1,7 @@
-import { DeepReadonly } from '../engine/readonly'
-import { ByteBuffer } from '../serialization/ByteBuffer'
-import { ISchema } from './ISchema'
-import { Spec } from './Map'
+import type { DeepReadonly } from '../engine/readonly'
+import type { ByteBuffer } from '../serialization/ByteBuffer'
+import type { ISchema } from './ISchema'
+import type { Spec } from './Map'
 
 type OneOfType<T extends Spec> = {
   [K in keyof T]: {
@@ -19,10 +19,13 @@ export const IOneOf = <T extends Spec>(specs: T): ISchema<OneOfType<T>> => {
     dict[key] = index
     return dict
   }, {})
-  const specReflection = specKeys.reduce((specReflection, currentKey) => {
-    specReflection[currentKey] = specs[currentKey].jsonSchema
-    return specReflection
-  }, {} as Record<string, any>)
+  const specReflection = specKeys.reduce(
+    (specReflection, currentKey) => {
+      specReflection[currentKey] = specs[currentKey].jsonSchema
+      return specReflection
+    },
+    {} as Record<string, any>
+  )
 
   return {
     serialize({ $case, value }: DeepReadonly<OneOfType<T>>, builder: ByteBuffer): void {

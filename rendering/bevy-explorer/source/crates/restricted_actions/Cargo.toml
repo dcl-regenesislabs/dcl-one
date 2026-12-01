@@ -15,6 +15,7 @@ scene_runner = { workspace = true }
 ui_core = { workspace = true }
 comms = { workspace = true }
 wallet = { workspace = true }
+platform = { workspace = true }
 dcl_component = { workspace = true }
 nft = { workspace = true }
 console = { workspace = true }
@@ -42,8 +43,12 @@ http = { workspace = true }
 web-time = { workspace = true }
 rand = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sha2 = { workspace = true }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 
 [dev-dependencies]
 dcl_types = { workspace = true }
+base64 = { workspace = true }

@@ -1,14 +1,12 @@
-import { IEngine, LastWriteWinElementSetComponentDefinition } from '../../engine'
-import {
-  ParticleSystem,
+import type { IEngine, LastWriteWinElementSetComponentDefinition } from '../../engine'
+import type {
   PBParticleSystem,
-  PBParticleSystem_BlendMode,
-  PBParticleSystem_PlaybackState,
   PBParticleSystem_Point,
   PBParticleSystem_Sphere,
   PBParticleSystem_Cone,
   PBParticleSystem_Box
 } from '../generated/index.gen'
+import { ParticleSystem, PBParticleSystem_BlendMode, PBParticleSystem_PlaybackState } from '../generated/index.gen'
 import {} from '../generated/ParticleSystem.gen'
 
 export {
@@ -33,8 +31,7 @@ export interface ParticleSystemHelper {
 /**
  * @public
  */
-export interface ParticleSystemComponentDefinitionExtended
-  extends LastWriteWinElementSetComponentDefinition<PBParticleSystem> {
+export interface ParticleSystemComponentDefinitionExtended extends LastWriteWinElementSetComponentDefinition<PBParticleSystem> {
   /** Helpers for constructing emitter shapes */
   Shape: ParticleSystemHelper
 }

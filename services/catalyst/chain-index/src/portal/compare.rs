@@ -199,23 +199,30 @@ pub struct Fetched {
     pub common_upper: Option<u64>,
     /// Each block a line carried: its hash and time.
     pub headers: BTreeMap<u64, (String, u64)>,
-    /// Heights two lines gave different hashes.
+    /// Heights two lines gave different hashes, or one hash with different
+    /// times.
     pub hash_conflicts: BTreeSet<u64>,
     pub logs: BTreeMap<(u64, u32), PortalLog>,
     pub log_conflicts: BTreeSet<(u64, u32)>,
     pub bytes: usize,
     pub stopped: Option<Stop>,
+    /// The revision every complete page named (chain-lake's
+    /// [`super::REVISION_HEADER`]), `None` for a page that named none.
+    pub revisions: BTreeSet<Option<String>>,
 }
 
 impl Fetched {
     fn absorb(&mut self, page: Page) -> Result<(), PortalError> {
+        self.revisions.insert(page.revision.clone());
         self.bytes += page.bytes;
         if self.bytes > MAX_BODY_BYTES {
             return Err(PortalError::TooLarge("sample bytes"));
         }
         for h in page.headers {
             match self.headers.get(&h.number) {
-                Some((hash, _)) if *hash != h.hash => {
+                // Another hash, or the same block with another time: either
+                // would reach rows as the block's.
+                Some((hash, time)) if *hash != h.hash || *time != h.timestamp => {
                     self.hash_conflicts.insert(h.number);
                 }
                 Some(_) => {}
@@ -381,6 +388,11 @@ pub struct Outcome {
     pub compared_blocks: u64,
     /// The window's blocks not compared: fetched past the anchor, or never fetched.
     pub skipped_blocks: u64,
+    /// The RPC's logs in the compared prefix: an equal verdict over none
+    /// says nothing about the portal.
+    pub rpc_logs: usize,
+    /// The portal's logs in the compared prefix that the exact filter keeps.
+    pub portal_logs: usize,
     pub missing: usize,
     pub extra: usize,
     pub mismatch: usize,
@@ -412,6 +424,8 @@ impl Outcome {
             compared: None,
             compared_blocks: 0,
             skipped_blocks: read.reached.saturating_sub(read.from) + 1,
+            rpc_logs: 0,
+            portal_logs: 0,
             missing: 0,
             extra: 0,
             mismatch: 0,
@@ -443,13 +457,16 @@ pub fn filters(groups: &[LogGroup]) -> Result<Vec<Filter>, PortalError> {
     groups.iter().map(Filter::from_group).collect()
 }
 
-enum Kept {
+pub(crate) enum Kept {
     Match,
     ArityOnly,
     No,
 }
 
-fn kept(filters: &[Filter], log: &PortalLog) -> Kept {
+/// Whether `eth_getLogs` with `filters` returns `log` (`Match`); a log the
+/// portal returned only because its query cannot express a trailing
+/// wildcard position (`ArityOnly`, expected and dropped); or drift (`No`).
+pub(crate) fn kept(filters: &[Filter], log: &PortalLog) -> Kept {
     if filters.iter().any(|f| f.matches(&log.address, &log.topics)) {
         return Kept::Match;
     }
@@ -512,7 +529,9 @@ pub fn compare(read: &AcceptedRead, fetched: &Fetched, coverage: Coverage) -> Ou
             }
         };
     for log in &read.logs {
-        let block = log_position(log).0 as u64;
+        let Ok(block) = u64::try_from(log_position(log).0) else {
+            continue;
+        };
         if let Some(h) = log.block_hash.as_deref() {
             note(block, lower(h), &mut rpc_hashes);
         }
@@ -552,7 +571,8 @@ pub fn compare(read: &AcceptedRead, fetched: &Fetched, coverage: Coverage) -> Ou
         .iter()
         .filter_map(|l| {
             let (b, i) = log_position(l);
-            (b >= read.from as i64 && b <= anchor as i64).then_some(((b as u64, i as u32), l))
+            let (b, i) = (u64::try_from(b).ok()?, u32::try_from(i).ok()?);
+            (b >= read.from && b <= anchor).then_some(((b, i), l))
         })
         .collect();
     let mut portal: BTreeMap<(u64, u32), &PortalLog> = BTreeMap::new();
@@ -565,6 +585,8 @@ pub fn compare(read: &AcceptedRead, fetched: &Fetched, coverage: Coverage) -> Ou
             Kept::No => out.drift_filtered += 1,
         }
     }
+    out.rpc_logs = rpc.len();
+    out.portal_logs = portal.len();
     let unavailable = |field: &'static str, out: &mut Outcome| {
         *out.unavailable.entry(field).or_default() += 1;
     };
@@ -604,8 +626,8 @@ pub fn compare(read: &AcceptedRead, fetched: &Fetched, coverage: Coverage) -> Ou
         let Some((hash, time)) = fetched.headers.get(&block) else {
             continue;
         };
-        match read.times.get(&(block as i64)) {
-            Some(t) if *t as u64 == *time => {}
+        match i64::try_from(block).ok().and_then(|b| read.times.get(&b)) {
+            Some(t) if u64::try_from(*t).ok() == Some(*time) => {}
             Some(_) => out.timestamp += 1,
             None => unavailable("timestamp", &mut out),
         }

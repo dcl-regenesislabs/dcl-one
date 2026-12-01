@@ -24,6 +24,7 @@ import { shopChainReader, type ChainReader } from '../../../shop/checkout/chain/
 import { liveResolvers, reviewCart, type SettlementResolvers } from '../../../shop/checkout/purchase/cart'
 import type { Hex } from 'viem'
 import { releaseAuthorizing, runGroup, splitPriceOf, watchGroup, type CheckoutDeps, type GroupResult, type SplitPlan } from '../../../shop/checkout/purchase/executor'
+import type { BuiltUseCredits } from '../../../shop/checkout/purchase/credits'
 import { buildAcceptCalldata, buildAcceptWithCouponCalldata, buildStoreBuyCalldata } from '../../../shop/checkout/purchase/encoding'
 import { purchaseTargetFor } from '../../../shop/checkout/purchase/cart'
 import { claimSplitHold, clearSettledSplitHold, clearSplitHold, creditExpiredOnChain, findCreditRecord, findCreditRecords, readAccountSplitHolds, readSplitHoldRecord, splitCreditOverOnChain, splitHoldLine, splitInFlightMessage, splitsInFlight, splitToName, writeSplitHold, type SplitHold, type SplitHoldClearing } from '../../../shop/checkout/purchase/splitHold'
@@ -84,6 +85,7 @@ import {
 import { withUtm } from '@explorer-core/lib/utm'
 import { trustedCreditsManager, type TrustedManager } from './config'
 import { createLedger, STORAGE_REFUSED, type OperationRecord } from './ledger'
+import { readShellBalance, signedInBuyer } from './balance'
 import { createManaFlow, MANA_BALANCE_TIMEOUT_MS } from './manaFlow'
 import { seesMana, seesSplit } from './manaGate'
 import { splitEnvelope, splitExecution, type SplitSale } from '../../../shop/checkout/purchase/splitEvidence'
@@ -185,6 +187,14 @@ export function createDialogSlot(ui: ShellShopUi): DialogSlot {
 
 /** A split whose credit the node says another transaction spent: not this item, and not Credits to give back. */
 const SPLIT_SPENT_ELSEWHERE = "This purchase's Credits were spent by another transaction, so this item wasn't bought here."
+/**
+ * A Credits part whose credit was recorded spent in a transaction this page can't read as its purchase (`unverified`): what
+ * it bought, and, from the cart, that it stays there.
+ */
+const unverifiedMessage = (op: Pick<OperationRecord, 'items' | 'cart'>): string => {
+  const several = op.items.reduce((n, l) => n + l.quantity, 0) > 1
+  return `Your Credits were recorded as spent, but we couldn't verify the purchase of ${several ? 'these items' : 'this item'}.${op.cart ? (several ? ' They stay in your cart until it can be verified.' : ' It stays in your cart until it can be verified.') : ''}`
+}
 const SPLIT_SPENT_ELSEWHERE_PART = 'its Credits were spent by another transaction, so it wasn’t bought here.'
 const SPLIT_APPROVING_ELSEWHERE = 'A purchase with Credits and MANA, or its MANA approval, is in progress in another window. Nothing was charged here.'
 const SPLIT_ITEM_HELD = 'A purchase of this item with Credits and MANA is still confirming. Nothing was charged here.'
@@ -303,8 +313,10 @@ export interface ShellShopDeps {
   ui: ShellShopUi
   /** To the app frame. */
   post(event: ShopOperationEvent): void
-  /** Opens a page in a new tab (BUY CREDITS). */
+  /** Opens a page in a new tab (BUY CREDITS, where `buyCredits` opens nothing). */
   openExternal(url: string): void
+  /** Opens the shell's own Buy Credits dialog, once the purchase's is closed; false when it can't open now. */
+  buyCredits?(): boolean
   /** Leaves for the sign-in, as the HUD's own sign-in does. */
   signIn(): void
   /** Whether another dialog (Donate's) is up over the app: a purchase waits its turn. */
@@ -619,6 +631,23 @@ const NEVER_WENT = 'one of its transactions never went out.'
 const PART_FAILED = 'one of its transactions didn’t go through.'
 /** How a checkout says the rest waited for a part still being confirmed. */
 const AFTER_PENDING_PART = 'the rest wasn’t sent while an earlier part was still being confirmed.'
+// Over the terms read anew after the node refused a split's Credits part (a 402), so the buyer knows why Buy Item is back.
+/** The split again, with another Credits part. */
+const SPLIT_UPDATED = 'Your Credits balance changed, so the split was updated.'
+/** The same split again: nothing it shows changed. */
+const SPLIT_REFUSED = 'The Credits payment couldn’t be authorized. Please review your payment options.'
+/** No split any more: one way pays alone, or none does. */
+const SPLIT_GONE = 'The Credits payment couldn’t be authorized, so paying with Credits and MANA together is no longer available.'
+
+/**
+ * What Buy Item says over the terms read anew after the node refused `refused`'s Credits part: the balance changed only
+ * where the new split's Credits part did; where only its MANA did, or nothing, it says just that the Credits weren't
+ * authorized, as the step shows the rest.
+ */
+export function splitRefusedNotice(refused: SplitQuote, now: SplitQuote | undefined): string {
+  if (!now) return SPLIT_GONE
+  return now.creditsCents !== refused.creditsCents ? SPLIT_UPDATED : SPLIT_REFUSED
+}
 // A reverted transaction's credits are retired, not handed back: they come back with the expiry sweep (as the
 // checkout's own reverted failure says), so the copy never claims they were returned.
 const REVERTED_PART = 'one of its transactions failed on-chain; the Credits it held come back on their own.'
@@ -764,11 +793,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     move(op, state)
   }
 
-  const signedIn = (): { login: StoredLogin; buyer: string } | null => {
-    const login = deps.login()
-    if (!login || login.guest || loginExpired(login) || !login.identity.ephemeralIdentity.privateKey) return null
-    return { login, buyer: rootAddress(login.identity).toLowerCase() }
-  }
+  const signedIn = (): { login: StoredLogin; buyer: string } | null => signedInBuyer(deps.login())
   /** Requests signed by the current login, while it is `buyer`'s (or any, without one): never as another account. */
   const client = (buyer?: string | null): ShopClient =>
     svc.client(() => {
@@ -833,10 +858,24 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
   /** Purchase in progress; one paid in MANA shows what it offers now (./manaFlow). */
   const showPending = (op: Operation): void => {
     if (!op.mana) {
+      if (op.unverified) {
+        // CHECK AGAIN looks once more: it cancels nothing and signs nothing.
+        const view = (check: 'ready' | 'checking'): void => show(op, { step: 'pending', check, message: unverifiedMessage(op) }, { onClose: () => hide(op), onCheckAgain: () => void checkAgain(op, view) })
+        view('ready')
+        return
+      }
       show(op, { step: 'pending' }, { onClose: () => hide(op) })
       return
     }
     manaFlow.showPending(op)
+  }
+  /** Marks a Credits part `unverified` (kept with it) and says so where its dialog is up. */
+  const unverified = (op: Operation): void => {
+    if (op.unverified) return
+    op.unverified = true
+    keep(op)
+    publish(op)
+    if (slot.holds(op) && stillPending(op)) showPending(op)
   }
   /** CHECK AGAIN: one look now, besides the watch's own; the dialog follows if it settled. */
   const checkAgain = async (op: Operation, view: (check: 'ready' | 'checking') => void): Promise<void> => {
@@ -904,6 +943,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     busy: () => starting || running || deps.otherDialogOpen?.() === true,
     post: deps.post,
     openExternal: deps.openExternal,
+    buyCredits: deps.buyCredits,
     services: {
       balance: svc.balance,
       price: svc.namePrice,
@@ -1155,6 +1195,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     op.expiredSince = undefined
     if (record?.status !== 'SETTLED' || !record.txHash) return { kind: 'held' }
     const outcome = await splitExecution(svc.manaEvidence(), sale, record.txHash)
+    // A Credits part (never a split) spent in a transaction this page can't read as its call: held, and said so.
+    if (outcome === 'unreadable' && !op.split) unverified(op)
     return outcome === 'bought' ? { kind: 'bought', txHash: record.txHash } : outcome === 'other' ? { kind: 'elsewhere' } : { kind: 'held' }
   }
 
@@ -1196,6 +1238,11 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         settled(op, 'failed', {}, SPLIT_SPENT_ELSEWHERE, SPLIT_SPENT_ELSEWHERE_PART)
         return true
       }
+      // A Credits part (never a split) whose credit the node says was spent, in a transaction read but not readable as a
+      // useCredits at the manager (a bundle through an EntryPoint, a smart wallet's own call): not known bought. It says so,
+      // and keeps saying so after a reload, its items still in the cart; nothing is cancelled or signed for it. Only
+      // evidence of its own terms buys it, once.
+      if (outcome === 'unreadable' && !op.split) unverified(op)
       return false
     }
     if (record?.status === 'EXPIRED') {
@@ -1217,6 +1264,11 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     if (op.mana) return manaFlow.checkMana(op, op.mana)
     if (op.split) {
       const decided = await checkSplit(op, op.split, store)
+      if (decided !== null) return decided
+    } else if (op.sale) {
+      // A group paid by its credits, kept with its call before it was signed: found out by its own execution as a split is,
+      // never by its checkout's confirmed step, a receipt for the hash it was answered, a watch or its credit's SETTLED alone.
+      const decided = await findOutSplit(op, op.sale, store)
       if (decided !== null) return decided
     }
     const progress = latest(store.getSnapshot().checkout?.groups[0] ?? null, op.progress ?? null)
@@ -1416,7 +1468,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
    * operation (its own record, checkout and durability) reads the terms anew, so a storage that failed
    * once and works again doesn't keep refusing.
    */
-  const restart = (op: Operation, req: ShopBuyRequest, ended: 'cancelled' | 'failed'): void => {
+  const restart = (op: Operation, req: ShopBuyRequest, ended: 'cancelled' | 'failed', refused?: SplitQuote): void => {
     op.unwatchWallet?.()
     op.unwatchWallet = undefined
     move(op, ended)
@@ -1425,15 +1477,18 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       .then((fresh) => {
         fresh.input = op.input
         slot.hand(fresh)
-        void review(fresh, req)
+        void review(fresh, req, refused)
       })
       .finally(() => {
         starting = false
       })
   }
 
-  /** Reads the terms and shows them: Buy Item, or Insufficient Funds when the balance is short. */
-  const review = async (op: Operation, req: ShopBuyRequest): Promise<void> => {
+  /**
+   * Reads the terms and shows them: Buy Item, or Insufficient Funds when the balance is short. `refused`: the split whose
+   * Credits part the node just refused, which Buy Item explains against these terms.
+   */
+  const review = async (op: Operation, req: ShopBuyRequest, refused?: SplitQuote): Promise<void> => {
     const who = signedIn()
     if (!who) {
       show(op, { step: 'signIn' }, {
@@ -1467,7 +1522,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     // Cancelled while it loaded.
     if (op.state !== 'reviewing' || !slot.holds(op)) return
     if (typeof quote === 'string') fail(op, quote)
-    else present(op, req, quote)
+    else present(op, req, quote, undefined, refused)
   }
 
   const readQuote = async (op: Operation, login: StoredLogin, buyer: string, kind: ShopWalletKind, req: ShopBuyRequest): Promise<Quote | string> => {
@@ -1621,7 +1676,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     }
   }
 
-  const present = (op: Operation, req: ShopBuyRequest, quote: Quote, initial?: ShopPaymentMethod): void => {
+  const present = (op: Operation, req: ShopBuyRequest, quote: Quote, initial?: ShopPaymentMethod, refused?: SplitQuote): void => {
     const short = quote.total - quote.balance
     const creditsPay = quote.parts.length > 0 && short <= 0 && !quote.creditsUnread
     const mana = quote.mana
@@ -1636,7 +1691,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
           credits: { price: quote.parts.length > 0 ? quote.total : null, balance: quote.creditsUnread ? null : quote.balance, pays: creditsPay },
           mana: { price: mana.price, balance: mana.balance, pays: mana.pays },
           ...(quote.split ? { split: { credits: quote.split.credits, mana: quote.split.manaWei } } : {}),
-          ...(initial ? { initial } : {})
+          ...(initial ? { initial } : {}),
+          ...(refused ? { notice: splitRefusedNotice(refused, quote.split) } : {})
         },
         { onClose: () => close(op, 'cancelled'), onPay: (method) => void settle(op, req, quote, method) }
       )
@@ -1653,8 +1709,9 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       show(op, { step: 'insufficient', items: quote.items, balance: quote.balance, need: short, ...(neither ? { mana: { price: mana.price, balance: mana.balance } } : {}) }, {
         onClose: () => close(op, 'cancelled'),
         onBuyCredits: () => {
-          deps.openExternal(svc.creditsUrl())
+          // This dialog goes first: the shell's Buy Credits opens only with no other dialog up.
           close(op, 'cancelled')
+          if (deps.buyCredits?.() !== true) deps.openExternal(svc.creditsUrl())
         }
       })
       return
@@ -1821,8 +1878,8 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
           break
         }
         // Nothing of the checkout was handed off. A balance that fell short shows the terms again at that balance; a split's
-        // parts follow the balance, so its terms are read anew (a fresh quote), never shown at the old ones.
-        if (outcome.topUp != null) quote.split ? restart(op, req, 'cancelled') : present(op, req, { ...quote, balance: outcome.topUp })
+        // parts follow the balance, so its terms are read anew (a fresh quote), never shown at the old ones, and say why.
+        if (outcome.topUp != null) quote.split ? restart(op, req, 'cancelled', quote.split) : present(op, req, { ...quote, balance: outcome.topUp })
         else if (outcome.switchTo != null) failSwitching(op, outcome.message, outcome.switchTo, wallet, () => restart(op, req, 'failed'))
         else fail(op, outcome.message, outcome.retry === 'cancelled' ? again : outcome.retry === 'failed' ? () => restart(op, req, 'failed') : undefined)
         return
@@ -2187,6 +2244,41 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
           ctx: { buyer: quote.buyer, provider: svc.guard(prompting(op, wallet, quote.kind), intent), reader: svc.reader(), client: quote.client, walletKind: quote.kind, ...rail, fetchImpl: relay },
           store,
           guard: createSpendGuard(),
+          // A group paid by its credits: what its execution must carry to count as this part, kept before it is signed.
+          ...(split
+            ? {}
+            : {
+                onCreditsCall: ({ creditId, expiresAt, built }: { creditId: string; expiresAt: number; built: BuiltUseCredits }) => {
+                  const { args } = built
+                  const [credit] = args.credits
+                  if (args.credits.length !== 1 || !credit) return false
+                  op.sale = {
+                    buyer: quote.buyer,
+                    chainId,
+                    manager: manager.address,
+                    creditId,
+                    creditWei: args.maxCreditedValue.toString(),
+                    creditValueWei: credit.value.toString(),
+                    gapWei: args.maxUncreditedValue.toString(),
+                    target: args.externalCall.target,
+                    selector: args.externalCall.selector,
+                    callData: args.externalCall.data,
+                    creditExpiresAt: expiresAt
+                  }
+                  return keep(op)
+                },
+                // The very bytes about to go, kept before they do: only a revert of these is this group's own.
+                onCreditsEnvelope: (bytes: Hex) => {
+                  if (!op.sale) return false
+                  op.sale = { ...op.sale, envelope: splitEnvelope(bytes) }
+                  return keep(op)
+                },
+                // A smart wallet sends it as a call to itself: followed as any Credits purchase, its record back with them.
+                onCreditsUnkept: () => {
+                  op.sale = undefined
+                  return keep(op)
+                }
+              }),
           ...(split
             ? {
                 split: {
@@ -2237,9 +2329,11 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     }
     switch (result.status) {
       case 'confirmed': {
-        // A split is bought only by its own execution: a successful receipt for the hash the relay answered isn't enough.
-        if (op.split) {
-          const outcome = result.txHash ? await splitExecution(svc.manaEvidence(), op.split, result.txHash) : 'unknown'
+        // A purchase is bought only by its own execution: a successful receipt for the hash the relay answered isn't
+        // enough. A split's terms, or its group's call as built when its credits pay it all.
+        const own = op.split ?? op.sale
+        if (own) {
+          const outcome = result.txHash ? await splitExecution(svc.manaEvidence(), own, result.txHash) : 'unknown'
           if (outcome !== 'bought') {
             // Another transaction's hash is never kept, nor read again, as this sale's.
             const notIt = outcome === 'other' || outcome === 'foreign'
@@ -2252,17 +2346,18 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         return { kind: 'confirmed' }
       }
       case 'pending': {
-        // A split's hash is read for what it is: an attributable success bought it; its own revert waits on the node's
-        // record of its credit (afterOwnRevert), and nothing here gives the credit back.
-        if (op.split && result.txHash) {
-          const outcome = await splitExecution(svc.manaEvidence(), op.split, result.txHash)
+        // A split's hash, or a kept group's, is read for what it is: an attributable success bought it; its own revert
+        // waits on the node's record of its credit (afterOwnRevert), and nothing here gives the credit back.
+        const own = op.split ?? op.sale
+        if (own && result.txHash) {
+          const outcome = await splitExecution(svc.manaEvidence(), own, result.txHash)
           if (outcome === 'bought') {
             move(op, 'succeeded', { txHash: result.txHash })
             return { kind: 'confirmed' }
           }
           if (outcome === 'reverted') {
             // Its own bytes reverted; the node's record of its credit still comes first (a replay may have bought it).
-            const after = await afterOwnRevert(op as Operation & { buyer: string }, op.split)
+            const after = await afterOwnRevert(op as Operation & { buyer: string }, own)
             if (after.kind === 'bought') {
               move(op, 'succeeded', { txHash: after.txHash })
               return { kind: 'confirmed' }
@@ -2369,8 +2464,13 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
   const balance = async (): Promise<ShopBalance | null> => {
     const who = signedIn()
     if (!who) return null
-    const b = await svc.balance(who.buyer, client(who.buyer))
-    return { v: SHOP_PROTOCOL, credits: b.credits }
+    // The MANA rule reads the flags file, as capabilities does; a MANA read that fails or is late shows none.
+    await readFlagsOnce()
+    const [credits, mana] = await Promise.all([
+      readShellBalance(deps.login, { client: svc.client, balance: svc.balance }),
+      capabilities().mana ? manaFlow.readManaInTime(who.buyer) : null
+    ])
+    return credits != null && mana != null ? { ...credits, mana: mana.toString() } : credits
   }
 
   /** One operation by id; with no id, the signed-in buyer's, newest first. */

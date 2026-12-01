@@ -43,9 +43,9 @@ impl HeldPulseGeneration {
             // The election lock is held by this exact session throughout allocation/commit.
             let epoch: i64 = sqlx::query_scalar("INSERT INTO social.pulse_authority_generation(deployment_audience,epoch,source_incarnation) VALUES($1,nextval('social.archipelago_v4_connection_epoch'),$2::uuid) ON CONFLICT(deployment_audience) DO UPDATE SET epoch=EXCLUDED.epoch,source_incarnation=EXCLUDED.source_incarnation,updated_at=timezone('UTC',clock_timestamp()) WHERE social.pulse_authority_generation.epoch<EXCLUDED.epoch RETURNING epoch")
                 .bind(write_audience).bind(write_source).fetch_one(&mut *tx).await?;
-            if epoch <= 0 { return Err(sqlx::Error::RowNotFound); }
+            let epoch = u64::try_from(epoch).ok().filter(|e| *e > 0).ok_or(sqlx::Error::RowNotFound)?;
             tx.commit().await?;
-            Ok(epoch as u64)
+            Ok(epoch)
         })).await?;
         let lost = guard.lost().clone();
         Ok(Arc::new(Self {
@@ -70,6 +70,7 @@ impl HeldPulseGeneration {
         }
     }
     #[cfg(any(test, feature = "test-support"))]
+    #[allow(clippy::unwrap_used, reason = "test support")]
     pub async fn end_lease_backend_for_test(&self, admin: &PgPool) {
         let pid = self.leases.backend_pid().await.unwrap();
         sqlx::query("SELECT pg_terminate_backend($1)")
@@ -116,7 +117,11 @@ pub async fn run_from_env() -> anyhow::Result<()> {
     )
     .await?;
     let authority = HeldPulseGeneration::acquire(pool.clone(), audience.trim().into()).await?;
-    let pulse = crate::comms::pulse::env::run_from_env_with_generation(Some(authority.clone()));
+    let shutdown = crate::serve::shutdown_signal();
+    let pulse = crate::comms::pulse::env::run_from_env_with_generation_until(
+        Some(authority.clone()),
+        shutdown,
+    );
     tokio::pin!(pulse);
     let result = tokio::select! {
         result = &mut pulse => result,

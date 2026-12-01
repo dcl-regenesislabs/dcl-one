@@ -19,7 +19,13 @@
 
 // Production routes go through `shared::routing` (social/clippy.toml); test routers may use axum's.
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "test routers may use axum's routing"
+    )
+)]
 
 // The crates this one builds on, under their module names (AGENTS.md).
 pub(crate) use catalyst_chain_index as chain_index;
@@ -42,19 +48,23 @@ use axum::Router;
 
 pub mod analytics;
 pub mod badges;
+mod casts;
 pub mod chat;
 pub mod comms_directory;
 pub mod communities;
 
 pub mod media;
 pub mod messaging;
+mod metrics;
 mod mls;
 pub mod notifications;
 pub mod profile_images;
 pub mod request_auth;
+pub use metrics::FAMILIES as SERVICE_FAMILIES;
 pub mod rpc;
 pub mod segment_webhooks;
 #[cfg(any(test, feature = "test-support"))]
+#[allow(clippy::unwrap_used, reason = "test support")]
 pub mod test_fixtures;
 pub mod writes;
 
@@ -96,7 +106,7 @@ pub fn social_api_gateway_with_limit(router: Router, max_body_bytes: usize) -> R
         response
     }));
     Router::new()
-        .fallback_service(router)
+        .fallback_service(dcl_metrics::http::component(router, "social"))
         .layer(axum::middleware::from_fn(
             communities::http::social_api_methods,
         ))

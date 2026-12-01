@@ -6,15 +6,19 @@
 //! can be neither deployed nor recorded is counted lost, and the caller must not
 //! advance its cursor past it.
 
+use crate::shared::casts::ApproxF64;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 use super::bloom_filter::BloomFilter;
+use super::deploy_remote_entity::{CurrentDownloadPeers, DownloadPeers};
 use super::failed_deployments_store::LiveFailedDeploymentsStore;
+use super::sync::metrics::{self, Skip, SyncSource};
 use super::sync_deployer::{LiveSyncDeployer, deployed_entity_ids, is_entity_deployed};
 use super::sync_types::{
     DeploymentContext, FailedDeployment, SyncDeployment, SyncError, Timestamp,
@@ -34,9 +38,32 @@ pub struct DeploymentReport {
     scheduled: std::sync::atomic::AtomicU64,
     acknowledged: std::sync::atomic::AtomicU64,
     lost: std::sync::atomic::AtomicU64,
+    /// The `remote_server` and `source` its entities are counted under; none in tests.
+    source: Option<SyncSource>,
 }
 
 impl DeploymentReport {
+    pub fn new(source: SyncSource) -> Self {
+        Self {
+            source: Some(source),
+            ..Self::default()
+        }
+    }
+
+    /// An entity read from the source and handed to the deployer.
+    pub fn record_streamed(&self, entity_type: &str) {
+        if let Some(source) = &self.source {
+            source.streamed(entity_type);
+        }
+    }
+
+    /// An entity the deployer skipped: accounted for without a deployment.
+    pub fn record_skipped(&self) {
+        if let Some(source) = &self.source {
+            source.processed();
+        }
+    }
+
     pub fn scheduled(&self) -> u64 {
         self.scheduled.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -70,6 +97,9 @@ impl DeploymentReport {
     pub fn record_acknowledged(&self) {
         self.acknowledged
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(source) = &self.source {
+            source.processed();
+        }
     }
 
     /// Only meaningful after the deployer has drained (`on_idle`), like upstream's post-drain
@@ -136,7 +166,8 @@ impl SummaryClock {
         if elapsed < every {
             return None;
         }
-        let rate = synced_total.saturating_sub(self.last_synced) as f64 / elapsed.as_secs_f64();
+        let rate =
+            synced_total.saturating_sub(self.last_synced).approx_f64() / elapsed.as_secs_f64();
         self.last_at = now;
         self.last_synced = synced_total;
         Some(rate)
@@ -171,6 +202,29 @@ impl SyncProgress {
     }
 }
 
+/// An entity's queue slot: released, then `on_idle` woken, even when its task panics. An
+/// entity whose outcome was never acknowledged is counted lost, so the sync frontier holds.
+struct InFlight {
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    idle_notify: Arc<tokio::sync::Notify>,
+    lost: Arc<AtomicU64>,
+    report: Option<Arc<DeploymentReport>>,
+    acknowledged: bool,
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        if !self.acknowledged {
+            self.lost.fetch_add(1, Ordering::SeqCst);
+            if let Some(report) = &self.report {
+                report.record_lost();
+            }
+        }
+        drop(self.permit.take());
+        self.idle_notify.notify_waiters();
+    }
+}
+
 pub struct BatchDeployer {
     config: BatchDeployerConfig,
     http_client: crate::http::CheckedRedirectClient,
@@ -188,7 +242,8 @@ pub struct BatchDeployer {
     queue_depth: usize,
     idle_notify: Arc<tokio::sync::Notify>,
     deployed_bloom: Arc<parking_lot::RwLock<BloomFilter>>,
-    servers: Arc<parking_lot::RwLock<Vec<String>>>,
+    servers: CurrentDownloadPeers,
+    cancel: CancellationToken,
     lost: Arc<AtomicU64>,
     progress: Arc<SyncProgress>,
 }
@@ -219,7 +274,8 @@ impl BatchDeployer {
             queue_depth,
             idle_notify: Arc::new(tokio::sync::Notify::new()),
             deployed_bloom: Arc::new(parking_lot::RwLock::new(bloom)),
-            servers: Arc::new(parking_lot::RwLock::new(Vec::new())),
+            servers: Default::default(),
+            cancel: CancellationToken::new(),
             lost: Arc::new(AtomicU64::new(0)),
             progress: Arc::new(SyncProgress::new()),
         }
@@ -238,28 +294,47 @@ impl BatchDeployer {
         self.queue_depth - self.queue.available_permits()
     }
 
+    /// Replaces the eligible peers, including for deployments already queued.
+    pub(crate) async fn set_peers(&self, servers: Vec<String>) {
+        *self.servers.write().await = servers;
+    }
+
+    pub(crate) fn cancel_pending(&self) {
+        self.queue.close();
+        self.cancel.cancel();
+    }
+
     /// Ignored types and profiles older than `profile_max_age_ms` are never deployed.
-    fn out_of_scope(&self, entity: &SyncDeployment, now_ms: i64) -> bool {
-        self.config.ignored_types.contains(&entity.entity_type)
-            || (entity.entity_type == "profile"
-                && entity.entity_timestamp < now_ms - self.config.profile_max_age_ms)
+    fn out_of_scope(&self, entity: &SyncDeployment, now_ms: i64) -> Option<Skip> {
+        if self.config.ignored_types.contains(&entity.entity_type) {
+            Some(Skip::IgnoredType)
+        } else if entity.entity_type == "profile"
+            && entity.entity_timestamp < now_ms - self.config.profile_max_age_ms
+        {
+            Some(Skip::OldProfile)
+        } else {
+            None
+        }
     }
 
     pub async fn schedule_entity_deployment(
         &self,
         entity: SyncDeployment,
-        content_servers: &[String],
+        advertising_peers: &[String],
         report: Option<&Arc<DeploymentReport>>,
     ) -> Result<(), SyncError> {
-        if self.out_of_scope(&entity, chrono::Utc::now().timestamp_millis()) {
+        if let Some(skip) = self.out_of_scope(&entity, chrono::Utc::now().timestamp_millis()) {
+            skipped(&entity, skip, report);
             return Ok(());
         }
-        if self.deployed_bloom.read().maybe_contains(&entity.entity_id)
-            && is_entity_deployed(&self.pool, &entity.entity_id, entity.entity_timestamp).await?
-        {
+        let deployed = self.deployed_bloom.read().maybe_contains(&entity.entity_id)
+            && is_entity_deployed(&self.pool, &entity.entity_id, entity.entity_timestamp).await?;
+        crate::series::bloom_filter_checked(deployed, 1);
+        if deployed {
+            skipped(&entity, Skip::AlreadyDeployed, report);
             return Ok(());
         }
-        self.schedule_undeployed(entity, content_servers, report)
+        self.schedule_undeployed(entity, advertising_peers, report)
             .await
     }
 
@@ -270,9 +345,16 @@ impl BatchDeployer {
     pub async fn retain_undeployed(
         &self,
         records: &mut Vec<SyncDeployment>,
+        report: Option<&Arc<DeploymentReport>>,
     ) -> Result<(), SyncError> {
         let now_ms = chrono::Utc::now().timestamp_millis();
-        records.retain(|entity| !self.out_of_scope(entity, now_ms));
+        records.retain(|entity| match self.out_of_scope(entity, now_ms) {
+            Some(skip) => {
+                skipped(entity, skip, report);
+                false
+            }
+            None => true,
+        });
         let hits: Vec<(&str, Timestamp)> = {
             let bloom = self.deployed_bloom.read();
             records
@@ -282,10 +364,20 @@ impl BatchDeployer {
                 .collect()
         };
         if hits.is_empty() {
+            crate::series::bloom_filter_checked(false, records.len());
             return Ok(());
         }
         let deployed = deployed_entity_ids(&self.pool, &hits).await?;
-        records.retain(|e| !deployed.contains(&e.entity_id));
+        let checked = records.len();
+        records.retain(|e| {
+            let known = deployed.contains(&e.entity_id);
+            if known {
+                skipped(e, Skip::AlreadyDeployed, report);
+            }
+            !known
+        });
+        crate::series::bloom_filter_checked(true, checked - records.len());
+        crate::series::bloom_filter_checked(false, records.len());
         Ok(())
     }
 
@@ -294,18 +386,9 @@ impl BatchDeployer {
     pub async fn schedule_undeployed(
         &self,
         entity: SyncDeployment,
-        content_servers: &[String],
+        advertising_peers: &[String],
         report: Option<&Arc<DeploymentReport>>,
     ) -> Result<(), SyncError> {
-        {
-            let mut s = self.servers.write();
-            for server in content_servers {
-                if !s.contains(server) {
-                    s.push(server.clone());
-                }
-            }
-        }
-
         let slot = self
             .queue
             .clone()
@@ -324,24 +407,33 @@ impl BatchDeployer {
         let deployed_bloom = self.deployed_bloom.clone();
         let lost = self.lost.clone();
         let progress = self.progress.clone();
-        let servers: Vec<String> = self.servers.read().clone();
+        let servers = DownloadPeers::current(advertising_peers, self.servers.clone());
         let report = report.cloned();
 
         if let Some(report) = &report {
             report.record_scheduled();
         }
 
-        tokio::spawn(async move {
+        let pending = metrics::InFlight::deployment(&entity.entity_type);
+        let mut slot = InFlight {
+            permit: Some(slot),
+            idle_notify,
+            lost: lost.clone(),
+            report: report.clone(),
+            acknowledged: false,
+        };
+        let task = async move {
             let result = super::deploy_remote_entity::deploy_entity_streaming(
                 super::deploy_remote_entity::ContentSource {
                     client: &http_client,
                     storage,
-                    servers: &servers,
+                    servers,
                     content_semaphore,
                 },
                 deployer.as_ref(),
                 super::deploy_remote_entity::RemoteDeployment {
                     entity_id: &entity.entity_id,
+                    entity_type: &entity.entity_type,
                     auth_chain: &entity.auth_chain,
                     context: DeploymentContext::Synced,
                     report: report.as_ref(),
@@ -386,10 +478,6 @@ impl BatchDeployer {
                     {
                         Ok(()) => true,
                         Err(record_err) => {
-                            lost.fetch_add(1, Ordering::SeqCst);
-                            if let Some(report) = &report {
-                                report.record_lost();
-                            }
                             error!(
                                 entity_id = %entity.entity_id,
                                 error = %record_err,
@@ -406,14 +494,15 @@ impl BatchDeployer {
                 report.record_acknowledged();
             }
 
-            drop(slot);
-            idle_notify.notify_waiters();
+            slot.acknowledged = acknowledged;
+            drop((slot, pending));
             progress.maybe_summarize(
                 queue_depth - queue.available_permits(),
                 lost.load(Ordering::SeqCst) + deployer.lost_count(),
                 deployer.flush_backlog(),
             );
-        });
+        };
+        tokio::spawn(self.cancel.clone().run_until_cancelled_owned(task));
 
         Ok(())
     }
@@ -440,6 +529,18 @@ impl BatchDeployer {
     }
 }
 
+/// A skipped entity counts as processed, as upstream acknowledged an ignored one at once.
+fn skipped(entity: &SyncDeployment, skip: Skip, report: Option<&Arc<DeploymentReport>>) {
+    metrics::skipped(&entity.entity_type, skip);
+    if let Some(report) = report {
+        report.record_skipped();
+    }
+}
+
+#[allow(
+    clippy::cast_possible_wrap,
+    reason = "test fixtures use small literal values"
+)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,6 +549,7 @@ mod tests {
         signed_chain, signed_chain_behind_contract, spawn_content_server, temp_storage, test_pool,
         unique,
     };
+    use futures::FutureExt;
 
     #[test]
     fn the_summary_is_due_once_per_interval_and_reports_the_rate_since_the_last() {
@@ -538,7 +640,11 @@ mod tests {
             Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
             BloomFilter::with_capacity(100),
         );
-        let report = Arc::new(DeploymentReport::default());
+        batch.set_peers(vec![base.clone()]).await;
+        let (_metrics, handle) = crate::sync::metrics::local_recorder();
+        let report = Arc::new(DeploymentReport::new(
+            crate::sync::metrics::SyncSource::pointer_changes(&base),
+        ));
         let announce = |id: String, entity_type: String, chain_for: String| async move {
             SyncDeployment {
                 entity_id: id,
@@ -629,6 +735,73 @@ mod tests {
             2,
             "a deployed entity is skipped by the bloom+db probe"
         );
+        // Processed: the recorded failure, the ignored type, the deployment and the skip.
+        let origin = crate::sync::metrics::remote_server(&base);
+        let rendered = handle.render();
+        for (series, value) in [
+            (
+                format!(
+                    "dcl_entities_deployments_processed_total{{remote_server=\"{origin}\",source=\"pointer-changes\"}}"
+                ),
+                4.0,
+            ),
+            ("dcl_ignored_sync_deployments".into(), 2.0),
+            ("entity_already_stored{entityType=\"scene\"}".into(), 1.0),
+            ("entity_download_success{entityType=\"scene\"}".into(), 2.0),
+            (
+                "entity_deployment_success{entityType=\"scene\"}".into(),
+                1.0,
+            ),
+            (
+                "entity_deployment_failure{entityType=\"scene\",retryable=\"true\"}".into(),
+                1.0,
+            ),
+            (
+                "dcl_deployment_time_count{entity_type=\"scene\",failed=\"true\"}".into(),
+                1.0,
+            ),
+            (
+                "dcl_pending_deployment_gauge{entity_type=\"scene\"}".into(),
+                0.0,
+            ),
+            (
+                "dcl_pending_download_gauge{entity_type=\"scene\"}".into(),
+                0.0,
+            ),
+            ("download_queue_pending".into(), 0.0),
+        ] {
+            let got = crate::sync::metrics::sample(&rendered, &series);
+            assert_eq!(got, Some(value), "{series}:\n{rendered}");
+        }
+        let bytes = format!("dcl_content_download_bytes_total{{remote_server=\"{origin}\"}}");
+        assert!(
+            crate::sync::metrics::sample(&rendered, &bytes).is_some_and(|b| b > 0.0),
+            "{bytes}:\n{rendered}"
+        );
+
+        // One bloom probe per record of a batch: the deployed one hits, the others miss.
+        let bloom = |rendered: &str, hit| {
+            crate::series::test_support::sample(
+                rendered,
+                crate::series::BLOOM_FILTER_CHECKS.descriptor.name,
+                &[("hit", hit)],
+            )
+            .unwrap_or(0.0)
+        };
+        let before = [bloom(&rendered, "true"), bloom(&rendered, "false")];
+        let mut records = vec![
+            announce(entity_id.clone(), "scene".into(), entity_id.clone()).await,
+            announce(format!("{prefix}-new"), "scene".into(), entity_id.clone()).await,
+            announce(format!("{prefix}-other"), "scene".into(), entity_id.clone()).await,
+        ];
+        batch.retain_undeployed(&mut records, None).await.unwrap();
+        assert_eq!(records.len(), 2, "the deployed record is dropped");
+        let rendered = handle.render();
+        assert_eq!(
+            [bloom(&rendered, "true"), bloom(&rendered, "false")],
+            [before[0] + 1.0, before[1] + 2.0],
+            "{rendered}"
+        );
 
         server.abort();
         sqlx::query("DELETE FROM content.failed_deployments WHERE entity_id = $1")
@@ -661,6 +834,8 @@ mod tests {
         failure: Option<(i32, String)>,
         /// The retry worker would pick the failure up now.
         due: bool,
+        /// The retry cycle run after the sync, if any.
+        retried: Option<crate::sync::retry_failed::RetryStats>,
     }
 
     /// A contract wallet that refuses today; at a past block it accepts, or cannot answer.
@@ -687,7 +862,8 @@ mod tests {
             block: u64,
         ) -> Result<bool, crate::auth::AuthError> {
             use crate::validator::fake_chain::{GENESIS, INTERVAL};
-            assert_eq!(block, ((1_700_000_000 - GENESIS) / INTERVAL) as u64);
+            // The last block strictly before the entity's exact second.
+            assert_eq!(block, ((1_700_000_000 - 1 - GENESIS) / INTERVAL) as u64);
             if self.answers_at_block {
                 Ok(true)
             } else {
@@ -728,7 +904,23 @@ mod tests {
         eip1654: Option<Arc<dyn crate::auth::Eip1654Validator>>,
         settings: crate::validator::Settings,
     ) -> Option<SyncOutcome> {
-        let pool = test_pool(3).await?;
+        sync_then_retry(entity, chain, eip1654, settings, false, None).await
+    }
+
+    /// [`sync_one`], then with `retry` one retry cycle over the failures. Each case has its
+    /// own database: pointers can overlap, and a retry cycle walks every due record.
+    async fn sync_then_retry(
+        entity: serde_json::Value,
+        chain: Chain,
+        eip1654: Option<Arc<dyn crate::auth::Eip1654Validator>>,
+        settings: crate::validator::Settings,
+        retry: bool,
+        settled: Option<&tokio::sync::Barrier>,
+    ) -> Option<SyncOutcome> {
+        let database =
+            crate::db::scratch::OwnedDatabase::new("sync", crate::db::scratch::Schema::Full, 3)
+                .await?;
+        let pool = database.pool.clone();
         let pointer = entity["pointers"][0].as_str().unwrap().to_string();
         let entity_type = entity["type"].as_str().unwrap().to_string();
         let timestamp = entity["timestamp"].as_i64().unwrap();
@@ -740,11 +932,6 @@ mod tests {
                 signed_chain_behind_contract(&entity_id, "2099-01-01T00:00:00.000Z").await
             }
         };
-        sqlx::query("DELETE FROM content.active_pointers WHERE pointer = $1")
-            .bind(&pointer)
-            .execute(&pool)
-            .await
-            .unwrap();
         let (base, server) = spawn_content_server(body, None).await;
         let (storage, tmp) = temp_storage("validated").await;
         storage
@@ -765,15 +952,17 @@ mod tests {
                 ),
             )),
         ));
+        let failed_store = Arc::new(LiveFailedDeploymentsStore::new(pool.clone()));
         let batch = BatchDeployer::new(
             BatchDeployerConfig::default(),
             crate::sync::test_sync_client(reqwest::Client::new()),
-            storage,
+            storage.clone(),
             pool.clone(),
-            deployer,
-            Arc::new(LiveFailedDeploymentsStore::new(pool.clone())),
+            deployer.clone(),
+            failed_store.clone(),
             BloomFilter::with_capacity(100),
         );
+        batch.set_peers(vec![base.clone()]).await;
         batch
             .schedule_entity_deployment(
                 SyncDeployment {
@@ -790,6 +979,25 @@ mod tests {
             .await
             .unwrap();
         batch.on_idle().await.unwrap();
+        let retried = if retry {
+            let worker = crate::sync::retry_failed::RetryFailedDeployments::new(
+                Default::default(),
+                crate::sync::test_sync_client(reqwest::Client::new()),
+                storage,
+                deployer.clone(),
+                failed_store,
+                Arc::new(tokio::sync::RwLock::new(vec![base.clone()])),
+            );
+            let stats = worker.execute_retry_cycle().await.unwrap();
+            deployer.flush().await.unwrap();
+            Some(stats)
+        } else {
+            None
+        };
+
+        if let Some(settled) = settled {
+            settled.wait().await;
+        }
 
         let outcome = SyncOutcome {
             deployed: is_entity_deployed(&pool, &entity_id, 0).await.unwrap(),
@@ -815,23 +1023,13 @@ mod tests {
                 .failures
                 .iter()
                 .any(|f| f.entity_id == entity_id),
+            retried,
         };
         let active_is_this = outcome.active.as_deref() == Some(entity_id.as_str());
 
         server.abort();
-        for sql in [
-            "DELETE FROM content.active_pointers WHERE entity_id = $1",
-            "DELETE FROM content.deployments WHERE entity_id = $1",
-            "DELETE FROM content.failed_deployments WHERE entity_id = $1",
-        ] {
-            sqlx::query(sql)
-                .bind(&entity_id)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
         let _ = tokio::fs::remove_dir_all(&tmp).await;
-        pool.close().await;
+        database.drop().await;
         Some(SyncOutcome {
             active: active_is_this.then_some(entity_id),
             ..outcome
@@ -897,6 +1095,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_sync_cases_with_the_same_pointer_keep_their_own_active_entity() {
+        let blocks =
+            crate::validator::fake_chain::serve(|q, _| panic!("unexpected question {q:?}")).await;
+        let entity = || {
+            serde_json::json!({
+                "version": "v3", "type": "outfits",
+                "pointers": [format!("{CONTRACT_SIGNER}:outfits")],
+                "timestamp": 1_700_000_000_000i64, "content": [],
+                "metadata": {"outfits": [], "namesForExtraSlots": [], "tag": unique()}
+            })
+        };
+        let wallet = Arc::new(WalletAtBlock {
+            answers_at_block: true,
+        });
+        // Observe only after both deployments settle: a shared pointer cannot name both entities.
+        let settled = tokio::sync::Barrier::new(2);
+        let (first, second) = tokio::time::timeout(Duration::from_secs(60), async {
+            tokio::join!(
+                sync_then_retry(
+                    entity(),
+                    Chain::BehindContract,
+                    Some(wallet.clone()),
+                    over(&blocks),
+                    false,
+                    Some(&settled),
+                ),
+                sync_then_retry(
+                    entity(),
+                    Chain::BehindContract,
+                    Some(wallet),
+                    over(&blocks),
+                    false,
+                    Some(&settled),
+                ),
+            )
+        })
+        .await
+        .expect("both sync cases returned");
+        let (Some(first), Some(second)) = (first, second) else {
+            return;
+        };
+        for outcome in [&first, &second] {
+            assert!(outcome.deployed);
+            assert!(
+                outcome.active.is_some(),
+                "each case keeps its own active entity"
+            );
+            assert!(outcome.failure.is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn a_contract_wallet_the_rpc_cannot_judge_at_the_entity_block_is_retried() {
         let wallet = Arc::new(WalletAtBlock {
             answers_at_block: false,
@@ -912,6 +1162,203 @@ mod tests {
             description.starts_with("Validation undecided:"),
             "{description}"
         );
+    }
+
+    /// A contract wallet whose call fails at latest and that refuses at past blocks.
+    struct FailsLatestRefusesAtBlock;
+
+    #[async_trait::async_trait]
+    impl crate::auth::Eip1654Validator for FailsLatestRefusesAtBlock {
+        async fn validate_signature(
+            &self,
+            _contract_address: &str,
+            _hash: &[u8],
+            _signature: &[u8],
+        ) -> Result<bool, crate::auth::AuthError> {
+            Err(crate::auth::AuthError::Eip1654ValidationFailed(
+                "timeout".to_string(),
+            ))
+        }
+
+        async fn validate_signature_at_block(
+            &self,
+            _contract_address: &str,
+            _hash: &[u8],
+            _signature: &[u8],
+            _block: u64,
+        ) -> Result<bool, crate::auth::AuthError> {
+            Ok(false)
+        }
+    }
+
+    /// A synced contract wallet whose call fails at latest and that is refused at the entity
+    /// block is undecided and retried, never refused for good.
+    #[tokio::test]
+    async fn a_contract_wallet_failing_at_latest_and_refused_at_the_entity_block_is_retried() {
+        let Some(outcome) = sync_outfits(
+            CONTRACT_SIGNER,
+            Chain::BehindContract,
+            Some(Arc::new(FailsLatestRefusesAtBlock)),
+        )
+        .await
+        else {
+            return;
+        };
+        assert!(!outcome.deployed);
+        assert_eq!(outcome.active, None);
+        let (retry_count, description) = outcome.failure.expect("queued for a retry");
+        assert_eq!(retry_count, 0);
+        assert!(
+            description.starts_with("Validation undecided:"),
+            "{description}"
+        );
+        assert!(outcome.due, "the retry worker picks it up");
+    }
+
+    /// A contract wallet whose every answer panics.
+    struct PanickingWallet;
+
+    #[async_trait::async_trait]
+    impl crate::auth::Eip1654Validator for PanickingWallet {
+        async fn validate_signature(
+            &self,
+            _contract_address: &str,
+            _hash: &[u8],
+            _signature: &[u8],
+        ) -> Result<bool, crate::auth::AuthError> {
+            panic!("contract wallet check panicked")
+        }
+
+        async fn validate_signature_at_block(
+            &self,
+            _contract_address: &str,
+            _hash: &[u8],
+            _signature: &[u8],
+            _block: u64,
+        ) -> Result<bool, crate::auth::AuthError> {
+            panic!("contract wallet check panicked")
+        }
+    }
+
+    /// A deploy task that panics still lets `on_idle` return, and its entity is a recorded
+    /// failure, retried like any other.
+    #[tokio::test]
+    async fn a_deploy_task_that_panics_is_recorded_as_failed_and_on_idle_returns() {
+        let synced = tokio::time::timeout(
+            Duration::from_secs(60),
+            sync_outfits(
+                CONTRACT_SIGNER,
+                Chain::BehindContract,
+                Some(Arc::new(PanickingWallet)),
+            ),
+        )
+        .await
+        .expect("on_idle returned");
+        let Some(outcome) = synced else {
+            return;
+        };
+        assert!(!outcome.deployed);
+        assert_eq!(outcome.active, None);
+        assert!(outcome.due, "retried");
+        let (retry_count, description) = outcome.failure.expect("recorded as failed");
+        assert_eq!(retry_count, 0);
+        assert!(
+            description.contains("the deployment panicked: contract wallet check panicked"),
+            "{description}"
+        );
+    }
+
+    /// The retry worker records a deploy that panics again as a spent attempt with a backoff,
+    /// and its cycle returns.
+    #[tokio::test]
+    async fn a_retry_that_panics_spends_an_attempt_and_backs_off() {
+        let blocks =
+            crate::validator::fake_chain::serve(|q, _| panic!("unexpected question {q:?}")).await;
+        let entity = serde_json::json!({
+            "version": "v3", "type": "outfits",
+            "pointers": [format!("{CONTRACT_SIGNER}:outfits")],
+            "timestamp": 1_700_000_000_000i64, "content": [],
+            "metadata": {"outfits": [], "namesForExtraSlots": [], "tag": unique()}
+        });
+        let synced = tokio::time::timeout(
+            Duration::from_secs(60),
+            sync_then_retry(
+                entity,
+                Chain::BehindContract,
+                Some(Arc::new(PanickingWallet)),
+                over(&blocks),
+                true,
+                None,
+            ),
+        )
+        .await
+        .expect("the retry cycle returned");
+        let Some(outcome) = synced else {
+            return;
+        };
+        let stats = outcome.retried.expect("a retry cycle ran");
+        assert_eq!((stats.succeeded, stats.still_failing), (0, 1));
+        assert!(!outcome.deployed);
+        assert!(!outcome.due, "backed off");
+        let (retry_count, description) = outcome.failure.expect("still recorded");
+        assert_eq!(retry_count, 1, "the attempt counts toward the cap");
+        assert!(
+            description.contains("the deployment panicked: contract wallet check panicked"),
+            "{description}"
+        );
+    }
+
+    fn in_flight(
+        queue: &Arc<tokio::sync::Semaphore>,
+        report: &Arc<DeploymentReport>,
+    ) -> (InFlight, Arc<tokio::sync::Notify>, Arc<AtomicU64>) {
+        let idle_notify = Arc::new(tokio::sync::Notify::new());
+        let lost = Arc::new(AtomicU64::new(0));
+        let slot = InFlight {
+            permit: Some(queue.clone().try_acquire_owned().unwrap()),
+            idle_notify: idle_notify.clone(),
+            lost: lost.clone(),
+            report: Some(report.clone()),
+            acknowledged: false,
+        };
+        (slot, idle_notify, lost)
+    }
+
+    /// A slot dropped before its outcome was acknowledged (its task unwound) counts the entity
+    /// lost, releases the queue and wakes `on_idle`.
+    #[test]
+    fn an_unacknowledged_slot_counts_lost_releases_the_queue_and_wakes_the_idle_waiter() {
+        let queue = Arc::new(tokio::sync::Semaphore::new(1));
+        let report = Arc::new(DeploymentReport::default());
+        let (slot, idle_notify, lost) = in_flight(&queue, &report);
+        let woken = idle_notify.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        assert_eq!(queue.available_permits(), 0);
+
+        drop(slot);
+
+        assert_eq!(lost.load(Ordering::SeqCst), 1);
+        assert_eq!(report.lost(), 1);
+        assert_eq!(queue.available_permits(), 1);
+        assert!(woken.now_or_never().is_some(), "on_idle woken");
+    }
+
+    #[test]
+    fn an_acknowledged_slot_counts_nothing_lost() {
+        let queue = Arc::new(tokio::sync::Semaphore::new(1));
+        let report = Arc::new(DeploymentReport::default());
+        let (mut slot, idle_notify, lost) = in_flight(&queue, &report);
+        let woken = idle_notify.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+
+        slot.acknowledged = true;
+        drop(slot);
+
+        assert_eq!((lost.load(Ordering::SeqCst), report.lost()), (0, 0));
+        assert_eq!(queue.available_permits(), 1);
+        assert!(woken.now_or_never().is_some(), "on_idle woken");
     }
 
     /// Mainnet contracts over `chain` on both layers.

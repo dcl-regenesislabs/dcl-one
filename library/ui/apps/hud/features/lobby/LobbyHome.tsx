@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import closeIcon from '../../assets/map/panel/close-thin.png'
+import creditsIcon from '../../assets/sidebar-shop/credits.svg?no-inline'
 import cursorRotate from '../../assets/lobby/cursor-rotate.png'
 import arrowLeft from '../../assets/map/panel/arrow-left.png'
 import editIcon from '../../assets/lobby/edit-icn.png'
@@ -12,7 +13,8 @@ import mouseLeft from '../../assets/lobby/icon-mouse-left.png'
 import notificationsOff from '../../assets/lobby/notifications-off.png'
 import notificationsOn from '../../assets/lobby/notifications-on.png'
 import placesIcon from '../../assets/lobby/places-off.png'
-import { ContextMenu, MaskIcon, showToast } from '../../design'
+import { BarButton, MaskIcon } from '@dcl/one-ui'
+import { ContextMenu, showToast } from '../../design'
 import { isNativeHud, serviceUrl } from '@hud-host'
 import { exitApplication } from '../gate/exitApplication'
 import { bugReportUrl } from '@explorer-core/lib/bugReport'
@@ -35,11 +37,13 @@ import { modalHole } from '../backpack/BackpackModal'
 import { EngineViewport } from '../engine/EngineViewport'
 import { DEGREES_PER_PX } from '../engine/AvatarDragSurface'
 import { openCommunityModal } from '../communities/CommunityModal'
+import { useBuyCredits, useCredits, wholeCredits } from '../credits/useCredits'
 import { openEventDetail } from '../events/EventDetail'
 import { eventCalendarUrl, eventCopyLink, eventShareUrl } from '../events/eventFormat'
 import { lobbyEvents } from '../events/eventsStore'
-import { PhotoDetail } from '../gallery/PhotoDetail'
+import { usePhotoViewer } from '../gallery/usePhotoViewer'
 import { useOwnReelActions } from '../gallery/useOwnReelActions'
+import { photoDestination } from '../gallery/reelActions'
 import { useReelList } from '../gallery/useReelList'
 import { useStoredProfile } from '../login/useStoredProfile'
 import { openPlaceDetail } from '../places/PlaceDetail'
@@ -47,7 +51,7 @@ import { openPassport } from '../profile/Passport'
 import { signOutOfWorld } from '../gate/signOutOfWorld'
 import { useSession } from '../session/SessionContext'
 import { SIGNING_IN_PICK, type Destination } from '../session/useEngineSession'
-import { profilePictureStyle, type ConnectedFriend } from './LobbyCards'
+import { LobbyPicture, type ConnectedFriend } from './LobbyCards'
 import { CustomizeModal, DropMarker, EditorGrids, WidgetHandle, WidgetPreview, useLayoutEditor } from './LobbyEditor'
 import { openExploreSection, type ExploreSection } from './ExploreSectionModal'
 import { LobbyProfileMenu } from './LobbyProfileMenu'
@@ -60,6 +64,7 @@ import type { EngineViewportRegion } from '@explorer-core/engine/protocol'
 
 const cx = (...names: Array<string | false | null | undefined>): string => names.filter(Boolean).join(' ')
 
+const RAIL_MAX_CARDS = 10
 /** Pixels a press on the avatar travels before it turns the avatar instead of opening the Backpack. */
 const DRAG_THRESHOLD = 8
 /** Pixels from the pointer. */
@@ -78,10 +83,10 @@ function clipToModal(rect: Rect | null): ReturnType<typeof modalHole> {
 }
 
 /** Until the engine has drawn the stage, so the lobby never shows an empty or half-loaded centre. */
-export function StandInStage({ hidden, instant, body, preset }: { hidden: boolean; instant?: boolean; body?: string; preset?: string }): React.JSX.Element {
+export function StandInStage({ hidden, body, preset }: { hidden: boolean; body?: string; preset?: string }): React.JSX.Element {
   const backdrop = STAGE_BACKDROPS[lobbyStagePreset(preset).id]
   return (
-    <div className={cx(styles.standIn, hidden && styles.standInHidden, instant && styles.standInInstant)} aria-hidden="true">
+    <div className={cx(styles.standIn, hidden && styles.standInHidden)} aria-hidden="true">
       <img className={styles.standInBackdrop} src={backdrop} alt="" />
       <div className={styles.standInFloor} />
       {body && <img className={styles.standInAvatar} src={body} alt="" draggable={false} />}
@@ -201,6 +206,8 @@ export function LobbyHome({
   const startup = onClose == null
   const profile = session.profile.data
   const stored = useStoredProfile(session.login.account ?? undefined)
+  const credits = useCredits(true)
+  const buyCredits = useBuyCredits()
   const rootRef = useRef<HTMLDivElement>(null)
   const { canvas, toCanvas } = useCanvas(rootRef)
 
@@ -340,8 +347,8 @@ export function LobbyHome({
     friendsLoading: session.friends.loading,
     totalFriends: session.friends.list.length,
     locations,
-    communities: session.lobbyData.communitiesLoaded ? session.communities.list : null,
-    photos: reel.loaded ? reel.photos.slice(0, 10) : null,
+    communities: session.lobbyData.communitiesLoaded ? session.communities.list.slice(0, RAIL_MAX_CARDS) : null,
+    photos: reel.loaded ? reel.photos.slice(0, RAIL_MAX_CARDS) : null,
     busy,
     friendsAt,
     onFriendHover: (friend, e) => {
@@ -448,22 +455,8 @@ export function LobbyHome({
     }
   }
 
-  // The stand-in covers the stage under the Backpack, which the engine keeps as it is: the Backpack
-  // opening or closing shows or hides it at once; only the stage coming up fades it out.
-  const [standInFade, setStandInFade] = useState(true)
-  const [readyBefore, setReadyBefore] = useState(session.lobbyStageReady)
-  const [backpackBefore, setBackpackBefore] = useState(session.backpack.open)
-  if (session.backpack.open !== backpackBefore) {
-    setBackpackBefore(session.backpack.open)
-    setStandInFade(false)
-  }
-  if (session.lobbyStageReady !== readyBefore) {
-    setReadyBefore(session.lobbyStageReady)
-    setStandInFade(true)
-  }
-
-  // Under the Backpack modal the lobby shows, with a hole where the engine draws the Backpack's avatar.
-  const hole = session.backpack.open ? clipToModal(session.avatarPreviewRect) : null
+  // Under the Backpack modal the lobby shows, with a hole where the engine draws the Backpack's avatar, once drawn.
+  const hole = session.backpack.open && session.avatarPreviewReady ? clipToModal(session.avatarPreviewRect) : null
   const canvasScale = (): number => {
     const el = rootRef.current
     return el != null ? el.getBoundingClientRect().width / (el.offsetWidth || 1) || 1 : 1
@@ -536,13 +529,38 @@ export function LobbyHome({
   const unread = session.notifications.unread
   const nameColor = profile ? userColor(profile.address, profile.name, profile.hasClaimedName, profile.nameColor) : 'var(--lobby-snow)'
 
+  const openPhoto = photoIndex != null ? reel.photos[photoIndex] : undefined
+  usePhotoViewer(
+    photoIndex != null && openPhoto != null
+      ? {
+          photos: reel.photos,
+          index: photoIndex,
+          meta: session.gallery.metas[openPhoto.id],
+          canEdit: true,
+          onIndex: setPhotoIndex,
+          onLoadMeta: session.gallery.loadPhoto,
+          loadWearables: session.gallery.loadWearables,
+          onClose: () => setPhotoIndex(null),
+          onSetPublic: reelActions.setPublic,
+          onJumpIn: (place) => {
+            if (pick(photoDestination(place))) setPhotoIndex(null)
+          },
+          onDelete: (photo) =>
+            void reelActions.remove(photo).then((removed) => {
+              if (removed) setPhotoIndex(null)
+            })
+        }
+      : null
+  )
+
   return (
     <div ref={rootRef} className={cx(styles.root, editing && styles.editing)} style={backpackHole}>
       {/* the Backpack opens over the lobby: the engine sets the lobby's stage aside, as it is, until it closes */}
       <div className={styles.stage}>
         <EngineViewport region="lobby" report={setEngineViewport} />
       </div>
-      <StandInStage hidden={session.lobbyStageReady && !session.backpack.open} instant={!standInFade} body={stored.body} preset={session.lobbyStage.preset} />
+      {/* under the Backpack the engine keeps the stage's last frame */}
+      <StandInStage hidden={session.lobbyStageReady} body={stored.body} preset={session.lobbyStage.preset} />
       <div className={styles.gradient} />
       <div className={styles.overlay} />
 
@@ -568,15 +586,15 @@ export function LobbyHome({
         <img className={styles.logo} src={logo} alt="Decentraland" />
         <span className={styles.headerTitle}>Lobby</span>
         {editing ? (
-          <button type="button" className={cx(styles.barButton, styles.backButton)} onClick={() => setEditing(false)}>
+          <BarButton className={styles.backButton} onClick={() => setEditing(false)}>
             <MaskIcon src={arrowLeft} width={9} height={14} />
             <span className={styles.backText}>Back</span>
             <span className={styles.backKey}>[Esc]</span>
-          </button>
+          </BarButton>
         ) : (
-          <button
-            type="button"
-            className={cx(styles.barButton, styles.roundButton, styles.editButton)}
+          <BarButton
+            shape="round"
+            className={styles.editButton}
             aria-label="Customize lobby layout"
             onClick={() => {
               moveOn()
@@ -584,26 +602,33 @@ export function LobbyHome({
             }}
           >
             <img src={editIcon} alt="" width={24} height={24} />
-          </button>
+          </BarButton>
         )}
       </header>
 
       <nav className={styles.topBar} aria-label="Lobby">
-        <button type="button" className={cx(styles.barButton, styles.pill)} onClick={() => openSection('map')}>
+        <BarButton onClick={() => openSection('map')}>
           <img src={mapIcon} alt="" width={32} height={32} />
           <span className={styles.pillLabel}>Map</span>
-        </button>
-        <button type="button" className={cx(styles.barButton, styles.pill)} onClick={() => openSection('places')}>
+        </BarButton>
+        <BarButton onClick={() => openSection('places')}>
           <img src={placesIcon} alt="" width={32} height={32} />
           <span className={styles.pillLabel}>Places</span>
-        </button>
-        <button type="button" className={cx(styles.barButton, styles.pill)} onClick={() => openSection('events')}>
+        </BarButton>
+        <BarButton onClick={() => openSection('events')}>
           <img src={eventsIcon} alt="" width={32} height={32} />
           <span className={styles.pillLabel}>Events</span>
-        </button>
-        <button
-          type="button"
-          className={cx(styles.barButton, styles.roundButton, session.notifications.open && styles.barButtonOpen)}
+        </BarButton>
+        {credits != null && (
+          <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={(e) => buyCredits(e.detail === 0 ? 'keyboard' : 'pointer')}>
+            <img src={creditsIcon} alt="" width={32} height={32} draggable={false} />
+            <span className={styles.pillLabel}>{wholeCredits(credits)}</span>
+          </BarButton>
+        )}
+        <BarButton
+          shape="round"
+          open={session.notifications.open}
+          badge={unread > 0 ? unread : undefined}
           aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
           aria-expanded={session.notifications.open}
           onClick={() => {
@@ -613,16 +638,15 @@ export function LobbyHome({
           }}
         >
           <img src={session.notifications.open ? notificationsOn : notificationsOff} alt="" width={32} height={32} />
-          {unread > 0 && <span className={styles.badge}>{unread}</span>}
-        </button>
-        <button type="button" className={cx(styles.barButton, styles.profile)} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
-          <span className={styles.profilePicture} style={profilePictureStyle(nameColor, profile?.picture)} />
+        </BarButton>
+        <BarButton className={styles.profile} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+          <LobbyPicture name={profile?.name || 'Guest'} color={nameColor} picture={profile?.picture} size={32} className={styles.profilePicture} />
           <span className={styles.profileName}>{profile?.name || 'Guest'}</span>
-        </button>
+        </BarButton>
         {onClose && (
-          <button
-            type="button"
-            className={cx(styles.barButton, styles.closeButton)}
+          <BarButton
+            shape="round"
+            size="lg"
             aria-label="Close"
             onClick={() => {
               clickButton('CLOSE', 'LOBBY')
@@ -630,7 +654,7 @@ export function LobbyHome({
             }}
           >
             <MaskIcon src={closeIcon} size={12} />
-          </button>
+          </BarButton>
         )}
       </nav>
 
@@ -703,28 +727,6 @@ export function LobbyHome({
             />
           </div>
         </>
-      )}
-
-      {photoIndex != null && reel.photos[photoIndex] != null && (
-        <div className={styles.photo}>
-          <PhotoDetail
-            photos={reel.photos}
-            index={photoIndex}
-            meta={session.gallery.metas[reel.photos[photoIndex].id]}
-            isSelf
-            onIndex={setPhotoIndex}
-            onLoadMeta={session.gallery.loadPhoto}
-            onClose={() => setPhotoIndex(null)}
-            onTeleport={(x, y) => {
-              if (pick({ kind: 'parcel', x, y })) setPhotoIndex(null)
-            }}
-            onDelete={(photo) =>
-              void reelActions.remove(photo).then((removed) => {
-                if (removed) setPhotoIndex(null)
-              })
-            }
-          />
-        </div>
       )}
 
       {avatarTip && !editing && (

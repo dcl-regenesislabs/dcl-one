@@ -6,6 +6,12 @@
 //! `CATALYST_TEST_DATABASE_URL` (a `catalyst` database with schema.sql
 //! applied, e.g. the lab one) and are skipped without it.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test fixtures use small literal values"
+)]
+
 use std::path::PathBuf;
 
 use axum::Router;
@@ -318,6 +324,25 @@ async fn edge_case_fixtures_replay_exactly() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[tokio::test]
+async fn lambdas_about_uses_the_public_lambdas_policy() {
+    let node = TestNode::without_db("lambdas-about-cors").await;
+    for method in ["GET", "OPTIONS"] {
+        let (_, headers, _) = send(
+            node.router(),
+            Request::builder()
+                .method(method)
+                .uri("/lambdas/about")
+                .header(header::ORIGIN, "https://example.org")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS));
+    }
 }
 
 async fn get_json(router: Router, uri: &str) -> (StatusCode, Value) {

@@ -1,44 +1,46 @@
 //! Shop recommendations implementation.
 
 use super::*;
+use crate::market::trending_sales::{ItemKey, SignalSale};
 
-/// Windowed sale count and settled volume per `<contract>-<itemId>`.
-pub fn aggregate_sales(sales: &[Value]) -> HashMap<String, SaleSignal> {
-    let mut out: HashMap<String, SaleSignal> = HashMap::new();
+/// Windowed sale count and settled volume per item, on its own network.
+pub fn aggregate_sales(sales: &[SignalSale]) -> HashMap<ItemKey, SaleSignal> {
+    let mut out: HashMap<ItemKey, SaleSignal> = HashMap::new();
     for sale in sales {
-        let (Some(contract), Some(item)) = (
-            readers::opt_str_of(sale, "searchContractAddress"),
-            readers::opt_str_of(sale, "searchItemId"),
-        ) else {
+        if sale.contract_address.is_empty() || sale.item_id.is_empty() {
             continue;
-        };
-        let entry = out
-            .entry(format!("{}-{item}", contract.to_lowercase()))
-            .or_default();
+        }
+        let entry = out.entry(sale.item()).or_default();
         entry.sales += 1;
-        entry.volume = entry
-            .volume
-            .saturating_add(readers::str_of(sale, "price").parse::<u128>().unwrap_or(0));
+        entry.volume = entry.volume.saturating_add(sale.wei());
     }
     out
 }
 
 /// The old two-pass ranking over the hydrated rows: the first 60% of the
-/// slots by sale count, the rest by volume among what that pass left.
+/// slots by sale count, the rest by volume among what that pass left. Only
+/// rows the signal holds rank: a row of the other network at the same
+/// contract and item ID has no sales of its own.
 pub fn rank_trending(
     mut items: Vec<UnifiedItem>,
-    signals: &HashMap<String, SaleSignal>,
+    signals: &HashMap<ItemKey, SaleSignal>,
     first: i64,
 ) -> Vec<TrendingItem> {
     let key = |i: &UnifiedItem| {
-        format!(
-            "{}-{}",
-            i.contract_address,
-            i.item_id.clone().unwrap_or_default()
+        (
+            i.network.db_name().to_string(),
+            i.contract_address.clone(),
+            i.item_id.clone().unwrap_or_default(),
         )
     };
+    items.retain(|i| signals.contains_key(&key(i)));
     let signal = |i: &UnifiedItem| signals.get(&key(i)).cloned().unwrap_or_default();
-    let sales_slots = (first as f64 * TRENDING_SALES_CUT).ceil() as i64;
+    let first_f = f64::from(crate::market::casts::clamp_i32(first));
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a share of `first`, which fits i32"
+    )]
+    let sales_slots = (first_f * TRENDING_SALES_CUT).ceil() as i64;
     let volume_slots = first - sales_slots;
     items.sort_by(|a, b| {
         let (sa, sb) = (signal(a), signal(b));
@@ -47,8 +49,9 @@ pub fn rank_trending(
             .then(sb.volume.cmp(&sa.volume))
             .then(a.contract_address.cmp(&b.contract_address))
             .then(a.item_id.cmp(&b.item_id))
+            .then(a.network.db_name().cmp(b.network.db_name()))
     });
-    let rest = items.split_off((sales_slots.max(0) as usize).min(items.len()));
+    let rest = items.split_off(crate::market::casts::page(sales_slots).min(items.len()));
     let mut by_sales = items;
     let mut by_volume = rest;
     by_volume.sort_by(|a, b| {
@@ -58,10 +61,11 @@ pub fn rank_trending(
             .then(sb.sales.cmp(&sa.sales))
             .then(a.contract_address.cmp(&b.contract_address))
             .then(a.item_id.cmp(&b.item_id))
+            .then(a.network.db_name().cmp(b.network.db_name()))
     });
-    by_volume.truncate(volume_slots.max(0) as usize);
+    by_volume.truncate(crate::market::casts::page(volume_slots));
     by_sales.extend(by_volume);
-    by_sales.truncate(first.max(0) as usize);
+    by_sales.truncate(crate::market::casts::page(first));
     by_sales
         .into_iter()
         .map(|item| {
@@ -137,8 +141,17 @@ pub(super) fn urn_to_item_id(urn: &str) -> Option<String> {
     normalize_item_id(&format!("{contract}-{item}"))
 }
 
-/// A bounded, de-duplicated id list, each value in either spelling: the
-/// equipped list is where the client holds URNs, and a URN is twice an id.
+/// A profile entry pinned to its network: `<network>:<contract>-<itemId>`.
+/// The two networks' contracts can share an address, so an item is its
+/// network, contract and item ID.
+fn item_key(network: &str, id: &str) -> String {
+    format!("{network}:{id}")
+}
+
+/// A bounded, de-duplicated list of profile entries, each value in either
+/// spelling. A `collections-v2` URN names its network (Polygon) and gives a
+/// pinned [`item_key`]; a bare `<contract>-<itemId>` names none and stays
+/// bare, for [`resolve_profile`] to read Polygon's item first.
 pub(super) fn item_id_values(p: &Params, key: &str, cap: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for value in p
@@ -147,7 +160,7 @@ pub(super) fn item_id_values(p: &Params, key: &str, cap: usize) -> Vec<String> {
         .flat_map(|v| v.split(',').map(str::to_string).collect::<Vec<_>>())
     {
         let id = if value.contains(':') {
-            urn_to_item_id(&value)
+            urn_to_item_id(&value).map(|id| item_key("matic", &id))
         } else {
             normalize_item_id(&value)
         };
@@ -221,10 +234,14 @@ pub(super) fn rerank_for_diversity(
     wearable_ratio: f64,
 ) -> Vec<RailCandidate> {
     let mut ordered = candidates;
+    // A tie is broken by the wire `contract-itemId`, then the network, so
+    // the order is the one the ids alone gave, whatever order they came in.
+    let wire = |id: &str| id.split_once(':').map_or(id, |(_, wire)| wire).to_string();
     ordered.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| wire(&a.id).cmp(&wire(&b.id)))
             .then_with(|| a.id.cmp(&b.id))
     });
     let ratio = if wearable_ratio.is_finite() && wearable_ratio > 0.0 {
@@ -232,7 +249,13 @@ pub(super) fn rerank_for_diversity(
     } else {
         DEFAULT_WEARABLE_RATIO
     };
-    let wearable_target = (limit as f64 * ratio).round() as usize;
+    let limit_f = f64::from(u32::try_from(limit).unwrap_or(u32::MAX));
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a finite, positive product; `as` saturates"
+    )]
+    let wearable_target = (limit_f * ratio).round() as usize;
     let emote_target = limit.saturating_sub(wearable_target);
     let mut picked: Vec<RailCandidate> = Vec::new();
     let mut per_collection: HashMap<String, usize> = HashMap::new();
@@ -291,6 +314,61 @@ pub(super) fn rerank_for_diversity(
     picked
 }
 
+/// Each profile entry's item, pinned to its network, with whether it is a
+/// wearable, keyed by the entry. A pinned [`item_key`] reads that network's
+/// item; a bare `<contract>-<itemId>` (a favourite, a seed or an equipped
+/// id: picks and the request name no network) reads Polygon's first, then
+/// Ethereum's. An entry whose item the catalogue lacks is left out.
+async fn resolve_profile<'a>(
+    conn: &mut sqlx::PgConnection,
+    entries: impl Iterator<Item = &'a String>,
+) -> Result<HashMap<String, (String, bool)>, ApiError> {
+    let (mut raws, mut nets, mut contracts, mut items) = (vec![], vec![], vec![], vec![]);
+    for entry in entries {
+        let (network, id) = entry.split_once(':').unwrap_or(("", entry));
+        let Some((contract, item)) = id.rsplit_once('-') else {
+            continue;
+        };
+        if !raws.contains(entry) {
+            raws.push(entry.clone());
+            nets.push(network.to_string());
+            contracts.push(contract.to_string());
+            items.push(item.to_string());
+        }
+    }
+    let rows = sqlx::query(
+        "SELECT DISTINCT ON (s.raw) s.raw, i.network, i.contract_address, i.item_id::text AS item_id, i.item_type \
+         FROM UNNEST($1::text[], $2::text[], $3::text[], $4::text[]) AS s(raw, network, contract_address, item_id) \
+         JOIN shop.items i ON i.contract_address = s.contract_address AND i.item_id = s.item_id::numeric \
+           AND (s.network = '' OR i.network = s.network) \
+         ORDER BY s.raw, i.network DESC",
+    )
+    .bind(&raws)
+    .bind(&nets)
+    .bind(&contracts)
+    .bind(&items)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let id = format!(
+                "{}-{}",
+                r.get::<String, _>("contract_address"),
+                r.get::<String, _>("item_id")
+            );
+            let wearable = !opt::<String>(r, "item_type")
+                .unwrap_or_default()
+                .to_lowercase()
+                .starts_with("emote");
+            (
+                r.get::<String, _>("raw"),
+                (item_key(&r.get::<String, _>("network"), &id), wearable),
+            )
+        })
+        .collect())
+}
+
 /// `/v3/catalog/suggested`: the co-ownership neighbours (`neighbours`) of a
 /// weighted profile (the items the wallet holds, the caller's favourites,
 /// the `equipped` ids or URNs, the request's `seeds`), minus the profile and
@@ -303,9 +381,9 @@ pub(super) fn rerank_for_diversity(
 /// for the address it proves (and only when `address` is absent or that
 /// same one; a signed caller naming nobody means themselves). The old rail's
 /// content neighbours and taste blend are not carried.
-
 pub(super) async fn personal_rows(
     state: &MarketplaceState,
+    read: &mut super::super::catalogue::CatalogueRead,
     p: &Params<'_>,
     verified: Option<&str>,
     filters: &UnifiedCatalogFilters,
@@ -317,20 +395,20 @@ pub(super) async fn personal_rows(
         .map(|w| w.to_lowercase());
     let favorites_for = verified.filter(|v| wallet.as_deref().is_none_or(|w| w == *v));
     let profile_for = wallet.as_deref().or(verified);
-    let requested: Vec<String> = id_list(p, "seeds", MAX_SEEDS)
-        .iter()
-        .filter_map(|id| normalize_item_id(id))
-        .collect();
+    let requested = item_id_values(p, "seeds", MAX_SEEDS);
     let equipped = item_id_values(p, "equipped", MAX_EQUIPPED);
-    let exclude = id_list(p, "exclude", MAX_EXCLUDE);
+    let exclude = item_id_values(p, "exclude", MAX_EXCLUDE);
     let held = match profile_for {
-        Some(w) => super::super::neighbours::held_items(&state.pool, w, MAX_HELD_SEEDS).await?,
+        Some(w) => super::super::neighbours::held_items(&mut *read.tx, w, MAX_HELD_SEEDS).await?,
         None => Vec::new(),
     };
-    let held_ids: Vec<String> = held.iter().map(|(_, c, i)| format!("{c}-{i}")).collect();
+    let held_keys: Vec<String> = held
+        .iter()
+        .map(|(n, c, i)| item_key(n, &format!("{c}-{i}")))
+        .collect();
     let favorites: Vec<String> = match favorites_for {
         Some(address) => match super::super::lists::get_picks_by_list_id(
-            &state.pool,
+            &mut *read.tx,
             super::super::lists::DEFAULT_LIST_ID,
             Some(address),
             MAX_FAVORITES,
@@ -342,6 +420,9 @@ pub(super) async fn personal_rows(
                 .iter()
                 .filter_map(|pick| normalize_item_id(&pick.item_id))
                 .collect(),
+            Err(ApiError::Database(e)) if super::super::nft_reads::cancelled(&e) => {
+                return Err(e.into());
+            }
             Err(e) => {
                 tracing::warn!(error = ?e, "suggestions: could not read favorites");
                 Vec::new()
@@ -349,84 +430,103 @@ pub(super) async fn personal_rows(
         },
         None => Vec::new(),
     };
-    let profile = build_profile(&held_ids, &favorites, &equipped, &requested);
+    let resolved = resolve_profile(
+        &mut read.tx,
+        held_keys
+            .iter()
+            .chain(&favorites)
+            .chain(&equipped)
+            .chain(&requested),
+    )
+    .await?;
+    let keyed = |entries: &[String]| -> Vec<String> {
+        entries
+            .iter()
+            .filter_map(|e| resolved.get(e).map(|(key, _)| key.clone()))
+            .collect()
+    };
+    let profile = build_profile(
+        &keyed(&held_keys),
+        &keyed(&favorites),
+        &keyed(&equipped),
+        &keyed(&requested),
+    );
     if profile.is_empty() {
         return Ok(Vec::new());
     }
-    let (contracts, items): (Vec<String>, Vec<String>) = profile
-        .iter()
-        .filter_map(|(id, _)| id.rsplit_once('-'))
-        .map(|(c, i)| (c.to_string(), i.to_string()))
-        .unzip();
-    let rows = sqlx::query(
-        "SELECT DISTINCT ON (i.contract_address, i.item_id) i.network, i.contract_address, i.item_id::text AS item_id, i.item_type \
-         FROM UNNEST($1::text[], $2::text[]) AS s(contract_address, item_id) \
-         JOIN shop.items i ON i.contract_address = s.contract_address AND i.item_id = s.item_id::numeric \
-         ORDER BY i.contract_address, i.item_id, i.network DESC",
-    )
-    .bind(&contracts)
-    .bind(&items)
-    .fetch_all(&state.pool)
-    .await?;
+    let is_wearable: HashMap<&str, bool> = resolved
+        .values()
+        .map(|(key, wearable)| (key.as_str(), *wearable))
+        .collect();
     let mut seeds: Vec<(String, String, String, f64)> = Vec::new();
     let (mut wearable_weight, mut total_weight) = (0.0f64, 0.0f64);
-    for r in &rows {
-        let (contract, item): (String, String) = (r.get("contract_address"), r.get("item_id"));
-        let Some((_, source)) = profile
-            .iter()
-            .find(|(id, _)| *id == format!("{contract}-{item}"))
+    for (key, source) in &profile {
+        let Some((network, (contract, item))) = key
+            .split_once(':')
+            .and_then(|(n, id)| Some((n, id.rsplit_once('-')?)))
         else {
             continue;
         };
-        let is_wearable = !opt::<String>(r, "item_type")
-            .unwrap_or_default()
-            .to_lowercase()
-            .starts_with("emote");
         total_weight += source.weight();
-        if is_wearable {
+        if is_wearable.get(key.as_str()).copied().unwrap_or(true) {
             wearable_weight += source.weight();
         }
-        seeds.push((r.get("network"), contract, item, source.weight()));
+        seeds.push((
+            network.to_string(),
+            contract.to_string(),
+            item.to_string(),
+            source.weight(),
+        ));
     }
     let wearable_ratio = if total_weight > 0.0 {
         wearable_weight / total_weight
     } else {
         0.0
     };
+    // The request's bare exclusions leave out both networks' items; the
+    // profile's, pinned, only its own network's.
     let mut skip: Vec<String> = exclude;
-    skip.extend(profile.iter().map(|(id, _)| id.clone()));
+    skip.extend(profile.iter().map(|(key, _)| key.clone()));
+    // Every item the wallet holds stays out, not only the holdings its
+    // seeds were drawn from.
     let scored = super::super::neighbours::weighted_neighbours_of(
-        &state.pool,
+        &mut *read.tx,
         &seeds,
         &skip,
-        (limit * 3) as i64,
+        profile_for,
+        crate::market::casts::len_i64(limit * 3),
     )
     .await?;
     if scored.is_empty() {
         return Ok(Vec::new());
     }
-    let ids: Vec<String> = scored.iter().map(|s| s.id.clone()).collect();
-    let hydrated = items_by_ids(state, &ids, filters, rate).await?;
-    let by_id: HashMap<String, &UnifiedItem> = hydrated
+    let keys: Vec<ItemKey> = scored
+        .iter()
+        .filter_map(|s| {
+            let (contract, item) = s.id.rsplit_once('-')?;
+            Some((s.network.clone(), contract.to_string(), item.to_string()))
+        })
+        .collect();
+    let hydrated = super::items_by_keys(state, read, &keys, filters, rate).await?;
+    let by_key: HashMap<String, &UnifiedItem> = hydrated
         .iter()
         .map(|i| {
-            (
-                format!(
-                    "{}-{}",
-                    i.contract_address,
-                    i.item_id.clone().unwrap_or_default()
-                ),
-                i,
-            )
+            let id = format!(
+                "{}-{}",
+                i.contract_address,
+                i.item_id.clone().unwrap_or_default()
+            );
+            (item_key(i.network.db_name(), &id), i)
         })
         .collect();
     let candidates: Vec<RailCandidate> = scored
         .iter()
         .filter_map(|s| {
-            let item = by_id.get(&s.id)?;
+            let id = item_key(&s.network, &s.id);
+            let item = by_key.get(&id)?;
             Some(RailCandidate {
-                id: s.id.clone(),
-                collection: item.contract_address.clone(),
+                id,
+                collection: item_key(item.network.db_name(), &item.contract_address),
                 creator: item.creator.clone(),
                 sub_category: format!(
                     "{}:{}",
@@ -434,7 +534,7 @@ pub(super) async fn personal_rows(
                     item.wearable_category.clone().unwrap_or_default()
                 ),
                 is_wearable: item.category != "emote",
-                trigger: Some(s.seed.clone()),
+                trigger: Some(item_key(&s.seed_network, &s.seed)),
                 score: s.score,
             })
         })
@@ -442,17 +542,20 @@ pub(super) async fn personal_rows(
     Ok(rerank_for_diversity(candidates, limit, wearable_ratio)
         .into_iter()
         .filter_map(|c| {
-            let item = (*by_id.get(&c.id)?).clone();
+            let item = (*by_key.get(&c.id)?).clone();
             let source = profile
                 .iter()
-                .find(|(id, _)| Some(id) == c.trigger.as_ref())
+                .find(|(key, _)| Some(key) == c.trigger.as_ref())
                 .map(|(_, s)| *s)
                 .unwrap_or(SeedSource::Seed);
             Some(SuggestedItem {
                 item,
                 reason: SuggestionReason {
                     kind: source.reason(),
-                    item_id: c.trigger,
+                    // The wire names the seed by its `contract-itemId`.
+                    item_id: c
+                        .trigger
+                        .and_then(|key| key.split_once(':').map(|(_, id)| id.to_string())),
                     creator: None,
                 },
                 score: c.score,

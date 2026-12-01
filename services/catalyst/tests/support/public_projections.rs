@@ -77,6 +77,10 @@ impl Projection {
             None,
             state.gatekeeper.clone(),
         ));
+        state
+            .gatekeeper
+            .presence
+            .attach_topology(state.feed.topology.clone());
         social.start_topology(&jobs, state.feed.topology.clone());
         let files = std::env::temp_dir().join(format!(
             "catalyst-public-projections-{}",
@@ -101,7 +105,6 @@ impl Projection {
             state.clone(),
             true,
             Default::default(),
-            catalyst::comms::stats::http::test_support::matcher(),
             content.denylist.clone(),
         )
         .stats
@@ -127,7 +130,6 @@ impl Projection {
             denylist: String::new(),
             feature_flags: String::new(),
             registry: String::new(),
-            map: String::new(),
             ab_cdn: String::new(),
         };
         let mut settings = catalyst::explore::api::Settings::for_tests(sources);
@@ -376,15 +378,20 @@ async fn baseline_livekit_only_client_has_expected_online_projection() {
         fixture.social.ctx.is_online(&address),
         "positional legacy client is bridged"
     );
-    for identity in [
-        "0x00000000000000000000000000000000000000aa",
-        "0x00000000000000000000000000000000000000bb",
-    ] {
-        assert!(
-            !fixture.social.ctx.is_online(identity),
-            "LiveKit-only is offline under decision32"
-        );
-    }
+    assert!(
+        fixture
+            .social
+            .ctx
+            .is_online("0x00000000000000000000000000000000000000aa"),
+        "inside a World counts as online"
+    );
+    assert!(
+        !fixture
+            .social
+            .ctx
+            .is_online("0x00000000000000000000000000000000000000bb"),
+        "a Genesis scene room alone is not: Genesis presence comes from Pulse"
+    );
     assert_eq!(
         fixture
             .state
@@ -499,14 +506,14 @@ async fn baseline_empty_topology_differs_from_feed_loss() {
         .await
         .expect("discovery source time must advance while tracker passes are stopped")
     }
-    let stopped_at = chrono::Utc::now().timestamp_millis() as u64;
+    let stopped_at = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap();
     let advancing_before_expiry = advancing_discovery(&mut discovery, stopped_at).await;
     assert!(fixture.social.ctx.is_online(wallet));
     assert_eq!(fixture.state.feed.topology.snapshot().received_at, received);
     assert!(
         catalyst::shared::test_wait::until(async || !fixture.social.ctx.is_online(wallet)).await
     );
-    let expired_at = chrono::Utc::now().timestamp_millis() as u64;
+    let expired_at = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap();
     let advancing_after_expiry = advancing_discovery(&mut discovery, expired_at).await;
     assert!(advancing_after_expiry > advancing_before_expiry);
     eprintln!(

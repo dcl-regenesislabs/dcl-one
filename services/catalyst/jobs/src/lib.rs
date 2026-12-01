@@ -27,11 +27,15 @@
 //! fleet-wide job whose durable effects must not be applied twice fences them
 //! itself (a row lock, a claim, or a compare against a stamp it read).
 
+mod instrumentation;
+pub use instrumentation::FAMILIES;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::FutureExt;
 use parking_lot::Mutex;
 use sqlx::PgPool;
 use sqlx::postgres::PgConnection;
@@ -334,9 +338,7 @@ impl Jobs {
         let task_trace = trace.clone();
         let task_name = name.clone();
         let handle = tokio::spawn(async move {
-            let outcome = std::panic::AssertUnwindSafe(fut);
-            use futures::FutureExt;
-            let result = outcome.catch_unwind().await;
+            let result = catch_panic(fut).await;
             let mut t = task_trace.lock();
             match result {
                 Ok(Ok(())) => {
@@ -348,8 +350,7 @@ impl Jobs {
                     t.last_error = Some(e.to_string());
                     t.state = Some(JobState::Failed);
                 }
-                Err(panic) => {
-                    let msg = panic_message(panic.as_ref());
+                Err(msg) => {
                     tracing::error!(job = %task_name, panic = %msg, "job panicked");
                     t.last_error = Some(format!("panic: {msg}"));
                     t.state = Some(JobState::Failed);
@@ -418,14 +419,9 @@ impl Jobs {
                     name: ctx.name.clone(),
                     lease: Some(LeaseControl::of(&guard)),
                 };
-                use futures::FutureExt;
-                let fut = std::panic::AssertUnwindSafe(async { body(run_ctx).await })
-                    .catch_unwind()
-                    .map(|outcome| {
-                        outcome.unwrap_or_else(|panic| {
-                            Err(anyhow::anyhow!("panic: {}", panic_message(panic.as_ref())))
-                        })
-                    });
+                let fut = catch_panic(async { body(run_ctx).await }).map(|outcome| {
+                    outcome.unwrap_or_else(|panic| Err(anyhow::anyhow!("panic: {panic}")))
+                });
                 tokio::pin!(fut);
                 let lost = guard.lost.clone();
                 let outcome = tokio::select! {
@@ -449,7 +445,7 @@ impl Jobs {
                             .poll
                             .saturating_mul(1u32 << failures.min(6))
                             .min(Duration::from_secs(600));
-                        tracing::error!(job = %lease_name, error = %format!("{err:#}"), wait_ms = wait.as_millis() as u64, "leased job failed; releasing the lease and retrying");
+                        tracing::error!(job = %lease_name, error = %format!("{err:#}"), wait_ms = millis(wait), "leased job failed; releasing the lease and retrying");
                         ctx.error(format!("{err:#}"));
                         ctx.progress(format!("failed; retrying in {} s", wait.as_secs()));
                         guard.release().await;
@@ -637,10 +633,11 @@ async fn run_periodic(
     cfg: PeriodicCfg,
     task: Arc<tokio::sync::Mutex<JobBody>>,
 ) -> anyhow::Result<()> {
+    let metrics = instrumentation::PeriodicJob::new(&log_name);
     let first_delay = cfg.first_delay(&log_name);
     tracing::info!(
         job = %log_name,
-        first_pass_in_ms = first_delay.as_millis() as u64,
+        first_pass_in_ms = millis(first_delay),
         "periodic job armed"
     );
     if !sleep_or_cancel(&ctx.cancel, first_delay).await {
@@ -648,7 +645,7 @@ async fn run_periodic(
     }
     tracing::info!(
         job = %log_name,
-        interval_ms = cfg.interval.as_millis() as u64,
+        interval_ms = millis(cfg.interval),
         "periodic job started"
     );
     let mut pass: u64 = 0;
@@ -656,10 +653,22 @@ async fn run_periodic(
     loop {
         pass += 1;
         let started = tokio::time::Instant::now();
-        use futures::FutureExt;
-        let fut = (task.lock().await)(ctx.clone());
-        let outcome = std::panic::AssertUnwindSafe(fut).catch_unwind().await;
-        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let observation = metrics.begin();
+        let outcome = catch_panic(async {
+            let fut = (task.lock().await)(ctx.clone());
+            fut.await
+        })
+        .await;
+        let elapsed = started.elapsed();
+        let elapsed_ms = millis(elapsed);
+        observation.finish(
+            match &outcome {
+                Ok(Ok(())) => "success",
+                Ok(Err(_)) => "error",
+                Err(_) => "panic",
+            },
+            elapsed,
+        );
         let wait = match outcome {
             Ok(Ok(())) => {
                 failures = 0;
@@ -670,15 +679,14 @@ async fn run_periodic(
             Ok(Err(err)) => {
                 failures += 1;
                 let wait = cfg.wait_after_failure(failures);
-                tracing::warn!(job = %log_name, pass, elapsed_ms, err = %format!("{err:#}"), wait_ms = wait.as_millis() as u64, "pass failed");
+                tracing::warn!(job = %log_name, pass, elapsed_ms, err = %format!("{err:#}"), wait_ms = millis(wait), "pass failed");
                 ctx.error(format!("pass {pass}: {err:#}"));
                 ctx.progress(format!("pass {pass} failed; next in {} s", wait.as_secs()));
                 wait
             }
-            Err(panic) => {
+            Err(msg) => {
                 failures += 1;
                 let wait = cfg.wait_after_failure(failures);
-                let msg = panic_message(panic.as_ref());
                 tracing::error!(job = %log_name, pass, elapsed_ms, panic = %msg, "pass panicked");
                 ctx.error(format!("pass {pass}: panic: {msg}"));
                 ctx.progress(format!(
@@ -785,6 +793,7 @@ pub struct Leases {
 /// release and control operation names the acquisition, so one that ended
 /// never touches the same name taken again.
 struct Holding {
+    _metric: instrumentation::HeldLease,
     lost: CancellationToken,
     acquisition: u64,
 }
@@ -1011,6 +1020,7 @@ impl Leases {
                 self.held.lock().insert(
                     name.to_string(),
                     Holding {
+                        _metric: instrumentation::HeldLease::new(),
                         lost: lost.clone(),
                         acquisition,
                     },
@@ -1143,7 +1153,7 @@ impl Leases {
             }
             Err(_) => {
                 tracing::warn!(
-                    timeout_ms = self.settings.keepalive.as_millis() as u64,
+                    timeout_ms = millis(self.settings.keepalive),
                     "lease keepalive timed out"
                 );
                 *slot = None;
@@ -1253,6 +1263,27 @@ async fn sleep_or_cancel(cancel: &CancellationToken, wait: Duration) -> bool {
     }
 }
 
+/// Longest panic text kept, in bytes: it reaches stored errors and HTTP responses.
+pub const PANIC_MESSAGE_MAX_BYTES: usize = 512;
+
+/// Runs `fut`, returning a panic as its text, cut to [`PANIC_MESSAGE_MAX_BYTES`]. The caller
+/// vouches that `fut` is unwind safe.
+pub async fn catch_panic<F: Future>(fut: F) -> Result<F::Output, String> {
+    std::panic::AssertUnwindSafe(fut)
+        .catch_unwind()
+        .await
+        .map_err(|panic| capped(panic_message(panic.as_ref())))
+}
+
+fn capped(text: &str) -> String {
+    if text.len() <= PANIC_MESSAGE_MAX_BYTES {
+        return text.to_string();
+    }
+    let end = text.floor_char_boundary(PANIC_MESSAGE_MAX_BYTES);
+    format!("{}…", &text[..end])
+}
+
+/// The text of a caught panic, or a placeholder for a non-string payload.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     if let Some(s) = payload.downcast_ref::<&'static str>() {
         s
@@ -1263,8 +1294,13 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     }
 }
 
+/// Whole milliseconds for a log field, saturated.
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
 fn first_fire_jitter(name: &str, bound: Duration) -> Duration {
-    let bound_nanos = bound.as_nanos().min(u64::MAX as u128) as u64;
+    let bound_nanos = u64::try_from(bound.as_nanos()).unwrap_or(u64::MAX);
     if bound_nanos == 0 {
         return Duration::ZERO;
     }
@@ -1275,7 +1311,14 @@ fn first_fire_jitter(name: &str, bound: Duration) -> Duration {
     }
     let entropy = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
+        .map(|d| {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "keeps the low 64 bits as entropy by design"
+            )]
+            let low = d.as_nanos() as u64;
+            low
+        })
         .unwrap_or(0);
     h ^= entropy.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     h = h.wrapping_mul(0x0000_0100_0000_01b3);
@@ -1355,6 +1398,27 @@ mod tests {
         assert_eq!(report[0].state, JobState::Failed);
         assert_eq!(report[0].last_error.as_deref(), Some("panic: kaboom"));
         assert!(jobs.shutdown(Duration::from_secs(1)).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_caught_panic_returns_its_text_and_a_value_passes_through() {
+        assert_eq!(catch_panic(async { 7 }).await, Ok(7));
+        let caught = catch_panic(async { panic!("kaboom {}", 1) }).await;
+        assert_eq!(caught, Err::<(), _>("kaboom 1".to_string()));
+        let caught = catch_panic(async { std::panic::panic_any(7u8) }).await;
+        assert_eq!(caught, Err::<(), _>("non-string panic payload".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_long_panic_text_is_cut_on_a_char_boundary() {
+        // 'é' is two bytes, so the limit falls inside one.
+        let text = format!("a{}", "é".repeat(PANIC_MESSAGE_MAX_BYTES));
+        let caught = catch_panic(async move { panic!("{text}") })
+            .await
+            .unwrap_err();
+        let kept = caught.strip_suffix('…').expect("marked as cut");
+        assert_eq!(kept.len(), PANIC_MESSAGE_MAX_BYTES - 1);
+        assert!(kept.starts_with("aé"));
     }
 
     type Stamps = UnboundedReceiver<tokio::time::Instant>;

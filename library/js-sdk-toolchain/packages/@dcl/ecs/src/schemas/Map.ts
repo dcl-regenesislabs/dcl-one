@@ -1,7 +1,7 @@
-import { DeepReadonly } from '../engine/readonly'
-import { ByteBuffer } from '../serialization/ByteBuffer'
-import { ISchema } from './ISchema'
-import { ToOptional } from './typing'
+import type { DeepReadonly } from '../engine/readonly'
+import type { ByteBuffer } from '../serialization/ByteBuffer'
+import type { ISchema } from './ISchema'
+import type { ToOptional } from './typing'
 
 /**
  * @public
@@ -28,10 +28,13 @@ export type MapResultWithOptional<T extends Spec> = ToOptional<{
  * @internal
  */
 export const IMap = <T extends Spec>(spec: T, defaultValue?: Partial<MapResult<T>>): ISchema<MapResult<T>> => {
-  const specReflection = Object.keys(spec).reduce((specReflection, currentKey) => {
-    specReflection[currentKey] = spec[currentKey].jsonSchema
-    return specReflection
-  }, {} as Record<string, any>)
+  const specReflection = Object.keys(spec).reduce(
+    (specReflection, currentKey) => {
+      specReflection[currentKey] = spec[currentKey].jsonSchema
+      return specReflection
+    },
+    {} as Record<string, any>
+  )
 
   return {
     serialize(value: DeepReadonly<MapResult<T>>, builder: ByteBuffer): void {

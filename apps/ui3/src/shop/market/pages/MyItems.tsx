@@ -6,8 +6,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
-import Button from "../../../atoms/Button";
-import EmptyState from "../../../components/EmptyState";
+import { Button, EmptyState, ShopMyItemsView } from "@dcl/one-ui";
 import BrowseLayout from "../../discovery/components/BrowseLayout";
 import FilterBar, { type SortOption } from "../../discovery/components/FilterBar";
 import { CategoryFilter, subCategoryLabel } from "../../discovery/components/Filters";
@@ -29,7 +28,8 @@ import AssetTile from "../components/AssetTile";
 import { EmptyPanel } from "../../components/EmptyPanel";
 import BidRow from "../components/BidRow";
 import { EnsureQueryClient, LoadFailure, Loading } from "../components/kit";
-import MyItemsSignedOut from "./myitems/SignedOut";
+// From shop@2d3bf62:app/src/assets/empty/signin-empty.svg (Apache-2.0, Metaverse Holdings Ltd.).
+import signInArt from "./myitems/signin-empty.svg";
 import "./myitems/myitems.css";
 
 export const MY_ITEMS_SECTIONS = ["wearables", "emotes", "names", "land", "bids"] as const;
@@ -202,7 +202,7 @@ function OwnedGrid({
       </div>
       {query.hasNextPage ? (
         <div className="mk-more">
-          <Button variant="secondary" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
+          <Button size="md" variant="secondary" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
             {query.isFetchingNextPage ? "Loading…" : "Load more"}
           </Button>
         </div>
@@ -285,7 +285,7 @@ export function BidsSection({ address, bidId = null }: { address: string; bidId?
       ) : query.isError ? (
         <LoadFailure error={query.error} what="Your bids" onRetry={() => void query.refetch()} />
       ) : rows.length === 0 ? (
-        <EmptyState variant="inline" title={tab === "received" ? (showArchived ? "No archived bids" : "No bids on your items yet") : "You have not placed any bids"} data-testid="shop-empty" />
+        <EmptyState appearance="shop" titleAs="h2" variant="inline" title={tab === "received" ? (showArchived ? "No archived bids" : "No bids on your items yet") : "You have not placed any bids"} data-testid="shop-empty" />
       ) : (
         <ul className="mk-list">
           {rows.map((bid) => (
@@ -515,7 +515,7 @@ export function MyItemsView({
 }
 
 export default function MyItems() {
-  const { account, resolving } = useShopWallet();
+  const { account, host, resolving } = useShopWallet();
   const [params, setParams] = useSearchParams();
   const storeOn = useMyStoreAccess(account, resolving) === "on";
   const section = params.get("section") === "creations" && !storeOn ? "creations" : sectionOf(params.get("section"));
@@ -530,10 +530,13 @@ export default function MyItems() {
     );
   return (
     <EnsureQueryClient>
-      <section className="shop-myitems" data-testid="my-items">
-        <h1 className="u-sr-only">My items</h1>
-        {account ? <MyItemsView address={account} section={section} onSection={onSection} storeOn={storeOn} bidId={params.get("bid")} /> : <MyItemsSignedOut />}
-      </section>
+      {account ? (
+        <ShopMyItemsView signedIn>
+          <MyItemsView address={account} section={section} onSection={onSection} storeOn={storeOn} bidId={params.get("bid")} />
+        </ShopMyItemsView>
+      ) : (
+        <ShopMyItemsView signedIn={false} signInArt={signInArt} onSignIn={host?.onSignIn} />
+      )}
     </EnsureQueryClient>
   );
 }

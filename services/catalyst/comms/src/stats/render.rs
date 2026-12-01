@@ -8,6 +8,12 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
 /// Number-to-string also supplies Map keys, where nonfinite values are strings.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "a shortest-roundtrip f64 has at most 17 digits and a 3-digit exponent; point is sign-checked before each usize cast"
+)]
 pub fn number(value: f64) -> String {
     if value.is_nan() {
         return "NaN".into();
@@ -26,11 +32,14 @@ pub fn number(value: f64) -> String {
     // serde_json's shortest-roundtrip formatter chooses even decimal ties.
     // Adapt its digits to ECMAScript's fixed/scientific notation thresholds.
     let source = serde_json::to_string(&value.abs()).expect("finite number");
-    let (mantissa, exponent) = source
-        .split_once(['e', 'E'])
-        .map_or((source.as_str(), 0), |(m, e)| {
-            (m, e.parse::<i32>().unwrap())
-        });
+    let (mantissa, exponent) = match source.split_once(['e', 'E']) {
+        Some((m, e)) => (
+            m,
+            e.parse::<i32>()
+                .expect("serde_json writes an integer exponent"),
+        ),
+        None => (source.as_str(), 0),
+    };
     let mut point = mantissa.find('.').unwrap_or(mantissa.len()) as i32 + exponent;
     let mut digits = mantissa.replace('.', "");
     let leading = digits.bytes().take_while(|b| *b == b'0').count();
@@ -228,6 +237,16 @@ pub struct Island<'a> {
     pub radius: f64,
     pub peers: Vec<PublicPeer<'a>>,
 }
+/// Count the same published islands without constructing peer projections.
+pub(crate) fn public_island_count(snapshot: &Snapshot) -> usize {
+    IslandStatusMessage::decode(snapshot.islands.as_slice())
+        .unwrap_or_default()
+        .data
+        .iter()
+        .filter(|island| island.center.is_some())
+        .count()
+}
+
 pub fn public_islands(snapshot: &Snapshot) -> Vec<Island<'_>> {
     let peers: HashMap<_, _> = snapshot
         .peers
@@ -285,9 +304,9 @@ pub fn core(snapshot: &Snapshot, now: i64) -> Core {
         .ok()
         .and_then(|d| d.status);
     Core {
-        healthy: status
-            .as_ref()
-            .is_some_and(|s| (now as f64 - s.current_time as f64).abs() < 90000.),
+        healthy: status.as_ref().is_some_and(|s| {
+            (crate::casts::i64_f64(now) - crate::casts::u64_f64(s.current_time)).abs() < 90000.
+        }),
         user_count: status.map_or(0, |s| s.user_count),
     }
 }

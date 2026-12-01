@@ -1,11 +1,11 @@
-import { LastWriteWinElementSetComponentDefinition, Entity, IEngine } from '../../engine'
-import { ColliderLayer, MeshCollider, PBMeshCollider } from '../generated/index.gen'
+import type { LastWriteWinElementSetComponentDefinition, Entity, IEngine } from '../../engine'
+import type { ColliderLayer, PBMeshCollider } from '../generated/index.gen'
+import { MeshCollider } from '../generated/index.gen'
 
 /**
  * @public
  */
-export interface MeshColliderComponentDefinitionExtended
-  extends LastWriteWinElementSetComponentDefinition<PBMeshCollider> {
+export interface MeshColliderComponentDefinitionExtended extends LastWriteWinElementSetComponentDefinition<PBMeshCollider> {
   /**
    * @public
    * Set a box in the MeshCollider component

@@ -16,6 +16,7 @@ import {
   fetchFriendsPage,
   fetchFriendship,
   fetchMutualFriendsCount,
+  fetchMutualFriendsPage,
   setBlocked,
 } from "./friends";
 
@@ -80,6 +81,19 @@ describe("friends reads", () => {
     });
     expect(client.signedGetJSON).toHaveBeenCalledWith("/v2/friends", {
       identity, signal: undefined, query: { limit: 5, offset: 10 },
+    });
+  });
+
+  it("reads a signed shared-friends page for the normalized member and requested offset", async () => {
+    client.signedGetJSON.mockResolvedValue({ data: { results: [{ address: MIXED }], total: 17 } });
+    const signal = new AbortController().signal;
+
+    await expect(fetchMutualFriendsPage(identity, MIXED, { limit: 5, offset: 10 }, { signal })).resolves.toEqual({
+      addresses: [MIXED.toLowerCase()],
+      total: 17,
+    });
+    expect(client.signedGetJSON).toHaveBeenCalledWith(`/v2/users/${MIXED.toLowerCase()}/mutual-friends`, {
+      identity, signal, query: { limit: 5, offset: 10 },
     });
   });
 

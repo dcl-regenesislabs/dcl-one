@@ -1,7 +1,8 @@
 //! The rules, in the old order: structure, IPFS hashing, metadata schema, ADR-45, signature,
-//! size, item representations, profile content, item and face thumbnails,
-//! scene content, the content cross-check, outfits, the third-party merkle
-//! proof content, access. The first failing step answers; its strings are
+//! size, item representations, item thumbnails, profile (upstream
+//! `createProfileValidateFn` order: snapshots rejected, face thumbnail, images,
+//! content rules), scene content, the content cross-check, outfits, the
+//! third-party merkle proof content, access. The first failing step answers; its strings are
 //! the old ones byte for byte, except the reasons after the metadata schema
 //! sentence (see [`super::metadata_schema`]).
 
@@ -17,9 +18,10 @@ use super::checker::{
 };
 use super::error::ValidationResponse;
 use super::helpers::{
-    avatar_has_snapshots, navmap_thumbnail_error, profile_has_emotes,
-    should_validate_face_thumbnail, slot_key, validate_profile_emote_urns,
-    validate_profile_wearable_urns,
+    avatar_has_face_and_body, avatar_has_snapshots, corresponds_to_a_snapshot,
+    navmap_thumbnail_error, profile_has_emotes, should_validate_face_thumbnail, slot_key,
+    validate_profile_emote_urns, validate_profile_wearable_urns,
+    validates_up_to_adr290_optionality,
 };
 use super::image_metadata::{check_face256_thumbnail_image, check_wearable_thumbnail_image};
 use super::scene_parcels::validate_scene_parcels_match_pointers;
@@ -124,6 +126,8 @@ pub struct ContentValidator<'a, E: ExternalCalls, B: BlockchainChecker> {
     /// item's equivalent pointers count as one, as the reference does.
     /// A new deploy also needs integer emote and outfit slots, stricter than
     /// the reference's number; a synced entity keeps the numeric reading.
+    /// A new wearable's `data.useVertexColor` is a boolean; the reference
+    /// takes any value, and so does a synced entity.
     pub synced: bool,
     /// The access step already passed for this entity and chain (the
     /// read-through's check before its content was in): not asked again.
@@ -166,21 +170,15 @@ impl<E: ExternalCalls, B: BlockchainChecker> ContentValidator<'_, E, B> {
             return result;
         }
 
-        let result = self.validate_profile_content(deployment);
-        if !result.is_ok() {
-            debug!("Validation failed at profile content");
-            return result;
-        }
-
         let result = self.validate_item_thumbnail(deployment).await;
         if !result.is_ok() {
             debug!("Validation failed at item thumbnail");
             return result;
         }
 
-        let result = self.validate_face_thumbnail(deployment).await;
+        let result = self.validate_profile(deployment).await;
         if !result.is_ok() {
-            debug!("Validation failed at face thumbnail");
+            debug!("Validation failed at profile");
             return result;
         }
 
@@ -289,6 +287,15 @@ impl<E: ExternalCalls, B: BlockchainChecker> ContentValidator<'_, E, B> {
             return result;
         }
 
+        if !self.synced {
+            let result =
+                super::metadata_schema::validate_new_deployment_metadata(deployment.entity);
+            if !result.is_ok() {
+                debug!("Validation failed at new deployment metadata");
+                return result;
+            }
+        }
+
         let result = self.validate_adr45(deployment);
         if !result.is_ok() {
             debug!("Validation failed at ADR-45 check");
@@ -346,10 +353,13 @@ impl<E: ExternalCalls, B: BlockchainChecker> ContentValidator<'_, E, B> {
         {
             Ok(()) => ValidationResponse::Ok,
             // A contract-wallet link this node could not ask about (no
-            // ETH_RPC_URL, or the RPC failed) is undecided, not invalid.
-            Err(e @ (AuthError::Eip1654ValidationFailed(_) | AuthError::Eip1654NotImplemented)) => {
-                ValidationResponse::unverifiable(format!("The signature is invalid. {e}"))
-            }
+            // ETH_RPC_URL, the RPC failed, or the client source spent its
+            // contract-wallet checks) is undecided, not invalid.
+            Err(
+                e @ (AuthError::Eip1654ValidationFailed(_)
+                | AuthError::Eip1654NotImplemented
+                | AuthError::Eip1654RateLimited),
+            ) => ValidationResponse::unverifiable(format!("The signature is invalid. {e}")),
             Err(e) => ValidationResponse::fail(format!("The signature is invalid. {e}")),
         }
     }
@@ -541,6 +551,48 @@ impl<E: ExternalCalls, B: BlockchainChecker> ContentValidator<'_, E, B> {
         }
     }
 
+    /// Upstream `createProfileValidateFn`: its rules in upstream order, the
+    /// first failing one answering.
+    async fn validate_profile(&self, deployment: &Deployment<'_>) -> ValidationResponse {
+        if deployment.entity.entity_type != EntityType::Profile {
+            return ValidationResponse::Ok;
+        }
+        let result = self.validate_profile_snapshots_rejected(deployment);
+        if !result.is_ok() {
+            return result;
+        }
+        let result = self.validate_face_thumbnail(deployment).await;
+        if !result.is_ok() {
+            return result;
+        }
+        let result = self.validate_profile_images(deployment);
+        if !result.is_ok() {
+            return result;
+        }
+        self.validate_profile_content(deployment)
+    }
+
+    /// Upstream `profileMustNotHaveSnapshotsValidateFn`.
+    fn validate_profile_snapshots_rejected(
+        &self,
+        deployment: &Deployment<'_>,
+    ) -> ValidationResponse {
+        let entity = &deployment.entity;
+        if entity.timestamp < adr_timestamps::ADR_290_REJECTED {
+            return ValidationResponse::Ok;
+        }
+        let avatars = entity
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("avatars"))
+            .and_then(|a| a.as_array())
+            .map_or(&[][..], Vec::as_slice);
+        if avatars.iter().any(avatar_has_snapshots) {
+            return ValidationResponse::fail("Avatars must not have snapshots.".to_string());
+        }
+        ValidationResponse::Ok
+    }
+
     async fn validate_face_thumbnail(&self, deployment: &Deployment<'_>) -> ValidationResponse {
         let entity = &deployment.entity;
         if entity.entity_type != EntityType::Profile {
@@ -611,48 +663,35 @@ impl<E: ExternalCalls, B: BlockchainChecker> ContentValidator<'_, E, B> {
         ValidationResponse::from_errors(errors)
     }
 
+    /// Upstream `createProfileImagesValidateFn`: every avatar names truthy
+    /// face256 and body snapshots. Its hash check is moot here: uploads are
+    /// keyed by their computed hash and a synced entity file is verified.
+    fn validate_profile_images(&self, deployment: &Deployment<'_>) -> ValidationResponse {
+        let entity = &deployment.entity;
+        if entity.entity_type != EntityType::Profile
+            || !validates_up_to_adr290_optionality(entity, deployment.files, adr_timestamps::ADR_45)
+        {
+            return ValidationResponse::Ok;
+        }
+        let avatars = entity
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("avatars"))
+            .and_then(|a| a.as_array())
+            .map_or(&[][..], Vec::as_slice);
+        if avatars.iter().any(|a| !avatar_has_face_and_body(a)) {
+            return ValidationResponse::fail(
+                "Couldn't find hash for face or body thumbnails on profile metadata".to_string(),
+            );
+        }
+        ValidationResponse::Ok
+    }
+
+    /// The profile rules after the images one, in upstream order.
     fn validate_profile_content(&self, deployment: &Deployment<'_>) -> ValidationResponse {
         let entity = &deployment.entity;
         if entity.entity_type != EntityType::Profile {
             return ValidationResponse::Ok;
-        }
-
-        if entity.timestamp >= adr_timestamps::ADR_290_REJECTED {
-            if let Some(metadata) = &entity.metadata
-                && let Some(avatars) = metadata.get("avatars").and_then(|v| v.as_array())
-            {
-                for avatar in avatars {
-                    if avatar_has_snapshots(avatar) {
-                        return ValidationResponse::fail(
-                            "Avatars must not have snapshots.".to_string(),
-                        );
-                    }
-                }
-            }
-
-            if !entity.content.is_empty() {
-                return ValidationResponse::fail(format!(
-                    "Entity has content files when it should not: {}",
-                    entity
-                        .content
-                        .iter()
-                        .map(|c| c.file.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-
-            if deployment.files.len() > 1 {
-                return ValidationResponse::fail(format!(
-                    "Entity has uploaded files when it should not: {}",
-                    deployment
-                        .files
-                        .keys()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
         }
 
         if entity.timestamp >= adr_timestamps::ADR_75
@@ -673,27 +712,6 @@ impl<E: ExternalCalls, B: BlockchainChecker> ContentValidator<'_, E, B> {
                 return ValidationResponse::fail(
                     "Profile must have emotes after ADR 74.".to_string(),
                 );
-            }
-        }
-
-        if entity.timestamp >= adr_timestamps::ADR_232
-            && let Some(metadata) = &entity.metadata
-            && let Some(avatars) = metadata.get("avatars").and_then(|v| v.as_array())
-        {
-            for avatar in avatars {
-                if let Some(wearables) = avatar
-                    .get("avatar")
-                    .and_then(|a| a.get("wearables"))
-                    .and_then(|w| w.as_array())
-                {
-                    let unique: HashSet<&str> =
-                        wearables.iter().filter_map(|v| v.as_str()).collect();
-                    if unique.len() != wearables.len() {
-                        return ValidationResponse::fail(
-                            "Wearables should not be repeated.".to_string(),
-                        );
-                    }
-                }
             }
         }
 
@@ -723,6 +741,97 @@ impl<E: ExternalCalls, B: BlockchainChecker> ContentValidator<'_, E, B> {
                         }
                     }
                 }
+            }
+        }
+
+        if entity.timestamp >= adr_timestamps::ADR_232
+            && let Some(metadata) = &entity.metadata
+            && let Some(avatars) = metadata.get("avatars").and_then(|v| v.as_array())
+        {
+            for avatar in avatars {
+                if let Some(wearables) = avatar
+                    .get("avatar")
+                    .and_then(|a| a.get("wearables"))
+                    .and_then(|w| w.as_array())
+                {
+                    let unique: HashSet<&str> =
+                        wearables.iter().filter_map(|v| v.as_str()).collect();
+                    if unique.len() != wearables.len() {
+                        return ValidationResponse::fail(
+                            "Wearables should not be repeated.".to_string(),
+                        );
+                    }
+                }
+            }
+        }
+
+        if validates_up_to_adr290_optionality(entity, deployment.files, adr_timestamps::ADR_45) {
+            let has_avatars = entity
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("avatars"))
+                .and_then(|a| a.as_array())
+                .is_some_and(|a| !a.is_empty());
+            let errors: Vec<String> = entity
+                .content
+                .iter()
+                .filter_map(|c| match &entity.metadata {
+                    Some(metadata) if has_avatars => {
+                        (!corresponds_to_a_snapshot(&c.file, &c.hash, metadata)).then(|| {
+                            format!(
+                                "This file is not expected: '{}' or its hash is invalid: '{}'. \
+                                 Please, include only valid snapshot files.",
+                                c.file, c.hash
+                            )
+                        })
+                    }
+                    _ => Some("Entity is missing metadata or avatars".to_string()),
+                })
+                .collect();
+            if !errors.is_empty() {
+                return ValidationResponse::from_errors(errors);
+            }
+        }
+
+        if validates_up_to_adr290_optionality(entity, deployment.files, adr_timestamps::ADR_158) {
+            let has = |name: &str| entity.content.iter().any(|c| c.file.to_lowercase() == name);
+            let errors: Vec<String> = ["body.png", "face256.png"]
+                .into_iter()
+                .filter(|name| !has(name))
+                .map(|name| format!("Profile entity is missing file '{name}'"))
+                .collect();
+            if !errors.is_empty() {
+                return ValidationResponse::from_errors(errors);
+            }
+        }
+
+        // Upstream `entityShouldNotHaveContentFilesValidateFn` reports both.
+        if entity.timestamp >= adr_timestamps::ADR_290_REJECTED {
+            let mut errors = Vec::new();
+            if !entity.content.is_empty() {
+                errors.push(format!(
+                    "Entity has content files when it should not: {}",
+                    entity
+                        .content
+                        .iter()
+                        .map(|c| c.file.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if deployment.files.len() > 1 {
+                errors.push(format!(
+                    "Entity has uploaded files when it should not: {}",
+                    deployment
+                        .files
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if !errors.is_empty() {
+                return ValidationResponse::from_errors(errors);
             }
         }
 
@@ -1622,6 +1731,455 @@ mod tests {
             };
             assert!(slots_pass(&two_avatars("1", "2.0"), false));
             assert!(!slots_pass(&two_avatars("1", "1.0"), false));
+        }
+
+        /// The profile content rules' verdict on `d`.
+        fn profile_content(d: &OwnedDeployment) -> ValidationResponse {
+            let calls = Calls::new(Duration::ZERO);
+            let checker = SlowChecker(Duration::ZERO, false);
+            ContentValidator {
+                external_calls: &calls,
+                blockchain_checker: &checker,
+                ignore_blockchain_access: false,
+                synced: true,
+                access_passed: false,
+            }
+            .validate_profile_content(&d.view())
+        }
+
+        fn errors(response: ValidationResponse) -> Vec<String> {
+            response
+                .errors()
+                .map(<[String]>::to_vec)
+                .unwrap_or_default()
+        }
+
+        #[test]
+        fn profiles_after_adr_74_need_an_avatar_with_emotes() {
+            let with_emotes = |timestamp, emotes: &[serde_json::Value]| {
+                let mut d = profile();
+                d.entity.timestamp = timestamp;
+                let metadata = d.entity.metadata.as_mut().unwrap();
+                let avatar = metadata["avatars"][0].clone();
+                metadata["avatars"] = emotes
+                    .iter()
+                    .map(|e| {
+                        let mut a = avatar.clone();
+                        a["avatar"]["emotes"] = e.clone();
+                        a
+                    })
+                    .collect();
+                d
+            };
+            let null = serde_json::Value::Null;
+            let empty = serde_json::json!([]);
+            let refused = vec!["Profile must have emotes after ADR 74.".to_string()];
+            for ts in [
+                adr_timestamps::ADR_74,
+                adr_timestamps::ADR_290_OPTIONAL + 1000,
+            ] {
+                assert_eq!(
+                    errors(profile_content(&with_emotes(
+                        ts,
+                        std::slice::from_ref(&null)
+                    ))),
+                    refused
+                );
+                let both_null = with_emotes(ts, &[null.clone(), null.clone()]);
+                assert_eq!(errors(profile_content(&both_null)), refused);
+                let mut absent = with_emotes(ts, std::slice::from_ref(&empty));
+                absent.entity.metadata.as_mut().unwrap()["avatars"][0]["avatar"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("emotes");
+                assert_eq!(errors(profile_content(&absent)), refused);
+                assert!(profile_content(&with_emotes(ts, std::slice::from_ref(&empty))).is_ok());
+                let one_empty = with_emotes(ts, &[null.clone(), empty.clone()]);
+                assert!(profile_content(&one_empty).is_ok());
+            }
+            assert!(profile_content(&with_emotes(adr_timestamps::ADR_74 - 1, &[null])).is_ok());
+        }
+
+        /// A profile at `timestamp` with face256 `QmF` and body `QmB`
+        /// snapshots and the given `(file, hash)` content.
+        fn profile_with_files(timestamp: Timestamp, content: &[(&str, &str)]) -> OwnedDeployment {
+            let mut d = profile();
+            d.entity.timestamp = timestamp;
+            d.entity.metadata.as_mut().unwrap()["avatars"][0]["avatar"]["snapshots"] =
+                serde_json::json!({ "face256": "QmF", "body": "QmB" });
+            d.entity.content = content
+                .iter()
+                .map(|(file, hash)| ContentMapping {
+                    file: file.to_string(),
+                    hash: hash.to_string(),
+                })
+                .collect();
+            d
+        }
+
+        const SNAPSHOT_FILES: [(&str, &str); 2] = [("body.png", "QmB"), ("face256.png", "QmF")];
+
+        #[test]
+        fn pre_adr_290_profile_files_must_be_avatar_snapshots() {
+            let not_expected = |file: &str, hash: &str| {
+                format!(
+                    "This file is not expected: '{file}' or its hash is invalid: '{hash}'. \
+                     Please, include only valid snapshot files."
+                )
+            };
+            let with_extra = |ts, extra: (&'static str, &'static str)| {
+                let mut files = SNAPSHOT_FILES.to_vec();
+                files.push(extra);
+                profile_with_files(ts, &files)
+            };
+            for ts in [
+                adr_timestamps::ADR_158,
+                adr_timestamps::ADR_290_OPTIONAL - 1,
+                adr_timestamps::ADR_290_OPTIONAL + 1000,
+            ] {
+                assert!(profile_content(&profile_with_files(ts, &SNAPSHOT_FILES)).is_ok());
+                assert_eq!(
+                    errors(profile_content(&with_extra(ts, ("other.png", "QmO")))),
+                    vec![not_expected("other.png", "QmO")]
+                );
+                // Only the last extension is dropped, and the hash must match the snapshot.
+                assert!(profile_content(&with_extra(ts, ("body", "QmB"))).is_ok());
+                assert!(profile_content(&with_extra(ts, ("body.jpg", "QmB"))).is_ok());
+                assert!(!profile_content(&with_extra(ts, ("body.png.bak", "QmB"))).is_ok());
+                assert!(!profile_content(&with_extra(ts, ("face256.png", "QmB"))).is_ok());
+            }
+            // From ADR-45, before the mandatory files of ADR-158.
+            let stray = [("other.png", "QmO"), ("face256.png", "QmX")];
+            assert_eq!(
+                errors(profile_content(&profile_with_files(
+                    adr_timestamps::ADR_45,
+                    &stray
+                ))),
+                vec![
+                    not_expected("other.png", "QmO"),
+                    not_expected("face256.png", "QmX")
+                ]
+            );
+            let mut no_avatars = profile_with_files(adr_timestamps::ADR_45, &stray);
+            no_avatars.entity.metadata = Some(serde_json::json!({ "avatars": [] }));
+            assert_eq!(
+                errors(profile_content(&no_avatars)),
+                vec!["Entity is missing metadata or avatars".to_string(); 2]
+            );
+            assert!(
+                profile_content(&profile_with_files(adr_timestamps::ADR_45 - 1, &stray)).is_ok()
+            );
+        }
+
+        #[test]
+        fn pre_adr_290_profiles_must_upload_body_and_face() {
+            let both_missing = vec![
+                "Profile entity is missing file 'body.png'".to_string(),
+                "Profile entity is missing file 'face256.png'".to_string(),
+            ];
+            let bare = |ts| {
+                let mut d = profile();
+                d.entity.timestamp = ts;
+                d
+            };
+            for ts in [
+                adr_timestamps::ADR_158,
+                adr_timestamps::ADR_290_OPTIONAL - 1,
+            ] {
+                assert_eq!(errors(profile_content(&bare(ts))), both_missing);
+                assert_eq!(
+                    errors(profile_content(&profile_with_files(
+                        ts,
+                        &[("body.png", "QmB")]
+                    ))),
+                    vec!["Profile entity is missing file 'face256.png'".to_string()]
+                );
+            }
+            assert!(profile_content(&bare(adr_timestamps::ADR_158 - 1)).is_ok());
+            // In the optional window only a profile still carrying snapshots,
+            // content or uploads is held to it.
+            let optional = adr_timestamps::ADR_290_OPTIONAL + 1000;
+            assert!(profile_content(&bare(optional)).is_ok());
+            assert_eq!(
+                errors(profile_content(&profile_with_files(optional, &[]))),
+                both_missing
+            );
+            // File names are matched case-insensitively.
+            let mut upper = profile_with_files(
+                adr_timestamps::ADR_158,
+                &[("Body.PNG", "QmB"), ("FACE256.png", "QmF")],
+            );
+            assert!(!profile_content(&upper).is_ok());
+            upper.entity.metadata.as_mut().unwrap()["avatars"][0]["avatar"]["snapshots"] = serde_json::json!({ "face256": "QmF", "body": "QmB", "Body": "QmB", "FACE256": "QmF" });
+            assert!(profile_content(&upper).is_ok());
+        }
+
+        /// The profile images rule's verdict on a profile at `timestamp`
+        /// whose avatars carry the given `snapshots` values.
+        fn profile_images(
+            timestamp: Timestamp,
+            snapshots: &[serde_json::Value],
+        ) -> ValidationResponse {
+            let mut d = profile();
+            d.entity.timestamp = timestamp;
+            let metadata = d.entity.metadata.as_mut().unwrap();
+            let avatar = metadata["avatars"][0].clone();
+            metadata["avatars"] = snapshots
+                .iter()
+                .map(|s| {
+                    let mut a = avatar.clone();
+                    a["avatar"]["snapshots"] = s.clone();
+                    a
+                })
+                .collect();
+            let calls = Calls::new(Duration::ZERO);
+            let checker = SlowChecker(Duration::ZERO, false);
+            ContentValidator {
+                external_calls: &calls,
+                blockchain_checker: &checker,
+                ignore_blockchain_access: false,
+                synced: true,
+                access_passed: false,
+            }
+            .validate_profile_images(&d.view())
+        }
+
+        #[test]
+        fn pre_adr_290_avatars_need_face_and_body_snapshots() {
+            use serde_json::json;
+            let missing = vec![
+                "Couldn't find hash for face or body thumbnails on profile metadata".to_string(),
+            ];
+            let both = json!({ "face256": "QmF", "body": "QmB" });
+            for ts in [
+                adr_timestamps::ADR_45,
+                adr_timestamps::ADR_290_OPTIONAL - 1,
+                adr_timestamps::ADR_290_OPTIONAL + 1000,
+                adr_timestamps::ADR_290_REJECTED - 1,
+            ] {
+                assert!(profile_images(ts, std::slice::from_ref(&both)).is_ok());
+                assert!(
+                    profile_images(ts, &[]).is_ok(),
+                    "no avatars, nothing checked"
+                );
+                // Read with JS truthiness: "", 0, false and null are missing.
+                for bad in [
+                    json!({ "face256": "QmF" }),
+                    json!({ "body": "QmB" }),
+                    json!({ "face256": "", "body": "QmB" }),
+                    json!({ "face256": "QmF", "body": "" }),
+                    json!({ "face256": "QmF", "body": 0 }),
+                    json!({ "face256": false, "body": "QmB" }),
+                    json!({ "face256": "QmF", "body": null }),
+                    json!("QmF"),
+                ] {
+                    assert_eq!(
+                        errors(profile_images(ts, &[both.clone(), bad.clone()])),
+                        missing,
+                        "{ts} {bad}"
+                    );
+                }
+                assert!(profile_images(ts, &[json!({ "face256": 1, "body": [] })]).is_ok());
+            }
+            // Before ADR-45, and from ADR-290 rejection, it does not run.
+            assert!(profile_images(adr_timestamps::ADR_45 - 1, &[json!({ "body": "" })]).is_ok());
+            assert!(
+                profile_images(adr_timestamps::ADR_290_REJECTED, &[json!({ "body": "" })]).is_ok()
+            );
+            // In the optional window a profile without snapshots, content or
+            // uploads is not held to it; one avatar with snapshots opts all in.
+            let optional = adr_timestamps::ADR_290_OPTIONAL + 1000;
+            assert!(profile_images(optional, &[json!(null)]).is_ok());
+            assert_eq!(
+                errors(profile_images(optional, &[both.clone(), json!(null)])),
+                missing
+            );
+            assert_eq!(
+                errors(profile_images(
+                    adr_timestamps::ADR_290_OPTIONAL - 1,
+                    &[json!(null)]
+                )),
+                missing
+            );
+        }
+
+        /// The whole profile step's verdict on `d`.
+        async fn profile_verdict(d: &OwnedDeployment) -> ValidationResponse {
+            let calls = Calls::new(Duration::ZERO);
+            let checker = SlowChecker(Duration::ZERO, false);
+            ContentValidator {
+                external_calls: &calls,
+                blockchain_checker: &checker,
+                ignore_blockchain_access: false,
+                synced: false,
+                access_passed: false,
+            }
+            .validate_profile(&d.view())
+            .await
+        }
+
+        /// A PNG header of the given size, as the image check reads it.
+        fn png(width: u32, height: u32) -> Vec<u8> {
+            let mut buf = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+            buf.extend_from_slice(&13u32.to_be_bytes());
+            buf.extend_from_slice(b"IHDR");
+            buf.extend_from_slice(&width.to_be_bytes());
+            buf.extend_from_slice(&height.to_be_bytes());
+            buf.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+            buf.extend_from_slice(&0u32.to_be_bytes());
+            buf.extend_from_slice(b"IEND");
+            buf.extend_from_slice(&[0, 0, 0, 0]);
+            buf
+        }
+
+        const WEARABLE: &str =
+            "urn:decentraland:matic:collections-v2:0x0002000000000000000000000000000000000001:0:1";
+
+        fn avatar_mut(d: &mut OwnedDeployment) -> &mut serde_json::Value {
+            &mut d.entity.metadata.as_mut().unwrap()["avatars"][0]["avatar"]
+        }
+
+        #[tokio::test]
+        async fn pre_adr_290_profile_rules_answer_in_upstream_order() {
+            use serde_json::json;
+            let mut d = profile_with_emote_slots("1,1");
+            d.entity.timestamp = adr_timestamps::ADR_290_OPTIONAL - 1;
+            avatar_mut(&mut d)["wearables"] = json!([WEARABLE, WEARABLE]);
+            avatar_mut(&mut d)["snapshots"] = json!({ "face256": "QmF" });
+            d.entity.content = vec![ContentMapping {
+                file: "other.png".into(),
+                hash: "QmO".into(),
+            }];
+            assert_eq!(
+                errors(profile_verdict(&d).await),
+                vec!["Couldn't find thumbnail file with hash: QmF".to_string()]
+            );
+            d.files.insert("QmF".into(), png(256, 256).into());
+            assert_eq!(
+                errors(profile_verdict(&d).await),
+                vec![
+                    "Couldn't find hash for face or body thumbnails on profile metadata"
+                        .to_string()
+                ]
+            );
+            avatar_mut(&mut d)["snapshots"]["body"] = json!("QmB");
+            assert_eq!(
+                errors(profile_verdict(&d).await),
+                vec!["Emote slot 1 should not be repeated.".to_string()]
+            );
+            avatar_mut(&mut d)["emotes"][1]["slot"] = json!(2);
+            assert_eq!(
+                errors(profile_verdict(&d).await),
+                vec!["Wearables should not be repeated.".to_string()]
+            );
+            avatar_mut(&mut d)["wearables"] = json!([WEARABLE]);
+            assert_eq!(
+                errors(profile_verdict(&d).await),
+                vec![
+                    "This file is not expected: 'other.png' or its hash is invalid: 'QmO'. \
+                     Please, include only valid snapshot files."
+                        .to_string()
+                ]
+            );
+        }
+
+        #[tokio::test]
+        async fn the_profile_step_answers_before_the_content_cross_check() {
+            use serde_json::json;
+            let calls = Calls::new(Duration::ZERO);
+            let checker = SlowChecker(Duration::ZERO, false);
+            let validator = ContentValidator {
+                external_calls: &calls,
+                blockchain_checker: &checker,
+                ignore_blockchain_access: true,
+                synced: false,
+                access_passed: false,
+            };
+            let (face, body, other, extra) = (
+                "bafkreialsvt77jvpy673cnugp5ggnxfaalfncufweayuk3jbxskh3pelkm",
+                "bafkreigreflbn4w3a36rgg2ywlhf2asebqlsd4skg5q5djpklcdcjkbjvi",
+                "bafkreigxzm4duawatfhiylmawwdr4yezskltd3ygkup6nsl4yyif5t57i4",
+                "bafkreicxp2hlkzqvax4dwm2bqic6owqv4qipd4a3zs5zjsfs2l2kas5fhm",
+            );
+            let mut d = profile();
+            d.entity.timestamp = adr_timestamps::ADR_290_OPTIONAL - 1;
+            avatar_mut(&mut d)["snapshots"] = json!({ "face256": face, "body": body });
+            for hash in [face, body, other, extra] {
+                d.files.insert(hash.into(), png(256, 256).into());
+            }
+            d.entity.content = [
+                ("face256.png", face),
+                ("body.png", body),
+                ("other.png", other),
+            ]
+            .into_iter()
+            .map(|(file, hash)| ContentMapping {
+                file: file.into(),
+                hash: hash.into(),
+            })
+            .collect();
+            // `extra` would fail the later cross-check; the profile step answers first.
+            assert_eq!(
+                errors(validator.validate(&d.view()).await),
+                vec![format!(
+                    "This file is not expected: 'other.png' or its hash is invalid: '{other}'. \
+                     Please, include only valid snapshot files."
+                )]
+            );
+            d.entity.content.pop();
+            d.files.remove(other);
+            assert_eq!(
+                errors(validator.validate(&d.view()).await),
+                vec![format!(
+                    "This hash was uploaded but is not referenced in the entity: {extra}"
+                )]
+            );
+        }
+
+        #[tokio::test]
+        async fn rejected_profile_reports_content_and_uploads_last_and_together() {
+            use serde_json::json;
+            let mut d = profile_with_emote_slots("1,2");
+            d.entity.timestamp = adr_timestamps::ADR_290_REJECTED;
+            avatar_mut(&mut d)["wearables"] = json!([WEARABLE, WEARABLE]);
+            avatar_mut(&mut d)["snapshots"] = json!({ "face256": "QmF", "body": "QmB" });
+            d.entity.content = vec![ContentMapping {
+                file: "face256.png".into(),
+                hash: "QmF".into(),
+            }];
+            d.files.insert(d.entity.id.clone(), Vec::new().into());
+            d.files.insert("QmF".into(), png(256, 256).into());
+            assert_eq!(
+                errors(profile_verdict(&d).await),
+                vec!["Avatars must not have snapshots.".to_string()]
+            );
+            avatar_mut(&mut d)
+                .as_object_mut()
+                .unwrap()
+                .remove("snapshots");
+            assert_eq!(
+                errors(profile_verdict(&d).await),
+                vec!["Wearables should not be repeated.".to_string()]
+            );
+            avatar_mut(&mut d)["wearables"] = json!([WEARABLE]);
+            let both = errors(profile_verdict(&d).await);
+            assert_eq!(both.len(), 2, "{both:?}");
+            assert_eq!(
+                both[0],
+                "Entity has content files when it should not: face256.png"
+            );
+            assert!(
+                both[1].starts_with("Entity has uploaded files when it should not: "),
+                "{both:?}"
+            );
+            d.entity.content.clear();
+            assert_eq!(
+                errors(profile_verdict(&d).await).len(),
+                1,
+                "uploads alone are still refused"
+            );
+            d.files.remove("QmF");
+            assert!(profile_verdict(&d).await.is_ok());
         }
 
         #[test]

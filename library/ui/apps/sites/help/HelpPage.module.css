@@ -53,9 +53,10 @@
   line-height: 24px;
 }
 
+/* The tabs keep the space the old tab list left around them: 16px above (12px on phones) and 20px below. */
 .tabs {
   grid-area: tabs;
-  padding-top: var(--dcl-space-4);
+  padding: var(--dcl-space-16) 0 calc(var(--dcl-space-12) + var(--dcl-space-8));
 }
 
 .panel {
@@ -100,8 +101,9 @@
   }
 }
 
-/* Tablets stack the page: the title and status share a row, the tabs sit on one row and the section takes the width. */
-@media (max-width: 1023px) {
+/* Tablets stack the page: the title and status share a row, the tabs sit on one row (the vertical TabsBar is a
+   column from 1024px only) and the section takes the width. */
+@media (width < 1024px) {
   .layout {
     grid-template-areas:
       'title status'
@@ -159,7 +161,7 @@
   }
 
   .tabs {
-    padding: 0 var(--dcl-space-16);
+    padding: var(--dcl-space-12) var(--dcl-space-16) calc(var(--dcl-space-12) + var(--dcl-space-8));
   }
 
   .status {

@@ -41,6 +41,29 @@ pub enum DisconnectReason {
 }
 
 impl DisconnectReason {
+    /// Every reason, in code order (1 to 19).
+    pub const ALL: [DisconnectReason; 19] = [
+        DisconnectReason::Graceful,
+        DisconnectReason::AuthTimeout,
+        DisconnectReason::AuthFailed,
+        DisconnectReason::DuplicateSession,
+        DisconnectReason::Banned,
+        DisconnectReason::ServerFull,
+        DisconnectReason::PreAuthIpLimitExhausted,
+        DisconnectReason::PreAuthBudgetExhausted,
+        DisconnectReason::InputRateExceeded,
+        DisconnectReason::DiscreteEventRateExceeded,
+        DisconnectReason::InvalidInputField,
+        DisconnectReason::InvalidEmoteField,
+        DisconnectReason::InvalidTeleportField,
+        DisconnectReason::HandshakeReplayRejected,
+        DisconnectReason::InvalidHandshakeField,
+        DisconnectReason::PacketCorrupted,
+        DisconnectReason::IpConnectionLimitExceeded,
+        DisconnectReason::SceneListenerIpLimitExceeded,
+        DisconnectReason::InvalidSceneListenerField,
+    ];
+
     pub fn code(self) -> u32 {
         self as u32
     }
@@ -423,7 +446,10 @@ impl ReplayJournalFile {
 }
 
 /// What a test gate tells the journal writer to do with its next batch.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "only the test gate builds these steps")
+)]
 #[derive(Debug)]
 pub(crate) enum WriterStep {
     Write,
@@ -925,6 +951,11 @@ impl PreAuthAdmission {
     }
 
     pub fn try_admit(&mut self, peer_index: u32, ip: &str) -> AdmitResult {
+        let canonical = ip
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .map(|addr| addr.to_canonical().to_string());
+        let ip = canonical.as_deref().unwrap_or(ip);
         let per_ip = *self.per_ip_counts.get(ip).unwrap_or(&0);
 
         if self.per_ip_cap > 0 && per_ip >= self.per_ip_cap {
@@ -973,8 +1004,6 @@ pub fn pre_auth_refusal_reason(result: AdmitResult) -> Option<DisconnectReason> 
 
 pub const DEFAULT_PRE_AUTH_BUDGET: i64 = 512;
 
-pub const DEFAULT_PRE_AUTH_BUDGET_WT: i64 = 512;
-
 pub const DEFAULT_MAX_CONCURRENT_PRE_AUTH_PER_IP: i64 = 32;
 
 pub const DEFAULT_MAX_HANDSHAKE_ATTEMPTS: u8 = 2;
@@ -1013,7 +1042,7 @@ impl CorruptedPacketLimiter {
     pub fn new(max_per_minute: u32, burst_capacity: u32) -> Self {
         Self {
             peer_buckets: std::collections::HashMap::new(),
-            burst_capacity: burst_capacity.min(u8::MAX as u32) as u8,
+            burst_capacity: u8::try_from(burst_capacity).unwrap_or(u8::MAX),
             refill_interval_ms: 60_000u32.checked_div(max_per_minute).unwrap_or(0),
         }
     }
@@ -1033,7 +1062,8 @@ impl CorruptedPacketLimiter {
                 let mut b = *b;
                 let refills = now_ms.wrapping_sub(b.last_refill_ms) / interval;
                 if refills > 0 {
-                    b.tokens = (b.tokens as u32).saturating_add(refills).min(cap as u32) as u8;
+                    b.tokens = u8::try_from(u32::from(b.tokens).saturating_add(refills))
+                        .map_or(cap, |t| t.min(cap));
                     b.last_refill_ms = b.last_refill_ms.wrapping_add(refills * interval);
                 }
                 b
@@ -1080,7 +1110,7 @@ struct BucketParams {
 impl BucketParams {
     fn new(rate_per_sec: u32, burst: u32) -> Self {
         Self {
-            burst: burst.min(u8::MAX as u32) as u8,
+            burst: u8::try_from(burst).unwrap_or(u8::MAX),
             refill_interval_ms: 1000u32
                 .checked_div(rate_per_sec)
                 .map(|v| v.max(1))
@@ -1150,9 +1180,8 @@ impl GameplayRateLimiter {
         } else {
             let refills = now_ms.wrapping_sub(bucket.last_refill_ms) / interval;
             if refills > 0 {
-                bucket.tokens = (bucket.tokens as u32)
-                    .saturating_add(refills)
-                    .min(cap as u32) as u8;
+                bucket.tokens = u8::try_from(u32::from(bucket.tokens).saturating_add(refills))
+                    .map_or(cap, |t| t.min(cap));
                 bucket.last_refill_ms = bucket.last_refill_ms.wrapping_add(refills * interval);
             }
         }
@@ -1260,6 +1289,46 @@ mod limiter_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reason after `reason` in code order. The match names every variant, so a new one does
+    /// not compile until it is placed here; placed after the last, it is reached from the first
+    /// and must then be in `DisconnectReason::ALL` for the test below to pass.
+    fn next_reason(reason: DisconnectReason) -> Option<DisconnectReason> {
+        use DisconnectReason::*;
+        match reason {
+            Graceful => Some(AuthTimeout),
+            AuthTimeout => Some(AuthFailed),
+            AuthFailed => Some(DuplicateSession),
+            DuplicateSession => Some(Banned),
+            Banned => Some(ServerFull),
+            ServerFull => Some(PreAuthIpLimitExhausted),
+            PreAuthIpLimitExhausted => Some(PreAuthBudgetExhausted),
+            PreAuthBudgetExhausted => Some(InputRateExceeded),
+            InputRateExceeded => Some(DiscreteEventRateExceeded),
+            DiscreteEventRateExceeded => Some(InvalidInputField),
+            InvalidInputField => Some(InvalidEmoteField),
+            InvalidEmoteField => Some(InvalidTeleportField),
+            InvalidTeleportField => Some(HandshakeReplayRejected),
+            HandshakeReplayRejected => Some(InvalidHandshakeField),
+            InvalidHandshakeField => Some(PacketCorrupted),
+            PacketCorrupted => Some(IpConnectionLimitExceeded),
+            IpConnectionLimitExceeded => Some(SceneListenerIpLimitExceeded),
+            SceneListenerIpLimitExceeded => Some(InvalidSceneListenerField),
+            InvalidSceneListenerField => None,
+        }
+    }
+
+    #[test]
+    fn all_lists_every_disconnect_reason_in_code_order() {
+        let mut walked = vec![DisconnectReason::Graceful];
+        while let Some(next) = next_reason(*walked.last().unwrap()) {
+            walked.push(next);
+        }
+        assert_eq!(walked.as_slice(), DisconnectReason::ALL.as_slice());
+        for (position, reason) in DisconnectReason::ALL.iter().enumerate() {
+            assert_eq!(reason.code() as usize, position + 1, "{reason:?}");
+        }
+    }
 
     #[test]
     fn ban_list_normalizes_prefix_and_case() {
@@ -1744,8 +1813,9 @@ mod tests {
         let mut p = HandshakeReplayPolicy::new(true, SKEW, capacity);
         // One wallet signs many distinct timestamps inside the freshness window, current and
         // clock-ahead, with no source to count them against.
-        for i in 0..capacity as i64 {
-            let signed = SIGNED + i * (SKEW / capacity as i64);
+        let wide = i64::try_from(capacity).unwrap();
+        for i in 0..wide {
+            let signed = SIGNED + i * (SKEW / wide);
             assert_ne!(
                 p.try_admit(SIGNED, None, "0xFlood", &signed.to_string()),
                 Err(ReplayRejection::Capacity)

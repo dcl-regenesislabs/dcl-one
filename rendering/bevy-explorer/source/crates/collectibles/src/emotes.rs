@@ -5,7 +5,7 @@ use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
-use ipfs::{ipfs_path::ContentPathExt, EntityDefinitionLoader};
+use ipfs::{bevy_variants::VariantEntityKind, ipfs_path::ContentPathExt, EntityDefinitionLoader};
 use serde::{Deserialize, Serialize};
 
 use once_cell::sync::Lazy;
@@ -384,6 +384,15 @@ pub struct Emote {
 }
 
 impl Emote {
+    /// Whether the emote's GLB failed to load, so its clip never arrives. False while it is
+    /// still loading, and for a handle the asset server does not track.
+    pub fn load_failed(&self, asset_server: &AssetServer) -> bool {
+        matches!(
+            asset_server.get_load_state(self.gltf.id()),
+            Some(bevy::asset::LoadState::Failed(_))
+        )
+    }
+
     pub fn avatar_animation(
         &self,
         gltfs: &Assets<Gltf>,
@@ -472,6 +481,10 @@ impl CollectibleType for Emote {
 
     fn extension() -> &'static str {
         "emote"
+    }
+
+    fn variant_entity_kind() -> VariantEntityKind {
+        VariantEntityKind::Emote
     }
 
     fn data_extension() -> &'static str {

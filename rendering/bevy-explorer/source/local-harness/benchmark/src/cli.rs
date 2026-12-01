@@ -1,7 +1,7 @@
-//! The command line. Every option but four has an environment variable, so a workflow step needs
+//! The command line. Every option but five has an environment variable, so a workflow step needs
 //! no shell-specific syntax (PowerShell on Windows, bash on macOS): `--keep-service-worker`,
-//! `leg`'s `--change` and `--base` and `fetch`'s `--source` have none. An empty variable is not
-//! set.
+//! `leg`'s `--change`, `--base` and `--release` and `fetch`'s `--source` have none. An empty
+//! variable is not set.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -17,6 +17,9 @@ pub const DEFAULT_PORT: u16 = 18742;
 
 pub const CHANGE_BUILD: &str = "change_build";
 pub const BASE_BUILD: &str = "base_build";
+pub const RELEASE_BUILD: &str = "release_build";
+/// Written by `measure` when the leg was given the latest release but could not run it.
+pub const RELEASE_NOT_MEASURED: &str = "release_not_measured.txt";
 
 /// The measured run: arriving in world is bounded by 300 s and the measuring window is 90 s,
 /// plus boot.
@@ -47,10 +50,10 @@ pub enum Command {
     Warmup(WarmupArgs),
     /// Download (URL) or unzip (zip) a web app into a folder
     Fetch(FetchArgs),
-    /// The interleaved loop: change, base, change, base ... renamed to change_build_<i>.csv/.log
-    /// and base_build_<i>.csv/.log, then runs_on.txt
+    /// The interleaved loop: change, base, release, change, base, release ... renamed to
+    /// <build>_<i>.csv/.log, then runs_on.txt
     Measure(MeasureArgs),
-    /// Everything for a by-hand check: fetch both builds, warm both up, measure, write runs_on.txt
+    /// Everything for a by-hand check: fetch the builds, warm each up, measure, write runs_on.txt
     Leg(LegArgs),
     /// The Markdown report of the results under DIR: a section for each folder holding a
     /// runs_on.txt. Exits 2 when no section has data, after writing the report
@@ -148,6 +151,22 @@ pub struct MeasureArgs {
     /// The baseline build's web app folder
     #[arg(long = "base-dir", env = "BASE_BUILD_DIR")]
     pub base_dir: Option<String>,
+    /// The latest release's web app folder
+    #[arg(long = "release-dir", env = "RELEASE_BUILD_DIR")]
+    pub release_dir: Option<String>,
+    /// The leg was given the latest release but could not download or warm it up: writes
+    /// release_not_measured.txt, so the report says so
+    #[arg(
+        long = "release-not-measured",
+        env = "RELEASE_NOT_MEASURED",
+        num_args = 0..=1,
+        default_missing_value = "true"
+    )]
+    pub release_not_measured: Option<String>,
+    /// Extra page parameters for the baseline runs only, added after --query and replacing any
+    /// of its parameters with the same key (e.g. bevyVariants=off)
+    #[arg(long = "base-query", env = "BASE_EXTRA_QUERY")]
+    pub base_query: Option<String>,
     /// The runner label that names the report section (runs_on.txt)
     #[arg(long, env = "RUNS_ON_LABEL")]
     pub label: Option<String>,
@@ -169,6 +188,13 @@ pub struct LegArgs {
     /// The baseline build's web app
     #[arg(long = "base")]
     pub baseline: Option<String>,
+    /// The latest release's web app
+    #[arg(long)]
+    pub release: Option<String>,
+    /// Extra page parameters for the baseline runs only, added after --query and replacing any
+    /// of its parameters with the same key (e.g. bevyVariants=off)
+    #[arg(long = "base-query", env = "BASE_EXTRA_QUERY")]
+    pub base_query: Option<String>,
     /// The runner label that names the report section
     #[arg(long, env = "RUNS_ON_LABEL")]
     pub label: Option<String>,
@@ -199,6 +225,9 @@ pub struct ReportArgs {
     /// The baseline build, as the header names it
     #[arg(long = "base", env = "BASE_DESCRIPTION")]
     pub baseline: Option<String>,
+    /// The latest release, as the header names it
+    #[arg(long, env = "RELEASE_DESCRIPTION")]
+    pub release: Option<String>,
     /// The workflow run that measured
     #[arg(long = "run-url", env = "RUN_URL")]
     pub run_url: Option<String>,
@@ -208,6 +237,10 @@ pub struct ReportArgs {
     /// The labels that should report, comma-separated; one with no results gets a line
     #[arg(long = "expected-labels", env = "EXPECTED_LABELS")]
     pub expected_labels: Option<String>,
+    /// Also write each machine's outcome to this file, a line each: label, name and verdict,
+    /// tab-separated
+    #[arg(long, env = "REPORT_MACHINES")]
+    pub machines: Option<String>,
 }
 
 /// The option's text when it was given and is not empty.
@@ -301,6 +334,23 @@ impl Settings {
                 (warmup, _) => warmup,
             }),
         })
+    }
+
+    /// These settings with `extra` appended to the page parameters, in place of every parameter
+    /// of a key `extra` also sets.
+    pub(crate) fn with_extra_query(&self, extra: Option<&str>) -> Self {
+        let mut settings = self.clone();
+        if let Some(extra) = extra {
+            let key = |parameter: &str| parameter.split('=').next().unwrap_or_default().to_owned();
+            let extra_keys: Vec<String> = extra.split('&').map(key).collect();
+            let kept = self
+                .query
+                .iter()
+                .flat_map(|query| query.split('&'))
+                .filter(|parameter| !parameter.is_empty() && !extra_keys.contains(&key(parameter)));
+            settings.query = Some(kept.chain([extra]).collect::<Vec<_>>().join("&"));
+        }
+        settings
     }
 }
 
@@ -400,6 +450,50 @@ mod tests {
         assert!(s.profile.ends_with("decentraland-benchmark/chrome-profile"));
         assert_eq!(s.port, DEFAULT_PORT);
         assert_eq!(s.realm, "supportteam.dcl.eth");
+    }
+
+    #[test]
+    fn the_baseline_query_follows_the_shared_one() {
+        let measure = |arguments: &[&str]| match parse(&[&["measure"], arguments].concat()).command
+        {
+            Command::Measure(args) => args,
+            _ => unreachable!(),
+        };
+        let args = measure(&[
+            "--query",
+            "position=1,2",
+            "--base-query",
+            "bevyVariants=off",
+        ]);
+        let settings = Settings::from(&args.machine).unwrap();
+        let base = settings.with_extra_query(given(&args.base_query));
+        assert_eq!(settings.query.as_deref(), Some("position=1,2"));
+        assert_eq!(base.query.as_deref(), Some("position=1,2&bevyVariants=off"));
+        let args = measure(&["--base-query", "bevyVariants=off"]);
+        let settings = Settings::from(&args.machine).unwrap();
+        assert_eq!(
+            settings
+                .with_extra_query(given(&args.base_query))
+                .query
+                .as_deref(),
+            Some("bevyVariants=off")
+        );
+        assert_eq!(settings.with_extra_query(None).query, None);
+        // a key the base query sets replaces the query's
+        let args = measure(&[
+            "--query",
+            "bevyVariants=on&position=1,2",
+            "--base-query",
+            "bevyVariants=off",
+        ]);
+        let settings = Settings::from(&args.machine).unwrap();
+        assert_eq!(
+            settings
+                .with_extra_query(given(&args.base_query))
+                .query
+                .as_deref(),
+            Some("position=1,2&bevyVariants=off")
+        );
     }
 
     #[test]

@@ -1,7 +1,6 @@
 import * as components from '../components'
-import { Entity } from '../engine'
-import { IEngine } from '../engine'
-import { Vector3Type } from '../schemas'
+import type { Entity, IEngine } from '../engine'
+import type { Vector3Type } from '../schemas'
 import { Vector3, createTimers } from '../runtime/helpers'
 import { KnockbackFalloff } from './physics-impulse'
 
@@ -50,8 +49,10 @@ export function createPhysicsForceHelper(engine: IEngine): PhysicsForceHelper {
       if (!Vector3.equals(current.vector, lastWrittenForceVector)) {
         console.error(
           'PBPhysicsCombinedForce was modified externally.',
-          'Expected:', lastWrittenForceVector,
-          'Found:', current.vector,
+          'Expected:',
+          lastWrittenForceVector,
+          'Found:',
+          current.vector,
           '-- overwriting with local state.'
         )
       }

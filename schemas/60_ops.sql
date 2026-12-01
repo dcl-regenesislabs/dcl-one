@@ -783,10 +783,14 @@ CREATE TABLE credits.usage_index_cursor (
 -- with its attempt uncounted and the reason in `last_error`. `kind` picks the
 -- content address the function receives: 'content' for a Genesis scene,
 -- 'world' for a world scene. No FK: the entity lives in the content
--- or worlds schema and the row outlives its overwrite. A terminal row is
--- kept, never swept: the reconcile inserts an entity only while it has no
--- row, so deleting a sent row would send it again. A `failed` row waits for
--- an operator's UPDATE back to 'queued' with attempts 0.
+-- or worlds schema. A `sent` or `failed` row stays while its entity is
+-- active, so the reconcile, which inserts an entity only while it has no row,
+-- never sends it again; the catch-up reconcile deletes, a bounded batch at a
+-- time, the terminal rows of entities that are no longer active (the queueing
+-- predicates, negated), never a `queued` or `sending` row. The sweep reads
+-- the table by a scan, which stays small: the node's active local scenes
+-- plus the open rows. A `failed` row waits for an operator's UPDATE back to
+-- 'queued' with attempts 0.
 CREATE TABLE ops.abgen_conversion (
     entity_id text NOT NULL,
     kind text NOT NULL,

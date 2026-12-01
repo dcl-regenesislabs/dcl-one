@@ -43,9 +43,11 @@ container credentials endpoint that EKS Pod Identity provides (`AWS_CONTAINER_CR
 `https`, or `http` at a loopback or a container credentials address; the relative URI variable is
 not read), else from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
-**Delivery is at least once.** A send in flight finishes before a shutdown is honored. A `finish`
-that fails after a 202 sends the entity again when its claim expires. The function treats a
-repeated entity as already converted.
+**Delivery is at least once.** A send is bounded at about 20 s (a 5 s credentials read and a 15 s
+request) and skips its pacing wait on shutdown, so it normally finishes before the process stops.
+A process stopped mid-send, or a `finish` that fails after a 202, sends the entity again when its
+claim expires; if that was the row's last allowed attempt, the row ends `failed`, for an operator
+to requeue. The function treats a repeated entity as already converted.
 
 **The node publishes to no message bus.** Delivery is a call to the function that converts.
 
@@ -53,11 +55,13 @@ repeated entity as already converted.
 
 - The invoking role needs permission to invoke the function, and the function must allow it. Both
   are deployment configuration.
-- A terminal row is kept, since deleting a sent row would queue the entity again. The table is at
-  most the node's local entity count. An operator requeues a `failed` row by updating it.
+- A terminal row of an active entity is kept, since deleting it would queue the entity again. The
+  catch-up reconcile sweeps, a bounded batch at a time, the terminal rows of entities that are no
+  longer active, so the table holds the node's active local scenes plus the open rows. An operator
+  requeues a `failed` row by updating it.
 - A deploy to the write API records `content.local_entities` provenance for a scene only, so the
   hand-off covers locally published scenes and world scenes.
 - One request is in flight, at most one a second: a node's history is sent over time, and an
-  unreachable function costs one request timeout each five seconds.
+  unreachable function costs one bounded send each five seconds.
 - The `abgen_conversion_*` series report sends by outcome, the open rows and the oldest open row's
   age ([metrics](../../services/catalyst/docs/metrics/abgen.md)).

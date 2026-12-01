@@ -26,8 +26,10 @@ const SERVICE: &str = "lambda";
 const ALGORITHM: &str = "AWS4-HMAC-SHA256";
 /// Container credentials are fetched again this long before they expire.
 const REFRESH_BEFORE: chrono::Duration = chrono::Duration::minutes(5);
-const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// One send is bounded by both: about 20 s, inside the jobs' shutdown budget.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// An asynchronous invocation is answered as soon as Lambda queued the event.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// The credentials endpoint's answer is read up to this many bytes.
 const CREDENTIALS_BODY_CAP: usize = 64 * 1024;
 /// Lambda's answer is read up to this many bytes.
@@ -192,6 +194,14 @@ impl CredentialSource {
                 "ABGEN_LAMBDA_FUNCTION is set but no AWS credentials are: set \
                  AWS_CONTAINER_CREDENTIALS_FULL_URI, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
             ),
+        }
+    }
+
+    /// Forgets cached container credentials, so the next use reads the
+    /// endpoint again; static credentials have nothing to forget.
+    async fn clear(&self) {
+        if let Self::Container { cached, .. } = self {
+            *cached.lock().await = None;
         }
     }
 
@@ -416,6 +426,10 @@ impl Invoker {
             Ok(response) => {
                 let status = response.status().as_u16();
                 let kind = error_type(&response);
+                if matches!(status, 401 | 403) {
+                    // The credentials may have been rotated or revoked.
+                    self.credentials.clear().await;
+                }
                 let text = match http::read_body_capped(response, ANSWER_BODY_CAP).await {
                     Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
                     Err(e) => format!("(the answer's body was not read: {e})"),
@@ -802,6 +816,27 @@ mod tests {
             )]))
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn rejected_container_credentials_are_forgotten() {
+        let source = CredentialSource::Container {
+            uri: "http://127.0.0.1:1/credentials".into(),
+            token_file: None,
+            cached: tokio::sync::Mutex::new(Some((
+                example_credentials(),
+                Utc::now() + chrono::Duration::hours(1),
+            ))),
+        };
+        source.clear().await;
+        let CredentialSource::Container { cached, .. } = &source else {
+            panic!("a container source");
+        };
+        assert!(cached.lock().await.is_none());
+        // Static credentials have nothing to forget.
+        let fixed = CredentialSource::Static(example_credentials());
+        fixed.clear().await;
+        assert!(matches!(fixed, CredentialSource::Static(_)));
     }
 
     #[test]

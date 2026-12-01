@@ -8,8 +8,10 @@
 //! The queue is `ops.abgen_conversion`, one row per entity. Filling it is a
 //! reconcile over the content and worlds tables ([`reconcile`]), not a hook
 //! of the publish path: a pass runs every [`RECONCILE_EVERY`] and soon after
-//! a notification on `new_deployment` or `world_authority`, which is only a
-//! wake-up. One leased job (`abgen-conversion`, so one `serve` process)
+//! a notification on `new_deployment` or `world_authority`, which only
+//! requests a reconcile; sending and counting run on a five-second tick. The
+//! every-minute reconcile also sweeps the terminal rows of entities that are no
+//! longer active ([`sweep`]). One leased job (`abgen-conversion`, so one `serve` process)
 //! reconciles, listens and sends. It claims a due row, sends the function
 //! `{"entityId", "contentServerUrl"}` and records the answer: 202 `sent`;
 //! 429, 5xx, a timeout or a transport error retry with a doubling delay until
@@ -19,9 +21,11 @@
 //! doubles to five minutes until a send succeeds; any other answer `failed`,
 //! with the status and the error type kept. One send is in flight at a time,
 //! at most one a second, and an unreachable function ends a pass at its first
-//! failure. A send in flight finishes before a shutdown is honored, so
-//! delivery is at least once: a `finish` that fails after a 202 sends the
-//! entity again when its claim expires.
+//! failure. A send is bounded at about 20 s, and its pacing wait is skipped on
+//! shutdown, so it normally finishes before the process stops. Delivery is at
+//! least once: a process stopped mid-send, or a `finish` that fails after a
+//! 202, sends the entity again when its claim expires, and a row whose last
+//! allowed attempt that was ends `failed`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -62,6 +66,8 @@ const PASS_LIMIT: usize = 10;
 const SEND_GAP: Duration = Duration::from_secs(1);
 /// The first pause after a configuration refusal, doubling to [`MAX_RETRY_DELAY`].
 const PAUSE_BASE: Duration = Duration::from_secs(10);
+/// Terminal rows one catch-up reconcile deletes at most.
+const SWEEP_LIMIT: i64 = 100;
 /// A claimed row is due again after this: a send is bounded far below it.
 const SEND_LEASE: Duration = Duration::from_secs(300);
 const MAX_ATTEMPTS: i32 = 12;
@@ -135,6 +141,26 @@ ORDER BY s.created_at DESC, s.entity_id \
 LIMIT $1 \
 ON CONFLICT (entity_id) DO NOTHING";
 
+/// The terminal rows of entities that are no longer active: the negation of
+/// [`QUEUE_CONTENT`] and [`QUEUE_WORLDS`].
+const SWEEP: &str = "\
+DELETE FROM ops.abgen_conversion \
+WHERE entity_id IN ( \
+  SELECT c.entity_id FROM ops.abgen_conversion c \
+  WHERE c.status IN ('sent', 'failed') \
+    AND ((c.kind = 'content' AND NOT EXISTS ( \
+            SELECT 1 FROM content.local_entities le \
+            JOIN content.deployments d ON d.entity_id = le.entity_id \
+            WHERE le.entity_id = c.entity_id \
+              AND le.tombstoned_at IS NULL \
+              AND d.deleter_deployment IS NULL \
+              AND d.entity_type = 'scene')) \
+      OR (c.kind = 'world' AND NOT EXISTS ( \
+            SELECT 1 FROM worlds.world_scenes s \
+            WHERE s.entity_id = c.entity_id AND s.mirror_source IS NULL))) \
+  ORDER BY c.updated_at, c.entity_id \
+  LIMIT $1)";
+
 /// The entities one reconcile queued.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reconciled {
@@ -164,6 +190,17 @@ pub(crate) async fn reconcile(pool: &PgPool, limit: i64) -> sqlx::Result<Reconci
         .await?
         .rows_affected();
     Ok(Reconciled { content, worlds })
+}
+
+/// Deletes up to `limit` `sent` or `failed` rows whose entity no longer
+/// passes the queueing filters of [`reconcile`], the oldest first; a `queued`
+/// or `sending` row is never deleted. Answers the rows deleted.
+pub(crate) async fn sweep(pool: &PgPool, limit: i64) -> sqlx::Result<u64> {
+    Ok(sqlx::query(SWEEP)
+        .bind(limit)
+        .execute(pool)
+        .await?
+        .rows_affected())
 }
 
 /// Starts the conversion job when `ABGEN_LAMBDA_FUNCTION` is set. The ARN, the
@@ -254,16 +291,29 @@ impl Worker {
         let mut last_reconcile: Option<Instant> = None;
         let mut woken = true;
         loop {
-            tokio::select! {
+            let ticked = tokio::select! {
                 _ = ctx.cancel.cancelled() => return Ok(()),
-                _ = ticker.tick() => {}
-                _ = self.wake.notified() => woken = true,
-            }
-            let due = last_reconcile.is_none_or(|at| {
-                at.elapsed() >= RECONCILE_EVERY || (woken && at.elapsed() >= MIN_GAP)
-            });
+                _ = ticker.tick() => true,
+                _ = self.wake.notified() => {
+                    woken = true;
+                    false
+                }
+            };
+            let catch_up = last_reconcile.is_none_or(|at| at.elapsed() >= RECONCILE_EVERY);
+            let due = catch_up
+                || (woken && last_reconcile.is_none_or(|at| at.elapsed() >= MIN_GAP));
             if due {
                 last_reconcile = Some(Instant::now());
+                if catch_up {
+                    match sweep(&self.pool, SWEEP_LIMIT).await {
+                        Ok(0) => {}
+                        Ok(swept) => ctx.progress(format!("swept {swept}")),
+                        Err(e) => {
+                            tracing::error!(job = JOB, error = %e, "sweep failed");
+                            ctx.error(format!("sweep: {e}"));
+                        }
+                    }
+                }
                 match reconcile(&self.pool, RECONCILE_LIMIT).await {
                     Ok(queued) => {
                         woken = queued.more_waiting();
@@ -277,25 +327,29 @@ impl Worker {
                     }
                 }
             }
-            if let Err(e) = self.send_due(&ctx.cancel).await {
-                tracing::error!(job = JOB, error = %e, "sending failed");
-                ctx.error(format!("send: {e}"));
-            }
-            if let Err(e) = self.record_open().await {
-                tracing::warn!(job = JOB, error = %e, "the open rows were not counted");
+            if ticked {
+                if let Err(e) = self.send_due(&ctx.cancel).await {
+                    tracing::error!(job = JOB, error = %e, "sending failed");
+                    ctx.error(format!("send: {e}"));
+                }
+                if let Err(e) = self.record_open().await {
+                    tracing::warn!(job = JOB, error = %e, "the open rows were not counted");
+                }
             }
         }
     }
 
     /// Claims and sends due rows one at a time, at most [`PASS_LIMIT`], until
     /// none is due, `cancel` fires between two rows, sending is paused, a
-    /// send is blocked or a send must be retried. A send in flight always
-    /// finishes: it is bounded by the request timeout.
+    /// send is blocked or a send must be retried. A send is bounded by the
+    /// credentials and request timeouts, about 20 s, and the pacing wait is
+    /// skipped once `cancel` fires.
     async fn send_due(&self, cancel: &CancellationToken) -> sqlx::Result<()> {
         if self.pause.lock().until.is_some_and(|until| until > Instant::now()) {
             return Ok(());
         }
         for _ in 0..PASS_LIMIT {
+            self.wait_for_gap(cancel).await;
             if cancel.is_cancelled() {
                 break;
             }
@@ -307,7 +361,6 @@ impl Worker {
                 // died): the row ends here rather than being sent past the bound.
                 Outcome::Failed("the attempts were spent and the last outcome was not recorded".into())
             } else {
-                self.wait_for_gap().await;
                 let outcome = self.send(&row).await;
                 self.pause.lock().last_send = Some(Instant::now());
                 outcome
@@ -339,11 +392,15 @@ impl Worker {
         Ok(())
     }
 
-    /// Waits out what is left of [`Worker::send_gap`] since the last send.
-    async fn wait_for_gap(&self) {
+    /// Waits out what is left of [`Worker::send_gap`] since the last send, or
+    /// until `cancel` fires.
+    async fn wait_for_gap(&self, cancel: &CancellationToken) {
         let last = self.pause.lock().last_send;
         if let Some(wait) = last.and_then(|at| self.send_gap.checked_sub(at.elapsed())) {
-            tokio::time::sleep(wait).await;
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = cancel.cancelled() => {}
+            }
         }
     }
 

@@ -402,6 +402,66 @@ async fn a_400_fails_the_entity_without_its_body_and_the_attempts_spent_fail_uns
     assert_eq!(fake.hits(), 1, "no send for the spent row");
 }
 
+async fn set_status(pool: &PgPool, entity_id: &str, status: &str) {
+    sqlx::query("UPDATE ops.abgen_conversion SET status = $2 WHERE entity_id = $1")
+        .bind(entity_id)
+        .bind(status)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_sweep_deletes_only_terminal_rows_of_inactive_entities() {
+    let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+        return;
+    };
+    // An overwritten Genesis scene and a tombstoned one: inactive.
+    let newer = deployment(&pool, "scene", &id("bafynewer"), None).await;
+    let overwritten = id("bafyoverwritten");
+    deployment(&pool, "scene", &overwritten, Some(newer)).await;
+    local(&pool, &overwritten, false).await;
+    let unpublished = id("bafyunpublished");
+    deployment(&pool, "scene", &unpublished, None).await;
+    local(&pool, &unpublished, true).await;
+    // An active Genesis scene.
+    let active = id("bafyactive");
+    deployment(&pool, "scene", &active, None).await;
+    local(&pool, &active, false).await;
+    // A removed world scene and one mirrored over.
+    let removed = id("bafyremoved");
+    let mirrored = id("bafymirrored");
+    world_scene(&pool, &(id("mirror-") + ".dcl.eth"), &mirrored, Some("https://up.example")).await;
+    // An inactive entity whose row is still open.
+    let open = id("bafyopen");
+    deployment(&pool, "scene", &open, Some(newer)).await;
+    local(&pool, &open, false).await;
+
+    for (entity, kind, status) in [
+        (&overwritten, "content", "sent"),
+        (&unpublished, "content", "failed"),
+        (&active, "content", "sent"),
+        (&removed, "world", "sent"),
+        (&mirrored, "world", "sent"),
+        (&open, "content", "queued"),
+    ] {
+        queue(&pool, entity, kind).await;
+        set_status(&pool, entity, status).await;
+    }
+
+    assert_eq!(sweep(&pool, 100).await.unwrap(), 4);
+    let mut expected = vec![
+        (active.clone(), "content".to_string(), "sent".to_string()),
+        (open, "content".to_string(), "queued".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(queued(&pool).await, expected);
+
+    // The active scene keeps its row and is not queued again.
+    assert_eq!(reconcile(&pool, 100).await.unwrap(), Reconciled::default());
+    assert_eq!(sweep(&pool, 100).await.unwrap(), 0);
+}
+
 #[test]
 fn only_a_notice_of_a_local_kind_wakes_the_job() {
     for wakes_it in ["scene:bafy", "world:name.dcl.eth"] {

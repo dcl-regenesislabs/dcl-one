@@ -5792,23 +5792,35 @@ seconds while a source fills its bound, then one every 60 seconds and one soon
 after each wake-up (at most one every two seconds). Sends are serial and at
 most one a second, ten a pass, and a pass ends at its first retryable
 failure, so a node's history is sent over time and an unreachable function
-costs one request timeout each five seconds. A pass reads `content.local_entities` and its deployments by primary
-key and anti-joins the queue's primary key: a table of at most the node's local
-entity count. The claim reads `abgen_conversion_due_idx`, which holds only
+costs one bounded send each five seconds. A pass reads `content.local_entities` and its deployments by primary
+key and anti-joins the queue's primary key: a table of the node's active local
+scenes plus the open rows. The claim reads `abgen_conversion_due_idx`, which holds only
 `queued` and `sending` rows, and the open-row gauges read the same rows; the
 failed-row gauge reads `abgen_conversion_failed_idx`.
 
 Invariants:
 
-- An entity has at most one row, ever: terminal rows are kept, never swept,
-  because the reconcile inserts only an entity without a row and a deleted
-  `sent` row would send it again. The table grows with local entities.
+- An entity has at most one row. A `sent` or `failed` row stays while its
+  entity is active, because the reconcile inserts only an entity without a row
+  and a deleted row would send it again. The catch-up reconcile (every 60 s,
+  not the wake-up one) deletes at most 100 terminal rows a pass whose entity
+  no longer passes the queueing filters: a `content` row with no untombstoned
+  `local_entities` scene without a `deleter_deployment`, a `world` row with no
+  `worlds.world_scenes` row with that `entity_id` and `mirror_source IS NULL`.
+  A swept entity cannot be queued again while it stays inactive. A `queued`
+  or `sending` row is never swept. The sweep scans the queue table, no index
+  serves it, and the table is the node's active local scenes plus the open
+  rows: tens of thousands at most, one scan a minute.
 - A claim sets `sending`, counts the attempt and moves `next_attempt_at` to the
   lease end (five minutes); a worker that died is retried then. `attempts`
-  fences a late finish: a stale finish writes nothing. A send in flight
-  finishes before a shutdown is honored. Delivery is at least once: a `finish`
-  that fails after a 202 sends the entity again when its claim expires, and
-  the function treats a repeated entity as already converted.
+  fences a late finish: a stale finish writes nothing. A send is
+  bounded at about 20 s (a 5 s credentials read and a 15 s request) and the
+  pacing wait is skipped on shutdown, so a send normally finishes before the
+  process stops. Delivery is at least once: a process stopped mid-send, or a
+  `finish` that fails after a 202, sends the entity again when its claim
+  expires, and the function treats a repeated entity as already converted. If
+  that was the row's last allowed attempt, the row ends `failed`, for an
+  operator to requeue.
 - 202 is `sent`; 429, 5xx, a timeout and a transport error are `queued` again
   with a delay of 5 s doubling to five minutes, until 12 attempts, then
   `failed`; any other status is `failed`. A retried answer

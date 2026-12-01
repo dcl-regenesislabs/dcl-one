@@ -1,7 +1,7 @@
 //! Voice webhook transitions, notifications and expiry cleanup.
 use super::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DisconnectReason {
     UnknownReason,
     ClientInitiated,

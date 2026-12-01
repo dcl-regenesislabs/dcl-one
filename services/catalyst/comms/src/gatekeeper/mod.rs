@@ -851,6 +851,7 @@ impl CommsState {
             }),
         );
         self.presence.spawn_recovery(self.clone(), events, jobs);
+        webhook::spawn_recovery(self, jobs);
     }
 
     pub fn room_service(&self) -> livekit::RoomServiceClient<'_> {

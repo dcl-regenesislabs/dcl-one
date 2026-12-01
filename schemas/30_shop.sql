@@ -25,6 +25,18 @@
 
 CREATE SCHEMA shop;
 
+-- One authority for every replica's broadcast admission. The seed runs only
+-- when the table is created; startup and repeated migration preserve edits.
+CREATE TABLE shop.relayer_control (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    enabled boolean NOT NULL DEFAULT true,
+    signer_preference text NOT NULL DEFAULT 'auto'
+        CHECK (signer_preference IN ('auto', 'oz', 'direct')),
+    revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    updated_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now())
+);
+INSERT INTO shop.relayer_control (singleton) VALUES (true);
+
 CREATE TYPE shop.trade_type AS ENUM ('bid', 'public_nft_order', 'public_item_order');
 CREATE TYPE shop.asset_direction_type AS ENUM ('sent', 'received');
 

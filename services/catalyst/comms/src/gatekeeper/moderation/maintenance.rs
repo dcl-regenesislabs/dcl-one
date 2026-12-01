@@ -212,6 +212,18 @@ fn metadata_batch(mut rooms: Vec<String>, after: Option<&str>) -> (Vec<String>, 
     (batch, next)
 }
 
+/// Rooms with a moderation namespace; excluded rooms perform no SQL or media work.
+pub(crate) fn metadata_room_applicable(room: &str) -> bool {
+    match crate::rooms::parse_room(room) {
+        Some(crate::rooms::ParsedRoom::WorldScene(_)) => true,
+        Some(crate::rooms::ParsedRoom::Local(identity)) => {
+            identity.scene_id.is_some()
+                && !matches!(&identity.realm,crate::world_identity::RealmId::Shared(name) if name.eq_ignore_ascii_case("preview")||name.eq_ignore_ascii_case("localpreview"))
+        }
+        _ => false,
+    }
+}
+
 /// The scene behind `room`, with the key its explicit admins are granted on
 /// and the key its bans live under.
 async fn metadata_scene_context(
@@ -219,6 +231,9 @@ async fn metadata_scene_context(
     room: &str,
 ) -> Result<Option<(PlaceContext, String, crate::access::SceneBanKey)>, ApiError> {
     use crate::rooms::{ParsedRoom, parse_room, resolve_room_name};
+    if !metadata_room_applicable(room) {
+        return Ok(None);
+    }
     let resolved = match parse_room(room) {
         Some(ParsedRoom::WorldScene(_)) => resolve_room_name(state.scenes.as_ref(), room)
             .await

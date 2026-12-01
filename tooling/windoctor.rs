@@ -422,17 +422,19 @@ failed, 2 usage or manifest error.";
 
     /// The tools `names` selects, in manifest order; `all` selects every tool.
     fn selected_tools<'a>(manifest: &'a Manifest, names: &[String]) -> Result<Vec<&'a Tool>> {
+        if names.iter().any(|name| name == "all") {
+            return Ok(manifest.tools.iter().collect());
+        }
         if let Some(name) = names
             .iter()
-            .find(|name| *name != "all" && !manifest.tools.iter().any(|t| &t.name == *name))
+            .find(|name| !manifest.tools.iter().any(|t| &t.name == *name))
         {
             bail!("unknown tool `{name}`; `tooling\\windoctor.ps1 install` lists the names");
         }
-        let all = names.iter().any(|name| name == "all");
         Ok(manifest
             .tools
             .iter()
-            .filter(|tool| all || names.contains(&tool.name))
+            .filter(|tool| names.contains(&tool.name))
             .collect())
     }
 

@@ -12,7 +12,7 @@
 - Tracked documentation must stand alone without local plans or private ledger exports.
 - For tracked documentation, ADRs, agent instructions, comments and PR prose, apply the [public-prose rule](rendering/bevy-explorer/docs/guidelines/contributing.md#public-prose), including its pre-publication search.
 - Make focused edits; preserve other agents' work.
-- Top-level tool versions (toolchains and system tools) are written only in `tooling/versions.toml`, per the [tool versions ADR](docs/adr/2026-12-01-tool-versions-manifest.md); library dependencies stay in each workspace's own manifest and lockfile. After changing a tool version, run `make versions-pins`.
+- Top-level tool versions (toolchains and system tools) are written only in `tooling/versions.toml`, per the [tool versions ADR](docs/adr/2026-12-01-tool-versions-manifest.md); library dependencies stay in each workspace's own manifest and lockfile. Consumers still repeat some of these versions; a version change updates those copies in the same change.
 - When a build, test or tool fails because a tool is missing or at the wrong version: on Windows, run `tooling/windoctor.ps1 check`, then, after the user approves, `install <tool>` for it; on Linux and macOS, use the Nix development shell (`nix develop`, [development](docs/development.md)).
 - Before merging a PR or enabling auto-merge, follow [PR merge verification](docs/pr-merge-verification.md).
 

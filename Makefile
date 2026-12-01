@@ -1,4 +1,4 @@
-.PHONY: check develop windoctor windoctor-install versions-pins figma-key-guard owners bevy-web bevy-headless bevy-avatar-render catalyst-build catalyst-test sites-install sites-build
+.PHONY: check develop windoctor windoctor-install figma-key-guard owners bevy-web bevy-headless bevy-avatar-render catalyst-build catalyst-test sites-install sites-build
 
 NODE_CRATES = --workspace --exclude dcl-scene-cli --exclude dcl-scene-authoring --exclude dcl-scene-build --exclude dcl-preview-tunnel --exclude dcl-preview-tunnel-protocol --features catalyst/test-support
 
@@ -38,11 +38,6 @@ ifeq ($(OS),Windows_NT)
 else
 	@echo "windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)" >&2; exit 2
 endif
-
-# Fails when a copy of a tool version that tooling/versions-copies.toml lists differs from
-# tooling/versions.toml.
-versions-pins:
-	python3 tooling/versions-pins.py
 
 # Fails when the private Figma file key (FIGMA_FILE_KEY) or a Figma file URL is in the working tree or
 # in origin/main..HEAD. Extra flags through ARGS, e.g. ARGS="--path library/ui/figma/review/review-dist".

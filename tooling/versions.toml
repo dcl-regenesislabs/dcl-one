@@ -4,8 +4,8 @@
 # own manifest and lockfile; component source pins stay beside their components.
 #
 # tooling/windoctor.rs checks and installs these tools on Windows; Linux and macOS take them from
-# the Nix development shells. tooling/versions-pins.py checks the copies that
-# tooling/versions-copies.toml lists against this file.
+# the Nix development shells. Workflows, build scripts, Nix files and guides still repeat some of
+# these versions; a version change updates them in the same change.
 #
 # [tools.<name>]
 #   areas      the areas that need the tool (described in [areas])

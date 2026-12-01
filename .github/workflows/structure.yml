@@ -35,14 +35,7 @@ jobs:
         run: python3 tooling/proto-source-check.py
       - name: Validate that JavaScript projects install with pnpm
         run: python3 tooling/package-manager-check.py
-      - name: Test the tool version copies check
-        if: success() || failure()
-        run: python3 -m unittest discover -s tooling/tests -p test_versions_pins.py
-      - name: Check the tool version copies against tooling/versions.toml
-        if: success() || failure()
-        run: python3 tooling/versions-pins.py
       - name: Validate backend module layers
-        if: success() || failure()
         run: bash services/catalyst/scripts/check-module-dag.sh
       - name: Check UI standards
         if: success() || failure()

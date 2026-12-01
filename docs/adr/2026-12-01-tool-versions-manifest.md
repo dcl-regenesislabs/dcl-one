@@ -46,19 +46,15 @@ and its Windows install command.
 
 - Another file may hold a tool version only as a copy generated from the manifest or by reading
   the manifest. A copy written by hand is drift.
-- `tooling/versions-copies.toml` names each copy that consumers still read, as a file glob and a
-  regular expression with a `version` group, including the Nix development shells and the setup
-  guides. `tooling/versions-pins.py` (`make versions-pins`) fails when a listed copy differs from
-  the manifest or a listed file holds no match; a copy the list does not name is not checked, so
-  a new copy is added to the list in the change that writes it. The repository structure workflow
-  runs it on every pull request and push to `main`. A version change edits the manifest and every
-  listed copy in one change.
+- Workflows, the Explorer's justfile, build and install scripts, `packageManager` fields,
+  `rust-toolchain.toml`, `.node-version`, `.nvmrc`, the Nix files and the setup guides still hold
+  hand-written copies of these versions, and nothing checks them against the manifest yet. A
+  version change edits the manifest and its copies in one change.
 - `tooling/package-manager-check.py` keeps checking that every project pins pnpm with the pinned
-  release's integrity (`PNPM_SHA512`); its `PNPM_VERSION` is a listed copy until it reads the
-  manifest.
-- The flake's tool versions are listed copies until it reads the manifest; tools it takes from
-  nixpkgs at the pinned commit (protoc, binaryen, Node) are not yet compared with the manifest.
+  release's integrity (`PNPM_SHA512`); its `PNPM_VERSION` is a copy until it reads the manifest.
+- Tools the flake takes from nixpkgs at the pinned commit (protoc, binaryen, Node) are not yet
+  compared with the manifest.
 - Consumers move onto the manifest per area (Explorer, catalyst, sites) in follow-up work:
   workflows, the justfile, the build scripts and the flake read it, tools that need a native pin
   file get one generated from it, and the setup guides link to it instead of naming versions. That
-  work is done when `versions-pins.py` finds no copy left besides generated files.
+  work is done when no file besides the manifest writes a tool version by hand.

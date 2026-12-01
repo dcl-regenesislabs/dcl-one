@@ -258,6 +258,7 @@ async fn populated_voice_notification_upgrade_preserves_facts_and_replays_its_le
             "0078_shop_nft_last_sale",
             "0079_credits_seasonal_visit_goals",
             "0094_shop_historical_holdings",
+            "0098_shop_curation_strict",
         ])
         .collect();
     let done = schema_migrate::migrate(pool, SCHEMA_SQL, MIGRATIONS_SQL)

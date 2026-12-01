@@ -3951,7 +3951,84 @@ The curator follows the subgraph's rule:
 - any other call names the meta-transaction's signer, the 20 bytes 32 hex
   digits after the first `0c53c51c` in the input.
 
-Another call gives no curator (NULL), so the event is no curation.
+The gate reads the rule strictly (`curations::committee_call`). An event
+is settled only when that is proven:
+- a committee call naming a curator resolves it with that curator;
+- a well-formed transaction that calls no committee function resolves it
+  with no curator (NULL), so it is no curation.
+
+Either way the row is marked `strict`. Anything else settles nothing: the row
+stays unresolved and its collection reads unknown. That covers a committee
+call the rule names no curator for (the input too short for the signer),
+and an answer that is not well-formed (an envelope without a result, no
+hash or a hash that is no transaction hash, or a sender or input that is
+not hex of the right shape). The row is deferred on its own backoff,
+like a failed read. Its `reason` (`undecodable`, `malformed`, `other_tx`,
+`no_tx` or `rpc`) says why, and `/v1/indexes` counts each. The other events
+of the transaction are resolved with it only when it settles.
+
+**Rows resolved before the strict rule.** Older binaries stored both "calls
+no committee function" and "a committee call the rule cannot read" as a NULL
+curator, and an existing row cannot tell the two apart. Such a row (resolved,
+NULL, not `strict`) reads as unknown until the gate checks it again:
+- **How.** A step of the gate, before the resolution, reads each one's
+  transaction by its stored position through the walk's RPC, with the
+  resolver's pacing, and checks it against its hash.
+- **Outcomes.** A transaction that calls no committee function keeps the
+  row and marks it `strict`. Anything else returns the row to unresolved, so
+  the resolver reads it under the strict rule: a committee call, with a
+  curator or without one, an answer not well-formed, or another transaction
+  or none at the position (the index is then forgotten and found again in
+  the logs). A failed request leaves the row unchecked and backs it off, so
+  the next attempt reads the rows behind it.
+- **Siblings.** The transaction's other unchecked rows at its position are
+  read with it: the selection takes them, each with its version, and each
+  takes the verdict through its own write. Every write, theirs included,
+  requires the row's position, hash and version as read; a row written since
+  (a rewind, a replacement) is left alone and read again.
+- **Fenced and idempotent.** Every write requires the row as it was read. A
+  checked row is `strict` or unresolved, so it is never read again, and a
+  restart goes on with the rows left.
+- **Its share of the gate.** The check takes a third of the curation budget.
+  Its work is positions, one read each: it picks up to 100 due positions
+  (half the resolver's page), the least tried first, then the oldest, by
+  their first due row, and adds the other unchecked rows at each, due or
+  not, for the fence. A due row another writer holds is not picked while it
+  is held (`SKIP LOCKED`). An attempt holds 200 rows at most: the rows picked
+  come first, then their positions' other due rows (a row another writer
+  holds among them), then rows waiting their retry, so no other row pushes a
+  picked one out, and a position with more due rows than that is taken
+  alone, up to it. Rows past the bound wait for a later attempt and are
+  logged at info. It reads 10 positions per chunk. The share bounds it whole:
+  - its requests stop a quarter of the share before its end, each waiting a
+    quarter of the share at most, so a stalled batch and a stalled request
+    still leave time for the requests after them and for the save;
+  - every transaction's lock and statement waits end with the share, and the
+    step is cut there.
+
+  The resolver then reads with the rest, and reads the events never tried
+  first (a returned row counts one attempt). So no number of old rows, no
+  stalled position and no lock on one holds new events back.
+- **Rolling deploys.** A binary without the rule never marks a row, so the
+  rows it resolves get checked too. A returned row keeps its `attempts` (one
+  at least), and one an immediate read cannot settle (`undecodable`,
+  `malformed`) waits its backoff, so a row an older binary resolves again
+  comes back on that backoff. The counts below can still count such a row
+  more than once while two versions run.
+- **After the deploy.** `unknownCollections` rises at once: every collection
+  with an unchecked row reads unknown until the check reaches it, and falls
+  as the check goes. Nothing reads the native curations in production before
+  step B, but an alert on that count should expect the jump.
+- **Rows that stay unknown.** A committee call the rule names no curator for
+  stays unresolved for good, read again on its backoff (6 hours at most),
+  and keeps `complete()` false: the native read must answer unknown for its
+  collection, and the repair writes no row over an existing one. Step B needs
+  an operator decision for each such row (`reasons.undecodable` in
+  `/v1/indexes` counts them) before it can go ahead.
+- **Counts.** `shop.curation_recheck` keeps the step's counts across
+  restarts, raised with the rows: `checked`, `kept`, `flipped`, and
+  `unclassifiable` (flipped on an answer not well-formed, another
+  transaction or none). Each attempt that does something logs them at info.
 
 **Where the rows come from.** The walk writes them, with the events it
 inserts, each carrying the hash of the log it read the event from: the walked
@@ -4144,11 +4221,20 @@ correctly indexed view of the same Polygon deployment.
   nothing, and the native curation read answers None for collections with
   pre-upgrade curations. A node that owns the Polygon catalogue logs an
   error-level line at startup while any remain. Dropping the subgraph URLs
-  waits for both counts below to reach 0.
+  (#2806 step B, with the Builder queue's move to the native curation read)
+  must refuse while `RepairCounts::complete()` is false: while any candidate
+  is row-less, unresolved or unchecked (`rowless`, `unresolved`, `unchecked`
+  below all 0).
 - **Counts.** `/v1/indexes` reports `curations`, read in one snapshot:
   - `rowless`: candidates with no row;
   - `unresolved`: candidates with a row not resolved;
-  - `unknownCollections`: the collections either leaves unknown;
+  - `unchecked`: candidates resolved with a NULL curator before the strict
+    rule, not checked again yet;
+  - `unknownCollections`: the collections any of them leaves unknown;
+  - `reasons`: the rows whose last read settled nothing, by reason
+    (`undecodable`, `malformed`, `other_tx`, `no_tx`, `rpc`), 0 included;
+  - `recheck`: the check's cumulative `checked`, `kept`, `flipped` and
+    `unclassifiable`;
   - `disagreed`;
   - `deferred`;
   - the scan.
@@ -4208,8 +4294,17 @@ correctly indexed view of the same Polygon deployment.
   means a Merkle proof of the block in its checkpoint (`bor_getRootHash` over
   sub-ranges), then receipt-trie and transaction-trie proofs.
 
-**Resolution.** The gate then reads the unresolved rows, up to 200 per
-attempt, the least tried first, then the oldest:
+**Resolution.** The gate then reads the unresolved rows. Its work is
+transactions, one read each however many events they carry: it picks up to
+200 due transactions per attempt, the least tried first, then the oldest, by
+their first due row. A due row another writer holds is not picked while it
+is held (`SKIP LOCKED`), so it never sits at the head of the line. With each
+transaction picked come its other unresolved rows in its block, due or not,
+each with its version: one read of a transaction serves all its rows. An
+attempt holds 400 rows at most: the rows picked come first, then their
+transactions' other due rows (a row another writer holds among them), then
+rows waiting their retry, so no other row pushes a picked one out, and a
+transaction with more due rows than that is taken alone, up to it. Rows past the bound wait for a later attempt and are logged at info.
 - A row without the transaction's index gets it from its block's
   `eth_getLogs`: the log at the event's index, from its collection, of its
   kind, and with its hash. Once found, the index is kept on the row, so a
@@ -4226,19 +4321,26 @@ attempt, the least tried first, then the oldest:
   each checked against its own hash.
 - The save requires the row to be the version read (`xmin`) and its hash
   unchanged: a rewind or a replacement between the read and the save leaves
-  the event unresolved, to be read again. The read transaction's other
-  unresolved rows in its block, outside the batch, resolve with it.
+  the event unresolved, to be read again. There is no other write: a
+  transaction's other rows resolve only through their own fenced writes.
+- A save first locks its rows with `FOR UPDATE SKIP LOCKED`: a row another
+  writer holds is skipped, never waited on, and read again by a later
+  attempt. A row taken while its retry was ahead keeps its retry state when
+  its transaction's read fails.
 - Each row has its own outcome, and every write to it is fenced by its
   version and hash, deferrals included. Only a row whose own request failed,
   timed out, or was answered without it has its `attempts` raised, so the
   others go first, and its next read put off (`retry_after`: 30 seconds,
   doubling per attempt, at most 6 hours), so a row that keeps failing does
   not take the gate's time on every attempt. The gate warns at its 1st, 2nd,
-  4th, 8th... attempt. A batch whose save fails is put off whole.
-- Rows are read and saved 10 at a time, and no request starts after 15
-  seconds. Each batch of reads is sent as one JSON-RPC batch, then, if the
-  endpoint refuses or stalls on it, as plain requests one by one, each
-  waiting 5 seconds at most: a stalled request fails on its own, and the
+  4th, 8th... attempt. A chunk whose save fails has its due rows put off.
+- Transactions are read and saved 10 at a time, with all their rows. The
+  resolution has what the check leaves of the 15-second budget (10 seconds
+  at least). No request starts in the last tenth of that window, which is
+  kept for the save, and every transaction's lock and statement waits end
+  with the window. Each batch of reads is sent as one JSON-RPC batch, then,
+  if the endpoint refuses or stalls on it, as plain requests one by one,
+  each waiting 5 seconds at most: a stalled request fails on its own, and the
   rows read with it are saved. A row not reached before the deadline, or
   whose request the deadline cut short, is left as it was, and what was
   read before it is saved, so the walk waits no longer and every attempt

@@ -17971,6 +17971,19 @@ CREATE INDEX collection_event_replay_idx ON shop.collection_event (network, cont
 -- reads the least tried first, so an unreadable transaction neither holds the
 -- others nor takes the gate's time on every attempt. A rewind removes a row
 -- with its event.
+--
+-- `strict` marks a row resolved under the strict committee rule
+-- (`curations::committee_call`): its NULL curator is a proven transaction
+-- that calls no committee function. The gate's resolver and the repair set
+-- it. A row resolved with a NULL curator before it existed (or by a binary
+-- without it) may hide a committee call the rule could not read, so it
+-- reads as unknown until the gate checks it again by its stored position
+-- (`shop.curation_recheck`): kept and marked if it calls no committee
+-- function, returned to unresolved otherwise. `reason` is why the row's last
+-- read settled nothing (`undecodable`: a committee call naming no curator;
+-- `malformed`: an answer not well-formed; `other_tx`, `no_tx`: its position
+-- holds another transaction, or none; `rpc`: the request failed), cleared
+-- when the row is settled.
 CREATE TABLE shop.collection_event_tx (
     network text NOT NULL,
     block_number bigint NOT NULL,
@@ -17981,6 +17994,9 @@ CREATE TABLE shop.collection_event_tx (
     curator varchar(42),
     attempts integer NOT NULL DEFAULT 0,
     retry_after timestamp without time zone,
+    strict boolean NOT NULL DEFAULT false,
+    reason text CONSTRAINT collection_event_tx_reason
+        CHECK (reason IN ('undecodable', 'malformed', 'other_tx', 'no_tx', 'rpc')),
     PRIMARY KEY (network, block_number, log_index),
     CONSTRAINT collection_event_tx_event FOREIGN KEY (network, block_number, log_index)
         REFERENCES shop.collection_event (network, block_number, log_index) ON DELETE CASCADE,
@@ -17988,13 +18004,42 @@ CREATE TABLE shop.collection_event_tx (
     CONSTRAINT collection_event_tx_index CHECK (tx_index >= 0),
     CONSTRAINT collection_event_tx_attempts CHECK (attempts >= 0),
     CONSTRAINT collection_event_tx_resolved CHECK (NOT resolved OR tx_index IS NOT NULL),
-    CONSTRAINT collection_event_tx_curator CHECK (curator IS NULL OR (resolved AND curator ~ '^0x[0-9a-f]{40}$'))
+    CONSTRAINT collection_event_tx_curator CHECK (curator IS NULL OR (resolved AND curator ~ '^0x[0-9a-f]{40}$')),
+    CONSTRAINT collection_event_tx_strict CHECK (NOT strict OR resolved)
 );
 CREATE INDEX collection_event_tx_unresolved_idx
     ON shop.collection_event_tx (network, attempts, block_number, log_index) WHERE NOT resolved;
 -- The other unresolved events of a transaction the gate read.
 CREATE INDEX collection_event_tx_hash_idx
     ON shop.collection_event_tx (network, tx_hash) WHERE NOT resolved;
+-- The rows whose last read settled nothing, counted by reason for
+-- `/v1/indexes`.
+CREATE INDEX collection_event_tx_reason_idx
+    ON shop.collection_event_tx (network, reason) WHERE reason IS NOT NULL;
+-- The rows resolved with a NULL curator before the strict rule, which the
+-- gate checks again.
+CREATE INDEX collection_event_tx_unchecked_idx
+    ON shop.collection_event_tx (network, attempts, block_number, log_index)
+    WHERE resolved AND curator IS NULL AND NOT strict;
+
+-- What the gate's check of `shop.collection_event_tx` rows resolved with a
+-- NULL curator before the strict rule has done, cumulative across restarts:
+-- `checked` rows read and classified, `kept` those that call no committee
+-- function (marked strict), `flipped` those returned to unresolved, and
+-- `unclassifiable` the flipped ones whose position gave an answer not well
+-- formed, another transaction or none. Raised in the transaction that writes
+-- the rows.
+CREATE TABLE shop.curation_recheck (
+    network text PRIMARY KEY,
+    checked bigint NOT NULL DEFAULT 0,
+    kept bigint NOT NULL DEFAULT 0,
+    flipped bigint NOT NULL DEFAULT 0,
+    unclassifiable bigint NOT NULL DEFAULT 0,
+    CONSTRAINT curation_recheck_network CHECK (network = 'matic'),
+    CONSTRAINT curation_recheck_counts CHECK (
+        checked = kept + flipped AND unclassifiable BETWEEN 0 AND flipped AND kept >= 0
+    )
+);
 
 -- The repair of pre-upgrade curation history (#2806): the scan of the
 -- collections subgraph that attests the transaction and curator of each

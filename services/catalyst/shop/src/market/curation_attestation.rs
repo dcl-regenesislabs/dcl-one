@@ -1907,7 +1907,7 @@ async fn confirm<'c>(
                 }
             }
             Some(Reply::Untried) => Err(Verdict::Untried),
-            Some(Reply::Answer(_) | Reply::Failed) | None => Err(Verdict::Unsettled),
+            Some(Reply::Answer(_) | Reply::Malformed | Reply::Failed) | None => Err(Verdict::Unsettled),
         });
     }
     let positions: BTreeSet<(i64, i32)> = wanted
@@ -2640,10 +2640,13 @@ async fn save(
         .collect();
     let mut written = 0;
     if !confirmed.is_empty() {
+        // Confirmed under the strict rule (`committee_call`), a negative's NULL
+        // curator included: `strict`, so the gate's check of NULL curators
+        // resolved before that rule never reads them.
         let count: i64 = sqlx::query_scalar(concat!(
             "WITH written AS ( \
-                 INSERT INTO shop.collection_event_tx (network, block_number, log_index, tx_hash, tx_index, resolved, curator) \
-                 SELECT $1, u.b, u.l, u.h, u.t, true, u.cur \
+                 INSERT INTO shop.collection_event_tx (network, block_number, log_index, tx_hash, tx_index, resolved, curator, strict) \
+                 SELECT $1, u.b, u.l, u.h, u.t, true, u.cur, true \
                  FROM UNNEST($2::bigint[], $3::int[], $4::text[], $5::int[], $6::text[], $7::text[], $8::text[], \
                              $9::text[], $10::bool[], $11::text[], $12::text[], $13::bigint[], $14::bool[], $15::text[]) \
                       AS u(b, l, h, t, cur, k, c, i, f, ch, m, bt, kept, d) \
@@ -2902,7 +2905,8 @@ async fn read_status_or_unknown(pool: &PgPool) -> (Value, bool) {
                 "collections matic: the curation repair's status could not be read"
             );
             let unknown = json!({
-                "through": null, "rowless": null, "unresolved": null, "unknownCollections": null,
+                "through": null, "rowless": null, "unresolved": null, "unchecked": null,
+                "unknownCollections": null, "reasons": null, "recheck": null,
                 "disagreed": null, "deferred": null, "scan": null,
             });
             (unknown, false)
@@ -2939,12 +2943,16 @@ async fn status_snapshot(pool: &PgPool) -> anyhow::Result<Value> {
     .fetch_one(&mut *tx)
     .await?;
     let scan = load_scan(&mut tx).await?;
+    let settlement = super::collections_index::curation_settlement(&mut tx).await?;
     tx.commit().await?;
     Ok(json!({
         "through": through,
         "rowless": counts.map(|c| c.rowless),
         "unresolved": counts.map(|c| c.unresolved),
+        "unchecked": counts.map(|c| c.unchecked),
         "unknownCollections": counts.map(|c| c.unknown_collections),
+        "reasons": through.map(|_| settlement["reasons"].clone()),
+        "recheck": through.map(|_| settlement["recheck"].clone()),
         "disagreed": through.map(|_| disagreed),
         "deferred": through.map(|_| deferred),
         "scan": scan.map(|s| json!({
@@ -2962,9 +2970,10 @@ pub fn source_warning_due(owns_polygon: bool, subgraph_url: Option<&str>) -> boo
 
 /// At startup, on a node [`source_warning_due`] picks: an error-level line
 /// while row-less candidates remain, since nothing here can repair them
-/// (the resolver repairs unresolved rows over the RPC alone, so their count
-/// is named only as context; the posture change that drops the subgraph
-/// URLs must wait for both to reach 0). The counts it logged.
+/// (the resolver repairs unresolved rows, and the gate checks unchecked ones,
+/// over the RPC alone, so their counts are named only as context; the
+/// posture change that drops the subgraph URLs must wait for
+/// [`curations::RepairCounts::complete`]). The counts it logged.
 pub async fn warn_without_source(pool: &PgPool) -> Option<curations::RepairCounts> {
     let mut conn = pool.acquire().await.ok()?;
     let counts = curations::repair_counts(&mut conn, ChainNet::Matic.chain_id(), i64::MAX)
@@ -2976,6 +2985,7 @@ pub async fn warn_without_source(pool: &PgPool) -> Option<curations::RepairCount
         tracing::error!(
             rowless = counts.rowless,
             unresolved = counts.unresolved,
+            unchecked = counts.unchecked,
             collections = counts.unknown_collections,
             "collections matic: curations stay unknown and no collections subgraph is configured to repair them"
         );

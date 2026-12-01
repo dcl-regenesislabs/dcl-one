@@ -7,22 +7,6 @@
 
 import type { Hex } from "viem";
 
-import { pageOverride } from "./shop-chain-env";
-
-type ChainId = number;
-
-export function rpcUrl(chainId: number): string | null {
-  const override = pageOverride<{ rpc?: Partial<Record<number, string>> }>("__SHOP_CHAIN__")?.rpc?.[chainId];
-  if (override) return override;
-  switch (chainId) {
-    case 1: return import.meta.env?.VITE_SHOP_RPC_ETHEREUM?.trim() || "https://rpc.decentraland.org/mainnet";
-    case 137: return import.meta.env?.VITE_SHOP_RPC_POLYGON?.trim() || "https://rpc.decentraland.org/polygon";
-    case 11_155_111: return import.meta.env?.VITE_SHOP_RPC_SEPOLIA?.trim() || "https://rpc.decentraland.org/sepolia";
-    case 80_002: return import.meta.env?.VITE_SHOP_RPC_AMOY?.trim() || "https://rpc.decentraland.org/amoy";
-    default: return null;
-  }
-}
-
 export type TxReceipt = {
   transactionHash: Hex;
   /** "reverted" is a mined status-0 receipt: final, and nothing the call did happened. */
@@ -31,22 +15,22 @@ export type TxReceipt = {
 };
 
 /** Each read takes an optional `signal`: a reader that honours it lets the read go once it is aborted (a deadline passed). */
-export type ChainReader = {
-  call(chainId: ChainId, to: string, data: Hex, signal?: AbortSignal): Promise<Hex>;
-  receipt(chainId: ChainId, txHash: string, signal?: AbortSignal): Promise<TxReceipt | null>;
-  balance(chainId: ChainId, address: string, signal?: AbortSignal): Promise<bigint>;
-  code(chainId: ChainId, address: string, signal?: AbortSignal): Promise<Hex>;
+export type ChainReader<Chain extends number = number> = {
+  call(chainId: Chain, to: string, data: Hex, signal?: AbortSignal): Promise<Hex>;
+  receipt(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<TxReceipt | null>;
+  balance(chainId: Chain, address: string, signal?: AbortSignal): Promise<bigint>;
+  code(chainId: Chain, address: string, signal?: AbortSignal): Promise<Hex>;
   /**
    * A transaction's sender, target and input (null when the chain doesn't know it): what tells a split's sale apart
    * (purchase/splitEvidence.ts). Optional: a reader without it attributes nothing, and a split it checks stays held.
    */
-  transaction?(chainId: ChainId, txHash: string, signal?: AbortSignal): Promise<{ from: string | null; to: string | null; input: Hex } | null>;
+  transaction?(chainId: Chain, txHash: string, signal?: AbortSignal): Promise<{ from: string | null; to: string | null; input: Hex } | null>;
   /**
    * The chain's finalized block time (unix seconds): what proves a credit can't be spent any more (the CreditsManager
    * refuses one once `block.timestamp >= expiresAt`). Optional: a reader without it proves no expiry, and a split held on
    * one stays held.
    */
-  finalizedTime?(chainId: ChainId, signal?: AbortSignal): Promise<number>;
+  finalizedTime?(chainId: Chain, signal?: AbortSignal): Promise<number>;
 };
 
 export class RpcError extends Error {
@@ -64,14 +48,13 @@ type RpcResponse = { result?: unknown; error?: { code?: number; message?: string
 
 let nextId = 1;
 
-export function createRpcReader(opts: { url?: (chainId: ChainId) => string | null; fetchImpl?: typeof fetch } = {}): ChainReader {
-  const urlFor = opts.url ?? rpcUrl;
-  const fetchImpl = opts.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+export function createRpcReader<Chain extends number>({ url, fetchImpl: transport }: { url(chainId: Chain): string | null; fetchImpl?: typeof fetch }): ChainReader<Chain> {
+  const fetchImpl = transport ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
 
-  async function rpc<T>(chainId: ChainId, method: string, params: unknown[], signal?: AbortSignal): Promise<T> {
-    const url = urlFor(chainId);
-    if (!url) throw new RpcError(`No RPC is configured for chain ${chainId}`);
-    const res = await fetchImpl(url, {
+  async function rpc<T>(chainId: Chain, method: string, params: unknown[], signal?: AbortSignal): Promise<T> {
+    const endpoint = url(chainId);
+    if (!endpoint) throw new RpcError(`No RPC is configured for chain ${chainId}`);
+    const res = await fetchImpl(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params }),
@@ -113,15 +96,65 @@ export function createRpcReader(opts: { url?: (chainId: ChainId) => string | nul
   };
 }
 
-let shared: ChainReader | null = null;
+export type WaitOptions = { timeoutMs?: number; pollMs?: number; signal?: AbortSignal; now?: () => number; sleep?: (ms: number) => Promise<void> };
 
-/** The document's reader: each chain's configured read-only RPC. */
-export function shopChainReader(): ChainReader {
-  shared ??= createRpcReader();
-  return shared;
+/**
+ * Waits `ms`, or rejects with an AbortError once `signal` aborts, at once when it already has. A wait that ends on
+ * its own removes its abort listener, so a loop of waits on one signal leaves no listeners behind.
+ */
+export const defaultSleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+
+/**
+ * Polls for a receipt until one exists or the window closes. Null means none inside the window: the
+ * transaction may still mine, which is never the same answer as a revert. Read errors are not answers
+ * either; polling continues through them. Without a set `pollMs`, it polls every 500 ms for the first
+ * 15 s, where a relayed transaction usually lands (Polygon makes a block about every 2 s), then every 2 s.
+ */
+export async function waitForReceipt<Chain extends number>(
+  reader: ChainReader<Chain>,
+  chainId: Chain,
+  txHash: string,
+  opts: WaitOptions = {},
+): Promise<TxReceipt | null> {
+  const timeoutMs = opts.timeoutMs ?? 120_000;
+  const pollMs = (elapsedMs: number) => Math.max(opts.pollMs ?? (elapsedMs < 15_000 ? 500 : 2_000), 10);
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => defaultSleep(ms, opts.signal));
+  const started = now();
+  for (;;) {
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    try {
+      const receipt = await reader.receipt(chainId, txHash, opts.signal);
+      if (receipt) return receipt;
+    } catch (e) {
+      if ((e as { name?: string } | null)?.name === "AbortError") throw e;
+    }
+    const elapsedMs = now() - started;
+    if (elapsedMs >= timeoutMs) return null;
+    await sleep(pollMs(elapsedMs));
+  }
 }
 
-/** Tests, stories and hosts with their own RPC install a reader here. */
-export function setShopChainReader(reader: ChainReader | null): void {
-  shared = reader;
+
+let documentReader: ChainReader | null = null;
+
+/** One read transport per document, with each host supplying its own default factory. */
+export function getDocumentShopChainReader<Chain extends number>(create: () => ChainReader<Chain>): ChainReader<Chain> {
+  return (documentReader ??= create());
+}
+
+export function setDocumentShopChainReader(reader: ChainReader | null): void {
+  documentReader = reader;
 }

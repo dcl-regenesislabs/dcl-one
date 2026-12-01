@@ -3,7 +3,7 @@
 // exact MANA amounts, the outage explanation for a route whose index has not caught up, the wrong-network
 // notice (switching only on the owner's click), and the progress of a wallet write.
 
-import accessibility from "@/features/shop/ShopAccessibility.module.css";
+import accessibility from "../../ShopAccessibility.module.css";
 
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query";
 import { useContext, useMemo, useState, type ReactNode } from "react";

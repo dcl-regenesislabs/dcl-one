@@ -2,26 +2,26 @@
 //       "Cart: N Items" + Fitting Room, the Purchase Summary card, the "Goes with your cart" / "You might also
 //       like" rails); supersedes v2 ui3/src/marketplace/pages/MkCheckout.tsx and the cart/checkout pages of
 //       sites (marketplace.cart.tsx, marketplace.checkout.tsx)
-import accessibility from "@/features/shop/ShopAccessibility.module.css";
+import accessibility from "../ShopAccessibility.module.css";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 import { Button, useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
-import Rail from "@/features/shop/discovery/components/Rail";
-import SuggestedForYouRow, { RAIL_SIZE as CART_RAIL_SIZE, useSuggestedForYou } from "@/features/shop/discovery/components/SuggestedForYouRow";
+import Rail from "../discovery/components/Rail";
+import SuggestedForYouRow, { RAIL_SIZE as CART_RAIL_SIZE, useSuggestedForYou } from "../discovery/components/SuggestedForYouRow";
 import { fetchCatalogByIds, fetchListings } from "@shop/discovery/api";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 
 import FittingRoom from "../detail/components/FittingRoom";
-import { clearTopUpHandoffs } from "@ui/shop/credits/returns";
+import { clearTopUpHandoffs } from "../credits/returns";
 import { saveReceipt, type SuccessNavState } from "../history/receipt";
 import { creditsCeil, creditsFloor, type ManaWei } from "@shop/model/money";
 import { manaChainOf } from "@shop/payment/rule";
 import { SHOP_BASE } from "@shop/route-aliases";
 import type { GuidanceRevalidation } from "@ui/shop/wallet/ManaGuidance";
-import { settlementChainId } from "@ui/shop/checkout/chain/config";
+import { settlementChainId } from "@/data/lib/shop/checkout/chain/config";
 import AuthorizeStep from "@ui/shop/checkout/components/AuthorizeStep";
 import CartCheckoutModal, { type CartCheckoutPhase, type CheckoutLine } from "@ui/shop/checkout/components/CartCheckoutModal";
 import CartLineRow from "@ui/shop/checkout/components/CartLineRow";

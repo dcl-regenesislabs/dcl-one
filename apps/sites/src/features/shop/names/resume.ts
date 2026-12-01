@@ -3,7 +3,7 @@
 // before sending the buyer to buy credits; the credits page reads it on return and re-opens the NAMEs
 // page on it. The NAME alone, never its price: the page re-quotes and re-checks availability.
 
-import { clearTopUpHandoffs } from "@ui/shop/credits/returns";
+import { clearTopUpHandoffs } from "../credits/returns";
 
 export const RESUME_NAME_KEY = "dcl_shop_resume_name";
 

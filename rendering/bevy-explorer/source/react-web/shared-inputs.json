@@ -1423,6 +1423,10 @@
           "kind": "regular"
         },
         {
+          "name": "payment.ts",
+          "kind": "regular"
+        },
+        {
           "name": "purchase.ts",
           "kind": "regular"
         },
@@ -1436,6 +1440,35 @@
         },
         {
           "name": "wire.ts",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/shop/payment",
+      "entries": [
+        {
+          "name": "copy.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "fixtures.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "present.test.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "present.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "presentation.ts",
+          "kind": "regular"
+        },
+        {
+          "name": "rule.ts",
           "kind": "regular"
         }
       ]
@@ -6411,6 +6444,14 @@
           "kind": "regular"
         },
         {
+          "name": "ShopManaGuidance.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopManaGuidance.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopManaMark.test.tsx",
           "kind": "regular"
         },
@@ -6479,11 +6520,27 @@
           "kind": "regular"
         },
         {
+          "name": "ShopPaymentChoice.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopPaymentChoice.tsx",
+          "kind": "regular"
+        },
+        {
           "name": "ShopPaymentCtas.module.css",
           "kind": "regular"
         },
         {
           "name": "ShopPaymentCtas.tsx",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopPaymentMethodStep.module.css",
+          "kind": "regular"
+        },
+        {
+          "name": "ShopPaymentMethodStep.tsx",
           "kind": "regular"
         },
         {
@@ -6713,6 +6770,51 @@
         },
         {
           "name": "stop.svg",
+          "kind": "regular"
+        }
+      ]
+    },
+    {
+      "path": "library/ui/apps/shop/assets/modal",
+      "entries": [
+        {
+          "name": "balance-credit-small.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "credits-coin.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "illustration-credits.png",
+          "kind": "regular"
+        },
+        {
+          "name": "illustration-error.png",
+          "kind": "regular"
+        },
+        {
+          "name": "illustration-sign.png",
+          "kind": "regular"
+        },
+        {
+          "name": "illustration-success.png",
+          "kind": "regular"
+        },
+        {
+          "name": "payment-check.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "payment-credits-coin.webp",
+          "kind": "regular"
+        },
+        {
+          "name": "price-credit.svg",
+          "kind": "regular"
+        },
+        {
+          "name": "smart-bolt.svg",
           "kind": "regular"
         }
       ]
@@ -11078,6 +11180,10 @@
           "kind": "regular"
         },
         {
+          "name": "shop-chain-config.ts",
+          "kind": "regular"
+        },
+        {
           "name": "shop-chain-env.ts",
           "kind": "regular"
         },
@@ -12733,6 +12839,18 @@
     {
       "path": "library/shop/model/money.ts",
       "sha256": "cb6c1a3962b072dd8fcf73832e3afbfe0cc206bb81ae5616bbabc2f845a3a4c0"
+    },
+    {
+      "path": "library/shop/model/payment.ts",
+      "sha256": "f954345d079e2adbe2ba2edd39fee2efcdf89c65f11fdcb8c8767eeb6da57070"
+    },
+    {
+      "path": "library/shop/payment/copy.ts",
+      "sha256": "20534e1d5dec1c461b91734ea89fe98afbcfbf612d009f84b0007fef38df391f"
+    },
+    {
+      "path": "library/shop/payment/presentation.ts",
+      "sha256": "c03a5aa0302924b474497e9623365fa255666a5b4dcded375d3dfe9a39daa5ea"
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
@@ -16576,7 +16694,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCataloguePrice.module.css",
-      "sha256": "d47fcb29d3551c1adf6ec00f85bcf08d59251d020c392cfab21627385dda1ac3"
+      "sha256": "7ee5592e7f7941221a75af463da6af77a4affd512ca5b909cdc16d2d0445d9f7"
     },
     {
       "path": "library/ui/apps/shop/ShopCataloguePrice.tsx",
@@ -16600,7 +16718,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopCollection.module.css",
-      "sha256": "c920067bb74fa582b738f35fa0ab1230cd97df434a5c4cc87af0520bea8e54ac"
+      "sha256": "7f2edf1a6410f69aa645e00611819ff2df13c67341ad1b830f99d8cb5f73eddd"
     },
     {
       "path": "library/ui/apps/shop/ShopCollection.tsx",
@@ -16648,7 +16766,7 @@
     },
     {
       "path": "library/ui/apps/shop/ShopFlowBanner.module.css",
-      "sha256": "81b0476fdcaacded62c75284e1e989d1d995778798ec61b8ac35f7e804efdaa2"
+      "sha256": "193bb5699de4fbe7da61e942d8332ec58f764e08ece4c9d9d19e0b59060c9fa7"
     },
     {
       "path": "library/ui/apps/shop/ShopFlowBanner.tsx",
@@ -16707,6 +16825,14 @@
       "sha256": "c9f3145a933dc86ff3abeb9eabf03ab8d580e0a1d227e049ee406d350fe6b0ad"
     },
     {
+      "path": "library/ui/apps/shop/ShopManaGuidance.module.css",
+      "sha256": "5203462629a084b993ab24a0d30cb10fbed593264705fcbdb3fc401e89ddac57"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "sha256": "39e438f0c6ddd0994c6a20250eb9d8049c7ac0f840217932d87ffa4b8e55eea5"
+    },
+    {
       "path": "library/ui/apps/shop/ShopManaMark.tsx",
       "sha256": "9d46b40cdfe49cce98f4cbcff7f6b0e84a64525e8d067d3df442a697fbf5f275"
     },
@@ -16759,12 +16885,28 @@
       "sha256": "377888776f225aaf29cb6f33fbd11135ffe1e5ee2b2df141fce7e132a10b1126"
     },
     {
+      "path": "library/ui/apps/shop/ShopPaymentChoice.module.css",
+      "sha256": "1c50cf85b87829ed96e7442ade6cae6c8176699b4be0d1dd9b9690ba4a70f577"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "sha256": "f2bbe735351666a00f9fc7e846aa488250c90e720522637f8470708dc75ef6a3"
+    },
+    {
       "path": "library/ui/apps/shop/ShopPaymentCtas.module.css",
       "sha256": "53b996d2da6c8d8cc3c509cd0f26173d325b7547f63666da7d83fbb7f755024a"
     },
     {
       "path": "library/ui/apps/shop/ShopPaymentCtas.tsx",
       "sha256": "4b497bf115ffede646611fc04093b1e78190b4567171380a7253af9cb34fa487"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopPaymentMethodStep.module.css",
+      "sha256": "23077db3bc643e9eb470ca8202671de1f3707f942db097114ed712c2d34cfd97"
+    },
+    {
+      "path": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "sha256": "838a32139874564dad5e81bf6133aefb111a3d57ff820bd0ea0e007ba009646c"
     },
     {
       "path": "library/ui/apps/shop/ShopPropertyCards.module.css",
@@ -16831,6 +16973,10 @@
       "sha256": "f8a832a91396df2ece624bc8c4e0529cc5062000a49dfe070452bf59a6bf6f70"
     },
     {
+      "path": "library/ui/apps/shop/assets/modal/payment-credits-coin.webp",
+      "sha256": "5fa3f47955dd9f710f97f91b6fd767d47ee8ad2b47c3c5b9e289707d5e97ffdf"
+    },
+    {
       "path": "library/ui/apps/shop/assets/names/card/flap-shadow.svg",
       "sha256": "4fe274d0e73ddb599dd4204fdec019ffc3665ddfe52aa77033d508733b675e57"
     },
@@ -16864,7 +17010,7 @@
     },
     {
       "path": "library/ui/apps/shop/index.ts",
-      "sha256": "e6483f8f560f82bcecca5b976602c83318d2eaa6f408baa4ae28bf4d5aecf754"
+      "sha256": "5b28ffb4c067e8bede56c013713fb56360ce49e5974767ef61b7db6d45afc278"
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameArt.module.css",
@@ -16872,7 +17018,7 @@
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameCard.module.css",
-      "sha256": "9fb75e338a9fe0e7ec1ff5a0700bbb9d3fc85dd850e01c55f568f7cce181e378"
+      "sha256": "a214d1e3e1ffc9dae704a9cafc6d575c6d2476a8b1f20b2eaa040df8fce86ff0"
     },
     {
       "path": "library/ui/apps/shop/ui/ShopNameCard.tsx",
@@ -22270,6 +22416,21 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/shop/payment/copy.ts",
+      "to": "library/shop/model/chain.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/shop/payment/copy.ts",
+      "to": "library/shop/model/chain.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/shop/payment/copy.ts",
+      "to": "library/shop/model/chain.ts",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/hud/App.tsx",
       "to": "library/explorer-core/engine/engineRpc.ts",
       "kind": "native:runtime"
@@ -57295,6 +57456,96 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/address.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/address.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/address.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/payment/copy.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/payment/copy.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/shop/payment/copy.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/ui/apps/shop/ShopManaGuidance.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/ui/apps/shop/ShopManaGuidance.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/ui/apps/shop/ShopManaGuidance.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "to": "library/ui/components/Button/Button.tsx",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopManaMark.tsx",
       "to": "library/ui/foundations/icons/general.tsx",
       "kind": "native:runtime"
@@ -57715,6 +57966,81 @@
       "kind": "test:runtime"
     },
     {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/model/chain.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/payment/copy.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/payment/copy.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/shop/payment/copy.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/ui/apps/shop/ShopCurrencyAmount.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/ui/apps/shop/ShopPaymentChoice.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/ui/apps/shop/ShopPaymentChoice.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "to": "library/ui/apps/shop/ShopPaymentChoice.module.css",
+      "kind": "test:runtime"
+    },
+    {
       "from": "library/ui/apps/shop/ShopPaymentCtas.tsx",
       "to": "library/shop/model/chain.ts",
       "kind": "native:runtime"
@@ -57772,6 +58098,126 @@
     {
       "from": "library/ui/apps/shop/ShopPaymentCtas.tsx",
       "to": "library/ui/apps/shop/ShopPaymentCtas.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/checkout/lib/currency.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/discovery/lib/rarity.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/discovery/lib/rarity.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/discovery/lib/rarity.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/shop/model/money.ts",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/ShopManaMark.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/ShopPaymentMethodStep.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/ShopPaymentMethodStep.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/ShopPaymentMethodStep.module.css",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/assets/modal/payment-credits-coin.webp",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/assets/modal/payment-credits-coin.webp",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/apps/shop/assets/modal/payment-credits-coin.webp",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/foundations/icons/general.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/foundations/icons/shop.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/foundations/icons/shop.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "to": "library/ui/foundations/icons/shop.tsx",
       "kind": "test:runtime"
     },
     {
@@ -58406,6 +58852,21 @@
     },
     {
       "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopManaMark.tsx",
       "kind": "native:runtime"
     },
@@ -58511,6 +58972,21 @@
     },
     {
       "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopPaymentCtas.tsx",
       "kind": "native:runtime"
     },
@@ -58522,6 +58998,21 @@
     {
       "from": "library/ui/apps/shop/index.ts",
       "to": "library/ui/apps/shop/ShopPaymentCtas.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/shop/index.ts",
+      "to": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
       "kind": "test:runtime"
     },
     {
@@ -74646,6 +75137,21 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/model/payment.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/payment/copy.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/shop/payment/presentation.ts",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/hud/App.tsx",
       "kind": "type"
     },
@@ -76981,6 +77487,11 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopManaGuidance.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopManaMark.tsx",
       "kind": "type"
     },
@@ -77016,7 +77527,17 @@
     },
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopPaymentChoice.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/ui/apps/shop/ShopPaymentCtas.tsx",
+      "kind": "type"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
+      "to": "library/ui/apps/shop/ShopPaymentMethodStep.tsx",
       "kind": "type"
     },
     {
@@ -84337,6 +84858,21 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
       "to": "library/ui/apps/shop/assets/favorites-empty.svg",
+      "kind": "test:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/modal/payment-credits-coin.webp",
+      "kind": "native:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/modal/payment-credits-coin.webp",
+      "kind": "production:asset"
+    },
+    {
+      "from": "rendering/bevy-explorer/source/react-web/vite.config.ts",
+      "to": "library/ui/apps/shop/assets/modal/payment-credits-coin.webp",
       "kind": "test:asset"
     },
     {

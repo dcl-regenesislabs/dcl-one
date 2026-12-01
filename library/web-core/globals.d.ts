@@ -35,6 +35,13 @@ interface ImportMeta {
     readonly VITE_SHOP_CMS_ADMIN_ENTRY?: string;
     readonly VITE_SHOP_API_MODE?: string;
     readonly VITE_SHOP_CHAIN_ID?: string;
+    readonly VITE_SHOP_RPC_POLYGON?: string;
+    readonly VITE_SHOP_RPC_ETHEREUM?: string;
+    readonly VITE_SHOP_RPC_AMOY?: string;
+    readonly VITE_SHOP_RPC_SEPOLIA?: string;
+    readonly VITE_SHOP_CREDITS_MANAGER?: string;
+    readonly VITE_SHOP_RELAYER_URL?: string;
+    readonly VITE_SHOP_GASLESS?: string;
     readonly VITE_SHOP_ETHEREUM_CHAIN_ID?: string;
     readonly VITE_SITE_URL?: string;
   };

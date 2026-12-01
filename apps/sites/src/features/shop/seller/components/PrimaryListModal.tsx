@@ -17,7 +17,7 @@ import { useShopProvider, useWalletBlock, useWrite, WriteStatus } from "../../ma
 import { createPrimaryUsdPeggedListing, ensureMinter } from "@ui/shop/market/lib/trades";
 import type { PublishableItem } from "@shop/market/collections";
 import { postListingWithRetry } from "../lib/import";
-import { settlementChainId } from "@ui/shop/checkout/chain/config";
+import { settlementChainId } from "@/data/lib/shop/checkout/chain/config";
 
 const SIX_MONTHS_MS = 1000 * 60 * 60 * 24 * 182;
 

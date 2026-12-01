@@ -1,0 +1,92 @@
+@layer dcl.components {
+  .root {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .legend {
+    padding: 0;
+    margin-bottom: 4px;
+    color: var(--dcl-transparencies-white-60);
+    font-size: 12px;
+  }
+
+  .option {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--dcl-neutrals-white) 8%, transparent);
+    border-radius: 10px;
+    cursor: pointer;
+  }
+
+  .option[data-selected] {
+    border-color: var(--dcl-brand-ruby);
+    background: color-mix(in srgb, var(--dcl-neutrals-white) 6%, transparent);
+  }
+
+  .option input {
+    accent-color: var(--dcl-brand-ruby);
+  }
+
+  .note,
+  .mixed {
+    grid-column: 2 / -1;
+    color: color-mix(in srgb, var(--dcl-neutrals-white) 70%, transparent);
+    font-size: 12px;
+  }
+
+  .option[data-state='topUpRequired'] .note,
+  .option[data-state='unavailable'] .note {
+    color: var(--dcl-feedback-warning);
+  }
+
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+  }
+
+  .tag {
+    padding: 2px 8px;
+    border-radius: var(--dcl-radius-full);
+    background: color-mix(in srgb, var(--dcl-neutrals-white) 8%, transparent);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .why {
+    margin: 0;
+    color: color-mix(in srgb, var(--dcl-neutrals-white) 70%, transparent);
+    font-size: 12px;
+  }
+
+  .manaOnly .note {
+    margin: 0;
+  }
+
+  .na {
+    color: var(--dcl-transparencies-white-60);
+    font-size: 13px;
+  }
+
+  .retry {
+    justify-self: start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dcl-text-link);
+    font: inherit;
+    font-size: 12px;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+}

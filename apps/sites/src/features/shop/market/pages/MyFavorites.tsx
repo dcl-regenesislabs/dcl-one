@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from "react-router";
 
 import { Button, ShopFavoriteLists, ShopFavoritesView, ShopSavedItems } from "@dcl/one-ui";
-import SuggestedForYouRow from "@/features/shop/discovery/components/SuggestedForYouRow";
+import SuggestedForYouRow from "../../discovery/components/SuggestedForYouRow";
 import { useSeo } from "../../discovery/catalogue-document";
 import { shopPath } from "@shop/route-pages";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";

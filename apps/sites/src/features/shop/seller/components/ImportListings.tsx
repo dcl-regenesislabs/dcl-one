@@ -5,7 +5,7 @@
 // the listing-import restriction). Items import one at a time, each telling which wallet prompt or wait
 // it is in; a failure after the old listing came down says the item is now unlisted.
 
-import accessibility from "@/features/shop/ShopAccessibility.module.css";
+import accessibility from "../../ShopAccessibility.module.css";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";

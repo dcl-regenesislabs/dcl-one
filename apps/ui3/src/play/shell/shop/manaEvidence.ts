@@ -30,7 +30,7 @@
 import { decodeAbiParameters, decodeEventLog, keccak256, parseAbiItem, type Hex } from 'viem'
 import type { ChainId } from '@shop/model/chain'
 import { readMetaTxNonce } from '../../../shop/checkout/chain/metatx'
-import { rpcUrl } from '@web-core/shop-rpc'
+import { rpcUrl } from '../../../shop/checkout/chain/config'
 import type { ChainReader, TxReceipt } from '../../../shop/checkout/chain/rpc'
 import type { MetaTxStyle } from '../../../shop/checkout/chain/contracts'
 import type { ManaAttemptRecord } from './manaPurchase'

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { marketplaceOn } from "../market/testing-flags";
 import { CHAIN } from "@shop/model/chain";
 import { BOOK } from "@shop/payment/fixtures";
-import { requireContracts } from "@ui/shop/checkout/chain/contracts";
+import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
 import { relayedApproval } from "@ui/shop/checkout/fakes";
 import { createDemo, DemoShell, type DemoScenario } from "@ui/shop/checkout/demo";
 import SettingsPage from "./SettingsPage";

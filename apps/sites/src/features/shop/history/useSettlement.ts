@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { useShopServices } from "../checkout/services";
-import { defaultSleep, waitForReceipt } from "@ui/shop/checkout/chain/rpc";
+import { defaultSleep, waitForReceipt } from "@/data/lib/shop/checkout/chain/rpc";
 import { fetchOwnsItem } from "@shop/market/activityReads";
 
 export type Settlement = "pending" | "indexing" | "confirmed" | "failed" | "timed-out";

@@ -8,7 +8,7 @@ import { ShopBuyStatus, type ShopBuyStatusState as BuyStatus } from "@dcl/one-ui
 import { CHAIN } from "@shop/model/chain";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import { explorerTxUrl } from "@shop/checkout/chain/explorer";
-import { settlementChainId } from "@ui/shop/checkout/chain/config";
+import { settlementChainId } from "@/data/lib/shop/checkout/chain/config";
 import { SHOP_QUERY_KEYS } from "@shop/checkout/lib/after-purchase";
 import { fetchAssetDisplay } from "@shop/checkout/lib/api";
 import { showsWalletConfirmations } from "@shop/checkout/lib/wallet-kind";

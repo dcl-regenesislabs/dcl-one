@@ -22,7 +22,7 @@ import { ORDER_NOT_FOUND, pollCreditGrantReal } from "@ui/shop/credits/payments-
 import { parseSseChunk } from "./program";
 import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
 import { stashNameResume } from "../names/resume";
-import { bindBuyNowTopUp, bindTopUpReturn, clearTopUpHandoffs, dropBuyNowTopUp, keepHandoffsOf, stashBuyNowTopUp, stashTopUpReturn, takeBuyNowReturn, takeTopUpReturn } from "@ui/shop/credits/returns";
+import { bindBuyNowTopUp, bindTopUpReturn, clearTopUpHandoffs, dropBuyNowTopUp, keepHandoffsOf, stashBuyNowTopUp, stashTopUpReturn, takeBuyNowReturn, takeTopUpReturn } from "./returns";
 
 afterEach(() => vi.unstubAllGlobals());
 

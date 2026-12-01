@@ -3,10 +3,13 @@
 // defined `.shop-pay`, the detail page's price panel, which then lost its spacing whenever Buy now's dialog (or a visit
 // to the cart) loaded it. New styles are CSS Modules (docs/ui-standards.md), which cannot collide; these two legacy
 // sheets are the pair that did.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, test } from "vitest";
 
-import paymentChoiceCss from "./paymentchoice.css?raw";
 import paymentPanelCss from "../../detail/components/paymentpanel.css?raw";
+
+const paymentChoiceCss = readFileSync(resolve(__dirname, "../../../../../../library/ui/apps/shop/ShopPaymentChoice.module.css"), "utf8");
 
 const classes = (css: string): Set<string> => new Set([...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]!));
 

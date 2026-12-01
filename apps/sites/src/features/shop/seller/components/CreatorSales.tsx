@@ -27,7 +27,7 @@ import {
   type SaleInputProblem,
 } from "../lib/coupons";
 import type { SaleableCollection } from "@shop/market/saleableCollections";
-import { settlementChainId } from "@ui/shop/checkout/chain/config";
+import { settlementChainId } from "@/data/lib/shop/checkout/chain/config";
 
 const DAY = 86_400_000;
 const PRESETS = [10, 20, 30, 50];

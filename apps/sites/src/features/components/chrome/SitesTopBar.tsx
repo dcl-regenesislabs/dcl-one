@@ -34,7 +34,7 @@ import { shopChainEnvironment } from "@web-core/shop-chain-env";
 import { manaWeiToNumber } from "@shop/checkout/lib/mana-format";
 import { useQuery } from "@tanstack/react-query";
 import { manaBalanceQuery } from "@shop/credits/mana-balance-query";
-import { shopChainReader, type ChainReader } from "@web-core/shop-rpc";
+import { shopChainReader, type ChainReader } from "@/data/lib/shop/checkout/chain/rpc";
 import { useWalletAccount, useWalletChain } from "@dcl/one-ui/apps/shop/wallet-account";
 import type { Eip1193Provider } from "@web-core/auth/eip1193";
 import {

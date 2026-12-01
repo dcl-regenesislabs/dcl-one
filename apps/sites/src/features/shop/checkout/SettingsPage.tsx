@@ -8,7 +8,7 @@
 //       shop@2d3bf62:app/src/App.tsx MarketplaceSettingsRedirect (/authorizations sends here);
 //       shop@94584a5c:app/src/lib/authorizations.ts.
 //       Marketplace UI: Apache-2.0, Copyright 2020 Metaverse Holdings Ltd. /shop/authorizations aliases here.
-import accessibility from "@/features/shop/ShopAccessibility.module.css";
+import accessibility from "../ShopAccessibility.module.css";
 
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -20,8 +20,8 @@ import { CHAIN, chainLabel, type ChainId } from "@shop/model/chain";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { MarketSignIn } from "../seller/pages/SellerSignIn";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { ethereumChainId, settlementChainId } from "@ui/shop/checkout/chain/config";
-import { chainContracts, replacedCreditsManager } from "@ui/shop/checkout/chain/contracts";
+import { ethereumChainId, settlementChainId } from "@/data/lib/shop/checkout/chain/config";
+import { chainContracts, replacedCreditsManager } from "@/data/lib/shop/checkout/chain/contracts";
 import {
   AuthorizationKind,
   getAuthorizationStatus,

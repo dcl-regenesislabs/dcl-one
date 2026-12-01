@@ -10,7 +10,7 @@
     font-weight: 600;
     font-size: 18px;
     line-height: 1.2;
-    color: var(--ui-text, var(--text, var(--dcl-text-primary)));
+    color: var(--ui-text, var(--dcl-text-primary));
     white-space: nowrap;
     min-width: 0;
   }
@@ -48,7 +48,7 @@
     color: var(--ui-muted, var(--dcl-text-secondary));
   }
   .price[data-kind='credits-unavailable'] {
-    color: var(--warning, var(--dcl-feedback-warning));
+    color: var(--dcl-feedback-warning);
     font-size: 13px;
     align-items: center;
   }

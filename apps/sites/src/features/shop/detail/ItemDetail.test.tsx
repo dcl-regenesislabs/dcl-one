@@ -14,7 +14,7 @@ import { createShopClient, type ShopClient } from "@ui/shop/api";
 import { BOOK } from "@shop/payment/fixtures";
 import { fixtureOfferSource, type OfferScenario } from "@ui/shop/detail/fixtures";
 import { ItemDetailRoute } from "./ItemDetail";
-import { bindBuyNowTopUp, stashBuyNowTopUp, takeBuyNowReturn } from "@ui/shop/credits/returns";
+import { bindBuyNowTopUp, stashBuyNowTopUp, takeBuyNowReturn } from "../credits/returns";
 import { Route, Routes } from "react-router";
 import { decodeFunctionData, type Hex } from "viem";
 import { ERC20_ABI, LEGACY_MARKETPLACE, LEGACY_MARKETPLACE_ABI, manaToken } from "@shop/market/lib/contracts";
@@ -22,8 +22,8 @@ import { fakeChain, fakeWallet } from "@ui/shop/market/testing";
 import { marketplaceOn } from "../market/testing-flags";
 import type { EvmAddress } from "@shop/model/address";
 import { CHAIN } from "@shop/model/chain";
-import { requireContracts } from "@ui/shop/checkout/chain/contracts";
-import { setShopChainReader } from "@ui/shop/checkout/chain/rpc";
+import { requireContracts } from "@/data/lib/shop/checkout/chain/contracts";
+import { setShopChainReader } from "@/data/lib/shop/checkout/chain/rpc";
 import { createFakeChain } from "@ui/shop/checkout/fakes";
 
 beforeEach(() => {

@@ -6,7 +6,7 @@ import type { OfferSource } from "../../../shop/checkout/offer-source";
 import type { OfferFetcher } from "../../../shop/cart/revalidate";
 import type { CartStore } from "../../../shop/cart/store";
 import { liveResolvers, type SettlementResolvers, type ReceiptWaitOptions } from "../../../shop/checkout/settlement-resolvers";
-import { shopChainReader, type ChainReader } from "../../../web-core/shop-rpc";
+import type { ChainReader } from "../../../web-core/shop-rpc";
 import { pageLocks } from "../../../web-core/web-lock";
 import { shopCart } from "./wallet-account";
 
@@ -40,11 +40,11 @@ export type ShopServices = {
 
 const Ctx = createContext<Partial<ShopServices>>({});
 
-function defaults(partial: Partial<ShopServices>, getClient: () => ShopClient): ShopServices {
+function defaults(partial: Partial<ShopServices>, getClient: () => ShopClient, getReader: () => ChainReader): ShopServices {
   const client = partial.client ?? getClient();
   return {
     client,
-    reader: partial.reader ?? shopChainReader(),
+    reader: partial.reader ?? getReader(),
     cart: partial.cart ?? shopCart,
     fetchOffers: partial.fetchOffers,
     offerSource: partial.offerSource,
@@ -74,9 +74,9 @@ export function ShopServicesProvider({ value, children }: { value: Partial<ShopS
   return <Ctx.Provider value={merged}>{children}</Ctx.Provider>;
 }
 
-export function useCheckoutServices(getClient: () => ShopClient): ShopServices {
+export function useCheckoutServices(getClient: () => ShopClient, getReader: () => ChainReader): ShopServices {
   const partial = useContext(Ctx);
-  return useMemo(() => defaults(partial, getClient), [partial, getClient]);
+  return useMemo(() => defaults(partial, getClient, getReader), [partial, getClient, getReader]);
 }
 
 /** Use the host's query client, or scope a private client to this standalone mount. */

@@ -11,7 +11,7 @@ import type { ShopWalletHost } from "@dcl/one-ui/apps/shop/session";
 import CreditsPage from "./CreditsPage";
 import { ORDER_NOT_FOUND } from "@ui/shop/credits/payments-stripe";
 import { RESUME_CART_KEY } from "@ui/shop/checkout/purchase/cart";
-import { bindBuyNowTopUp, bindTopUpReturn, stashBuyNowTopUp, stashTopUpReturn, takeTopUpReturn } from "@ui/shop/credits/returns";
+import { bindBuyNowTopUp, bindTopUpReturn, stashBuyNowTopUp, stashTopUpReturn, takeTopUpReturn } from "./returns";
 
 afterEach(() => sessionStorage.clear());
 

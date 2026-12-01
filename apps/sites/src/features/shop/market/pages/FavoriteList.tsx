@@ -4,7 +4,7 @@
 //       webapp/src/modules/translation/locales/en.json (list_page.*)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
-import accessibility from "@/features/shop/ShopAccessibility.module.css";
+import accessibility from "../../ShopAccessibility.module.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { catalogClient, catalogRow, PRIMARY_WEARABLE, ShopHarness } from "@ui/shop/discovery/fixtures";
 import { cartInputFor } from "@ui/shop/discovery/components/AssetCard";
-import { RAIL_SIZE, useSuggestedForYou } from "./SuggestedForYouRow";
+import SuggestedForYouRow, { RAIL_SIZE, useSuggestedForYou } from "./SuggestedForYouRow";
 import { toCatalogItem } from "@shop/discovery/lib/catalogItem";
 
 const ON = { "dapps-shop-suggested-for-you": true };
@@ -71,5 +71,29 @@ describe("useSuggestedForYou on the item page", () => {
     const { reads } = mount(next);
     await settle();
     expect(reads().map((u) => u.searchParams.get("seeds"))).toEqual([pageKey]);
+  });
+});
+
+describe("Suggested for you behind its flag", () => {
+  function row(remoteFlags?: Record<string, boolean>) {
+    const client = catalogClient();
+    render(
+      <ShopHarness session="web3" client={client} remoteFlags={remoteFlags}>
+        <SuggestedForYouRow />
+      </ShopHarness>,
+    );
+    return client;
+  }
+  const askedForSuggestions = (client: ReturnType<typeof catalogClient>) => client.calls.some((c) => c.url.includes("suggested"));
+
+  it("asks for nothing while the flag is absent, as in production today", async () => {
+    const client = row();
+    await settle();
+    expect(askedForSuggestions(client)).toBe(false);
+  });
+
+  it("asks for suggestions when the flag is on", async () => {
+    const client = row(ON);
+    await waitFor(() => expect(askedForSuggestions(client)).toBe(true));
   });
 });

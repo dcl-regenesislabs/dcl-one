@@ -23,14 +23,17 @@
 //! colour weighted by alpha (`avatar::picture::downscale`). The PNG has straight alpha, as the
 //! format specifies: a partially transparent pixel at an edge takes the colour of the opaque
 //! pixels beside it, so it composites on any background without a dark fringe. The bloom of a
-//! bright wearable (the glasses of `p4` in the reference set) is kept where it falls on
-//! the avatar; where it falls outside the silhouette the render's alpha is 0, so it is not in
-//! the picture.
+//! bright wearable (white glasses frames, say) is kept where it falls on the avatar; where it
+//! falls outside the silhouette the render's alpha is 0, so it is not in the picture.
 //!
 //! Framing, as production's pictures have it: both cameras are orthographic, on the
 //! avatar's front. The head camera is level at y = 1.70, 1.25 m away, and sees `faceZoom`
 //! metres vertically. The body camera sits at (0, 1.25, -3.5), pitched 5 degrees down, and
 //! sees 2.5 m vertically. The width follows the picture's aspect.
+//!
+//! Pose, as production's pictures have it: the avatar stands still, feet level, in the first
+//! frame of a standing idle clip (`avatar::animate::FrozenPose`), so two runs of one payload
+//! frame the same silhouette. The in-world idle shifts its weight to one leg and is not used.
 //!
 //! Lighting is the Backpack preview's, not the photo booth's: no directional or spot
 //! light, no sky, no fog; the cameras carry the flat ambient light the Backpack's
@@ -38,11 +41,18 @@
 //! `AmbientLight`) and the texture camera's own tonemapping and grading. The toon shader
 //! then draws the body in its base colour, flat, with a faint rim light and a shade only
 //! on surfaces turning down and away from the camera; the eyes, eyebrows and mouth take
-//! the shader's fixed facial ambient (see `toon.wgsl`). The realm defaults to `DCL_PEER_BASE`, else `baseUrl` without its
-//! `/content`; the content server (where wearables resolve) defaults to that same
-//! root, not the realm's advertised public URL, so a node renders from itself even
-//! behind a proxy. Exits 0 once every file is written, 1 when the avatars never
-//! finish loading within `--max-frames`, 2 on bad arguments.
+//! the shader's fixed facial ambient (see `toon.wgsl`).
+//!
+//! The realm defaults to `DCL_PEER_BASE`, else `baseUrl` without its `/content`; the content
+//! server (where wearables resolve) defaults to that same root, not the realm's advertised
+//! public URL, so a node renders from itself even behind a proxy.
+//!
+//! The pictures are taken `--settle-frames` frames after the first frame at which every
+//! avatar is built and every texture of its materials has loaded. `--max-frames` caps the
+//! whole wait. Exits 0 once every file is written; 1 when the avatars never finish loading
+//! within `--max-frames`, when a texture of an avatar failed to load (at once, with no file
+//! written: the engine would draw that material without it) or when the standing idle clip is
+//! missing; 2 on bad arguments.
 
 use common::sync::MutexExt;
 use std::{
@@ -446,6 +456,8 @@ fn drive_capture(
     jobs: Res<Jobs>,
     frame: Res<FrameCount>,
     processed: Query<(), With<AvatarProcessed>>,
+    booths: Res<Booths>,
+    textures: avatar::avatar_texture::AvatarTextures,
     mut exit: EventWriter<AppExit>,
 ) {
     let expected: usize = jobs.jobs.iter().map(|job| job.shots.len()).sum();
@@ -483,6 +495,31 @@ fn drive_capture(
     }
 
     if processed.iter().count() < jobs.jobs.len() {
+        state.ready_at = None;
+        return;
+    }
+
+    // a built avatar's textures load apart from its models: the picture waits for them, and a
+    // texture that failed makes the run fail, since the engine draws that material without it
+    let mut failed = false;
+    let mut loading = false;
+    for (job, booth) in jobs.jobs.iter().zip(&booths._live) {
+        let loads = textures.loads(*booth.avatar);
+        if !loads.failed.is_empty() {
+            eprintln!(
+                "avatar_render: {}: textures failed to load: {}",
+                job.entity,
+                loads.failed.join(", ")
+            );
+            failed = true;
+        }
+        loading |= loads.loading > 0;
+    }
+    if failed {
+        exit.write(AppExit::from_code(1));
+        return;
+    }
+    if loading {
         state.ready_at = None;
         return;
     }

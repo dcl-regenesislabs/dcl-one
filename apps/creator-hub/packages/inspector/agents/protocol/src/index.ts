@@ -297,6 +297,7 @@ export type PageToScene =
   // scratch so anything that moved (a walking NPC) returns to start. Freeze is
   // re-asserted by the inspector afterwards (a fresh scene starts running).
   | { kind: 'reset-scene' }
+  | { kind: 'reload-scene' }
   // The fly-camera movement keys currently held on the HOST. While the editor
   // camera is free, the inspector swallows WASD / Space / E / Q on the engine window
   // (so the same keys can't also walk the engine's avatar — the engine never sees

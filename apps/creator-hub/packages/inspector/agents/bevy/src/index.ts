@@ -144,8 +144,8 @@ export function main(): void {
       return;
     }
     // Stop/reset: restart the inspected scene to its initial state (toolbar Stop).
-    if (msg.kind === 'reset-scene') {
-      void resetScene();
+    if (msg.kind === 'reset-scene' || msg.kind === 'reload-scene') {
+      void resetScene(msg.kind);
       return;
     }
     // Fly-camera keys held on the host, which swallows them on the engine window
@@ -403,7 +403,7 @@ async function pinSkyboxTime(): Promise<void> {
  * we must re-freeze to land paused (the editor default). Re-pin + re-freeze here,
  * with retries since the new scene entity takes a beat to resolve after reload.
  */
-async function resetScene(): Promise<void> {
+async function resetScene(kind: 'reset-scene' | 'reload-scene'): Promise<void> {
   const api = getBevyApi();
   if (!api || !pinnedSceneHash) return;
   const hash = pinnedSceneHash;
@@ -424,7 +424,7 @@ async function resetScene(): Promise<void> {
   // up stuck inside terrain — from which "play as player" is unusable. Teleport it
   // back to the default spawn (world coords) so Stop always lands the player at a
   // valid start. Best-effort: no spawn known / command fails → just skip.
-  await teleportPlayerToSpawn();
+  if (kind === 'reset-scene') await teleportPlayerToSpawn();
   // Re-pin the reloaded scene (its ActiveInspectionScene Entity was invalidated by
   // the reload), retrying until the new instance resolves. With the engine's editor
   // auto-freeze (#1015) the reloaded instance freezes itself the same way the initial

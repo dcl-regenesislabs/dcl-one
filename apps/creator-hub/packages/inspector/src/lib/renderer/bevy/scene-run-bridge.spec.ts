@@ -81,6 +81,20 @@ describe('createSceneRunBridge', () => {
     expect(posted).toEqual([{ to: 'scene', msg: { kind: 'reset-scene' } }]);
   });
 
+  describe('when the scene is hot-reloaded', () => {
+    it('should post reload-scene, so the agent keeps the player where it is', () => {
+      bridge.reload();
+      expect(posted).toEqual([{ to: 'scene', msg: { kind: 'reload-scene' } }]);
+    });
+
+    it('should land stopped, as a reset does', () => {
+      bridge.setRunning(true);
+      bridge.setRunning(false);
+      bridge.reload();
+      expect(bridge.isStopped()).toBe(true);
+    });
+  });
+
   it('should close the channel on disconnect', () => {
     bridge.disconnect();
     expect(closed).toBe(true);

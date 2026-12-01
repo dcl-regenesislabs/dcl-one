@@ -351,6 +351,9 @@ export interface RendererSceneRun {
    * reset completes.
    */
   reset(): Promise<void>;
+  /** Hot-reload: restart the scene and freeze it as `reset` does, with the player kept
+   * where it stands. */
+  reload(): Promise<void>;
 }
 
 /**

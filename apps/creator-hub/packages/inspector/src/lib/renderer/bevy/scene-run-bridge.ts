@@ -38,6 +38,8 @@ export interface SceneRunBridge {
    * initial state (via the engine's scene-scoped `reload`). Fast — no engine
    * reboot. The caller re-asserts freeze afterwards. */
   reset(): void;
+  /** Hot-reload: restart the scene as `reset` does, keeping the player where it is. */
+  reload(): void;
   disconnect(): void;
 }
 
@@ -86,9 +88,9 @@ export function createSceneRunBridge(options: SceneRunBridgeOptions = {}): Scene
     channel.postMessage(envelope);
   };
 
-  const reset = (): void => {
+  const restart = (kind: 'reset-scene' | 'reload-scene'): void => {
     stopped = true;
-    const msg: PageToScene = { kind: 'reset-scene' };
+    const msg: PageToScene = { kind };
     const envelope: BusEnvelope = { to: 'scene', msg };
     channel.postMessage(envelope);
   };
@@ -103,7 +105,8 @@ export function createSceneRunBridge(options: SceneRunBridgeOptions = {}): Scene
     markRunPending: () => {
       stopped = false;
     },
-    reset,
+    reset: () => restart('reset-scene'),
+    reload: () => restart('reload-scene'),
     disconnect: () => {
       if (channel.onmessage) channel.onmessage = null;
       channel.close();

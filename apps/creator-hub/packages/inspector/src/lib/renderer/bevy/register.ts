@@ -534,7 +534,7 @@ export function registerBevyRenderer(): void {
           // whether it was playing BEFORE reset flips it, then re-request Play —
           // reset() defers it (#resetting guard) and applies it on reset-complete.
           const wasRunning = bevy.sceneRun.isRunning();
-          void bevy.sceneRun.reset();
+          void bevy.sceneRun.reload();
           if (wasRunning) bevy.sceneRun.setRunning(true);
         },
       });
@@ -574,7 +574,7 @@ export function registerBevyRenderer(): void {
         // Play is deferred by its #resetting guard and applied on reset-complete.
         if (running && buildReload.takeDeferredReload()) {
           console.info('[bevy] reloading the scene before Play (Script edited while paused)');
-          void bevy.sceneRun.reset();
+          void bevy.sceneRun.reload();
           bevy.sceneRun.setRunning(true);
           return;
         }
@@ -626,7 +626,7 @@ export function registerBevyRenderer(): void {
       // `reload` (fast — NO engine/iframe reboot, unlike a layout change which must
       // reboot to re-read dimensions); a freshly reloaded scene starts running, so
       // re-assert freeze right after.
-      bevy.setSceneResetter(async () => {
+      bevy.setSceneResetter(async player => {
         // Stop reloads regardless, so a reload that was waiting for Play is covered.
         buildReload.takeDeferredReload();
         // Ask the agent to reload+re-pin+re-freeze the scene. BevyRenderer.reset
@@ -651,7 +651,8 @@ export function registerBevyRenderer(): void {
         // reloaded and is momentarily unpinned, so the forward would fail; the
         // reconcile at reset-complete does it once the scene is pinned again.)
         sceneRunBridge.setRunning(false);
-        sceneRunBridge.reset();
+        if (player === 'spawn') sceneRunBridge.reset();
+        else sceneRunBridge.reload();
         // Edits from here until reset-complete are not in the bundle it reloads.
         forwardBridge?.noteReloadStarted();
         // Stopped now, also from a Pause (which kept the avatar shown): hide it in the

@@ -154,7 +154,8 @@ describe('BevyRenderer scene run/freeze', () => {
 
   it('should reset by invoking the resetter and landing on frozen', async () => {
     let resets = 0;
-    renderer.setSceneResetter(async () => {
+    renderer.setSceneResetter(async player => {
+      expect(player).toBe('spawn');
       resets++;
     });
     const seen: boolean[] = [];
@@ -167,6 +168,18 @@ describe('BevyRenderer scene run/freeze', () => {
     expect(resets).toBe(1);
     expect(renderer.sceneRun.isRunning()).toBe(false); // reset lands on frozen
     expect(seen).toEqual([false]); // subscribers told it's frozen again
+  });
+
+  it('should reload by invoking the resetter with the player kept, landing on frozen', async () => {
+    const players: string[] = [];
+    renderer.setSceneResetter(async player => {
+      players.push(player);
+    });
+    renderer.sceneRun.setRunning(true);
+
+    await renderer.sceneRun.reload();
+    expect(players).toEqual(['kept']);
+    expect(renderer.sceneRun.isRunning()).toBe(false);
   });
 
   it('should be a no-op reset when no resetter is wired (conformance path)', async () => {

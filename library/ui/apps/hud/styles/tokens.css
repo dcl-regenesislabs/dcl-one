@@ -81,8 +81,6 @@
   --shop-chip-bg: var(--dcl-transparencies-black-20); /* Transparencies/Black 20: a category chip (what an item hides) */
   --brand-purple: var(--dcl-brand-purple); /* Brand/Purple: a card's thumbnail base, the skeleton's band */
   --brand-purple-dark: var(--dcl-brand-purple-dark); /* Brand/Purple Dark: the skeleton's base */
-  --name-card-base: #604cb0; /* the Shop's NAME card art, under its glows */
-  --name-card-shine: #d3d3d3; /* the Shop's NAME card art's shine border */
 
   /* status */
   --online: #57df41;

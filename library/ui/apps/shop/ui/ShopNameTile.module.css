@@ -3,6 +3,7 @@
    flap, each where the design's Item frame puts it. The mark and the words are placed from the tile's
    centre, the glows and the badge from its corner, the flap by its percentages of the tile. */
 .tile {
+  composes: palette from './ShopNameArt.module.css';
   position: relative;
   display: block;
   flex: none;

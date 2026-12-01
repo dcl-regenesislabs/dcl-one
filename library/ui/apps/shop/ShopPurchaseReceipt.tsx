@@ -14,7 +14,7 @@ const CheckMark = () => (
     <path
       d="M4 9l3.5 3.5L14 5"
       fill="none"
-      stroke="#fff"
+      stroke="var(--dcl-neutrals-white)"
       strokeWidth="2.4"
       strokeLinecap="round"
       strokeLinejoin="round"
@@ -62,7 +62,7 @@ export type ShopPurchaseReceiptProps = {
   onDone: () => void
   launchHref: string
   Link: ComponentType<{ to: string; children: ReactNode; className?: string }>
-  CreatorBadge: ComponentType<{ address: string; prefix?: boolean }>
+  CreatorBadge: ComponentType<{ address: string; prefix?: boolean; textOnly?: boolean }>
 }
 
 export function ShopPurchaseReceipt({
@@ -151,11 +151,11 @@ export function ShopPurchaseReceipt({
         <div className={styles.banner} role="status">
           <span className={styles.bannerCheck} aria-hidden="true">
             <svg viewBox="0 0 60 60" width="60" height="60">
-              <circle cx="30" cy="30" r="30" fill="#34ce77" />
+              <circle cx="30" cy="30" r="30" fill="var(--dcl-feedback-success)" />
               <path
                 d="M18 31l8 8 16-18"
                 fill="none"
-                stroke="#fff"
+                stroke="var(--dcl-neutrals-white)"
                 strokeWidth="4.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -204,7 +204,7 @@ export function ShopPurchaseReceipt({
                   </div>
                   {item.creator ? (
                     <span className={styles.creator}>
-                      <CreatorBadge address={item.creator} prefix />
+                      <CreatorBadge address={item.creator} prefix textOnly />
                     </span>
                   ) : null}
                 </div>

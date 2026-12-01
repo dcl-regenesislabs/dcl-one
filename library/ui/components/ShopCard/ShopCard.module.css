@@ -646,11 +646,14 @@
   }
 }
 
-.favorite {
+.favoriteSlot {
   position: absolute;
   top: 4.75px;
   right: 4.75px;
   z-index: 4;
+}
+.favorite {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -695,8 +698,8 @@
   .favorite:not([data-on]) {
     opacity: 0;
   }
-  article:hover > .favorite,
-  article:has(:focus-visible) > .favorite,
+  .card:hover .favorite,
+  .card:has(:focus-visible) .favorite,
   .favorite:focus-visible {
     opacity: 1;
   }

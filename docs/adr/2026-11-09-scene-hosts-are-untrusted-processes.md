@@ -41,7 +41,7 @@ it is lost, so that its orchestrator restarts the engine and re-adds every scene
   scene's host is ended after the scene's kill grace period.
 - **A per-scene host gets only what it needs.** It starts with an environment filtered to the
   variables it reads, including scene storage paths. On Linux it dies with the engine. The pool keeps
-  warm spares so a new scene does not wait for a process, and it can end a host whose resident
+  warm spares as a best-effort way to reduce process startup waits, and it can end a host whose resident
   memory goes over a cap (`--scene-host-memory-mb`), outside the per-isolate V8 heap limit.
 
 ## Rejected options

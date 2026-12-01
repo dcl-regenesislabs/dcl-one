@@ -24,7 +24,7 @@ enabled; you rarely need to run it by hand.
 | `--base-domain <domain>` | Deployment domain the backend hosts (comms gatekeeper, worlds, ...) are composed from. Defaults to `decentraland.org`; a zone deployment passes `decentraland.zone`. |
 | `--timeout <secs>` | Exit cleanly after N seconds. |
 | `--scene-hosts <shared\|per-scene>` | `shared` (default): one scene host process runs every scene. `per-scene`: each scene runs in its own scene host process, so losing one ends only that scene. |
-| `--scene-host-spares <n>` | `per-scene` only: scene hosts kept started with no scene, so a new scene does not wait for one. Defaults to 1. |
+| `--scene-host-spares <n>` | `per-scene` only: target count for idle scene hosts. The pool makes a best-effort top-up on startup and scene placement. An idle host lost between placements can leave the next scene starting a new process. Defaults to 1. |
 | `--scene-host-memory-mb <n>` | `per-scene` only: a scene host running a scene whose resident memory goes over this many MiB is ended and reported with reason `memory`; idle spares are not capped. Memory is sampled every 2 seconds, so this is not a hard limit. No cap by default. |
 
 `--scene-id`, `--private-key` and `--env` are accepted for hammurabi compatibility and ignored.

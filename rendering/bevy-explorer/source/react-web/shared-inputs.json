@@ -13397,15 +13397,15 @@
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackPage.module.css",
-      "sha256": "100fab8aa12fd6a40b29cf2ab89dad515a2893744675c2ccef81c6122fabc947"
+      "sha256": "1be1775f2f3509561ec51b930f3a41f086283f1483b2d3b7f4832478a2e09f27"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/BackpackPage.tsx",
-      "sha256": "a5c11ea76c06f4173c601f9b3abf416e841cfb96e5a511186b739b1289c6b47a"
+      "sha256": "158fbc21b95f1b4f7893ddd6ff88d9415e9743e7a60121e8c588ac73b76312d3"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/OutfitSlotCard.tsx",
-      "sha256": "5aaecf1e135b10e8b36e36c720e7c1ee4702659a665a7314d2181abd63a1830b"
+      "sha256": "706d29aeda05e630de52117c74b04d5002fc3cb0a508dc85f30c9626340713e7"
     },
     {
       "path": "library/ui/apps/hud/features/backpack/backpackOpener.ts",
@@ -14761,7 +14761,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/browser/saved-outfits.tsx",
-      "sha256": "6c22db1c63baba54f8329cad75b5fd1206a44055b685de7a50bf61fb64895cd0"
+      "sha256": "a4256137a78b3b60019c19611f8de3ea5fce4e66c8902b35d7dd27ff8d95a5ff"
     },
     {
       "path": "library/ui/apps/hud/test/cancelKey.test.ts",
@@ -14901,7 +14901,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/backpackStates.test.tsx",
-      "sha256": "1aaa190e1736d54c868d4300bec551df16ddc98774db01436e4497a5be1fd79c"
+      "sha256": "6e1e0c8dc1c5673b715ffac76bbee39c9070bae218374f0fd848e8773f3adff1"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/bodyShape.test.tsx",
@@ -47337,6 +47337,21 @@
     {
       "from": "library/ui/apps/hud/test/hosted/backpackRules.test.tsx",
       "to": "library/ui/apps/hud/test/harness.tsx",
+      "kind": "test:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackStates.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.module.css",
+      "kind": "native:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackStates.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.module.css",
+      "kind": "production:runtime"
+    },
+    {
+      "from": "library/ui/apps/hud/test/hosted/backpackStates.test.tsx",
+      "to": "library/ui/apps/hud/features/backpack/BackpackPage.module.css",
       "kind": "test:runtime"
     },
     {

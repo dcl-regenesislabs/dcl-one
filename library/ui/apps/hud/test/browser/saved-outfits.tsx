@@ -58,7 +58,7 @@ createRoot(document.getElementById('root')!).render(
                   key={index}
                   index={index}
                   outfit={saved ? OUTFIT : null}
-                  firstEmpty={!saved && column === 0}
+                  firstEmpty={false}
                   equipped={false}
                   loading={false}
                   busy={null}

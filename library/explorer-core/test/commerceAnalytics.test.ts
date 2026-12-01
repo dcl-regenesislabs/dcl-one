@@ -1,7 +1,18 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { listenForShellCommerce, shellCommerceMessage } from '../features/shop/commerceAnalytics'
 import { pending, sessionId } from '../lib/analytics'
-import commerceWire from './commerce-wire.json'
+
+interface CommerceWireCase {
+  event: Parameters<typeof shellCommerceMessage>[1]
+  input: Record<string, unknown>
+  expected: Record<string, unknown>
+}
+
+const commerceWire: CommerceWireCase[] = JSON.parse(readFileSync(resolve(
+  __dirname, '../../../rendering/bevy-explorer/source/crates/analytics/tests/fixtures/commerce-wire.json'
+), 'utf8'))
 
 vi.mock('../lib/shell', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/shell')>(),
@@ -64,7 +75,7 @@ describe('hosted commerce analytics', () => {
     const from = pending().length
     const dispose = listenForShellCommerce(ACCOUNT)
     try {
-      post(shellCommerceMessage(ACCOUNT, event as Parameters<typeof shellCommerceMessage>[1], input))
+      post(shellCommerceMessage(ACCOUNT, event, input))
       const entries = pending().slice(from)
       expect(entries.map((entry) => [entry.event, entry.properties])).toEqual([[event, {
         ...expected,

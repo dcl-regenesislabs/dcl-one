@@ -836,10 +836,6 @@
           "kind": "regular"
         },
         {
-          "name": "commerce-wire.json",
-          "kind": "regular"
-        },
-        {
           "name": "commerceAnalytics.test.ts",
           "kind": "regular"
         },
@@ -11551,12 +11547,8 @@
       "sha256": "f4c584203d049e36917180a532aaaef6501d80dfe6a82d70224045239564d7d0"
     },
     {
-      "path": "library/explorer-core/test/commerce-wire.json",
-      "sha256": "2e4b732a5fa3e5f3c08ae5ede7a1d70c0263a9f8cf7ab9dc87251bcf3f5ab093"
-    },
-    {
       "path": "library/explorer-core/test/commerceAnalytics.test.ts",
-      "sha256": "f2dded872071a31b429203c3861cd58daf7dc68f3fee1600a251d93346f20c27"
+      "sha256": "aa8c46771dc6f5d38a8993b67ab0f0d6120a6e1c5751b3b28830412e5c2c0897"
     },
     {
       "path": "library/explorer-core/test/console.ts",
@@ -19941,21 +19933,6 @@
     {
       "from": "library/explorer-core/test/commerceAnalytics.test.ts",
       "to": "library/explorer-core/lib/analytics.ts",
-      "kind": "test:runtime"
-    },
-    {
-      "from": "library/explorer-core/test/commerceAnalytics.test.ts",
-      "to": "library/explorer-core/test/commerce-wire.json",
-      "kind": "native:runtime"
-    },
-    {
-      "from": "library/explorer-core/test/commerceAnalytics.test.ts",
-      "to": "library/explorer-core/test/commerce-wire.json",
-      "kind": "production:runtime"
-    },
-    {
-      "from": "library/explorer-core/test/commerceAnalytics.test.ts",
-      "to": "library/explorer-core/test/commerce-wire.json",
       "kind": "test:runtime"
     },
     {
@@ -71151,11 +71128,6 @@
     {
       "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
       "to": "library/explorer-core/test/bridgeClient.test.ts",
-      "kind": "type"
-    },
-    {
-      "from": "rendering/bevy-explorer/source/react-web/tsconfig.json",
-      "to": "library/explorer-core/test/commerce-wire.json",
       "kind": "type"
     },
     {

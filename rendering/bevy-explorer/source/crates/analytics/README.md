@@ -133,8 +133,9 @@ Pointer summaries use four pending groups (one per event and outcome) outside th
 queue. They collect only after consent and discard pending samples on a consent, account, session
 or realm change. The timestamp is the first completion in the group. Summaries have realm but
 no parcel attribution. A send can include them once every 30 seconds if there is room after
-ordinary events. Failed sends of summaries alone are best effort. The debug panel shows how many
-groups are pending and the stream sees each summary selected for delivery.
+ordinary events. Failed sends of summaries alone are best effort. Requests completed just before
+a realm or account change can be undercounted when the pending group is dropped. The debug panel
+shows how many groups are pending and the stream sees each summary selected for delivery.
 
 Each summary's `batch_count` is the number of completed requests and `duration` is their mean
 elapsed time in whole milliseconds. Count requests by summing `batch_count`, and use it to

@@ -202,17 +202,21 @@ async fn community_entry<'a, F>(
     mut member: impl FnMut(&'a str) -> F,
 ) -> Result<WorldEntry, String>
 where
-    F: Future<Output = anyhow::Result<bool>>,
+    F: Future<Output = Result<bool, &'static str>>,
 {
-    let mut lookup_failed = false;
+    let mut lookup_failure = None;
     for community in communities {
         match member(community).await {
             Ok(true) => return Ok(WorldEntry::Listed),
             Ok(false) => {}
-            Err(_) => lookup_failed = true,
+            Err(category) => {
+                lookup_failure.get_or_insert(category);
+            }
         }
     }
-    if lookup_failed {
+    // A failed lookup leaves membership unknown even if other communities confirmed absence.
+    if let Some(category) = lookup_failure {
+        warn!(category, "failed to determine world community access");
         Err("couldn't check community access".to_owned())
     } else {
         Ok(WorldEntry::NotListed)
@@ -299,20 +303,33 @@ async fn is_community_member(
     community: &str,
     wallet: &Wallet,
     client: &reqwest::Client,
-) -> anyhow::Result<bool> {
-    let uri = community_membership_uri(&base_domain::service(Service::SocialApi), community)?;
+) -> Result<bool, &'static str> {
+    // Keep diagnostics bounded to a category. The rule and request can contain untrusted values.
+    let uri = community_membership_uri(&base_domain::service(Service::SocialApi), community)
+        .map_err(|_| "invalid_route")?;
     let url = uri.to_string();
-    let headers = sign_service_request("get", &url, wallet, "{}".to_owned()).await?;
+    let headers = sign_service_request("get", &url, wallet, "{}".to_owned())
+        .await
+        .map_err(|_| "signing")?;
     let mut request = client.get(url).timeout(Duration::from_secs(10));
     for (key, value) in headers {
         request = request.header(key, value);
     }
-    let response = request.send().await?;
+    let response = request.send().await.map_err(|_| "transport")?;
     // The social API returns 404 for a community unavailable to this wallet.
     if response.status() == http::StatusCode::NOT_FOUND {
         return Ok(false);
     }
-    let community: Community = response.error_for_status()?.json().await?;
+    let community: Community = response
+        .error_for_status()
+        .map_err(|error| match error.status() {
+            Some(http::StatusCode::UNAUTHORIZED | http::StatusCode::FORBIDDEN) => "authorization",
+            Some(status) if status.is_server_error() => "server_error",
+            _ => "http_status",
+        })?
+        .json()
+        .await
+        .map_err(|_| "invalid_response")?;
     Ok(community.data.role.is_some_and(|role| role != "none"))
 }
 
@@ -422,7 +439,9 @@ mod tests {
         let lookup = |community: &str| {
             std::future::ready(match community {
                 "member" => Ok(true),
-                "unavailable" => Err(anyhow::anyhow!("status 503")),
+                "unavailable" => Err("server_error"),
+                "misconfigured" => Err("invalid_route"),
+                "unauthorized" => Err("authorization"),
                 _ => Ok(false),
             })
         };
@@ -434,6 +453,10 @@ mod tests {
         assert_eq!(entry(&["unavailable", "member"]), Ok(WorldEntry::Listed));
         assert_eq!(
             entry(&["nonmember", "unavailable"]),
+            Err("couldn't check community access".to_owned())
+        );
+        assert_eq!(
+            entry(&["misconfigured", "unauthorized"]),
             Err("couldn't check community access".to_owned())
         );
     }

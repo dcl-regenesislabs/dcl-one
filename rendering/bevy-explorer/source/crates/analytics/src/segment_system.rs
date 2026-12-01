@@ -1121,6 +1121,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_raw_pointer_measurement_does_not_block_the_rest_of_a_batch() {
+        let common = common();
+        let mut metrics = SegmentMetricsEvents::default();
+        metrics.add_event_with_id(
+            SegmentEvent::Runtime(RuntimeAnalytics::SceneEntitiesRetrieved {
+                count: 3,
+                failed_count: 0,
+                elapsed: Duration::from_millis(12),
+                success: true,
+            }),
+            &common,
+            "raw-measurement".into(),
+        );
+        first_move(&mut metrics, &common);
+
+        let batch = batch_items(&mut metrics, Utc::now());
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0]["event"], "First Move In World");
+        assert!(metrics.events.is_empty());
+    }
+
+    #[test]
     fn pointer_diagnostics_keep_counts_without_displacing_ordinary_events() {
         let common = common();
         let mut metrics = SegmentMetricsEvents::default();

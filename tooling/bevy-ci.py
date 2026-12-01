@@ -57,6 +57,8 @@ INPUTS = ('rendering/bevy-explorer/source', PATCHES + '/bevy', 'rendering/bevy-e
 HARNESS_WEB_READS = ('rendering/bevy-explorer/source/deploy/web/engine/perf_stream.js',
                      'rendering/bevy-explorer/source/react-web/src/shell/localGuest.ts',
                      'library/explorer-core/lib/hudAutomation.ts')
+# The HUD and the analytics crate run independent receipt filters against the same vectors.
+COMMERCE_WIRE_FIXTURE = SOURCE + 'crates/analytics/tests/fixtures/commerce-wire.json'
 IMAGES_INPUTS = (
     'flake.*',
     'rendering/bevy-explorer/source/**',
@@ -373,6 +375,8 @@ def select(base, head):
             # The web lane builds and tests these files; the Test Suite runs the harness tests,
             # which read them (the sender the benchmark runner's receiver must accept, the guest's
             # root-key name its reset page keeps, the HUD commands the web driver gives real input).
+            affected = ('web', 'test')
+        elif path == COMMERCE_WIRE_FIXTURE:
             affected = ('web', 'test')
         elif path in shared_paths and not path.startswith(SOURCE):
             # Shared library inputs are web-only; owned source keeps its existing lane rules.

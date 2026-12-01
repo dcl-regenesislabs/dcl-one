@@ -374,7 +374,8 @@ class WorkflowTest(unittest.TestCase):
             block = workflow.split('  ' + event + ':', 1)[1].split('  ' + end + ':', 1)[0]
             patterns = [line.strip()[2:] for line in block.splitlines() if line.strip().startswith('- ')]
             for name in ('tooling/hud_shared_inputs.py', 'tooling/tests/test_hud_shared_inputs.py',
-                         'tooling/tests/hud_manifest_fixture.py', 'tooling/tests/hud_manifest_invalid_cases.json', 'tooling/tests/check_hud_manifest_nix.py'):
+                         'tooling/tests/hud_manifest_fixture.py', 'tooling/tests/hud_manifest_invalid_cases.json',
+                         'tooling/tests/check_hud_manifest_nix.py', ci.COMMERCE_WIRE_FIXTURE):
                 with self.subTest(event=event, path=name):
                     self.assertTrue(any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns))
         self.assertIn("-p 'test_hud_shared_inputs.py' -v", workflow)
@@ -863,6 +864,16 @@ class SelectionTest(unittest.TestCase):
                 selected = ci.select(before, self.commit())
                 self.assertEqual({lane for lane in (*ci.LANES, 'native-matrix', 'scenes')
                                   if selected[lane]}, {'web', 'test'})
+
+    def test_commerce_contract_fixture_only_change_selects_web_and_native_tests(self):
+        path = 'rendering/bevy-explorer/source/crates/analytics/tests/fixtures/commerce-wire.json'
+        self.write(path, '[]\n')
+        before = self.commit()
+        self.write(path, '[{}]\n')
+        after = self.commit()
+        self.assertEqual(self.git('diff', '--name-only', before, after), path)
+        selected = ci.select(before, after)
+        self.assertEqual({lane for lane, enabled in selected.items() if enabled is True}, {'web', 'test'})
 
     def test_the_end_to_end_suite_selects_no_engine_lane(self):
         for name in ('driver/explorer.ts', 'specs/chat.test.ts', 'scenes/core/scene.json', 'README.md'):
@@ -1796,7 +1807,8 @@ class PathListTest(unittest.TestCase):
                 found[path.relative_to(ci.ROOT).as_posix()] = patterns
         artifact, local = load_tool('play-artifact'), load_tool('ci-local')
         found['tooling/bevy-ci.py'] = {*ci.INPUTS, *ci.IMAGES_INPUTS, *ci.TOOLS_INPUTS, *ci.GATEWAY_HUD_INPUTS,
-                                       *ci.HARNESS_WEB_READS, *ci.PROVENANCE_INPUTS, ci.PATCHES, ci.SOURCE,
+                                       *ci.HARNESS_WEB_READS, ci.COMMERCE_WIRE_FIXTURE,
+                                       *ci.PROVENANCE_INPUTS, ci.PATCHES, ci.SOURCE,
                                        *('apps/bevy-explorer/' + name for name in ci.APP_INPUTS)}
         found['tooling/play-artifact.py'] = {*artifact.INPUTS, artifact.SOURCE, artifact.VENDOR,
                                              artifact.PROTO, artifact.HUD, artifact.BINDINGS}

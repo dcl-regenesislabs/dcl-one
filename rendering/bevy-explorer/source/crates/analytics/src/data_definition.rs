@@ -1,6 +1,6 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use common::runtime_analytics::RuntimeAnalytics;
-use serde::Serialize;
+use serde::{ser::Error as _, Serialize};
 use uuid::{Uuid, Variant, Version};
 
 /// The os natively; wasm32-unknown-unknown has no os name (`std::env::consts::OS` is empty).
@@ -662,7 +662,7 @@ pub fn build_segment_event_batch_item(
         }
         event => event
             .name_and_properties()
-            .expect("the engine's events are named above"),
+            .ok_or_else(|| serde_json::Error::custom("engine event has no wire representation"))?,
     };
 
     if let Some((canonical_name, fields)) = payment_event(&event_name) {
@@ -978,11 +978,8 @@ mod tests {
             expected: serde_json::Map<String, serde_json::Value>,
         }
 
-        let cases: Vec<Case> = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../../../library/explorer-core/test/commerce-wire.json"
-        )))
-        .unwrap();
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/fixtures/commerce-wire.json")).unwrap();
         for case in cases {
             let wire = item(
                 &signed_in(),

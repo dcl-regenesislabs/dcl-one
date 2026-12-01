@@ -490,6 +490,29 @@ async fn an_aged_reservation_gets_released_capacity_before_new_readers() {
 }
 
 #[tokio::test]
+async fn returning_readers_cannot_overtake_a_queued_large_frame() {
+    let budget = FrameBudget::new(3);
+    let first = budget.reserve(2, Duration::ZERO).await;
+    let waiting = budget.reserve(2, Duration::ZERO);
+    let other = budget.reserve(2, Duration::ZERO);
+    tokio::pin!(waiting, other);
+    assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    assert!(futures_util::poll!(other.as_mut()).is_pending());
+
+    drop(first);
+    let returning = budget.reserve(2, Duration::ZERO);
+    tokio::pin!(returning);
+    assert!(futures_util::poll!(returning.as_mut()).is_pending());
+    assert!(futures_util::poll!(other.as_mut()).is_pending());
+    let std::task::Poll::Ready(served) = futures_util::poll!(waiting.as_mut()) else {
+        panic!("the older frame must be served from the released capacity");
+    };
+    drop(served);
+    assert!(futures_util::poll!(other.as_mut()).is_ready());
+    assert!(futures_util::poll!(returning.as_mut()).is_ready());
+}
+
+#[tokio::test]
 async fn an_incomplete_frame_releases_capacity_on_timeout() {
     let budget = FrameBudget::new(2);
     let (mut writer, mut reader) = tokio::io::duplex(16);

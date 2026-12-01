@@ -198,7 +198,7 @@ rules and the per-use prompt like any portable's; `requiredPermissions` is not r
 
 The parcel scene the player stands in decides what portables do there:
 `featureToggles.portableExperiences` set to `disabled` pauses every listed portable (every portable
-but the startup ones and the HUD's own scene) and hides its UI while the player is inside it;
+but the engine's own startup ones and the HUD's own scene) and hides its UI while the player is inside it;
 `hideUi` keeps them running with their UI hidden. The HUD follows the listed portables through
 `getPortablesStream` (`PortableInfo`: each one's kind, `loading`, `running`, `failed`, `blocked` or
 `stopped`) and shows them in the sidebar's `Portable experiences` popover, each with `Stop`; a
@@ -220,10 +220,12 @@ Console commands:
 - `/live_scenes` marks their scenes `, portable, smart wearable`; `/list_portables` prints every
   entry of `PortableScenes` with its kind (`scene`, `startup` or `smart wearable`), the engine's
   own startup portables included: a debug listing, where `/portables` and the scenes' own
-  `getPortableExperiencesLoaded` hide them. Other startup portables a link or a flag names
-  (`--portables`, `?portables=`) are not the engine's own: listed, stoppable, and paused by a scene
-  that disables portable experiences. The engine's own (the movement scene the build ships, or
-  `movecontroller.dcl.eth`) stay pinned when a link names them.
+  `getPortableExperiencesLoaded` hide them. Other startup portables a link or the command line
+  names (`?portables=`, `--portables`) are not the engine's own: listed, stoppable, and paused by a
+  scene that disables portable experiences. The engine's own (the movement scene the build ships,
+  `movecontroller.dcl.eth` and the worlds the global portables feature flag lists) stay pinned
+  when a link names them; the worlds do not when the link chooses the base domain, gateway,
+  worlds server or feature flags service that resolve them.
 
 A scene loaded as a portable experience whose scene.json also declares
 `isPortableExperience: true` can place map pins (`MapPin`); no other scene's pins are read. The

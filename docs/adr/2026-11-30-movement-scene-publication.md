@@ -26,7 +26,8 @@ same relation to the engine and already ships inside every build: a static expor
 `rendering/bevy-explorer/source/scripts/movement-scene-export.mjs` (the scene's `export-web` and
 `export-native` scripts): a production build, then a static realm `MovementScene` whose scene
 content url is relative (`../`), so it resolves beside the realm wherever the realm is served or
-read from. The export refuses Git LFS pointers in the scene's assets.
+read from. The export refuses a Git LFS pointer anywhere in the scene outside `node_modules`
+and `bin`: a file that starts with the pointer line, the same match the native bundle check uses.
 
 - **Web.** `apps/bevy-explorer/build-web.py` exports it into the web app's
   `movement-scene/static/`. The tested web app carries it to Sites (`tooling/play-artifact.py`
@@ -56,20 +57,29 @@ world (`DEFAULT_PORTABLES`), for hosts that ship no export.
 - The native binary, and the headless binary in a client run (without `--server-mode`), take
   `assets/movement-scene/MovementScene` as `bundled_portables` when one of their roots holds it,
   as the native binary finds the bridge scene (`src/bundled.rs`), and run it when `--portables` is
-  absent. No command-line flag sets `bundled_portables`. A release build looks only in the
-  executable's directory, so it runs the scene it ships or none, never an export in its working
-  directory or at the checkout path it was built from; a debug build (`cargo run`, whose executable
-  sits in `target/`) looks there after. Without an export they load the world.
+  absent. No command-line flag sets `bundled_portables`. A build looks in the executable's
+  directory first. A release build looks nowhere else unless its executable lies inside the
+  checkout it was built from (`just native-release`, `cargo run --release`, whose executable sits
+  in the checkout's `target/`), and then in that checkout; an installed build runs the scene it
+  ships or none, never an export in its working directory or at the path it was built from. A
+  debug build (`cargo run`) looks in its working directory and the checkout after. Without an
+  export they load the world.
 
-An explicit `--portables` / `?portables=` still replaces the default, so a scene under development
-is tried with its preview server as before; an empty one runs no portable, on web as natively.
+An explicit `--portables` / `?portables=` replaces the default, so a scene under development
+runs from its preview server; an empty one runs no portable, on web as natively.
 Only the engine's own scenes are pinned: the bundled scene's source or the world
 `movecontroller.dcl.eth`, whichever list names them, and the worlds the
 `alfa-global-portable-experiences` feature flag adds. They stay out of the player's portables
 list and `getPortableExperiencesLoaded`, are never stopped by a scene or `/stop_portable`, and are
 never paused by a scene's `portableExperiences` toggle. A link that adds a portable to the
-movement scene keeps the movement scene pinned. Any other scene a given set names runs as the
-player's portable, listed,
+movement scene keeps the movement scene pinned. The worlds are the engine's only while the
+services that resolve them are the host's: a link or command line that chooses the base domain,
+the gateway, the worlds server or the feature flags service gets them as the player's portables.
+A web page tells the engine so (`linkServices`, a host option), since it passes its own services
+too; an override that repeats the page's own url, as the url sync writes it back, is not the
+link's. Natively every such option is the command line's or a place link's. The realm and content
+server a link names resolve no startup portable: a world's scene and the export carry their own
+content url. Any other scene a given set names runs as the player's portable, listed,
 stoppable and paused like a scene's, whatever its realm is called, so a link cannot start a scene
 the player neither sees nor stops. Every startup portable, given or not, keeps the startup retries
 and lookup deadline, which a preview server started beside the client needs; the ui scene (the

@@ -195,8 +195,9 @@ real scene before pushing anything touching shared systems, because a `Res<>` fr
 headless build skips panics only at runtime.
 
 A client run (no `--server-mode`) takes its startup portables as the desktop binary does: the
-movement scene in `assets/movement-scene` under the executable's directory (in a debug build, then
-under the working directory or the checkout), else the world `movecontroller.dcl.eth`. `apps/bevy-explorer/build-headless.py`
+movement scene in `assets/movement-scene` under the executable's directory, then under the
+checkout when the executable lies inside it (and in a debug build under the working directory),
+else the world `movecontroller.dcl.eth`. `apps/bevy-explorer/build-headless.py`
 exports the scene and puts it beside the executable in `dist/headless`. A scene server runs no
 startup scenes.
 

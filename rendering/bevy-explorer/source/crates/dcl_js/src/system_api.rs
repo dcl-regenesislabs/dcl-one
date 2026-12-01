@@ -226,7 +226,7 @@ pub async fn op_read_settings_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<Vec<SettingInfo>>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_kernel_fetch_headers(
@@ -592,16 +592,23 @@ impl<S: State, T: 'static> Drop for ParkedRead<S, T> {
 }
 
 /// The stream's next item, or None once it has ended (closed, or the engine dropped its sender),
-/// or if `rid` is unknown or already being read.
-async fn read_stream<T: 'static>(state: Rc<RefCell<impl State>>, rid: u32) -> Option<T> {
-    let (mut receiver, notify) = state
+/// or if `rid` is unknown or already being read. A refused native stream reports overload
+/// on its first read and releases the handle.
+async fn read_stream<T: 'static>(
+    state: Rc<RefCell<impl State>>,
+    rid: u32,
+) -> anyhow::Result<Option<T>> {
+    let Some((mut receiver, notify)) = state
         .borrow_mut()
         .try_borrow_mut::<SystemStreams<T>>()
         .and_then(|streams| {
             let receiver = streams.receivers.remove(&rid)?;
             let notify = streams.notifies.get(&rid)?.clone();
             Some((receiver, notify))
-        })?;
+        })
+    else {
+        return Ok(None);
+    };
 
     let mut parked = ParkedRead::<_, T> {
         state: state.clone(),
@@ -619,18 +626,20 @@ async fn read_stream<T: 'static>(state: Rc<RefCell<impl State>>, rid: u32) -> Op
     let streams = state.borrow_mut::<SystemStreams<T>>();
     if !streams.notifies.contains_key(&rid) {
         // closed while the read was parked: drop the receiver
-        return None;
+        return Ok(None);
     }
     match res {
         Some(_) => {
             streams.receivers.insert(rid, receiver);
         }
-        // the engine dropped its sender
         None => {
             streams.notifies.remove(&rid);
+            if receiver.overloaded() {
+                return Err(common::rpc::RpcOverloaded.into());
+            }
         }
     }
-    res
+    Ok(res)
 }
 
 fn close_stream<T: 'static>(state: &mut impl State, rid: u32) {
@@ -659,7 +668,7 @@ pub async fn op_read_system_action_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<SystemActionEvent>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_chat_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -679,7 +688,7 @@ pub async fn op_read_chat_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<ChatMessage>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_send_chat(state: Rc<RefCell<impl State>>, message: String, channel: String) {
@@ -736,7 +745,7 @@ pub async fn op_read_chat_reaction_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<ChatReactionData>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_send_chat_reaction(
@@ -775,7 +784,7 @@ pub async fn op_read_reaction_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<ReactionData>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_send_reaction(state: Rc<RefCell<impl State>>, emoji: String) {
@@ -812,7 +821,7 @@ pub async fn op_read_bridge_stream(
     rid: u32,
 ) -> Result<String, anyhow::Error> {
     // "" means no message (stream closed); Envelopes are JSON objects so never empty.
-    Ok(read_stream(state, rid).await.unwrap_or_default())
+    Ok(read_stream(state, rid).await?.unwrap_or_default())
 }
 
 /// The local player's last confirmed profile, or a nearby or remote player's full profile
@@ -915,7 +924,7 @@ pub async fn op_read_permission_request_stream(
     rid: u32,
 ) -> Result<Option<PermissionRequestEvent>, anyhow::Error> {
     debug!("op_read_permission_request_stream");
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_permission_used_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -935,7 +944,7 @@ pub async fn op_read_permission_used_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<PermissionUsed>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_set_single_permission(state: Rc<RefCell<impl State>>, id: usize, allow: bool) {
@@ -966,7 +975,7 @@ pub async fn op_read_item_purchase_request_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<ItemPurchaseRequest>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_set_item_purchase_state(
@@ -1001,7 +1010,7 @@ pub async fn op_read_portables_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<Vec<PortableInfo>>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_map_pins_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1021,7 +1030,7 @@ pub async fn op_read_map_pins_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<Vec<MapPinInfo>>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_world_access_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1041,7 +1050,7 @@ pub async fn op_read_world_access_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<WorldAccessEvent>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_platform_ban_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1061,7 +1070,7 @@ pub async fn op_read_platform_ban_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<PlatformBanNotice>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_set_world_password(state: Rc<RefCell<impl State>>, password: Option<String>) {
@@ -1194,7 +1203,7 @@ pub async fn op_read_voice_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<VoiceMessage>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_set_nearby_muted(
@@ -1231,7 +1240,7 @@ pub async fn op_read_nearby_mute_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<Vec<String>>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_hover_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1251,7 +1260,7 @@ pub async fn op_read_hover_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<HoverEvent>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_connectivity_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1269,7 +1278,7 @@ pub async fn op_read_connectivity_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<ConnectivitySnapshot>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_close_connectivity_stream(state: Rc<RefCell<impl State>>, rid: u32) {
@@ -1301,7 +1310,7 @@ pub async fn op_read_proximity_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<ProximityEvent>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_photo_mode_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1321,7 +1330,7 @@ pub async fn op_read_photo_mode_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<PhotoModeState>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_profile_changed_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1341,7 +1350,7 @@ pub async fn op_read_profile_changed_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<ProfileChangedEvent>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_scene_loading_ui_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1361,7 +1370,7 @@ pub async fn op_read_scene_loading_ui_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<SceneLoadingUi>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_analytics_event_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1381,7 +1390,7 @@ pub async fn op_read_analytics_event_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<AnalyticsEvent>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_texture_optimization_stream(state: Rc<RefCell<impl State>>) -> u32 {
@@ -1401,7 +1410,7 @@ pub async fn op_read_texture_optimization_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<TextureOptimizationStatus>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_avatar_modifiers(
@@ -1436,7 +1445,7 @@ pub async fn op_read_friendship_event_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<FriendshipEventUpdate>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_get_friends(
@@ -1535,7 +1544,7 @@ pub async fn op_read_friend_connectivity_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<FriendConnectivityEvent>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub async fn op_send_friend_request(
@@ -1699,7 +1708,7 @@ pub async fn op_read_dm_user_state_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<DmUserStateData>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 /// Ends the stream: wakes a parked read, and drops the receiver so the engine's sender closes.
@@ -1727,7 +1736,7 @@ pub async fn op_read_voice_chat_state_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<VoiceChatState>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_close_voice_chat_state_stream(state: Rc<RefCell<impl State>>, rid: u32) {
@@ -1753,7 +1762,7 @@ pub async fn op_read_community_voice_update_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<CommunityVoiceUpdate>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_close_community_voice_update_stream(state: Rc<RefCell<impl State>>, rid: u32) {
@@ -1809,7 +1818,7 @@ pub async fn op_read_community_connectivity_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<CommunityMemberConnectivityData>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 pub fn op_set_community_channels(
@@ -1840,7 +1849,7 @@ pub async fn op_read_block_update_stream(
     state: Rc<RefCell<impl State>>,
     rid: u32,
 ) -> Result<Option<BlockUpdateData>, anyhow::Error> {
-    Ok(read_stream(state, rid).await)
+    read_stream(state, rid).await
 }
 
 #[cfg(test)]
@@ -2039,6 +2048,37 @@ mod stream_tests {
         op_close_connectivity_stream(state.clone(), rid);
         assert!(block_on(parked).unwrap().is_none());
         assert!(sender.is_closed());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn trusted_stream_reports_overload_on_first_read_and_releases_the_handle() {
+        use common::rpc::{rmp_encode, RequestContext, SCENE_IPC_CONTEXT};
+
+        let (state, mut system) = system_scene();
+        let rid = op_get_connectivity_stream(state.clone()).await;
+        let command = system.try_recv().unwrap();
+        let (close_sender, _) = tokio::sync::mpsc::unbounded_channel();
+        SCENE_IPC_CONTEXT.set(Some(RequestContext {
+            registry: Default::default(),
+            close_sender,
+            next_id: 0,
+        }));
+        let _ = rmp_encode(&command).unwrap();
+        SCENE_IPC_CONTEXT.with_borrow_mut(|context| {
+            let context = context.as_mut().unwrap();
+            let mut endpoint = context.registry.remove(&context.next_id).unwrap();
+            endpoint.reject_overload();
+        });
+
+        let error = op_read_connectivity_stream(state.clone(), rid)
+            .await
+            .unwrap_err();
+        assert!(error.is::<common::rpc::RpcOverloaded>());
+        assert!(op_read_connectivity_stream(state, rid)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     // what the engine does with each request: keep the sender

@@ -1468,6 +1468,29 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   tile identity and sets the per-mesh color tag. Session-only forward wrappers delegate
   sampling, lighting and depth to boimp, keeping its render and bake shaders general-purpose.
   Turning the tint off restores the original shaders.
+- **Native host reply-channel overload rejects the new RPC.** A scene with a full shared host
+  waits up to two seconds for capacity to return. If the host cannot hold the request, or its
+  deadline expires, the native call rejects with `scene host RPC capacity exhausted; retry later`.
+  Admitted calls keep running. The affected reads and actions include player queries, movement,
+  realm and external URL requests, portable listing, active video streams, and the legacy texture
+  size request. An unrelated closed channel keeps its existing return value, such as an empty
+  player list or `false`.
+  Native subscriptions wait for the writer to send the registration and reject if it cannot be
+  admitted. A successful receipt means the writer sent the registration. The renderer still
+  decides whether it can install the subscription, and events arrive through the stream.
+  Failure clears that registration so the scene can try again. Trusted system stream
+  factories still return a handle and report overload on the first read. A scene that awaits
+  binary receive can wait for the deadline before the SDK call settles. The host does not replay
+  refused operations. In the composite legacy `CommunicationsController.sendBinary` call, sends
+  already queued before a receive error may still run, so a caller must not blindly replay the
+  whole operation. Web keeps its existing relay limit and subscription behavior.
+  For `SceneCredits.grantCredits`, refusal before dispatch raises the overload error. If a
+  dispatched payment loses its reply, the API still returns `Unavailable`. The payment may
+  have gone through, so retry the same program, recipient, and outcome ID.
+  Deferred RPCs stay in order within a scene's pending lane. Tick data can advance independently,
+  and a native subscription submitted directly to the writer can arrive ahead of an RPC that has
+  yet to leave the scene's tick buffer. See [security.md](security.md) for the host guarantees.
+
 - **Fog does not hide the loading edge.** The fog is the sky preset's: one exponential density
   (0.0005 per metre) and a colour by time of day, as the Unity client renders it. It does not
   thicken with a shorter scene load distance, so the edge of the loaded scenes shows through it,

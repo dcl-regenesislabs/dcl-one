@@ -58,7 +58,7 @@ pub async fn op_move_player_to(
     }
 
     Ok(if let Some(rx) = rx {
-        matches!(rx.await, Ok(true))
+        rx.recv_checked().await?.unwrap_or(false)
     } else {
         true
     })
@@ -87,7 +87,7 @@ pub async fn op_walk_player_to(
             })?;
     }
 
-    Ok(matches!(rx.await, Ok(true)))
+    Ok(rx.recv_checked().await?.unwrap_or(false))
 }
 
 pub async fn op_teleport_to(
@@ -109,10 +109,10 @@ pub async fn op_teleport_to(
             response: sx,
         })?;
 
-    match rx.await {
-        Ok(Ok(())) => Ok(true),
-        Ok(Err(e)) => Err(anyhow::anyhow!(e)),
-        Err(_) => Err(anyhow::anyhow!("teleport request dropped")),
+    match rx.recv_checked().await? {
+        Some(Ok(())) => Ok(true),
+        Some(Err(e)) => Err(anyhow::anyhow!(e)),
+        None => Err(anyhow::anyhow!("teleport request dropped")),
     }
 }
 
@@ -132,7 +132,7 @@ pub async fn op_change_realm(
             response: sx,
         })?;
 
-    Ok(matches!(rx.await, Ok(Ok(_))))
+    Ok(matches!(rx.recv_checked().await?, Some(Ok(()))))
 }
 
 pub async fn op_external_url(
@@ -146,7 +146,7 @@ pub async fn op_external_url(
         .borrow_mut::<RpcCalls>()
         .push(RpcCall::ExternalUrl { url, response: sx })?;
 
-    Ok(matches!(rx.await, Ok(Ok(_))))
+    Ok(matches!(rx.recv_checked().await?, Some(Ok(()))))
 }
 
 pub fn op_emote(

@@ -13,6 +13,7 @@ use tokio::{
 
 // a broken expectation fails the test instead of hanging it
 const TIMEOUT: Duration = Duration::from_secs(10);
+const TEST_REPLY_LIMIT: usize = 2;
 
 /// Plays the scene host against `run_host_connection`, which runs on its own thread with its
 /// own runtime, as `init_runtime` runs it.
@@ -32,6 +33,10 @@ struct Host {
 
 impl Host {
     fn connect() -> Self {
+        Self::connect_with_channel_limit(MAX_HOST_IPC_CHANNELS)
+    }
+
+    fn connect_with_channel_limit(max_channels: usize) -> Self {
         let (engine_end, host_end) = tokio::io::duplex(64 * 1024);
         let (engine_in, engine_out) = tokio::io::split(engine_end);
         let (reader, writer) = tokio::io::split(host_end);
@@ -49,6 +54,7 @@ impl Host {
                 engine_out,
                 new_scene_rx,
                 engine_scenes,
+                max_channels,
             ));
             let _ = ended_sx.send(());
         });
@@ -409,6 +415,50 @@ fn a_killed_scene_is_pruned_when_another_starts_after_the_grace_period() {
     assert!(scenes.scenes.contains_key(&2));
 }
 
+#[test]
+fn a_scene_over_its_reply_channel_limit_is_refused_alone() {
+    let limit = MAX_SCENE_IPC_CHANNELS as u64;
+    let mut channels = SceneChannels::default();
+    assert!(channels.open(1, 0..limit));
+    assert!(channels.open(2, limit..limit + 10));
+
+    assert!(!channels.open(1, limit + 10..limit + 11));
+    assert!(channels.open(2, limit + 11..limit + 12));
+
+    channels.close(0);
+    assert!(channels.open(1, limit + 12..limit + 13));
+
+    let mut held = channels.channels_for_scene(1);
+    held.sort_unstable();
+    assert_eq!(held.len(), MAX_SCENE_IPC_CHANNELS);
+    assert_eq!((held[0], held[held.len() - 1]), (1, limit + 12));
+}
+
+#[test]
+fn host_reply_channel_capacity_is_released_only_after_engine_acknowledgement() {
+    let mut channels = SceneChannels::with_host_limit(2, 1);
+    assert!(channels.open(1, 0..1));
+    assert!(!channels.open(2, 1..2));
+    assert!(channels.open(2, 1..1));
+    assert!(channels.open_with_priority(3, true, 1..2));
+    assert!(!channels.open_with_priority(3, true, 2..3));
+
+    assert_eq!(channels.channels_for_scene(1), [0]);
+    assert!(!channels.open_with_priority(3, true, 2..3));
+    channels.close(1);
+    assert!(channels.open_with_priority(3, true, 2..3));
+}
+
+#[test]
+fn ending_a_scene_keeps_its_channels_charged_until_the_engine_closes_them() {
+    let mut channels = SceneChannels::with_host_limit(2, 1);
+    assert!(channels.open(1, 0..1));
+    assert_eq!(channels.channels_for_scene(1), [0]);
+    assert!(!channels.open(2, 1..2));
+    channels.close(0);
+    assert!(channels.open(2, 1..2));
+}
+
 fn subscription() -> (RpcCall, common::rpc::RpcStreamReceiver<String>) {
     let (sender, receiver) = RpcStreamSender::channel();
     (RpcCall::SubscribePlayerConnected { sender }, receiver)
@@ -435,6 +485,112 @@ async fn reply_channels_close_when_the_host_connection_ends() {
 
     assert!(host.connection_ends().await);
     assert!(sender.is_closed());
+}
+
+#[tokio::test]
+async fn reply_channels_over_the_limit_end_the_host_connection() {
+    let mut host = Host::connect_with_channel_limit(TEST_REPLY_LIMIT);
+    let (scene, _) = host.start_scene(false).await;
+    let tick = |count| {
+        let (calls, receivers): (Vec<_>, Vec<_>) = (0..count).map(|_| subscription()).unzip();
+        let mut rpc_calls = RpcCalls::default();
+        rpc_calls.extend(calls);
+        let response = SceneResponse::Ok(
+            SceneCensus {
+                born: Default::default(),
+                died: Default::default(),
+            },
+            Default::default(),
+            SceneElapsedTime(0.0),
+            Vec::new(),
+            rpc_calls,
+        );
+        (SceneToEngine::SceneResponse(scene, response), receivers)
+    };
+
+    let (at_the_limit, _receivers) = tick(TEST_REPLY_LIMIT);
+    host.send(&at_the_limit).await;
+    let (_, delivered) = host.delivered_response().await;
+    assert!(matches!(delivered, SceneResponse::Ok(..)));
+
+    let (one_more, _receivers) = tick(1);
+    host.send(&one_more).await;
+
+    assert!(host.connection_ends().await);
+}
+
+/// A tick of `count` subscriptions, and the scene-side ends of their channels.
+fn subscriptions(
+    scene: SceneId,
+    count: usize,
+) -> (SceneToEngine, Vec<common::rpc::RpcStreamReceiver<String>>) {
+    let (calls, receivers): (Vec<_>, Vec<_>) = (0..count).map(|_| subscription()).unzip();
+    let mut rpc_calls = RpcCalls::default();
+    rpc_calls.extend(calls);
+    let response = SceneResponse::Ok(
+        SceneCensus {
+            born: Default::default(),
+            died: Default::default(),
+        },
+        Default::default(),
+        SceneElapsedTime(0.0),
+        Vec::new(),
+        rpc_calls,
+    );
+    (SceneToEngine::SceneResponse(scene, response), receivers)
+}
+
+#[tokio::test]
+async fn reply_channels_the_engine_still_holds_count_after_the_host_closes_them() {
+    let mut host = Host::connect_with_channel_limit(TEST_REPLY_LIMIT);
+    let (scene, _) = host.start_scene(false).await;
+    let (tick, _receivers) = subscriptions(scene, TEST_REPLY_LIMIT);
+    let first_id = SCENE_IPC_CONTEXT.with_borrow(|ctx| ctx.as_ref().unwrap().next_id) + 1;
+    host.send(&tick).await;
+    let (_, SceneResponse::Ok(.., held)) = host.delivered_response().await else {
+        panic!("expected the tick");
+    };
+
+    for id in first_id..first_id + TEST_REPLY_LIMIT as u64 {
+        host.send(&SceneToEngine::IpcMessage(id, IpcMessage::Closed))
+            .await;
+    }
+    let (one_more, _receivers) = subscriptions(scene, 1);
+    host.send(&one_more).await;
+
+    assert!(host.connection_ends().await);
+    let held = held.into_iter().collect::<Vec<_>>();
+    assert!(held.iter().all(|call| matches!(
+        call,
+        RpcCall::SubscribePlayerConnected { sender } if sender.is_closed()
+    )));
+}
+
+#[tokio::test]
+async fn a_reply_channel_the_engine_dropped_frees_its_place() {
+    let mut host = Host::connect_with_channel_limit(TEST_REPLY_LIMIT);
+    let (scene, _) = host.start_scene(false).await;
+    let (tick, _receivers) = subscriptions(scene, TEST_REPLY_LIMIT);
+    host.send(&tick).await;
+    let (_, SceneResponse::Ok(.., held)) = host.delivered_response().await else {
+        panic!("expected the tick");
+    };
+
+    drop(held);
+    // the engine tells the host each channel it dropped
+    for _ in 0..TEST_REPLY_LIMIT {
+        assert!(matches!(
+            host.read().await,
+            EngineToScene::IpcMessage(_, IpcMessage::Closed)
+        ));
+    }
+    let (one_more, _receivers) = subscriptions(scene, 1);
+    host.send(&one_more).await;
+
+    assert!(matches!(
+        host.delivered_response().await,
+        (_, SceneResponse::Ok(..))
+    ));
 }
 
 #[tokio::test]

@@ -46,8 +46,9 @@ the app page anything derived from the key, and do not let scene-supplied metada
 signature.
 
 **The engine validates each host's frames and authority.** A frame over the size limit, cut
-short, read too slowly, or undecodable ends the connection. The engine decodes with MessagePack's bounded default nesting. The bundled host ends a scene that exceeds
-its reply-channel limit or produces a response above the frame size bound.
+short, read too slowly, or undecodable ends the connection. The engine decodes with
+MessagePack's bounded default nesting. The bundled host ends an ordinary scene that exceeds
+its 4,096 open reply-channel limit. An oversized or unencodable response ends its source scene.
 
 Host readers reserve twice the frame length against a 3 GiB accounting budget before reading
 its body. Capacity is released when the decoded message is handed on or its read is abandoned.
@@ -63,6 +64,21 @@ scenes, unauthorized `SystemApi` messages, and IPC data from hosts in
 Each host's reader waits for room in the shared bounded response queue. That wait stalls its
 own reader. The engine also ends a host that takes more than 10 seconds to read a frame.
 `crates/dcl_deno_ipc/src/engine_ipc_tests.rs` checks the engine side of the connection.
+
+Opening more reply channels than the connection can hold ends the connection. When the
+shared allowance is full, the host defers unpublished RPCs for up to two seconds. It stores at most 32 RPCs and 1 MiB of encoded requests per scene, and
+1024 RPCs and 8 MiB across ordinary scenes in each host. The system scene has a separate
+queue allowance of 64 RPCs and 2 MiB, subject to the same per-scene queue limits, and first
+access to the reserved reply capacity. Each engine connection limits its reply registry to
+65,536 channels, including 4,096 reserved for the system scene. The host reclaims capacity
+when the engine acknowledges dropping the sender. The host serves queued scenes in turn and
+preserves each scene's deferred RPC order. Tick updates proceed while RPCs wait. If a
+channel-free call needs room in a full queue, the host can refuse still-unpublished calls
+in that scene's queue to keep the channel-free call in order. On timeout or queue overflow,
+the host reports overload before dispatch. It discards queued calls whose scene unloads
+or whose caller cancels. A native subscription receipt confirms a successful write to the
+renderer pipe. The receipt precedes renderer permission checks, execution and stream delivery.
+Trusted system streams report overload when first read.
 
 **On web, the HUD never touches `localStorage`.** The app page and the sandbox workers share an
 origin with the shell page that holds the key. The first `localStorage` read loads the origin's

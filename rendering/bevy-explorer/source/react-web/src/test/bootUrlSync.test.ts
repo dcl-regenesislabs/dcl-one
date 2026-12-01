@@ -1,9 +1,9 @@
 // DOMAIN: the engine page's url sync (deploy/web/engine/boot.js set_url_params): the engine echoes
 // its live launch options, and the page drops the values that are only its host's defaults, so the
-// address bar keeps the entry url's own params. The host's default portables (the movement scene
-// its package ships) is one of them. boot.js is imported as the page does, over a stand-in for the
-// engine, with a boot config like the HUD's and an entry url with no ?portables=; a link's own
-// ?portables= is imported again under its entry url.
+// address bar keeps the entry url's own params. The portables the host ships (the movement scene
+// its package ships) go as `bundledPortables`, which no url carries. boot.js is imported as the
+// page does, over a stand-in for the engine, with a boot config like the HUD's and an entry url
+// with no ?portables=; a link's own ?portables= is imported again under its entry url.
 
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 // boot.js reads window.__serviceUrl as it is evaluated: the host defines it there
@@ -44,7 +44,7 @@ async function boot(search: string): Promise<void> {
 
 beforeAll(async () => {
   vi.useFakeTimers()
-  ;(window as { __bevyBootConfig?: object }).__bevyBootConfig = { systemScene: 'https://cdn.example/bridge', portables: MOVEMENT_SCENE }
+  ;(window as { __bevyBootConfig?: object }).__bevyBootConfig = { systemScene: 'https://cdn.example/bridge', bundledPortables: MOVEMENT_SCENE }
   await boot('')
 })
 
@@ -63,17 +63,19 @@ function syncedUrl(options: Record<string, unknown>): URLSearchParams {
 }
 
 describe('the url sync', () => {
-  it("drops the host's default portables, as it drops its default ui scene", () => {
-    expect(sync({ portables: MOVEMENT_SCENE, systemScene: 'https://cdn.example/bridge' })).toMatchObject({ portables: null, systemScene: null })
+  // The engine echoes no bundledPortables (the host's call for each load) and no portables of its
+  // own; the default ui scene is the page's to drop.
+  it("never writes the host's shipped portables, and drops its default ui scene", () => {
+    const url = syncedUrl({ bundledPortables: null, portables: null, systemScene: 'https://cdn.example/bridge' })
+    expect([url.has('bundledPortables'), url.has('portables'), url.has('systemScene')]).toEqual([false, false, false])
   })
 
-  it('keeps portables other than the default', () => {
-    expect(sync({ portables: `${MOVEMENT_SCENE};globalpx.dcl.eth` }).portables).toBe(`${MOVEMENT_SCENE};globalpx.dcl.eth`)
-    expect(sync({ portables: 'movecontroller.dcl.eth' }).portables).toBe('movecontroller.dcl.eth')
+  it('keeps the portables the engine echoes', () => {
+    expect(sync({ portables: 'globalpx.dcl.eth' }).portables).toBe('globalpx.dcl.eth')
   })
 
-  // The engine echoes no portables for an empty set or for its own default (DEFAULT_PORTABLES): the
-  // link's value stays, or a reload would run the host's default instead.
+  // The engine echoes no portables for an empty set or for its own scenes (pinned, as
+  // DEFAULT_PORTABLES): the link's value stays, or a reload would run the host's set instead.
   it("keeps a link's own portables, an empty set or the engine's default one too", async () => {
     for (const portables of ['', 'movecontroller.dcl.eth']) {
       await boot(`?portables=${portables}`)

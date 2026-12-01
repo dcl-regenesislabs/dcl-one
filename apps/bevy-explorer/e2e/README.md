@@ -338,6 +338,10 @@ counts in `/community_state` and lands in `/dm_history community:<id>`. It needs
 account that is a member of a community, whose card it finds under My Communities (VIEW ALL), and
 fails saying so otherwise.
 
+`specs/backpack-emotes.test.ts` also covers the emote the Backpack plays on its own avatar: a
+click on a slot that holds an emote plays it on the avatar `/avatar_state all` reports as
+`preview`, and the Wearables tab stops it.
+
 `specs/navbar.test.ts` also covers the Me panel's `Sign Out` row, which only an account on the web
 has: a session whose sign-in was an account, the suite's own sign-in included. The standalone and a
 guest have none (a guest's stored identity stays), so both scenarios are skipped on the standalone

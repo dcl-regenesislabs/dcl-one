@@ -192,11 +192,12 @@ export type Events = {
   };
   'Creator Fund Cycle Changed': {
     tab: 'leaderboard' | 'my_places';
-    cycle_id: number | 'all';
+    cycle_id: number;
   };
   'Creator Fund Jump In': {
     rank: number;
-    place_id: string;
+    cycle_id: number;
+    location: string;
   };
   'Creator Fund Empty State Action': {
     action: 'create_scene' | 'start_from_template' | 'open_scene';

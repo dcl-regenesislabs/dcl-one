@@ -748,14 +748,18 @@ describe('in-world shop', () => {
     expect(surface).not.toBeNull()
     fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 100 })
     fireEvent.pointerMove(surface, { pointerId: 1, clientX: 120 })
-    await waitFor(() => expect(props.rotate).toHaveBeenCalledWith(-10))
+    // Turned the way the pointer went.
+    const rotate = props.rotate as ReturnType<typeof vi.fn>
+    await waitFor(() => expect(rotate).toHaveBeenCalled())
+    expect(rotate.mock.calls[0]![0]).toBeLessThan(0)
     fireEvent.wheel(surface, { deltaY: -200 })
     await waitFor(() => expect(props.zoom).toHaveBeenCalled())
     expect((props.zoom as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0]).toBeGreaterThan(1)
+    const turned = rotate.mock.calls.reduce((total, [d]) => total + (d as number), 0)
     unmount()
     // Closed, the next page to show the preview starts at its own facing and framing.
     expect(props.zoom).toHaveBeenLastCalledWith(1, 0.5)
-    expect(props.rotate).toHaveBeenLastCalledWith(10)
+    expect(rotate.mock.calls.at(-1)![0]).toBeCloseTo(-turned)
     renderShop({ noEngine: true })
     expect(document.querySelector('[class*="surface"]')).toBeNull()
   })

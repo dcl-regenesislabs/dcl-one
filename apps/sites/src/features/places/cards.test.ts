@@ -115,12 +115,22 @@ describe("when mapping a destination to a card", () => {
       card = placeCard(destination({ world: true, world_name: "party.dcl.eth", base_position: "0,0" }), DESKTOP);
     });
 
+    it("should open the World's page by its name", () => {
+      expect(card.href).toBe("/places/world/party.dcl.eth");
+    });
+
     it("should show the World's name as the location", () => {
       expect(card.coords).toBe("party.dcl.eth");
     });
 
     it("should carry the World as the realm", () => {
       expect(card.jumpHref).toContain("realm=party.dcl.eth");
+    });
+  });
+
+  describe("and the place is a World with no name on the row", () => {
+    it("should open the page by its id", () => {
+      expect(placeCard(destination({ id: "w1", world: true, world_name: null }), DESKTOP).href).toBe("/places/w1");
     });
   });
 

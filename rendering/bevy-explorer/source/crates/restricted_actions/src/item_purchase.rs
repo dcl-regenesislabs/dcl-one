@@ -14,9 +14,7 @@
 use bevy::prelude::*;
 use bevy_console::ConsoleCommand;
 use common::{
-    rpc::{
-        OpenExplorerUiResult, RpcCall, RpcCallEvent, RpcOrigin, RpcResultSender, RpcStreamSender,
-    },
+    rpc::{OpenExplorerUiResult, RpcCall, RpcCallEvent, RpcOrigin, RpcResultSender},
     sets::SceneSets,
     structs::{server_mode, PermissionType, PrimaryUser},
 };
@@ -38,7 +36,10 @@ use system_bridge::{
     ItemPurchaseItem, ItemPurchaseRequest, ItemPurchaseState, SetItemPurchaseState, SystemApi,
 };
 
-use crate::explorer_ui::{recent_user_gesture, write_event};
+use crate::{
+    explorer_ui::{recent_user_gesture, spend_user_gesture, write_event},
+    hud_streams::HudStreams,
+};
 
 pub struct ItemPurchasePlugin;
 
@@ -143,7 +144,7 @@ enum Change {
 
 #[derive(Resource, Default)]
 struct ItemPurchases {
-    streams: Vec<RpcStreamSender<ItemPurchaseRequest>>,
+    streams: HudStreams<ItemPurchaseRequest>,
     last_id: u32,
     active: Option<Active>,
     last: Option<Ended>,
@@ -169,9 +170,8 @@ fn closed_is_due(result_tick: u32, tick: u32) -> bool {
 }
 
 impl ItemPurchases {
-    fn has_hud(&mut self) -> bool {
-        self.streams.retain(|stream| !stream.is_closed());
-        !self.streams.is_empty()
+    fn has_hud(&self) -> bool {
+        self.streams.listening() > 0
     }
 
     /// Sends a permitted request to the HUD, or answers it when it cannot start.
@@ -190,9 +190,7 @@ impl ItemPurchases {
             id: self.last_id,
             item: request.item.clone(),
         };
-        for stream in &self.streams {
-            let _ = stream.send(message.clone());
-        }
+        self.streams.send(message);
         self.active = Some(Active {
             id: self.last_id,
             request,
@@ -288,7 +286,7 @@ impl ItemPurchases {
     }
 
     /// `closed_owed`: the hashes of the scenes whose `closed` event is still owed.
-    fn snapshot(&mut self, closed_owed: Vec<String>) -> Value {
+    fn snapshot(&self, closed_owed: Vec<String>) -> Value {
         // the parsed item, never the scene's own text
         let request = |request: &SceneRequest| {
             json!({
@@ -330,7 +328,7 @@ impl ItemPurchases {
             }
         };
         json!({
-            "hudListeners": if self.has_hud() { self.streams.len() } else { 0 },
+            "hudListeners": self.streams.listening(),
             "active": active,
             "last": last,
             "closedOwed": closed_owed,
@@ -448,7 +446,7 @@ fn track_item_purchase(
                 if let Some(request) = purchases.unanswered() {
                     let _ = stream.send(request);
                 }
-                purchases.streams.push(stream.clone())
+                purchases.streams.add(stream.clone())
             }
             SystemApi::SetItemPurchaseState(SetItemPurchaseState { id, state }) => {
                 if let Some(change) = purchases.report(*id, *state) {
@@ -490,9 +488,8 @@ fn apply(commands: &mut Commands, scenes: &mut Query<&mut RendererSceneContext>,
     match change {
         Change::Opened(request) => {
             if let Ok(mut context) = scenes.get_mut(request.scene) {
-                // the player action that opened the confirmation is spent: the scene cannot
-                // open another on it once this one closes
-                context.last_action_event = None;
+                // the scene cannot open another on the same player action once this one closes
+                spend_user_gesture(&mut context);
                 write_event(
                     &mut context,
                     ui,
@@ -539,7 +536,7 @@ struct ItemPurchaseStateCommand;
 
 fn item_purchase_state(
     mut input: ConsoleCommand<ItemPurchaseStateCommand>,
-    mut purchases: ResMut<ItemPurchases>,
+    purchases: Res<ItemPurchases>,
     closed_owed: Query<&RendererSceneContext, With<ItemPurchaseClosedOwed>>,
 ) {
     if let Some(Ok(_)) = input.take() {
@@ -577,7 +574,7 @@ fn item_purchase_cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use common::rpc::{RpcResultReceiver, RpcStreamReceiver};
+    use common::rpc::{RpcResultReceiver, RpcStreamReceiver, RpcStreamSender};
 
     const URN: &str =
         "urn:decentraland:matic:collections-v2:0x00000000000000000000000000000000000000AB:12";
@@ -595,7 +592,7 @@ mod tests {
     fn with_hud() -> (ItemPurchases, RpcStreamReceiver<ItemPurchaseRequest>) {
         let (sender, receiver) = RpcStreamSender::channel();
         let mut purchases = ItemPurchases::default();
-        purchases.streams.push(sender);
+        purchases.streams.add(sender);
         (purchases, receiver)
     }
 

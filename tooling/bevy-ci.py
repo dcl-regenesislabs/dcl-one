@@ -14,6 +14,8 @@ WORKFLOW = '.github/workflows/bevy-explorer-ci.yml'
 SOURCE = 'rendering/bevy-explorer/source/'
 SCENES_WORKFLOW = '.github/workflows/bevy-explorer-scenes.yml'
 SCENE_SUITE = 'apps/bevy-explorer/scene-tests.txt'
+# The Sites /play web host. Sites compiles it into its image; no Explorer lane or scene builds it.
+PLAY_HOST = 'apps/bevy-explorer/src/play/'
 SNAPSHOT_SCENES = ('52,-62', '52,-64', '52,-66')
 PRODUCERS = {'web': 'Web engine, HUD and bridge scene', 'headless': 'Headless Smoke'}
 LANES = ('clippy', 'test', 'headless', 'web')
@@ -22,7 +24,7 @@ LANES = ('clippy', 'test', 'headless', 'web')
 HELD_ON_DRAFT = ('test', 'headless')
 ENGINE_LABEL = 'ci:engine'
 NATIVE_JOBS = {'Test Suite (ubuntu-24.04)', 'Test Suite (windows-2025)', 'Test Suite (macos-15)'}
-GATEWAY_HUD_INPUTS = ('apps/ui3/src/play/lib/baseDomain.ts',
+GATEWAY_HUD_INPUTS = ('apps/ui3/src/play/lib/baseDomain.ts', 'apps/bevy-explorer/src/play/lib/baseDomain.ts',
                       'rendering/bevy-explorer/source/react-web/src/lib/baseDomain.ts',
                       'rendering/bevy-explorer/source/react-web/src/lib/bootMode.ts',
                       'rendering/bevy-explorer/source/react-web/src/lib/loopbackHost.ts',
@@ -87,6 +89,7 @@ IMAGES_INPUTS = (
     '.cargo/**',
     'apps/sites/**',
     'apps/ui3/**',
+    PLAY_HOST + '**',
     'apps/creator-hub/packages/zip-extract/**',
     'tooling/image-*',
     'tooling/ci-publication.py',
@@ -107,6 +110,7 @@ IMAGES_PACKAGING = (
     'services/catalyst/cast-bot/Cargo.lock', 'rendering/bevy-explorer/patches/client-sdk-rust/**',
     'tooling/patched-sources.py',
     'apps/sites/package.json', 'apps/sites/pnpm-lock.yaml', 'apps/sites/pnpm-workspace.yaml', 'apps/sites/.npmrc',
+    PLAY_HOST + 'package.json', PLAY_HOST + 'pnpm-lock.yaml',
     # The UI gallery Sites serves (infra/packages/ui-gallery.nix) pins library/ui's dependency set.
     'library/ui/package.json', 'library/ui/pnpm-lock.yaml', 'library/ui/pnpm-workspace.yaml',
     'tooling/image-*', 'tooling/ci-publication.py', 'tooling/ci_paths.py', 'tooling/bevy-ci.py',
@@ -397,6 +401,10 @@ def select(base, head):
         elif path.startswith('apps/bevy-explorer/e2e/'):
             # The end-to-end suite drives a built client; its own workflow (bevy-explorer-e2e.yml)
             # checks it and runs it against the web app this workflow built.
+            affected = ()
+        elif path.startswith(PLAY_HOST):
+            # Sites compiles the /play web host into its image (IMAGES_INPUTS); the Explorer's
+            # lanes, its web artifact and the scenes do not read it.
             affected = ()
         elif path.startswith('apps/bevy-explorer/') and path.removeprefix('apps/bevy-explorer/') in APP_INPUTS:
             affected = APP_INPUTS[path.removeprefix('apps/bevy-explorer/')]

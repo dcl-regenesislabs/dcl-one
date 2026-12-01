@@ -3,6 +3,7 @@
 pub mod agent_commands;
 pub mod explorer_ui;
 mod home;
+mod hud_streams;
 mod item_purchase;
 mod map_pins;
 pub mod portables;
@@ -28,6 +29,7 @@ use bevy_console::{ConsoleCommand, ConsoleResponder, PrintConsoleLine};
 use bevy_dui::{DuiEntityCommandsExt, DuiProps, DuiRegistry};
 use collectibles::wearables::WearableUrn;
 use common::{
+    feature_flags::{FeatureFlags, FlagsSource},
     profile::SerializedProfile,
     rpc::{
         EntityDefinitionResponse, PortableLocation, RPCSendableMessage, ReadFileResponse, RpcCall,
@@ -54,7 +56,7 @@ use comms::{
 use console::DoAddConsoleCommand;
 use copypwasmta::{ClipboardContext, ClipboardProvider};
 use dcl_component::proto_components::kernel::comms::rfc4;
-use explorer_ui::{open_explorer_ui, recent_user_gesture, track_explorer_ui, ExplorerUiState};
+use explorer_ui::recent_user_gesture;
 use http::Uri;
 use ipfs::{
     ipfs_path::{IpfsPath, IpfsType},
@@ -125,17 +127,13 @@ impl Plugin for RestrictedActionsPlugin {
                     handle_sign_request,
                     handle_entity_definition,
                     handle_read_file,
-                    open_explorer_ui,
-                    track_explorer_ui.after(open_explorer_ui),
                 ),
             )
                 .in_set(SceneSets::RestrictedActions),
         );
         app.add_plugins(SceneCreditsPlugin);
         app.init_resource::<PendingPortableCommands>();
-        app.init_resource::<ExplorerUiState>();
-        // headless has no InputManagerPlugin; open_explorer_ui still needs the (empty) streams
-        app.init_resource::<input_manager::SystemActionStreams>();
+        app.add_plugins(explorer_ui::ExplorerUiPlugin);
         app.add_plugins(teleport::diagnostics::TeleportDiagnosticsPlugin);
         app.add_console_command::<SpawnPortableCommand, _>(spawn_portable_command);
         app.add_console_command::<KillPortableCommand, _>(kill_portable_command);
@@ -2762,6 +2760,64 @@ fn startup_scene_attempt_failed(
     }
 }
 
+/// The flag that lists the global portable experiences (the quests' among them) to run at startup.
+const GLOBAL_PORTABLES_FLAG: &str = "alfa-global-portable-experiences";
+/// The flag's variant whose csv payload lists them: its first row, world names.
+const GLOBAL_PORTABLES_VARIANT: &str = "csv-variant";
+
+/// The worlds the global portables flag lists, when it is on: its csv payload's first row. Only
+/// world names (`name.dcl.eth`, `name.eth`) are kept, so the flag can't point a startup scene at
+/// a url.
+fn flagged_portables(flags: &FeatureFlags) -> Vec<String> {
+    if !flags.is_on(GLOBAL_PORTABLES_FLAG) {
+        return Vec::new();
+    }
+    flags
+        .payload(GLOBAL_PORTABLES_FLAG, GLOBAL_PORTABLES_VARIANT)
+        .filter(|payload| payload.kind == "csv")
+        .map(|payload| portable_names(&payload.value))
+        .unwrap_or_default()
+}
+
+/// The world names in a csv payload's first row; anything else (a url, an empty cell) is dropped.
+fn portable_names(csv: &str) -> Vec<String> {
+    csv.lines()
+        .next()
+        .unwrap_or("")
+        .split(',')
+        .map(|name| name.trim().to_lowercase())
+        .filter(|name| world_access::is_world_name(name))
+        .collect()
+}
+
+/// Once the session's flags settle, adds the worlds the global portables flag lists to the startup
+/// scenes. Only a session that names no portables of its own runs it, outside the editor, a
+/// preview, tests and the autopilot (`src/lib.rs`).
+pub fn add_flagged_portables(
+    flags: Res<FeatureFlags>,
+    mut startup_scenes: ResMut<StartupScenes>,
+    mut done: Local<bool>,
+) {
+    if *done || flags.source() == FlagsSource::Pending {
+        return;
+    }
+    *done = true;
+    for source in flagged_portables(&flags) {
+        if startup_scenes
+            .scenes
+            .iter()
+            .any(|scene| scene.source == source)
+        {
+            continue;
+        }
+        info!("adding the flagged global portable {source}");
+        startup_scenes.scenes.push(StartupScene {
+            flagged: true,
+            ..StartupScene::new(source, false, false)
+        });
+    }
+}
+
 pub fn process_startup_scenes(
     mut startup_scenes: ResMut<StartupScenes>,
     mut portables: ResMut<PortableScenes>,
@@ -4149,5 +4205,37 @@ mod startup_scene_tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(requests.sockets.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[cfg(test)]
+mod flagged_portables_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_world_names_of_the_first_row() {
+        assert_eq!(portable_names("globalpx.dcl.eth"), ["globalpx.dcl.eth"]);
+        assert_eq!(
+            portable_names(" GlobalPX.dcl.eth , other.eth\nnext-row.dcl.eth"),
+            ["globalpx.dcl.eth", "other.eth"]
+        );
+    }
+
+    #[test]
+    fn drops_urls_and_empty_cells() {
+        assert!(portable_names("https://example.com/world.dcl.eth,,  ,x..eth,plain").is_empty());
+    }
+
+    #[test]
+    fn lists_nothing_while_the_flag_is_off() {
+        let mut app = App::new();
+        app.insert_resource(common::structs::AppConfig::default())
+            .add_plugins(common::feature_flags::FeatureFlagsPlugin {
+                overrides: Some("-*".to_owned()),
+            });
+        app.update();
+        let flags = app.world().resource::<FeatureFlags>();
+        assert_ne!(flags.source(), FlagsSource::Pending);
+        assert!(flagged_portables(flags).is_empty());
     }
 }

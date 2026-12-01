@@ -15,7 +15,7 @@
     },
     "creator_fund_banner": {
       "title": "Creator Fund：在 Decentraland 赚钱",
-      "description": "吸引玩家，留住玩家，获得报酬。",
+      "description": "吸引玩家，留住玩家，以 USDC 获得报酬。",
       "cta": "了解更多",
       "close": "关闭"
     },
@@ -1894,12 +1894,10 @@
       },
       "filter": {
         "cycle": "周期",
-        "all_cycles": "所有周期",
         "current_cycle": "当前周期"
       },
       "leaderboard": {
         "sentence": "本周期收益最高的前 20 个地点",
-        "sentence_all": "所有周期中收益最高的前 20 个地点",
         "rank": "排名",
         "place": "地点",
         "earned": "收益",
@@ -2006,19 +2004,22 @@
           "label": "付款",
           "cycle": "周期",
           "status": "状态",
-          "paid_places": "已付款地点",
+          "places": "地点",
           "amount": "金额",
           "transaction": "交易",
-          "pending": "待处理",
           "paid": "已支付",
+          "processing": "处理中",
+          "not_eligible": "不符合条件",
+          "not_eligible_tooltip": "本周期活跃度不足，未达到 {amount} USDC 的最低付款额。",
           "usdc": "{amount} USDC",
-          "view_transaction": "在 Etherscan 上查看交易"
+          "view_transaction": "查看交易",
+          "cycle_error": "无法加载此周期。"
         },
         "locked": "付款钱包设置将于 11 月 25 日开放",
         "empty": {
           "title": "你的奖励之旅从这里开始！",
-          "first_payout": "你的首笔付款将在 {cycle} 周期结束后到来。",
-          "body": "继续创作，聚集玩家，打造让他们想要再次回访的体验！"
+          "first_payout": "你的首笔付款将在你的首个合格周期结束后发放。",
+          "processing": "付款正在处理中，将于 {date} 前完成支付。"
         },
         "add": {
           "title": "添加收款钱包",

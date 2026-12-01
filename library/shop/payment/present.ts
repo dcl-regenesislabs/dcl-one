@@ -22,8 +22,6 @@ import {
   CREDIT_REASONS,
   hasWallet,
   type Eligibility,
-  type PaymentMethod,
-  type Reason,
   type Session,
 } from "../model/settlement";
 import type { Quote, WalletGuidance } from "../model/payment";

@@ -78,8 +78,9 @@ available for the system scene. The system scene may use any otherwise available
 The host reclaims capacity when the renderer acknowledges dropping the sender.
 
 The byte and call bounds cover deferred calls. The ordinary and system registration queues
-hold up to 1,024 and 64 registrations respectively. Their separate tick queues stay available
-when registration ingress is full. System API submissions and channel-close notices use
+hold up to 1,024 and 64 registrations respectively. Each scene can have at most 32
+registrations waiting in ingress. A scene at its limit leaves room for other scenes, and
+tick queues use separate capacity. System API submissions and channel-close notices use
 separate unbounded ingress queues.
 The host serves queued scenes in turn and
 preserves each scene's deferred RPC order. Tick updates proceed while RPCs wait. If a

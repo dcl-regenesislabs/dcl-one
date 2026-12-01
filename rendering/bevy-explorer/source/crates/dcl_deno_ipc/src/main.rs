@@ -17,8 +17,8 @@ use dcl_deno_ipc::{
     MAX_FRAME_BYTES,
 };
 use dcl_types::{
-    RendererResponse, SceneId, SceneResponse, SceneResponseReceiver, SceneResponseSender,
-    TaggedSceneResponseSender,
+    RendererResponse, SceneId, SceneRegistration, SceneResponse, SceneResponseReceiver,
+    SceneResponseSender, TaggedSceneResponseSender,
 };
 use deferred::{Call, Deferred, Ready};
 use interprocess::local_socket::{
@@ -38,7 +38,7 @@ use std::{
 use system_bridge::SystemApi;
 use tokio::{
     io::{AsyncReadExt, AsyncWrite},
-    sync::mpsc::UnboundedSender,
+    sync::mpsc::{self, UnboundedReceiver, UnboundedSender},
 };
 
 #[global_allocator]
@@ -87,7 +87,7 @@ struct RegistrationLanes<T> {
 }
 
 struct RpcIngress {
-    registrations: RegistrationLanes<SceneResponseReceiver>,
+    registrations: RegistrationLanes<mpsc::Receiver<SceneRegistration>>,
     system_api: UnboundedReceiver<(SceneId, SystemApi)>,
 }
 
@@ -481,8 +481,8 @@ async fn scene_ipc_out(
                 });
                 continue;
             }
-            registration = rpc.registrations.system.recv() => registration,
-            registration = rpc.registrations.ordinary.recv() => registration,
+            registration = rpc.registrations.system.recv() => registration.map(SceneRegistration::into_response),
+            registration = rpc.registrations.ordinary.recv() => registration.map(SceneRegistration::into_response),
             response = hud_rx.recv() => response,
             () = wake_writer.notified() => continue,
             _ = expiry.tick(), if pending.has_waiters(true) || pending.has_waiters(false) => continue,
@@ -596,7 +596,7 @@ async fn scene_ipc_in(
     mut stream: RecvHalf,
     scene_sx: TaggedSceneResponseSender,
     hud_sx: TaggedSceneResponseSender,
-    registrations: RegistrationLanes<TaggedSceneResponseSender>,
+    registrations: RegistrationLanes<mpsc::Sender<SceneRegistration>>,
     system_api_sx: tokio::sync::mpsc::UnboundedSender<(SceneId, SystemApi)>,
     wake_writer: Arc<tokio::sync::Notify>,
 ) {

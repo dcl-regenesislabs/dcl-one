@@ -103,7 +103,7 @@ pub(crate) fn register<T: serde::Serialize + serde::de::DeserializeOwned + Send 
 mod tests {
     use super::*;
     use common::rpc::{rmp_encode, RequestContext, SCENE_IPC_CONTEXT};
-    use dcl_types::{scene_response_channel, SceneId, SceneResponse};
+    use dcl_types::{scene_response_channel, SceneId, SceneRegistration, SceneResponse};
     use futures_lite::future::poll_once;
     use std::{cell::RefCell, pin::pin};
 
@@ -114,9 +114,12 @@ mod tests {
         test_state::TestState,
     };
 
-    fn set_up() -> (Rc<RefCell<TestState>>, dcl_types::SceneResponseReceiver) {
+    fn set_up() -> (
+        Rc<RefCell<TestState>>,
+        tokio::sync::mpsc::Receiver<SceneRegistration>,
+    ) {
         let (sender, _ticks) = scene_response_channel();
-        let (registrations, responses) = scene_response_channel();
+        let (registrations, responses) = tokio::sync::mpsc::channel(8);
         let mut state = TestState::default();
         state.put(RpcCalls::default());
         let live = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -189,12 +192,47 @@ mod tests {
             Ok((_, SceneResponse::WaitingForInspector))
         ));
         assert!(matches!(
-            registrations.try_recv(),
+            registrations.try_recv().map(SceneRegistration::into_response),
             Ok((
                 _,
                 SceneResponse::ImmediateRpcCall(RpcCall::SubscribePlayerConnected { .. })
             ))
         ));
+    }
+
+    #[test]
+    fn one_scenes_registration_cap_leaves_room_for_another_scene() {
+        let (tick_tx, _ticks) = tokio::sync::mpsc::channel(1);
+        let (registration_tx, mut registrations) = tokio::sync::mpsc::channel(33);
+        let first = SceneId::DUMMY;
+        let second = SceneId(bevy::prelude::Entity::from_raw(1));
+        let sender = |scene| {
+            SceneResponseSender::for_native_ipc(
+                scene,
+                tick_tx.clone(),
+                registration_tx.clone(),
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            )
+        };
+        let queue = |sender: &SceneResponseSender| {
+            let (response, _events) = RpcStreamSender::channel();
+            sender.try_send_registration(RpcCall::SubscribePlayerConnected { sender: response })
+        };
+        let first_sender = sender(first);
+        let second_sender = sender(second);
+        for _ in 0..32 {
+            queue(&first_sender).unwrap();
+        }
+        assert!(queue(&first_sender).unwrap_err().is::<RpcOverloaded>());
+        queue(&second_sender).unwrap();
+
+        for _ in 0..32 {
+            let (scene, _) = registrations.try_recv().unwrap().into_response();
+            assert_eq!(scene, first);
+        }
+        let (scene, _) = registrations.try_recv().unwrap().into_response();
+        assert_eq!(scene, second);
+        queue(&first_sender).unwrap();
     }
 
     #[test]
@@ -232,7 +270,7 @@ mod tests {
         assert!(poll_once(first.as_mut()).await.is_none());
         assert!(poll_once(second.as_mut()).await.is_none());
         let (_, SceneResponse::ImmediateRpcCall(call @ RpcCall::SubscribeSceneTopics { .. })) =
-            responses.try_recv().unwrap()
+            responses.try_recv().unwrap().into_response()
         else {
             panic!("expected immediate topic registration");
         };
@@ -247,7 +285,7 @@ mod tests {
         let mut retry = pin!(op_comms_subscribe_topic(state, Some("second".into())));
         assert!(poll_once(retry.as_mut()).await.is_none());
         let (_, SceneResponse::ImmediateRpcCall(call @ RpcCall::SubscribeSceneTopics { .. })) =
-            responses.try_recv().unwrap()
+            responses.try_recv().unwrap().into_response()
         else {
             panic!("expected a fresh topic registration");
         };
@@ -264,7 +302,7 @@ mod tests {
         ));
         assert!(poll_once(subscribe.as_mut()).await.is_none());
         let (_, SceneResponse::ImmediateRpcCall(call @ RpcCall::SubscribePlayerConnected { .. })) =
-            responses.try_recv().unwrap()
+            responses.try_recv().unwrap().into_response()
         else {
             panic!("expected immediate SDK6 event registration");
         };
@@ -274,7 +312,7 @@ mod tests {
         let mut retry = pin!(op_subscribe_checked(state, "playerConnected".into()));
         assert!(poll_once(retry.as_mut()).await.is_none());
         let (_, SceneResponse::ImmediateRpcCall(call @ RpcCall::SubscribePlayerConnected { .. })) =
-            responses.try_recv().unwrap()
+            responses.try_recv().unwrap().into_response()
         else {
             panic!("expected a fresh SDK6 event registration");
         };

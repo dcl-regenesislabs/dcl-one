@@ -4166,6 +4166,136 @@ async fn manifest_keeps_total_order_limit_and_empty_worlds_in_one_query() {
     assert_eq!(body["spawn_coordinate"], json!({ "x": "0", "y": "0" }));
 }
 
+async fn insert_scene(
+    pool: &PgPool,
+    world: &WorldName,
+    entity_id: &str,
+    parcels: &[String],
+    mirror_source: Option<&str>,
+) {
+    sqlx::query(
+        "INSERT INTO worlds.world_scenes \
+         (world_name, entity_id, deployment_auth_chain, entity, deployer, parcels, size, \
+          mirror_source) \
+         VALUES ($1, $2, '[]', '{}', 'owner', $3, 0, $4)",
+    )
+    .bind(world.key())
+    .bind(entity_id)
+    .bind(parcels)
+    .bind(mirror_source)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The Registry route's layout lists every occupied parcel of the world's
+/// local scenes, which the worlds route's capped list does not; a world held
+/// only as a mirrored copy is not its to answer; a blocked world, a refused
+/// name and a world without a scene have no parcel.
+#[tokio::test]
+async fn the_registry_layout_is_local_uncapped_and_empty_for_refused_worlds() {
+    let Some(f) = fixture().await else { return };
+    let denylist = crate::content::Denylist::default();
+    denylist.add("denied");
+    let layout = async |world: &WorldName| {
+        super::manifest::registry_layout(&f.state, world.display(), &denylist)
+            .await
+            .unwrap()
+    };
+
+    let own = world_name();
+    sqlx::query("INSERT INTO worlds.worlds (name, spawn_coordinates) VALUES ($1, '-2,0')")
+        .bind(own.key())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let line: Vec<String> = (-3..510).rev().map(|i| format!("{i},0")).collect();
+    insert_scene(&f.pool, &own, "kept", &line, None).await;
+    insert_scene(&f.pool, &own, "denied", &["800,0".to_string()], None).await;
+    insert_scene(
+        &f.pool,
+        &own,
+        "copy",
+        &["900,0".to_string()],
+        Some("https://worlds.example"),
+    )
+    .await;
+    let ours = layout(&own).await.expect("a world held here");
+    assert_eq!(ours.total, 513);
+    assert_eq!(
+        ours.parcels,
+        (-3..510).map(|i| format!("{i},0")).collect::<Vec<_>>(),
+        "every parcel, ordered by x, without the mirrored and the denied scene"
+    );
+    assert_eq!(ours.spawn_coordinates.as_deref(), Some("-2,0"));
+    let route = store::world_manifest(&f.pool, &own).await.unwrap().unwrap();
+    assert_eq!(route.total, 515, "the worlds route counts every scene");
+    assert_eq!(route.parcels.len(), 500, "and lists the first 500");
+
+    let bare = world_name();
+    sqlx::query("INSERT INTO worlds.worlds (name) VALUES ($1)")
+        .bind(bare.key())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let empty = layout(&bare).await.expect("a world held here");
+    assert_eq!((empty.total, empty.parcels.len()), (0, 0));
+
+    let blocked = world_name();
+    sqlx::query("INSERT INTO worlds.worlds (name, blocked_since) VALUES ($1, now())")
+        .bind(blocked.key())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    insert_scene(&f.pool, &blocked, "scene", &["0,0".to_string()], None).await;
+    let refused = layout(&blocked).await.expect("a world held here");
+    assert_eq!((refused.total, refused.parcels.len()), (0, 0));
+
+    let banned = world_name();
+    sqlx::query("INSERT INTO worlds.worlds (name) VALUES ($1)")
+        .bind(banned.key())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    insert_scene(&f.pool, &banned, "scene", &["0,0".to_string()], None).await;
+    {
+        let _deny = DenyListed::seed(&f.state.names, vec![banned.label().to_string()]);
+        let refused = layout(&banned).await.expect("answered, not forwarded");
+        assert_eq!((refused.total, refused.parcels.len()), (0, 0));
+    }
+    assert_eq!(layout(&banned).await.unwrap().total, 1);
+
+    let mirrored = world_name();
+    sqlx::query(
+        "INSERT INTO worlds.worlds (name, mirror_source) \
+         VALUES ($1, 'https://worlds.example')",
+    )
+    .bind(mirrored.key())
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    insert_scene(
+        &f.pool,
+        &mirrored,
+        "scene",
+        &["0,0".to_string()],
+        Some("https://worlds.example"),
+    )
+    .await;
+    assert!(
+        super::manifest::registry_layout(&f.state, mirrored.display(), &denylist)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        super::manifest::registry_layout(&f.state, world_name().display(), &denylist)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn every_route_answers_its_contract() {
     let Some(f) = fixture().await else { return };

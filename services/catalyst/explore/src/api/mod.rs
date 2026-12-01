@@ -560,6 +560,10 @@ pub struct State {
     /// Shop's LAND and Estate listings, names and rentals, attached after
     /// construction (`attach_land_market`): the rest of the tile grid.
     pub land_market: std::sync::OnceLock<Arc<dyn map::LandMarket>>,
+    /// The worlds area's layouts for the Registry's world manifest, attached
+    /// after construction (`attach_world_layouts`); without it the route is
+    /// forwarded.
+    pub world_layouts: std::sync::OnceLock<Arc<dyn registry::WorldLayouts>>,
 }
 
 pub type Shared = Arc<State>;
@@ -608,6 +612,7 @@ impl State {
             auth_sockets: Default::default(),
             land_authz: std::sync::OnceLock::new(),
             land_market: std::sync::OnceLock::new(),
+            world_layouts: std::sync::OnceLock::new(),
         });
         state
             .denylist
@@ -906,6 +911,11 @@ impl State {
     /// Attaches Shop's LAND listings reader; `false` if one was attached already.
     pub fn attach_land_market(&self, market: Arc<dyn map::LandMarket>) -> bool {
         self.land_market.set(market).is_ok()
+    }
+
+    /// Attaches the worlds area's layouts reader; `false` if one was attached already.
+    pub fn attach_world_layouts(&self, layouts: Arc<dyn registry::WorldLayouts>) -> bool {
+        self.world_layouts.set(layouts).is_ok()
     }
 }
 

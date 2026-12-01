@@ -44,7 +44,8 @@ The Explore Registry gateway serves these reads from the backend named by
 | Method | Paths |
 | --- | --- |
 | POST | `/entities/active`, `/entities/versions` |
-| GET | `/entities/status`, `/entities/status/{id}`, `/worlds/{world_name}/manifest` |
+| GET | `/entities/status`, `/entities/status/{id}` |
+| GET | `/worlds/{world_name}/manifest` (a world this node holds is answered locally) |
 | GET | `/denylist`, `/queues/status` |
 
 The variable is the only selector; `ABGEN_ADMIN_URL` does not enable the gateway,
@@ -66,13 +67,17 @@ fragment, and startup refuses any other value, naming the variable.
   therefore fail in this mode with the Registry's 400 `Invalid Auth Chain`;
   signed reads need the local runtime.
 - Empty, the island posture, answers `/entities/active` and `/entities/versions`
-  with `200 []`, `/denylist` with the node's own rows, and the other reads with 503.
+  with `200 []`, `/denylist` with the node's own rows, and the other reads with 503,
+  except a world this node holds, whose manifest is still answered locally.
 
-`GET /worlds/{world_name}/manifest` is answered from the node's own scenes: for a world whose scenes this node publishes (an active `explore.world_scene_place`
-row bound to a local deployment, not a mirrored copy) it returns the union of their
-parcels, in x then y order, with the world's spawn, as the Registry's own answer is
-shaped. Any other world, and a name the Registry refuses, is forwarded. A source is
-not needed for the local answer.
+`GET /worlds/{world_name}/manifest` is answered by the worlds core for a world this
+node holds as its own, as Explore receives it through `WorldLayouts`: the occupied
+parcels of the world's local scenes (every one, ordered by x then y, without scenes on
+the content denylist) with its spawn, in the Registry's shape. A world with no such
+scene, a name on the worlds name deny list and a blocked world answer the Registry's
+empty layout. A world held only as a mirrored copy, a world this node does not hold,
+a name the Registry refuses and a request without the interface are forwarded. The
+local answer needs no source.
 
 ## Local denylist
 

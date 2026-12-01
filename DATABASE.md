@@ -2259,18 +2259,21 @@ after resolution. Production lookup rates and latency have not been measured.
 
 ## Registry world manifest
 
-`GET /asset-bundle-registry/worlds/{world_name}/manifest` answers from this
-node's own scenes when the node publishes the world, and is forwarded to the
-Registry source otherwise. One read through the existing explore pool takes, for
-the lower-cased name, each active `explore.world_scene_place` row bound to its
-live `worlds.world_scenes` deployment and parent `worlds.worlds` row
-(`places::scene_identity::BOUND_WORLD_SCENE_FROM`) where neither scene nor world
-is a mirrored copy (`mirror_source IS NULL`). It returns the row's `parcels` and
-the world's `spawn_coordinates`. No rows means the request is forwarded. The
-route runs once when a client enters a world; the unique `(world_name,
-entity_id)` index of active identities bounds the read to the world's scenes,
-so no table, index, cache or setting is added. The answer carries
-`Cache-Control: no-store`. A read error answers `502`, never another layout.
+`GET /asset-bundle-registry/worlds/{world_name}/manifest` answers a world this
+node holds as its own from the worlds core (`core::manifest::registry_layout`,
+reached through Explore's `WorldLayouts` interface); other worlds are forwarded
+to the Registry source. The core reads, on the shared pool, the world row by its
+primary key (not a mirrored copy; `blocked_since`; the entity ids of its local
+scenes), then the one manifest query that `GET /world/{name}/manifest` also runs
+(`core::store::read_manifest`): the distinct parcels of the world's scenes in
+numeric x then y order, their count and the world's `spawn_coordinates`. For the
+Registry the query leaves out mirrored scenes and scenes whose entity id is on the
+content denylist (checked in process against the id list the first read returns) and
+lists every parcel; the worlds route keeps its cap of 500 listed parcels and counts
+every scene. Both reads use the `(world_name, entity_id)` primary key of
+`worlds.world_scenes`; no table, index, cache or setting is added. A name on the
+worlds name deny list and a blocked world answer the empty layout. The answer
+carries `Cache-Control: no-store`, and a read error answers `502`.
 
 ## Wallet rental reads
 

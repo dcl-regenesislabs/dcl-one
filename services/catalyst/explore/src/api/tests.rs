@@ -361,6 +361,7 @@ async fn node_on_pool(settings: Settings, pool: PgPool) -> Node {
         auth_sockets: Default::default(),
         land_authz: std::sync::OnceLock::new(),
         land_market: std::sync::OnceLock::new(),
+        world_layouts: std::sync::OnceLock::new(),
     });
     Node { state, _tmp: tmp }
 }
@@ -4236,8 +4237,7 @@ async fn registry_native_routes_preserve_wire_contract_and_replace_untrusted_ori
         ("POST", "/entities/versions"),
         ("GET", "/entities/status"),
         ("GET", "/entities/status/bafytest"),
-        // A name the Registry refuses is forwarded; a hosted world is answered here.
-        ("GET", "/worlds/not_a_world/manifest"),
+        ("GET", "/worlds/Test.dcl.eth/manifest"),
         ("GET", "/denylist"),
         ("GET", "/queues/status"),
     ] {

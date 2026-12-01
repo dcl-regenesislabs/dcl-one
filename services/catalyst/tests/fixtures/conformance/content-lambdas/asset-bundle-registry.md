@@ -87,7 +87,7 @@ answers the entity reads `[]`, `/denylist` with local rows, and the other reads 
 | GET | `/entities/status/:id` | mixed: `entityId`, `catalyst` + AB state | ABR host | `services/catalyst/explore/src/api/registry.rs`, forwarded | GAP (AB-6) |
 | GET | `/entities/status` (signed fetch) | mixed: per deployer | ABR host | `services/catalyst/explore/src/api/registry.rs`, forwarded (identity headers to the local runtime only) | GAP (AB-7) |
 | GET | `/queues/status` | AB only | ABR host | `services/catalyst/explore/src/api/registry.rs`, forwarded | out of parity scope |
-| GET | `/worlds/:worldName/manifest` | content | ABR host | `services/catalyst/explore/src/api/registry.rs`: the node's own scenes for a world it publishes, else forwarded | GAP (AB-8) |
+| GET | `/worlds/:worldName/manifest` | content | ABR host | `services/catalyst/explore/src/api/registry.rs`: the worlds core's layout for a world this node holds, else forwarded | GAP (AB-8) |
 | POST | `/profiles` | content | ABR host | `services/catalyst/shop/src/market/profiles/registry.rs`, the node's profiles | DIVERGENT (AB-2) |
 | POST | `/profiles/metadata` | content | ABR host | `services/catalyst/shop/src/market/profiles/registry.rs`, the node's profiles; `/lambdas/profiles/metadata` serves the same projection (the `/lambdas/profiles/metadata` route and its `DefaultBodyLimit` layer in `services/catalyst/shop/src/market/mod.rs`) | DIVERGENT (AB-1) |
 | GET | `/denylist` | content (moderation list) | ABR host | `services/catalyst/explore/src/api/registry.rs`, the Registry source's list merged with the node's `content.denylist` rows; the gateway's root `/denylist` alias points there (the `^~ /denylist` alias in `infra/gateway/root-aliases.nix`) | MATCH (AB-9) |
@@ -222,12 +222,12 @@ are refused (`decentraland/asset-bundle-registry:src/controllers/routes.ts:22-32
 |---|---|---|---|---|---|
 | name not matching `^[a-zA-Z0-9-]+(\.dcl)?\.eth$` | 400 | `{"ok":false,"message":"A valid world name is required"}`, no `Content-Type` set by the handler (the captured answer is `application/json`) ([`AB-8-invalid-name.json`](captures/abr/AB-8-invalid-name.json)) | `get-world-manifest.ts:24-46`, `schemas/worlds.ts:1-3` | forwarded (`services/catalyst/explore/src/api/registry.rs`): the backend's 400; `503` without a source | MATCH with a source |
 | unknown or empty world | 200 | `{"occupied":[],"spawn_coordinate":{"x":0,"y":0},"total":0}` ([`AB-8-unknown-world.json`](captures/abr/AB-8-unknown-world.json)) | `coordinates/component.ts:286-288` | forwarded | MATCH with a source |
-| world with scenes | 200 | `occupied`: distinct `"x,y"` strings of the world's converted, non-denylisted scenes, unordered (`SELECT DISTINCT unnest(pointers)`); `spawn_coordinate`: the stored spawn (`world_spawn_coordinates`) if inside the bounding box, else the occupied parcel nearest the centroid; `x` and `y` are numbers; `total` = `occupied.length` | `coordinates/component.ts:277-310`, `:57-80`, `db.ts:887-901` | a world this node publishes (an active, local `explore.world_scene_place` row): the union of those scenes' parcels sorted by x then y, `total`, the stored spawn if inside the bounding box else the occupied parcel nearest the centroid, `Cache-Control: no-store`, with or without a source; any other world is forwarded (the backend's worlds; `503` without a source) | GAP (AB-8): the local answer does not filter by conversion state or the content denylist |
+| world with scenes | 200 | `occupied`: distinct `"x,y"` strings of the world's converted, non-denylisted scenes, unordered (`SELECT DISTINCT unnest(pointers)`); `spawn_coordinate`: the stored spawn (`world_spawn_coordinates`) if inside the bounding box, else the occupied parcel nearest the centroid; `x` and `y` are numbers; `total` = `occupied.length` | `coordinates/component.ts:277-310`, `:57-80`, `db.ts:887-901` | a world this node holds as its own (a `worlds.worlds` row without `mirror_source`): the worlds core's layout (`registry_layout` in `services/catalyst/worlds/src/core/manifest.rs`, reached through `WorldLayouts`): every parcel of its local scenes sorted by x then y without scenes on the content denylist, `total`, the stored spawn if inside the bounding box else the occupied parcel nearest the centroid; with no such scene, or for a name on the worlds name deny list or a blocked world, the empty layout; `Cache-Control: no-store`, with or without a source. A world held only as a mirrored copy, a world not held and an invalid name are forwarded (the backend's worlds; `503` without a source) | GAP (AB-8): the local layout does not filter by conversion state |
 | database failure | 500 | `{"ok":false,"message":<error message or "Failed to get world manifest">}` | `get-world-manifest.ts:48-57` | the backend's answer; `502 {"ok":false,"message":"Registry service unavailable"}` when the backend or the node's own read fails | dcl-one only on failure |
 
-**Data dependency:** the node's active world scenes (`explore.world_scene_place` bound to
-`worlds.world_scenes` and `worlds.worlds`, local rows only) for a published world's parcels and its
-stored `spawn_coordinates`, read by the gateway through the explore pool.
+**Data dependency:** the worlds store: the world row (`mirror_source`, `blocked_since`,
+`spawn_coordinates`) and its scenes' parcels and entity ids (`worlds.world_scenes`), read by the worlds
+core (`services/catalyst/worlds/src/core/store_settings.rs`, `local_world_manifest`).
 
 ## 9. POST /profiles
 
@@ -433,15 +433,17 @@ there, `GET /denylist` is the merged list of section 11, and the writes have no 
    section 7 (`get-entity-status.ts:68-101`, `routes.ts:22-38`) for the signer's current and
    overwritten entities on this node. Change: `services/catalyst/explore/src/api/registry.rs` with the node's signed-fetch verifier.
    Severity: P2 (creator tooling).
-8. **AB-8** `GET /worlds/:worldName/manifest`. A world this node publishes is answered from its active
-   local scenes (`services/catalyst/explore/src/api/registry.rs`): the distinct occupied parcels sorted by
-   x then y, `total`, and the stored spawn when inside the bounds else the parcel nearest the centroid, with
-   numeric `x`/`y`. Every other world, an unknown one included, and an invalid name are forwarded to the
-   Registry source (`200` empty layout and `400` as section 8 shows; `503` without a source). Remaining
-   difference (`decentraland/asset-bundle-registry:src/controllers/handlers/get-world-manifest.ts:13-59`,
-   `src/logic/coordinates/component.ts:277-310`): the Registry counts only converted, non-denylisted
-   scenes, which the worlds store does not know, so the local layout holds every active local scene.
-   Severity: P1.
+8. **AB-8** `GET /worlds/:worldName/manifest`. A world this node holds as its own is answered by the
+   worlds core (`services/catalyst/worlds/src/core/manifest.rs`, `registry_layout`), mounted in the
+   gateway through `WorldLayouts` because `worlds` sits above `explore` in `docs/module-layers.toml`: the
+   occupied parcels of its local scenes sorted by x then y, `total`, and the stored spawn when inside the
+   bounds else the parcel nearest the centroid, with numeric `x`/`y`; the empty layout for a world without
+   such a scene, a denied name or a blocked world. Scenes on the content denylist are left out. Every
+   other world, an unknown one included, and an invalid name are forwarded to the Registry source (`200`
+   empty layout and `400` as section 8 shows; `503` without a source). Remaining difference
+   (`decentraland/asset-bundle-registry:src/controllers/handlers/get-world-manifest.ts:13-59`,
+   `src/logic/coordinates/component.ts:277-310`): the Registry counts only converted scenes, which the
+   worlds store does not know, so the local layout holds every non-denylisted local scene. Severity: P1.
 9. **AB-9** `GET /denylist`. Status: MATCH. The answer is the Registry source's list (on a mirror
    Decentraland's moderation list, the one the mirror's content reads already hide, AB-10; with the
    local runtime its own list) merged with the node's `content.denylist` rows, newest first by

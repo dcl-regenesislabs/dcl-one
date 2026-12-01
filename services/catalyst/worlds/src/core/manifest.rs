@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use serde_json::{Value, json};
 
-use super::SharedState;
+use super::{CoreState, SharedState};
 use super::http::{ApiError, QueryPairs, authorized_deployer, pagination, query_param};
 use super::permissions::parse_world;
 use super::settings_policy::text_len;
@@ -42,6 +42,44 @@ pub async fn get_world_manifest(
         "spawn_coordinate": { "x": x, "y": y },
         "total": manifest.total,
     })))
+}
+
+/// The layout the Registry's `GET /worlds/{name}/manifest` answers for a world
+/// this node holds as its own, `None` for any other (not held here, or only a
+/// mirrored copy), which the Registry source answers. Every occupied parcel is
+/// listed, as clients ask for the scenes at exactly those parcels. A name on
+/// the name deny list and a world an operator blocked have no parcels, and
+/// scenes on the content `denylist` are left out, as `POST /entities/active`
+/// leaves them out.
+pub async fn registry_layout(
+    state: &CoreState,
+    world_name: &str,
+    denylist: &crate::content::Denylist,
+) -> Result<Option<store::WorldManifest>, ApiError> {
+    let world = parse_world(world_name)?;
+    let empty = store::WorldManifest {
+        parcels: Vec::new(),
+        spawn_coordinates: None,
+        total: 0,
+    };
+    if !state
+        .names
+        .check_name_deny_list(&state.pool, world_name)
+        .await
+    {
+        return Ok(Some(empty));
+    }
+    let Some((blocked, scenes)) = store::held_world(&state.pool, &world).await? else {
+        return Ok(None);
+    };
+    if blocked {
+        return Ok(Some(empty));
+    }
+    let denied: Vec<String> = scenes
+        .into_iter()
+        .filter(|entity_id| !crate::content::queries::non_denylisted(entity_id, denylist))
+        .collect();
+    Ok(Some(store::local_world_manifest(&state.pool, &world, &denied).await?))
 }
 
 const MAX_SEARCH_TERM_LENGTH: usize = 64;

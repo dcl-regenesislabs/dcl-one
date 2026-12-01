@@ -1,14 +1,16 @@
 //! What `serve` hands Shop from Social, Shop's answer Comms asks for, the
 //! live participants Comms gives Explore, Shop's LAND listings Explore's
-//! map grid reads and Shop's catalogue Social's first-wear notices read:
+//! map grid reads, the world layouts Worlds gives Explore's Registry route
+//! and Shop's catalogue Social's first-wear notices read:
 //! those crates build without each other, so these wrappers connect them
 //! here.
 
 use std::sync::Arc;
 
+use crate::explore::api::registry::{WorldLayout, WorldLayouts};
 use crate::shared::identity::Address;
 use crate::shared::notifications::SendFailure;
-use crate::{comms, explore, shop, social};
+use crate::{comms, content, explore, shop, social, worlds};
 
 /// Fan out durable room input. Both receivers deduplicate the webhook ID,
 /// so a failed second write is safe to retry after the first has committed.
@@ -68,6 +70,27 @@ impl explore::places::live::Participants for CommsParticipants {
         key: &'a str,
     ) -> futures::future::BoxFuture<'a, Option<Vec<String>>> {
         Box::pin(self.0.live_participants(world, key))
+    }
+}
+
+/// The worlds core's layout of a world, for Explore's Registry world manifest.
+pub(super) struct WorldsLayouts(pub(super) worlds::core::SharedState);
+
+impl WorldLayouts for WorldsLayouts {
+    fn layout<'a>(
+        &'a self,
+        world: &'a str,
+        denylist: &'a content::Denylist,
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<Option<WorldLayout>>> {
+        Box::pin(async move {
+            let layout = worlds::core::manifest::registry_layout(&self.0, world, denylist)
+                .await
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            Ok(layout.map(|manifest| WorldLayout {
+                parcels: manifest.parcels,
+                spawn: manifest.spawn_coordinates,
+            }))
+        })
     }
 }
 

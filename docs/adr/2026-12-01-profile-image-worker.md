@@ -28,12 +28,15 @@ event bus and no separate service for social events.
 - **A job row commits with the deployment.** `social.profile_image_jobs` holds one row per
   profile entity to draw. A trigger on `content.deployments` inserts it for every profile
   row, in the inserting transaction, whichever path wrote the deployment (a local
-  deployment, sync, the read-through). The rows are the queue.
+  deployment, sync, the read-through). The rows are the queue. The trigger queues only
+  while a worker stamped its presence (`social.profile_image_worker`) in the last seven
+  days, so a database no worker serves collects no jobs.
 - **The notification only wakes the worker.** Queuing a job sends an empty message on the
   `profile_image_jobs` channel. A worker that missed it finds the job at its next look
   (every 30 s), so nothing depends on a session being subscribed.
 - **A worker process of the same binary draws.** `catalyst profile-images` claims jobs
-  (`FOR UPDATE SKIP LOCKED`, a lease that runs out if the worker dies), runs the renderer
+  (`FOR UPDATE SKIP LOCKED`, a lease that runs out if the worker dies, and a token so a
+  worker past its lease cannot touch a job another has taken), runs the renderer
   and stores both pictures with the job's closing status in one transaction. It has no API
   of its own: it reads and writes PostgreSQL and the blob store directly, as `serve` does,
   so it runs where it can open the node's `STORAGE_ROOT_FOLDER`.
@@ -46,16 +49,21 @@ event bus and no separate service for social events.
   while a job is due and a slot is free, up to `PROFILE_IMAGES_RENDER_MAX_CONCURRENT`, and
   spreads the due jobs evenly over the free slots (at most `PROFILE_IMAGES_RENDER_BATCH`
   avatars to a run). A run ends when its avatars are drawn, so an idle worker runs no
-  renderer. With a ceiling of two or more, one slot takes only readers' jobs, each alone.
+  renderer. A reader's job always runs alone and first, on whichever slot is free, and with
+  a ceiling of two or more one slot takes nothing else.
 - **Nothing is drawn twice.** The worker closes a job without a render when the profile was
   replaced and nobody waits for it, when its pictures are stored already, when it carries
   its own snapshot files, when it has no avatar, and when another entity was drawn with the
   same avatar (the body shape, wearables, forced categories and the eye, hair and skin
-  colours): that entity's pictures are stored for this one.
+  colours): that entity's pictures are stored for this one. A wearable counts by its URN,
+  not its content, so one redeployed under the same URN keeps the pictures drawn with its
+  old content until they pass the cache lifetime.
 - **A failure costs the avatar, not the batch.** The renderer writes nothing for a run that
-  holds an avatar it refuses. Each entry of such a shared run runs again alone, uncounted.
-  Alone, a job is retried after 60 s, then 120 s, and ends `failed` after the third claim;
-  a reader reopens a failed job after an hour.
+  holds an avatar it refuses, and nothing when it crashes. Each entry of such a shared run
+  runs again alone, uncounted. Alone, a job is retried after 60 s, then 120 s, and ends
+  `failed` after the third claim; a reader reopens a failed job after an hour, for one more
+  attempt. Only a renderer that could not start gives its jobs back uncounted. A read or a
+  store that fails for one job fails that job, not the others of its run.
 
 ## Rejected options
 
@@ -76,14 +84,18 @@ event bus and no separate service for social events.
 
 ## Consequences
 
-- Every profile insert pays one more insert and one function call in its transaction:
-  about 0.15 ms a profile on a throwaway database (500 bare inserts in one transaction, 70 ms
-  without the trigger, 146 ms with it). Its share of a real sync flush is not measured.
-- A sync writes a job for every profile entity it stores, replaced ones included; the
-  worker closes those `superseded` without a render.
-- On a database no worker serves, jobs accumulate until `serve`'s hourly retention pass
-  drops deployment and backfill jobs older than 7 days; a reader's request still queues one.
-- Profiles deployed before the jobs existed have none until
+- Every profile insert pays a read of the worker's presence row and, where a worker is
+  seen, one more insert and one function call in its transaction: about 0.03 ms a profile
+  where nothing is queued and 0.11 ms where a job is, on a throwaway database (500 bare
+  inserts in one transaction: 90 ms without the trigger, 106 ms and 144 ms with it). Its
+  share of a real sync flush is not measured.
+- Where a worker runs, a sync writes a job for every profile entity it stores, replaced
+  ones included; the worker closes those `superseded` without a render, and `serve`'s hourly
+  retention pass drops them a day later.
+- A database no worker serves collects no jobs; a reader's request still queues one. After
+  a worker stops, deployments keep queuing for seven days and their jobs are dropped seven
+  days after that.
+- Profiles deployed while no worker served the database have no job until
   `catalyst profile-images-backfill` queues them or a reader asks.
 - The worker needs the node's blob store directory and a Vulkan device, hardware or
   software. The `apis` image does not carry `avatar_render`; packaging the renderer with

@@ -43,7 +43,9 @@ are external. Explorer images: pipeline.
   `PROFILE_IMAGES_AVATAR_RENDER_BIN`, the content URL settings `serve` has and a Vulkan device, hardware or
   software. It scrapes at `PROFILE_IMAGES_METRICS_BIND` (`127.0.0.1:5009`). Set
   `PROFILE_IMAGES_RENDER_ENABLED=true` on `serve` only where such a worker runs: `serve` then queues a
-  picture nobody stored and waits for the worker, and answers 503 while none draws it. Several workers on
+  picture nobody stored and waits for the worker, and answers 503 while none draws it. Each such wait holds
+  one of `serve`'s 16 picture productions for up to 25 s, so with the switch on and the worker down,
+  pictures the origin could serve and the warming of listed faces answer 503 too. Several workers on
   one database are safe; each runs up to `PROFILE_IMAGES_RENDER_MAX_CONCURRENT` renderer processes.
 - The APIs image carries `cast-bot` (`.#cast-bot`, `infra/packages/cast-bot.nix`), the LiveKit
   participant `serve` starts once per Cast presentation, and sets `CAST_BOT_BIN` to it, so

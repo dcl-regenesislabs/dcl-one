@@ -7,8 +7,9 @@
 //! renderer. `PROFILE_IMAGES_RENDER_MAX_CONCURRENT` is the ceiling. Avatars in
 //! one renderer process are drawn one after another while processes run side
 //! by side, so the due jobs are spread evenly over the free slots, at most
-//! `PROFILE_IMAGES_RENDER_BATCH` to a run. With a ceiling of two or more, one
-//! slot takes only readers' jobs, each in a run of its own, so a reader never
+//! `PROFILE_IMAGES_RENDER_BATCH` to a run. A reader's job always runs alone
+//! and before anything else, on whichever slot is free, and with a ceiling of
+//! two or more one slot takes nothing but readers' jobs, so a reader never
 //! waits behind a batch.
 //!
 //! Before a job reaches the renderer the worker looks at its entity
@@ -16,8 +17,11 @@
 //! profile that carries its own and an avatar another entity was already
 //! drawn with all close the job without a render. A run stores each avatar's
 //! two pictures and closes its job in one transaction. An entry a shared run
-//! wrote nothing for runs again alone, uncounted; alone, a job is retried
-//! with a growing delay and then ends `failed`.
+//! wrote nothing for runs again alone, uncounted, whether the renderer
+//! refused an avatar, ran out of time or crashed; alone, a job is retried
+//! with a growing delay and then ends `failed`. Only a renderer that could
+//! not start gives its jobs back uncounted: no avatar is to blame. A step
+//! that fails for one job (a read, a store) fails that job alone.
 //!
 //! Several workers on one database are safe: a claim is a lease
 //! (`FOR UPDATE SKIP LOCKED`), and a worker that dies gives its jobs back
@@ -36,7 +40,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::cache::{ImageCache, ImageKind, ImageSource};
 use super::jobs::{self, Claimed, Closed, Take};
-use super::render::{Draw, Entry, Pictures};
+use super::render::{Draw, Entry, Fault, Pictures};
 use super::resolver::snapshot_from_content;
 use crate::storage::Storage;
 
@@ -50,8 +54,11 @@ const LEASE_MARGIN: Duration = Duration::from_secs(60);
 const STOP_GRACE: Duration = Duration::from_secs(30);
 /// How long the ceiling stays lowered after a renderer could not run.
 const LOWERED_FOR: Duration = Duration::from_secs(600);
-/// Jobs of a renderer that could not run are due again after this long.
+/// Jobs of a renderer that could not start, or of a batch whose deployments
+/// could not be read, are due again after this long.
 const FAULT_DELAY: Duration = Duration::from_secs(60);
+/// How often the worker records that it serves the database.
+const SEEN_EVERY: Duration = Duration::from_secs(600);
 
 pub const FAMILIES: &[Descriptor] = &[
     Descriptor::gauge(
@@ -161,10 +168,16 @@ impl Ceiling {
         }
     }
 
-    /// A renderer could not run while `still_running` others were up.
+    /// A renderer could not run while `still_running` others were up. A
+    /// second fault while lowered can lower further but does not extend the
+    /// time, so an avatar that keeps crashing the renderer cannot hold the
+    /// ceiling down.
     fn lower(&mut self, still_running: usize) {
         let limit = still_running.clamp(1, self.configured);
-        self.lowered = Some((limit, Instant::now() + LOWERED_FOR));
+        self.lowered = Some(match self.lowered {
+            Some((current, until)) if Instant::now() < until => (current.min(limit), until),
+            _ => (limit, Instant::now() + LOWERED_FOR),
+        });
     }
 }
 
@@ -227,9 +240,19 @@ impl Worker {
         let mut slots: HashMap<Id, Slot> = HashMap::new();
         let mut ceiling = Ceiling::new(self.settings.ceiling);
         let mut reported: Option<Instant> = None;
+        let mut seen: Option<Instant> = None;
         loop {
             if listener.is_none() {
                 listener = self.listen().await;
+            }
+            // What turns the deployments' jobs on: a worker serves this database.
+            if seen.is_none_or(|at| at.elapsed() >= SEEN_EVERY) {
+                match jobs::worker_seen(&self.pool).await {
+                    Ok(()) => seen = Some(Instant::now()),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "recording the profile image worker failed")
+                    }
+                }
             }
             let limit = ceiling.now();
             if let Err(e) = self.fill(&mut runs, &mut slots, limit).await {
@@ -251,7 +274,7 @@ impl Worker {
                         ceiling.lower(slots.len());
                         tracing::warn!(
                             ceiling = ceiling.now(),
-                            "the avatar renderer could not run; fewer are started for ten minutes"
+                            "the avatar renderer could not run or crashed; fewer are started for a while"
                         );
                     }
                 }
@@ -308,7 +331,8 @@ impl Worker {
             }
         }
         // With one slot in all it takes whatever is due; with more, one is
-        // the readers' whether or not a reader is waiting.
+        // the readers' whether or not a reader is waiting. The others take a
+        // waiting reader first too, alone: a shared claim holds none.
         let shared_limit = if limit >= 2 { limit - 1 } else { 1 };
         let shared = slots.values().filter(|s| **s == Slot::Shared).count();
         let free = shared_limit
@@ -325,7 +349,10 @@ impl Worker {
             .div_ceil(free)
             .clamp(1, batch);
         for _ in 0..free {
-            let mut claimed = self.claim(Take::Shared, per_run).await?;
+            let mut claimed = self.claim(Take::Reader, 1).await?;
+            if claimed.is_empty() {
+                claimed = self.claim(Take::Shared, per_run).await?;
+            }
             if claimed.is_empty() {
                 claimed = self.claim(Take::Alone, 1).await?;
             }
@@ -362,44 +389,67 @@ impl Worker {
     }
 
     /// Works one claim off; answers whether the renderer could not run.
+    /// Every job of the claim ends closed, given back or failed here, each on
+    /// its own: what goes wrong for one does not hold the others.
     async fn run_batch(&self, claimed: Vec<Claimed>) -> bool {
-        match self.try_batch(&claimed).await {
-            Ok(fault) => fault,
-            Err(e) => {
-                tracing::warn!(
-                    jobs = claimed.len(),
-                    error = %e,
-                    "a profile image run failed; its jobs return when their lease ends"
-                );
-                false
-            }
-        }
-    }
-
-    async fn try_batch(&self, claimed: &[Claimed]) -> anyhow::Result<bool> {
+        let Some(claim) = claimed.first().map(|job| job.claim) else {
+            return false;
+        };
         let ids: Vec<String> = claimed.iter().map(|c| c.entity_id.clone()).collect();
-        let seen = self.look(&ids).await?;
+        let seen = match self.look(&ids).await {
+            Ok(seen) => seen,
+            Err(e) => {
+                // The database, not an avatar: nothing is counted.
+                let error = format!("reading the deployments failed: {e}");
+                self.give_back(&ids, claim, false, FAULT_DELAY, &error)
+                    .await;
+                return false;
+            }
+        };
         let mut entries = Vec::new();
         let mut hashes = HashMap::new();
-        for job in claimed {
-            match self.judge(job, seen.get(&job.entity_id)).await? {
-                Verdict::Close(closed) => {
-                    let mut conn = self.pool.acquire().await?;
-                    jobs::close(&mut conn, &job.entity_id, closed, None, jobs::now()).await?;
-                    finished(closed.label());
+        for job in &claimed {
+            // Claimed again and again with no outcome (a worker died holding
+            // it each time): one more try could be the next death.
+            if job.attempts > self.settings.max_attempts {
+                self.failed(
+                    &job.entity_id,
+                    claim,
+                    "claimed repeatedly without an outcome",
+                )
+                .await;
+                continue;
+            }
+            match self.judge(job, seen.get(&job.entity_id)).await {
+                Ok(Verdict::Close(closed)) => {
+                    match self.close(&job.entity_id, claim, closed).await {
+                        Ok(()) => finished(closed.label()),
+                        Err(e) => {
+                            self.failed(&job.entity_id, claim, &format!("closing failed: {e}"))
+                                .await
+                        }
+                    }
                 }
-                Verdict::Kept => finished(Closed::Reused.label()),
-                Verdict::Draw { avatar, hash } => {
+                Ok(Verdict::Kept) => finished(Closed::Reused.label()),
+                Ok(Verdict::Draw { avatar, hash }) => {
                     hashes.insert(job.entity_id.clone(), hash);
                     entries.push(Entry {
                         entity: job.entity_id.clone(),
                         avatar,
                     });
                 }
+                Err(e) => {
+                    self.failed(
+                        &job.entity_id,
+                        claim,
+                        &format!("looking at the profile failed: {e}"),
+                    )
+                    .await;
+                }
             }
         }
         if entries.is_empty() {
-            return Ok(false);
+            return false;
         }
 
         let shared = entries.len() > 1;
@@ -407,14 +457,12 @@ impl Worker {
         let run = self.renderer.draw(entries.clone()).await;
         dcl_metrics::histogram!("profile_images_render_run_seconds")
             .record(started.elapsed().as_secs_f64());
-        let result = if run.fault {
-            "fault"
-        } else if run.pictures.len() == entries.len() {
-            "complete"
-        } else if run.pictures.is_empty() {
-            "nothing"
-        } else {
-            "partial"
+        let result = match run.fault {
+            Some(Fault::NotStarted) => "not_started",
+            Some(Fault::Crashed) => "crashed",
+            None if run.pictures.len() == entries.len() => "complete",
+            None if run.pictures.is_empty() => "nothing",
+            None => "partial",
         };
         dcl_metrics::counter!("profile_images_render_runs_total", "result" => result).increment(1);
 
@@ -425,13 +473,19 @@ impl Worker {
                 continue;
             };
             let hash = hashes.get(&entry.entity).map(String::as_str);
-            match self.keep(&entry.entity, pictures, Closed::Done, hash).await {
+            match self
+                .keep(&entry.entity, claim, pictures, Closed::Done, hash)
+                .await
+            {
                 Ok(()) => finished(Closed::Done.label()),
-                Err(e) => tracing::warn!(
-                    entity = %entry.entity,
-                    error = %e,
-                    "drawn profile pictures were not stored; the job returns when its lease ends"
-                ),
+                Err(e) => {
+                    self.failed(
+                        &entry.entity,
+                        claim,
+                        &format!("storing the pictures failed: {e}"),
+                    )
+                    .await;
+                }
             }
         }
         if !missing.is_empty() {
@@ -442,21 +496,76 @@ impl Worker {
             tracing::warn!(
                 jobs = missing.len(),
                 shared,
-                fault = run.fault,
+                fault = ?run.fault,
                 error,
                 "avatars were not drawn"
             );
-            let now = jobs::now();
-            if run.fault {
-                jobs::put_back(&self.pool, &missing, false, FAULT_DELAY, error, now).await?;
+            if run.fault == Some(Fault::NotStarted) {
+                // No renderer ran: no avatar is to blame and none is counted.
+                self.give_back(&missing, claim, false, FAULT_DELAY, error)
+                    .await;
             } else if shared {
-                jobs::put_back(&self.pool, &missing, true, Duration::ZERO, error, now).await?;
+                // The run failed, not necessarily each avatar: each runs
+                // again alone, where a failure is its own and is counted.
+                self.give_back(&missing, claim, true, Duration::ZERO, error)
+                    .await;
             } else {
-                jobs::fail(&self.pool, &missing, self.settings.max_attempts, error, now).await?;
-                finished("retry_or_failed");
+                for entity in &missing {
+                    self.failed(entity, claim, error).await;
+                }
             }
         }
-        Ok(run.fault)
+        run.fault.is_some()
+    }
+
+    async fn close(&self, entity: &str, claim: uuid::Uuid, closed: Closed) -> anyhow::Result<()> {
+        let mut conn = self.pool.acquire().await?;
+        if !jobs::close(&mut conn, entity, claim, closed, None, jobs::now()).await? {
+            tracing::debug!(entity, "a profile image job was taken by another worker");
+        }
+        Ok(())
+    }
+
+    /// Counts the attempt: the job waits for its retry alone or ends `failed`.
+    async fn failed(&self, entity: &str, claim: uuid::Uuid, error: &str) {
+        tracing::warn!(entity, error, "a profile image job failed");
+        finished("retry_or_failed");
+        if let Err(e) = jobs::fail(
+            &self.pool,
+            &[entity.to_string()],
+            claim,
+            self.settings.max_attempts,
+            error,
+            jobs::now(),
+        )
+        .await
+        {
+            tracing::warn!(entity, error = %e, "recording a failed profile image job failed; it returns when its lease ends");
+        }
+    }
+
+    /// Gives jobs back uncounted.
+    async fn give_back(
+        &self,
+        entities: &[String],
+        claim: uuid::Uuid,
+        alone: bool,
+        delay: Duration,
+        error: &str,
+    ) {
+        if let Err(e) = jobs::put_back(
+            &self.pool,
+            entities,
+            claim,
+            alone,
+            delay,
+            error,
+            jobs::now(),
+        )
+        .await
+        {
+            tracing::warn!(jobs = entities.len(), error = %e, "giving profile image jobs back failed; they return when their lease ends");
+        }
     }
 
     /// What this node holds of each claimed entity: one probe of
@@ -491,8 +600,10 @@ impl Worker {
         if self.storage.withholds(entity) {
             return Ok(Verdict::Close(Closed::Skipped));
         }
-        if self.cache.holds(entity, ImageKind::Face).await
-            && self.cache.holds(entity, ImageKind::Body).await
+        // Stored means readable, as a reader needs them: a row whose blob
+        // cannot be read is drawn again.
+        if self.cache.get(entity, ImageKind::Face).await.is_some()
+            && self.cache.get(entity, ImageKind::Body).await.is_some()
         {
             return Ok(Verdict::Close(Closed::Skipped));
         }
@@ -520,6 +631,7 @@ impl Worker {
             if let (Some(body), Some(face)) = (body, face) {
                 self.keep(
                     entity,
+                    job.claim,
                     &Pictures { body, face },
                     Closed::Reused,
                     Some(&hash),
@@ -538,6 +650,7 @@ impl Worker {
     async fn keep(
         &self,
         entity: &str,
+        claim: uuid::Uuid,
         pictures: &Pictures,
         closed: Closed,
         hash: Option<&str>,
@@ -551,7 +664,11 @@ impl Worker {
                 .put_on(&mut tx, entity, kind, ImageSource::Render, data)
                 .await?;
         }
-        jobs::close(&mut tx, entity, closed, hash, jobs::now()).await?;
+        // The pictures are kept even when another worker has taken the job
+        // since: they are this entity's either way.
+        if !jobs::close(&mut tx, entity, claim, closed, hash, jobs::now()).await? {
+            tracing::debug!(entity, "a profile image job was taken by another worker");
+        }
         tx.commit().await?;
         self.cache.note_written(crate::shared::casts::len_u64(
             pictures.body.len() + pictures.face.len(),
@@ -607,7 +724,9 @@ async fn next_message(listener: &mut Option<PgListener>) -> Result<(), sqlx::Err
 /// What two avatars must share to look the same in their pictures: the body
 /// shape, the wearables, what is forced to render and the eye, hair and skin
 /// colours (to four decimals), with [`RENDER_VERSION`]. Names, emotes and the
-/// order of wearables do not change a picture.
+/// order of wearables do not change a picture. A wearable is named by its
+/// URN, not by its content: one redeployed under the same URN keeps the
+/// pictures drawn with its old content until they pass the cache lifetime.
 pub fn avatar_hash(avatar: &Value) -> String {
     fn lower(v: Option<&Value>) -> String {
         v.and_then(Value::as_str).unwrap_or_default().to_lowercase()
@@ -656,3 +775,12 @@ pub fn avatar_hash(avatar: &Value) -> String {
     reason = "tests"
 )]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::cast_precision_loss,
+    reason = "a hand-run benchmark"
+)]
+mod bench;

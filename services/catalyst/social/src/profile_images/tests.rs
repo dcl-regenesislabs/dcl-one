@@ -687,6 +687,8 @@ async fn a_live_render_produces_both_images_and_caches_them() {
         return;
     };
     let entity = std::env::var("PROFILE_IMAGES_LIVE_ENTITY").expect("PROFILE_IMAGES_LIVE_ENTITY");
+    // A worker serves this database, so the deployment below queues its job.
+    jobs::worker_seen(&pool).await.unwrap();
     let content_url = std::env::var("PROFILE_IMAGES_LIVE_CONTENT_URL")
         .unwrap_or_else(|_| "https://peer.decentraland.org/content".to_string());
     let manifest: serde_json::Value = reqwest::get(format!("{content_url}/contents/{entity}"))

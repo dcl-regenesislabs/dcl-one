@@ -1396,7 +1396,8 @@ change.
 `social.profile_image_jobs` (`schemas/40_social.sql`) says which profile entities are to be
 drawn. `catalyst profile-images` (`social::profile_images::worker`) draws them and stores the
 pictures in `social.profile_images` and the blob store, where `/profile-images` reads them. One
-row per profile entity (`entity_id`, the primary key).
+row per profile entity (`entity_id`, the primary key). `social.profile_image_worker` holds one
+row, `seen_at`: the worker stamps it when it starts and every ten minutes while it runs.
 
 Writers, all through `social.enqueue_profile_image_job`:
 
@@ -1404,12 +1405,15 @@ Writers, all through `social.enqueue_profile_image_job`:
   `entity_type = 'profile'`), priority 1. It runs in the inserting transaction, so the job
   commits or rolls back with the deployment on every path that inserts one: a local deployment
   (`content.deploy_entity_<hash>`), a sync flush (up to 500 entities in one transaction) and the
-  read-through. Each profile insert pays one more insert and one function call; other entity
+  read-through. It queues only while a worker was seen in the last seven days: a database no
+  worker serves collects no jobs, whatever it syncs. Each profile insert pays one read of the
+  worker's row and, while a worker is seen, one more insert and one function call; other entity
   types pay the `WHEN` test. An insert that hits `ON CONFLICT (entity_id) DO NOTHING` fires no
-  row trigger;
+  row trigger. Sync also inserts profiles that are replaced already; the worker closes their
+  jobs `superseded` without a render;
 - `serve`, for a `/profile-images` request that found nothing stored while
   `PROFILE_IMAGES_RENDER_ENABLED` is set, priority 0. It raises a queued job's priority and
-  reopens a closed one (a `failed` one only after an hour);
+  reopens a closed one (a `failed` one only after an hour, and for one more attempt);
 - `catalyst profile-images-backfill`, priority 2: it pages `content.active_pointers` by `pointer`
   (its primary key) for `entity_type = 'profile'`, joined to `content.deployments` on
   `entity_id`. A profile that has a job keeps it, so the command can be stopped and run again.
@@ -1418,13 +1422,15 @@ The worker's statements:
 
 - the claim: `UPDATE ... WHERE entity_id IN (SELECT ... ORDER BY priority, entity_timestamp DESC
   LIMIT n FOR UPDATE SKIP LOCKED)` over `profile_image_jobs_open_idx` (`(priority,
-  entity_timestamp DESC)`, open jobs only). It sets `rendering` and moves `next_attempt_at` to
-  the end of the lease (the run's time limit plus 60 s), so a job whose worker died is claimed
-  again after it, and several workers never hold one job. A job is due by the later of the
-  worker's clock and the database's;
+  entity_timestamp DESC)`, open jobs only). It sets `rendering`, stamps the claim's token in
+  `claim` and moves `next_attempt_at` to the end of the lease (the run's time limit plus 60 s),
+  so a job whose worker died is claimed again after it, and several workers never hold one job.
+  What ends a claim (close, fail, give back) matches the token, so a worker past its lease
+  changes nothing of a job another has taken since. A reader's job is claimed on its own, never
+  with others. A job is due by the later of the worker's clock and the database's;
 - per claim, one read of `content.deployments` by `entity_id` (`entity_type`,
   `deleter_deployment`, the first avatar of `entity_metadata`) with the keys of the entity's
-  `content.content_files`, and per entity a probe of `social.profile_images` for each kind;
+  `content.content_files`, and per entity a read of its stored pictures, rows and blobs;
 - the reuse probe: `avatar_hash` over `profile_image_jobs_avatar_hash_idx` (drawn jobs only);
 - store and close: both `social.profile_images` rows and the job's status in one transaction,
   under the blob store's shared lock (`gc::store_for_row`);
@@ -1442,10 +1448,12 @@ on the 30 s look alone.
 
 Invariants:
 
-- the table stays bounded where no worker runs: one fleet-wide pass an hour in `serve`
-  (`profile-image-jobs-retention`) deletes closed jobs 30 days after they closed
-  (`profile_image_jobs_closed_idx`) and deployment and backfill jobs nobody claimed within 7
-  days. A reader's job is kept;
+- the table stays bounded: with no worker seen the trigger queues nothing, and once an hour,
+  fleet-wide, `serve` (`profile-image-jobs-retention`) deletes jobs closed with nothing drawn a
+  day after they closed, drawn and failed ones after 30 days (`profile_image_jobs_closed_idx`,
+  `(status, updated_at)`) and deployment and backfill jobs nobody claimed within 7 days, 5000
+  rows a statement until a statement finds fewer. A reader's job is kept. A worker that
+  stopped therefore leaves at most seven days of deployments queued, for seven more days;
 - the pictures of a job commit with its `done` or `reused` status, never after it;
 - the workload reads `content.deployments`, `content.content_files` and
   `content.active_pointers` and writes none of them. The trigger is the one object it adds to
@@ -1453,17 +1461,19 @@ Invariants:
   `entity_timestamp` there updates the trigger, this section and the root `AGENTS.md` ownership
   in the same change.
 
-The table, its three indexes, the two functions and the trigger are new objects: an existing
-database gains them from the object pass of `catalyst schema migrate`, so no step exists.
-Profiles deployed before that have no job until the backfill command queues them or a reader
-asks.
+The two tables, the three indexes, the two functions and the trigger are new objects: an
+existing database gains them from the object pass of `catalyst schema migrate`, so no step
+exists. Profiles deployed before a worker served the database have no job until the backfill
+command queues them or a reader asks.
 
 Measured on a throwaway PostgreSQL 18 (data in memory, `fsync` off, a busy laptop): 500 profile
-rows inserted into `content.deployments` in one transaction took 70 ms without the trigger and
-146 ms with it (medians of 20 runs), about 0.15 ms a profile. That is the bare insert; a sync
-flush also writes each entity's content files and pointer rows, so the trigger's share of a real
-flush is smaller. Not measured: that share, and the job rows a first sync writes (one per profile
-entity stored, replaced ones included; the worker closes those `superseded` without a render).
+rows inserted into `content.deployments` in one transaction took 90 ms without the trigger, 106 ms
+with it on a database no worker serves and 144 ms where a worker is seen (medians of 20 runs;
+the fastest runs took 66, 68 and 108 ms). That is about 0.03 ms a profile where nothing is queued
+and 0.11 ms where a job is. It is the bare insert; a sync flush also writes each entity's content
+files and pointer rows, so the trigger's share of a real flush is smaller. Not measured: that
+share, and the job rows a first sync writes where a worker runs (one per profile entity stored,
+replaced ones included; the worker closes those `superseded` without a render).
 
 ## Native referral login workload
 

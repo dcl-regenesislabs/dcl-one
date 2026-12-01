@@ -1303,8 +1303,10 @@ CREATE TABLE social.profile_images (
 -- request that found nothing stored and by `catalyst
 -- profile-images-backfill`, and claimed by `catalyst profile-images`
 -- (DATABASE.md "Profile image jobs workload"). priority: 0 a reader waits, 1 a deployment, 2 the
--- backfill. A claim sets `rendering` and moves next_attempt_at to the end of
--- its lease, so a worker that dies gives the job back when the lease ends.
+-- backfill. A claim sets `rendering`, stamps its token in `claim` and moves
+-- next_attempt_at to the end of its lease, so a worker that dies gives the
+-- job back when the lease ends; what ends a claim names the token, so a
+-- worker past its lease cannot touch a job another has taken since.
 -- alone: the job runs in a renderer run of its own, after a shared run wrote
 -- nothing for it. avatar_hash: what the pictures were drawn from, so a
 -- profile with the same avatar takes them without a render.
@@ -1317,6 +1319,7 @@ CREATE TABLE social.profile_image_jobs (
     attempts integer NOT NULL DEFAULT 0,
     alone boolean NOT NULL DEFAULT false,
     next_attempt_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
+    claim uuid,
     avatar_hash text,
     last_error text,
     created_at timestamp without time zone NOT NULL DEFAULT timezone('UTC', now()),
@@ -1330,18 +1333,30 @@ CREATE TABLE social.profile_image_jobs (
 -- The claim: open jobs, readers first, then the newest profile.
 CREATE INDEX profile_image_jobs_open_idx ON social.profile_image_jobs (priority, entity_timestamp DESC)
     WHERE status IN ('queued', 'rendering');
--- The retention delete of closed jobs.
-CREATE INDEX profile_image_jobs_closed_idx ON social.profile_image_jobs (updated_at)
+-- The retention delete of closed jobs, each kind by its own age.
+CREATE INDEX profile_image_jobs_closed_idx ON social.profile_image_jobs (status, updated_at)
     WHERE status NOT IN ('queued', 'rendering');
 -- The reuse probe: a drawn entity with the same avatar.
 CREATE INDEX profile_image_jobs_avatar_hash_idx ON social.profile_image_jobs (avatar_hash)
     WHERE status IN ('done', 'reused');
 
+-- Whether a worker serves this database: `catalyst profile-images` stamps
+-- seen_at when it starts and every ten minutes while it runs. The deployment
+-- trigger below queues a job only while a worker was seen in the last seven
+-- days, so a database no worker serves collects no jobs, whatever it syncs.
+CREATE TABLE social.profile_image_worker (
+    only_row boolean NOT NULL DEFAULT true,
+    seen_at timestamp without time zone NOT NULL,
+    CONSTRAINT profile_image_worker_pkey PRIMARY KEY (only_row),
+    CONSTRAINT profile_image_worker_only_row_check CHECK (only_row)
+);
+
 -- The one write path into the jobs. A known entity keeps its row; a more
 -- urgent request raises its priority; a reader (priority 0) reopens a closed
--- job, since it asks only after finding no stored picture, but a failed one
--- only after an hour. The message carries no payload, so every call of one
--- transaction folds into one wake-up.
+-- job, since it asks only after finding no stored picture. A failed one it
+-- reopens only after an hour and for one more attempt, so a profile the
+-- renderer cannot draw costs one run an hour at most. The message carries no
+-- payload, so every call of one transaction folds into one wake-up.
 CREATE FUNCTION social.enqueue_profile_image_job(
     p_entity_id text, p_pointer text, p_entity_timestamp timestamp without time zone, p_priority smallint
 ) RETURNS void LANGUAGE plpgsql AS $$
@@ -1351,7 +1366,10 @@ BEGIN
     ON CONFLICT (entity_id) DO UPDATE
         SET priority = LEAST(j.priority, EXCLUDED.priority),
             status = CASE WHEN j.status IN ('queued', 'rendering') THEN j.status ELSE 'queued' END,
-            attempts = CASE WHEN j.status IN ('queued', 'rendering') THEN j.attempts ELSE 0 END,
+            attempts = CASE
+                WHEN j.status IN ('queued', 'rendering') THEN j.attempts
+                WHEN j.status = 'failed' THEN GREATEST(j.attempts - 1, 0)
+                ELSE 0 END,
             next_attempt_at = CASE
                 WHEN j.status IN ('queued', 'rendering') THEN j.next_attempt_at
                 ELSE timezone('UTC', now()) END,
@@ -1364,12 +1382,17 @@ BEGIN
 END;
 $$;
 
--- Every profile deployment row queues its pictures in its own transaction,
--- whichever path inserted it (a local deployment, sync, the read-through).
+-- While a worker serves the database, every profile deployment row queues
+-- its pictures in its own transaction, whichever path inserted it (a local
+-- deployment, sync, the read-through). Sync also inserts profiles that are
+-- already replaced; the worker closes those without a render.
 CREATE FUNCTION social.profile_deployed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM social.enqueue_profile_image_job(
-        NEW.entity_id, lower(COALESCE(NEW.entity_pointers[1], '')), NEW.entity_timestamp, 1::smallint);
+    IF EXISTS (SELECT 1 FROM social.profile_image_worker
+               WHERE seen_at > timezone('UTC', now()) - interval '7 days') THEN
+        PERFORM social.enqueue_profile_image_job(
+            NEW.entity_id, lower(COALESCE(NEW.entity_pointers[1], '')), NEW.entity_timestamp, 1::smallint);
+    END IF;
     RETURN NULL;
 END;
 $$;

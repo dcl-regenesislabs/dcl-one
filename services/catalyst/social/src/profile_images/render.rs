@@ -88,9 +88,21 @@ pub struct Run {
     /// Why entries have none: the end of the renderer's output, or what
     /// stopped the run.
     pub error: Option<String>,
-    /// The renderer itself could not run (no binary, a crash, bad
-    /// arguments), as opposed to refusing an avatar or running out of time.
-    pub fault: bool,
+    /// The renderer did not get to refuse an avatar or run out of time: it
+    /// could not start, or it crashed.
+    pub fault: Option<Fault>,
+}
+
+/// How a renderer run went wrong on the renderer's side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// No process ran: the binary is missing or could not be started. No
+    /// avatar is to blame.
+    NotStarted,
+    /// The process ended without pictures and with a status that is neither
+    /// "done" nor "an avatar refused": a panic, a signal, a kill for memory,
+    /// bad arguments. An avatar of the run may be the cause.
+    Crashed,
 }
 
 /// What draws avatars: the renderer process, or a stand-in under test.
@@ -190,14 +202,14 @@ impl AvatarRenderer {
         }
         if self.cfg.backend == RenderBackend::Bevy {
             // The engine keeps its settings and the wearables it downloaded
-            // under the XDG dirs. Every run of this worker shares one tree,
-            // so a wearable is downloaded once. The engine writes each cached
-            // file under a staging name of its own before renaming it, so
-            // runs side by side do not corrupt each other's files.
-            let engine = Path::new(&self.cfg.workdir_root).join("engine");
-            cmd.env("XDG_DATA_HOME", engine.join("data"))
-                .env("XDG_CACHE_HOME", engine.join("cache"))
-                .env("XDG_CONFIG_HOME", engine.join("config"));
+            // under `DCL_PROFILE_DIR`, on every platform, instead of the
+            // user's own directories. Every run of this worker shares one
+            // tree, so a wearable is downloaded once. The engine writes each
+            // cached file under a staging name of its own before renaming it,
+            // so runs side by side do not corrupt each other's files. It
+            // refuses a relative path.
+            let engine = std::path::absolute(Path::new(&self.cfg.workdir_root).join("engine"))?;
+            cmd.env("DCL_PROFILE_DIR", engine);
         }
         cmd.env("DCL_PEER_BASE", peer_base_of(&self.content_base));
 
@@ -242,7 +254,8 @@ impl AvatarRenderer {
             // 0 is every picture written and 1 an avatar the renderer
             // refused or never finished loading; anything else is the
             // renderer failing.
-            fault: pictures.is_empty() && !matches!(output.status.code(), Some(0 | 1)),
+            fault: (pictures.is_empty() && !matches!(output.status.code(), Some(0 | 1)))
+                .then_some(Fault::Crashed),
             pictures,
         })
     }
@@ -259,7 +272,7 @@ impl Draw for AvatarRenderer {
             let started = Instant::now();
             let run = self.run(&entries, &workdir).await.unwrap_or_else(|e| Run {
                 error: Some(e.to_string()),
-                fault: true,
+                fault: Some(Fault::NotStarted),
                 ..Run::default()
             });
             let _ = tokio::fs::remove_dir_all(&workdir).await;

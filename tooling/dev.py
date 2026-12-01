@@ -133,15 +133,19 @@ def livekit_credentials():
 
 # The message router's metrics port, in the ingress block after the ingress's four.
 MESSAGE_ROUTER_METRICS_OFFSET = 4
+# The profile-images worker's metrics port, the next one of that block.
+PROFILE_IMAGES_METRICS_OFFSET = 5
 
 
 def ingress_ports_free(base, router=True):
     # Valkey, the ingress HTTP relay and its health check on loopback; RTMP on every interface, where
-    # livekit-ingress always listens (it has no bind address setting). New blocks reserve the router's port too.
+    # livekit-ingress always listens (it has no bind address setting). New blocks reserve the router's port and
+    # the profile-images worker's too.
     ports = [(socket.SOCK_STREAM, base, '127.0.0.1'), (socket.SOCK_STREAM, base + 1, '0.0.0.0'),
              (socket.SOCK_STREAM, base + 2, '127.0.0.1'), (socket.SOCK_STREAM, base + 3, '127.0.0.1')]
     if router:
         ports.append((socket.SOCK_STREAM, base + MESSAGE_ROUTER_METRICS_OFFSET, '127.0.0.1'))
+        ports.append((socket.SOCK_STREAM, base + PROFILE_IMAGES_METRICS_OFFSET, '127.0.0.1'))
     return bindable(ports)
 
 
@@ -317,9 +321,6 @@ def message_router_identity_prefix(config):
 def message_router_metrics_port(config):
     return config['ingress_port'] + MESSAGE_ROUTER_METRICS_OFFSET
 
-
-# The profile-images worker's metrics port: the next one of the ingress block, which is the stack's own up to +9.
-PROFILE_IMAGES_METRICS_OFFSET = 5
 
 
 def message_router_env(config):

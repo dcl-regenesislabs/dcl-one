@@ -1,10 +1,10 @@
 //! The worker against a scratch database, a throwaway blob store and a
 //! stand-in renderer: how many runs it starts for a backlog, what it closes
-//! without a render, and what becomes of an avatar the renderer refused.
+//! without a render, and what becomes of an avatar the renderer refused or
+//! crashed on.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use futures::future::BoxFuture;
@@ -15,15 +15,22 @@ use tokio::sync::Semaphore;
 use super::*;
 use crate::profile_images::render::Run;
 
-/// A renderer stand-in. It records the entities of every run, holds each run
-/// until [`Stub::release`] lets it end, and writes nothing for a run that
-/// holds a refused avatar, as the renderer does.
+/// A renderer stand-in. It records the entities of every run and holds each
+/// run until [`Stub::release`] lets it end. As the renderer does, it writes
+/// nothing for a run that holds a refused avatar, and it "crashes" on a run
+/// that holds a crashing one.
 #[derive(Default)]
 pub(crate) struct Stub {
     pub(crate) runs: Mutex<Vec<Vec<String>>>,
     gate: Option<Semaphore>,
+    /// Avatars the renderer refuses (it exits 1 and writes nothing).
     pub(crate) refused: Mutex<HashSet<String>>,
-    pub(crate) fault: AtomicBool,
+    /// Avatars the renderer dies on.
+    pub(crate) crashing: Mutex<HashSet<String>>,
+    /// Avatars whose body picture comes out too large to store.
+    pub(crate) oversized: Mutex<HashSet<String>>,
+    /// Every run ends this way, whatever it holds.
+    pub(crate) fault: Mutex<Option<Fault>>,
 }
 
 impl Stub {
@@ -55,10 +62,18 @@ impl Draw for Stub {
             if let Some(gate) = &self.gate {
                 gate.acquire().await.unwrap().forget();
             }
-            if self.fault.load(Ordering::SeqCst) {
+            if let Some(fault) = *self.fault.lock() {
                 return Run {
                     error: Some("no graphics device".into()),
-                    fault: true,
+                    fault: Some(fault),
+                    ..Run::default()
+                };
+            }
+            let crashing = self.crashing.lock().clone();
+            if entries.iter().any(|e| crashing.contains(&e.entity)) {
+                return Run {
+                    error: Some("avatar renderer exited with status 101".into()),
+                    fault: Some(Fault::Crashed),
                     ..Run::default()
                 };
             }
@@ -69,15 +84,21 @@ impl Draw for Stub {
                     ..Run::default()
                 };
             }
+            let oversized = self.oversized.lock().clone();
             Run {
                 pictures: entries
                     .iter()
                     .map(|e| {
                         let hash = avatar_hash(&e.avatar);
+                        let body = if oversized.contains(&e.entity) {
+                            Bytes::from(vec![0_u8; 9 << 20])
+                        } else {
+                            Bytes::from(format!("body {hash}"))
+                        };
                         (
                             e.entity.clone(),
                             Pictures {
-                                body: Bytes::from(format!("body {hash}")),
+                                body,
                                 face: Bytes::from(format!("face {hash}")),
                             },
                         )
@@ -108,8 +129,11 @@ impl Drop for Fixture {
     }
 }
 
+/// A scratch database a worker serves (so deployments queue jobs), a blob
+/// store of its own and a worker over `stub`.
 pub(crate) async fn fixture(stub: Stub, ceiling: usize, batch: usize) -> Option<Fixture> {
     let pool = crate::db::scratch::isolated_pool(8).await?;
+    jobs::worker_seen(&pool).await.unwrap();
     let dir = std::env::temp_dir().join(format!("cpi-worker-{}", uuid::Uuid::new_v4().simple()));
     let storage = Arc::new(Storage::from_config(&dir).await.unwrap());
     let cache = ImageCache::new(pool.clone(), storage.clone(), 0, None);
@@ -180,6 +204,12 @@ pub(crate) async fn deploy(pool: &PgPool, entity: &str, avatar: Option<&Value>, 
     .unwrap()
 }
 
+async fn ask(pool: &PgPool, entity: &str) {
+    jobs::enqueue(pool, entity, "0xowner", jobs::now(), jobs::PRIORITY_READER)
+        .await
+        .unwrap();
+}
+
 async fn job(pool: &PgPool, entity: &str) -> (String, i32, bool, Option<String>) {
     sqlx::query_as(
         "SELECT status, attempts, alone, last_error FROM social.profile_image_jobs WHERE entity_id = $1",
@@ -192,6 +222,17 @@ async fn job(pool: &PgPool, entity: &str) -> (String, i32, bool, Option<String>)
 
 async fn status(pool: &PgPool, entity: &str) -> String {
     job(pool, entity).await.0
+}
+
+async fn due_now(pool: &PgPool, entity: &str) {
+    sqlx::query(
+        "UPDATE social.profile_image_jobs SET next_attempt_at = timezone('UTC', now()) \
+         WHERE entity_id = $1",
+    )
+    .bind(entity)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 /// Waits until the stub has been handed `runs` runs.
@@ -253,15 +294,7 @@ async fn the_number_of_runs_follows_the_backlog() {
     assert_eq!(runs.len(), 3);
     let asked = entity("r");
     deploy(&f.pool, &asked, Some(&avatar()), -100).await;
-    jobs::enqueue(
-        &f.pool,
-        &asked,
-        "0xowner",
-        jobs::now(),
-        jobs::PRIORITY_READER,
-    )
-    .await
-    .unwrap();
+    ask(&f.pool, &asked).await;
     f.worker.fill(&mut runs, &mut slots, 4).await.unwrap();
     started(&f.stub, 4).await;
     assert_eq!(f.stub.runs.lock()[3], vec![asked.clone()]);
@@ -305,18 +338,45 @@ async fn one_slot_takes_a_reader_first_and_alone() {
     }
     let asked = entity("r");
     deploy(&f.pool, &asked, Some(&avatar()), -100).await;
-    jobs::enqueue(
-        &f.pool,
-        &asked,
-        "0xowner",
-        jobs::now(),
-        jobs::PRIORITY_READER,
-    )
-    .await
-    .unwrap();
+    ask(&f.pool, &asked).await;
     drain(&f, 1).await;
     assert_eq!(f.stub.runs.lock()[0], vec![asked]);
     assert_eq!(f.stub.sizes(), vec![1, 3]);
+}
+
+#[tokio::test]
+async fn waiting_readers_take_the_free_slots_each_alone() {
+    let Some(f) = fixture(Stub::held(), 3, 8).await else {
+        return;
+    };
+    for at in 0..5 {
+        deploy(&f.pool, &entity("p"), Some(&avatar()), at).await;
+    }
+    let mut asked = HashSet::new();
+    for at in 0..3 {
+        let reader = entity("r");
+        deploy(&f.pool, &reader, Some(&avatar()), -100 - at).await;
+        ask(&f.pool, &reader).await;
+        asked.insert(reader);
+    }
+
+    // Three readers wait and five deployments are due: every slot takes a
+    // reader, each in a run of its own, and no reader shares a batch.
+    let mut runs = JoinSet::new();
+    let mut slots = HashMap::new();
+    f.worker.fill(&mut runs, &mut slots, 3).await.unwrap();
+    started(&f.stub, 3).await;
+    assert_eq!(f.stub.sizes(), vec![1, 1, 1]);
+    let first: HashSet<String> = f.stub.runs.lock().iter().flatten().cloned().collect();
+    assert_eq!(first, asked);
+    f.stub.release(3);
+    while runs.join_next().await.is_some() {}
+
+    // Then the deployments, spread over the two shared slots.
+    drain(&f, 3).await;
+    let mut rest = f.stub.sizes()[3..].to_vec();
+    rest.sort_unstable();
+    assert_eq!(rest, [2, 3]);
 }
 
 #[tokio::test]
@@ -345,14 +405,7 @@ async fn an_avatar_a_shared_run_refused_runs_again_alone_then_waits_for_its_retr
 
     // Its third failure alone ends the job.
     for _ in 0..2 {
-        sqlx::query(
-            "UPDATE social.profile_image_jobs SET next_attempt_at = timezone('UTC', now()) \
-             WHERE entity_id = $1",
-        )
-        .bind(&bad)
-        .execute(&f.pool)
-        .await
-        .unwrap();
+        due_now(&f.pool, &bad).await;
         drain(&f, 2).await;
     }
     assert_eq!(job(&f.pool, &bad).await.0, "failed");
@@ -360,16 +413,114 @@ async fn an_avatar_a_shared_run_refused_runs_again_alone_then_waits_for_its_retr
 }
 
 #[tokio::test]
+async fn an_avatar_that_crashes_the_renderer_is_isolated_and_ends_failed() {
+    let Some(f) = fixture(Stub::held(), 2, 4).await else {
+        return;
+    };
+    let (good, bad, fine) = (entity("a"), entity("b"), entity("c"));
+    for (at, e) in [&good, &bad, &fine].into_iter().enumerate() {
+        deploy(&f.pool, e, Some(&avatar()), at as i64).await;
+    }
+    f.stub.crashing.lock().insert(bad.clone());
+
+    // The shared run dies. Its jobs are not claimed together again: each
+    // runs alone, the two good ones are drawn and the crash is counted
+    // against the one avatar that causes it.
+    let mut runs = JoinSet::new();
+    let mut slots = HashMap::new();
+    f.worker.fill(&mut runs, &mut slots, 2).await.unwrap();
+    f.stub.release(1);
+    assert!(
+        runs.join_next().await.unwrap().unwrap(),
+        "the run reports the crash"
+    );
+    for e in [&good, &bad, &fine] {
+        let (state, attempts, alone, _) = job(&f.pool, e).await;
+        assert_eq!((state.as_str(), attempts, alone), ("queued", 0, true));
+    }
+    drain(&f, 2).await;
+    assert_eq!(f.stub.sizes(), vec![3, 1, 1, 1]);
+    for e in [&good, &fine] {
+        assert_eq!(status(&f.pool, e).await, "done");
+    }
+    let (state, attempts, alone, error) = job(&f.pool, &bad).await;
+    assert_eq!((state.as_str(), attempts, alone), ("queued", 1, true));
+    assert!(error.unwrap().contains("status 101"));
+
+    // It does not come back forever: the third crash alone ends the job.
+    for _ in 0..2 {
+        due_now(&f.pool, &bad).await;
+        drain(&f, 2).await;
+    }
+    assert_eq!(job(&f.pool, &bad).await.0, "failed");
+    assert_eq!(f.stub.sizes().len(), 6);
+    due_now(&f.pool, &bad).await;
+    drain(&f, 2).await;
+    assert_eq!(f.stub.sizes().len(), 6, "a failed job is not claimed");
+}
+
+#[tokio::test]
+async fn what_fails_for_one_job_leaves_the_others_of_its_run_done() {
+    let Some(f) = fixture(Stub::default(), 2, 4).await else {
+        return;
+    };
+    let (good, big, fine) = (entity("a"), entity("b"), entity("c"));
+    for (at, e) in [&good, &big, &fine].into_iter().enumerate() {
+        deploy(&f.pool, e, Some(&avatar()), at as i64).await;
+    }
+    // Its body picture is larger than a stored picture may be.
+    f.stub.oversized.lock().insert(big.clone());
+
+    drain(&f, 2).await;
+
+    assert_eq!(f.stub.sizes(), vec![3]);
+    for e in [&good, &fine] {
+        assert_eq!(status(&f.pool, e).await, "done");
+        assert!(f.cache.holds(e, ImageKind::Body).await);
+    }
+    let (state, attempts, alone, error) = job(&f.pool, &big).await;
+    assert_eq!((state.as_str(), attempts, alone), ("queued", 1, true));
+    assert!(error.unwrap().contains("storing the pictures failed"));
+    assert!(
+        !f.cache.holds(&big, ImageKind::Face).await,
+        "neither picture without the other"
+    );
+}
+
+#[tokio::test]
+async fn a_job_claimed_past_its_attempts_with_no_outcome_fails_undrawn() {
+    let Some(f) = fixture(Stub::default(), 2, 4).await else {
+        return;
+    };
+    let lost = entity("l");
+    deploy(&f.pool, &lost, Some(&avatar()), 1).await;
+    // As after three leases that ran out: its workers died holding it.
+    sqlx::query("UPDATE social.profile_image_jobs SET attempts = 3 WHERE entity_id = $1")
+        .bind(&lost)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+
+    drain(&f, 2).await;
+
+    let (state, _, _, error) = job(&f.pool, &lost).await;
+    assert_eq!(state, "failed");
+    assert!(error.unwrap().contains("without an outcome"));
+    assert!(f.stub.runs.lock().is_empty());
+}
+
+#[tokio::test]
 async fn what_needs_no_render_is_closed_without_one() {
     let Some(f) = fixture(Stub::default(), 2, 8).await else {
         return;
     };
-    let (replaced, stored, bare, asked, drawn) = (
+    let (replaced, stored, bare, asked, drawn, unreadable) = (
         entity("x"),
         entity("s"),
         entity("n"),
         entity("w"),
         entity("d"),
+        entity("u"),
     );
     let newer = deploy(&f.pool, &drawn, Some(&avatar()), 50).await;
     let old = deploy(&f.pool, &replaced, Some(&avatar()), 1).await;
@@ -400,15 +551,7 @@ async fn what_needs_no_render_is_closed_without_one() {
         .execute(&f.pool)
         .await
         .unwrap();
-    jobs::enqueue(
-        &f.pool,
-        &asked,
-        "0xowner",
-        jobs::now(),
-        jobs::PRIORITY_READER,
-    )
-    .await
-    .unwrap();
+    ask(&f.pool, &asked).await;
     // A job whose deployment row is gone.
     let pruned = entity("g");
     jobs::enqueue(
@@ -420,6 +563,20 @@ async fn what_needs_no_render_is_closed_without_one() {
     )
     .await
     .unwrap();
+    // Rows that name pictures the store no longer has: not stored, so drawn.
+    deploy(&f.pool, &unreadable, Some(&avatar()), 5).await;
+    for kind in ["face", "body"] {
+        sqlx::query(
+            "INSERT INTO social.profile_images (entity_id, kind, blob_cid, byte_size, source, stored_at) \
+             VALUES ($1, $2, $3, 10, 'render', timezone('UTC', now()))",
+        )
+        .bind(&unreadable)
+        .bind(kind)
+        .bind(entity("gone"))
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    }
 
     drain(&f, 2).await;
 
@@ -429,8 +586,10 @@ async fn what_needs_no_render_is_closed_without_one() {
     assert_eq!(status(&f.pool, &bare).await, "skipped");
     assert_eq!(status(&f.pool, &asked).await, "done");
     assert_eq!(status(&f.pool, &drawn).await, "done");
+    assert_eq!(status(&f.pool, &unreadable).await, "done");
+    assert!(f.cache.get(&unreadable, ImageKind::Face).await.is_some());
     let rendered: HashSet<String> = f.stub.runs.lock().iter().flatten().cloned().collect();
-    assert_eq!(rendered, HashSet::from([asked, drawn]));
+    assert_eq!(rendered, HashSet::from([asked, drawn, unreadable]));
     assert_eq!(
         f.cache.get(&stored, ImageKind::Face).await.unwrap(),
         "from the origin"
@@ -484,11 +643,11 @@ async fn a_profile_with_a_drawn_avatar_takes_its_pictures() {
 }
 
 #[tokio::test]
-async fn a_renderer_that_cannot_run_gives_its_jobs_back_uncounted() {
+async fn a_renderer_that_cannot_start_gives_its_jobs_back_uncounted() {
     let Some(f) = fixture(Stub::held(), 3, 8).await else {
         return;
     };
-    f.stub.fault.store(true, Ordering::SeqCst);
+    *f.stub.fault.lock() = Some(Fault::NotStarted);
     let (a, b) = (entity("a"), entity("b"));
     deploy(&f.pool, &a, Some(&avatar()), 1).await;
     deploy(&f.pool, &b, Some(&avatar()), 2).await;
@@ -503,6 +662,7 @@ async fn a_renderer_that_cannot_run_gives_its_jobs_back_uncounted() {
         assert!(ended.unwrap(), "the run reports the fault");
     }
 
+    // No avatar is to blame: nothing is counted and nothing is isolated.
     for e in [&a, &b] {
         let (state, attempts, alone, error) = job(&f.pool, e).await;
         assert_eq!((state.as_str(), attempts, alone), ("queued", 0, false));
@@ -515,17 +675,25 @@ async fn a_renderer_that_cannot_run_gives_its_jobs_back_uncounted() {
 }
 
 #[test]
-fn a_fault_lowers_the_ceiling_for_a_while() {
+fn a_fault_lowers_the_ceiling_for_a_while_and_a_second_does_not_extend_it() {
     let mut ceiling = Ceiling::new(4);
     assert_eq!(ceiling.now(), 4);
     ceiling.lower(2);
     assert_eq!(ceiling.now(), 2);
+    let until = ceiling.lowered.unwrap().1;
+    ceiling.lower(3);
+    assert_eq!(ceiling.now(), 2, "a later fault never raises it");
     ceiling.lower(0);
     assert_eq!(ceiling.now(), 1, "one renderer is always tried");
-    ceiling.lower(9);
-    assert_eq!(ceiling.now(), 4, "never above the configured ceiling");
+    assert_eq!(
+        ceiling.lowered.unwrap().1,
+        until,
+        "nor keeps it down longer"
+    );
     ceiling.lowered = Some((1, Instant::now() - Duration::from_secs(1)));
     assert_eq!(ceiling.now(), 4);
+    ceiling.lower(9);
+    assert_eq!(ceiling.now(), 4, "never above the configured ceiling");
     assert_eq!(Ceiling::new(0).now(), 1);
 }
 
@@ -534,6 +702,11 @@ async fn the_loop_draws_what_was_queued_before_and_after_it_started() {
     let Some(f) = fixture(Stub::default(), 2, 8).await else {
         return;
     };
+    // As long ago as a worker may be away before deployments stop queuing.
+    sqlx::query("UPDATE social.profile_image_worker SET seen_at = seen_at - interval '6 days'")
+        .execute(&f.pool)
+        .await
+        .unwrap();
     let before = entity("b");
     deploy(&f.pool, &before, Some(&avatar()), 1).await;
 
@@ -559,6 +732,15 @@ async fn the_loop_draws_what_was_queued_before_and_after_it_started() {
     drawn(after.clone()).await;
     assert!(f.cache.holds(&after, ImageKind::Face).await);
     assert!(f.cache.holds(&after, ImageKind::Body).await);
+
+    // The running worker says it serves this database.
+    let fresh: bool = sqlx::query_scalar(
+        "SELECT seen_at > timezone('UTC', now()) - interval '1 minute' FROM social.profile_image_worker",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .unwrap();
+    assert!(fresh);
 
     cancel.cancel();
     tokio::time::timeout(Duration::from_secs(5), running)

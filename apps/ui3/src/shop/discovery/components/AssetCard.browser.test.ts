@@ -21,8 +21,14 @@ it.each([360, 390])("keeps the alternate MANA price clear of the cart button at 
     range.selectNodeContents(alternative);
     const right = Math.max(...Array.from(range.getClientRects(), rect => rect.right));
     const target = button.getBoundingClientRect();
-    return { gap: target.left - right, requiredGap: parseFloat(getComputedStyle(button.parentElement).columnGap), buttonWidth: target.width };
+    const info = button.parentElement.parentElement;
+    return {
+      gap: target.left - right,
+      requiredGap: Number.parseFloat(getComputedStyle(info).columnGap),
+      buttonWidth: target.width,
+    };
   })()`);
+  expect(layout.requiredGap).toBeGreaterThan(0);
   expect(layout.buttonWidth).toBe(32);
   expect(layout.gap).toBeGreaterThanOrEqual(layout.requiredGap - 0.5);
 });

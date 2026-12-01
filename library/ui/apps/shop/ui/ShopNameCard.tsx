@@ -3,7 +3,7 @@
 // warm and a cool glow, with the corner flap holding the claimed badge. Below it, the NAME, "Decentraland
 // Name" and its price. Hovered or focused it takes the shop card's ring; clicking it is the page's to say.
 
-import type { ShopCardLinkComponent } from '../../../components/ShopCard/ShopCard'
+import type { ShopCardLinkComponent } from '@dcl/one-ui'
 import nameIcon from '../assets/names/card/name-icon.svg'
 import glowWarm from '../assets/names/card/glow-warm.svg'
 import glowCool from '../assets/names/card/glow-cool.svg'

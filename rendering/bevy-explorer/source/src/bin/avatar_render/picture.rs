@@ -15,26 +15,22 @@ use image::{imageops::FilterType, Rgba32FImage};
 pub const DEFAULT_BODY_SIZE: (u32, u32) = (2048, 2048);
 /// The size of a face picture when the payload names none.
 pub const DEFAULT_FACE_SIZE: (u32, u32) = (256, 256);
-/// The largest side of a picture, and of a render.
-pub const MAX_SIDE: u32 = 8192;
-/// A render is this many times its picture on a side, or less when that would pass the limits
-/// below.
+/// The largest side of a picture, and of a render. It bounds the memory of the conversion
+/// ([`picture_from_render`] holds about 49 bytes per pixel of the render beside the render
+/// itself: 0.8 GB for a render of 4096 x 4096) and the render target, and is within every
+/// device's texture size.
+pub const MAX_SIDE: u32 = 4096;
+/// A render is this many times its picture on a side, or less when its side would pass
+/// [`MAX_SIDE`].
 const SUPERSAMPLE: u32 = 4;
-/// The most pixels a render may have, 4096 x 4096, unless the picture itself is larger: a picture
-/// is rendered at its own size at least, up to [`MAX_SIDE`] on a side.
-const MAX_RENDER_PIXELS: u64 = 4096 * 4096;
 
 /// How many times its picture a render of `width` x `height` is on a side: [`SUPERSAMPLE`], or
-/// the largest smaller number that keeps each side of the render within [`MAX_SIDE`] and the
-/// render within [`MAX_RENDER_PIXELS`], and at least one.
+/// the largest smaller number that keeps each side of the render within [`MAX_SIDE`]. Both sides
+/// of a picture are within it, so the factor is at least one.
 pub fn supersample_factor(width: u32, height: u32) -> u32 {
     (1..=SUPERSAMPLE)
         .rev()
-        .find(|&f| {
-            width * f <= MAX_SIDE
-                && height * f <= MAX_SIDE
-                && u64::from(width * f) * u64::from(height * f) <= MAX_RENDER_PIXELS
-        })
+        .find(|&f| width * f <= MAX_SIDE && height * f <= MAX_SIDE)
         .unwrap_or(1)
 }
 
@@ -239,16 +235,18 @@ mod tests {
     fn a_render_is_larger_by_four_until_a_limit_says_otherwise() {
         assert_eq!(supersample_factor(256, 512), 4);
         assert_eq!(supersample_factor(1024, 1024), 4);
-        // too many pixels
+        // a side of the render would pass the limit, whatever the other side is
         assert_eq!(supersample_factor(2048, 2048), 2);
-        assert_eq!(supersample_factor(4096, 4096), 1);
-        // a side too long, with few pixels
-        assert_eq!(supersample_factor(2048, 256), 4);
-        assert_eq!(supersample_factor(4096, 256), 2);
-        assert_eq!(supersample_factor(8192, 256), 1);
-        assert_eq!(supersample_factor(256, 8192), 1);
-        // the largest picture is rendered at its own size
+        assert_eq!(supersample_factor(2048, 256), 2);
+        assert_eq!(supersample_factor(1024, 2048), 2);
+        assert_eq!(supersample_factor(MAX_SIDE, 256), 1);
+        assert_eq!(supersample_factor(256, MAX_SIDE), 1);
+        // the largest picture is rendered at its own size, and no render passes the limit
         assert_eq!(supersample_factor(MAX_SIDE, MAX_SIDE), 1);
+        for (w, h) in [(1, 1), (333, 4000), (4096, 1), (1500, 1500), (1025, 1025)] {
+            let f = supersample_factor(w, h);
+            assert!(w * f <= MAX_SIDE && h * f <= MAX_SIDE, "{w} x {h} at {f}");
+        }
     }
 
     #[test]

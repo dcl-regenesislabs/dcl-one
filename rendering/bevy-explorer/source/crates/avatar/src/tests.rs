@@ -1512,6 +1512,57 @@ fn a_frozen_avatar_is_built_only_once_its_standing_clip_is_in() {
     );
 }
 
+/// A frozen avatar keeps its pose while `animate` runs: the system leaves it alone (a frozen
+/// avatar gets no emote state and no clip change), so the clip stays on the standing idle's first
+/// frame however many frames pass.
+#[test]
+fn a_frozen_avatar_holds_its_pose_while_animate_runs() {
+    let (mut app, owner, build) = loaded_frozen_avatar();
+    let clip = Handle::<AnimationClip>::Weak(AssetId::Uuid {
+        uuid: bevy::asset::uuid::Uuid::from_u128(7),
+    });
+    let mut gltf = gltf_with_scene(None);
+    gltf.named_animations = [("Idle".into(), clip)].into_iter().collect();
+    let gltf = app.world_mut().resource_mut::<Assets<Gltf>>().add(gltf);
+    app.world_mut().resource_mut::<animate::StandingIdle>().gltf = Some(gltf);
+    app.world_mut().run_system_once(process_avatar).unwrap();
+    assert!(app.world().get::<AvatarProcessed>(build).is_some());
+
+    let pose = |app: &App| {
+        let (idle, _) = app.world().get::<Clips>(owner).unwrap().named["Idle_Male"];
+        let player = app.world().get::<AnimationPlayer>(owner).unwrap();
+        let playing = player.animation(idle).expect("the clip is playing");
+        (
+            app.world()
+                .get::<AnimationTransitions>(owner)
+                .unwrap()
+                .get_main_animation(),
+            playing.speed(),
+            playing.seek_time(),
+        )
+    };
+    let before = pose(&app);
+    assert_eq!((before.1, before.2), (0.0, 0.0));
+
+    // what a booth avatar carries, so that `animate` would match it without its filter
+    app.world_mut()
+        .entity_mut(owner)
+        .insert(common::structs::AvatarDynamicState::default());
+    app.init_resource::<Time>()
+        .add_event::<common::structs::EmoteLifecycleEvent>();
+    for _ in 0..5 {
+        app.world_mut().run_system_once(animate::animate).unwrap();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        app.world().get::<animate::ActiveEmote>(owner).is_none(),
+        "animate gave the frozen avatar an emote state"
+    );
+    assert_eq!(pose(&app), before);
+}
+
 /// The load state of an image by id: 1 is loading, 2 and 3 have failed, 4 is loaded, any other is
 /// unknown to the asset server.
 fn texture_states(handle: &Handle<Image>) -> Option<bevy::asset::LoadState> {

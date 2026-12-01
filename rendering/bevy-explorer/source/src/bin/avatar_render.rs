@@ -17,9 +17,9 @@
 //! `destPath` and, when `faceDestPath` is present and not empty, a head picture to it; both on
 //! a transparent background.
 //!
-//! The pictures: each shot is rendered 4 times as large on a side (less for a large picture:
-//! each side of a render stays within 8192 pixels, and it within 4096 x 4096 pixels unless the
-//! picture itself is larger) and shrunk to the size asked for with a Lanczos-3 filter, in linear
+//! The pictures: each side of a picture is 1 to 4096 pixels. Each shot is rendered 4 times as
+//! large on a side (less for a large picture: each side of a render stays within 4096 pixels)
+//! and shrunk to the size asked for with a Lanczos-3 filter, in linear
 //! light (`picture::picture_from_render`). The render holds premultiplied colour, since the
 //! target starts transparent black; the PNG has straight alpha, as the format specifies. At a
 //! silhouette the pixel takes the colour of the opaque pixels beside it, so it composites on any
@@ -61,10 +61,15 @@
 //!
 //! The pictures are taken `--settle-frames` frames after the first frame at which every
 //! avatar is built, a build being done once its models and the textures of their materials
-//! have loaded. `--max-frames` caps the whole wait. Exits 0 once every file is written; 1,
-//! writing none, on a failure (stderr names the entity and what failed, and the run ends at
-//! once, before a screenshot is requested), when the avatars never finish loading within
-//! `--max-frames` or when the standing idle clip cannot be loaded; 2 on bad arguments.
+//! have loaded. `--max-frames` caps the whole wait. Exits 0 once every file is written, and:
+//! - 1, writing no file, on a failure (stderr names the entity and what failed), when the
+//!   avatars never finish loading within `--max-frames`, or when the standing idle clip cannot
+//!   be loaded. The run ends at once, before a screenshot is requested, and it ends for every
+//!   entry: one failed avatar in a batch payload leaves the whole batch without pictures. The
+//!   node sends one entity to a process, so it is not affected.
+//! - 1 also when a picture cannot be saved. The other shots were requested together and are
+//!   written by then, so their files stay on disk beside the failure.
+//! - 2 on bad arguments.
 
 #[path = "avatar_render/picture.rs"]
 mod picture;

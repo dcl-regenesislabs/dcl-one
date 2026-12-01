@@ -176,6 +176,14 @@ pub(crate) struct FrozenPose;
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct FrozenPoseFailed(pub String);
 
+/// The path of the standing idle among the embedded assets, written once: the binary that
+/// embeds the clip and the load of it read the same literal.
+macro_rules! standing_idle_asset {
+    () => {
+        "animations/idle_standing.glb"
+    };
+}
+
 /// The standing idle a frozen pose is taken from: the Idle clip of the movement scene
 /// (`movement-scene/assets/animations/Idle.glb`, byte for byte), whose legs stand level. The
 /// embedded `Idle_Male` that avatars play in the world shifts its weight onto one leg, in every
@@ -183,8 +191,8 @@ pub struct FrozenPoseFailed(pub String);
 ///
 /// The clip is not part of the engine's embedded assets, which ship in every build: the binary
 /// that freezes avatars embeds it under this path.
-pub const STANDING_IDLE_ASSET: &str = "animations/idle_standing.glb";
-const STANDING_IDLE_PATH: &str = "embedded://animations/idle_standing.glb";
+pub const STANDING_IDLE_ASSET: &str = standing_idle_asset!();
+const STANDING_IDLE_PATH: &str = concat!("embedded://", standing_idle_asset!());
 const STANDING_IDLE_CLIP: &str = "Idle";
 
 /// The standing idle's glTF, loaded when the first frozen avatar appears.
@@ -767,7 +775,7 @@ fn identity(playback: &EmotePlayback) -> (&EmoteUrn, EmoteMask, i64) {
 
 // TODO this function is a POS
 // lots of magic numbers that don't even deserve to be constants, needs reworking
-fn animate(
+pub(crate) fn animate(
     mut commands: Commands,
     mut avatars: Query<
         (

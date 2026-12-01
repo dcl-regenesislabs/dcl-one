@@ -107,6 +107,7 @@ export function useTransformPreview(entities: Entity[]) {
         const stored = Transform.getOrNull(entity) as TransformType | null;
         if (stored && changedParts(stored, value).length === 0) live.current.delete(entity);
       }
+      clearTimeout(timeout.current);
       if (live.current.size === 0) release();
       else timeout.current = setTimeout(release, COMMIT_TIMEOUT_MS);
     };

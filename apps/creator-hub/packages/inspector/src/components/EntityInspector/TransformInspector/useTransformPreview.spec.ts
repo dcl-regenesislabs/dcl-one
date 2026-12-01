@@ -234,6 +234,21 @@ describe('useTransformPreview', () => {
       act(() => vi.advanceTimersByTime(1));
       expect(result.current.preview).toBeNull();
     });
+
+    it('should count the timeout from the last drag end', () => {
+      vi.useFakeTimers();
+      const { result } = renderHook(() => useTransformPreview([entity]));
+      commit(entity, 3);
+      endDrag();
+      act(() => vi.advanceTimersByTime(COMMIT_TIMEOUT_MS / 2));
+
+      endDrag();
+      act(() => vi.advanceTimersByTime(COMMIT_TIMEOUT_MS - 1));
+      expect(result.current.preview?.position?.x).toBe('3.00');
+
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current.preview).toBeNull();
+    });
   });
 
   describe('when the selection changes', () => {

@@ -18,7 +18,7 @@ use dcl_types::{
     TaggedSceneResponseSender, MAX_SCENE_IPC_CHANNELS,
 };
 use interprocess::local_socket::{
-    tokio::{RecvHalf, SendHalf, Stream},
+    tokio::{RecvHalf, Stream},
     traits::tokio::Stream as _,
     GenericFilePath, ToFsName,
 };
@@ -216,8 +216,21 @@ async fn write_scene_frame(
 
     let next_channel = || SCENE_IPC_CONTEXT.with_borrow(|ctx| ctx.as_ref().unwrap().next_id + 1);
     let first_channel = next_channel();
-    let data = rmp_encode(&message).map_err(std::io::Error::other)?;
+    let encoded = rmp_encode(&message);
     let opened = first_channel..next_channel();
+    let data = match encoded {
+        Ok(data) => data,
+        Err(error) => {
+            warn!("[{id:?}] could not encode scene response: {error}");
+            return fail_scene(
+                stream,
+                id,
+                opened,
+                "scene ended: outbound IPC encoding failed".to_owned(),
+            )
+            .await;
+        }
+    };
     let reason = if data.len() as u64 > max_bytes {
         format!("scene ended: outbound IPC frame exceeds {max_bytes} bytes")
     } else if REPLY_CHANNELS.with_borrow_mut(|channels| channels.open(scene, opened.clone())) {

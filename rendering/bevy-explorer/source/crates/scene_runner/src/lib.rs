@@ -2673,9 +2673,22 @@ fn set_ui_constraints(
     }
 }
 
-fn push_time_to_crdt(time_of_day: Res<TimeOfDay>, mut contexts: Query<&mut GlobalCrdtState>) {
+/// Sends the time of day and the primary camera's vertical FOV to every context. Run once a
+/// second, so a host that dropped updates has both again within a second.
+fn push_time_to_crdt(
+    time_of_day: Res<TimeOfDay>,
+    camera: Query<&Projection, With<PrimaryCamera>>,
+    mut contexts: Query<&mut GlobalCrdtState>,
+) {
+    let fov = match camera.single() {
+        Ok(Projection::Perspective(p)) => Some(p.fov),
+        _ => None,
+    };
     for mut global_crdt_state in contexts.iter_mut() {
         global_crdt_state.update_time(*time_of_day);
+        if let Some(fov) = fov {
+            global_crdt_state.update_camera_fov(fov);
+        }
     }
 }
 

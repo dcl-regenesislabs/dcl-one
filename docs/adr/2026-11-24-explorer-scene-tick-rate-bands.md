@@ -70,10 +70,10 @@ answers each.
   scenes already live receive the same values again, two updates on the count above. The native
   forwarder, which swaps one receiver per context and forwards what the new one holds to every
   scene of the context, then has only the updates sent between the subscription and its swap to
-  forward again, which the scenes apply idempotently. Since a new receiver starts with the
-  current camera FOV, the FOV is sent only when it changes. Subscribing at load start would
-  hold every update sent while the script downloads, up to 1,024, and send them to every live
-  scene a second time, past the count above.
+  forward again, which the scenes apply idempotently. The FOV is sent when it changes and, with
+  the time of day, once a second, so a host that dropped updates has both again within a
+  second. Subscribing at load start would hold every update sent while the script downloads,
+  up to 1,024, and send them to every live scene a second time, past the count above.
 - **Unread peer messages make a scene due too.** A scene's inbound message queues, the string
   and binary buses (1,024 each) and the topic inbox (630, `TOPIC_INBOX_CAPACITY`), also drain
   only at a tick, and drop new messages when full. Each queue's sender is a component on the
@@ -128,7 +128,9 @@ answers each.
   receiving peer messages is likewise due at least every 157 of them. Each spawn also sends the
   time and the FOV to every scene of the context, so a teleport that spawns about 100 scenes
   counts 100 to 200 updates toward every capped scene and can release the 2 s scenes once. The
-  panel's `released` next to `skipped` shows how much of the cap a spot keeps.
+  panel's `released` next to `skipped` shows how much of the cap a spot keeps. The count is
+  shared by the context, so one peer sending fast brings every capped scene to 250 unread in
+  the same frame: the released ticks come together, as many as `main` sends at most.
 - A capped scene loses peer messages only when more than the remaining room in a queue (at
   least 473 topic messages, or 867 bus messages) arrive between its release and its dispatch.
 - The photo and cinematic exemptions lift every cap, not just the scenes the camera frames. A

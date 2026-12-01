@@ -14,8 +14,11 @@ binary, and measures how the two silhouettes differ in framing and at the edges:
 Brightness and colour are not compared: the renderer's pictures are lit as the Backpack preview, not
 as production's. Nothing is built or rendered unless --avatar-render is given; with --prod and
 --bevy folders it compares pictures that exist. Writes result.json and one sheet per profile
-(prod | renderer | silhouette overlap; face above body) to --out, and exits 1 when a tolerance given
-on the command line is exceeded, 2 on a usage or fetch error.
+(prod | renderer | silhouette overlap; face above body) to --out. Exit codes: 0, everything measured and
+within every tolerance given; 1, a tolerance given on the command line is exceeded; 2, anything that
+stopped a measurement: a usage error, a failed fetch or render, a picture that is missing, malformed or
+the wrong size. The offset reported and gated is where the renderer's picture centre lands on
+production's, so a centred render that is 1% small has no offset.
 
 The Python standard library only: PNGs are decoded here and the fit is a coarse-to-fine search over
 bit-packed silhouettes.
@@ -31,6 +34,7 @@ import json
 import operator
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -103,12 +107,23 @@ def _chunks(data):
 def decode_png(data, alpha_only=False):
     """(width, height, bytes): RGBA for a Picture, or just the alpha when `alpha_only`.
 
+    A picture that is malformed or not supported raises ValueError.
+
     8-bit, not interlaced, any colour type. The alpha of a large picture is unfiltered on its own
     (the filters act on each byte column separately), which is much faster than decoding the colour.
     """
+    try:
+        return _decode(data, alpha_only)
+    except (struct.error, zlib.error, IndexError, KeyError) as error:
+        raise ValueError(f'malformed PNG ({type(error).__name__}: {error})') from None
+
+
+def _decode(data, alpha_only):
     header, idat, palette, trns = None, [], None, None
     for name, body in _chunks(data):
         if name == b'IHDR':
+            if len(body) != 13:
+                raise ValueError('malformed PNG (the header is not 13 bytes)')
             header = struct.unpack('>IIBBBBB', body)
         elif name == b'IDAT':
             idat.append(body)
@@ -121,6 +136,8 @@ def decode_png(data, alpha_only=False):
     width, height, depth, kind, _, _, interlace = header
     if depth != 8 or interlace:
         raise ValueError('only 8-bit PNGs that are not interlaced are supported')
+    if kind not in (0, 2, 3, 4, 6):
+        raise ValueError(f'unsupported PNG colour type {kind}')
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[kind]
     raw = zlib.decompress(b''.join(idat))
     line = width * channels + 1
@@ -156,6 +173,8 @@ def decode_png(data, alpha_only=False):
         if palette is None:
             raise ValueError('palette PNG without a palette')
         colours = [palette[i:i + 3] + b'\xff' for i in range(0, len(palette), 3)]
+        if pixels and max(pixels) >= len(colours):
+            raise ValueError('malformed PNG (a pixel names a palette entry that does not exist)')
         for i, a in enumerate(trns or b''):
             colours[i] = colours[i][:3] + bytes([a])
         rgba = b''.join(colours[i] for i in pixels)
@@ -315,7 +334,8 @@ def best_fit(prod, bevy, picture_size):
     """The scale s and shift (dx, dy), in picture pixels, with `prod = s * bevy + (dx, dy)` of largest overlap.
 
     `prod` and `bevy` are Silhouettes. Returns a dict with the scale, dx, dy and `overlap_after`; the
-    shift is found to half a pixel and the scale to 0.002. The search is coarse to fine: a grid of
+    shift is found to half a pixel and the scale to 0.002; `centre_dx`, `centre_dy` is the shift of the
+    picture centre, (scale - 1) * centre + (dx, dy). The search is coarse to fine: a grid of
     8 pixels per cell over the whole range of scales and shifts, then 2 pixels, 1 pixel and half a
     pixel around the best few candidates.
     """
@@ -341,7 +361,11 @@ def best_fit(prod, bevy, picture_size):
         best = _stage(prod, bevy, picture_size, res, candidates, scale_step, scale_half, cells_half, top)
         candidates = [c[1:] for c in best]
     iou, scale, dx, dy = best[0]
-    return {'scale': round(scale, 3), 'dx': dx, 'dy': dy, 'overlap_after': round(iou, 4)}
+    # `dx`, `dy` anchor the transform at the top-left corner; where the picture centre lands is what
+    # tells a shifted render from one that is only a little too small or large
+    return {'scale': round(scale, 3), 'dx': dx, 'dy': dy,
+            'centre_dx': round((scale - 1) * width / 2 + dx, 2), 'centre_dy': round((scale - 1) * height / 2 + dy, 2),
+            'overlap_after': round(iou, 4)}
 
 
 def overlap(rows_a, rows_b):
@@ -416,14 +440,16 @@ def violations(entry, limits):
     out, fit = [], entry['fit']
     if limits.max_scale_error is not None and abs(fit['scale'] - 1) > limits.max_scale_error:
         out.append(f"scale {fit['scale']} is further than {limits.max_scale_error} from 1")
-    if limits.max_offset is not None and max(abs(fit['dx']), abs(fit['dy'])) > limits.max_offset:
-        out.append(f"offset ({fit['dx']}, {fit['dy']}) px is further than {limits.max_offset} px")
+    if limits.max_offset is not None and max(abs(fit['centre_dx']), abs(fit['centre_dy'])) > limits.max_offset:
+        out.append(f"centre offset ({fit['centre_dx']}, {fit['centre_dy']}) px is further than {limits.max_offset} px")
     if limits.min_overlap_before is not None and fit['overlap_before'] < limits.min_overlap_before:
         out.append(f"overlap {fit['overlap_before']} before the fit is under {limits.min_overlap_before}")
     if limits.min_overlap_after is not None and fit['overlap_after'] < limits.min_overlap_after:
         out.append(f"overlap {fit['overlap_after']} after the fit is under {limits.min_overlap_after}")
     prod, bevy = entry['edges']['prod'], entry['edges']['bevy']
-    if limits.max_edge_delta is not None and None not in (prod['partial_per_edge'], bevy['partial_per_edge']):
+    if limits.max_edge_delta is not None and None in (prod['partial_per_edge'], bevy['partial_per_edge']):
+        out.append('edge width not measured (a picture has no edge pixels), so --max-edge-delta cannot pass')
+    elif limits.max_edge_delta is not None:
         delta = abs(bevy['partial_per_edge'] - prod['partial_per_edge'])
         if delta > limits.max_edge_delta:
             out.append(f"partial pixels per edge pixel {bevy['partial_per_edge']} differs from prod's "
@@ -532,6 +558,22 @@ def read_profile_list(path):
     return [{'address': line} for line in lines if line]
 
 
+def fetch_reference(reference, entity, cache, prod_dir, label):
+    """Production's pictures of one entity, into `prod_dir` as `<label>_<shot>.png`.
+
+    The download is kept in `cache` under the entity id, so a label that names another profile on a later
+    run never meets an earlier profile's pictures, and a picture that is already there is not fetched again.
+    """
+    if not re.fullmatch(r'[A-Za-z0-9]+', entity):
+        raise ValueError(f'{entity!r} is not an entity id')
+    cache.mkdir(parents=True, exist_ok=True)
+    for shot in SHOTS:
+        kept = cache / f'{entity}_{shot}.png'
+        if not kept.exists():
+            kept.write_bytes(http(f"{reference.rstrip('/')}/entities/{entity}/{shot}.png"))
+        shutil.copyfile(kept, prod_dir / f'{label}_{shot}.png')
+
+
 def build_payload(profiles, catalyst, folders, supersample=SUPERSAMPLE):
     """The `avatar_render --avatars` file: one entry per profile and size.
 
@@ -585,7 +627,7 @@ def measure(label, shot, prod_path, bevy_path, bevy_big_path, close):
     fit['overlap_before'] = round(overlap(prod_sil.rows, one.rows), 4)
     fit['fitted_from'] = f'{big.k}x picture' if big else '1x picture'
     prod_edges, bevy_edges = edge_stats(prod), edge_stats(bevy)
-    entry = {'fit': {k: fit[k] for k in ('scale', 'dx', 'dy', 'overlap_before', 'overlap_after', 'fitted_from', 'seconds')},
+    entry = {'fit': {k: fit[k] for k in ('scale', 'dx', 'dy', 'centre_dx', 'centre_dy', 'overlap_before', 'overlap_after', 'fitted_from', 'seconds')},
              'edges': {'prod': prod_edges, 'bevy': bevy_edges, 'prod_encoding': encoding_of(prod_edges['colour_ratio']),
                        'bevy_encoding': encoding_of(bevy_edges['colour_ratio'])}}
     return entry, prod, bevy, prod_sil, one
@@ -619,18 +661,22 @@ def parse_arguments(argv=None):
     p.add_argument('--bevy', type=Path, help='folder of renderer pictures (default OUT/bevy)')
     p.add_argument('--bevy-4x', type=Path, dest='bevy_big', help=f'renderer pictures at {SUPERSAMPLE}x per side, the fit source (default OUT/bevy-4x; without it the fit uses the 1x pictures)')
     p.add_argument('--no-large', action='store_true', help=f'do not render the {SUPERSAMPLE}x pictures')
-    p.add_argument('--shots', default='face,body', help='shots to measure (default face,body)')
+    p.add_argument('--shots', default='face,body', help='shots to measure, from face and body (default both)')
     p.add_argument('--close', type=int, default=0, metavar='PX', help='close gaps of this many pixels in the silhouettes before fitting, for wireframe avatars')
     g = p.add_argument_group('tolerances; exit 1 when one given is exceeded')
     g.add_argument('--max-scale-error', type=float, help='largest |scale - 1|; the plan asks for 0.02 on faces, 0.01 on bodies')
-    g.add_argument('--max-offset', type=float, help='largest |dx| or |dy| in pixels')
+    g.add_argument('--max-offset', type=float, help="largest shift of the picture centre in x or y, in pixels")
     g.add_argument('--min-overlap-before', type=float, help='smallest overlap with no fit')
     g.add_argument('--min-overlap-after', type=float, help='smallest overlap after the fit')
     g.add_argument('--max-edge-delta', type=float, help="largest difference of partial pixels per edge pixel from production's")
     g.add_argument('--expect-encoding', choices=('premultiplied', 'straight'), help='edge colour the renderer must have')
     g.add_argument('--max-encoding-error', type=float, default=0.03, help='largest gap between the edge colour ratio and its target (default 0.03)')
     g.add_argument('--ignore', action='append', default=[], metavar='LABEL/SHOT', help='measure but do not gate, e.g. p1/face; repeat')
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    args.shots = args.shots.split(',')
+    if not args.shots or any(shot not in SHOTS for shot in args.shots):
+        p.error(f"--shots takes {' and '.join(SHOTS)}, separated by commas")
+    return args
 
 
 def main(argv=None):
@@ -638,7 +684,8 @@ def main(argv=None):
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
     prod_dir, bevy_dir = args.prod or out / 'prod', args.bevy or out / 'bevy'
-    big_dir = args.bevy_big or out / 'bevy-4x'
+    # without the large pictures nothing may be fitted from a folder an earlier run left
+    big_dir = None if args.no_large else args.bevy_big or out / 'bevy-4x'
     profiles = [{'address': a} for a in args.address] + (read_profile_list(args.profiles) if args.profiles else [])
     try:
         if profiles:
@@ -650,12 +697,9 @@ def main(argv=None):
                 [{'label': p['label'], 'entity': p['entity'], 'avatar': p['avatar']} for p in profiles], indent=1))
             prod_dir.mkdir(parents=True, exist_ok=True)
             for p in profiles:
-                for shot in SHOTS:
-                    target = prod_dir / f"{p['label']}_{shot}.png"
-                    if not target.exists():
-                        target.write_bytes(http(f"{args.reference.rstrip('/')}/entities/{p['entity']}/{shot}.png"))
+                fetch_reference(args.reference, p['entity'], out / 'reference', prod_dir, p['label'])
             if args.avatar_render:
-                folders = {1: bevy_dir} if args.no_large else {1: bevy_dir, SUPERSAMPLE: big_dir}
+                folders = {1: bevy_dir} if big_dir is None else {1: bevy_dir, SUPERSAMPLE: big_dir}
                 for folder in folders.values():
                     folder.mkdir(parents=True, exist_ok=True)
                 payload = out / 'payload.json'
@@ -673,17 +717,17 @@ def main(argv=None):
     except (urllib.error.URLError, ValueError, OSError) as error:
         print(f'error: {error}', file=sys.stderr)
         return 2
-    result, failures = {}, []
+    result, failures, errors = {}, [], []
     for label in labels:
         shots = {}
-        for shot in args.shots.split(','):
+        for shot in args.shots:
             name = f'{label}_{shot}.png'
             try:
                 entry, prod, bevy, prod_sil, bevy_sil = measure(label, shot, prod_dir / name, bevy_dir / name,
-                                                                big_dir / name, args.close)
+                                                                big_dir / name if big_dir else None, args.close)
             except (OSError, ValueError, zlib.error) as error:
                 result[f'{label}/{shot}'] = {'error': str(error)}
-                failures.append(f'{label}/{shot}: {error}')
+                errors.append(f'{label}/{shot}: {error}')
                 continue
             entry['violations'] = violations(entry, args)
             entry['gated'] = f'{label}/{shot}' not in args.ignore
@@ -696,12 +740,14 @@ def main(argv=None):
     for key, entry in result.items():
         if 'fit' in entry:
             f, e = entry['fit'], entry['edges']
-            print(f"{key:12} scale {f['scale']:.3f} offset ({f['dx']:+.1f}, {f['dy']:+.1f}) overlap {f['overlap_before']:.3f} -> "
+            print(f"{key:12} scale {f['scale']:.3f} centre offset ({f['centre_dx']:+.1f}, {f['centre_dy']:+.1f}) overlap {f['overlap_before']:.3f} -> "
                   f"{f['overlap_after']:.3f}  edge width prod {e['prod']['partial_per_edge']} bevy {e['bevy']['partial_per_edge']}  "
                   f"colour prod {e['prod_encoding']} bevy {e['bevy_encoding']}  ({f['seconds']} s)")
+    for line in errors:
+        print('ERROR ' + line, file=sys.stderr)
     for line in failures:
         print('FAIL ' + line, file=sys.stderr)
-    return 1 if failures else 0
+    return 2 if errors else 1 if failures else 0
 
 
 if __name__ == '__main__':

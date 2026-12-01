@@ -72,11 +72,14 @@ pub fn spawn_scene(
     inspect: bool,
     super_user: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
     scene_origin: bevy::prelude::Vec3,
-) -> UnboundedSender<RendererResponse> {
+) -> (
+    UnboundedSender<RendererResponse>,
+    std::thread::JoinHandle<()>,
+) {
     let id = scene_context.scene_id;
     let (main_sx, thread_rx) = tokio::sync::mpsc::unbounded_channel::<RendererResponse>();
 
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name(format!("scene thread {:?}", id.0))
         .stack_size(8388608)
         .spawn(move || {
@@ -104,5 +107,5 @@ pub fn spawn_scene(
         })
         .unwrap();
 
-    main_sx
+    (main_sx, thread)
 }

@@ -388,6 +388,13 @@ const ROWS: &[Row] = &[
         "SHOP_FEATURE_FLAGS_ORIGIN",
         "https://decentraland.org",
     ),
+    // The voting power a place or world like weighs with; without it every
+    // vote scores 0 and no local vote moves `like_rate` or `like_score`.
+    upstream(
+        "place likes",
+        "SNAPSHOT_SCORE_URL",
+        "https://score.snapshot.org/",
+    ),
     upstream("social analytics", "ANALYTICS_API_URL", ""),
     upstream(
         "community compliance",

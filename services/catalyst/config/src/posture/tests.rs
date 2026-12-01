@@ -699,6 +699,30 @@ fn a_mirror_reads_third_party_holdings_from_the_nft_worker() {
     );
 }
 
+/// A mirror weighs place likes by the voter's Snapshot voting power; island
+/// and journey ask no third party, so every local vote there scores 0.
+#[test]
+fn a_mirror_weighs_place_likes_with_snapshot_scores() {
+    assert_eq!(
+        expanded(Posture::Mirror, &[])["SNAPSHOT_SCORE_URL"],
+        "https://score.snapshot.org/"
+    );
+    for posture in [Posture::Island, Posture::Journey] {
+        assert_eq!(
+            expanded(posture, &[])["SNAPSHOT_SCORE_URL"],
+            "",
+            "{posture:?}"
+        );
+    }
+    let mirror = parsed(&[("DATABASE_URL", "postgres:///catalyst"), (ENV, "mirror")]);
+    assert_eq!(
+        mirror.explore.snapshot_score_url,
+        "https://score.snapshot.org/"
+    );
+    let bare = Config::parse_env_for_tests([("DATABASE_URL", "postgres:///catalyst")]).unwrap();
+    assert_eq!(bare.explore.snapshot_score_url, "");
+}
+
 /// LI-9: a mirror's third-party routes are public, so it may not fall back
 /// to the chain path; island and journey keep it without a worker.
 #[test]

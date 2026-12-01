@@ -133,9 +133,10 @@ pub struct ExploreConfig {
 
     /// The Snapshot score API the favorite and like writes ask for the
     /// signer's voting power (upstream's `fetchScore`, `Snapshot/utils.ts:90`);
-    /// a vote under 100 VP does not weigh in `like_rate`/`like_score`. Empty,
-    /// the default, asks none and scores every voter 0; the old service asked
-    /// `https://score.snapshot.org/`.
+    /// a vote under 100 VP does not weigh in `like_rate`/`like_score`.
+    /// `NODE_POSTURE=mirror` sets `https://score.snapshot.org/`; island,
+    /// journey and a node with no posture leave it empty. Empty asks none
+    /// and scores every voter 0.
     #[arg(long, env = "SNAPSHOT_SCORE_URL", default_value = "")]
     pub snapshot_score_url: String,
 

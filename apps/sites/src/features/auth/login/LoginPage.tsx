@@ -50,6 +50,7 @@ import {
   type ConnectionOption,
 } from "./options";
 import { safeRedirectTarget } from "./redirect";
+import { useAuthTracker, type LoginType } from "../telemetry";
 
 const BACKGROUNDS = [background1, background2, background3, background4, background5, background6];
 const ROTATE_MS = 5_000;
@@ -246,7 +247,11 @@ export type LoginHandoff = {
   sessionMs: number;
   /** The mobile BFF's test accounts, or null where there are none. */
   testAuth: TestAuthConfig | null;
-  onSignedIn: (identity: AuthIdentity) => void;
+  /**
+   * Called with the session and how it was made (null if the page didn't make it): the success is counted only once the
+   * app has the session (MobileHandoff's `onHandedOff`).
+   */
+  onSignedIn: (identity: AuthIdentity, signedIn: { type: LoginType; method: ConnectionOption } | null) => void;
 };
 
 export default function LoginPage({
@@ -262,6 +267,19 @@ export default function LoginPage({
   const sessionMs = handoff?.sessionMs ?? SESSION_MS;
   const [isNewUser, setIsNewUser] = useState(newUser);
   const auth = useAuth();
+  const tracker = useAuthTracker();
+  // A session made: onboarding's checkpoint 2, and the funnel's success. For the app's handoff the success waits until
+  // the app has the session, and carries the method, as upstream's mobile flow does (MobileHandoff); on the website the
+  // click carries the method.
+  const handedOver = useRef<{ type: LoginType; method: ConnectionOption } | null>(null);
+  const signedIn = useCallback(
+    (identity: AuthIdentity, type: LoginType, method: ConnectionOption) => {
+      tracker.checkpointReached(identity.signer, method);
+      if (handoff) handedOver.current = { type, method };
+      else tracker.loginSuccess(identity.signer, type);
+    },
+    [tracker, handoff],
+  );
   const [client, setClient] = useState<Client | null>(null);
   const [modal, setModal] = useState<Modal | null>(null);
   const [pending, setPending] = useState<{ option: ConnectionOption | null; walletRdns?: string } | null>(null);
@@ -327,7 +345,7 @@ export default function LoginPage({
           return;
         }
         setModal(null);
-        handoff.onSignedIn(identity);
+        handoff.onSignedIn(identity, handedOver.current);
         return;
       }
       setModal({ state: "redirecting", detail: null, pairing: null });
@@ -374,6 +392,8 @@ export default function LoginPage({
       const mine = ++attempt.current;
       const live = () => attempt.current === mine;
       setPending({ option, walletRdns });
+      if (option) tracker.loginClick(option, SOCIAL_OPTIONS.includes(option) ? "web2" : "web3");
+      const method: ConnectionOption = option ?? "metamask";
       walletConnect.current?.abort();
 
       if (option && SOCIAL_OPTIONS.includes(option)) {
@@ -385,6 +405,7 @@ export default function LoginPage({
         try {
           await startMagicSignIn(magicApiKey, option, target(), handoff?.mobile ?? null);
         } catch (err) {
+          tracker.loginError(err, "Social sign-in");
           if (live()) setModal({ state: "error-generic", detail: err instanceof Error ? err.message : null, pairing: null });
         }
         return;
@@ -401,7 +422,10 @@ export default function LoginPage({
             if (active && !isIdentityExpired(active) && browserWalletProvider(browserWallet)) {
               selectWallet(browserWallet);
               if ((await getConnectedAddress()) === active.signer) {
-                if (live()) finish(active);
+                if (live()) {
+                  signedIn(active, "web3", method);
+                  finish(active);
+                }
                 return;
               }
               if (!live()) return;
@@ -413,6 +437,7 @@ export default function LoginPage({
             if (!live()) return;
             setBrowserWalletIdentity(identity, browserWallet);
             rememberEmail(null);
+            signedIn(identity, "web3", method);
             finish(identity);
           };
           // Tabs on this origin wait for the signing tab to publish its session before asking the wallet again.
@@ -423,7 +448,9 @@ export default function LoginPage({
             await signIn();
           }
         } catch (err) {
-          if (live()) setModal({ ...failureState(err, askedToSign), pairing: null });
+          const failure = failureState(err, askedToSign);
+          tracker.loginError(err, "Browser wallet sign-in");
+          if (live()) setModal({ ...failure, pairing: null });
         }
         return;
       }
@@ -444,13 +471,18 @@ export default function LoginPage({
         if (request.signal.aborted) return;
         if (identity) {
           rememberEmail(null);
+          signedIn(identity, "web3", method);
           finish(identity);
         } else setModal({ state: "error-connection-failed", detail: null, pairing: null });
       } catch (err) {
-        if (!request.signal.aborted) setModal({ ...failureState(err, false), pairing: null });
+        if (!request.signal.aborted) {
+          const failure = failureState(err, false);
+          tracker.loginError(err, "WalletConnect sign-in");
+          setModal({ ...failure, pairing: null });
+        }
       }
     },
-    [auth, finish, handoff, magicApiKey, sessionMs, target],
+    [auth, finish, handoff, magicApiKey, sessionMs, signedIn, target, tracker],
   );
 
   // The method picked in the Explorer, started once, as its button would; one the layout doesn't offer, or
@@ -477,6 +509,7 @@ export default function LoginPage({
     async (email: string) => {
       setEmailBusy(true);
       setEmailError(null);
+      tracker.loginClick("email", "web2");
       try {
         // A test account of the mobile app gets its code from the mobile BFF, unless the BFF refuses the address.
         const viaTestAuth =
@@ -493,7 +526,7 @@ export default function LoginPage({
         setEmailBusy(false);
       }
     },
-    [auth, handoff],
+    [auth, handoff, tracker],
   );
 
   const verifyCode = useCallback(
@@ -505,19 +538,29 @@ export default function LoginPage({
         // The BFF answers the code with the test account's identity, signed on its side; nothing is kept here.
         const identity = await verifyTestAuthCode(otpEmail, code, handoff.testAuth);
         if (attempt.current !== mine) return;
+        tracker.otpVerified();
+        signedIn(identity, "web2", "email");
         setOtpEmail(null);
         finish(identity, mine);
         return;
       }
       // The failure itself reaches the modal, which words a network drop or a refused code apart.
-      const identity = await auth.verifyEmailSignIn(otpEmail, code, { expirationMs: sessionMs, rethrow: true });
-      if (attempt.current !== mine) return;
-      if (!identity) throw new Error(t("email_login_modal.invalid_or_expired"));
+      let identity: AuthIdentity | null;
+      try {
+        identity = await auth.verifyEmailSignIn(otpEmail, code, { expirationMs: sessionMs, rethrow: true });
+        if (attempt.current !== mine) return;
+        if (!identity) throw new Error(t("email_login_modal.invalid_or_expired"));
+      } catch (err) {
+        tracker.otpFailed(err);
+        throw err;
+      }
+      tracker.otpVerified();
+      signedIn(identity, "web2", "email");
       rememberEmail(otpEmail);
       setOtpEmail(null);
       finish(identity, mine);
     },
-    [auth, finish, handoff, otpEmail, sessionMs, testAuthEmail],
+    [auth, finish, handoff, otpEmail, sessionMs, signedIn, testAuthEmail, tracker],
   );
 
   const resendCode = useCallback(async () => {
@@ -614,7 +657,11 @@ export default function LoginPage({
         <EmailLoginModal
           email={otpEmail}
           verify={verifyCode}
-          resend={resendCode}
+          resend={async () => {
+            // Counted once a new code is on its way, as upstream does: a refused resend sends none.
+            await resendCode();
+            tracker.otpResent();
+          }}
           onBack={() => setOtpEmail(null)}
           onClose={() => setOtpEmail(null)}
         />

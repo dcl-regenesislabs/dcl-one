@@ -34,8 +34,10 @@ const IDENTITY: AuthIdentity = {
 };
 const SIGN_IN = { authRequestId: REQUEST, userId: "user-1", sessionId: "session-1" };
 
-function show({ signIn = SIGN_IN as MobileSignIn, strict = false, onStartOver = vi.fn() } = {}) {
-  const view = <MobileHandoff identity={IDENTITY} signIn={signIn} authApiUrl="/auth-api" onStartOver={onStartOver} />;
+function show({ signIn = SIGN_IN as MobileSignIn, strict = false, onStartOver = vi.fn(), onHandedOff = vi.fn() } = {}) {
+  const view = (
+    <MobileHandoff identity={IDENTITY} signIn={signIn} authApiUrl="/auth-api" onStartOver={onStartOver} onHandedOff={onHandedOff} />
+  );
   render(strict ? <StrictMode>{view}</StrictMode> : view);
   return onStartOver;
 }
@@ -202,5 +204,25 @@ describe("handing the mobile sign-in to the app", () => {
     });
     expect(post).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Sign In Successful")).toBeTruthy();
+  });
+
+  it("counts the sign-in's success once the app has the session: not on a failed post, once after a retry", async () => {
+    const onHandedOff = vi.fn();
+    post.mockRejectedValueOnce(new Error("Failed to create identity"));
+    await act(async () => {
+      show({ onHandedOff });
+    });
+    expect(onHandedOff).not.toHaveBeenCalled();
+    await confirm();
+    expect(onHandedOff).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    });
+    expect(onHandedOff).toHaveBeenCalledTimes(1);
+    // Opening the app again, or its countdown, counts nothing more.
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(onHandedOff).toHaveBeenCalledTimes(1);
   });
 });

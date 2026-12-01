@@ -11,6 +11,7 @@
 import { decodeFunctionResult, encodeFunctionData, formatEther, parseAbi } from "viem";
 
 import { formatUntrustedLabel } from "@/data/lib/auth/untrusted-label";
+import { RARITIES as ITEM_RARITIES } from "@/data/lib/creators/rarities";
 
 import type { RpcCall } from "./auth-relay-contracts";
 import { relayedFacts, type RelayedFact } from "./auth-relay-facts";
@@ -138,7 +139,7 @@ export async function fetchCreatorPlace(creator: string, fetchImpl: typeof fetch
 const TOKEN_URI_ABI = parseAbi(["function tokenURI(uint256 _tokenId) view returns (string)"]);
 const MAX_METADATA_BYTES = 256 * 1024;
 /** The rarities an item can have; anything else is read as common. */
-export const RARITIES = new Set(["common", "uncommon", "rare", "epic", "legendary", "exotic", "mythic", "unique"]);
+export const RARITIES: ReadonlySet<string> = new Set(ITEM_RARITIES);
 
 /** Reads at most `max` bytes of a body; throws past it, so a hostile host can't make the page buffer more. */
 export async function readCapped(res: Response, max: number): Promise<string> {

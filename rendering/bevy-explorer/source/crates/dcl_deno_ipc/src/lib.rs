@@ -521,10 +521,18 @@ pub async fn write_msg<T: Serialize>(
     value: &T,
 ) -> std::io::Result<()> {
     let bytes = rmp_encode(value).map_err(std::io::Error::other)?;
+    write_frame(stream, &bytes).await
+}
+
+/// Writes a frame whose body is already encoded.
+pub async fn write_frame(
+    stream: &mut (impl AsyncWrite + Unpin),
+    bytes: &[u8],
+) -> std::io::Result<()> {
     stream
         .write_all(&(bytes.len() as u64).to_le_bytes())
         .await?;
-    stream.write_all(&bytes).await
+    stream.write_all(bytes).await
 }
 
 #[cfg(test)]

@@ -726,7 +726,8 @@ export const feedbackEntries: GalleryEntry[] = [
   {
     name: 'StarWalletIcon',
     group: 'Feedback',
-    summary: 'The outlined wallet with a star shown when a page needs a connected wallet. It takes the text colour.',
+    summary:
+      'The outlined wallet with a star shown when a page needs a connected wallet. It takes the text colour.',
     components: ['StarWalletIcon'],
     examples: [
       {

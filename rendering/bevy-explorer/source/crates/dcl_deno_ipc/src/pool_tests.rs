@@ -621,6 +621,47 @@ async fn per_scene_hosts_start_with_a_filtered_environment() {
     assert_eq!(per_scene_host.command.args.len(), 1);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_per_scene_process_receives_only_its_allowed_environment() {
+    const CHILD: &str = "DCL_DENO_IPC_ENV_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        bevy::log::tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_ansi(false)
+            .init();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let endpoint = ipc_socket_name();
+            let mut command = HostCommand::scene_host(&endpoint, Placement::PerScene).unwrap();
+            command.program = "/bin/sh".into();
+            let script = r#"printf 'host env: canary=%s logging=%s\n' "${DCL_DENO_IPC_ENV_TEST_CANARY-absent}" "${RUST_LOG-absent}""#;
+            command.args = vec!["-c".into(), script.into()];
+            // The test process prints its environment markers and exits without connecting.
+            assert!(ProcessLauncher.launch(endpoint, command).await.is_err());
+        });
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "pool_tests::a_per_scene_process_receives_only_its_allowed_environment",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("DCL_DENO_IPC_ENV_TEST_CANARY", "present")
+        .env("RUST_LOG", "info")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("host env: canary=absent logging=info"), "{stderr}");
+}
+
 #[test]
 fn scene_host_environment_preserves_profile_paths_only_when_enabled() {
     use std::ffi::OsStr;

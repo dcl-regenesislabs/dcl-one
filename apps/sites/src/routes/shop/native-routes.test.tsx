@@ -10,6 +10,7 @@ import { SHOP_ROUTES } from "@shop/route-pages";
 
 import type { ShopHost } from "./native-contract";
 
+import { nativeShopPages, shopRoutePattern } from "./native-pages";
 import { nativeShopRoutes } from "./native-routes";
 
 vi.hoisted(() => { Object.assign(window, { __vite_plugin_react_preamble_installed__: true }); });
@@ -92,5 +93,27 @@ describe("the Explorer's native Shop routes", () => {
     expect(await landsOn(`/marketplace/contracts/${C}/tokens/9/sell`)).toBe(`/shop/token/${C}/9/sell`);
     expect(await landsOn("/marketplace/credits")).toBe("/shop/credits");
     expect(await landsOn("/elsewhere")).toBe("/shop/overview");
+  });
+});
+
+describe("when the native Shop builds its pages from the route files", () => {
+  it("should serve exactly the registered Shop routes besides its aliases", () => {
+    const aliases = new Set(SHOP_ALIASES.filter((alias) => alias.from).map((alias) => alias.from));
+    const pages = nativeShopPages.map((page) => page.path).filter((path) => !aliases.has(path!));
+    expect([...pages].sort()).toEqual(SHOP_ROUTES.map((route) => route.path).sort());
+  });
+});
+
+describe("when a route file name becomes a path", () => {
+  it("should turn a dollar segment into a param", () => {
+    expect(shopRoutePattern("../routes/shop.accounts.$address.tsx")).toBe("accounts/:address");
+  });
+
+  it("should drop the trailing underscore that escapes layout nesting", () => {
+    expect(shopRoutePattern("../routes/shop.token.$contractAddress.$tokenId_.sell.tsx")).toBe("token/:contractAddress/:tokenId/sell");
+  });
+
+  it("should turn a bare dollar segment into a splat", () => {
+    expect(shopRoutePattern("../routes/shop.$.tsx")).toBe("*");
   });
 });

@@ -39,12 +39,6 @@ export type LandMapLayers = {
 
 export type InteractiveParcelMapProps = {
   tiles: Tiles | null;
-  /**
-   * The base of the map. "atlas" (the default) is the map service's image, before and after the tile
-   * data arrives; the canvas then paints only the LAND on sale or for rent, as whole parcels. "tiles"
-   * shows no image: the canvas paints every parcel in the colour of its kind when the data arrives.
-   */
-  surface?: "atlas" | "tiles";
   layers?: LandMapLayers;
   selection?: readonly Coord[];
   strictSelection?: boolean;
@@ -55,7 +49,6 @@ export type InteractiveParcelMapProps = {
   onOpen?(tile: LandTile): void;
   withPopup?: boolean;
   withLegend?: boolean;
-  mapBase?: string;
   renderPrices?(tile: LandTile): ReactNode;
   label?: string;
   className?: string;
@@ -91,7 +84,15 @@ export type InteractiveParcelMapProps = {
   onParcelUp?(x: number, y: number): void;
   /** The centre, the zoom and the corner parcels of the view, after each change of them. */
   onViewChange?(viewport: MapViewport): void;
-};
+} & (
+  /**
+   * The base of the map. "atlas" (the default) is the map service's image at `mapBase`, before and after the tile
+   * data arrives; the canvas then paints only the LAND on sale or for rent, as whole parcels. "tiles"
+   * shows no image: the canvas paints every parcel in the colour of its kind when the data arrives.
+   */
+  | { surface?: "atlas"; mapBase: string }
+  | { surface: "tiles"; mapBase?: string }
+);
 
 const cellX = (x: number) => x - GRID_MIN;
 const cellY = (y: number) => GRID_MAX - y;

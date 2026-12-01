@@ -77,7 +77,7 @@ export function browserPage(entry: string, { aliases = false, dedupe = [], prebu
         logLevel: "error",
         resolve: { alias: ui3?.config.resolve?.alias, dedupe: ["react", "react-dom", ...dedupe] },
         optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-dev-runtime", ...prebundle] },
-        server: { host: "127.0.0.1", port: 0 },
+        server: { host: "127.0.0.1", port: 0, fs: ui3?.config.server?.fs },
       });
       server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/") return next();

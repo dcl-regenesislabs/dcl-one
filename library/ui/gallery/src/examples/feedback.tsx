@@ -28,6 +28,7 @@ import {
   DclLogo,
   MaskIcon,
   ScrollThumb,
+  StarWalletIcon,
   textClasses
 } from '@dcl/one-ui'
 import { EmbeddedCanvas } from '../embedded'
@@ -716,6 +717,26 @@ export const feedbackEntries: GalleryEntry[] = [
             </span>
             <span style={{ color: 'var(--dcl-brand-orange)', display: 'inline-flex' }}>
               <MaskIcon src={MASK_EXAMPLE} size={40} />
+            </span>
+          </div>
+        )
+      }
+    ]
+  },
+  {
+    name: 'StarWalletIcon',
+    group: 'Feedback',
+    summary: 'The outlined wallet with a star shown when a page needs a connected wallet. It takes the text colour.',
+    components: ['StarWalletIcon'],
+    examples: [
+      {
+        id: 'colours',
+        title: 'In the default and the brand text colour',
+        render: () => (
+          <div className={layout.row}>
+            <StarWalletIcon />
+            <span style={{ color: 'var(--dcl-brand-ruby)', display: 'inline-flex' }}>
+              <StarWalletIcon />
             </span>
           </div>
         )

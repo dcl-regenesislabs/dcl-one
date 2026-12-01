@@ -1471,6 +1471,14 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   heading in one frame. Don't copy the per-frame share, and don't give a part of a step a share
   compounded from 1/6: the lerp's share does not add up over a wide gap, and an about-turn at
   144 fps runs 2° behind 60 fps after 0.1 s.
+- **Rich text draws part of TextMeshPro's tags.** `TextShape` and `UiText` draw `<b>`, `<i>`,
+  `<s>`, `<u>`, `<mark>`, `<color>` (every form TextMeshPro reads, `<#RRGGBB>` and its ten names
+  included), `<size>` and `<link>`; `TextShape` adds `lineSpacing` in hundredths of its font size,
+  as TextMeshPro does (`update_world/rich_text.rs`). Like TextMeshPro, a tag it doesn't know, or
+  a value it refuses, stays in the text as written. The other tags TextMeshPro knows (`<align>`,
+  `<sup>`, `<sprite>` and the rest) hide without an effect, and their values are not checked,
+  where TextMeshPro would show one with a value it refuses. An absolute `<size>` on an auto-sized
+  `TextShape` is taken against its `fontSize`, not the size the fit chose.
 
 ## Deliberate choices that look like mistakes
 

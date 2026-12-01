@@ -147,6 +147,7 @@ use crate::{renderer_context::RendererSceneContext, ContainingScene, SceneEntity
 use super::{
     fonts::{FamilyKey, SceneFontServer, TextFontFamily},
     glyph_sdf::sdf_from_mask,
+    rich_text::{read_tag, Markup},
     AddCrdtInterfaceExt,
 };
 
@@ -1770,6 +1771,8 @@ fn update_text_shapes(
                 let (spans, _) = build_text_spans(
                     source,
                     RASTER_FONT_SIZE,
+                    text_shape.0.font_size.unwrap_or(10.0),
+                    text_shape.0.line_spacing.unwrap_or(0.0),
                     text_shape
                         .0
                         .text_color
@@ -2388,6 +2391,8 @@ pub type TextSpanData = (TextSpan, TextFont, TextColor, Option<TextExtras>);
 fn build_text_spans(
     text: &str,
     font_size: f32,
+    base_size: f32,
+    line_spacing: f32,
     color: Color,
     family: &TextFontFamily,
     fonts: &mut SceneFontServer,
@@ -2401,15 +2406,19 @@ fn build_text_spans(
     // (the realistic cases). A lone LF is left as a normal line break.
     let text = text.replace("\\n", "\n").replace('\r', "");
 
-    let line_height = LineHeight::RelativeToFont(fonts.metrics(family).line_height);
+    // `font_size` is what the spans are drawn at for a text whose own font size is `base_size`:
+    // a `<size>` value is in the text's units.
+    let base_size = if base_size > 0.0 { base_size } else { 10.0 };
+    let scale = font_size / base_size;
+    let font_line_height = fonts.metrics(family).line_height;
 
-    // split by <b>s and <i>s
     let mut b_count = 0usize;
     let mut i_count = 0usize;
     let mut u_count = 0usize;
     let mut s_count = 0usize;
     let mut marks = Vec::<Color>::default();
     let mut override_colors = Vec::<Color>::default();
+    let mut sizes = Vec::<f32>::default();
     let mut section_start = 0usize;
     let mut link_data = Vec::<String>::default();
 
@@ -2417,75 +2426,46 @@ fn build_text_spans(
     let mut span_index = 0;
 
     while section_start < text.len() {
-        // read initial tags
-        while text[section_start..].starts_with('<') {
-            if let Some((close, _)) = text[section_start..]
-                .char_indices()
-                .find(|(_, c)| *c == '>')
-            {
-                let tag = text[section_start + 1..section_start + close]
-                    .trim()
-                    .to_ascii_lowercase();
-                match tag.as_str() {
-                    "b" => b_count += 1,
-                    "i" => i_count += 1,
-                    "s" => s_count += 1,
-                    "u" => u_count += 1,
-                    "/b" => b_count = b_count.saturating_sub(1),
-                    "/i" => i_count = i_count.saturating_sub(1),
-                    "/s" => s_count = s_count.saturating_sub(1),
-                    "/u" => u_count = u_count.saturating_sub(1),
-                    i if i.get(0..4) == Some("mark") => {
-                        marks.push(
-                            i.get(5..)
-                                .and_then(|color| Srgba::hex(color).map(Color::from).ok())
-                                .unwrap_or_else(|| {
-                                    warn!("unrecognised mark color `{i}`");
-                                    let mut mark_color = color;
-                                    mark_color.set_alpha(color.alpha() * 0.5);
-                                    mark_color
-                                }),
-                        );
-                    }
-                    "/mark" => {
-                        marks.pop();
-                    }
-                    i if i.get(0..5) == Some("color") => {
-                        override_colors.push(
-                            i.get(6..)
-                                .and_then(|color| Srgba::hex(color).map(Color::from).ok())
-                                .unwrap_or_else(|| {
-                                    warn!("unrecognised text color `{i}`");
-                                    color
-                                }),
-                        );
-                    }
-                    "/color" => {
-                        override_colors.pop();
-                    }
-                    i if i.get(0..4) == Some("link") => match i.get(5..) {
-                        Some(label) => link_data.push(label.to_owned()),
-                        None => warn!("text contains `link` tag without label"),
-                    },
-                    "/link" => {
-                        link_data.pop();
-                    }
-                    other => {
-                        let tag = if let Some((tag, _)) = other.split_once("=") {
-                            tag
-                        } else {
-                            other
-                        };
-                        if !unrecognized_tags.contains(tag) {
-                            unrecognized_tags.insert(tag.to_owned());
-                            warn!("unrecognised text tag `{tag}`");
-                        }
+        // read the tags here; one TextMeshPro wouldn't read stays in the text
+        while let Some((markup, len)) = read_tag(&text[section_start..]) {
+            match markup {
+                Markup::Bold(true) => b_count += 1,
+                Markup::Bold(false) => b_count = b_count.saturating_sub(1),
+                Markup::Italic(true) => i_count += 1,
+                Markup::Italic(false) => i_count = i_count.saturating_sub(1),
+                Markup::Strike(true) => s_count += 1,
+                Markup::Strike(false) => s_count = s_count.saturating_sub(1),
+                Markup::Underline(true) => u_count += 1,
+                Markup::Underline(false) => u_count = u_count.saturating_sub(1),
+                Markup::Mark(mark) => marks.push(mark.unwrap_or_else(|| {
+                    let mut mark_color = color;
+                    mark_color.set_alpha(color.alpha() * 0.5);
+                    mark_color
+                })),
+                Markup::EndMark => {
+                    marks.pop();
+                }
+                Markup::Color(color) => override_colors.push(color),
+                Markup::EndColor => {
+                    override_colors.pop();
+                }
+                Markup::Size(size) => sizes.push(size.resolve(base_size)),
+                Markup::EndSize => {
+                    sizes.pop();
+                }
+                Markup::Link(Some(label)) => link_data.push(label),
+                Markup::Link(None) => warn!("text contains `link` tag without label"),
+                Markup::EndLink => {
+                    link_data.pop();
+                }
+                Markup::Unsupported(tag) => {
+                    if !unrecognized_tags.contains(&tag) {
+                        warn!("unsupported text tag `{tag}`");
+                        unrecognized_tags.insert(tag);
                     }
                 }
-                section_start = section_start + close + 1;
-            } else {
-                break;
             }
+            section_start += len;
         }
 
         let weight = match (b_count, i_count) {
@@ -2507,9 +2487,15 @@ fn build_text_spans(
             maybe_extras.get_or_insert_default().mark = Some(**mark);
         }
 
+        // the span's own size, at least a sliver: a `<size>` of zero or less draws nothing
+        let span_size = sizes.last().copied().unwrap_or(base_size).max(0.01);
+        // TextMeshPro adds `lineSpacing` hundredths of the text's font size between lines
+        let line_height = LineHeight::RelativeToFont(
+            font_line_height + line_spacing / 100.0 * base_size / span_size,
+        );
         let font = TextFont {
             font: fonts.face(family, weight),
-            font_size: font_size * FONT_SIZE_SCALE,
+            font_size: span_size * scale * FONT_SIZE_SCALE,
             line_height,
             ..Default::default()
         };
@@ -2586,7 +2572,17 @@ pub fn make_text_section(
     wrapping: bool,
     unrecognized_tags: &mut UnrecognisedTags,
 ) -> (impl Bundle, Vec<(usize, String)>) {
-    let (spans, links) = build_text_spans(text, font_size, color, family, fonts, unrecognized_tags);
+    // UiText has no line spacing
+    let (spans, links) = build_text_spans(
+        text,
+        font_size,
+        font_size,
+        0.0,
+        color,
+        family,
+        fonts,
+        unrecognized_tags,
+    );
 
     let f = move |parent: &mut RelatedSpawner<ChildOf>| {
         for (span, font, color, maybe_extras) in spans {

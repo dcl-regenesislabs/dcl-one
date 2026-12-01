@@ -73,16 +73,13 @@
   /* the title bar runs over the rail's head; under it the strip is lighter than the column */
   background: linear-gradient(var(--chat-head) 0 46px, var(--chat-strip) 46px);
   border-radius: 0 var(--r-md) var(--r-md) 0;
-  transition:
-    opacity var(--chat-dur-chrome) var(--ease-outquad),
-    visibility 0s;
+  transition: opacity var(--chat-dur-chrome) var(--ease-outquad);
 }
+/* Idle, the chat's chrome is transparent but stays in the Tab order: focus on one of its controls
+   makes the chat active, which shows it (hidden, the keyboard would pass the title bar's buttons). */
 .open:not(.active) .rail {
   opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--chat-dur-chrome) var(--ease-outquad),
-    visibility 0s var(--chat-dur-chrome);
+  pointer-events: none;
 }
 /* The close button, in the title bar's height, behind the bar's divider. */
 .railHead {
@@ -289,16 +286,11 @@
   flex: none;
 }
 .nav {
-  transition:
-    opacity var(--chat-dur-chrome) var(--ease-outquad),
-    visibility 0s;
+  transition: opacity var(--chat-dur-chrome) var(--ease-outquad);
 }
 .open:not(.active) .nav {
   opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--chat-dur-chrome) var(--ease-outquad),
-    visibility 0s var(--chat-dur-chrome);
+  pointer-events: none;
 }
 .navLeft {
   display: flex;
@@ -395,8 +387,7 @@
   cursor: pointer;
   transition:
     box-shadow var(--dur-fast) ease,
-    opacity var(--chat-dur-chrome) var(--ease-outquad),
-    visibility 0s;
+    opacity var(--chat-dur-chrome) var(--ease-outquad);
 }
 .streamBanner:hover,
 .streamBanner:focus-visible {
@@ -405,10 +396,7 @@
 }
 .open:not(.active) .streamBanner {
   opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--chat-dur-chrome) var(--ease-outquad),
-    visibility 0s var(--chat-dur-chrome);
+  pointer-events: none;
 }
 .focused .streamBanner {
   transition: none;

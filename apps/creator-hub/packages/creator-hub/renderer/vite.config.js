@@ -10,8 +10,14 @@ const PACKAGE_DIR = join(PACKAGE_ROOT, '..');
 const UI3_SRC = join(PACKAGE_ROOT, '../../../../ui3/src').replaceAll('\\', '/');
 const SHOP_SRC = join(PACKAGE_ROOT, '../../../../../library/shop').replaceAll('\\', '/');
 const WEB_CORE_SRC = join(PACKAGE_ROOT, '../../../../../library/web-core').replaceAll('\\', '/');
-const CREATOR_UI = join(PACKAGE_ROOT, '../../../../../library/ui/apps/creatorHub.ts').replaceAll('\\', '/');
-const ATLAS_SRC = join(PACKAGE_ROOT, '../../../../../library/ui/components/ParcelAtlas').replaceAll('\\', '/');
+const CREATOR_UI = join(PACKAGE_ROOT, '../../../../../library/ui/apps/creatorHub.ts').replaceAll(
+  '\\',
+  '/',
+);
+const ATLAS_SRC = join(PACKAGE_ROOT, '../../../../../library/ui/components/ParcelAtlas').replaceAll(
+  '\\',
+  '/',
+);
 const TOOLTIP_SRC = join(PACKAGE_ROOT, '../../../../../library/ui/components/Tooltip').replaceAll(
   '\\',
   '/',

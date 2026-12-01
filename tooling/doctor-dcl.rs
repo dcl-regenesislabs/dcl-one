@@ -130,10 +130,14 @@ struct Copy {
     part: Option<String>,
     /// The character the copy writes between the version's parts instead of '.'.
     separator: Option<String>,
+    /// Skips the places the leading text appears without a version after it.
+    loose: bool,
 }
 
 impl Copy {
-    fn agrees(&self, value: &str, version: &str) -> bool {
+    /// Whether the copy's `value` writes `version`. Only a tool compared by major version or
+    /// as a minimum may be written shorter (24 for 24.16.0); an exact pin is written whole.
+    fn agrees(&self, value: &str, version: &str, exact: bool) -> bool {
         let value = match &self.separator {
             Some(separator) => value.replace(separator.as_str(), "."),
             None => value.to_string(),
@@ -144,6 +148,7 @@ impl Copy {
                     || version.ends_with(&format!("-{value}"))
                     || version.ends_with(&format!("+{value}"))
             }
+            _ if exact => value == version,
             _ => agrees(&value, version),
         }
     }
@@ -195,6 +200,7 @@ impl Manifest {
                     pattern: string("pattern")?.ok_or("a [[copies]] entry has no pattern")?,
                     part: string("part")?,
                     separator: string("separator")?,
+                    loose: string("loose")?.is_some_and(|value| value == "true"),
                 });
             } else if let Some(name) = header.strip_prefix("tools.") {
                 let version = string("version")?.ok_or(format!("[{header}] has no version"))?;
@@ -270,8 +276,8 @@ enum Value {
 }
 
 /// The TOML subset the manifest uses: `[table]` and `[[array]]` headers (an array table's
-/// header is kept as `[name]`), bare or dotted keys, basic and literal strings, and arrays of
-/// strings that may span lines.
+/// header is kept as `[name]`), bare or dotted keys, basic and literal strings, booleans (kept
+/// as their text), and arrays of strings that may span lines.
 fn parse_toml(text: &str) -> Result<Vec<Table>, String> {
     let mut tables: Vec<Table> = vec![];
     let mut lines = text.lines().enumerate();
@@ -310,7 +316,11 @@ fn parse_toml(text: &str) -> Result<Vec<Table>, String> {
         let table = tables
             .last_mut()
             .ok_or_else(|| at("a key before any table".into()))?;
-        table.1.push((key.trim().to_string(), parsed));
+        let key = key.trim().to_string();
+        if table.1.iter().any(|(existing, _)| *existing == key) {
+            return Err(at(format!("`{key}` is set twice in [{}]", table.0)));
+        }
+        table.1.push((key, parsed));
     }
     Ok(tables)
 }
@@ -380,6 +390,11 @@ fn parse_value(text: &str) -> Result<Value, String> {
     };
     let value = match chars.first() {
         Some('"' | '\'') => Value::String(string(&mut at)?),
+        // Booleans are kept as their text.
+        Some('t' | 'f') if text.trim_end() == "true" || text.trim_end() == "false" => {
+            at = text.trim_end().chars().count();
+            Value::String(text.trim_end().to_string())
+        }
         Some('[') => {
             at += 1;
             let mut items = vec![];
@@ -701,12 +716,16 @@ fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
     let mut problems = vec![];
     let mut agreeing = 0;
     for copy in &manifest.copies {
-        let versions: Vec<&str> = manifest
+        let tools: Vec<&Tool> = manifest
             .tools
             .iter()
             .filter(|tool| copy.tools.contains(&tool.name))
-            .map(|tool| tool.version.as_str())
             .collect();
+        let pinned = tools
+            .iter()
+            .map(|tool| tool.version.as_str())
+            .collect::<Vec<_>>()
+            .join(" or ");
         let pattern = copy.pattern.escape_debug();
         if !copy.pattern.contains("{version}") {
             problems.push(format!("the pattern `{pattern}` has no {{version}}"));
@@ -722,14 +741,24 @@ fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
             };
             let text = text.replace("\r\n", "\n");
             for (offset, value) in occurrences(&text, &copy.pattern) {
+                if value.is_none() && copy.loose {
+                    continue;
+                }
                 *found_in.entry(path).or_default() += 1;
                 let line = text[..offset].matches('\n').count() + 1;
                 match value {
-                    Some(value) if versions.iter().any(|version| copy.agrees(&value, version)) => {
+                    Some(value)
+                        if tools.iter().any(|tool| {
+                            copy.agrees(
+                                &value,
+                                &tool.version,
+                                matches!(tool.rule, Rule::Exact | Rule::Any),
+                            )
+                        }) =>
+                    {
                         agreeing += 1
                     }
                     Some(value) => {
-                        let pinned = versions.join(" or ");
                         problems.push(format!(
                             "{path}:{line}: `{value}`; {MANIFEST} pins {pinned}"
                         ));
@@ -740,26 +769,18 @@ fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
                 }
             }
         }
-        // A file named without a wildcard has to keep its copy; a glob has to match one somewhere.
-        let literal: Vec<&String> = copy
+        // Each file or glob the entry names has to keep at least one copy.
+        let lost: Vec<&str> = copy
             .files
             .iter()
-            .filter(|file| !file.contains('*'))
+            .filter(|glob| !found_in.keys().any(|path| glob_match(glob, path)))
+            .map(String::as_str)
             .collect();
-        let lost: Vec<&str> = literal
-            .iter()
-            .filter(|file| !found_in.contains_key(file.as_str()))
-            .map(|file| file.as_str())
-            .collect();
-        if !lost.is_empty() || found_in.is_empty() {
-            let files = if lost.is_empty() {
-                copy.files.join(", ")
-            } else {
-                lost.join(", ")
-            };
+        if !lost.is_empty() {
             problems.push(format!(
-                "no copy of {} matches `{pattern}` in {files}; update [[copies]] in {MANIFEST}",
-                copy.tools.join(", ")
+                "no copy of {} matches `{pattern}` in {}; update [[copies]] in {MANIFEST}",
+                copy.tools.join(", "),
+                lost.join(", ")
             ));
         }
     }
@@ -780,7 +801,7 @@ fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
 
 /// Each occurrence of the pattern's text before `{version}`, with the version found there, or
 /// None when none fits. A pattern starting with `^` matches only at the start of a line, after
-/// its indentation. One quote right after the leading text is skipped. With no text after
+/// its indentation and an optional YAML list dash. One quote right after the leading text is skipped. With no text after
 /// `{version}`, the version ends at the first character outside letters, digits, '.', '_' and
 /// '-', without a trailing '.', '_' or '-'; otherwise it is the shortest run of those
 /// characters and '+' that the text after follows. With no leading text, the pattern matches
@@ -797,10 +818,10 @@ fn occurrences(text: &str, pattern: &str) -> Vec<(usize, Option<String>)> {
         text.match_indices(before)
             .filter(|(at, _)| {
                 !anchored
-                    || text[..*at]
-                        .rsplit('\n')
-                        .next()
-                        .is_some_and(|indent| indent.trim().is_empty())
+                    || text[..*at].rsplit('\n').next().is_some_and(|indent| {
+                        let indent = indent.trim_start();
+                        indent.strip_prefix('-').unwrap_or(indent).trim().is_empty()
+                    })
             })
             .map(|(at, _)| at + before.len())
             .collect()
@@ -1039,7 +1060,9 @@ fn rust_toolchain(tool: &Tool) -> Found {
 
 fn cef_directory() -> Option<PathBuf> {
     if let Some(path) = env::var_os("CEF_PATH").filter(|path| !path.is_empty()) {
-        return Some(PathBuf::from(path));
+        // Absolute, so the check and the install (run from the repository root) name one place.
+        let path = PathBuf::from(path);
+        return Some(std::path::absolute(&path).unwrap_or(path));
     }
     home().map(|home| home.join(".local/share/cef"))
 }
@@ -1274,6 +1297,7 @@ mod tests {
             matches!(&tables[2].1[1].1, Value::String(p) if p == "name = \"x\"\nversion = {version}")
         );
         assert!(parse_toml("[t]\nkey = 1\n").is_err());
+        assert!(parse_toml("[t]\nkey = 'a'\nkey = 'b'\n").is_err());
     }
 
     #[test]
@@ -1294,6 +1318,11 @@ mod tests {
             found("  toolchain: 1.98.0 # older\n", "^toolchain: {version}"),
             [some("1.98.0")]
         );
+        assert_eq!(
+            found("  - toolchain: 1.97.0\n", "^toolchain: {version}"),
+            [some("1.97.0")]
+        );
+        assert!(found("  # toolchain: 1.97.0\n", "^toolchain: {version}").is_empty());
         assert_eq!(
             found("  toolchain: '1.97.0'\n", "^toolchain: {version}"),
             [some("1.97.0")]
@@ -1346,15 +1375,21 @@ mod tests {
             pattern: String::new(),
             part: part.map(str::to_string),
             separator: separator.map(str::to_string),
+            loose: false,
         };
-        assert!(copy(Some("suffix"), None).agrees("2026-04-15", "nightly-2026-04-15"));
-        assert!(!copy(Some("suffix"), None).agrees("2026-05-01", "nightly-2026-04-15"));
+        assert!(copy(Some("suffix"), None).agrees("2026-04-15", "nightly-2026-04-15", true));
+        assert!(!copy(Some("suffix"), None).agrees("2026-05-01", "nightly-2026-04-15", true));
         assert!(copy(Some("suffix"), None).agrees(
             "g465474a+chromium-139.0.7258.139",
-            "139.0.40+g465474a+chromium-139.0.7258.139"
+            "139.0.40+g465474a+chromium-139.0.7258.139",
+            true
         ));
-        assert!(copy(None, Some("_")).agrees("0_2_114", "0.2.114"));
-        assert!(!copy(None, Some("_")).agrees("0_2_113", "0.2.114"));
+        assert!(copy(None, Some("_")).agrees("0_2_114", "0.2.114", true));
+        assert!(!copy(None, Some("_")).agrees("0_2_113", "0.2.114", true));
+        // An exact pin is written whole; a major or minimum pin may be written shorter.
+        assert!(!copy(None, None).agrees("1.99", "1.99.1", true));
+        assert!(!copy(None, None).agrees("12", "12.21.0", true));
+        assert!(copy(None, None).agrees("24", "24.16.0", false));
     }
 
     #[test]

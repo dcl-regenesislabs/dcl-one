@@ -33,7 +33,7 @@ use common::{
         AudioEmitter, AudioType, AvatarDynamicState, Clips, EmoteCommand, EmoteLifecycle,
         EmoteLifecycleEvent, EmoteLifecycleSource, EmoteMask, ForeignAvatar, MoveKind,
         OneShotAudio, PlayerEmoteTriggered, PlayerModifiers, PrimaryUser, SceneDrivenAnim,
-        SceneDrivenAnimationFeedback, SceneDrivenAnimationFeedbackState,
+        SceneDrivenAnimationFeedback, SceneDrivenAnimationFeedbackState, EMOTE_TRANSITION_SECONDS,
     },
     util::TryPushChildrenEx,
 };
@@ -100,22 +100,6 @@ pub const LOWER_BODY_BONES: [&str; 9] = [
     "avatar_rightfoot",
     "avatar_righttoebase",
 ];
-
-/// A triggered emote's crossfade: the full-body one when nothing asks for another (and for a
-/// scene's one that no `Duration` holds), and the upper-body one, in and out.
-const EMOTE_TRANSITION_SECONDS: f32 = 0.2;
-
-/// A scene's full-body transition time as a `Duration` holds it: a negative one cuts, and NaN, an
-/// infinite one or one too long to hold take the default; the rest is kept.
-fn scene_transition_seconds(seconds: f32) -> f32 {
-    if seconds < 0.0 {
-        0.0
-    } else if Duration::try_from_secs_f32(seconds).is_ok() {
-        seconds
-    } else {
-        EMOTE_TRANSITION_SECONDS
-    }
-}
 
 /// A scene's animation speed as a clip plays it: NaN or an infinite one plays at 1, as a clip
 /// with no speed does.
@@ -1095,7 +1079,7 @@ pub(crate) fn animate(
                     ..Default::default()
                 },
                 speed: scene_speed(req.speed),
-                transition_seconds: scene_transition_seconds(req.transition_seconds),
+                transition_seconds: req.usable_transition_seconds(),
                 initial_audio_mark: None,
                 overridable: req.idle,
                 pending_seek: if scene_anim_changed {

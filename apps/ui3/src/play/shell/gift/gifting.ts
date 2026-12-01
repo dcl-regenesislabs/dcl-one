@@ -185,7 +185,7 @@ interface StoredGift extends PendingGift {
   at: number
 }
 
-type Outcome = 'sent' | 'failed'
+type Outcome = 'sent' | 'failed' | 'cancelled'
 /** One opening of the gift's dialog: a late answer for an older one draws nothing; one run at a time. */
 interface Session {
   id: number
@@ -298,9 +298,13 @@ export function createShellGift(deps: ShellGiftDeps): ShellGift {
       deps.ui.show({ step: 'confirm', recipient, item }, { ...handlers(() => undefined, () => resolve(true)), onClose: () => (resolve(false), live(s) && close()) })
     })
     if (!confirmed || !live(s)) return
+    const gift = { urn: req.urn, transferredAt: req.transferredAt }
+    const post = (state: GiftEvent['state']): void => deps.post({ type: GIFT_EVENT, v: GIFT_PROTOCOL, state, ...gift })
+    post('started')
     const release = await svc.claim(who).catch(() => null)
     if (release == null && svc.locksAvailable()) {
       console.warn('[gift] another tab is sending a gift for this account')
+      post('failed')
       fail()
       return
     }
@@ -318,10 +322,9 @@ export function createShellGift(deps: ShellGiftDeps): ShellGift {
     const settle = (outcome: Outcome): void => {
       clearTimeout(slowTimer)
       release?.()
+      post(outcome)
       if (outcome === 'sent') {
-        const gift = { urn: req.urn, transferredAt: req.transferredAt }
         remember(who, gift)
-        deps.post({ type: GIFT_EVENT, v: GIFT_PROTOCOL, state: 'sent', ...gift })
         if (live(s)) deps.ui.show({ step: 'sent', recipient }, handlers(() => undefined))
       } else fail()
     }
@@ -357,7 +360,8 @@ export function createShellGift(deps: ShellGiftDeps): ShellGift {
       // Nothing signed (declined, refused by the guard, no wallet, a read that failed, closed first): nothing can land.
       if (!signed || declined(e)) {
         console.warn('[gift] not signed:', e)
-        settle('failed')
+        // Closed before the wallet signed, the player cancelled it; a wallet that declined, or anything else, failed it.
+        settle(!signed && !live(s) ? 'cancelled' : 'failed')
         return
       }
       settle(await resolveUnclear(e))

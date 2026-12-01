@@ -87,6 +87,12 @@ export interface PendingGift {
   transferredAt: number
 }
 
+/**
+ * How a transfer the player confirmed in the host moves on: `started` as they confirm it (again on each retry),
+ * then `sent`, `failed`, or `cancelled` when they closed it before the wallet signed.
+ */
+export type GiftTransferState = 'started' | 'sent' | 'failed' | 'cancelled'
+
 /** Sending a wearable or emote as a gift, where the host's page holds a wallet that can sign (Sites /play). */
 export interface HostGifting {
   /** Whether this session may gift here at all (the feature on, a web3 or managed sign-in, not a guest); false
@@ -98,6 +104,28 @@ export interface HostGifting {
   open(gift: GiftRequest & { transferredAt: number }): Promise<void>
   /** Calls `fn` with each token the host sent; returns the unsubscribe. */
   onSent(fn: (gift: PendingGift) => void): () => void
+  /** Calls `fn` with a token's urn as its transfer starts and as it ends; returns the unsubscribe. */
+  onTransfer(fn: (urn: string, state: GiftTransferState) => void): () => void
+}
+
+/** The player's Credits balance, where the host's page can read it as the signed-in account (Sites /play). */
+export interface HostCredits {
+  /** The signed-in account's whole Credits; null where there is none to show (nobody signed in, a guest) and on any failure. */
+  balance(): Promise<number | null>
+  /** Calls `fn` when the balance may have changed; returns the unsubscribe. */
+  onChange(fn: () => void): () => void
+}
+
+/** The player's Credits balance, where the host's page can read it as the signed-in account (Sites /play). */
+export interface HostCredits {
+  /** The signed-in account's whole Credits; null where there is none to show (nobody signed in, a guest) and on any failure. */
+  balance(): Promise<number | null>
+  /** Calls `fn` when the balance may have changed; returns the unsubscribe. */
+  onChange(fn: () => void): () => void
+  /** Whether this session can buy Credits in the host's own dialog; false on any failure. */
+  canBuy(): Promise<boolean>
+  /** Opens the host's Buy Credits dialog, which lists the packs, opens the payment page and watches the order. */
+  buy(input?: 'pointer' | 'keyboard'): Promise<void>
 }
 
 export interface HudHost {
@@ -115,6 +143,9 @@ export interface HudHost {
   exitUrl(): string
   /** Where this host's deployment serves the service named in the service table. */
   serviceUrl(name: string): string
+  /** The path to sign for a request to `url` through the entry url's gateway
+   *  (`lib/gateway.ts` gatewaySignedPath); null signs the url's own path. */
+  gatewaySignedPath(url: string): string | null
   /** The domain this HUD's deployment runs on. */
   BASE_DOMAIN: string
   /** The build the sign-in screens name in their corner (the commit the page was built from), or null
@@ -151,6 +182,8 @@ export interface HudHost {
   donations: HostDonations | null
   /** Gifting, where this host can sign a transfer; null where it can't (the Explorer's own HUD). */
   gifting: HostGifting | null
+  /** The Credits balance, where this host can read it; null where it can't (the Explorer's own HUD). */
+  credits: HostCredits | null
   /** The Sites build revision serving this page ('' when Sites reports none), or null where no Sites serves the HUD. */
   siteRevision(): string | null
   /** Whether the engine ended its own run (react-web's benchmark autopilot): the bridge scene went

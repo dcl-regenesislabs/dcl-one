@@ -12,7 +12,11 @@ The standalone scene Fetch regression runs with `pnpm run test:scene-fetch` from
 production sandbox scripts. Two client scenes and two hosted scenes each fetch 40
 URLs. The test checks that each worker dispatches five at a time in FIFO order,
 that a blocked scene leaves its neighbour free to finish, and that queued and
-active calls respect caller abort signals. Install Chromium with `pnpm exec playwright install chromium`
+active calls respect caller abort signals. The service worker case checks that the
+sandbox blocks module loads while wasm, fetch and WebSocket keep working. It also
+checks that the sandbox detects a missing policy. The host's node-only test
+covers retry after a service worker takes over and reporting a missing policy.
+Install Chromium with `pnpm exec playwright install chromium`
 or set `CHROME_BIN` to an installed Chromium executable.
 
 The scene request routing test runs with `node --test react-web/e2e/scene-routes.test.mjs`

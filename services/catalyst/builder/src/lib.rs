@@ -38,9 +38,9 @@
 //!
 //! Deviations from the old crate, all deliberate: the signed-fetch window is
 //! the shared verifier's 60 seconds (the old required path allowed 30 minutes); the
-//! subgraph readers replace the squid side pool (503 on the address routes
-//! and empty curation listings without a collections subgraph, as the old
-//! node answered without its pool); `BUILDER_CONTENT_BUCKET_URL` is
+//! subgraph readers replace the squid side pool (503 on the address routes,
+//! and the curation route's committee with `collections: null`, without both
+//! collections subgraphs or when they fail); `BUILDER_CONTENT_BUCKET_URL` is
 //! optional (unset: an unknown storage hash answers 404 instead of the 301,
 //! and `/contents/{hash}` serves the store only); `BUILDER_POLYGON_RPC_URL`
 //! must be https to a public host (a plaintext verifier could be fed a fake
@@ -156,6 +156,15 @@ pub struct RawSettings {
     /// `BUILDER_FOUNDATION_URL`: the Foundation builder API a linked
     /// publication is verified against; unset answers 503 there.
     pub foundation_url: Option<String>,
+    /// Whether this deployment walks the Polygon committee index
+    /// (`MARKETPLACE_COMMITTEE_INDEX_ENABLED` on a node serving mainnet
+    /// Polygon, with a Polygon mainnet RPC to walk it with: the rule that
+    /// schedules its job). Walked, an unpublished or stale committee publication is
+    /// this deployment's own lag, which the curation console answers with
+    /// 503. Not walked, no current publication lists no indexed members. A
+    /// current publication is read and authorized either way, whichever
+    /// process maintains it.
+    pub committee_index_walked: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -168,6 +177,7 @@ pub struct Settings {
     pub admin_token: Option<String>,
     pub newsletter: Option<NewsletterForward>,
     pub foundation_url: Option<String>,
+    pub committee_index_walked: bool,
 }
 
 fn non_empty(value: &Option<String>) -> Option<String> {
@@ -249,6 +259,7 @@ impl Settings {
             admin_token: non_empty(&raw.admin_token),
             newsletter,
             foundation_url,
+            committee_index_walked: raw.committee_index_walked,
         })
     }
 }

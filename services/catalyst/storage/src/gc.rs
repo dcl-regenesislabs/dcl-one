@@ -313,6 +313,9 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
     ),
     ("shop.chain_checkpoint.block_hash", "a block hash"),
     ("shop.legacy_order_cursor.through_hash", "a block hash"),
+    ("shop.legacy_order_rebuild.anchor_hash", "a block hash"),
+    ("shop.legacy_order_rebuild.upto_hash", "a block hash"),
+    ("shop.legacy_order_rebuild.visible_hash", "a block hash"),
     ("land_authz.index_cursor.last_block_hash", "a block hash"),
     ("land_authz.index_cursor.folded_block_hash", "a block hash"),
     ("land_authz.index_cursor.checkpoint_hash", "a block hash"),
@@ -328,6 +331,7 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
     ),
     ("shop.name_purchase.tx_hash", "a transaction hash"),
     ("shop.nft_event.tx_hash", "a transaction hash"),
+    ("shop.collection_event_tx.tx_hash", "a transaction hash"),
     (
         "shop.collection_event.content_hash",
         "the content hash a collection's item records on chain; the item's deployment references its blobs",

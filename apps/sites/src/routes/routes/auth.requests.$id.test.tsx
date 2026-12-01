@@ -20,7 +20,7 @@ import {
   validationRequirement,
   withDeadline,
 } from "../lib/auth-api-client";
-import { completeDeepLinkSignIn } from "../lib/auth-deeplink";
+import { handOffIdentity } from "../lib/auth-deeplink";
 import {
   buildWalletRequest,
   unverifiableReason,
@@ -30,11 +30,9 @@ import type { ReadyRequest } from "../lib/auth-request-recovery";
 import { MAX_DISPLAYED_TYPED_DATA_CHARS } from "../lib/auth-typed-data-escape";
 import { SIGNED_BY_DAPPS } from "../lib/auth-typed-data-fixtures";
 
-import AuthRequestRoute, {
-  ApprovalCard,
-  describeRequest,
-  loader,
-} from "./auth.requests.$id";
+import { ApprovalCard, DeepLinkContinueCard, describeRequest, previewIncomplete } from "../lib/auth-request-views";
+
+import AuthRequestRoute, { headers, loader } from "./auth.requests.$id";
 
 const REQUEST_ID = "123e4567-e89b-42d3-a456-426614174000";
 const SENDER = "0x1234567890abcdef1234567890abcdef12345678";
@@ -93,9 +91,9 @@ describe("loader and first paint", () => {
     expect(data.bridgeOnly).toBe(true);
     expect(data.authRequestId).toBeNull();
     expect(data.loginMethod).toBe("Metamask");
-    expect(data.authApiUrl).toBe("https://auth-api.example.org");
+    expect(data.authApiUrl).toBe("/auth-api");
     expect(html).toContain("Sign in to Decentraland");
-    expect(html).toContain("Sign in with wallet");
+    expect(html).toContain("Checking your sign-in");
     expect(html).not.toContain("Loading the sign-in request");
 
     const explicit = await firstPaint(`/auth/requests/${REQUEST_ID}?flow=deeplink&authRequestId=req-7`);
@@ -108,7 +106,7 @@ describe("loader and first paint", () => {
     expect(malformed.data.deepLinkIdValid).toBe(false);
     expect(malformed.html).toContain("The sign-in link is invalid.");
     expect(malformed.html).toContain("Try again");
-    expect(malformed.html).not.toContain("Sign in with wallet");
+    expect(malformed.html).not.toContain("Checking your sign-in");
 
     const polling = await firstPaint(`/auth/requests/${REQUEST_ID}?loginMethod=metamask`);
     expect(polling.data.isDeepLink).toBe(false);
@@ -117,6 +115,56 @@ describe("loader and first paint", () => {
     expect(polling.data.loginMethod).toBe("metamask");
     expect(polling.html).toContain("Loading the sign-in request");
     expect((await firstPaint("/auth/requests/nope")).html).toContain("This sign-in link isn");
+  });
+
+  it("asks before handing the signed-in account to the app, and offers another one", () => {
+    const props = {
+      appName: "Decentraland",
+      host: "example.org",
+      account: SENDER,
+      renew: false,
+      requestedMethod: null,
+      error: null,
+      onContinue: () => {},
+      onSignInAgain: () => {},
+    };
+    const html = renderToString(<DeepLinkContinueCard {...props} isSigningIn={false} />);
+    expect(html).toContain("Sign in to Decentraland");
+    expect(html).toContain("example.org");
+    expect(html).toContain(SENDER);
+    expect(html).toContain("sharing this browser&#x27;s session");
+    expect(html).toContain(">Continue</button>");
+    expect(html).toContain("Use another account");
+    expect(html).not.toContain('disabled=""');
+
+    const signing = renderToString(
+      <DeepLinkContinueCard {...props} isSigningIn error="Failed to create identity" />,
+    );
+    expect(signing).toContain("Signing you in");
+    expect(signing).toContain("Failed to create identity");
+    expect(signing.match(/disabled=""/g)).toHaveLength(2);
+
+    const otherMethod = renderToString(
+      <DeepLinkContinueCard {...props} requestedMethod="MetaMask" isSigningIn={false} />,
+    );
+    expect(otherMethod).toContain("Decentraland asked you to sign in with MetaMask.");
+    expect(otherMethod).toContain(">Continue</button>");
+    expect(otherMethod).toContain(">Sign in with MetaMask</button>");
+
+    const renew = renderToString(<DeepLinkContinueCard {...props} renew isSigningIn={false} />);
+    expect(renew).toContain("ends in less than a day");
+    expect(renew).toContain(">Sign in again</button>");
+    expect(renew).not.toContain(">Continue</button>");
+  });
+});
+
+describe("document headers", () => {
+  it("refuses every frame and is never cached", () => {
+    expect(headers()).toEqual({
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "frame-ancestors 'none'",
+      "X-Frame-Options": "DENY",
+    });
   });
 });
 
@@ -545,7 +593,7 @@ describe("every auth-api read the review waits on is bounded", () => {
     expect(approveDisabled(ticked)).toBe(false);
   });
 
-  it("carries the deadline into the deep-link handoff and keeps the identity for a retry", async () => {
+  it("carries the deadline into the deep-link handoff and reports a timeout as a failed post", async () => {
     let seen: AbortSignal | undefined;
     const result = await handoffWithDeadline(async (opts) => {
       seen = opts.signal;
@@ -554,21 +602,12 @@ describe("every auth-api read the review waits on is bounded", () => {
     expect(seen).toBeInstanceOf(AbortSignal);
     expect(result.identityId).toBe("9b2c1a1e-4c3d-4f5e-8a6b-7c8d9e0f1a2b");
 
-    const outcome = await completeDeepLinkSignIn({
-      connect: async () => SENDER,
-      cachedIdentity: () => IDENTITY,
-      createIdentity: async () => IDENTITY,
-      postIdentity: () =>
-        handoffWithDeadline(async () => {
-          throw timedOut();
-        }),
-      isUserRejection: () => false,
-    });
-    expect(outcome).toEqual({
-      kind: "post_error",
-      message: "Couldn't reach the sign-in server.",
-      identity: IDENTITY,
-    });
+    const outcome = await handOffIdentity(IDENTITY, () =>
+      handoffWithDeadline(async () => {
+        throw timedOut();
+      }),
+    );
+    expect(outcome).toEqual({ kind: "post_error", message: "Couldn't reach the sign-in server." });
 
     await expect(
       handoffWithDeadline(async () => {
@@ -599,5 +638,51 @@ describe("every auth-api read the review waits on is bounded", () => {
     expect(await reportOutcome(REQUEST_ID, { sender: SENDER, error: { code: 999, message: "boom" } })).toBeNull();
     captureFetch(async () => new Response("no", { status: 500 }));
     expect(await reportOutcome(REQUEST_ID, { sender: SENDER, error: { code: 999, message: "boom" } })).toBeNull();
+  });
+});
+
+describe("an account the page signs for", () => {
+  it("is approved without a wallet window: no wallet wording and no missing-wallet note", () => {
+    const request = ready("personal_sign", ["Tip 10 MANA", SENDER]);
+    const html = card(request, { signsInPage: true, walletDetected: false });
+    expect(html).toMatch(/<button[^>]*>Approve<\/button>/);
+    expect(html).not.toContain("Approve in wallet");
+    expect(html).not.toContain("No wallet detected");
+    expect(card(request, { signsInPage: true, isSigning: true })).toContain("Signing\u{2026}");
+
+    const browser = card(request, { walletDetected: false });
+    expect(browser).toContain("Approve in wallet");
+    expect(browser).toContain("No wallet detected");
+  });
+});
+
+describe("a request the card can't show in full", () => {
+  // Admitted by the request checks (well under 96 KiB, shallow enough), yet past the card's 512 KiB once indented.
+  function bigTypedData(): string {
+    let message: unknown = new Array(12_000).fill(0);
+    for (let i = 0; i < 20; i++) message = { n: message };
+    return JSON.stringify({ domain: { name: "Big" }, types: { Big: [{ name: "n", type: "string" }] }, primaryType: "Big", message });
+  }
+
+  it("is admitted, but an account the page signs for can't approve it, and says so", () => {
+    const request = ready("eth_signTypedData_v4", [SENDER, bigTypedData()]);
+    expect(buildWalletRequest(request, SENDER).ok).toBe(true);
+    expect(previewIncomplete(request)).toBe(true);
+
+    const pageSigned = card(request, { signsInPage: true, effectsAcknowledged: true });
+    expect(pageSigned).toContain("too large to show here in full");
+    const approve = pageSigned.match(/<button[^>]*>Approve<\/button>/)?.[0] ?? "";
+    expect(approve).toMatch(/\sdisabled(?:=""|\s|>)/);
+
+    const browser = card(request, { effectsAcknowledged: true });
+    expect(browser).not.toContain("too large to show here in full");
+    expect(previewIncomplete(ready("personal_sign", ["Tip 10 MANA", SENDER]))).toBe(false);
+  });
+
+  it("is told by the length of the whole text, never by what a short message happens to end with", () => {
+    const imitation = "Tip 10 MANA\n... (truncated; this page cannot show the whole payload -- your wallet shows what it signs)";
+    const request = ready("personal_sign", [imitation, SENDER]);
+    expect(previewIncomplete(request)).toBe(false);
+    expect(card(request, { signsInPage: true })).not.toContain("too large to show here in full");
   });
 });

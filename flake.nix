@@ -25,10 +25,10 @@
       packages = nixpkgs.lib.genAttrs [ "aarch64-linux" "x86_64-linux" ] (system:
         import ./infra/packages (rustPackages system // {
           revision = self.rev or self.dirtyRev or "unversioned";
-        })) // {
+        }) // import ./infra/packages/uuav.nix (rustPackages system)) // {
           # The tool environments: the macOS CI legs take ffmpeg from here. `cast-bot` too, for a
           # local node's CAST_BOT_BIN, and the message router for a local node's community chat
-          # (not built in CI).
+          # (not built in CI). The UUAV runtime set builds on macOS as well.
           aarch64-darwin = let
             darwin = rustPackages "aarch64-darwin";
             catalyst = import ./infra/packages/catalyst.nix darwin;
@@ -36,7 +36,7 @@
           in import ./infra/packages/tools.nix { pkgs = import nixpkgs { system = "aarch64-darwin"; }; } // {
             inherit cast-bot;
             message-router = import ./infra/packages/message-router.nix (darwin // { inherit catalyst cast-bot; });
-          };
+          } // import ./infra/packages/uuav.nix darwin;
         };
 
       # `nix build .#bevy-explorer` and `.#bevy-explorer.tests`. An evaluation of the Explorer
@@ -69,7 +69,11 @@
           } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             # The prebuilt V8 the image build links (infra/packages/catalyst.nix), so a dev
             # build neither downloads it nor trusts a restored target cache to still hold it.
-            RUSTY_V8_ARCHIVE = "${pkgs.callPackage ./infra/packages/librusty-v8.nix { }}";
+            # Catalyst's entry points (Makefile, tooling/dev-test.sh, tooling/dev.py,
+            # tooling/ci-local.py, tooling/dev-regressions.py, tooling/catalyst-smoke-cache.py,
+            # tooling/capture-social-schema-v2.cjs) pass it on as RUSTY_V8_ARCHIVE; exported
+            # shell-wide it would link into any V8 build.
+            CATALYST_RUSTY_V8_ARCHIVE = "${pkgs.callPackage ./infra/packages/librusty-v8.nix { }}";
           };
           default = pkgs.mkShell (environment // {
             packages = with pkgs; [

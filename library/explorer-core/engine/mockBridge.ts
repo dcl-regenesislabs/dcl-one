@@ -505,7 +505,7 @@ const defaultBindings = (): BindingEntry[] => [
   [{ System: 'Events' }, ['KeyX']],
   [{ System: 'Communities' }, ['KeyO']],
   [{ System: 'Backpack' }, ['KeyI']],
-  [{ System: 'Gallery' }, ['KeyG']],
+  [{ System: 'Gallery' }, ['KeyK']],
   [{ System: 'Settings' }, ['KeyP']],
   [{ System: 'Friends' }, ['KeyL']],
   [{ System: 'ChatPanel' }, []]
@@ -614,6 +614,8 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
   // Stateful so a home set from the map is the home the lobby and the map then show.
   const NO_MOCK_HOME = { realm: DEFAULT_REALM, parcel: { x: 0, y: 0 }, pinned: false, pinnable: true }
   let mockHome = NO_MOCK_HOME
+  // `?mockWearables=once` has failed its one wearables page.
+  let mockWearablesFailedOnce = false
   const mockNearbyMuted = new Set<string>([MOCK_NEARBY[1].address.toLowerCase()])
   // Stateful so markNotificationsRead persists across reopens (like the real service).
   const mockNow = 1_700_000_000_000
@@ -1326,7 +1328,14 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
     }
     if (msg.kind === 'catalogQuery') {
       if (msg.catalog !== 'wearables') {
-        reply({ kind: 'catalogPage', catalog: msg.catalog, items: [], total: 0, requestId: msg.requestId })
+        reply({ kind: 'catalogPage', catalog: msg.catalog, items: [], total: 0, failed: false, requestId: msg.requestId })
+        return
+      }
+      // `?mockWearables=error` fails every page and `once` only the first, so its Retry loads the grid
+      const failMode = new URLSearchParams(location.search).get('mockWearables')
+      if (failMode === 'error' || (failMode === 'once' && !mockWearablesFailedOnce)) {
+        mockWearablesFailedOnce = true
+        setTimeout(() => reply({ kind: 'catalogPage', catalog: 'wearables', items: [], total: 0, failed: true, requestId: msg.requestId }), 600)
         return
       }
       let items = wardrobe().slice()
@@ -1340,7 +1349,7 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       else if (msg.orderBy === 'date' && dir > 0) items.reverse()
       const total = items.length
       const start = msg.page * msg.pageSize
-      reply({ kind: 'catalogPage', catalog: 'wearables', items: items.slice(start, start + msg.pageSize), total, requestId: msg.requestId })
+      reply({ kind: 'catalogPage', catalog: 'wearables', items: items.slice(start, start + msg.pageSize), total, failed: false, requestId: msg.requestId })
       return
     }
     if (msg.kind === 'giftingQuery') {
@@ -1466,6 +1475,12 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
       if (msg.region === 'avatarPreview' && msg.rect != null) reply({ kind: 'avatarPreviewReady' })
       return
     }
+    if (msg.kind === 'passportPreview') {
+      // No engine in mock mode: the passport keeps its picture of the avatar.
+      if (msg.open != null) reply({ kind: 'passportPreviewState', id: msg.open.id, state: 'failed' })
+      return
+    }
+    if (msg.kind === 'passportPreviewDrag' || msg.kind === 'passportPreviewEmote') return
     if (msg.kind === 'interactableArea') return
     if (msg.kind === 'minimapConfig') {
       // No engine in mock mode — the Camera style has nothing to render. The DOM styles
@@ -1882,7 +1897,9 @@ export function startMockBridge(opts: Partial<MockOptions> = {}): () => void {
             { id: 'n7', type: 'community_invite_received', read: false, timestamp: new Date().toISOString(), metadata: { communityName: 'Toxic Events', communityId: 'c5', thumbnailUrl: 'https://picsum.photos/seed/dcl/80/80' } },
             { id: 'n8', type: 'social_service_friendship_request', read: false, timestamp: new Date(Date.now() - 1000).toISOString(), metadata: { sender: { address: '0x6723dcb07f3ca735223cd1c0acfa62dd994a1bb4', name: 'Sharknado' } } },
             // Opens the reward popup as well as its toast.
-            { id: 'n9', type: 'reward_in_progress', read: false, timestamp: new Date(Date.now() - 2000).toISOString(), metadata: { title: 'New item unlocked', description: 'Your reward is being processed', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic', tokenCategory: 'hat' } }
+            { id: 'n9', type: 'reward_in_progress', read: false, timestamp: new Date(Date.now() - 2000).toISOString(), metadata: { title: 'New item unlocked', description: 'Your reward is being processed', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic', tokenCategory: 'hat' } },
+            // Its row and its toast open the Backpack.
+            { id: 'n10', type: 'reward_assignment', read: false, timestamp: new Date(Date.now() - 3000).toISOString(), metadata: { title: 'New item received', description: 'Mock Reward Hat is in your Backpack', tokenName: 'Mock Reward Hat', tokenImage: 'https://picsum.photos/seed/reward/256/256', tokenRarity: 'epic' } }
           ]
           mockNotifications.unshift(...fresh)
           reply({ kind: 'notificationsNew', notifications: fresh })

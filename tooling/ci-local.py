@@ -127,6 +127,8 @@ def web_steps(changed_ui3=True):
 # Without Nix, the steps that need the dev shell (Python 3.11+, bash 4+) are skipped rather than failed.
 STRUCTURE = [Step('ownership catalogue', 'python3 tooling/owners.py --check', tools=('python3',)),
              Step('module layers', 'bash services/catalyst/scripts/check-module-dag.sh', tools=('nix',))]
+# The nix shell's prebuilt V8 for catalyst's pin (flake.nix); left unset outside it.
+CATALYST_V8 = '{ [ -z "${CATALYST_RUSTY_V8_ARCHIVE:-}" ] || export RUSTY_V8_ARCHIVE="$CATALYST_RUSTY_V8_ARCHIVE"; }'
 # The development workflow's unused-dependency check, from the flake's nixpkgs.
 MACHETE = ('nix build --inputs-from . nixpkgs#cargo-machete -o .cache/cargo-machete && '
            '.cache/cargo-machete/bin/cargo-machete services/catalyst library/dcl-* apps/dcl-scene-cli')
@@ -157,7 +159,7 @@ def pre_commit_steps(changed):
         steps.append(Step('gateway configuration', 'python3 -m unittest discover -s infra/gateway/tests',
                           tools=('python3',)))
     if touches(changed, 'services/catalyst/*', 'schemas/*', 'apps/dcl-scene-cli/*', 'library/*', '.cargo/*'):
-        steps.append(Step('cargo check (node)', f'cd services/catalyst && cargo check --locked {NODE_CRATES} --all-targets',
+        steps.append(Step('cargo check (node)', f'cd services/catalyst && {CATALYST_V8} && cargo check --locked {NODE_CRATES} --all-targets',
                           tools=('cargo',)))
     if touches(changed, 'apps/dcl-scene-cli/*', 'library/*', '.cargo/*'):
         steps.append(Step('cargo check (sdk)', 'cd services/catalyst && cargo check --locked -p dcl-scene-cli --all-targets',
@@ -213,9 +215,9 @@ def pre_push_steps(changed):
     if development:
         steps.append(Step('dev stack smoke', 'bash tooling/dev-smoke.sh', tools=('nix',)))
         steps += web_steps()
-        steps.append(Step('catalyst clippy', 'cd services/catalyst && cargo clippy --locked '
+        steps.append(Step('catalyst clippy', f'cd services/catalyst && {CATALYST_V8} && cargo clippy --locked '
                           '--workspace --all-targets -- -D warnings', tools=('cargo',)))
-        steps.append(Step('catalyst clippy (ts)', 'cd services/catalyst && cargo clippy --locked '
+        steps.append(Step('catalyst clippy (ts)', f'cd services/catalyst && {CATALYST_V8} && cargo clippy --locked '
                           '--workspace --all-targets --features catalyst/ts -- -D warnings', tools=('cargo',)))
         steps.append(Step('unused dependencies', MACHETE, tools=('nix',)))
         steps.append(Step('rust and sites e2e suites', 'bash tooling/dev-test.sh', tools=('nix',)))

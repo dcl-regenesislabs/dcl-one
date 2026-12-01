@@ -35,12 +35,18 @@ import { fakeSession, renderSettled } from './harness'
 const settle = () => act(async () => {})
 let changed: () => void
 let balance: ReturnType<typeof vi.fn<() => Promise<number | null>>>
+let canBuy: ReturnType<typeof vi.fn<() => Promise<boolean>>>
+let buy: ReturnType<typeof vi.fn<(input?: 'pointer' | 'keyboard') => Promise<void>>>
 
 beforeEach(() => {
   changed = () => undefined
   balance = vi.fn(async () => 1250)
+  canBuy = vi.fn(async () => false)
+  buy = vi.fn(async () => undefined)
   host.credits = {
     balance,
+    canBuy,
+    buy,
     onChange: (fn) => {
       changed = fn
       return () => {
@@ -183,6 +189,30 @@ describe('where the balance shows', () => {
     const [url, target, features] = open.mock.calls[0]!
     expect(String(url).startsWith(`${checkoutSiteUrl('/shop/credits')}?utm_source=`)).toBe(true)
     expect([target, features]).toEqual(['_blank', 'noopener'])
+  })
+
+  it("BUY CREDITS and the lobby's Credits open the host's dialog where this session can buy there, and no page", async () => {
+    canBuy.mockResolvedValue(true)
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const session = fakeSession()
+    render(
+      <SessionProvider value={session}>
+        <LobbyHome onPick={session.pickDestination} setEngineViewport={session.setEngineViewport} />
+        <Sidebar session={session} />
+      </SessionProvider>
+    )
+    await settle()
+    await userEvent.click(await within(screen.getByRole('navigation', { name: 'Lobby' })).findByRole('button', { name: '1250 Credits. Buy Credits' }))
+    expect(buy).toHaveBeenLastCalledWith('pointer')
+    await userEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Shop' }))
+    const buyButton = within(screen.getByRole('dialog', { name: 'Shop' })).getByRole('button', { name: 'BUY CREDITS' })
+    buyButton.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(buy).toHaveBeenLastCalledWith('keyboard')
+    expect(buy).toHaveBeenCalledTimes(2)
+    expect(open).not.toHaveBeenCalled()
+    // the panel closes as BUY CREDITS is pressed
+    expect(screen.queryByRole('dialog', { name: 'Shop' })).toBeNull()
   })
 
   it("the lobby's top bar has no Credits where there is none to show", async () => {

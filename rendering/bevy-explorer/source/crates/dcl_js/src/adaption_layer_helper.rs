@@ -25,7 +25,7 @@ pub async fn op_get_texture_size(
         .borrow_mut::<RpcCalls>()
         .push(RpcCall::GetTextureSize { src, response: sx })?;
 
-    let Some(result) = rx.recv_checked().await? else {
+    let Ok(result) = rx.await.map_err(|e| anyhow::anyhow!(e)) else {
         return Ok(TextureSize {
             width: 1.0,
             height: 1.0,

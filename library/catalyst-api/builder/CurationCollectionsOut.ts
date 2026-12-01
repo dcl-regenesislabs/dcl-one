@@ -3,6 +3,8 @@ import type { CommitteeMemberOut } from "./CommitteeMemberOut";
 import type { ReviewRowOut } from "./ReviewRowOut";
 
 /**
- * `data` payload of `GET /v1/collections/curation`.
+ * `data` payload of `GET /v1/collections/curation`. `collections` is `null`
+ * on a node that cannot list the queue (it does not read both collections
+ * subgraphs), never an empty queue there; `committee` is always listed.
  */
-export type CurationCollectionsOut = { collections: Array<ReviewRowOut>, committee: Array<CommitteeMemberOut>, };
+export type CurationCollectionsOut = { collections: Array<ReviewRowOut> | null, committee: Array<CommitteeMemberOut>, };

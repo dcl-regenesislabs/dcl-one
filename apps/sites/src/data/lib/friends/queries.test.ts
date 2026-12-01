@@ -17,6 +17,7 @@ describe("friends keys", () => {
       friendsKeys.count(ME),
       friendsKeys.list(ME),
       friendsKeys.mutualCount(ME, OTHER),
+      friendsKeys.mutualList(ME, OTHER),
       friendsKeys.blocking(ME),
     ]) {
       expect(key.slice(0, 3)).toEqual(prefix);
@@ -50,9 +51,11 @@ describe("invalidateFriendship", () => {
       friendsKeys.count(ME),
       friendsKeys.list(ME),
       friendsKeys.mutualCount(ME, OTHER),
+      friendsKeys.mutualList(ME, OTHER),
+      friendsKeys.mutualCount(ME, THIRD),
       friendsKeys.blocking(ME),
     ];
-    const untouched = [friendsKeys.friendship(ME, THIRD), friendsKeys.count(THIRD)];
+    const untouched = [friendsKeys.friendship(ME, THIRD), friendsKeys.count(THIRD), friendsKeys.mutualList(THIRD, OTHER)];
     for (const key of [...changed, ...untouched]) client.setQueryData(key, 1);
 
     await invalidateFriendship(client, ME, OTHER);

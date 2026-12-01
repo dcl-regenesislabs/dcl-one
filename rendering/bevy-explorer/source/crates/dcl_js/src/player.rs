@@ -21,7 +21,7 @@ pub async fn op_get_connected_players(
             .push(RpcCall::GetConnectedPlayers { response: sx })?;
     }
 
-    Ok(rx.recv_checked().await?.unwrap_or_default())
+    Ok(rx.await.unwrap_or_default())
 }
 
 pub async fn op_get_players_in_scene(
@@ -39,5 +39,5 @@ pub async fn op_get_players_in_scene(
             .push(RpcCall::GetPlayersInScene { response: sx })?;
     }
 
-    Ok(rx.recv_checked().await?.unwrap_or_default())
+    Ok(rx.await.unwrap_or_default())
 }

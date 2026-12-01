@@ -316,6 +316,18 @@ describe('the in-world purchase with MANA', () => {
       expect(await caps({ flag: false })).not.toHaveProperty('mana')
     })
 
+    it('names the MANA held with the Credits balance by the same rule, and none when it can’t be read', async () => {
+      const balance = async (opts: Parameters<typeof page>[1]) => (await page(world(), opts).shell.request('shop.balance', undefined)) as { credits: number; mana?: string }
+      expect(await balance({})).toMatchObject({ mana: (40n * WEI).toString() })
+      expect(await balance({ manaBalance: 0n })).toMatchObject({ mana: '0' })
+      expect(await balance({ kind: 'managed' })).not.toHaveProperty('mana')
+      expect(await balance({ flag: false })).not.toHaveProperty('mana')
+      // The Credits balance is answered all the same.
+      const unread = await balance({ manaBalance: 'fail' })
+      expect(unread).not.toHaveProperty('mana')
+      expect(unread.credits).toEqual(expect.any(Number))
+    })
+
     it('isn’t offered for an in-app wallet', async () => {
       const w = world()
       const p = page(w, { kind: 'managed' })

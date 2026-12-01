@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, sync::Arc};
 pub use tokio_util::sync::CancellationToken;
 
-pub use result_sender::{RpcReceiveError, RpcResultReceiver, RpcResultSender};
+pub use result_sender::{RpcResultReceiver, RpcResultSender};
 pub use stream_sender::{RpcStreamReceiver, RpcStreamSender};
 
 /// Requests without a body retain the original compact wire layout.
@@ -50,30 +50,7 @@ impl Serialize for SignRequest {
 
 pub trait IpcEndpoint: Send {
     fn send(&mut self, raw_bytes: Vec<u8>);
-
-    fn caller_cancelled(&self) -> bool {
-        false
-    }
-
-    fn take_admission(&mut self) -> Option<RpcAdmissionSender> {
-        None
-    }
-
-    fn reject_overload(&mut self) {}
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RpcOverloaded;
-
-pub type RpcAdmissionSender = tokio::sync::oneshot::Sender<Result<(), RpcOverloaded>>;
-
-impl std::fmt::Display for RpcOverloaded {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("scene host RPC capacity exhausted; retry later")
-    }
-}
-
-impl std::error::Error for RpcOverloaded {}
 
 pub(crate) fn ipc_register<T: IpcEndpoint + 'static>(
     endpoint: T,

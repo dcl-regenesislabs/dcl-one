@@ -134,7 +134,11 @@
   height: 26px;
   border: 2px solid var(--lobby-white-40);
   border-radius: 13px;
-  background: var(--white) center / 140% no-repeat;
+  overflow: hidden;
+}
+/* the face fills the small picture */
+.friendPicture img {
+  transform: scale(1.4);
 }
 .overlapping {
   margin-left: -8px;
@@ -542,7 +546,6 @@
   height: 40px;
   border: 3px solid var(--lobby-white-40);
   border-radius: 20px;
-  background: var(--white) center / cover no-repeat;
   pointer-events: none;
 }
 .presence {

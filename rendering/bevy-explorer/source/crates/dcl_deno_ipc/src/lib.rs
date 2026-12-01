@@ -32,21 +32,13 @@ pub use scene_host_sandbox::{Landlock, Mode as SandboxMode, Status as SandboxSta
 
 // A frame over this ends the scene host. It must stay above the largest frame a host builds:
 // a CRDT snapshot carries a scene's whole store, which the scene runtime caps at 512 MiB.
-const MAX_FRAME_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_FRAME_BYTES: u64 = 1024 * 1024 * 1024;
 // a frame's buffer starts at most this large and grows only as its bytes arrive
 const FRAME_PREALLOCATION_BYTES: u64 = 1024 * 1024;
 const HOST_FRAME_READ_TIMEOUT: Duration = Duration::from_secs(10);
-// reply channels one scene host may hold open at once, across all its scenes
-const MAX_HOST_IPC_CHANNELS: usize = 65536;
-// Leave room for HUD requests when scenes share the host with the system scene.
-const RESERVED_SYSTEM_IPC_CHANNELS: usize = 4096;
-/// Reply channels one scene may hold open at once.
-pub const MAX_SCENE_IPC_CHANNELS: usize = 4096;
 /// The scene host's exit status when it cannot apply the sandbox it was asked for. EX_CONFIG, as
 /// the headless launcher reads it: unavailable here, not worth a retry.
 pub const HOST_EXIT_SANDBOX: i32 = 78;
-// decoding recurses on the engine's stack, and scene RPC parameters are arbitrary JSON
-const MAX_DECODE_DEPTH: usize = 32;
 /// Bytes every scene host's frames may hold in the engine at once: a frame is charged twice its
 /// length (its buffer, then what it decodes to) from before it is read until its message has been
 /// handed on. Hosts wait for capacity without blocking smaller reservations that fit. The largest
@@ -108,117 +100,6 @@ pub const KILL_GRACE_PERIOD: Duration = Duration::from_secs(5);
 const KILLED_SCENE_RETENTION: Duration = KILL_GRACE_PERIOD.saturating_add(Duration::from_secs(5));
 
 static REJECTED_HOST_MESSAGES: AtomicU64 = AtomicU64::new(0);
-
-/// The scene host's count of the reply channels each scene holds open, so that one scene over
-/// [`MAX_SCENE_IPC_CHANNELS`] ends alone instead of taking its host over the engine's limit.
-pub struct SceneChannels {
-    owners: std::collections::HashMap<u64, Option<u64>>,
-    open: std::collections::HashMap<u64, usize>,
-    ended: std::collections::HashSet<u64>,
-    host_limit: usize,
-    scene_share: usize,
-}
-
-impl Default for SceneChannels {
-    fn default() -> Self {
-        Self::with_host_limit(
-            MAX_HOST_IPC_CHANNELS,
-            MAX_HOST_IPC_CHANNELS - RESERVED_SYSTEM_IPC_CHANNELS,
-        )
-    }
-}
-
-impl SceneChannels {
-    pub fn with_host_limit(host_limit: usize, scene_share: usize) -> Self {
-        assert!(scene_share <= host_limit && host_limit <= MAX_HOST_IPC_CHANNELS);
-        Self {
-            owners: Default::default(),
-            open: Default::default(),
-            ended: Default::default(),
-            host_limit,
-            scene_share,
-        }
-    }
-
-    pub fn exceeds_scene_limit(&self, scene: u64, system: bool, count: usize) -> bool {
-        !system && self.open.get(&scene).copied().unwrap_or(0) + count > MAX_SCENE_IPC_CHANNELS
-    }
-
-    pub fn fits_host(&self, system: bool, count: usize) -> bool {
-        let limit = if system {
-            self.host_limit
-        } else {
-            self.scene_share
-        };
-        count == 0 || self.owners.len() + count <= limit
-    }
-
-    pub fn is_published(&self, id: u64) -> bool {
-        self.owners.contains_key(&id)
-    }
-
-    /// Records the channels a response of `scene` opened. False, recording nothing, when that
-    /// would take the scene or its host over the limit for scene responses.
-    pub fn open(&mut self, scene: u64, ids: std::ops::Range<u64>) -> bool {
-        self.open_with_priority(scene, false, ids)
-    }
-
-    pub fn open_with_priority(
-        &mut self,
-        scene: u64,
-        system: bool,
-        ids: std::ops::Range<u64>,
-    ) -> bool {
-        let open = self.open.get(&scene).copied().unwrap_or(0);
-        let opened = ids.end.saturating_sub(ids.start) as usize;
-        if opened == 0 {
-            return true;
-        }
-        if self.exceeds_scene_limit(scene, system, opened) || !self.fits_host(system, opened) {
-            return false;
-        }
-        self.open.insert(scene, open + opened);
-        self.owners.extend(ids.map(|id| (id, Some(scene))));
-        true
-    }
-
-    /// Records reply channels for a system API message within the host's total limit.
-    #[cfg(test)]
-    fn open_system(&mut self, ids: std::ops::Range<u64>) -> bool {
-        let opened = ids.end.saturating_sub(ids.start) as usize;
-        if !self.fits_host(true, opened) {
-            return false;
-        }
-        self.owners.extend(ids.map(|id| (id, None)));
-        true
-    }
-
-    /// Releases capacity after the engine acknowledges dropping its sender.
-    pub fn close(&mut self, id: u64) {
-        let Some(Some(scene)) = self.owners.remove(&id) else {
-            return;
-        };
-        if let Some(open) = self.open.get_mut(&scene) {
-            *open -= 1;
-            if *open == 0 {
-                self.open.remove(&scene);
-            }
-        }
-    }
-
-    /// Marks the scene ended and returns the channels the caller should ask the engine to close.
-    pub fn end(&mut self, scene: u64) -> Vec<u64> {
-        self.ended.insert(scene);
-        self.owners
-            .iter()
-            .filter_map(|(&id, &owner)| (owner == Some(scene)).then_some(id))
-            .collect()
-    }
-
-    pub fn is_ended(&self, scene: u64) -> bool {
-        self.ended.contains(&scene)
-    }
-}
 
 /// Messages dropped from scene hosts: a scene response for a scene the host was not given, a
 /// `SystemApi` message from a host that runs no system scene, IPC data (the engine takes only
@@ -451,7 +332,7 @@ async fn run_host_connection(
     ENGINE_IPC_CONTEXT.set(Some(ResponseContext {
         ipc_channel_registry: Default::default(),
         ipc_router: router_sx,
-        max_channels: Some(MAX_HOST_IPC_CHANNELS),
+        max_channels: None,
         parent_token: Some(channels_open.clone()),
     }));
     let _close_channels = channels_open.drop_guard();
@@ -694,9 +575,7 @@ async fn renderer_ipc_in(
     while let Some((buffer, _charge)) =
         read_frame(&mut stream, &HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT).await?
     {
-        let mut decoder = rmp_serde::Deserializer::from_read_ref(&buffer);
-        decoder.set_max_depth(MAX_DECODE_DEPTH);
-        let msg = SceneToEngine::deserialize(&mut decoder)
+        let msg: SceneToEngine = rmp_serde::from_slice(&buffer)
             .map_err(|e| Rejected(format!("undecodable frame of {} bytes: {e}", buffer.len())))?;
 
         match msg {
@@ -736,13 +615,12 @@ async fn renderer_ipc_in(
                     continue;
                 };
 
-                // the entry stays until the engine drops its sender (`renderer_ipc_out`), so the
-                // host's channel limit counts every sender the engine still holds
+                // Closing a reply cancels its engine sender and removes the registry entry.
                 ENGINE_IPC_CONTEXT.with(|ctx| {
                     let mut ctx = ctx.borrow_mut();
                     let ctx = ctx.as_mut().unwrap();
 
-                    if let Some(token) = ctx.ipc_channel_registry.get(&id) {
+                    if let Some(token) = ctx.ipc_channel_registry.remove(&id) {
                         token.cancel();
                     }
                 })
@@ -830,7 +708,7 @@ pub async fn write_msg<T: Serialize>(
     write_frame(stream, &bytes).await
 }
 
-/// Writes a message [`rmp_encode`] already encoded.
+/// Writes a frame whose body is already encoded.
 pub async fn write_frame(
     stream: &mut (impl AsyncWrite + Unpin),
     bytes: &[u8],

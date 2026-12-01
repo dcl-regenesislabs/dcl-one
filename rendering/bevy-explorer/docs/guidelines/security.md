@@ -47,30 +47,24 @@ a signed request supplies method, URL and body only; the engine builds the signe
 the app page anything derived from the key, and do not let scene-supplied metadata into a
 signature.
 
-**The engine never panics or acts for another scene on what a scene host sends.** A frame over
-the size limit, cut short, read too slowly, nested too deep, or undecodable ends that host's
-connection, which the engine handles as a lost sidecar. Hosts wait for room in the shared
-frame budget before reading the frame body. A waiting reservation leaves room for frames that fit. Opening more reply channels
-than a host may hold also ends the connection. A channel counts until the engine drops its sender, whatever the host
-says, so engine code that keeps senders drops the closed ones. The bundled host ends an ordinary scene
-that exceeds its own reply-channel limit. If the shared allowance is full, the host defers unseen RPCs
-for up to two seconds. It stores at most 32 RPCs and 1 MiB of encoded requests per scene, and
-1024 RPCs and 8 MiB across ordinary scenes. The system scene has a separate allowance of 64 RPCs
-and 2 MiB, within the same per-scene limits, and priority for the engine's reserved reply
-channels. The engine releases capacity when it acknowledges dropping the sender. The host
-serves queued scenes in turn and preserves each scene's deferred RPC order. Tick updates proceed while
-RPCs wait. If a channel-free call needs room in a full queue, the host can refuse still-unpublished
-calls in that scene's queue to keep the channel-free call in order. On timeout or queue overflow,
-the host reports overload without dispatching the refused call. It discards queued calls whose
-scene unloads or whose caller cancels. A native subscription receipt confirms a successful write
-to the renderer pipe. Trusted system streams report overload when first read.
-A response for a scene the host was not given, a `SystemApi` message from a host running no
-system scene, or IPC data from a host is dropped and counted (`dcl_deno_ipc::rejected_host_messages`), with one warning per
-connection. The engine takes a host's connection only from the process it started; every host's
-responses share one bounded queue, which a host waits on rather than shedding into, so a flood
-holds back only the flooding host; a host that reads nothing for 10 s is ended. `crates/dcl_deno_ipc/src/engine_ipc_tests.rs`
-plays a scene host against the engine side of the pipe; cover every new `SceneToEngine` message
-there.
+**The engine validates each host's frames and authority.** A frame over the size limit, cut
+short, read too slowly, or undecodable ends the connection. The engine decodes with MessagePack's bounded default nesting. The bundled host ends a scene that exceeds
+its reply-channel limit or produces a response above the frame size bound.
+
+Host readers reserve twice the frame length against a 3 GiB accounting budget before reading
+its body. Capacity is released when the decoded message is handed on or its read is abandoned.
+Smaller frames can proceed while a larger reservation waits.
+
+The engine accepts the connection from the process it started. It delivers responses only for
+scenes it assigned to that host and honors `SystemApi` only while the host's system scene is
+live. A killed scene's final responses can arrive for a short retention period. The engine drops
+new immediate RPCs and snapshot comparisons for that scene. It counts responses for unassigned
+scenes, unauthorized `SystemApi` messages, and IPC data from hosts in
+`dcl_deno_ipc::rejected_host_messages`, with one warning per connection.
+
+Each host's reader waits for room in the shared bounded response queue. That wait stalls its
+own reader. The engine also ends a host that takes more than 10 seconds to read a frame.
+`crates/dcl_deno_ipc/src/engine_ipc_tests.rs` checks the engine side of the connection.
 
 **The scene host applies its sandbox before it reads a scene.** `dcl_deno_ipc` connects to the
 engine, applies `scene_host_sandbox` while it has one thread, then starts V8, so every V8 and
@@ -108,6 +102,13 @@ clipboard, anything that touches the host OS or a page) must be excluded from th
 at code level, not merely denied by the permissions table: a config-driven deny is one edit away
 from being an allow. The scene promise still gets answered, with a denial.
 
+**On native, V8 callbacks must never panic, and the stack-trace callback runs no scene code.** Scene
+code reaches the isolate's stack-trace and WebAssembly-result callbacks without any op, and a
+panic there aborts the sidecar. `crates/dcl_deno/src/js/isolate_hooks.rs` replaces deno_core's:
+stack text is built from data properties with bounded strings, so a scene's own
+`Error.prepareStackTrace` is not called, and a compile result is settled without assuming the
+promise is still usable while the scene is terminated.
+
 **On the scene server every hosted scene is a portable.** `reconcile_scene_rooms` (in
 `src/bin/headless.rs`) re-inserts any wanted scene missing from `PortableScenes`, so a
 scene-callable path that adds or removes portables (`spawn`, `kill`, `exit`) refuses in
@@ -129,6 +130,16 @@ granting scene network access. Verify that the dialled addresses are checked, in
 addresses selected after a redirect where the transport follows redirects. Keep link-local
 and metadata addresses blocked. State the scope for each transport and platform in the
 [running guide](running.md).
+
+On web, scene `fetch` uses the sandbox's `createSceneFetch` (`deploy/web/engine/scene_fetch.js`).
+The sandbox removes the browser's `fetch`, `WebTransport`, `FontFace` and `fonts` from the worker
+global's entire prototype chain. The service worker adds a `Content-Security-Policy` to the
+sandbox script's response that allows `eval` and wasm while blocking script, module, worker and
+font loads. Before taking a scene, the sandbox checks that a `data:` module import fails
+(`deploy/web/engine/sandbox_policy.js`). If the check fails, the host waits briefly for the
+service worker to take control and retries once. A sandbox that still lacks policy after the
+retry drops the scene without running it. The HUD shows a notice without blocking the session.
+New sandboxes can start as soon as the current service worker controls the page.
 
 For signed service routing, verify the path the destination actually checks against the real
 proxy rewrite. Reject paths whose interpretation can shift the request to another service

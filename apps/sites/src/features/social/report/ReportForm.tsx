@@ -6,6 +6,7 @@ import {
   AnimatedBackground,
   Button,
   CheckboxLabel,
+  FieldError,
   GeneralClose,
   GeneralDecentralandColor,
   InputWebCreatorTools,
@@ -157,9 +158,9 @@ function FileUpload({
         Add File
       </Button>
       {problem && (
-        <p className={styles.error} role="alert">
-          {problem}
-        </p>
+        <div role="alert">
+          <FieldError>{problem}</FieldError>
+        </div>
       )}
     </div>
   );
@@ -439,11 +440,7 @@ export default function ReportForm({ trackCtx }: { trackCtx: TrackContext }) {
                 }}
               />
               {reattachEvidence && <p className={`${textClasses.bodySm} ${styles.evidenceHelp}`}>Add your evidence files again after signing in.</p>}
-              {shown(errors.evidence) && (
-                <p id="report-field-5-error" className={styles.error}>
-                  {shown(errors.evidence)}
-                </p>
-              )}
+              <FieldError id="report-field-5-error">{shown(errors.evidence)}</FieldError>
             </div>
 
             <div className={styles.inputGroup}>
@@ -468,11 +465,7 @@ export default function ReportForm({ trackCtx }: { trackCtx: TrackContext }) {
                 aria-invalid={!!shown(errors.confirm)}
                 aria-describedby={shown(errors.confirm) ? "report-confirm-error" : undefined}
               />
-              {shown(errors.confirm) && (
-                <p id="report-confirm-error" className={styles.error}>
-                  {errors.confirm}
-                </p>
-              )}
+              <FieldError id="report-confirm-error">{shown(errors.confirm)}</FieldError>
             </div>
 
             {failure && (

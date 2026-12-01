@@ -114,11 +114,14 @@ export function isMockPayments(): boolean {
   return typeof window !== "undefined" && (window as PaymentsWindow).__SHOP_PAYMENTS__ === "mock";
 }
 
+/** Where a pack order is placed from, as the node records it: the web Shop, or the Explorer's own Buy Credits. */
+export type PackOrderSource = "website" | "client";
+
 /** Start a pack purchase: a Stripe hosted Checkout (real) or a local order that grants after a moment (mock). */
-export async function createPackCheckout(packId: string, client: ShopClient = shopClient()): Promise<CheckoutSession> {
+export async function createPackCheckout(packId: string, client: ShopClient = shopClient(), source: PackOrderSource = "website"): Promise<CheckoutSession> {
   if (!packId) throw new Error("Unknown pack");
   if (isMockPayments()) return { orderId: `${MOCK_ORDER_PREFIX}${packId}_${Date.now()}`, mock: true };
-  return createPackCheckoutReal(packId, client);
+  return createPackCheckoutReal(packId, client, source);
 }
 
 /**

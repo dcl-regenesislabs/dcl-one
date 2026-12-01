@@ -58,6 +58,7 @@ describe('chat rich messages', () => {
     const onOpenUrl = vi.fn()
     renderChat({ messages: [line('visit https://decentraland.org now')], onOpenUrl })
     const link = screen.getByRole('link', { name: 'https://decentraland.org' })
+    expect(link).toHaveAttribute('target', '_blank') // an embed link guard leaves a targeted anchor alone
     expect(fireEvent.click(link)).toBe(false) // default navigation prevented
     expect(fireEvent.contextMenu(link)).toBe(false)
     expect(fireEvent.dragStart(link)).toBe(false)

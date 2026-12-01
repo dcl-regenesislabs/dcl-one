@@ -25,160 +25,19 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         RwLock,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use system_bridge::SystemApi;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 // A frame over this ends the scene host. It must stay above the largest frame a host builds:
 // a CRDT snapshot carries a scene's whole store, which the scene runtime caps at 512 MiB.
-const MAX_FRAME_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MAX_FRAME_BYTES: u64 = 1024 * 1024 * 1024;
+/// Time for a stopped scene to finish its in-flight tick before forced termination.
+pub const KILL_GRACE_PERIOD: Duration = Duration::from_secs(5);
+
 // a frame's buffer starts at most this large and grows only as its bytes arrive
 const FRAME_PREALLOCATION_BYTES: u64 = 1024 * 1024;
-// reply channels one scene host may hold open at once, across all its scenes
-const MAX_HOST_IPC_CHANNELS: usize = 65536;
-// Leave room for HUD requests when scenes share the host with the system scene.
-const RESERVED_SYSTEM_IPC_CHANNELS: usize = 4096;
-/// Reply channels one scene may hold open at once.
-pub const MAX_SCENE_IPC_CHANNELS: usize = 4096;
-// decoding recurses on the engine's stack, and scene RPC parameters are arbitrary JSON
-const MAX_DECODE_DEPTH: usize = 32;
-/// Bytes every scene host's frames may hold in the engine at once: a frame is charged twice its
-/// length (its buffer, then what it decodes to) from before it is read until its message has been
-/// handed on. A host whose frame does not fit is ended. Real traffic is far below it (the largest
-/// frame measured is about 120 KiB); it leaves room for one frame at `MAX_FRAME_BYTES`, such as a
-/// scene's whole CRDT snapshot, beside everything else.
-pub const HOST_FRAME_BUDGET_BYTES: u64 = 3 * MAX_FRAME_BYTES;
-// the budget is counted in KiB, so it fits a semaphore's permits
-static HOST_FRAME_BUDGET: Lazy<tokio::sync::Semaphore> =
-    Lazy::new(|| tokio::sync::Semaphore::new((HOST_FRAME_BUDGET_BYTES / 1024) as usize));
-
-/// How long a killed scene gets to exit cleanly (finish its in-flight tick after its
-/// renderer channel closes) before its isolate is forcibly terminated.
-pub const KILL_GRACE_PERIOD: Duration = Duration::from_secs(5);
-// how long after its kill a scene's responses are still accepted: its last tick may be in
-// the pipe when the grace period ends
-const KILLED_SCENE_RETENTION: Duration = KILL_GRACE_PERIOD.saturating_add(Duration::from_secs(5));
-
-static REJECTED_HOST_MESSAGES: AtomicU64 = AtomicU64::new(0);
-
-/// The scene host's count of the reply channels each scene holds open, so that one scene over
-/// [`MAX_SCENE_IPC_CHANNELS`] ends alone instead of taking its host over the engine's limit.
-pub struct SceneChannels {
-    owners: std::collections::HashMap<u64, Option<u64>>,
-    open: std::collections::HashMap<u64, usize>,
-    ended: std::collections::HashSet<u64>,
-    host_limit: usize,
-    scene_share: usize,
-}
-
-impl Default for SceneChannels {
-    fn default() -> Self {
-        Self::with_host_limit(
-            MAX_HOST_IPC_CHANNELS,
-            MAX_HOST_IPC_CHANNELS - RESERVED_SYSTEM_IPC_CHANNELS,
-        )
-    }
-}
-
-impl SceneChannels {
-    pub fn with_host_limit(host_limit: usize, scene_share: usize) -> Self {
-        assert!(scene_share <= host_limit && host_limit <= MAX_HOST_IPC_CHANNELS);
-        Self {
-            owners: Default::default(),
-            open: Default::default(),
-            ended: Default::default(),
-            host_limit,
-            scene_share,
-        }
-    }
-
-    pub fn exceeds_scene_limit(&self, scene: u64, system: bool, count: usize) -> bool {
-        !system && self.open.get(&scene).copied().unwrap_or(0) + count > MAX_SCENE_IPC_CHANNELS
-    }
-
-    pub fn fits_host(&self, system: bool, count: usize) -> bool {
-        let limit = if system {
-            self.host_limit
-        } else {
-            self.scene_share
-        };
-        count == 0 || self.owners.len() + count <= limit
-    }
-
-    pub fn is_published(&self, id: u64) -> bool {
-        self.owners.contains_key(&id)
-    }
-
-    /// Records the channels a response of `scene` opened. False, recording nothing, when that
-    /// would take the scene or its host over the limit for scene responses.
-    pub fn open(&mut self, scene: u64, ids: std::ops::Range<u64>) -> bool {
-        self.open_with_priority(scene, false, ids)
-    }
-
-    pub fn open_with_priority(
-        &mut self,
-        scene: u64,
-        system: bool,
-        ids: std::ops::Range<u64>,
-    ) -> bool {
-        let open = self.open.get(&scene).copied().unwrap_or(0);
-        let opened = ids.end.saturating_sub(ids.start) as usize;
-        if opened == 0 {
-            return true;
-        }
-        if self.exceeds_scene_limit(scene, system, opened) || !self.fits_host(system, opened) {
-            return false;
-        }
-        self.open.insert(scene, open + opened);
-        self.owners.extend(ids.map(|id| (id, Some(scene))));
-        true
-    }
-
-    /// Records reply channels for a system API message within the host's total limit.
-    #[cfg(test)]
-    fn open_system(&mut self, ids: std::ops::Range<u64>) -> bool {
-        let opened = ids.end.saturating_sub(ids.start) as usize;
-        if !self.fits_host(true, opened) {
-            return false;
-        }
-        self.owners.extend(ids.map(|id| (id, None)));
-        true
-    }
-
-    /// Releases capacity after the engine acknowledges dropping its sender.
-    pub fn close(&mut self, id: u64) {
-        let Some(Some(scene)) = self.owners.remove(&id) else {
-            return;
-        };
-        if let Some(open) = self.open.get_mut(&scene) {
-            *open -= 1;
-            if *open == 0 {
-                self.open.remove(&scene);
-            }
-        }
-    }
-
-    /// Marks the scene ended and returns the channels the caller should ask the engine to close.
-    pub fn end(&mut self, scene: u64) -> Vec<u64> {
-        self.ended.insert(scene);
-        self.owners
-            .iter()
-            .filter_map(|(&id, &owner)| (owner == Some(scene)).then_some(id))
-            .collect()
-    }
-
-    pub fn is_ended(&self, scene: u64) -> bool {
-        self.ended.contains(&scene)
-    }
-}
-
-/// Messages dropped from scene hosts: a scene response for a scene the host was not given, a
-/// `SystemApi` message from a host that runs no system scene, IPC data (the engine takes only
-/// `Closed` from a host), and on the headless server responses shed while the engine is behind.
-pub fn rejected_host_messages() -> u64 {
-    REJECTED_HOST_MESSAGES.load(Ordering::Relaxed)
-}
 
 #[derive(Serialize, Deserialize)]
 pub struct NewSceneInfo {
@@ -211,83 +70,9 @@ pub enum SceneToEngine {
     IpcMessage(u64, IpcMessage),
 }
 
-// The scenes one scene host was given, and where their responses go.
-#[derive(Default)]
-struct HostScenes(std::collections::HashMap<u64, HostScene>);
-
-struct HostScene {
-    responses: TaggedSceneResponseSender,
-    // set for the scene the engine marked `is_super`
-    system_api: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
-    killed_at: Option<Instant>,
-}
-
-impl HostScene {
-    fn is_tracked(&self, now: Instant) -> bool {
-        self.killed_at
-            .is_none_or(|killed_at| now.duration_since(killed_at) < KILLED_SCENE_RETENTION)
-    }
-}
-
-impl HostScenes {
-    fn start(
-        &mut self,
-        id: u64,
-        responses: TaggedSceneResponseSender,
-        system_api: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
-        now: Instant,
-    ) {
-        self.0.retain(|_, scene| scene.is_tracked(now));
-        self.0.insert(
-            id,
-            HostScene {
-                responses,
-                system_api,
-                killed_at: None,
-            },
-        );
-    }
-
-    fn kill(&mut self, id: u64, now: Instant) {
-        self.0.retain(|_, scene| scene.is_tracked(now));
-        if let Some(scene) = self.0.get_mut(&id) {
-            scene.killed_at.get_or_insert(now);
-        }
-    }
-
-    fn responses(&self, id: u64, now: Instant) -> Option<&TaggedSceneResponseSender> {
-        self.0
-            .get(&id)
-            .filter(|scene| scene.is_tracked(now))
-            .map(|scene| &scene.responses)
-    }
-
-    fn accepts_rpc(&self, id: u64) -> bool {
-        self.0
-            .get(&id)
-            .is_some_and(|scene| scene.killed_at.is_none())
-    }
-
-    // only while the system scene runs: unlike its responses, nothing it sent is still due
-    fn system_api(&self) -> Option<&tokio::sync::mpsc::UnboundedSender<SystemApi>> {
-        self.0
-            .values()
-            .filter(|scene| scene.killed_at.is_none())
-            .find_map(|scene| scene.system_api.as_ref())
-    }
-}
-
-// Counts a message dropped because its scene host has no standing to send it, for the process
-// and for this connection. Warns once per connection, since the host chooses how many it sends.
-fn reject_host_message(rejected: &AtomicU64, message: std::fmt::Arguments) {
-    REJECTED_HOST_MESSAGES.fetch_add(1, Ordering::Relaxed);
-    if rejected.fetch_add(1, Ordering::Relaxed) == 0 {
-        warn!("dropping {message}; further drops from this scene host are only counted");
-    }
-}
-
 thread_local! {
-    static HOST_SCENES: RefCell<HostScenes> = RefCell::new(HostScenes::default());
+    static RENDERER_SENDER: RefCell<Option<TaggedSceneResponseSender>> = const { RefCell::new(None) };
+    static SYSTEM_API_SENDER: RefCell<Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>> = const { RefCell::new(None) };
 }
 
 pub struct NewSceneCommand {
@@ -299,6 +84,7 @@ pub struct NewSceneCommand {
     system_api_sender: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
 }
 
+#[allow(clippy::type_complexity)]
 pub static NEW_SCENE_SENDER: Lazy<
     RwLock<Option<tokio::sync::mpsc::UnboundedSender<NewSceneCommand>>>,
 > = Lazy::new(Default::default);
@@ -419,27 +205,25 @@ pub fn init_runtime() -> anyhow::Result<()> {
     init_rx.blocking_recv()?
 }
 
-// Serves one scene host until either direction ends, and returns how many of its messages were
-// rejected. Runs on a current-thread runtime, since the IPC context and the scene senders are
-// thread-locals.
+// Serves one scene host until either direction ends. Runs on a current-thread runtime, since
+// the IPC context and the scene senders are thread-locals.
 async fn run_host_connection(
     inbound: impl AsyncRead + Unpin + Send + 'static,
     outbound: impl AsyncWrite + Unpin + Send + 'static,
     new_scene: tokio::sync::mpsc::UnboundedReceiver<NewSceneCommand>,
-) -> u64 {
+) {
     let (router_sx, router_rx) = tokio::sync::mpsc::unbounded_channel();
     let channels_open = CancellationToken::new();
     ENGINE_IPC_CONTEXT.set(Some(ResponseContext {
         ipc_channel_registry: Default::default(),
         ipc_router: router_sx,
-        max_channels: Some(MAX_HOST_IPC_CHANNELS),
+        max_channels: None,
         parent_token: Some(channels_open.clone()),
     }));
     let _close_channels = channels_open.drop_guard();
 
-    let rejected = std::sync::Arc::new(AtomicU64::new(0));
     let mut f_out = tokio::spawn(renderer_ipc_out(outbound, new_scene, router_rx));
-    let mut f_in = tokio::spawn(renderer_ipc_in(inbound, rejected.clone()));
+    let mut f_in = tokio::spawn(renderer_ipc_in(inbound));
 
     let ended = tokio::select! {
         ended = &mut f_out => {
@@ -453,12 +237,32 @@ async fn run_host_connection(
     };
     match ended {
         Ok(Ok(())) => (),
-        Ok(Err(e)) => warn!("scene host connection ended: {e:#}"),
+        Ok(Err(e)) => error!("scene host connection ended: {e:#}"),
         Err(e) => error!("scene host connection task failed: {e}"),
     }
-    rejected.load(Ordering::Relaxed)
 }
 
+#[cfg(test)]
+mod endpoint_tests {
+    use super::ipc_socket_name;
+    use std::collections::HashSet;
+
+    #[test]
+    fn concurrent_runtimes_have_distinct_endpoints() {
+        let names = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..16)
+                .map(|_| scope.spawn(|| (0..128).map(|_| ipc_socket_name()).collect::<Vec<_>>()))
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap())
+                .collect::<HashSet<_>>()
+        });
+        assert_eq!(names.len(), 16 * 128);
+    }
+}
+
+#[allow(clippy::type_complexity)]
 pub async fn renderer_ipc_out(
     mut stream: impl AsyncWrite + Unpin,
     mut new_scene: tokio::sync::mpsc::UnboundedReceiver<NewSceneCommand>,
@@ -487,7 +291,11 @@ pub async fn renderer_ipc_out(
                     return Ok(());
                 };
 
-                HOST_SCENES.with_borrow_mut(|scenes| scenes.start(id, response_channel.channel().clone(), system_api_sender, Instant::now()));
+                RENDERER_SENDER.set(Some(response_channel.channel().clone()));
+
+                if let Some(system_api_sender) = system_api_sender {
+                    SYSTEM_API_SENDER.set(Some(system_api_sender));
+                }
 
                 let presence_context = info.presence_context;
                 if let Some(mut old_rx) = global_receivers.remove(&presence_context) {
@@ -521,9 +329,6 @@ pub async fn renderer_ipc_out(
                     warn!("renderer_ipc_out exit on inbound closed");
                     return Ok(());
                 };
-                if let EngineToScene::KillScene(id) = &engine_to_scene {
-                    HOST_SCENES.with_borrow_mut(|scenes| scenes.kill(*id, Instant::now()));
-                }
                 write_msg(&mut stream, &engine_to_scene).await?;
             }
             (presence_context, received) = next_global_update(&mut global_receivers) => {
@@ -582,126 +387,84 @@ async fn next_global_update(
     futures_util::future::select_all(recvs).await.0
 }
 
-// The next frame's body and its charge on `budget`, or `None` once the host has closed the
-// connection between frames.
-async fn read_frame<'a>(
-    stream: &mut (impl AsyncRead + Unpin),
-    budget: &'a tokio::sync::Semaphore,
-) -> anyhow::Result<Option<(Vec<u8>, tokio::sync::SemaphorePermit<'a>)>> {
-    let mut header = [0u8; 8];
+// The next frame's body, or `None` once the host has closed the connection.
+async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> anyhow::Result<Option<Vec<u8>>> {
+    let mut header = [0; 8];
     if stream.read(&mut header[..1]).await? == 0 {
         return Ok(None);
     }
     stream
         .read_exact(&mut header[1..])
         .await
-        .map_err(|e| anyhow!("frame length cut short: {e}"))?;
+        .map_err(|error| anyhow!("frame length cut short: {error}"))?;
     let len = u64::from_le_bytes(header);
     if len > MAX_FRAME_BYTES {
         bail!("frame of {len} bytes is over the {MAX_FRAME_BYTES}-byte limit");
     }
-    let kib = (2 * len).div_ceil(1024).max(1) as u32;
-    let Ok(charge) = budget.try_acquire_many(kib) else {
-        bail!("frame of {len} bytes does not fit the engine's budget for scene host frames");
-    };
     let mut buffer = Vec::with_capacity(len.min(FRAME_PREALLOCATION_BYTES) as usize);
     stream.take(len).read_to_end(&mut buffer).await?;
     if buffer.len() as u64 != len {
         bail!("frame truncated at {} of {len} bytes", buffer.len());
     }
-    Ok(Some((buffer, charge)))
+    Ok(Some(buffer))
 }
 
-pub async fn renderer_ipc_in(
-    mut stream: impl AsyncRead + Unpin,
-    rejected: std::sync::Arc<AtomicU64>,
-) -> anyhow::Result<()> {
-    // `_charge` lasts until the frame's message has been handed on
-    while let Some((buffer, _charge)) = read_frame(&mut stream, &HOST_FRAME_BUDGET).await? {
-        let mut decoder = rmp_serde::Deserializer::from_read_ref(&buffer);
-        decoder.set_max_depth(MAX_DECODE_DEPTH);
-        let msg = SceneToEngine::deserialize(&mut decoder)
+pub async fn renderer_ipc_in(mut stream: impl AsyncRead + Unpin) -> anyhow::Result<()> {
+    while let Some(buffer) = read_frame(&mut stream).await? {
+        // The library depth bound accommodates scene JSON and the IPC envelope.
+        let msg: SceneToEngine = rmp_serde::from_slice(&buffer)
             .map_err(|e| anyhow!("undecodable frame of {} bytes: {e}", buffer.len()))?;
 
         match msg {
-            SceneToEngine::SceneResponse(id, scene_response) => {
-                HOST_SCENES.with_borrow(|scenes| {
-                    let Some(sender) = scenes.responses(id.0.to_bits(), Instant::now()) else {
-                        reject_host_message(
-                            &rejected,
-                            format_args!(
-                                "a response for scene {id:?}, which this scene host does not run"
-                            ),
-                        );
-                        return Ok(());
-                    };
-                    if matches!(
-                        &scene_response,
-                        SceneResponse::ImmediateRpcCall(_) | SceneResponse::CompareSnapshot(_)
-                    ) && !scenes.accepts_rpc(id.0.to_bits())
-                    {
-                        return Ok(());
+            SceneToEngine::SceneResponse(id, scene_response) => RENDERER_SENDER.with(|sender| {
+                let mut sender = sender.borrow_mut();
+                let Some(sender) = sender.as_mut() else {
+                    warn!("dropping scene response: no scene started");
+                    return Ok(());
+                };
+                // HEADLESS-ONLY: EXIT_ON_SIDECAR_LOSS marks the orchestrated headless server,
+                // where every scene shares one engine. There, ending this connection trips the
+                // process exit above — killing the whole engine and every co-tenant scene. So
+                // shed the response instead: a scene that outruns the bevy-side drain only
+                // stalls itself. Desktop and tests (flag unset) end the connection.
+                if EXIT_ON_SIDECAR_LOSS.load(Ordering::SeqCst) {
+                    if let Err(e) = sender.try_send((id, scene_response)) {
+                        warn!("dropping scene response: renderer channel unavailable ({e})");
                     }
-                    // HEADLESS-ONLY: EXIT_ON_SIDECAR_LOSS marks the orchestrated headless server,
-                    // where every scene shares one engine. There, ending this connection trips the
-                    // process exit above — killing the whole engine and every co-tenant scene. So
-                    // shed the response instead: a scene that outruns the bevy-side drain only
-                    // stalls itself. Desktop and tests (flag unset) end the connection.
-                    if EXIT_ON_SIDECAR_LOSS.load(Ordering::SeqCst) {
-                        if let Err(e) = sender.try_send((id, scene_response)) {
-                            reject_host_message(
-                                &rejected,
-                                format_args!(
-                                    "a scene response: renderer channel unavailable ({e})"
-                                ),
-                            );
-                        }
-                    } else if let Err(e) = sender.try_send((id, scene_response)) {
-                        bail!("renderer channel unavailable ({e})");
-                    }
-                    Ok(())
-                })?
-            }
+                } else if let Err(e) = sender.try_send((id, scene_response)) {
+                    bail!("renderer channel unavailable ({e})");
+                }
+                Ok(())
+            })?,
             SceneToEngine::IpcMessage(id, ipc_message) => {
                 let IpcMessage::Closed = ipc_message else {
-                    reject_host_message(
-                        &rejected,
-                        format_args!("an ipc data message for channel {id}"),
-                    );
+                    warn!("ignoring unexpected ipc data message for channel {id}");
                     continue;
                 };
 
-                // the entry stays until the engine drops its sender (`renderer_ipc_out`), so the
-                // host's channel limit counts every sender the engine still holds
                 ENGINE_IPC_CONTEXT.with(|ctx| {
                     let mut ctx = ctx.borrow_mut();
                     let ctx = ctx.as_mut().unwrap();
 
-                    if let Some(token) = ctx.ipc_channel_registry.get(&id) {
+                    if let Some(token) = ctx.ipc_channel_registry.remove(&id) {
                         token.cancel();
                     }
                 })
             }
             SceneToEngine::SystemApi(system_command) => {
-                let forwarded = HOST_SCENES.with_borrow(|scenes| {
-                    let sender = scenes.system_api()?;
+                SYSTEM_API_SENDER.with(|sender| {
+                    let mut sender = sender.borrow_mut();
+                    let sender = sender.as_mut().unwrap();
+
                     let _ = sender.send(system_command);
-                    Some(())
                 });
-                if forwarded.is_none() {
-                    reject_host_message(
-                        &rejected,
-                        format_args!(
-                            "a system api message from a scene host that runs no system scene"
-                        ),
-                    );
-                }
             }
         }
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_scene(
     initial_crdt_store: CrdtStore,
     scene_context: CrdtContext,
@@ -714,8 +477,6 @@ pub fn spawn_scene(
     inspect: bool,
     super_user: Option<tokio::sync::mpsc::UnboundedSender<SystemApi>>,
     scene_origin: bevy::prelude::Vec3,
-    // the web relay wakes on the engine's send; the native scene host needs no flag for it
-    _wake: dcl_types::SceneWake,
 ) -> (
     tokio::sync::mpsc::UnboundedSender<RendererResponse>,
     Option<tokio::sync::oneshot::Sender<()>>,
@@ -760,39 +521,11 @@ pub async fn write_msg<T: Serialize>(
     value: &T,
 ) -> std::io::Result<()> {
     let bytes = rmp_encode(value).map_err(std::io::Error::other)?;
-    write_frame(stream, &bytes).await
-}
-
-/// Writes a message [`rmp_encode`] already encoded.
-pub async fn write_frame(
-    stream: &mut (impl AsyncWrite + Unpin),
-    bytes: &[u8],
-) -> std::io::Result<()> {
     stream
         .write_all(&(bytes.len() as u64).to_le_bytes())
         .await?;
-    stream.write_all(bytes).await
+    stream.write_all(&bytes).await
 }
 
 #[cfg(test)]
 mod engine_ipc_tests;
-
-#[cfg(test)]
-mod endpoint_tests {
-    use super::ipc_socket_name;
-    use std::collections::HashSet;
-
-    #[test]
-    fn concurrent_runtimes_have_distinct_endpoints() {
-        let names = std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..16)
-                .map(|_| scope.spawn(|| (0..128).map(|_| ipc_socket_name()).collect::<Vec<_>>()))
-                .collect();
-            workers
-                .into_iter()
-                .flat_map(|worker| worker.join().unwrap())
-                .collect::<HashSet<_>>()
-        });
-        assert_eq!(names.len(), 16 * 128);
-    }
-}

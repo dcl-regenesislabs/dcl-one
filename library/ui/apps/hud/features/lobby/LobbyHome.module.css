@@ -157,7 +157,6 @@
   height: 32px;
   border: 1px solid var(--lobby-white-20);
   border-radius: 16px;
-  background: var(--white) center / cover no-repeat;
 }
 .profileName {
   max-width: 160px;

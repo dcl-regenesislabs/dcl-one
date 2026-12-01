@@ -5,10 +5,9 @@
 // in the network's gas by the owner. A transaction that is sent but not confirmed is shown as pending
 // with its link, and never offered again.
 
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 
-import { Button } from "@dcl/one-ui";
-import Modal from "../../components/Modal";
+import { Button, Modal } from "@dcl/one-ui";
 import type { Eip1193Provider } from "../../data/auth/wallet";
 import type { ShopClient } from "@shop/api/shop";
 import { txHref } from "./evm";
@@ -27,7 +26,7 @@ export type RentalTxModalProps = {
   client?: ShopClient;
   onClose(): void;
   onDone(rental: RentalListing): void;
-  portal?: boolean;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   timing?: { poll?: { retries?: number; delayMs?: number }; wait?: { pollMs?: number; timeoutMs?: number } };
 };
 
@@ -37,7 +36,7 @@ const STAGE_TEXT: Partial<Record<RentalTxStage, string>> = {
   indexing: "Confirmed. Updating the listing…",
 };
 
-export default function RentalTxModal({ kind, asset, rental, account, provider, client, onClose, onDone, portal, timing }: RentalTxModalProps) {
+export default function RentalTxModal({ kind, asset, rental, account, provider, client, onClose, onDone, returnFocusRef, timing }: RentalTxModalProps) {
   const assetWord = asset.category === "estate" ? "Estate" : "Parcel";
   const [stage, setStage] = useState<RentalTxStage | null>(null);
   const [txHash, setTxHash] = useState<string | null>(null);
@@ -72,9 +71,15 @@ export default function RentalTxModal({ kind, asset, rental, account, provider, 
   };
 
   return (
-    <Modal onClose={busy ? undefined : onClose} closeOnBackdrop={!busy} closeOnEsc={!busy} showClose={!busy} width={440} portal={portal} ariaLabel={title}>
+    <Modal
+      title={title}
+      onClose={onClose}
+      dismissible={!busy}
+      closeButton={!busy}
+      returnFocusRef={returnFocusRef}
+      className="shop-land-dialog"
+    >
       <div className="shop-land-modal">
-        <h2>{title}</h2>
         {kind === "claim" ? (
           <p>Are you sure you want to claim your {assetWord.toLowerCase()} back? It returns to your wallet and its rental listing ends.</p>
         ) : (

@@ -11,8 +11,8 @@ import { fetchItemMeta, fetchPrimaryListingForItem, fetchTokenById, itemListingK
 import { LAND_NETWORKS } from "@shop/land/contracts";
 import { itemIdFromTokenId } from "@ui/shop/detail/lib/token-id";
 import { routeSegment } from "@ui/shop/discovery/lib/routes";
-import { dealsRequestedIn, itemsFilterDefaults, itemsGrid, itemsQuery } from "@ui/shop/discovery/lib/itemsGrid";
-import { readUrlFilters } from "@ui/shop/discovery/hooks";
+import { dealsRequestedIn, itemsFilterDefaults, itemsGrid, itemsPageIndex, itemsPageRequest, itemsQuery } from "@shop/discovery/lib/itemsGrid";
+import { readUrlFilters } from "@shop/discovery/lib/urlFilters";
 import { REMOTE_FLAG, remoteFlagOn } from "@shop/discovery/lib/rolloutFlags";
 import { RAIL_KEYS, readDeals, readListings, readTrending } from "@ui/shop/discovery/pages/overviewRails";
 import type { ShopPageId } from "@ui/shop/routes";
@@ -246,9 +246,10 @@ async function itemsPage(ctx: ReadCtx, client: ShopClient, env: BaseEnv): Promis
   const { q } = itemsQuery(url.searchParams);
   const filters = readUrlFilters(url.searchParams, itemsFilterDefaults(q, dealsRequestedIn(url.searchParams, ctx.creatorSales)));
   const grid = itemsGrid(filters, q, ctx.creatorSales);
-  if (!grid.key) return { queries: [], seo, status: 200 };
-  const page = await settle(publicRead(ctx, JSON.stringify(grid.key), (signal) => grid.fetchPage(0, { client, creatorSales: () => ctx.creatorSales, signal })));
-  return { queries: page.ok ? [[grid.key, page.value.value, page.value.at]] : [], seo, status: 200 };
+  const { key, skip } = itemsPageRequest(grid.key, itemsPageIndex(url.searchParams));
+  if (!key) return { queries: [], seo, status: 200 };
+  const page = await settle(publicRead(ctx, JSON.stringify(key), (signal) => grid.fetchPage(skip, { client, creatorSales: () => ctx.creatorSales, signal })));
+  return { queries: page.ok ? [[key, page.value.value, page.value.at]] : [], seo, status: 200 };
 }
 
 /** Statuses whose response has no body (a Response built with one throws). */

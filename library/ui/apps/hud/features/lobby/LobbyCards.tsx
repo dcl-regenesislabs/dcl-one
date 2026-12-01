@@ -16,6 +16,7 @@ import shareIcon from '../../assets/map/panel/share.png'
 import timeIcon from '../../assets/lobby/time-icn.png'
 import verifiedIcon from '../../assets/lobby/icon-verified.png'
 import { CardActionButton, JumpInCTA, MaskIcon } from '@dcl/one-ui'
+import { Avatar } from '../../design'
 import { useCreatorName } from '../places/useCreatorName'
 import styles from './LobbyCards.module.css'
 
@@ -46,8 +47,40 @@ function OnlineBadge({ count, className }: { count: number | null | undefined; c
   )
 }
 
-export function profilePictureStyle(color: string, picture: string | null | undefined): React.CSSProperties {
-  return { backgroundColor: color, borderColor: `color-mix(in srgb, ${color} 80%, white)`, backgroundImage: `url("${picture || defaultProfile}")` }
+/** A profile picture in the lobby, on the name colour and framed a fifth of the way to white: the default thumbnail
+ *  when there is no picture, and the initial while the picture fails to load, retried as the HUD's Avatar does. The
+ *  name is always shown beside it, so assistive tech skips it. */
+export function LobbyPicture({
+  name,
+  color,
+  picture,
+  size,
+  className,
+  onMouseMove,
+  onMouseLeave
+}: {
+  name: string
+  color: string
+  picture: string | null | undefined
+  size: number
+  className: string
+  onMouseMove?: (e: React.MouseEvent) => void
+  onMouseLeave?: () => void
+}): React.JSX.Element {
+  return (
+    <Avatar
+      src={picture || defaultProfile}
+      name={name}
+      alt=""
+      aria-hidden="true"
+      color={color}
+      size={size}
+      className={className}
+      style={{ borderColor: `color-mix(in srgb, ${color} 80%, white)` }}
+      onMouseMove={onMouseMove}
+      onMouseLeave={onMouseLeave}
+    />
+  )
 }
 
 export interface ConnectedFriend {
@@ -66,10 +99,13 @@ export function ConnectedFriends({ friends, onHover }: { friends: ConnectedFrien
   return (
     <span className={styles.friendsRow} aria-label={`${friends.length} ${friends.length === 1 ? 'friend' : 'friends'} here`}>
       {shown.map((f, i) => (
-        <span
+        <LobbyPicture
           key={f.address}
+          name={f.name}
+          color={f.color}
+          picture={f.picture}
+          size={26}
           className={cx(styles.friendPicture, i > 0 && styles.overlapping)}
-          style={profilePictureStyle(f.color, f.picture)}
           onMouseMove={(e) => onHover?.(f, e)}
           onMouseLeave={() => onHover?.(null)}
         />
@@ -326,7 +362,7 @@ export function FriendCard({
   return (
     <div className={cx(styles.friend, joinable && styles.joinable, PRESENCE_CLASS[presence])}>
       <button type="button" className={styles.cover} aria-label={`${name}'s profile`} onClick={onOpen} />
-      <span className={styles.friendPictureLarge} style={profilePictureStyle(color, picture)} />
+      <LobbyPicture name={name} color={color} picture={picture} size={40} className={styles.friendPictureLarge} />
       <span className={styles.presence} />
       <span className={styles.friendName}>
         <span className={styles.friendNameText} style={{ color }}>

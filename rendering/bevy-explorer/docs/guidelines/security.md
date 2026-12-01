@@ -20,11 +20,14 @@ How this lands on each platform:
 | Scene isolation | V8 isolates inside the `dcl_deno_ipc` sidecar process, one process for all scenes | One sandbox worker per scene, each with its own wasm memory |
 | Engine boundary | Process boundary; the sidecar talks to the engine over a pipe | The `dcl_wasm` relay runs in the engine's memory and copies messages wasm to wasm |
 | Signing key | Engine process (`wallet`) | The shell page, a separate process from the app page; the engine asks it for each signature through `wallet::remote_signer` |
-| SystemApi sender | Given to the scene the engine marks `is_super`; the engine forwards `SystemApi` only from the sidecar running that scene, while it runs. On the desktop every scene shares the sidecar that runs the system scene, so this separates nothing there; it does where scenes get their own sidecar | Held by the engine-side relay for the one scene the engine marked super; any other scene that sends a `SystemApi` message is ended |
+| SystemApi sender | Given to the scene the engine marks `is_super`; the engine forwards what the sidecar sends | Held by the engine-side relay for the one scene the engine marked super; any other scene that sends a `SystemApi` message is ended |
 
-The engine validates every frame the native sidecar sends: a frame it cannot read ends that
-sidecar, and a sidecar speaks only for the scenes the engine gave it. Scenes that share a sidecar
-rely on V8 isolation between them.
+The native sidecar is one trust domain: the engine trusts it as a whole and relies on V8
+isolation between scenes inside it.
+
+The native IPC connection ends if a frame is truncated, exceeds its size limit, or fails to
+decode. The bundled host checks outbound frame size and open reply channels per scene and
+ends the scene that exceeds either limit.
 
 ## Rules
 
@@ -43,30 +46,6 @@ a signed request supplies method, URL and body only; the engine builds the signe
 (realm, profile, scene) from its own state. Do not add a path that hands a scene, the sidecar, or
 the app page anything derived from the key, and do not let scene-supplied metadata into a
 signature.
-
-**The engine never panics or acts for another scene on what a scene host sends.** A frame over
-the size limit, cut short, nested too deep, undecodable, or that does not fit the engine's budget
-for scene host frames (`dcl_deno_ipc::HOST_FRAME_BUDGET_BYTES`, shared by every host), ends that
-host's connection, which the engine handles as a lost sidecar. So does opening more reply channels
-than a host may hold: a channel counts until the engine drops its sender, whatever the host says,
-so engine code that keeps senders drops the closed ones. The bundled host ends an ordinary scene
-that exceeds its own reply-channel limit. If the shared allowance is full, the host defers unseen RPCs
-for up to two seconds. It stores at most 32 RPCs and 1 MiB of encoded requests per scene, and
-1024 RPCs and 8 MiB across ordinary scenes. The system scene has a separate allowance of 64 RPCs
-and 2 MiB, within the same per-scene limits, and priority for the engine's reserved reply
-channels. The engine releases capacity when it acknowledges dropping the sender. The host
-serves queued scenes in turn and preserves each scene's deferred RPC order. Tick updates proceed while
-RPCs wait. If a channel-free call needs room in a full queue, the host can refuse still-unpublished
-calls in that scene's queue to keep the channel-free call in order. On timeout or queue overflow,
-the host reports overload without dispatching the refused call. It discards queued calls whose
-scene unloads or whose caller cancels. A native subscription receipt confirms a successful write
-to the renderer pipe. Trusted system streams report overload when first read.
-A response for a scene the host was not given, a `SystemApi` message from a host running no
-system scene, or IPC data from a host is dropped and counted
-(`dcl_deno_ipc::rejected_host_messages`), with one warning per
-connection. `crates/dcl_deno_ipc/src/engine_ipc_tests.rs`
-plays a scene host against the engine side of the pipe; cover every new `SceneToEngine` message
-there.
 
 **On web, the HUD never touches `localStorage`.** The app page and the sandbox workers share an
 origin with the shell page that holds the key. The first `localStorage` read loads the origin's
@@ -92,6 +71,13 @@ clipboard, anything that touches the host OS or a page) must be excluded from th
 at code level, not merely denied by the permissions table: a config-driven deny is one edit away
 from being an allow. The scene promise still gets answered, with a denial.
 
+**On native, V8 callbacks must never panic, and the stack-trace callback runs no scene code.** Scene
+code reaches the isolate's stack-trace and WebAssembly-result callbacks without any op, and a
+panic there aborts the sidecar. `crates/dcl_deno/src/js/isolate_hooks.rs` replaces deno_core's:
+stack text is built from data properties with bounded strings, so a scene's own
+`Error.prepareStackTrace` is not called, and a compile result is settled without assuming the
+promise is still usable while the scene is terminated.
+
 **On the scene server every hosted scene is a portable.** `reconcile_scene_rooms` (in
 `src/bin/headless.rs`) re-inserts any wanted scene missing from `PortableScenes`, so a
 scene-callable path that adds or removes portables (`spawn`, `kill`, `exit`) refuses in
@@ -113,6 +99,16 @@ granting scene network access. Verify that the dialled addresses are checked, in
 addresses selected after a redirect where the transport follows redirects. Keep link-local
 and metadata addresses blocked. State the scope for each transport and platform in the
 [running guide](running.md).
+
+On web, scene `fetch` uses the sandbox's `createSceneFetch` (`deploy/web/engine/scene_fetch.js`).
+The sandbox removes the browser's `fetch`, `WebTransport`, `FontFace` and `fonts` from the worker
+global's entire prototype chain. The service worker adds a `Content-Security-Policy` to the
+sandbox script's response that allows `eval` and wasm while blocking script, module, worker and
+font loads. Before taking a scene, the sandbox checks that a `data:` module import fails
+(`deploy/web/engine/sandbox_policy.js`). If the check fails, the host waits briefly for the
+service worker to take control and retries once. A sandbox that still lacks policy after the
+retry drops the scene without running it. The HUD shows a notice without blocking the session.
+New sandboxes can start as soon as the current service worker controls the page.
 
 For signed service routing, verify the path the destination actually checks against the real
 proxy rewrite. Reject paths whose interpretation can shift the request to another service

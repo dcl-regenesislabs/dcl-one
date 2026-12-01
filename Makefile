@@ -1,4 +1,4 @@
-.PHONY: check doctor doctor-install doctor-pins figma-key-guard owners bevy-web bevy-headless bevy-avatar-render catalyst-build catalyst-test sites-install sites-build
+.PHONY: check develop windoctor windoctor-install versions-pins figma-key-guard owners bevy-web bevy-headless bevy-avatar-render catalyst-build catalyst-test sites-install sites-build
 
 NODE_CRATES = --workspace --exclude dcl-scene-cli --exclude dcl-scene-authoring --exclude dcl-scene-build --exclude dcl-preview-tunnel --exclude dcl-preview-tunnel-protocol --features catalyst/test-support
 
@@ -9,19 +9,40 @@ check:
 	python3 tooling/ui_standards.py --shared-imports
 	python3 tooling/ui_standards.py --kit-ceiling
 
-# The dependency doctor (tooling/doctor-dcl.sh help): each tool tooling/versions.toml pins, checked on this machine.
-doctor:
-	sh tooling/doctor-dcl.sh check
+# The development environment at the versions tooling/versions.toml pins: on Linux and macOS the
+# Nix development shell (docs/development.md); on Windows, windoctor's check of this machine.
+develop:
+ifeq ($(OS),Windows_NT)
+	$(WINDOCTOR) check
+else
+	nix develop
+endif
 
-# Installs the named dependencies, each after a confirmation: DEPS="a b", or DEPS=all for every
-# missing or broken one. Without DEPS it lists the names and installs nothing; a DEPS exported
-# in the environment is ignored, so only the command line names what to install.
-doctor-install:
-	sh tooling/doctor-dcl.sh install $(if $(filter command line,$(origin DEPS)),$(DEPS))
+# windoctor (tooling/windoctor.ps1 help): on Windows, each tool tooling/versions.toml pins, checked
+# on this machine. Linux and macOS use the Nix development shells (nix develop) instead.
+WINDOCTOR = powershell -NoProfile -ExecutionPolicy Bypass -File tooling/windoctor.ps1
 
-# Fails when a copy of a tool version elsewhere in the tree differs from tooling/versions.toml.
-doctor-pins:
-	sh tooling/doctor-dcl.sh pins
+windoctor:
+ifeq ($(OS),Windows_NT)
+	$(WINDOCTOR) check
+else
+	@echo "windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)" >&2; exit 2
+endif
+
+# Installs the named tools, each after a confirmation: DEPS="a b", or DEPS=all for every missing
+# or broken one. Without DEPS it lists the names and installs nothing; a DEPS exported in the
+# environment is ignored, so only the command line names what to install.
+windoctor-install:
+ifeq ($(OS),Windows_NT)
+	$(WINDOCTOR) install $(if $(filter command line,$(origin DEPS)),$(DEPS))
+else
+	@echo "windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)" >&2; exit 2
+endif
+
+# Fails when a copy of a tool version that tooling/versions-copies.toml lists differs from
+# tooling/versions.toml.
+versions-pins:
+	python3 tooling/versions-pins.py
 
 # Fails when the private Figma file key (FIGMA_FILE_KEY) or a Figma file URL is in the working tree or
 # in origin/main..HEAD. Extra flags through ARGS, e.g. ARGS="--path library/ui/figma/review/review-dist".

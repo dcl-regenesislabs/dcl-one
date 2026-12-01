@@ -1,18 +1,18 @@
 #!/usr/bin/env rust-script
-//! The repository's dependency doctor. It reads the tool versions from `tooling/versions.toml`
-//! alone, checks the machine against them, installs missing tools after a confirmation, and
-//! checks that the copies of those versions elsewhere in the tree agree with the manifest.
+//! windoctor: the repository's dependency doctor for Windows. It reads the tool versions from
+//! `tooling/versions.toml` alone, checks this machine against them and installs missing tools
+//! after a confirmation. Linux and macOS take their tools from the Nix development shells
+//! (`nix develop`, docs/development.md).
 //!
-//! Run it through `tooling/doctor-dcl.sh` (or `tooling/doctor-dcl.ps1`), which installs
-//! rust-script first when it is missing, or with `make doctor`. It uses only the standard
-//! library, so CI compiles it with `rustc` alone.
+//! Run it through `tooling/windoctor.ps1`, which installs rust-script first when it is missing,
+//! or with `make windoctor`. It uses only the standard library, so CI compiles it with `rustc`
+//! alone.
 //!
 //! ```cargo
 //! [package]
 //! edition = "2021"
 //! ```
 
-use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -22,23 +22,22 @@ use std::process::{Command, ExitCode, Stdio};
 const MANIFEST: &str = "tooling/versions.toml";
 
 const HELP: &str = "\
-doctor-dcl: check and install the tools this repository builds and tests with, at the versions
-tooling/versions.toml pins.
+windoctor: check and install, on Windows, the tools this repository builds and tests with, at
+the versions tooling/versions.toml pins. Linux and macOS use the Nix development shells instead
+(nix develop; see docs/development.md).
 
 Usage:
-  tooling/doctor-dcl.sh check [<area>|<tool>]...
-  tooling/doctor-dcl.sh install [<tool>...|all]
-  tooling/doctor-dcl.sh pins
-  tooling/doctor-dcl.sh help
-  (PowerShell: tooling/doctor-dcl.ps1 with the same arguments; under the default execution
-  policy, powershell -ExecutionPolicy Bypass -File tooling/doctor-dcl.ps1 ...)
+  tooling\\windoctor.ps1 check [<area>|<tool>]...
+  tooling\\windoctor.ps1 install [<tool>...|all]
+  tooling\\windoctor.ps1 help
+  (under the default execution policy:
+  powershell -ExecutionPolicy Bypass -File tooling\\windoctor.ps1 ...)
 
-Make targets:
-  make doctor                        check every tool
-  make doctor-install DEPS=\"a b\"     install the named tools
-  make doctor-install DEPS=all       install every missing or broken tool
-  make doctor-install                list the tool names, install nothing
-  make doctor-pins                   check the copies of the pinned versions
+Make targets (Git Bash):
+  make windoctor                        check every tool
+  make windoctor-install DEPS=\"a b\"     install the named tools
+  make windoctor-install DEPS=all       install every missing or broken tool
+  make windoctor-install                list the tool names, install nothing
 
 Commands:
   check     Print each tool's required version, the version found, its status and how to
@@ -47,10 +46,6 @@ Commands:
   install   Install the named tools; `all` installs every missing or broken one; with no
             argument, list the names and install nothing. Each install prints its exact
             command and runs it only after you answer yes.
-  pins      Read every copy of a pinned version that the manifest's [[copies]] list names
-            (workflows, the justfile, build scripts, package.json packageManager,
-            rust-toolchain files, .node-version and .nvmrc) and exit 1 when one differs from
-            the manifest or a listed copy is gone.
   help      This text (also --help, -h).
 
 Status:
@@ -71,23 +66,28 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    if !cfg!(windows) {
+        eprintln!(
+            "windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)"
+        );
+        return ExitCode::from(2);
+    }
     let Some(root) = root else {
-        eprintln!("doctor-dcl: cannot find the repository root; run it from inside the checkout");
+        eprintln!("windoctor: cannot find the repository root; run it from inside the checkout");
         return ExitCode::from(2);
     };
     let manifest = match Manifest::load(&root) {
         Ok(manifest) => manifest,
         Err(error) => {
-            eprintln!("doctor-dcl: {MANIFEST}: {error}");
+            eprintln!("windoctor: {MANIFEST}: {error}");
             return ExitCode::from(2);
         }
     };
     match command {
         "check" => check(&root, &manifest, rest),
         "install" => install(&root, &manifest, rest),
-        "pins" => pins(&root, &manifest),
         other => {
-            eprintln!("doctor-dcl: unknown command `{other}`\n");
+            eprintln!("windoctor: unknown command `{other}`\n");
             eprint!("{HELP}");
             ExitCode::from(2)
         }
@@ -100,7 +100,6 @@ fn main() -> ExitCode {
 struct Manifest {
     areas: Vec<(String, String)>,
     tools: Vec<Tool>,
-    copies: Vec<Copy>,
 }
 
 struct Tool {
@@ -109,48 +108,17 @@ struct Tool {
     version: String,
     rule: Rule,
     probe: Option<String>,
-    probe_windows: Option<String>,
     probe_dir: Option<String>,
     kind: Option<String>,
-    os: Vec<String>,
-    install: BTreeMap<String, String>,
+    install: Option<String>,
     hint: String,
     components: Vec<String>,
     targets: Vec<String>,
-    packages: Vec<String>,
-    modules: Vec<String>,
-}
-
-struct Copy {
-    tools: Vec<String>,
-    files: Vec<String>,
-    exclude: Vec<String>,
-    pattern: String,
-    /// `suffix`: the copy holds the end of the version (`2026-04-15` of `nightly-2026-04-15`).
-    part: Option<String>,
-    /// The character the copy writes between the version's parts instead of '.'.
-    separator: Option<String>,
-    /// Skips the places the leading text appears without a version after it.
-    loose: bool,
-}
-
-impl Copy {
-    /// Whether the copy's `value` writes `version`. Only a tool compared by major version or
-    /// as a minimum may be written shorter (24 for 24.16.0); an exact pin is written whole.
-    fn agrees(&self, value: &str, version: &str, exact: bool) -> bool {
-        let value = match &self.separator {
-            Some(separator) => value.replace(separator.as_str(), "."),
-            None => value.to_string(),
-        };
-        match self.part.as_deref() {
-            // The version after its first '-' or '+', whole.
-            Some("suffix") => version
-                .split_once(['-', '+'])
-                .is_some_and(|(_, suffix)| suffix == value),
-            _ if exact => value == version,
-            _ => agrees(&value, version),
-        }
-    }
+    /// `vswhere`: the Visual Studio component the installation must hold.
+    requires: Option<String>,
+    /// `env-dir`: the variable naming the directory, and the file it must hold.
+    env: Option<String>,
+    file: Option<String>,
 }
 
 /// How a found version is compared with the pin.
@@ -170,7 +138,6 @@ impl Manifest {
         let mut manifest = Manifest {
             areas: vec![],
             tools: vec![],
-            copies: vec![],
         };
         for (header, entries) in parse_toml(&text)? {
             let get = |key: &str| entries.iter().find(|(k, _)| k == key).map(|(_, v)| v);
@@ -191,16 +158,6 @@ impl Manifest {
                         Value::Array(_) => return Err(format!("[areas] {key} must be a string")),
                     }
                 }
-            } else if header == "[copies]" {
-                manifest.copies.push(Copy {
-                    tools: list("tools")?,
-                    files: list("files")?,
-                    exclude: list("exclude")?,
-                    pattern: string("pattern")?.ok_or("a [[copies]] entry has no pattern")?,
-                    part: string("part")?,
-                    separator: string("separator")?,
-                    loose: string("loose")?.is_some_and(|value| value == "true"),
-                });
             } else if let Some(name) = header.strip_prefix("tools.") {
                 let version = string("version")?.ok_or(format!("[{header}] has no version"))?;
                 let rule = match (version.as_str(), string("match")?.as_deref()) {
@@ -212,56 +169,27 @@ impl Manifest {
                         return Err(format!("[{header}] match `{other}` is unknown"))
                     }
                 };
-                let install = entries
-                    .iter()
-                    .filter_map(|(key, value)| match (key.strip_prefix("install."), value) {
-                        (Some(os), Value::String(command)) => {
-                            Some((os.to_string(), command.clone()))
-                        }
-                        _ => None,
-                    })
-                    .collect();
                 manifest.tools.push(Tool {
                     name: name.to_string(),
                     areas: list("areas")?,
                     version,
                     rule,
                     probe: string("probe")?,
-                    probe_windows: string("probe_windows")?,
                     probe_dir: string("probe_dir")?,
                     kind: string("kind")?,
-                    os: list("os")?,
-                    install,
+                    install: string("install")?,
                     hint: string("hint")?.unwrap_or_default(),
                     components: list("components")?,
                     targets: list("targets")?,
-                    packages: list("packages")?,
-                    modules: list("modules")?,
+                    requires: string("requires")?,
+                    env: string("env")?,
+                    file: string("file")?,
                 });
             } else {
                 return Err(format!("unknown table [{header}]"));
             }
         }
-        for copy in &manifest.copies {
-            if let Some(tool) = copy
-                .tools
-                .iter()
-                .find(|name| !manifest.tools.iter().any(|t| &t.name == *name))
-            {
-                return Err(format!(
-                    "a [[copies]] entry names the unknown tool `{tool}`"
-                ));
-            }
-        }
         Ok(manifest)
-    }
-
-    /// The tools this platform needs, in manifest order.
-    fn here(&self) -> Vec<&Tool> {
-        self.tools
-            .iter()
-            .filter(|tool| tool.os.is_empty() || tool.os.iter().any(|os| os == env::consts::OS))
-            .collect()
     }
 
     fn is_area(&self, name: &str) -> bool {
@@ -274,9 +202,8 @@ enum Value {
     Array(Vec<String>),
 }
 
-/// The TOML subset the manifest uses: `[table]` and `[[array]]` headers (an array table's
-/// header is kept as `[name]`), bare or dotted keys, basic and literal strings, booleans (kept
-/// as their text), and arrays of strings that may span lines.
+/// The TOML subset the manifest uses: `[table]` headers, bare or dotted keys, basic and literal
+/// strings, booleans (kept as their text), and arrays of strings that may span lines.
 fn parse_toml(text: &str) -> Result<Vec<Table>, String> {
     let mut tables: Vec<Table> = vec![];
     let mut lines = text.lines().enumerate();
@@ -287,16 +214,10 @@ fn parse_toml(text: &str) -> Result<Vec<Table>, String> {
             continue;
         }
         if line.starts_with('[') {
-            // A header holds nothing after its bracket but a comment, and a [table] is defined
-            // once; only an [[array]] table repeats.
-            let (array, rest) = match line.strip_prefix("[[") {
-                Some(rest) => (true, rest.split_once("]]")),
-                None => (
-                    false,
-                    line.strip_prefix('[').and_then(|rest| rest.split_once(']')),
-                ),
-            };
-            let Some((name, trailing)) = rest else {
+            // A header holds nothing after its bracket but a comment, and is defined once.
+            let Some((name, trailing)) =
+                line.strip_prefix('[').and_then(|rest| rest.split_once(']'))
+            else {
                 return Err(at("unclosed table header".into()));
             };
             let trailing = trailing.trim();
@@ -305,12 +226,11 @@ fn parse_toml(text: &str) -> Result<Vec<Table>, String> {
                     "unexpected `{trailing}` after the table header"
                 )));
             }
-            let name = if array {
-                format!("[{}]", name.trim())
-            } else {
-                name.trim().to_string()
-            };
-            if !array && tables.iter().any(|(existing, _)| *existing == name) {
+            let name = name.trim().to_string();
+            if name.starts_with('[') {
+                return Err(at(format!("array tables are not used here: [{name}]]")));
+            }
+            if tables.iter().any(|(existing, _)| *existing == name) {
                 return Err(at(format!("[{name}] is defined twice")));
             }
             tables.push((name, vec![]));
@@ -495,43 +415,70 @@ impl Tool {
             Some("rustup") => rust_toolchain(self),
             Some("cef") => cef_build(),
             Some("chrome") => chrome(),
-            Some("pkg-config") => pkg_config(&self.modules),
             Some("git-bash") => match git_bash() {
                 Some(path) => version_of(&[&path.to_string_lossy(), "--version"], root),
                 None => Found::Missing,
             },
+            Some("vswhere") => match &self.requires {
+                Some(component) => visual_studio(component),
+                None => Found::Failed("no `requires` in the manifest".into()),
+            },
+            Some("windows-sdk") => windows_sdk(),
+            Some("env-dir") => self.env_dir(root),
+            Some("cargo-target-dir") => cargo_target_dir(root),
             Some(other) => Found::Failed(format!("unknown probe kind `{other}`")),
-            None => {
-                let windows = env::consts::OS == "windows";
-                let probe = self
-                    .probe_windows
-                    .as_ref()
-                    .filter(|_| windows)
-                    .or(self.probe.as_ref());
-                let Some(probe) = probe else {
-                    return Found::Failed("no probe in the manifest".into());
-                };
-                let dir = self
-                    .probe_dir
-                    .as_ref()
-                    .map_or(root.to_path_buf(), |dir| root.join(dir));
-                version_of(&probe.split_whitespace().collect::<Vec<_>>(), &dir)
-            }
+            None => self.run_probe(root),
         }
     }
 
-    /// The install command for this platform, with its placeholders filled. None when there is
-    /// none, or when the CEF directory it would name holds a character a shell reads.
+    fn run_probe(&self, root: &Path) -> Found {
+        let Some(probe) = &self.probe else {
+            return Found::Failed("no probe in the manifest".into());
+        };
+        let dir = self
+            .probe_dir
+            .as_ref()
+            .map_or(root.to_path_buf(), |dir| root.join(dir));
+        version_of(&probe.split_whitespace().collect::<Vec<_>>(), &dir)
+    }
+
+    /// The directory a variable names must hold `file`; the version is the probe's, or
+    /// `present` without one.
+    fn env_dir(&self, root: &Path) -> Found {
+        let (Some(variable), Some(file)) = (&self.env, &self.file) else {
+            return Found::Failed("`env-dir` needs `env` and `file` in the manifest".into());
+        };
+        let Some(dir) = env::var_os(variable).filter(|dir| !dir.is_empty()) else {
+            // On PATH but not named by the variable the build reads.
+            let on_path = self
+                .probe
+                .as_deref()
+                .and_then(|probe| probe.split_whitespace().next())
+                .is_some_and(|name| find_program(name).is_some());
+            return if on_path {
+                Found::Failed(format!("{variable} is not set"))
+            } else {
+                Found::Missing
+            };
+        };
+        if !Path::new(&dir).join(file).is_file() {
+            return Found::Failed(format!("{variable} has no {file}"));
+        }
+        if self.probe.is_some() {
+            self.run_probe(root)
+        } else {
+            Found::Version("present".into())
+        }
+    }
+
+    /// The install command with its placeholders filled. None when there is none, or when the
+    /// CEF directory it would name holds a character cmd.exe reads.
     fn install_command(&self) -> Option<String> {
-        let command = self
-            .install
-            .get(env::consts::OS)
-            .or(self.install.get("any"))?;
+        let command = self.install.as_ref()?;
         let cef_dir = cef_directory()
             .map(|dir| dir.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if command.contains("{cef_dir}") && cef_dir.contains(['"', '\'', '$', '`', '%', '!', '\n'])
-        {
+        if command.contains("{cef_dir}") && cef_dir.contains(['"', '%', '\n']) {
             return None;
         }
         Some(self.fill(command))
@@ -545,7 +492,6 @@ impl Tool {
             .replace("{major}", &major(&self.version).to_string())
             .replace("{components}", &self.components.join(","))
             .replace("{targets}", &self.targets.join(","))
-            .replace("{packages}", &self.packages.join(" "))
             .replace("{cef_dir}", &cef_dir)
     }
 
@@ -558,22 +504,14 @@ impl Tool {
 // ---------------------------------------------------------------------------------------------
 // Commands
 
-/// Inside a Nix development shell the flake supplies the tools, so its versions, not the
-/// manifest's installs, decide what is found.
-fn in_nix_shell() -> bool {
-    env::var_os("IN_NIX_SHELL").is_some()
-}
-
 fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> ExitCode {
-    let here = manifest.here();
-    if in_nix_shell() {
-        println!("Inside a Nix shell: its flake supplies these tools; leave the shell to check this machine's.\n");
-    }
     if let Some(name) = selection
         .iter()
-        .find(|name| !manifest.is_area(name) && !here.iter().any(|t| &t.name == *name))
+        .find(|name| !manifest.is_area(name) && !manifest.tools.iter().any(|t| &t.name == *name))
     {
-        eprintln!("doctor-dcl: `{name}` is neither an area nor a tool here; see `tooling/doctor-dcl.sh help`");
+        eprintln!(
+            "windoctor: `{name}` is neither an area nor a tool; see `tooling\\windoctor.ps1 help`"
+        );
         return ExitCode::from(2);
     }
     let selected = |tool: &Tool| {
@@ -584,8 +522,9 @@ fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> ExitCode {
                     || (manifest.is_area(name) && tool.areas.iter().any(|area| area == "core"))
             })
     };
-    let rows: Vec<[String; 5]> = here
-        .into_iter()
+    let rows: Vec<[String; 5]> = manifest
+        .tools
+        .iter()
         .filter(|tool| selected(tool))
         .map(|tool| {
             let (status, found) = tool.status(root);
@@ -613,40 +552,36 @@ fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         println!(
-            "\n{failing} missing or broken. Install one with `tooling/doctor-dcl.sh install <tool>` \
-             (`make doctor-install DEPS=<tool>`), or all with `install all`."
+            "\n{failing} missing or broken. Install one with `tooling\\windoctor.ps1 install <tool>` \
+             (`make windoctor-install DEPS=<tool>`), or all with `install all`."
         );
         ExitCode::from(1)
     }
 }
 
 fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
-    let here = manifest.here();
+    let tools = &manifest.tools;
     if names.is_empty() {
         println!("Nothing installed. Name the tools to install, or `all` for every missing or broken one:");
-        for tool in &here {
+        for tool in tools {
             println!("  {:<18} {}", tool.name, tool.areas.join(", "));
         }
         return ExitCode::SUCCESS;
     }
-    if in_nix_shell() {
-        eprintln!("doctor-dcl: inside a Nix shell the flake supplies the tools; leave the shell to install on this machine");
-        return ExitCode::from(2);
-    }
     let everything = names.iter().any(|name| name == "all");
     let unknown: Vec<&String> = names
         .iter()
-        .filter(|name| *name != "all" && !here.iter().any(|t| &t.name == *name))
+        .filter(|name| *name != "all" && !tools.iter().any(|t| &t.name == *name))
         .collect();
     if !unknown.is_empty() {
         eprintln!(
-            "doctor-dcl: unknown tool {unknown:?}; `tooling/doctor-dcl.sh install` lists the names"
+            "windoctor: unknown tool {unknown:?}; `tooling\\windoctor.ps1 install` lists the names"
         );
         return ExitCode::from(2);
     }
     let mut failed = false;
-    for tool in here
-        .into_iter()
+    for tool in tools
+        .iter()
         .filter(|tool| everything || names.contains(&tool.name))
     {
         add_cargo_bin_to_path();
@@ -664,10 +599,7 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
             tool.required()
         );
         let Some(command) = tool.install_command() else {
-            println!(
-                "  No install command on this platform. {}",
-                tool.fill(&tool.hint)
-            );
+            println!("  No install command. {}", tool.fill(&tool.hint));
             failed = true;
             continue;
         };
@@ -719,197 +651,11 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
     }
 }
 
-fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
-    let Some(listing) = output(&["git", "ls-files", "-z"], root) else {
-        eprintln!("doctor-dcl: `git ls-files` fails; run pins inside the checkout");
-        return ExitCode::from(2);
-    };
-    let tracked: Vec<&str> = listing
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .collect();
-    let mut problems = vec![];
-    let mut agreeing = 0;
-    for copy in &manifest.copies {
-        let tools: Vec<&Tool> = manifest
-            .tools
-            .iter()
-            .filter(|tool| copy.tools.contains(&tool.name))
-            .collect();
-        let pinned = tools
-            .iter()
-            .map(|tool| tool.version.as_str())
-            .collect::<Vec<_>>()
-            .join(" or ");
-        let pattern = copy.pattern.escape_debug();
-        if !copy.pattern.contains("{version}") {
-            problems.push(format!("the pattern `{pattern}` has no {{version}}"));
-            continue;
-        }
-        let mut found_in: BTreeMap<&str, usize> = BTreeMap::new();
-        for path in tracked.iter().filter(|path| {
-            copy.files.iter().any(|glob| glob_match(glob, path))
-                && !copy.exclude.iter().any(|glob| glob_match(glob, path))
-        }) {
-            let Ok(text) = fs::read_to_string(root.join(path)) else {
-                continue;
-            };
-            let text = text.replace("\r\n", "\n");
-            for (offset, value) in occurrences(&text, &copy.pattern) {
-                if value.is_none() && copy.loose {
-                    continue;
-                }
-                *found_in.entry(path).or_default() += 1;
-                let line = text[..offset].matches('\n').count() + 1;
-                match value {
-                    Some(value)
-                        if tools.iter().any(|tool| {
-                            copy.agrees(
-                                &value,
-                                &tool.version,
-                                matches!(tool.rule, Rule::Exact | Rule::Any),
-                            )
-                        }) =>
-                    {
-                        agreeing += 1
-                    }
-                    Some(value) => {
-                        problems.push(format!(
-                            "{path}:{line}: `{value}`; {MANIFEST} pins {pinned}"
-                        ));
-                    }
-                    None => problems.push(format!(
-                        "{path}:{line}: no version where `{pattern}` expects one"
-                    )),
-                }
-            }
-        }
-        // Each file or glob the entry names has to keep at least one copy.
-        let lost: Vec<&str> = copy
-            .files
-            .iter()
-            .filter(|glob| !found_in.keys().any(|path| glob_match(glob, path)))
-            .map(String::as_str)
-            .collect();
-        if !lost.is_empty() {
-            problems.push(format!(
-                "no copy of {} matches `{pattern}` in {}; update [[copies]] in {MANIFEST}",
-                copy.tools.join(", "),
-                lost.join(", ")
-            ));
-        }
-    }
-    if problems.is_empty() {
-        println!("{agreeing} copies of the pinned versions agree with {MANIFEST}.");
-        ExitCode::SUCCESS
-    } else {
-        for problem in &problems {
-            println!("{problem}");
-        }
-        println!(
-            "\n{} disagree with {MANIFEST}. Change a version in the manifest and every copy together.",
-            problems.len()
-        );
-        ExitCode::from(1)
-    }
-}
-
-/// Each occurrence of the pattern's text before `{version}`, with the version found there, or
-/// None when none fits. A pattern starting with `^` matches only at the start of a line, after
-/// its indentation and an optional YAML list dash. One quote right after the leading text is skipped. With no text after
-/// `{version}`, the version ends at the first character outside letters, digits, '.', '_' and
-/// '-', without a trailing '.', '_' or '-'; otherwise it is the shortest run of those
-/// characters and '+' that the text after follows. With no leading text, the pattern matches
-/// the start of the file only.
-fn occurrences(text: &str, pattern: &str) -> Vec<(usize, Option<String>)> {
-    let (anchored, pattern) = match pattern.strip_prefix('^') {
-        Some(rest) => (true, rest),
-        None => (false, pattern),
-    };
-    let (before, after) = pattern.split_once("{version}").unwrap_or((pattern, ""));
-    let starts: Vec<usize> = if before.is_empty() {
-        vec![0]
-    } else {
-        text.match_indices(before)
-            .filter(|(at, _)| {
-                !anchored
-                    || text[..*at].rsplit('\n').next().is_some_and(|indent| {
-                        let indent = indent.trim_start();
-                        indent.strip_prefix('-').unwrap_or(indent).trim().is_empty()
-                    })
-            })
-            .map(|(at, _)| at + before.len())
-            .collect()
-    };
-    let in_version = |c: char| {
-        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') || (c == '+' && !after.is_empty())
-    };
-    let mut found = vec![];
-    for start in starts {
-        let mut rest = &text[start..];
-        if !before.ends_with(['"', '\'']) {
-            rest = rest.strip_prefix(['"', '\'']).unwrap_or(rest);
-        }
-        let end = rest.find(|c: char| !in_version(c)).unwrap_or(rest.len());
-        let version = if after.is_empty() {
-            Some(rest[..end].trim_end_matches(['.', '_', '-']))
-        } else {
-            (1..=end)
-                .find(|&at| rest.is_char_boundary(at) && rest[at..].starts_with(after))
-                .map(|at| &rest[..at])
-        };
-        found.push((
-            start,
-            version
-                .filter(|version| !version.is_empty())
-                .map(str::to_string),
-        ));
-    }
-    found
-}
-
-/// Equal, or one extends the other by dotted parts (24 and 24.16.0).
-fn agrees(copy: &str, version: &str) -> bool {
-    copy == version
-        || copy.starts_with(&format!("{version}."))
-        || version.starts_with(&format!("{copy}."))
-}
-
-/// `*` matches within a path segment, `**` any number of segments.
-fn glob_match(glob: &str, path: &str) -> bool {
-    fn segments(glob: &[&str], path: &[&str]) -> bool {
-        match (glob.first(), path.first()) {
-            (None, None) => true,
-            (Some(&"**"), _) => {
-                segments(&glob[1..], path) || (!path.is_empty() && segments(glob, &path[1..]))
-            }
-            (Some(pattern), Some(name)) => {
-                wildcard(pattern, name) && segments(&glob[1..], &path[1..])
-            }
-            _ => false,
-        }
-    }
-    fn wildcard(pattern: &str, name: &str) -> bool {
-        match pattern.split_once('*') {
-            None => pattern == name,
-            Some((head, tail)) => {
-                name.starts_with(head)
-                    && (head.len()..=name.len())
-                        .any(|at| name.is_char_boundary(at) && wildcard(tail, &name[at..]))
-            }
-        }
-    }
-    segments(
-        &glob.split('/').collect::<Vec<_>>(),
-        &path.split('/').collect::<Vec<_>>(),
-    )
-}
-
 fn print_areas(manifest: &Manifest) {
     println!("\nAreas ({MANIFEST}):");
-    let here = manifest.here();
     for (area, description) in &manifest.areas {
-        let names: Vec<&str> = here
+        let names: Vec<&str> = manifest
+            .tools
             .iter()
             .filter(|t| t.areas.contains(area))
             .map(|t| t.name.as_str())
@@ -1079,7 +825,7 @@ fn cef_directory() -> Option<PathBuf> {
         let path = PathBuf::from(path);
         return Some(std::path::absolute(&path).unwrap_or(path));
     }
-    home().map(|home| home.join(".local/share/cef"))
+    home().map(|home| home.join(".local").join("share").join("cef"))
 }
 
 fn cef_build() -> Found {
@@ -1104,61 +850,30 @@ fn cef_archive_build(archive: &str) -> Option<&str> {
     name.rsplitn(3, '_').nth(2)
 }
 
-/// Every module through pkg-config, which the -sys crates that link them build with.
-fn pkg_config(modules: &[String]) -> Found {
-    if find_program("pkg-config").is_none() {
-        return Found::Missing;
-    }
-    let missing: Vec<&str> = modules
-        .iter()
-        .filter(|module| output(&["pkg-config", "--exists", module], Path::new(".")).is_none())
-        .map(String::as_str)
-        .collect();
-    if missing.is_empty() {
-        Found::Version(modules.join(" "))
-    } else {
-        Found::Failed(format!("pkg-config finds no {}", missing.join(", ")))
-    }
-}
-
+/// chrome.exe prints no version; its folder holds one directory named after it.
 fn chrome() -> Found {
     let candidates: Vec<PathBuf> = match env::var_os("CHROME_PATH").filter(|path| !path.is_empty())
     {
         Some(path) => vec![PathBuf::from(path)],
-        None => match env::consts::OS {
-            "macos" => vec![PathBuf::from(
-                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-            )],
-            "windows" => ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
-                .iter()
-                .filter_map(env::var_os)
-                .map(|base| PathBuf::from(base).join("Google/Chrome/Application/chrome.exe"))
-                .collect(),
-            _ => ["google-chrome", "google-chrome-stable"]
-                .iter()
-                .filter_map(|name| find_program(name))
-                .collect(),
-        },
+        None => ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+            .iter()
+            .filter_map(env::var_os)
+            .map(|base| PathBuf::from(base).join(r"Google\Chrome\Application\chrome.exe"))
+            .collect(),
     };
     let Some(path) = candidates.into_iter().find(|path| path.is_file()) else {
         return Found::Missing;
     };
-    // chrome.exe prints no version; its folder holds one directory named after it.
-    if env::consts::OS == "windows" {
-        let version = path
-            .parent()
-            .and_then(|dir| fs::read_dir(dir).ok())
-            .and_then(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .find(|name| {
-                        name.starts_with(|c: char| c.is_ascii_digit()) && name.contains('.')
-                    })
-            });
-        return Found::Version(version.unwrap_or_else(|| "present".into()));
-    }
-    version_of(&[&path.to_string_lossy(), "--version"], Path::new("."))
+    let version = path
+        .parent()
+        .and_then(|dir| fs::read_dir(dir).ok())
+        .and_then(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .find(|name| name.starts_with(|c: char| c.is_ascii_digit()) && name.contains('.'))
+        });
+    Found::Version(version.unwrap_or_else(|| "present".into()))
 }
 
 /// Git for Windows' bash: `bash` on a Windows PATH is often WSL's launcher, so it is found
@@ -1167,14 +882,118 @@ fn git_bash() -> Option<PathBuf> {
     let exec_path = output(&["git", "--exec-path"], Path::new("."))?;
     Path::new(exec_path.trim())
         .ancestors()
-        .map(|dir| dir.join("bin/bash.exe"))
+        .map(|dir| dir.join("bin").join("bash.exe"))
         .find(|path| path.is_file())
+}
+
+fn program_files_x86() -> Option<PathBuf> {
+    env::var_os("ProgramFiles(x86)")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The newest Visual Studio installation (Build Tools included) that holds `component`, through
+/// the vswhere.exe the Visual Studio Installer ships.
+fn visual_studio(component: &str) -> Found {
+    let Some(vswhere) = program_files_x86()
+        .map(|dir| dir.join(r"Microsoft Visual Studio\Installer\vswhere.exe"))
+        .filter(|path| path.is_file())
+    else {
+        return Found::Missing;
+    };
+    let vswhere = vswhere.to_string_lossy();
+    let command = [
+        &*vswhere,
+        "-latest",
+        "-products",
+        "*",
+        "-requires",
+        component,
+        "-property",
+        "installationVersion",
+    ];
+    match output(&command, Path::new(".")) {
+        Some(text) if !text.trim().is_empty() => Found::Version(text.trim().to_string()),
+        Some(_) => Found::Missing,
+        None => Found::Failed("vswhere fails".into()),
+    }
+}
+
+/// The newest Windows 10/11 SDK under Windows Kits\10\Include.
+fn windows_sdk() -> Found {
+    let Some(entries) = program_files_x86()
+        .map(|dir| dir.join(r"Windows Kits\10\Include"))
+        .and_then(|dir| fs::read_dir(dir).ok())
+    else {
+        return Found::Missing;
+    };
+    let names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    match newest_sdk(&names) {
+        Some(version) => Found::Version(version.to_string()),
+        None => Found::Missing,
+    }
+}
+
+fn newest_sdk(names: &[String]) -> Option<&str> {
+    names
+        .iter()
+        .filter(|name| name.starts_with("10."))
+        .max_by_key(|name| numbers(name))
+        .map(String::as_str)
+}
+
+/// The Explorer's target directory: CARGO_TARGET_DIR, else its workspace's `target`.
+fn cargo_target_dir(root: &Path) -> Found {
+    let target = env::var_os("CARGO_TARGET_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(r"rendering\bevy-explorer\source\target"));
+    let target = std::path::absolute(&target).unwrap_or(target);
+    let cargo_home = env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".cargo")))
+        .unwrap_or_default();
+    let target = target.to_string_lossy();
+    match target_dir_problem(&target, &cargo_home.to_string_lossy()) {
+        Some(problem) => Found::Failed(problem),
+        None => Found::Version(target.into_owned()),
+    }
+}
+
+/// The longest target directory accepted: LiveKit's libwebrtc headers under it pass the
+/// 260-character path limit past this.
+const TARGET_DIR_LIMIT: usize = 40;
+
+/// Why a target directory breaks the native Windows build, if it does: a long path, a space
+/// (GN-style build scripts), or a drive other than CARGO_HOME's (v8 symlinks across drives).
+fn target_dir_problem(target: &str, cargo_home: &str) -> Option<String> {
+    let drive = |path: &str| {
+        path.split_once(':')
+            .filter(|(letter, _)| letter.len() == 1)
+            .map(|(letter, _)| letter.to_ascii_uppercase())
+    };
+    if target.chars().count() > TARGET_DIR_LIMIT {
+        Some(format!(
+            "{target} is longer than {TARGET_DIR_LIMIT} characters"
+        ))
+    } else if target.contains(' ') {
+        Some(format!("{target} holds a space"))
+    } else if drive(target) != drive(cargo_home) {
+        Some(format!(
+            "{target} is not on CARGO_HOME's drive ({cargo_home})"
+        ))
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Platform helpers
 
-/// The repository root: DCL_ONE_ROOT from the wrappers, else the parent of this script's folder,
+/// The repository root: DCL_ONE_ROOT from the wrapper, else the parent of this script's folder,
 /// else the nearest ancestor of the working directory that holds the manifest.
 fn repository_root() -> Option<PathBuf> {
     let is_root = |dir: &Path| dir.join(MANIFEST).is_file();
@@ -1200,22 +1019,20 @@ fn repository_root() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The platform shell running `command` as written: sh, or cmd.exe, which gets the line
-/// unescaped because it does not read `\"` escapes.
+/// cmd.exe running `command` as written; it gets the line unescaped because it does not read
+/// `\"` escapes.
+#[cfg(windows)]
 fn shell(command: &str) -> Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut shell = Command::new("cmd");
-        shell.arg("/C").raw_arg(command);
-        shell
-    }
-    #[cfg(not(windows))]
-    {
-        let mut shell = Command::new("sh");
-        shell.arg("-c").arg(command);
-        shell
-    }
+    use std::os::windows::process::CommandExt;
+    let mut shell = Command::new("cmd");
+    shell.arg("/C").raw_arg(command);
+    shell
+}
+
+/// main stops before any install off Windows; this keeps the tests building there.
+#[cfg(not(windows))]
+fn shell(_command: &str) -> Command {
+    unreachable!("windoctor installs on Windows only")
 }
 
 /// Puts cargo's bin directory on this process's PATH when it exists, so tools that a rustup or
@@ -1240,35 +1057,25 @@ fn add_cargo_bin_to_path() {
 }
 
 fn home() -> Option<PathBuf> {
-    env::var_os(if env::consts::OS == "windows" {
-        "USERPROFILE"
-    } else {
-        "HOME"
-    })
-    .map(PathBuf::from)
+    env::var_os("USERPROFILE").map(PathBuf::from)
 }
 
-/// A program on PATH, with Windows' executable extensions (pnpm is pnpm.cmd there).
+/// A program on PATH with an executable extension from PATHEXT (pnpm is pnpm.cmd). npm and
+/// corepack put extensionless sh shims beside their .cmd files, and Windows cannot start those.
 fn find_program(name: &str) -> Option<PathBuf> {
-    let extensions: Vec<String> = if env::consts::OS == "windows" {
-        let pathext = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-        // Only the executable extensions: npm and corepack put extensionless sh shims beside
-        // their .cmd files, and Windows cannot start those.
-        let extensions: Vec<String> = pathext
-            .split(';')
-            .filter(|e| !e.is_empty())
-            .map(str::to_ascii_lowercase)
-            .collect();
-        if extensions
-            .iter()
-            .any(|extension| name.to_ascii_lowercase().ends_with(extension.as_str()))
-        {
-            vec![String::new()]
-        } else {
-            extensions
-        }
-    } else {
+    let pathext = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    let extensions: Vec<String> = pathext
+        .split(';')
+        .filter(|e| !e.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let extensions = if extensions
+        .iter()
+        .any(|extension| name.to_ascii_lowercase().ends_with(extension.as_str()))
+    {
         vec![String::new()]
+    } else {
+        extensions
     };
     env::split_paths(&env::var_os("PATH")?).find_map(|dir| {
         extensions
@@ -1300,166 +1107,58 @@ mod tests {
 
     #[test]
     fn parses_the_manifest_subset() {
-        let text = "[areas]\ncore = \"every area\" # trailing\n\n[tools.x]\nversion = '1.2'\ninstall.macos = \"brew install x\"\n\n[[copies]]\nfiles = [\n  \"a/*.yml\", # one\n  'b',\n]\npattern = \"name = \\\"x\\\"\\nversion = {version}\"\n";
+        let text = "[areas]\ncore = \"every area\" # trailing\n\n[tools.x]\nversion = '1.2'\ninstall = \"winget install x\"\nareas = [\n  \"core\", # one\n  'b',\n]\nloose = true\n";
         let tables = parse_toml(text).unwrap();
         let names: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["areas", "tools.x", "[copies]"]);
+        assert_eq!(names, ["areas", "tools.x"]);
         assert!(
-            matches!(&tables[1].1[1], (key, Value::String(v)) if key == "install.macos" && v == "brew install x")
+            matches!(&tables[1].1[1], (key, Value::String(v)) if key == "install" && v == "winget install x")
         );
-        assert!(matches!(&tables[2].1[0].1, Value::Array(files) if files == &["a/*.yml", "b"]));
-        assert!(
-            matches!(&tables[2].1[1].1, Value::String(p) if p == "name = \"x\"\nversion = {version}")
-        );
+        assert!(matches!(&tables[1].1[2].1, Value::Array(areas) if areas == &["core", "b"]));
+        assert!(matches!(&tables[1].1[3].1, Value::String(v) if v == "true"));
         assert!(parse_toml("[t]\nkey = 1\n").is_err());
         assert!(parse_toml("[t]\nkey = 'a'\nkey = 'b'\n").is_err());
         assert!(parse_toml("[t]\n[t]\n").is_err());
         assert!(parse_toml("[t])\n").is_err());
-        assert!(parse_toml("[[c]]\n[[c]] # again\n").is_ok());
-    }
-
-    #[test]
-    fn finds_each_copy_of_a_version() {
-        let found = |text: &str, pattern: &str| {
-            occurrences(text, pattern)
-                .into_iter()
-                .map(|(_, version)| version)
-                .collect::<Vec<_>>()
-        };
-        let some = |version: &str| Some(version.to_string());
-        let workflow = "  # the build's toolchain: shared memory\n  toolchain: 1.99.1\n  toolchain: nightly-2026-04-15\n";
-        assert_eq!(
-            found(workflow, "^toolchain: {version}"),
-            [some("1.99.1"), some("nightly-2026-04-15")]
-        );
-        assert_eq!(
-            found("  toolchain: 1.98.0 # older\n", "^toolchain: {version}"),
-            [some("1.98.0")]
-        );
-        assert_eq!(
-            found("  - toolchain: 1.97.0\n", "^toolchain: {version}"),
-            [some("1.97.0")]
-        );
-        assert!(found("  # toolchain: 1.97.0\n", "^toolchain: {version}").is_empty());
-        assert_eq!(
-            found("  toolchain: '1.97.0'\n", "^toolchain: {version}"),
-            [some("1.97.0")]
-        );
-        assert_eq!(
-            found("python-version: \"3.10\"\n", "python-version: {version}"),
-            [some("3.10")]
-        );
-        assert_eq!(
-            found(
-                "node-version: ${{ matrix.node }}\n",
-                "node-version: {version}"
-            ),
-            [None]
-        );
-        assert_eq!(
-            found(
-                "\"packageManager\": \"pnpm@12.21.0+sha512.abc\"",
-                "\"packageManager\": \"pnpm@{version}"
-            ),
-            [some("12.21.0")]
-        );
-        let cef = "BUILD = '139.0.40+g465474a+chromium-139.0.7258.139'";
-        assert_eq!(
-            found(cef, "BUILD = '{version}'"),
-            [some("139.0.40+g465474a+chromium-139.0.7258.139")]
-        );
-        assert_eq!(found("BUILD = '139.0.40\n", "BUILD = '{version}'"), [None]);
-        assert_eq!(
-            found("need Node 24. Scenes", "need Node {version}"),
-            [some("24")]
-        );
-        assert_eq!(
-            found("need Node 24.9.0. Scenes", "need Node {version}"),
-            [some("24.9.0")]
-        );
-        assert_eq!(
-            found("Python 3.12+, Rust", "Python {version}"),
-            [some("3.12")]
-        );
-        assert_eq!(found("24.16.0\n", "{version}"), [some("24.16.0")]);
-    }
-
-    #[test]
-    fn compares_partial_copies() {
-        let copy = |part: Option<&str>, separator: Option<&str>| Copy {
-            tools: vec![],
-            files: vec![],
-            exclude: vec![],
-            pattern: String::new(),
-            part: part.map(str::to_string),
-            separator: separator.map(str::to_string),
-            loose: false,
-        };
-        assert!(copy(Some("suffix"), None).agrees("2026-04-15", "nightly-2026-04-15", true));
-        assert!(!copy(Some("suffix"), None).agrees("2026-05-01", "nightly-2026-04-15", true));
-        assert!(!copy(Some("suffix"), None).agrees("04-15", "nightly-2026-04-15", true));
-        assert!(!copy(Some("suffix"), None).agrees(
-            "chromium-139.0.7258.139",
-            "139.0.40+g465474a+chromium-139.0.7258.139",
-            true
-        ));
-        assert!(copy(Some("suffix"), None).agrees(
-            "g465474a+chromium-139.0.7258.139",
-            "139.0.40+g465474a+chromium-139.0.7258.139",
-            true
-        ));
-        assert!(copy(None, Some("_")).agrees("0_2_114", "0.2.114", true));
-        assert!(!copy(None, Some("_")).agrees("0_2_113", "0.2.114", true));
-        // An exact pin is written whole; a major or minimum pin may be written shorter.
-        assert!(!copy(None, None).agrees("1.99", "1.99.1", true));
-        assert!(!copy(None, None).agrees("12", "12.21.0", true));
-        assert!(copy(None, None).agrees("24", "24.16.0", false));
+        assert!(parse_toml("[[c]]\n").is_err());
     }
 
     #[test]
     fn compares_versions() {
-        assert!(agrees("24", "24.16.0") && agrees("24.16.0", "24") && agrees("1.99.1", "1.99.1"));
-        assert!(
-            !agrees("22", "24.16.0")
-                && !agrees("1.99", "1.9")
-                && !agrees("nightly-2026-05-01", "nightly-2026-04-15")
-        );
         assert_eq!(numbers("3.14.5"), [3, 14, 5]);
         assert_eq!(major("v24.1.0"), 24);
+        assert_eq!(major("6.0-full_build-www.gyan.dev"), 6);
     }
 
     #[test]
     fn reads_the_cef_build() {
-        let archive = r#"{"type": "minimal", "name": "cef_binary_139.0.40+g465474a+chromium-139.0.7258.139_macosarm64_minimal.tar.bz2"}"#;
+        let archive = r#"{"type": "minimal", "name": "cef_binary_139.0.40+g465474a+chromium-139.0.7258.139_windows64_minimal.tar.bz2"}"#;
         assert_eq!(
             cef_archive_build(archive),
             Some("139.0.40+g465474a+chromium-139.0.7258.139")
         );
         assert_eq!(cef_archive_build("{}"), None);
-        let nix = r#"{"name":"cef_binary_139.0.40+g465474a+chromium-139.0.7258.139_linux64_minimal.tar.bz2","type":"minimal"}"#;
-        assert_eq!(
-            cef_archive_build(nix),
-            Some("139.0.40+g465474a+chromium-139.0.7258.139")
-        );
     }
 
     #[test]
-    fn matches_globs() {
-        assert!(glob_match(
-            ".github/workflows/*.yml",
-            ".github/workflows/structure.yml"
-        ));
-        assert!(!glob_match(
-            ".github/workflows/*.yml",
-            ".github/workflows/x/structure.yml"
-        ));
-        assert!(glob_match("**/package.json", "package.json"));
-        assert!(glob_match("**/package.json", "apps/ui3/package.json"));
-        assert!(glob_match(
-            "**/fixtures/**",
-            "library/ui/figma/test/fixtures/library/package.json"
-        ));
-        assert!(!glob_match("**/Makefile", "apps/Makefile.inc"));
+    fn picks_the_newest_sdk() {
+        let names = ["10.0.19041.0", "10.0.26100.0", "10.0.22621.0", "wdf"].map(String::from);
+        assert_eq!(newest_sdk(&names), Some("10.0.26100.0"));
+        assert_eq!(newest_sdk(&["wdf".to_string()]), None);
+    }
+
+    #[test]
+    fn checks_the_target_dir() {
+        let home = r"C:\cargo-home";
+        assert_eq!(target_dir_problem(r"C:\t", home), None);
+        assert_eq!(target_dir_problem(r"c:\cargo-target", home), None);
+        assert!(target_dir_problem(r"C:\a b", home).is_some());
+        assert!(target_dir_problem(r"D:\t", home).is_some());
+        assert!(target_dir_problem(
+            r"C:\src\dcl-one\rendering\bevy-explorer\source\target",
+            home
+        )
+        .is_some());
     }
 
     #[test]
@@ -1470,5 +1169,27 @@ mod tests {
             .tools
             .iter()
             .all(|tool| tool.areas.iter().all(|area| manifest.is_area(area))));
+        let kinds = [
+            "rustup",
+            "cef",
+            "chrome",
+            "git-bash",
+            "vswhere",
+            "windows-sdk",
+            "env-dir",
+            "cargo-target-dir",
+        ];
+        for tool in &manifest.tools {
+            match tool.kind.as_deref() {
+                Some(kind) => assert!(kinds.contains(&kind), "{}: kind {kind}", tool.name),
+                None => assert!(tool.probe.is_some(), "{} has no probe", tool.name),
+            }
+            if tool.kind.as_deref() == Some("env-dir") {
+                assert!(tool.env.is_some() && tool.file.is_some(), "{}", tool.name);
+            }
+            if tool.kind.as_deref() == Some("vswhere") {
+                assert!(tool.requires.is_some(), "{}", tool.name);
+            }
+        }
     }
 }

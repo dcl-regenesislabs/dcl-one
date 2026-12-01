@@ -1,0 +1,56 @@
+name: windoctor
+# windoctor and its wrapper run only on Windows, so they are built, tested and run there.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tooling/windoctor.rs'
+      - 'tooling/windoctor.ps1'
+      - 'tooling/versions.toml'
+      - '.github/workflows/windoctor.yml'
+  pull_request:
+    paths:
+      - 'tooling/windoctor.rs'
+      - 'tooling/windoctor.ps1'
+      - 'tooling/versions.toml'
+      - '.github/workflows/windoctor.yml'
+permissions:
+  contents: read
+concurrency:
+  group: windoctor-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  windoctor:
+    name: windoctor (windows)
+    runs-on: ${{ vars.RUNNER_WINDOWS || 'windows-2025' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        with:
+          toolchain: 1.99.1
+      - name: Parse the wrapper
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\tooling\windoctor.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }
+      # windoctor uses only the standard library, so rustc alone builds it.
+      - name: Test windoctor
+        shell: pwsh
+        run: |
+          rustc +1.99.1 --edition 2021 --test -o "$env:RUNNER_TEMP\windoctor-tests.exe" tooling/windoctor.rs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\windoctor-tests.exe"
+          exit $LASTEXITCODE
+      # The runner lacks some tools, so the table is the result, not the exit code.
+      - name: Check the runner
+        shell: pwsh
+        run: |
+          rustc +1.99.1 --edition 2021 -o "$env:RUNNER_TEMP\windoctor.exe" tooling/windoctor.rs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\windoctor.exe" help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\windoctor.exe" check
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          exit 0

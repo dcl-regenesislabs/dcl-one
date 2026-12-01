@@ -1,0 +1,277 @@
+# The files that still repeat a version from tooling/versions.toml, one [[copies]] entry per
+# place. tooling/versions-pins.py reads every match of `regex` in the tracked files matching
+# `files` and fails when one disagrees with the manifest, or when a file or glob in `files` holds
+# no match. Moving a consumer onto the manifest removes its entry.
+#
+#   tools      the manifest tools whose version the copy writes; one of them must agree
+#   files      tracked paths: `*` matches within a path segment, `**` across segments
+#   exclude    paths to skip, the same globs
+#   regex      a Python regular expression with a `version` group; the trailing characters
+#              . , ; : ) + _ - are trimmed from what the group captures
+#   part       "suffix": the copy holds the version after its first '-' or '+'
+#   separator  the character the copy writes between the version's parts instead of '.'
+#
+# A copy agrees when it equals the version. For a tool compared by major version or as a minimum
+# (`match` in the manifest), a shorter copy agrees when the version extends it by dotted parts
+# (24 and 24.16.0).
+
+[[copies]]
+tools = ["rust"]
+files = ["services/catalyst/rust-toolchain.toml"]
+regex = 'channel = "(?P<version>[^"]+)"'
+
+[[copies]]
+tools = ["rust", "rust-nightly-wasm"]
+files = [".github/workflows/*.yml"]
+regex = '''(?m)^[ \t]*(?:-[ \t]*)?toolchain:[ \t]*['"]?(?P<version>[^\s'"#]+)'''
+
+[[copies]]
+tools = ["rust"]
+files = [".github/workflows/*.yml"]
+regex = '''(?m)^[ \t]*(?:-[ \t]*)?RUSTUP_TOOLCHAIN:[ \t]*['"]?(?P<version>[^\s'"#]+)'''
+
+[[copies]]
+tools = ["rust"]
+files = [".github/workflows/*.yml"]
+regex = '''cargo \+(?P<version>[^\s'"]+)'''
+
+[[copies]]
+tools = ["rust"]
+files = [".github/workflows/*.yml"]
+regex = '''rustc \+(?P<version>[^\s'"]+)'''
+
+[[copies]]
+tools = ["rust"]
+files = ["apps/bevy-explorer/README.md"]
+regex = 'Native CI uses Rust (?P<version>\S+) '
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/bevy-explorer/source/justfile"]
+regex = 'wasm_toolchain := "(?P<version>[^"]+)"'
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["apps/bevy-explorer/build-web.py"]
+regex = ''''RUSTUP_TOOLCHAIN': '(?P<version>[^']+)\''''
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/avatar-preview/build.sh"]
+regex = 'RUSTUP_TOOLCHAIN=(?P<version>\S+) '
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/bevy-explorer/source/readme.md"]
+regex = 'rustup toolchain install (?P<version>\S+) '
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["apps/bevy-explorer/README.md"]
+regex = 'Web also needs `(?P<version>[^`]+)`'
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/avatar-preview/README.md"]
+regex = '''Explorer's toolchain \(`(?P<version>[^`]+)`\)'''
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/bevy-explorer/docs/guidelines/bevy-fork.md"]
+regex = 'web build pins `(?P<version>[^`]+)`'
+
+[[copies]]
+tools = ["rust"]
+files = ["rendering/bevy-explorer/docs/guidelines/bevy-fork.md"]
+regex = 'The native builds pin (?P<version>[^\s,;]+)'
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/bevy-explorer/source/Cargo.toml"]
+regex = '\(tested with (?P<version>[^)\s]+)\)'
+part = "suffix"
+
+# The Nix development shells.
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["flake.nix"]
+regex = 'rust-bin\.nightly\."(?P<version>[^"]+)"'
+part = "suffix"
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["flake.nix"]
+regex = 'wasm-bindgen-cli_(?P<version>[0-9_]+)'
+separator = "_"
+
+[[copies]]
+tools = ["cef"]
+files = ["infra/packages/bevy-explorer-native.nix"]
+regex = 'cef_binary_\$\{cefVersion\}\+(?P<version>\S+?)_linux64'
+part = "suffix"
+
+[[copies]]
+tools = ["pnpm"]
+files = ["**/package.json"]
+# Test fixtures hold the versions their tests need.
+exclude = ["**/fixtures/**"]
+regex = '"packageManager": "pnpm@(?P<version>[^"+]+)'
+
+[[copies]]
+tools = ["pnpm"]
+files = [
+  ".github/workflows/*.yml",
+  "**/Makefile",
+  "rendering/bevy-explorer/source/justfile",
+  "library/js-sdk-toolchain/scripts/helpers.ts",
+  "rendering/bevy-explorer/docs/guidelines/running.md",
+  "rendering/bevy-explorer/source/readme.md",
+  "rendering/bevy-explorer/source/movement-scene/README.md",
+]
+regex = 'corepack pnpm@(?P<version>[0-9A-Za-z._-]+)'
+
+[[copies]]
+tools = ["pnpm"]
+files = ["apps/bevy-explorer/build-web.py"]
+regex = ''''pnpm@(?P<version>[^']+)\''''
+
+# package-manager-check.py also checks the pin's integrity (PNPM_SHA512) in every project.
+[[copies]]
+tools = ["pnpm"]
+files = ["tooling/package-manager-check.py"]
+regex = '''PNPM_VERSION = '(?P<version>[^']+)\''''
+
+# social-captures.yml runs its captures on another Node release; the follow-up that moves the
+# workflows onto the manifest decides where that version lives.
+[[copies]]
+tools = ["node"]
+files = [".github/workflows/*.yml"]
+exclude = [".github/workflows/social-captures.yml"]
+regex = '''(?m)^[ \t]*(?:-[ \t]*)?node-version:[ \t]*['"]?(?P<version>[^\s'"#]+)'''
+
+[[copies]]
+tools = ["node"]
+files = ["library/js-sdk-toolchain/.node-version", "rendering/bevy-explorer/source/react-web/.nvmrc"]
+regex = '\A(?P<version>\S+)'
+
+# The default Node of the composite actions.
+[[copies]]
+tools = ["node"]
+files = [".github/actions/creator-hub-setup/action.yml"]
+regex = '''Node version\n    required: false\n    default: ['"]?(?P<version>[^\s'"]+)'''
+
+[[copies]]
+tools = ["node"]
+files = [".github/actions/creator-hub-npm-publish/action.yml"]
+regex = '''version to use'\n    required: false\n    default: ['"]?(?P<version>[^\s'"]+)'''
+
+# A minimum Node in package.json engines.
+[[copies]]
+tools = ["node"]
+files = ["apps/bevy-explorer/e2e/package.json", "apps/creator-hub/package.json", "library/js-sdk-toolchain/package.json"]
+regex = '"node": ">=(?P<version>[^"]+)"'
+
+[[copies]]
+tools = ["node"]
+files = ["apps/bevy-explorer/README.md"]
+regex = 'Node (?P<version>[^\s,]+), pnpm'
+
+[[copies]]
+tools = ["node"]
+files = ["README.md"]
+regex = 'Node (?P<version>[0-9.]+)\+'
+
+[[copies]]
+tools = ["node"]
+files = ["rendering/bevy-explorer/docs/guidelines/running.md"]
+regex = 'need Node (?P<version>[0-9A-Za-z._-]+)'
+
+[[copies]]
+tools = ["node"]
+files = ["apps/bevy-explorer/e2e/README.md"]
+regex = 'Needs Node (?P<version>[^\s,]+),'
+
+[[copies]]
+tools = ["python"]
+files = [".github/workflows/*.yml"]
+regex = '''(?m)^[ \t]*(?:-[ \t]*)?python-version:[ \t]*['"]?(?P<version>[^\s'"#]+)'''
+
+[[copies]]
+tools = ["python"]
+files = ["README.md"]
+regex = 'Python (?P<version>[0-9.]+)\+'
+
+[[copies]]
+tools = ["protoc"]
+files = ["apps/bevy-explorer/install-protoc.py"]
+regex = '''VERSION = '(?P<version>[^']+)\''''
+
+[[copies]]
+tools = ["protoc"]
+files = ["apps/bevy-explorer/README.md"]
+regex = '`protoc` (?P<version>[^\s:]+):'
+
+[[copies]]
+tools = ["cef"]
+files = ["apps/bevy-explorer/install-cef.py"]
+regex = '''BUILD = '(?P<version>[^']+)\''''
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["rendering/bevy-explorer/source/Cargo.lock", "rendering/avatar-preview/Cargo.lock"]
+regex = 'name = "wasm-bindgen"\nversion = "(?P<version>[^"]+)"'
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = 'wasm-bindgen/releases/download/(?P<version>[^/]+)/'
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = '/wasm-bindgen-(?P<version>[0-9][0-9.]*)-x86_64'
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = ''''wasm-bindgen-(?P<version>[0-9][0-9.]*)-x86_64'''
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = ''''wasm-bindgen': \(\n        '(?P<version>[^']+)\''''
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = ''''wasm-bindgen-test-runner': \(\n        '(?P<version>[^']+)\''''
+
+[[copies]]
+tools = ["wasm-opt"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = 'binaryen/releases/download/version_(?P<version>[^/]+)/'
+
+[[copies]]
+tools = ["wasm-opt"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = 'binaryen-version_(?P<version>[0-9]+)-x86_64'
+
+[[copies]]
+tools = ["wasm-opt"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = 'binaryen-version_(?P<version>[0-9]+)/bin'
+
+[[copies]]
+tools = ["wasm-opt"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+regex = ''''wasm-opt': \(\n        '(?P<version>[^']+)\''''
+
+[[copies]]
+tools = ["ffmpeg"]
+files = ["rendering/bevy-explorer/source/readme.md"]
+regex = 'codexffmpeg/releases/download/(?P<version>[^/]+)/'
+
+[[copies]]
+tools = ["ffmpeg"]
+files = ["rendering/bevy-explorer/source/readme.md"]
+regex = 'ffmpeg-(?P<version>[0-9.]+)-full_build-shared'

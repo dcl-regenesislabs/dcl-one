@@ -62,8 +62,9 @@ sessions in `apps/creator-hub/`.
 ## Build
 
 Needs Python 3.12+, Rust per `services/catalyst/rust-toolchain.toml`, Node 24+
-and pnpm, at the versions in [`tooling/versions.toml`](tooling/versions.toml); `make doctor`
-checks each area's tools against it and `make doctor-install DEPS=<name>` installs one.
+and pnpm, at the versions in [`tooling/versions.toml`](tooling/versions.toml). On Linux and
+macOS, `nix develop` provides them ([development](docs/development.md)); on Windows, `make windoctor`
+checks each area's tools against the manifest and `make windoctor-install DEPS=<name>` installs one.
 Images build with Nix (`nix build .#image-apis`, `.#image-sites`, `.#image-gateway`; see
 [images](infra/containers/README.md)).
 

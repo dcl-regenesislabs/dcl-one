@@ -35,21 +35,12 @@ jobs:
         run: python3 tooling/proto-source-check.py
       - name: Validate that JavaScript projects install with pnpm
         run: python3 tooling/package-manager-check.py
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+      - name: Test the tool version copies check
         if: success() || failure()
-        with:
-          toolchain: 1.99.1
-      # The doctor uses only the standard library, so rustc alone builds it.
-      - name: Test the dependency doctor
-        if: success() || failure()
-        run: |
-          rustc +1.99.1 --edition 2021 --test -o "$RUNNER_TEMP/doctor-dcl-tests" tooling/doctor-dcl.rs
-          "$RUNNER_TEMP/doctor-dcl-tests"
+        run: python3 -m unittest discover -s tooling/tests -p test_versions_pins.py
       - name: Check the tool version copies against tooling/versions.toml
         if: success() || failure()
-        run: |
-          rustc +1.99.1 --edition 2021 -o "$RUNNER_TEMP/doctor-dcl" tooling/doctor-dcl.rs
-          "$RUNNER_TEMP/doctor-dcl" pins
+        run: python3 tooling/versions-pins.py
       - name: Validate backend module layers
         if: success() || failure()
         run: bash services/catalyst/scripts/check-module-dag.sh

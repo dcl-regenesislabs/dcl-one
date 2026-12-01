@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { authApiClient } from "./auth-api-client";
+import { authApiClient, isAlreadyAnswered } from "./auth-api-client";
 
 const REQUEST = "123e4567-e89b-42d3-a456-426614174000";
 const OUTCOME = { sender: "0x1234567890abcdef1234567890abcdef12345678", result: `0x${"cd".repeat(32)}` };
@@ -46,5 +46,43 @@ describe("an outcome posted to the auth API", () => {
     expect(response.bodyUsed).toBe(true);
     answer(503, JSON.stringify({ error: "unavailable" }), true);
     expect(await authApiClient("/auth-api").deliverOutcome(REQUEST, OUTCOME)).toBe(false);
+  });
+});
+
+describe("an outcome the auth API doesn't answer in time", () => {
+  it("is given up on when it is a delivery, and its request stops, so a retry doesn't run alongside it", async () => {
+    let signal: AbortSignal | null | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            signal = init?.signal;
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+          }),
+      ),
+    );
+    const client = authApiClient("/auth-api", { timeoutMs: 20 });
+    expect(await client.deliverOutcome(REQUEST, OUTCOME)).toBe(false);
+    expect(signal?.aborted).toBe(true);
+    // A report nothing retries is waited for no longer, but its post goes on, so a slow one can still land.
+    expect(await client.reportOutcome(REQUEST, OUTCOME)).toBeNull();
+    expect(signal).toBeUndefined();
+  });
+});
+
+describe("the request's validation lookup", () => {
+  it("lets go of the body of a refusal it doesn't read", async () => {
+    const { cancelled } = answer(503, JSON.stringify({ error: "unavailable" }));
+    expect(await authApiClient("/auth-api").validationRequirement(REQUEST)).toBeNull();
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalled());
+  });
+});
+
+describe("isAlreadyAnswered", () => {
+  it("reads the auth API's two ways of saying a request has an answer, and nothing else", () => {
+    expect(isAlreadyAnswered(`Request with id "${REQUEST}" already has a response`)).toBe(true);
+    expect(isAlreadyAnswered(`Request with id "${REQUEST}" has already been fulfilled`)).toBe(true);
+    for (const other of ["unavailable", "", null, undefined, 400]) expect(isAlreadyAnswered(other)).toBe(false);
   });
 });

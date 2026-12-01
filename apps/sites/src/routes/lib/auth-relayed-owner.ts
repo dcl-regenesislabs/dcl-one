@@ -45,7 +45,7 @@ export type SubmissionOwner = {
 export type Deliver = (sender: string, outcome: SubmissionOutcome) => Promise<boolean>;
 
 /** How long the owner waits before each further attempt once no page shows it. */
-export const OWNER_RETRY_DELAYS_MS: readonly number[] = [2_000, 8_000];
+const OWNER_RETRY_DELAYS_MS: readonly number[] = [2_000, 8_000];
 
 const owners = new Map<string, { owner: SubmissionOwner; end: () => void }>();
 

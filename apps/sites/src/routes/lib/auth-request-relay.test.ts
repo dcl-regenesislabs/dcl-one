@@ -257,6 +257,31 @@ describe("relayReviewedCall", () => {
     expect((error.cause as Error).name).toBe("TimeoutError");
   });
 
+  it("reads a hash the relayer starts answering just before its deadline, though the body arrives after it", async () => {
+    // Real `fetch` ties the body to the request's signal: aborting it errors the body that is still arriving.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        await new Promise((done) => setTimeout(done, 15));
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+            setTimeout(() => {
+              controller.enqueue(new TextEncoder().encode(JSON.stringify({ ok: true, txHash: TX_HASH })));
+              controller.close();
+            }, 45);
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+    const provider = { request: vi.fn(async () => SIGNATURE) };
+    // The headers come at 15 ms, inside the 30 ms deadline; the body finishes at 60 ms, past it.
+    expect(await relayReviewedCall(await tipRoute(), SENDER, { provider, rpc: chain(), beforeSign: () => {}, postTimeoutMs: 30 })).toBe(
+      TX_HASH,
+    );
+  });
+
   // The node's own answers (catalyst/shop's `POST /transactions`): only `not_sent: true` says nothing went out. The same
   // `expectation_failed` code answers a relayer that created no transaction and one that broadcast it.
   it("takes only the relayer's explicit not_sent as certain that nothing went out, and keeps its code either way", async () => {

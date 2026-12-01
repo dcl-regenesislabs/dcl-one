@@ -1,10 +1,13 @@
 // Test fixtures: a credits purchase as the Explorer builds one, a `useCredits` MetaTransaction spending one credit on one
 // marketplace trade (or a store buy), with every part overridable to build the shapes the screen must not stand in for.
 import { encodeFunctionData } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 
 import { CREDITS_MANAGER_ABI, MARKETPLACE_ACCEPT_ABI, STORE_BUY_ABI } from "./auth-credits-abis";
 
-export const BUYER = "0x1234567890abcdef1234567890abcdef12345678";
+/** The buyer's wallet: a throwaway test key, so a phone wallet in a test can sign as the buyer. */
+export const BUYER_WALLET = privateKeyToAccount(`0x${"ab".repeat(32)}`);
+export const BUYER = BUYER_WALLET.address.toLowerCase();
 export const SELLER = "0x00000000000000000000000000000000005e11e7";
 export const COLLECTION = "0x00000000000000000000000000000000000c011e";
 export const POLYGON_MANA = "0xa1c57f48f0deb89f569dfbe6e2b7f46d33606fd4";

@@ -10,6 +10,7 @@ import {
   AMOY_MANA,
   AMOY_MARKETPLACE_V3,
   BUYER,
+  BUYER_WALLET,
   COLLECTION,
   CREDIT_SALT,
   creditsCall,
@@ -41,7 +42,11 @@ vi.mock("@walletconnect/sign-client", () => ({ default: { init: sdk.init } }));
 import AuthRequestRoute from "./auth.requests.$id";
 
 const REQUEST_ID = "123e4567-e89b-42d3-a456-426614174000";
-const SIGNATURE = `0x${"ab".repeat(64)}1b`;
+/** The buyer's phone wallet signs the typed data it is asked for. */
+async function buyerSigns({ request }: { request: { params: [string, string] } }): Promise<string> {
+  const typedData = JSON.parse(request.params[1]) as Parameters<typeof BUYER_WALLET.signTypedData>[0];
+  return BUYER_WALLET.signTypedData(typedData);
+}
 const URI = `wc:${"a".repeat(64)}@2?relay-protocol=irn&symKey=${"b".repeat(64)}`;
 const TRUE_WORD = `0x${"0".repeat(63)}1`;
 const FALSE_WORD = `0x${"0".repeat(64)}`;
@@ -166,7 +171,7 @@ beforeEach(() => {
   window.__DCL_PUBLIC__ = { walletConnectProjectId: "test-project" };
   sdk.init.mockResolvedValue(sdk);
   sdk.disconnect.mockResolvedValue(undefined);
-  sdk.request.mockResolvedValue(SIGNATURE);
+  sdk.request.mockImplementation(buyerSigns);
   let settle!: (session: unknown) => void;
   const approval = new Promise((resolve) => (settle = resolve));
   approve = (chain) => settle({ topic: "session-topic", namespaces: { eip155: { accounts: [`${chain}:${BUYER}`] } } });
@@ -189,11 +194,12 @@ async function phoneSigns(network: Network, calls: Call[]) {
     requiredNamespaces: { eip155: { chains: [chain], methods: ["eth_signTypedData_v4"], events: [] } },
   });
   approve(chain);
-  await waitFor(() => expect(calls.find((c) => c.url.endsWith("/outcome"))?.body).toEqual({ sender: BUYER, result: SIGNATURE }));
+  await waitFor(() => expect(calls.some((c) => c.url.endsWith("/outcome"))).toBe(true));
   expect(sdk.request).toHaveBeenCalledTimes(1);
   const [{ topic, chainId, request }] = sdk.request.mock.calls[0] as [
     { topic: string; chainId: string; request: { method: string; params: [string, string] } },
   ];
+  expect(calls.find((c) => c.url.endsWith("/outcome"))?.body).toEqual({ sender: BUYER, result: await buyerSigns({ request }) });
   expect({ topic, chainId, method: request.method, from: request.params[0] }).toEqual({
     topic: "session-topic",
     chainId: chain,

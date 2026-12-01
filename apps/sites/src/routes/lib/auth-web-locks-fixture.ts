@@ -44,7 +44,8 @@ export function installFakeLocks(): FakeLocks {
             },
           );
       };
-      if (!held.has(name)) {
+      // As in the Web Locks API, a lock is granted at once only when it is free and no request is queued for it.
+      if (!held.has(name) && !queues.get(name)?.length) {
         run();
         return;
       }

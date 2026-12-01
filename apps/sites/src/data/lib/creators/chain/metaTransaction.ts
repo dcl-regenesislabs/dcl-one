@@ -109,11 +109,15 @@ function functionDataCall(account: string, signature: string, calldata: string):
   ].join('')
 }
 
+/** How long the relayer's answer has to finish arriving once its headers have, past the post's own deadline. */
+export const RELAY_BODY_TIMEOUT_MS = 15_000
+
 /**
  * Has `account` sign `calldata` as a meta-transaction on `contract` and hands it to the relayer at `serverURL`,
  * which pays the gas. Resolves with the relayed transaction's hash; every failure is a `MetaTransactionError`.
  * `postTimeoutMs` bounds the relayer's answer, from the moment the signed call is posted: past it the outcome is
- * unknown (`indeterminate`), as for any other answer that never came.
+ * unknown (`indeterminate`), as for any other answer that never came. Once the answer has come, reading its body gets
+ * `bodyTimeoutMs` of its own, so a hash that arrives just before the deadline isn't lost while it is read.
  */
 export async function sendMetaTransaction(
   wallet: MetaTransactionWallet,
@@ -122,7 +126,7 @@ export async function sendMetaTransaction(
   calldata: string,
   contract: ContractData,
   serverURL: string,
-  { postTimeoutMs }: { postTimeoutMs?: number } = {}
+  { postTimeoutMs, bodyTimeoutMs = RELAY_BODY_TIMEOUT_MS }: { postTimeoutMs?: number; bodyTimeoutMs?: number } = {}
 ): Promise<string> {
   if (!contract.address.trim()) {
     throw new MetaTransactionError(
@@ -166,14 +170,27 @@ export async function sendMetaTransaction(
     const signature = await wallet.signTypedData(account, JSON.stringify(typedData))
     const txData = (functionData ? functionDataCall : functionSignatureCall)(account, signature, calldata)
     posted = true
-    const response = await fetch(`${serverURL}/transactions`, {
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ transactionData: { from: account, params: [contract.address, txData] } }),
-      method: 'POST',
-      ...(postTimeoutMs !== undefined ? { signal: AbortSignal.timeout(postTimeoutMs) } : {})
-    })
-    // Null when the relayer's answer is not JSON.
-    const body = (await response.json().catch(() => null)) as {
+    const controller = postTimeoutMs !== undefined ? new AbortController() : null
+    const timeoutAfter = (ms: number) =>
+      setTimeout(() => controller?.abort(new DOMException("The relayer didn't answer in time.", 'TimeoutError')), ms)
+    let deadline = postTimeoutMs !== undefined ? timeoutAfter(postTimeoutMs) : undefined
+    let response: Response
+    try {
+      response = await fetch(`${serverURL}/transactions`, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transactionData: { from: account, params: [contract.address, txData] } }),
+        method: 'POST',
+        ...(controller ? { signal: controller.signal } : {})
+      })
+    } finally {
+      clearTimeout(deadline)
+    }
+    if (controller) deadline = timeoutAfter(bodyTimeoutMs)
+    // Null when the relayer's answer is not JSON, or doesn't finish arriving in time.
+    const body = (await response
+      .json()
+      .catch(() => null)
+      .finally(() => clearTimeout(deadline))) as {
       ok?: boolean
       message?: string
       code?: string

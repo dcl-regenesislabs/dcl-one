@@ -17,6 +17,11 @@ import type { OutcomeError } from "./auth-request-recovery";
 
 const PREFIX = "dcl:auth:relayed-call:v1:";
 const LOCK_PREFIX = "dcl-auth-relay:";
+/**
+ * Where canAnswerRelayedRequests tries a claim record: outside PREFIX, so no page reads it as a request's, and exactly as
+ * long, so the probe takes the room the request's own record would.
+ */
+const PROBE_PREFIX = "dcl:auth:relayed-prob:v1:";
 /** How long a record lasts when the request's own expiry can't be read. */
 const FALLBACK_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
@@ -229,21 +234,25 @@ async function claimUnderLock(
  *   posted;
  * - `expired` when the request has expired (a wallet that answered after it did): nothing is recorded or posted;
  * - `unavailable` when this browser has no Web Locks or can't store the claim record: nothing is posted.
+ * A lock held by a page that recorded nothing (one reading the record, or a claim on its way out) is waited for, up to
+ * `waitMs`, rather than dropping a signature the reader just gave; past that it is `taken`.
  */
 export async function claimRelayedSubmission(
   requestId: string,
   sender: string,
   expiresAt: number,
+  waitMs: number = CLAIM_LOCK_WAIT_MS,
 ): Promise<SubmissionClaim | "taken" | "expired" | "unavailable"> {
   const locks = lockManager();
   if (!locks) return "unavailable";
-  const claim = await claimUnderLock(locks, requestId, sender, expiresAt, { refuseExpired: true });
+  let claim = await claimUnderLock(locks, requestId, sender, expiresAt, { refuseExpired: true });
+  if (claim === "busy") claim = await claimUnderLock(locks, requestId, sender, expiresAt, { refuseExpired: true, waitMs });
   if (claim === "unrecorded") return "unavailable";
   return claim === "busy" ? "taken" : claim;
 }
 
-/** How long a page answering waits for the lock when the page holding it recorded nothing. */
-export const ANSWER_LOCK_WAIT_MS = 5_000;
+/** How long a claim waits for the request's lock when the page holding it recorded nothing. */
+export const CLAIM_LOCK_WAIT_MS = 5_000;
 
 /**
  * Claims `requestId` for an answer of `sender`'s that sends nothing through the relayer (a denial, a wallet's refusal, a
@@ -262,7 +271,7 @@ export async function claimRelayedAnswer(
   requestId: string,
   sender: string,
   expiresAt: number,
-  waitMs: number = ANSWER_LOCK_WAIT_MS,
+  waitMs: number = CLAIM_LOCK_WAIT_MS,
 ): Promise<SubmissionClaim | "taken" | "unrecorded"> {
   const locks = lockManager();
   if (!locks) return "unrecorded";
@@ -273,9 +282,28 @@ export async function claimRelayedAnswer(
   return waited === "expired" ? "unrecorded" : waited;
 }
 
-/** Whether this browser can coordinate a relayed request's answer across its tabs at all (it has Web Locks). */
-export function canAnswerRelayedRequests(): boolean {
-  return lockManager() !== null;
+/**
+ * Whether this browser can answer `requestId`, a relayed request, at all, checked before any wallet is asked: it has Web
+ * Locks, which keep the answer to one tab, and its storage takes the request's claim record for `sender` and the
+ * request's expiry. The records of expired requests are dropped first, as the claim itself does, and the probe is a key
+ * and value of the claim record's size, written beside it and removed at once. Neither guarantees the claim later
+ * succeeds (that is checked under the lock); both rule out asking for a signature that couldn't be sent.
+ */
+export function canAnswerRelayedRequests(requestId: string, sender: string, expiresAt: number): boolean {
+  if (!lockManager()) return false;
+  const now = Date.now();
+  pruneExpired(now);
+  const probe: RelayedSubmission = { sender, outcome: null, ending: null, delivered: false, expiresAt: lifetime(expiresAt, now) };
+  const probeKey = `${PROBE_PREFIX}${requestId}`;
+  try {
+    const value = JSON.stringify(probe);
+    localStorage.setItem(probeKey, value);
+    const stored = localStorage.getItem(probeKey) === value;
+    localStorage.removeItem(probeKey);
+    return stored;
+  } catch {
+    return false;
+  }
 }
 
 /**

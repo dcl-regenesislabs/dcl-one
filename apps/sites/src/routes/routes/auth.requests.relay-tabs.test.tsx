@@ -18,14 +18,19 @@ vi.hoisted(() => {
   Object.assign(window, { __vite_plugin_react_preamble_installed__: true });
 });
 
-// A page waits three minutes for another tab's submission: a test that holds a page past that wait shortens it.
-const submitterWait = vi.hoisted(() => ({ ms: null as number | null }));
+// A page waits three minutes for another tab's submission, and a claim five seconds for a lock held without a record: a
+// test that holds a page past either wait shortens it.
+const submitterWait = vi.hoisted(() => ({ ms: null as number | null, claimMs: null as number | null }));
 vi.mock("../lib/auth-relayed-submissions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/auth-relayed-submissions")>();
   return {
     ...actual,
     awaitRelayedSubmission: (requestId: string, waitMs: number, orphaned: SubmissionOutcome) =>
       actual.awaitRelayedSubmission(requestId, submitterWait.ms ?? waitMs, orphaned),
+    claimRelayedSubmission: (requestId: string, sender: string, expiresAt: number) =>
+      actual.claimRelayedSubmission(requestId, sender, expiresAt, submitterWait.claimMs ?? actual.CLAIM_LOCK_WAIT_MS),
+    claimRelayedAnswer: (requestId: string, sender: string, expiresAt: number) =>
+      actual.claimRelayedAnswer(requestId, sender, expiresAt, submitterWait.claimMs ?? actual.CLAIM_LOCK_WAIT_MS),
   };
 });
 
@@ -40,6 +45,19 @@ vi.mock("../lib/auth-relayed-owner", async (importOriginal) => {
     submissionOwner: (requestId: string) => (documents.shared ? actual.submissionOwner(requestId) : null),
     ownSubmission: (...[requestId, claim, sender, deliver]: Parameters<typeof actual.ownSubmission>) =>
       actual.ownSubmission(requestId, claim, sender, deliver, documents.retryDelaysMs),
+  };
+});
+
+// The site's session, which a test can make unreadable from a given moment.
+const session = vi.hoisted(() => ({ unreadable: false }));
+vi.mock("@/data/lib/auth/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/lib/auth/session")>();
+  return {
+    ...actual,
+    getIdentity: () => {
+      if (session.unreadable) throw new Error("The session can't be read.");
+      return actual.getIdentity();
+    },
   };
 });
 
@@ -74,6 +92,8 @@ function node() {
   let status: "pending" | "signed" | "fulfilled" = "pending";
   let accepted: unknown = null;
   let outcomeDown = false;
+  let failedLookups = 0;
+  let outcomeGate: Promise<void> | null = null;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -84,11 +104,16 @@ function node() {
         new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
       const fulfilled = () => json({ error: `Request with id "${REQUEST_ID}" has already been fulfilled` }, 410);
       if (url.endsWith(`/v2/requests/${REQUEST_ID}`)) {
+        if (failedLookups > 0) {
+          failedLookups -= 1;
+          return json({ error: "The sign-in server is restarting." }, 503);
+        }
         if (status === "fulfilled") return fulfilled();
         return json({ expiration: new Date(Date.now() + 120_000).toISOString(), code: 7, sender: ACCOUNT, ...tipRequest });
       }
       if (url.endsWith("/validation")) return json({ requiresValidation: false });
       if (url.endsWith("/outcome")) {
+        if (outcomeGate) await outcomeGate;
         if (outcomeDown) return json({ error: "unavailable" }, 503);
         if (status === "fulfilled") return fulfilled();
         if (status === "signed") return json({ error: `Request with id "${REQUEST_ID}" already has a response` }, 400);
@@ -119,6 +144,19 @@ function node() {
     /** Another device answered the request, and the app read that answer. */
     answerElsewhere: () => {
       status = "fulfilled";
+    },
+    /** Outcome posts wait until the returned function is called. */
+    holdOutcomes: () => {
+      let open!: () => void;
+      outcomeGate = new Promise<void>((done) => (open = done));
+      return () => {
+        outcomeGate = null;
+        open();
+      };
+    },
+    /** The next `count` lookups of the request fail (503). */
+    failLookups: (count = 1) => {
+      failedLookups = count;
     },
     /** The auth API refuses outcomes (503) while down. */
     setOutcomeDown: (down: boolean) => {
@@ -202,7 +240,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  session.unreadable = false;
   submitterWait.ms = null;
+  submitterWait.claimMs = null;
   documents.shared = false;
   locks.uninstall();
   cleanup();
@@ -625,6 +665,98 @@ describe("a relayed tip declined in storage that holds a claim but not the answe
     expect(relay.relayPosts()).toHaveLength(0);
     expect(relay.outcomes()).toHaveLength(0);
     expect(locks.isHeld(LOCK)).toBe(false);
+  });
+});
+
+describe("a relayed tip whose request can't be looked up again right before the signature", () => {
+  it("asks for no signature, says why, and goes back to the request", async () => {
+    const relay = node();
+    const wallet = browserWallet();
+    const page = openPage();
+    await page.findByRole("button", { name: "Confirm & send" });
+    relay.failLookups();
+    await confirm(page);
+    expect(await page.findByText("The sign-in server is restarting.")).toBeTruthy();
+    expect(page.getByRole("button", { name: "Confirm & send" })).toBeTruthy();
+    expect(wallet.signatures()).toBe(0);
+    expect(relay.relayPosts()).toHaveLength(0);
+    expect(relay.outcomes()).toHaveLength(0);
+  });
+});
+
+describe("a relayed tip whose lock another page holds without recording anything", () => {
+  it("is relayed once that page lets go within the wait, rather than dropping the signature", async () => {
+    const relay = node();
+    const wallet = browserWallet();
+    const page = openPage();
+    await confirm(page);
+    await waitFor(() => expect(wallet.signatures()).toBe(1));
+    // A page reading the record holds the lock just as the signature comes in.
+    const letGo = locks.hold(LOCK);
+    wallet.sign();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(relay.relayPosts()).toHaveLength(0);
+    letGo();
+    await waitFor(() => expect(relay.relayPosts()).toHaveLength(1));
+    relay.sendHash();
+    expect(await page.findByText(/tip sent to/)).toBeTruthy();
+    await waitFor(() => expect(relay.accepted()).toEqual({ sender: ACCOUNT, result: TX_HASH }));
+  });
+
+  it("says the signature wasn't sent, and sends nothing, when that page holds on past the wait", async () => {
+    submitterWait.claimMs = 50;
+    const relay = node();
+    const wallet = browserWallet();
+    const page = openPage();
+    await confirm(page);
+    await waitFor(() => expect(wallet.signatures()).toBe(1));
+    const letGo = locks.hold(LOCK);
+    wallet.sign();
+    expect(await page.findByText(/your signature wasn't sent and nothing went out/)).toBeTruthy();
+    expect(page.getByRole("button", { name: "Confirm & send" })).toBeTruthy();
+    expect(relay.relayPosts()).toHaveLength(0);
+    expect(relay.outcomes()).toHaveLength(0);
+    expect(localStorage.getItem(RECORD_KEY)).toBeNull();
+    letGo();
+  });
+
+  it("says a decline wasn't sent, and sends nothing, when that page holds on past the wait", async () => {
+    submitterWait.claimMs = 50;
+    const relay = node();
+    browserWallet();
+    const page = openPage();
+    await page.findByRole("button", { name: "Cancel" });
+    const letGo = locks.hold(LOCK);
+    fireEvent.click(page.getByRole("button", { name: "Cancel" }));
+    expect(await page.findByText(/your answer wasn't sent/)).toBeTruthy();
+    expect(page.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(relay.outcomes()).toHaveLength(0);
+    expect(localStorage.getItem(RECORD_KEY)).toBeNull();
+    letGo();
+  });
+});
+
+describe("a relayed tip whose hash comes back to a page that then fails", () => {
+  it("still records and delivers the hash, and lets go of the lock", async () => {
+    const relay = node();
+    const wallet = browserWallet();
+    const page = openPage();
+    await confirm(page);
+    await waitFor(() => expect(wallet.signatures()).toBe(1));
+    wallet.sign();
+    await waitFor(() => expect(relay.relayPosts()).toHaveLength(1));
+    // Something the page reads after the relayer answers throws (here, the site's session, read for the tip notice).
+    session.unreadable = true;
+    const answer = relay.holdOutcomes();
+    relay.sendHash();
+    await waitFor(() => expect(relay.outcomes()).toHaveLength(1));
+    // While the owner is still telling the app, the page offers no retry of its own.
+    await new Promise((done) => setTimeout(done, 50));
+    expect(page.queryByRole("button", { name: "Tell the app again" })).toBeNull();
+    answer();
+    await waitFor(() => expect(relay.accepted()).toEqual({ sender: ACCOUNT, result: TX_HASH }));
+    await waitFor(() => expect(locks.isHeld(LOCK)).toBe(false));
+    expect(JSON.parse(localStorage.getItem(RECORD_KEY) ?? "null")).toMatchObject({ outcome: { result: TX_HASH }, delivered: true });
   });
 });
 

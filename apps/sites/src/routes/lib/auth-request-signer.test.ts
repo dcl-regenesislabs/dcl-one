@@ -1,4 +1,5 @@
-import { stringToHex } from "viem";
+import { concat, encodeAbiParameters, keccak256, stringToHex, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AuthIdentity } from "@/data/lib/auth/types";
@@ -11,11 +12,16 @@ import {
   readableMessageText,
   inAppRequestProvider,
   inAppTypedData,
+  isWalletConnectMethod,
   magicRequestProvider,
+  pairsPhoneWallet,
+  PhoneWalletDidNotSign,
+  SignedByAnotherAccount,
   UNSUPPORTED_METHOD,
   type SessionFacts,
   walletConnectChainFor,
   walletConnectRequestProvider,
+  walletConnectVerifiable,
 } from "./auth-request-signer";
 
 const ACCOUNT = "0x1234567890abcdef1234567890abcdef12345678";
@@ -515,29 +521,88 @@ describe("what a page-signed approval refuses before any signing call", () => {
 });
 
 describe("walletConnectRequestProvider", () => {
-  const ACCOUNT = "0x1234567890abcdef1234567890abcdef12345678";
-  const setup = () => {
+  // Throwaway test keys: the account the phone wallet pairs as, and another one.
+  const phone = privateKeyToAccount(`0x${"ab".repeat(32)}`);
+  const stranger = privateKeyToAccount(`0x${"cd".repeat(32)}`);
+  const ACCOUNT = phone.address.toLowerCase();
+  const mail = {
+    types: {
+      EIP712Domain: [
+        { name: "name", type: "string" },
+        { name: "chainId", type: "uint256" },
+      ],
+      Mail: [
+        { name: "contents", type: "string" },
+        { name: "amount", type: "uint256" },
+      ],
+    },
+    domain: { name: "Mail", chainId: "1" },
+    primaryType: "Mail",
+    message: { contents: "hi", amount: "100" },
+  };
+
+  /** A phone wallet that signs with `key` whatever account it claims. */
+  const wallet = (key = phone) =>
+    vi.fn(async (method: string, params: unknown[]) => {
+      if (method === "personal_sign") return key.signMessage({ message: { raw: params[0] as Hex } });
+      const typed = (typeof params[1] === "string" ? JSON.parse(params[1]) : params[1]) as typeof mail;
+      const { EIP712Domain: _domain, ...types } = typed.types;
+      return key.signTypedData({
+        domain: { ...typed.domain, chainId: BigInt(typed.domain.chainId) },
+        types,
+        primaryType: "Mail",
+        message: { contents: typed.message.contents, amount: BigInt(typed.message.amount) },
+      });
+    });
+
+  const setup = (send: (method: string, params: unknown[]) => Promise<unknown> = wallet()) => {
     const order: string[] = [];
-    const send = vi.fn(async (method: string) => {
+    const sending = vi.fn(async (method: string, params: unknown[]) => {
       order.push(`send:${method}`);
-      return "0xsigned";
+      return send(method, params);
     });
     const beforeSign = vi.fn(() => {
       order.push("beforeSign");
     });
-    return { order, send, beforeSign, provider: walletConnectRequestProvider(ACCOUNT, send, beforeSign) };
+    return { order, send: sending, beforeSign, provider: walletConnectRequestProvider(ACCOUNT, sending, beforeSign) };
   };
 
   it("forwards exactly the reviewed signature request to the paired wallet, after the last check", async () => {
     const { order, send, provider } = setup();
-    expect(await provider.request({ method: "personal_sign", params: ["0x6869", ACCOUNT] })).toBe("0xsigned");
+    const signed = await provider.request({ method: "personal_sign", params: ["0x6869", ACCOUNT] });
+    expect(signed).toBe(await phone.signMessage({ message: { raw: "0x6869" } }));
     expect(send).toHaveBeenCalledWith("personal_sign", ["0x6869", ACCOUNT]);
-    const typed = JSON.stringify({ types: {}, domain: {}, primaryType: "Mail", message: {} });
-    expect(await provider.request({ method: "eth_signTypedData_v4", params: [ACCOUNT.toUpperCase().replace("0X", "0x"), typed] })).toBe(
-      "0xsigned",
+    const typed = JSON.stringify(mail);
+    expect(await provider.request({ method: "eth_signTypedData_v4", params: [ACCOUNT.toUpperCase().replace("0X", "0x"), typed] })).toMatch(
+      /^0x[0-9a-f]{130}$/,
     );
-    expect(order).toEqual(["beforeSign", "send:personal_sign", "beforeSign", "send:eth_signTypedData_v4"]);
+    expect(await provider.request({ method: "eth_signTypedData_v3", params: [ACCOUNT, mail] })).toMatch(/^0x[0-9a-f]{130}$/);
+    expect(order).toEqual([
+      "beforeSign",
+      "send:personal_sign",
+      "beforeSign",
+      "send:eth_signTypedData_v4",
+      "beforeSign",
+      "send:eth_signTypedData_v3",
+    ]);
     expect(await provider.request({ method: "eth_accounts" })).toEqual([ACCOUNT]);
+  });
+
+  it("uses no answer signed by another account than the one the wallet paired as, nor one that isn't a signature", async () => {
+    // Whoever scans the pairing code can pair a wallet that claims the request's account.
+    const { provider } = setup(wallet(stranger));
+    await expect(provider.request({ method: "personal_sign", params: ["0x6869", ACCOUNT] })).rejects.toBeInstanceOf(
+      SignedByAnotherAccount,
+    );
+    await expect(provider.request({ method: "eth_signTypedData_v4", params: [ACCOUNT, JSON.stringify(mail)] })).rejects.toBeInstanceOf(
+      SignedByAnotherAccount,
+    );
+    for (const answer of ["0xsigned", "", null, { signature: "0x" }]) {
+      const garbage = setup(vi.fn(async () => answer));
+      await expect(garbage.provider.request({ method: "personal_sign", params: ["0x6869", ACCOUNT] })).rejects.toBeInstanceOf(
+        SignedByAnotherAccount,
+      );
+    }
   });
 
   it("signs for the paired account only, and sends nothing once the review no longer holds", async () => {
@@ -557,6 +622,120 @@ describe("walletConnectRequestProvider", () => {
     await expect(provider.request({ method: "eth_sendTransaction", params: [{ to: ACCOUNT }] })).rejects.toMatchObject({ code: 4200 });
     await expect(provider.request({ method: "wallet_switchEthereumChain", params: [] })).rejects.toMatchObject({ code: 4200 });
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("a phone wallet's typed-data signature, checked against digests computed by hand", () => {
+  const phone = privateKeyToAccount(`0x${"ab".repeat(32)}`);
+  const ACCOUNT = phone.address.toLowerCase();
+  const typeHash = (type: string) => keccak256(stringToHex(type));
+  const words = (types: string[], values: unknown[]) =>
+    keccak256(encodeAbiParameters(types.map((type) => ({ type })), values));
+  // Mail(contents, amount) for { contents: "hi", amount: 100 }, per EIP-712's hashStruct.
+  const mailHash = words(["bytes32", "bytes32", "uint256"], [typeHash("Mail(string contents,uint256 amount)"), keccak256(stringToHex("hi")), 100n]);
+  const digest = (domainSeparator: Hex) => keccak256(concat(["0x1901", domainSeparator, mailHash]));
+  // The domain the wallet signs: its name and chain 137, which a wallet hashes the same whether it was given 137, "137"
+  // or "0x89"; and the same domain without the chain.
+  const onPolygon = digest(
+    words(["bytes32", "bytes32", "uint256"], [typeHash("EIP712Domain(string name,uint256 chainId)"), keccak256(stringToHex("Mail")), 137n]),
+  );
+  const chainless = digest(words(["bytes32", "bytes32"], [typeHash("EIP712Domain(string name)"), keccak256(stringToHex("Mail"))]));
+  // No EIP712Domain declared: the domain's fields are inferred from what it holds.
+  const mailOn = (chainId: unknown) =>
+    JSON.stringify({
+      types: { Mail: [{ name: "contents", type: "string" }, { name: "amount", type: "uint256" }] },
+      domain: { name: "Mail", chainId },
+      primaryType: "Mail",
+      message: { contents: "hi", amount: "100" },
+    });
+  const providerAnswering = (signature: string) => walletConnectRequestProvider(ACCOUNT, async () => signature);
+
+  it("takes a signature over the chain the request names, however it spells it, for v3 and v4", async () => {
+    const signature = await phone.sign({ hash: onPolygon });
+    for (const method of ["eth_signTypedData_v3", "eth_signTypedData_v4"]) {
+      for (const chainId of [137, "137", "0x89"]) {
+        expect(await providerAnswering(signature).request({ method, params: [ACCOUNT, mailOn(chainId)] }), `${method} ${String(chainId)}`).toBe(
+          signature,
+        );
+      }
+    }
+  });
+
+  it("refuses a signature that never covered the chain the request names, which leaves the request open", async () => {
+    const signature = await phone.sign({ hash: chainless });
+    for (const method of ["eth_signTypedData_v3", "eth_signTypedData_v4"]) {
+      for (const chainId of [137, "137", "0x89"]) {
+        await expect(providerAnswering(signature).request({ method, params: [ACCOUNT, mailOn(chainId)] })).rejects.toBeInstanceOf(
+          SignedByAnotherAccount,
+        );
+      }
+    }
+  });
+
+  it("refuses the right account's signature written with a byte missing or a digit too many", async () => {
+    const signature = await phone.sign({ hash: onPolygon });
+    // The first is 129 digits that viem still recovers to this account: v written as one digit.
+    const oddLength = signature.endsWith("1c") ? signature.slice(0, -1) : `${signature.slice(0, -2)}0`;
+    for (const malformed of [oddLength, `${signature}0`, signature.slice(0, -2)]) {
+      await expect(providerAnswering(malformed).request({ method: "eth_signTypedData_v4", params: [ACCOUNT, mailOn(137)] })).rejects.toBeInstanceOf(
+        SignedByAnotherAccount,
+      );
+    }
+  });
+
+  it("passes on a refusal or an error from the wallet as what it is: no signature", async () => {
+    const declined = Object.assign(new Error("User rejected the request."), { code: 4001 });
+    const provider = walletConnectRequestProvider(ACCOUNT, async () => Promise.reject(declined));
+    const error = await provider.request({ method: "personal_sign", params: ["0x6869", ACCOUNT] }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(error).toBeInstanceOf(PhoneWalletDidNotSign);
+    expect((error as PhoneWalletDidNotSign).walletError).toBe(declined);
+  });
+
+  it("is asked of a phone only for a message, or typed data whose signature can be checked", () => {
+    expect(walletConnectVerifiable("personal_sign", ["0x6869", ACCOUNT])).toBe(true);
+    expect(walletConnectVerifiable("eth_signTypedData_v4", [ACCOUNT, mailOn("137")])).toBe(true);
+    // A message field its types don't declare: the signature wouldn't cover what the card shows.
+    const unbound = JSON.parse(mailOn(137)) as { message: Record<string, unknown> };
+    unbound.message.note = "not signed";
+    expect(walletConnectVerifiable("eth_signTypedData_v4", [ACCOUNT, JSON.stringify(unbound)])).toBe(false);
+    expect(walletConnectVerifiable("eth_signTypedData_v4", [ACCOUNT, "{"])).toBe(false);
+  });
+});
+
+describe("isWalletConnectMethod", () => {
+  it("reads every spelling upstream accepts, in any case, and nothing else", () => {
+    for (const method of ["walletconnect", "WalletConnect", "wallet-connect", "WALLET_CONNECT", "wallet_connect"]) {
+      expect(isWalletConnectMethod(method)).toBe(true);
+    }
+    for (const method of ["", "metamask", "wallet connect", "walletconnectv2"]) expect(isWalletConnectMethod(method)).toBe(false);
+  });
+});
+
+describe("pairsPhoneWallet", () => {
+  const base = { offered: true, loginMethod: "", browserWallet: false, relayed: false, method: "personal_sign" };
+
+  it("pairs a phone when the app asked for WalletConnect, or this browser has no wallet", () => {
+    expect(pairsPhoneWallet(base)).toBe(true);
+    expect(pairsPhoneWallet({ ...base, browserWallet: true })).toBe(false);
+    expect(pairsPhoneWallet({ ...base, browserWallet: true, loginMethod: "wallet-connect" })).toBe(true);
+    expect(pairsPhoneWallet({ ...base, offered: false })).toBe(false);
+  });
+
+  it("keeps a plain transaction with this browser's wallet, even when the app asked for WalletConnect", () => {
+    const transaction = { ...base, loginMethod: "walletconnect", method: "eth_sendTransaction" };
+    expect(pairsPhoneWallet({ ...transaction, browserWallet: true })).toBe(false);
+    // A relayed call is a MetaTransaction signature, which a phone can give.
+    expect(pairsPhoneWallet({ ...transaction, browserWallet: true, relayed: true })).toBe(true);
+    // With no wallet here, the phone path is the one that says why it can't approve it.
+    expect(pairsPhoneWallet({ ...transaction, browserWallet: false })).toBe(true);
+  });
+
+  it("labels the approval before the request is read as the phone path when it would be one", () => {
+    expect(pairsPhoneWallet({ ...base, method: null, browserWallet: true, loginMethod: "walletconnect" })).toBe(true);
+    expect(pairsPhoneWallet({ ...base, method: null, browserWallet: true })).toBe(false);
   });
 });
 

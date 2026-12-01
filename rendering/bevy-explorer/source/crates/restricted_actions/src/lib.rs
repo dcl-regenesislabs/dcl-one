@@ -3,6 +3,7 @@
 pub mod agent_commands;
 pub mod explorer_ui;
 mod home;
+mod hud_streams;
 mod item_purchase;
 mod map_pins;
 pub mod portables;
@@ -53,7 +54,7 @@ use comms::{
 use console::DoAddConsoleCommand;
 use copypwasmta::{ClipboardContext, ClipboardProvider};
 use dcl_component::proto_components::kernel::comms::rfc4;
-use explorer_ui::{open_explorer_ui, recent_user_gesture, track_explorer_ui, ExplorerUiState};
+use explorer_ui::recent_user_gesture;
 use http::Uri;
 use ipfs::{
     ipfs_path::{IpfsPath, IpfsType},
@@ -124,17 +125,13 @@ impl Plugin for RestrictedActionsPlugin {
                     handle_sign_request,
                     handle_entity_definition,
                     handle_read_file,
-                    open_explorer_ui,
-                    track_explorer_ui.after(open_explorer_ui),
                 ),
             )
                 .in_set(SceneSets::RestrictedActions),
         );
         app.add_plugins(SceneCreditsPlugin);
         app.init_resource::<PendingPortableCommands>();
-        app.init_resource::<ExplorerUiState>();
-        // headless has no InputManagerPlugin; open_explorer_ui still needs the (empty) streams
-        app.init_resource::<input_manager::SystemActionStreams>();
+        app.add_plugins(explorer_ui::ExplorerUiPlugin);
         app.add_plugins(teleport::diagnostics::TeleportDiagnosticsPlugin);
         app.add_console_command::<SpawnPortableCommand, _>(spawn_portable_command);
         app.add_console_command::<KillPortableCommand, _>(kill_portable_command);

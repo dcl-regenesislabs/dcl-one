@@ -301,6 +301,8 @@ the [conventions ADR](../../../docs/adr/2026-11-17-console-command-conventions.m
   ban), `/scene_topics` (scene-room routing, topic traffic, rejection and CRDT-filter counters,
   plus the binary payload limit), `/item_purchase_state` (the scene item purchase request in
   flight and how the last one ended; `/item_purchase_cancel` drops the one in flight),
+  `/explorer_ui_state` (the menu page the HUD reports, the scene request waiting for it, the
+  page a scene opened and the last verdict of `openExplorerUi`),
   `/home_state` (the signed-in account's home and the home that applies at startup;
   `/home_clear` takes that account's home back), `/entity_screen_position <entity>
   [--bounds]` (pixels, `normalized` and `screen`), `/photo_mode [on|off]` (the camera reel's in-world camera: its state, or open or

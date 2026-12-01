@@ -1198,13 +1198,14 @@ impl HostThread {
 async fn host_ready(
     inbound: &mut (impl AsyncRead + Unpin),
 ) -> anyhow::Result<Option<SandboxStatus>> {
-    let (buffer, _charge) = match read_frame(inbound, &HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT).await {
-        Ok(Some(frame)) => frame,
-        Ok(None) => return Ok(None),
-        Err(e) if e.is::<Rejected>() => return Err(e),
-        // a truncated frame or a read error: the host closed the connection
-        Err(_) => return Ok(None),
-    };
+    let (buffer, _charge) =
+        match read_frame(inbound, &HOST_FRAME_BUDGET, HOST_FRAME_READ_TIMEOUT).await {
+            Ok(Some(frame)) => frame,
+            Ok(None) => return Ok(None),
+            Err(e) if e.is::<Rejected>() => return Err(e),
+            // a truncated frame or a read error: the host closed the connection
+            Err(_) => return Ok(None),
+        };
     match rmp_serde::from_slice::<SceneToEngine>(&buffer) {
         Ok(SceneToEngine::HostReady { sandbox }) => Ok(Some(sandbox)),
         Ok(_) => Err(Rejected("the first frame is not host-ready".to_owned()).into()),

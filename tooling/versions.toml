@@ -1,0 +1,334 @@
+# The versions of the top-level tools this repository builds and tests with: toolchains and
+# system tools. This file is their single source
+# (docs/adr/2026-12-01-tool-versions-manifest.md). Library dependencies stay in each workspace's
+# own manifest and lockfile; component source pins stay beside their components.
+#
+# tooling/doctor-dcl.sh reads it: `check` and `install` per tool, `pins` for the copies below.
+#
+# [tools.<name>]
+#   areas      the areas that need the tool (described in [areas])
+#   version    the pinned version, or "any"
+#   match      how a found version is compared: "exact" (default), "at-least" or "major"
+#   probe      the command that prints the version; probe_windows overrides it on Windows,
+#              probe_dir names the directory it runs in. `kind` replaces the command for a tool
+#              found another way: rustup, cef, chrome, apt, git-bash.
+#   os         the platforms that need the tool (default: all)
+#   install    the command per platform (macos, linux, windows, or any), run by sh -c, or by
+#              cmd /C on Windows; {version}, {major}, {components}, {targets}, {packages}
+#              and {cef_dir} are replaced
+#   hint       shown when no install command fits, or beside it
+#
+# [[copies]] lists the files that still repeat a version. `pins` reads every occurrence of
+# `pattern` in the tracked files matching `files` (`*` within a path segment, `**` across
+# segments) and fails when the text at {version} is no version of `tools`, or when the pattern
+# matches nothing. A version and a shorter one agree when one extends the other by dotted parts
+# (24 and 24.16.0). With no text after {version}, it ends at the first character outside
+# letters, digits, '.', '_' and '-'.
+
+[areas]
+core = "every area: Git, Python, Node, pnpm, rustup"
+catalyst = "the backend workspace (services/catalyst)"
+sites = "the web apps (apps/sites, apps/ui3)"
+explorer = "the native Explorer (just native-debug, desktop packaging)"
+explorer-web = "the web Explorer (just wasm, make bevy-web)"
+e2e = "the Explorer end-to-end suite (apps/bevy-explorer/e2e)"
+
+[tools.git]
+areas = ["core"]
+version = "any"
+probe = "git --version"
+install.macos = "xcode-select --install"
+install.linux = "sudo apt-get install -y git"
+install.windows = "winget install --id Git.Git -e"
+hint = "install Git from https://git-scm.com"
+
+[tools.git-lfs]
+areas = ["core"]
+version = "any"
+probe = "git-lfs --version"
+install.macos = "brew install git-lfs"
+install.linux = "sudo apt-get install -y git-lfs"
+install.windows = "winget install --id GitHub.GitLFS -e"
+hint = "then run `git lfs install --local && git lfs pull` in the checkout"
+
+[tools.git-bash]
+areas = ["core"]
+os = ["windows"]
+version = "any"
+kind = "git-bash"
+install.windows = "winget install --id Git.Git -e"
+hint = "Git for Windows ships Git Bash; `just` and the shell scripts run from it"
+
+[tools.python]
+areas = ["core"]
+version = "3.12"
+match = "at-least"
+probe = "python3 --version"
+probe_windows = "python --version"
+install.macos = "brew install python@{version}"
+install.linux = "sudo apt-get install -y python3"
+install.windows = "winget install --id Python.Python.{version} -e"
+hint = "a distribution's python3 may be older than the pin; use a newer release then"
+
+[tools.node]
+areas = ["core", "sites", "e2e"]
+version = "24.16.0"
+match = "major"
+probe = "node --version"
+install.macos = "brew install node@{major}"
+install.windows = "winget install --id OpenJS.NodeJS.LTS -e"
+hint = "with nvm: `nvm install {major} && nvm use {major}`"
+
+[tools.corepack]
+areas = ["core", "sites", "e2e"]
+version = "any"
+probe = "corepack --version"
+install.any = "npm install --global corepack"
+
+[tools.pnpm]
+areas = ["core", "sites", "e2e"]
+version = "12.21.0"
+# Inside a project that pins pnpm, so corepack answers with that pin.
+probe = "pnpm --version"
+probe_dir = "apps/ui3"
+install.any = "corepack enable pnpm"
+hint = "corepack then runs the pnpm each package.json pins; remove another pnpm earlier on PATH"
+
+[tools.rustup]
+areas = ["core"]
+version = "any"
+probe = "rustup --version"
+install.macos = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+install.linux = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"
+install.windows = "winget install --id Rustlang.Rustup -e"
+hint = "see https://rustup.rs"
+
+[tools.rust]
+areas = ["catalyst", "explorer"]
+version = "1.99.1"
+kind = "rustup"
+components = ["rustfmt", "clippy", "rust-src", "llvm-tools", "llvm-bitcode-linker"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]
+install.any = "rustup toolchain install {version} --profile minimal --component {components} --target {targets}"
+
+# The web build's toolchain: shared memory needs build-std, so rust-src.
+[tools.rust-nightly-wasm]
+areas = ["explorer-web"]
+version = "nightly-2026-04-15"
+kind = "rustup"
+components = ["rust-src"]
+targets = ["wasm32-unknown-unknown"]
+install.any = "rustup toolchain install {version} --profile minimal --component {components} --target {targets}"
+
+[tools.just]
+areas = ["explorer", "explorer-web"]
+version = "any"
+probe = "just --version"
+install.any = "cargo install just --locked"
+
+[tools.wasm-pack]
+areas = ["explorer-web"]
+version = "any"
+probe = "wasm-pack --version"
+install.any = "cargo install wasm-pack --locked"
+
+# The version of the wasm-bindgen crate in the Explorer's Cargo.lock.
+[tools.wasm-bindgen]
+areas = ["explorer-web"]
+version = "0.2.114"
+probe = "wasm-bindgen --version"
+install.any = "cargo install wasm-bindgen-cli --version {version} --locked"
+
+[tools.wasm-opt]
+areas = ["explorer-web"]
+version = "129"
+match = "at-least"
+probe = "wasm-opt --version"
+install.macos = "brew install binaryen"
+hint = "download binaryen version_{version} from https://github.com/WebAssembly/binaryen/releases and put its bin on PATH"
+
+# The Linux CI lanes take protoc from the Nix flake, which must share this major.
+[tools.protoc]
+areas = ["explorer", "explorer-web"]
+version = "36.2"
+match = "major"
+probe = "protoc --version"
+install.macos = "brew install protobuf"
+hint = "download protoc {version} from https://github.com/protocolbuffers/protobuf/releases and put its bin on PATH"
+
+# The CEF build the `cef` crates in the Explorer's Cargo.lock bind. Found in CEF_PATH, else
+# ~/.local/share/cef.
+[tools.cef]
+areas = ["explorer"]
+version = "139.0.40+g465474a+chromium-139.0.7258.139"
+kind = "cef"
+install.macos = "python3 apps/bevy-explorer/install-cef.py {cef_dir}"
+install.linux = "python3 apps/bevy-explorer/install-cef.py {cef_dir}"
+install.windows = "python apps/bevy-explorer/install-cef.py {cef_dir}"
+hint = "`just setup-cef` in rendering/bevy-explorer/source also exports it; set CEF_PATH for another directory"
+
+[tools.linux-libs]
+areas = ["explorer"]
+os = ["linux"]
+version = "any"
+kind = "apt"
+packages = ["libasound2-dev", "libudev-dev"]
+install.linux = "sudo apt-get install -y --no-install-recommends {packages}"
+hint = "Debian and Ubuntu package names; other distributions need their equivalents"
+
+[tools.chrome]
+areas = ["explorer-web", "e2e"]
+version = "any"
+kind = "chrome"
+install.macos = "brew install --cask google-chrome"
+install.windows = "winget install --id Google.Chrome -e"
+hint = "install Google Chrome from https://www.google.com/chrome; CHROME_PATH names another binary"
+
+# Copies of the versions above that consumers read today.
+
+[[copies]]
+tools = ["rust"]
+files = ["services/catalyst/rust-toolchain.toml"]
+pattern = 'channel = "{version}"'
+
+[[copies]]
+tools = ["rust", "rust-nightly-wasm"]
+files = [".github/workflows/*.yml"]
+pattern = "toolchain: {version}\n"
+
+[[copies]]
+tools = ["rust"]
+files = [".github/workflows/*.yml"]
+pattern = "RUSTUP_TOOLCHAIN: {version}\n"
+
+[[copies]]
+tools = ["rust"]
+files = [".github/workflows/*.yml"]
+pattern = "cargo +{version} "
+
+[[copies]]
+tools = ["rust"]
+files = ["apps/bevy-explorer/README.md"]
+pattern = "Native CI uses Rust {version} "
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/bevy-explorer/source/justfile"]
+pattern = 'wasm_toolchain := "{version}"'
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["apps/bevy-explorer/build-web.py"]
+pattern = "'RUSTUP_TOOLCHAIN': '{version}'"
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/avatar-preview/build.sh"]
+pattern = "RUSTUP_TOOLCHAIN={version} "
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["rendering/bevy-explorer/source/readme.md"]
+pattern = "rustup toolchain install {version} "
+
+[[copies]]
+tools = ["rust-nightly-wasm"]
+files = ["apps/bevy-explorer/README.md"]
+pattern = "Web also needs `{version}`"
+
+[[copies]]
+tools = ["pnpm"]
+files = ["**/package.json"]
+# Test fixtures hold the versions their tests need.
+exclude = ["**/fixtures/**"]
+pattern = '"packageManager": "pnpm@{version}'
+
+[[copies]]
+tools = ["pnpm"]
+files = [
+  ".github/workflows/*.yml",
+  "**/Makefile",
+  "rendering/bevy-explorer/source/justfile",
+  "apps/bevy-explorer/build-web.py",
+  "library/js-sdk-toolchain/scripts/helpers.ts",
+  "rendering/bevy-explorer/docs/guidelines/running.md",
+]
+pattern = "corepack pnpm@{version}"
+
+[[copies]]
+tools = ["pnpm"]
+files = ["apps/bevy-explorer/build-web.py"]
+pattern = "'pnpm@{version}'"
+
+[[copies]]
+tools = ["pnpm"]
+files = ["tooling/package-manager-check.py"]
+pattern = "PNPM_VERSION = '{version}'"
+
+# social-captures.yml runs its captures on another Node release; the follow-up that moves the
+# workflows onto this manifest decides where that version lives.
+[[copies]]
+tools = ["node"]
+files = [".github/workflows/*.yml"]
+exclude = [".github/workflows/social-captures.yml"]
+pattern = "node-version: {version}\n"
+
+[[copies]]
+tools = ["node"]
+files = ["library/js-sdk-toolchain/.node-version", "rendering/bevy-explorer/source/react-web/.nvmrc"]
+pattern = "{version}"
+
+[[copies]]
+tools = ["node"]
+files = ["README.md"]
+pattern = "Node {version}+"
+
+[[copies]]
+tools = ["node"]
+files = ["rendering/bevy-explorer/docs/guidelines/running.md"]
+pattern = "need Node {version}."
+
+[[copies]]
+tools = ["node"]
+files = ["apps/bevy-explorer/e2e/README.md"]
+pattern = "Needs Node {version},"
+
+[[copies]]
+tools = ["python"]
+files = [".github/workflows/*.yml"]
+pattern = "python-version: '{version}'"
+
+[[copies]]
+tools = ["python"]
+files = ["README.md"]
+pattern = "Python {version}+"
+
+[[copies]]
+tools = ["protoc"]
+files = ["apps/bevy-explorer/install-protoc.py"]
+pattern = "VERSION = '{version}'"
+
+[[copies]]
+tools = ["protoc"]
+files = ["apps/bevy-explorer/README.md"]
+pattern = "`protoc` {version}:"
+
+[[copies]]
+tools = ["cef"]
+files = ["apps/bevy-explorer/install-cef.py"]
+pattern = "BUILD = '{version}'"
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["rendering/bevy-explorer/source/Cargo.lock"]
+pattern = "name = \"wasm-bindgen\"\nversion = \"{version}\""
+
+[[copies]]
+tools = ["wasm-bindgen"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+pattern = "wasm-bindgen/releases/download/{version}/"
+
+[[copies]]
+tools = ["wasm-opt"]
+files = ["apps/bevy-explorer/install-web-tools.py"]
+pattern = "binaryen/releases/download/version_{version}/"

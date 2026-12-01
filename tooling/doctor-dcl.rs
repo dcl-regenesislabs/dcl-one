@@ -1,59 +1,50 @@
 #!/usr/bin/env rust-script
-//! The repository's dependency doctor: checks the tools a build or test needs against the pins
-//! the repository already keeps, and installs the missing ones after a confirmation.
+//! The repository's dependency doctor. It reads the tool versions from `tooling/versions.toml`
+//! alone, checks the machine against them, installs missing tools after a confirmation, and
+//! checks that the copies of those versions elsewhere in the tree agree with the manifest.
 //!
 //! Run it through `tooling/doctor-dcl.sh` (or `tooling/doctor-dcl.ps1`), which installs
-//! rust-script first when it is missing, or with `make doctor`.
-//!
-//! Every required version is read at run time from the file that pins it; this script holds no
-//! version numbers of its own.
+//! rust-script first when it is missing, or with `make doctor`. It uses only the standard
+//! library, so CI compiles it with `rustc` alone.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-const AREAS: &[(&str, &str)] = &[
-    ("core", "every area: Git, Python, Node, pnpm, rustup"),
-    ("catalyst", "the backend workspace (services/catalyst)"),
-    (
-        "explorer-native",
-        "the native Explorer (just native-debug, desktop packaging)",
-    ),
-    (
-        "explorer-web",
-        "the web Explorer (just wasm, make bevy-web)",
-    ),
-    (
-        "e2e",
-        "the Explorer end-to-end suite (apps/bevy-explorer/e2e)",
-    ),
-];
+const MANIFEST: &str = "tooling/versions.toml";
 
 const HELP: &str = "\
-doctor-dcl: check and install the tools this repository builds and tests with.
+doctor-dcl: check and install the tools this repository builds and tests with, at the versions
+tooling/versions.toml pins.
 
 Usage:
-  tooling/doctor-dcl.sh check [<area>|<dependency>]...
-  tooling/doctor-dcl.sh install [<dependency>...|all]
+  tooling/doctor-dcl.sh check [<area>|<tool>]...
+  tooling/doctor-dcl.sh install [<tool>...|all]
+  tooling/doctor-dcl.sh pins
   tooling/doctor-dcl.sh help
   (PowerShell: tooling/doctor-dcl.ps1 with the same arguments)
 
 Make targets:
-  make doctor                        check every dependency
-  make doctor-install DEPS=\"a b\"     install the named dependencies
-  make doctor-install DEPS=all       install every missing or broken dependency
-  make doctor-install                list the dependency names, install nothing
+  make doctor                        check every tool
+  make doctor-install DEPS=\"a b\"     install the named tools
+  make doctor-install DEPS=all       install every missing or broken tool
+  make doctor-install                list the tool names, install nothing
+  make doctor-pins                   check the copies of the pinned versions
 
 Commands:
-  check     Print each dependency's required version (read from the file that pins it), the
-            version found, its status and how to install it. With areas or dependency names,
-            check only those; an area includes the core dependencies. Exits 1 when a checked
-            dependency is missing or broken.
-  install   Install the named dependencies; `all` installs every missing or broken one; with no
+  check     Print each tool's required version, the version found, its status and how to
+            install it. With areas or tool names, check only those; an area includes the core
+            tools. Exits 1 when a checked tool is missing or broken.
+  install   Install the named tools; `all` installs every missing or broken one; with no
             argument, list the names and install nothing. Each install prints its exact
             command and runs it only after you answer yes.
+  pins      Read every copy of a pinned version that the manifest's [[copies]] list names
+            (workflows, the justfile, build scripts, package.json packageManager,
+            rust-toolchain files, .node-version and .nvmrc) and exit 1 when one differs from
+            the manifest or a listed copy is gone.
   help      This text (also --help, -h).
 
 Status:
@@ -69,8 +60,8 @@ fn main() -> ExitCode {
     let root = repository_root();
     if matches!(command, "help" | "--help" | "-h") {
         print!("{HELP}");
-        if let Some(root) = &root {
-            print_areas(root);
+        if let Some(manifest) = root.as_deref().and_then(|root| Manifest::load(root).ok()) {
+            print_areas(&manifest);
         }
         return ExitCode::SUCCESS;
     }
@@ -78,9 +69,17 @@ fn main() -> ExitCode {
         eprintln!("doctor-dcl: cannot find the repository root; run it from inside the checkout");
         return ExitCode::from(2);
     };
+    let manifest = match Manifest::load(&root) {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            eprintln!("doctor-dcl: {MANIFEST}: {error}");
+            return ExitCode::from(2);
+        }
+    };
     match command {
-        "check" => check(&root, rest),
-        "install" => install(&root, rest),
+        "check" => check(&root, &manifest, rest),
+        "install" => install(&root, &manifest, rest),
+        "pins" => pins(&root, &manifest),
         other => {
             eprintln!("doctor-dcl: unknown command `{other}`\n");
             eprint!("{HELP}");
@@ -90,40 +89,293 @@ fn main() -> ExitCode {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Model
+// The manifest
+
+struct Manifest {
+    areas: Vec<(String, String)>,
+    tools: Vec<Tool>,
+    copies: Vec<Copy>,
+}
+
+struct Tool {
+    name: String,
+    areas: Vec<String>,
+    version: String,
+    rule: Rule,
+    probe: Option<String>,
+    probe_windows: Option<String>,
+    probe_dir: Option<String>,
+    kind: Option<String>,
+    os: Vec<String>,
+    install: BTreeMap<String, String>,
+    hint: String,
+    components: Vec<String>,
+    targets: Vec<String>,
+    packages: Vec<String>,
+}
+
+struct Copy {
+    tools: Vec<String>,
+    files: Vec<String>,
+    exclude: Vec<String>,
+    pattern: String,
+}
 
 /// How a found version is compared with the pin.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 enum Rule {
-    /// Any version; presence is enough.
     Any,
-    /// The same version string.
-    Exact(String),
-    /// The same numeric version or a later one.
-    AtLeast(String),
-    /// The same major version.
-    Major(String),
+    Exact,
+    AtLeast,
+    Major,
 }
 
-impl Rule {
-    fn describe(&self) -> String {
-        match self {
-            Rule::Any => "any".into(),
-            Rule::Exact(version) => version.clone(),
-            Rule::AtLeast(version) => format!(">= {version}"),
-            Rule::Major(version) => format!("{}.x", major(version)),
+type Table = (String, Vec<(String, Value)>);
+
+impl Manifest {
+    fn load(root: &Path) -> Result<Manifest, String> {
+        let text = fs::read_to_string(root.join(MANIFEST)).map_err(|error| error.to_string())?;
+        let mut manifest = Manifest {
+            areas: vec![],
+            tools: vec![],
+            copies: vec![],
+        };
+        for (header, entries) in parse_toml(&text)? {
+            let get = |key: &str| entries.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+            let string = |key: &str| match get(key) {
+                Some(Value::String(value)) => Ok(Some(value.clone())),
+                Some(Value::Array(_)) => Err(format!("[{header}] {key} must be a string")),
+                None => Ok(None),
+            };
+            let list = |key: &str| match get(key) {
+                Some(Value::Array(values)) => Ok(values.clone()),
+                Some(Value::String(_)) => Err(format!("[{header}] {key} must be an array")),
+                None => Ok(vec![]),
+            };
+            if header == "areas" {
+                for (key, value) in &entries {
+                    match value {
+                        Value::String(text) => manifest.areas.push((key.clone(), text.clone())),
+                        Value::Array(_) => return Err(format!("[areas] {key} must be a string")),
+                    }
+                }
+            } else if header == "[copies]" {
+                manifest.copies.push(Copy {
+                    tools: list("tools")?,
+                    files: list("files")?,
+                    exclude: list("exclude")?,
+                    pattern: string("pattern")?.ok_or("a [[copies]] entry has no pattern")?,
+                });
+            } else if let Some(name) = header.strip_prefix("tools.") {
+                let version = string("version")?.ok_or(format!("[{header}] has no version"))?;
+                let rule = match (version.as_str(), string("match")?.as_deref()) {
+                    ("any", _) => Rule::Any,
+                    (_, None | Some("exact")) => Rule::Exact,
+                    (_, Some("at-least")) => Rule::AtLeast,
+                    (_, Some("major")) => Rule::Major,
+                    (_, Some(other)) => {
+                        return Err(format!("[{header}] match `{other}` is unknown"))
+                    }
+                };
+                let install = entries
+                    .iter()
+                    .filter_map(|(key, value)| match (key.strip_prefix("install."), value) {
+                        (Some(os), Value::String(command)) => {
+                            Some((os.to_string(), command.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                manifest.tools.push(Tool {
+                    name: name.to_string(),
+                    areas: list("areas")?,
+                    version,
+                    rule,
+                    probe: string("probe")?,
+                    probe_windows: string("probe_windows")?,
+                    probe_dir: string("probe_dir")?,
+                    kind: string("kind")?,
+                    os: list("os")?,
+                    install,
+                    hint: string("hint")?.unwrap_or_default(),
+                    components: list("components")?,
+                    targets: list("targets")?,
+                    packages: list("packages")?,
+                });
+            } else {
+                return Err(format!("unknown table [{header}]"));
+            }
         }
+        for copy in &manifest.copies {
+            if let Some(tool) = copy
+                .tools
+                .iter()
+                .find(|name| !manifest.tools.iter().any(|t| &t.name == *name))
+            {
+                return Err(format!(
+                    "a [[copies]] entry names the unknown tool `{tool}`"
+                ));
+            }
+        }
+        Ok(manifest)
     }
 
-    fn accepts(&self, found: &str) -> bool {
-        match self {
-            Rule::Any => true,
-            Rule::Exact(version) => found == version,
-            Rule::AtLeast(version) => numbers(found) >= numbers(version),
-            Rule::Major(version) => major(found) == major(version),
-        }
+    /// The tools this platform needs, in manifest order.
+    fn here(&self) -> Vec<&Tool> {
+        self.tools
+            .iter()
+            .filter(|tool| tool.os.is_empty() || tool.os.iter().any(|os| os == env::consts::OS))
+            .collect()
+    }
+
+    fn is_area(&self, name: &str) -> bool {
+        self.areas.iter().any(|(area, _)| area == name)
     }
 }
+
+enum Value {
+    String(String),
+    Array(Vec<String>),
+}
+
+/// The TOML subset the manifest uses: `[table]` and `[[array]]` headers (an array table's
+/// header is kept as `[name]`), bare or dotted keys, basic and literal strings, and arrays of
+/// strings that may span lines.
+fn parse_toml(text: &str) -> Result<Vec<Table>, String> {
+    let mut tables: Vec<Table> = vec![];
+    let mut lines = text.lines().enumerate();
+    while let Some((index, line)) = lines.next() {
+        let at = |error: String| format!("line {}: {error}", index + 1);
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(name) = line
+            .strip_prefix("[[")
+            .and_then(|rest| rest.split("]]").next())
+        {
+            tables.push((format!("[{}]", name.trim()), vec![]));
+            continue;
+        }
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.split(']').next())
+        {
+            tables.push((name.trim().to_string(), vec![]));
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| at("expected `key = value`".into()))?;
+        let mut value = value.trim().to_string();
+        if value.starts_with('[') {
+            while !array_closed(&value) {
+                let (_, next) = lines.next().ok_or_else(|| at("unclosed array".into()))?;
+                value.push('\n');
+                value.push_str(next);
+            }
+        }
+        let parsed = parse_value(&value).map_err(at)?;
+        let table = tables
+            .last_mut()
+            .ok_or_else(|| at("a key before any table".into()))?;
+        table.1.push((key.trim().to_string(), parsed));
+    }
+    Ok(tables)
+}
+
+fn array_closed(value: &str) -> bool {
+    let mut chars = value.chars();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some('"'), '\\') => {
+                chars.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '#') => {
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+            }
+            (None, ']') => return true,
+            (None, _) => {}
+        }
+    }
+    false
+}
+
+fn parse_value(text: &str) -> Result<Value, String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut at = 0;
+    let skip_blank = |at: &mut usize| {
+        while *at < chars.len() {
+            match chars[*at] {
+                c if c.is_whitespace() || c == ',' => *at += 1,
+                '#' => {
+                    while *at < chars.len() && chars[*at] != '\n' {
+                        *at += 1;
+                    }
+                }
+                _ => break,
+            }
+        }
+    };
+    let string = |at: &mut usize| -> Result<String, String> {
+        let quote = chars[*at];
+        *at += 1;
+        let mut out = String::new();
+        loop {
+            let c = *chars.get(*at).ok_or("unclosed string")?;
+            *at += 1;
+            match c {
+                c if c == quote => return Ok(out),
+                '\\' if quote == '"' => {
+                    let escaped = *chars.get(*at).ok_or("unclosed string")?;
+                    *at += 1;
+                    out.push(match escaped {
+                        'n' => '\n',
+                        't' => '\t',
+                        other => other,
+                    });
+                }
+                c => out.push(c),
+            }
+        }
+    };
+    let value = match chars.first() {
+        Some('"' | '\'') => Value::String(string(&mut at)?),
+        Some('[') => {
+            at += 1;
+            let mut items = vec![];
+            loop {
+                skip_blank(&mut at);
+                match chars.get(at) {
+                    Some(']') => {
+                        at += 1;
+                        break;
+                    }
+                    Some('"' | '\'') => items.push(string(&mut at)?),
+                    _ => return Err("arrays hold strings only".into()),
+                }
+            }
+            Value::Array(items)
+        }
+        _ => return Err(format!("unsupported value `{text}`")),
+    };
+    skip_blank(&mut at);
+    match chars.get(at) {
+        None => Ok(value),
+        Some(c) => Err(format!("unexpected `{c}` after the value")),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Probing a tool
 
 enum Found {
     Missing,
@@ -149,186 +401,223 @@ impl Status {
     }
 }
 
-struct Dependency {
-    name: &'static str,
-    areas: &'static [&'static str],
-    /// The pin and the file it comes from, or why the pin could not be read.
-    rule: Result<(Rule, String), String>,
-    probe: Box<dyn Fn() -> Found>,
-    /// The exact command `install` runs, when one exists for this platform.
-    install: Option<Vec<String>>,
-    /// Shown when there is no command, or beside it.
-    hint: String,
-}
-
-struct Report {
-    status: Status,
-    required: String,
-    source: String,
-    found: String,
-}
-
-impl Dependency {
-    fn report(&self) -> Report {
-        let (rule, required, source) = match &self.rule {
-            Ok((rule, source)) => (Some(rule), rule.describe(), source.clone()),
-            Err(error) => (None, "unreadable".to_string(), error.clone()),
-        };
-        let (status, found) = match (self.probe)() {
-            Found::Missing => (Status::Missing, "-".to_string()),
-            Found::Failed(reason) => (Status::Broken, reason),
-            Found::Version(version) => match rule {
-                Some(rule) if rule.accepts(&version) => (Status::Installed, version),
-                _ => (Status::Broken, version),
-            },
-        };
-        Report {
-            status,
-            required,
-            source,
-            found,
+impl Tool {
+    fn required(&self) -> String {
+        match self.rule {
+            Rule::Any => "any".into(),
+            Rule::Exact => self.version.clone(),
+            Rule::AtLeast => format!(">= {}", self.version),
+            Rule::Major => format!("{}.x", major(&self.version)),
         }
     }
 
-    fn hint_text(&self) -> String {
-        match &self.install {
-            Some(command) => render(command),
-            None => self.hint.clone(),
+    fn accepts(&self, found: &str) -> bool {
+        match self.rule {
+            Rule::Any => true,
+            Rule::Exact => found == self.version,
+            Rule::AtLeast => numbers(found) >= numbers(&self.version),
+            Rule::Major => major(found) == major(&self.version),
         }
+    }
+
+    fn status(&self, root: &Path) -> (Status, String) {
+        match self.probe(root) {
+            Found::Missing => (Status::Missing, "-".into()),
+            Found::Failed(reason) => (Status::Broken, reason),
+            Found::Version(version) if self.accepts(&version) => (Status::Installed, version),
+            Found::Version(version) => (Status::Broken, version),
+        }
+    }
+
+    fn probe(&self, root: &Path) -> Found {
+        match self.kind.as_deref() {
+            Some("rustup") => rust_toolchain(self),
+            Some("cef") => cef_build(),
+            Some("chrome") => chrome(),
+            Some("apt") => debian_packages(&self.packages),
+            Some("git-bash") => match git_bash() {
+                Some(path) => version_of(&[&path.to_string_lossy(), "--version"], root),
+                None => Found::Missing,
+            },
+            Some(other) => Found::Failed(format!("unknown probe kind `{other}`")),
+            None => {
+                let windows = env::consts::OS == "windows";
+                let probe = self
+                    .probe_windows
+                    .as_ref()
+                    .filter(|_| windows)
+                    .or(self.probe.as_ref());
+                let Some(probe) = probe else {
+                    return Found::Failed("no probe in the manifest".into());
+                };
+                let dir = self
+                    .probe_dir
+                    .as_ref()
+                    .map_or(root.to_path_buf(), |dir| root.join(dir));
+                version_of(&probe.split_whitespace().collect::<Vec<_>>(), &dir)
+            }
+        }
+    }
+
+    /// The install command for this platform, with its placeholders filled.
+    fn install_command(&self) -> Option<String> {
+        let command = self
+            .install
+            .get(env::consts::OS)
+            .or(self.install.get("any"))?;
+        Some(self.fill(command))
+    }
+
+    fn fill(&self, text: &str) -> String {
+        let cef_dir = cef_directory()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        text.replace("{version}", &self.version)
+            .replace("{major}", &major(&self.version).to_string())
+            .replace("{components}", &self.components.join(","))
+            .replace("{targets}", &self.targets.join(","))
+            .replace("{packages}", &self.packages.join(" "))
+            .replace("{cef_dir}", &cef_dir)
+    }
+
+    fn hint_text(&self) -> String {
+        self.install_command()
+            .unwrap_or_else(|| self.fill(&self.hint))
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Commands
 
-fn check(root: &Path, selection: &[String]) -> ExitCode {
-    let all = dependencies(root);
-    let chosen = match select(&all, selection) {
-        Ok(chosen) => chosen,
-        Err(code) => return code,
-    };
-    let rows: Vec<[String; 6]> = chosen
+fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> ExitCode {
+    let here = manifest.here();
+    if let Some(name) = selection
         .iter()
-        .map(|dependency| {
-            let report = dependency.report();
-            let hint = if report.status == Status::Installed {
+        .find(|name| !manifest.is_area(name) && !here.iter().any(|t| &t.name == *name))
+    {
+        eprintln!("doctor-dcl: `{name}` is neither an area nor a tool here; see `tooling/doctor-dcl.sh help`");
+        return ExitCode::from(2);
+    }
+    let selected = |tool: &Tool| {
+        selection.is_empty()
+            || selection.iter().any(|name| {
+                &tool.name == name
+                    || tool.areas.contains(name)
+                    || (manifest.is_area(name) && tool.areas.iter().any(|area| area == "core"))
+            })
+    };
+    let rows: Vec<[String; 5]> = here
+        .into_iter()
+        .filter(|tool| selected(tool))
+        .map(|tool| {
+            let (status, found) = tool.status(root);
+            let hint = if status == Status::Installed {
                 String::new()
             } else {
-                dependency.hint_text()
+                tool.hint_text()
             };
             [
-                dependency.name.to_string(),
-                report.required,
-                report.found,
-                report.status.label().to_string(),
-                report.source,
+                tool.name.clone(),
+                tool.required(),
+                found,
+                status.label().to_string(),
                 hint,
             ]
         })
         .collect();
-    print_table(
-        &[
-            "dependency",
-            "required",
-            "found",
-            "status",
-            "pinned in",
-            "install",
-        ],
-        &rows,
-    );
+    print_table(&["tool", "required", "found", "status", "install"], &rows);
     let failing = rows
         .iter()
         .filter(|row| row[3] != Status::Installed.label())
         .count();
     if failing == 0 {
-        println!("\nEvery checked dependency is installed.");
+        println!("\nEvery checked tool is installed.");
         ExitCode::SUCCESS
     } else {
         println!(
-            "\n{failing} missing or broken. Install one with `tooling/doctor-dcl.sh install <dependency>` \
-             (`make doctor-install DEPS=<dependency>`), or all with `install all`."
+            "\n{failing} missing or broken. Install one with `tooling/doctor-dcl.sh install <tool>` \
+             (`make doctor-install DEPS=<tool>`), or all with `install all`."
         );
         ExitCode::from(1)
     }
 }
 
-fn install(root: &Path, names: &[String]) -> ExitCode {
-    let all = dependencies(root);
+fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
+    let here = manifest.here();
     if names.is_empty() {
-        println!("Nothing installed. Name the dependencies to install, or `all` for every missing or broken one:");
-        for dependency in &all {
-            println!("  {:<18} {}", dependency.name, dependency.areas.join(", "));
+        println!("Nothing installed. Name the tools to install, or `all` for every missing or broken one:");
+        for tool in &here {
+            println!("  {:<18} {}", tool.name, tool.areas.join(", "));
         }
         return ExitCode::SUCCESS;
     }
     let everything = names.iter().any(|name| name == "all");
-    let chosen: Vec<&Dependency> = if everything {
-        all.iter().collect()
-    } else {
-        let unknown: Vec<&String> = names
-            .iter()
-            .filter(|name| !all.iter().any(|d| d.name == name.as_str()))
-            .collect();
-        if !unknown.is_empty() {
-            eprintln!("doctor-dcl: unknown dependency {unknown:?}; `tooling/doctor-dcl.sh install` lists the names");
-            return ExitCode::from(2);
-        }
-        all.iter()
-            .filter(|d| names.iter().any(|name| name == d.name))
-            .collect()
-    };
+    let unknown: Vec<&String> = names
+        .iter()
+        .filter(|name| *name != "all" && !here.iter().any(|t| &t.name == *name))
+        .collect();
+    if !unknown.is_empty() {
+        eprintln!(
+            "doctor-dcl: unknown tool {unknown:?}; `tooling/doctor-dcl.sh install` lists the names"
+        );
+        return ExitCode::from(2);
+    }
     let mut failed = false;
-    for dependency in chosen {
-        let report = dependency.report();
-        if report.status == Status::Installed {
+    for tool in here
+        .into_iter()
+        .filter(|tool| everything || names.contains(&tool.name))
+    {
+        let (status, found) = tool.status(root);
+        if status == Status::Installed {
             if !everything {
-                println!("{}: already installed ({})", dependency.name, report.found);
+                println!("{}: already installed ({found})", tool.name);
             }
             continue;
         }
         println!(
-            "\n{}: {} (required {} by {}, found {})",
-            dependency.name,
-            report.status.label(),
-            report.required,
-            report.source,
-            report.found
+            "\n{}: {} (required {}, found {found})",
+            tool.name,
+            status.label(),
+            tool.required()
         );
-        let Some(command) = &dependency.install else {
-            println!("  No install command on this platform. {}", dependency.hint);
+        let Some(command) = tool.install_command() else {
+            println!(
+                "  No install command on this platform. {}",
+                tool.fill(&tool.hint)
+            );
             failed = true;
             continue;
         };
-        if !dependency.hint.is_empty() {
-            println!("  Note: {}", dependency.hint);
+        if !tool.hint.is_empty() {
+            println!("  Note: {}", tool.fill(&tool.hint));
         }
-        println!("  Command: {}", render(command));
+        println!("  Command: {command}");
         if !confirm("  Run it?") {
             println!("  Skipped.");
             failed = true;
             continue;
         }
-        let status = Command::new(program(&command[0]))
-            .args(&command[1..])
+        let shell = if env::consts::OS == "windows" {
+            ["cmd", "/C"]
+        } else {
+            ["sh", "-c"]
+        };
+        match Command::new(shell[0])
+            .arg(shell[1])
+            .arg(&command)
             .current_dir(root)
-            .status();
-        match status {
-            Ok(status) if status.success() => {
-                let after = dependency.report();
-                println!(
-                    "  {}: {} ({})",
-                    dependency.name,
-                    after.status.label(),
-                    after.found
-                );
-                if after.status != Status::Installed {
+            .status()
+        {
+            Ok(exit) if exit.success() => {
+                let (after, found) = tool.status(root);
+                println!("  {}: {} ({found})", tool.name, after.label());
+                if after != Status::Installed {
                     println!("  A new shell may be needed for PATH changes to apply.");
                     failed = true;
                 }
             }
-            Ok(status) => {
-                println!("  The command failed: {status}");
+            Ok(exit) => {
+                println!("  The command failed: {exit}");
                 failed = true;
             }
             Err(error) => {
@@ -344,41 +633,154 @@ fn install(root: &Path, names: &[String]) -> ExitCode {
     }
 }
 
-fn select<'a>(
-    all: &'a [Dependency],
-    selection: &[String],
-) -> Result<Vec<&'a Dependency>, ExitCode> {
-    if selection.is_empty() {
-        return Ok(all.iter().collect());
-    }
-    for name in selection {
-        let known = AREAS.iter().any(|(area, _)| area == name)
-            || all.iter().any(|d| d.name == name.as_str());
-        if !known {
-            eprintln!("doctor-dcl: `{name}` is neither an area nor a dependency; see `tooling/doctor-dcl.sh help`");
-            return Err(ExitCode::from(2));
+fn pins(root: &Path, manifest: &Manifest) -> ExitCode {
+    let Some(listing) = output(&["git", "ls-files", "-z"], root) else {
+        eprintln!("doctor-dcl: `git ls-files` fails; run pins inside the checkout");
+        return ExitCode::from(2);
+    };
+    let tracked: Vec<&str> = listing
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .collect();
+    let mut problems = vec![];
+    let mut agreeing = 0;
+    for copy in &manifest.copies {
+        let versions: Vec<&str> = manifest
+            .tools
+            .iter()
+            .filter(|tool| copy.tools.contains(&tool.name))
+            .map(|tool| tool.version.as_str())
+            .collect();
+        let Some((before, after)) = copy.pattern.split_once("{version}") else {
+            problems.push(format!(
+                "the pattern `{}` has no {{version}}",
+                copy.pattern.escape_debug()
+            ));
+            continue;
+        };
+        let files = tracked.iter().filter(|path| {
+            copy.files.iter().any(|glob| glob_match(glob, path))
+                && !copy.exclude.iter().any(|glob| glob_match(glob, path))
+        });
+        let mut found = 0;
+        for path in files {
+            let Ok(text) = fs::read_to_string(root.join(path)) else {
+                continue;
+            };
+            let text = text.replace("\r\n", "\n");
+            for (offset, value) in occurrences(&text, before, after) {
+                found += 1;
+                if versions.iter().any(|version| agrees(&value, version)) {
+                    agreeing += 1;
+                } else {
+                    let line = text[..offset].matches('\n').count() + 1;
+                    let pinned = versions.join(" or ");
+                    problems.push(format!(
+                        "{path}:{line}: `{value}`; {MANIFEST} pins {pinned}"
+                    ));
+                }
+            }
+        }
+        if found == 0 {
+            problems.push(format!(
+                "no copy of {} matches `{}` in {}; update [[copies]] in {MANIFEST}",
+                copy.tools.join(", "),
+                copy.pattern.escape_debug(),
+                copy.files.join(", ")
+            ));
         }
     }
-    Ok(all
-        .iter()
-        .filter(|d| {
-            selection.iter().any(|name| {
-                name == d.name
-                    || d.areas.contains(&name.as_str())
-                    || (d.areas.contains(&"core") && AREAS.iter().any(|(area, _)| area == name))
-            })
-        })
-        .collect())
+    if problems.is_empty() {
+        println!("{agreeing} copies of the pinned versions agree with {MANIFEST}.");
+        ExitCode::SUCCESS
+    } else {
+        for problem in &problems {
+            println!("{problem}");
+        }
+        println!(
+            "\n{} disagree with {MANIFEST}. Change a version in the manifest and every copy together.",
+            problems.len()
+        );
+        ExitCode::from(1)
+    }
 }
 
-fn print_areas(root: &Path) {
-    println!("\nAreas:");
-    let all = dependencies(root);
-    for (area, description) in AREAS {
-        let names: Vec<&str> = all
+/// Each occurrence of `before`{version}`after` with the offset of its version. With `after`
+/// empty, the version ends at the first character outside letters, digits, '.', '_' and '-';
+/// otherwise it is the shortest run of those characters and '+' that `after` follows. An empty
+/// `before` matches the start of the text only.
+fn occurrences(text: &str, before: &str, after: &str) -> Vec<(usize, String)> {
+    let starts: Vec<usize> = if before.is_empty() {
+        vec![0]
+    } else {
+        text.match_indices(before)
+            .map(|(at, _)| at + before.len())
+            .collect()
+    };
+    let in_version = |c: char| {
+        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') || (c == '+' && !after.is_empty())
+    };
+    let mut found = vec![];
+    for start in starts {
+        let rest = &text[start..];
+        let end = rest.find(|c: char| !in_version(c)).unwrap_or(rest.len());
+        let version = if after.is_empty() {
+            Some(end)
+        } else {
+            (1..=end).find(|&at| rest.is_char_boundary(at) && rest[at..].starts_with(after))
+        };
+        if let Some(at) = version.filter(|&at| at > 0) {
+            found.push((start, rest[..at].to_string()));
+        }
+    }
+    found
+}
+
+/// Equal, or one extends the other by dotted parts (24 and 24.16.0).
+fn agrees(copy: &str, version: &str) -> bool {
+    copy == version
+        || copy.starts_with(&format!("{version}."))
+        || version.starts_with(&format!("{copy}."))
+}
+
+/// `*` matches within a path segment, `**` any number of segments.
+fn glob_match(glob: &str, path: &str) -> bool {
+    fn segments(glob: &[&str], path: &[&str]) -> bool {
+        match (glob.first(), path.first()) {
+            (None, None) => true,
+            (Some(&"**"), _) => {
+                segments(&glob[1..], path) || (!path.is_empty() && segments(glob, &path[1..]))
+            }
+            (Some(pattern), Some(name)) => {
+                wildcard(pattern, name) && segments(&glob[1..], &path[1..])
+            }
+            _ => false,
+        }
+    }
+    fn wildcard(pattern: &str, name: &str) -> bool {
+        match pattern.split_once('*') {
+            None => pattern == name,
+            Some((head, tail)) => {
+                name.starts_with(head)
+                    && (head.len()..=name.len())
+                        .any(|at| name.is_char_boundary(at) && wildcard(tail, &name[at..]))
+            }
+        }
+    }
+    segments(
+        &glob.split('/').collect::<Vec<_>>(),
+        &path.split('/').collect::<Vec<_>>(),
+    )
+}
+
+fn print_areas(manifest: &Manifest) {
+    println!("\nAreas ({MANIFEST}):");
+    let here = manifest.here();
+    for (area, description) in &manifest.areas {
+        let names: Vec<&str> = here
             .iter()
-            .filter(|d| d.areas.contains(area))
-            .map(|d| d.name)
+            .filter(|t| t.areas.contains(area))
+            .map(|t| t.name.as_str())
             .collect();
         println!(
             "  {area:<18} {description}\n  {:<18} {}",
@@ -432,598 +834,41 @@ fn confirm(question: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The dependencies, in install order (a dependency's installer comes before the ones that use it)
-
-fn dependencies(root: &Path) -> Vec<Dependency> {
-    let os = env::consts::OS;
-    let readme = "README.md";
-    let mut list = Vec::new();
-
-    list.push(Dependency {
-        name: "git",
-        areas: &["core"],
-        rule: Ok((Rule::Any, "README.md".into())),
-        probe: Box::new(|| version_of("git", &["--version"], |out| word_after(out, "version"))),
-        install: by_os(&[
-            ("macos", &["xcode-select", "--install"]),
-            ("linux", &["sudo", "apt-get", "install", "-y", "git"]),
-            ("windows", &["winget", "install", "--id", "Git.Git", "-e"]),
-        ]),
-        hint: "install Git from https://git-scm.com".into(),
-    });
-    list.push(Dependency {
-        name: "git-lfs",
-        areas: &["core"],
-        rule: Ok((Rule::Any, readme.into())),
-        probe: Box::new(|| {
-            version_of("git-lfs", &["--version"], |out| {
-                out.split('/').nth(1).map(first_word)
-            })
-        }),
-        install: by_os(&[
-            ("macos", &["brew", "install", "git-lfs"]),
-            ("linux", &["sudo", "apt-get", "install", "-y", "git-lfs"]),
-            (
-                "windows",
-                &["winget", "install", "--id", "GitHub.GitLFS", "-e"],
-            ),
-        ]),
-        hint: "then run `git lfs install --local && git lfs pull` in the checkout".into(),
-    });
-    if os == "windows" {
-        list.push(Dependency {
-            name: "git-bash",
-            areas: &["core"],
-            rule: Ok((
-                Rule::Any,
-                "rendering/bevy-explorer/docs/guidelines/platforms.md".into(),
-            )),
-            probe: Box::new(|| match git_bash() {
-                Some(path) => version_of(&path.to_string_lossy(), &["--version"], |out| {
-                    word_after(out, "version")
-                }),
-                None => Found::Missing,
-            }),
-            install: by_os(&[("windows", &["winget", "install", "--id", "Git.Git", "-e"])]),
-            hint: "Git for Windows ships Git Bash; `just` and the shell scripts run from it".into(),
-        });
-    }
-
-    let python = pinned(root, readme, |text| between(text, "Python ", "+"))
-        .map(|v| (Rule::AtLeast(v), readme.to_string()));
-    let python_minor = python
-        .as_ref()
-        .ok()
-        .map(|(rule, _)| rule.describe().trim_start_matches(">= ").to_string());
-    list.push(Dependency {
-        name: "python",
-        areas: &["core"],
-        rule: python,
-        probe: Box::new(move || {
-            let name = if env::consts::OS == "windows" {
-                "python"
-            } else {
-                "python3"
-            };
-            version_of(name, &["--version"], |out| word_after(out, "Python"))
-        }),
-        install: python_minor.as_deref().and_then(|minor| {
-            by_os(&[
-                ("macos", &["brew", "install", &format!("python@{minor}")]),
-                ("linux", &["sudo", "apt-get", "install", "-y", "python3"]),
-                (
-                    "windows",
-                    &[
-                        "winget",
-                        "install",
-                        "--id",
-                        &format!("Python.Python.{minor}"),
-                        "-e",
-                    ],
-                ),
-            ])
-        }),
-        hint: "a distribution's python3 may be older than the pin; use a newer release then".into(),
-    });
-
-    let node = pinned(root, readme, |text| between(text, "Node ", "+"))
-        .map(|v| (Rule::AtLeast(v), readme.to_string()));
-    let node_major = node
-        .as_ref()
-        .ok()
-        .map(|(rule, _)| major(&rule.describe()).to_string());
-    list.push(Dependency {
-        name: "node",
-        areas: &["core", "e2e"],
-        rule: node,
-        probe: Box::new(|| {
-            version_of("node", &["--version"], |out| {
-                Some(out.trim().trim_start_matches('v').to_string())
-            })
-        }),
-        install: node_major.as_deref().and_then(|major| {
-            by_os(&[
-                ("macos", &["brew", "install", &format!("node@{major}")]),
-                (
-                    "windows",
-                    &["winget", "install", "--id", "OpenJS.NodeJS.LTS", "-e"],
-                ),
-            ])
-        }),
-        hint: format!(
-            "with nvm: `nvm install {0} && nvm use {0}` (running.md)",
-            node_major.as_deref().unwrap_or("<version>")
-        ),
-    });
-    list.push(Dependency {
-        name: "corepack",
-        areas: &["core", "e2e"],
-        rule: Ok((Rule::Any, "apps/bevy-explorer/e2e/README.md".into())),
-        probe: Box::new(|| {
-            version_of("corepack", &["--version"], |out| {
-                Some(first_word(out.trim()))
-            })
-        }),
-        install: Some(strings(&["npm", "install", "--global", "corepack"])),
-        hint: String::new(),
-    });
-
-    let package_json = "apps/ui3/package.json";
-    let pnpm = pinned(root, package_json, |text| {
-        between(text, "\"packageManager\": \"pnpm@", "+")
-    })
-    .map(|v| (Rule::Exact(v), package_json.to_string()));
-    let ui3 = root.join("apps/ui3");
-    list.push(Dependency {
-        name: "pnpm",
-        areas: &["core", "e2e"],
-        rule: pnpm,
-        // Inside a package that pins pnpm, so corepack's shim answers with that pin. Neither
-        // corepack nor pnpm may fetch another pnpm: a check never downloads.
-        probe: Box::new(move || {
-            let offline = [
-                ("COREPACK_ENABLE_NETWORK", "0"),
-                ("npm_config_manage_package_manager_versions", "false"),
-            ];
-            version_in("pnpm", &["--version"], &ui3, &offline, |out| {
-                Some(first_word(out.trim()))
-            })
-        }),
-        install: Some(strings(&["corepack", "enable", "pnpm"])),
-        hint: "corepack then runs the pnpm each package.json pins; remove another pnpm earlier on PATH".into(),
-    });
-
-    list.push(Dependency {
-        name: "rustup",
-        areas: &["core"],
-        rule: Ok((Rule::Any, "services/catalyst/rust-toolchain.toml".into())),
-        probe: Box::new(|| version_of("rustup", &["--version"], |out| word_after(out, "rustup"))),
-        install: by_os(&[
-            (
-                "macos",
-                &[
-                    "sh",
-                    "-c",
-                    "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh",
-                ],
-            ),
-            (
-                "linux",
-                &[
-                    "sh",
-                    "-c",
-                    "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh",
-                ],
-            ),
-            (
-                "windows",
-                &["winget", "install", "--id", "Rustlang.Rustup", "-e"],
-            ),
-        ]),
-        hint: "see https://rustup.rs".into(),
-    });
-
-    // The backend's toolchain file, and the Explorer workflows' toolchain when it differs.
-    let toolchain_file = "services/catalyst/rust-toolchain.toml";
-    let catalyst = toolchain_from_file(root, toolchain_file);
-    let explorer_workflow = ".github/workflows/bevy-explorer-desktop.yml";
-    let explorer = pinned(root, explorer_workflow, |text| {
-        toml_string_after(text, "toolchain:")
-    });
-    let explorer_differs = match (&catalyst, &explorer) {
-        (Ok(toolchain), Ok(channel)) => &toolchain.channel != channel,
-        _ => true,
-    };
-    list.push(rust_dependency(
-        "rust",
-        if explorer_differs {
-            &["catalyst"]
-        } else {
-            &["catalyst", "explorer-native"]
-        },
-        toolchain_file,
-        catalyst,
-    ));
-    if explorer_differs {
-        let toolchain = explorer.map(|channel| Toolchain {
-            channel,
-            components: vec![],
-            targets: vec![],
-        });
-        list.push(rust_dependency(
-            "rust-explorer",
-            &["explorer-native"],
-            explorer_workflow,
-            toolchain,
-        ));
-    }
-    let justfile = "rendering/bevy-explorer/source/justfile";
-    let ci = ".github/workflows/bevy-explorer-ci.yml";
-    let nightly = pinned(root, justfile, |text| {
-        toml_string_after(text, "wasm_toolchain :=")
-    })
-    .and_then(|channel| {
-        // The CI step that installs this toolchain names the target and components it adds.
-        let text = read(root, ci)?;
-        let step = text
-            .split(&format!("toolchain: {channel}"))
-            .nth(1)
-            .ok_or(format!("{ci} does not install {channel}"))?;
-        let field = |key: &str| {
-            step.lines()
-                .take(3)
-                .find_map(|line| line.trim().strip_prefix(key).map(list_value))
-                .unwrap_or_default()
-        };
-        Ok(Toolchain {
-            channel,
-            components: field("components:"),
-            targets: field("targets:"),
-        })
-    });
-    list.push(rust_dependency(
-        "rust-nightly-wasm",
-        &["explorer-web"],
-        justfile,
-        nightly,
-    ));
-
-    list.push(Dependency {
-        name: "just",
-        areas: &["explorer-native", "explorer-web"],
-        rule: Ok((Rule::Any, justfile.into())),
-        probe: Box::new(|| version_of("just", &["--version"], |out| word_after(out, "just"))),
-        install: Some(strings(&["cargo", "install", "just", "--locked"])),
-        hint: String::new(),
-    });
-    list.push(Dependency {
-        name: "wasm-pack",
-        areas: &["explorer-web"],
-        rule: Ok((Rule::Any, "rendering/bevy-explorer/source/readme.md".into())),
-        probe: Box::new(|| {
-            version_of("wasm-pack", &["--version"], |out| {
-                word_after(out, "wasm-pack")
-            })
-        }),
-        install: Some(strings(&["cargo", "install", "wasm-pack", "--locked"])),
-        hint: String::new(),
-    });
-
-    let lock = "rendering/bevy-explorer/source/Cargo.lock";
-    let bindgen = pinned(root, lock, |text| {
-        between(text, "name = \"wasm-bindgen\"\nversion = \"", "\"")
-    })
-    .map(|v| (Rule::Exact(v), lock.to_string()));
-    let bindgen_version = bindgen.as_ref().ok().map(|(rule, _)| rule.describe());
-    list.push(Dependency {
-        name: "wasm-bindgen",
-        areas: &["explorer-web"],
-        rule: bindgen,
-        probe: Box::new(|| {
-            version_of("wasm-bindgen", &["--version"], |out| {
-                word_after(out, "wasm-bindgen")
-            })
-        }),
-        install: bindgen_version.as_deref().map(|version| {
-            strings(&[
-                "cargo",
-                "install",
-                "wasm-bindgen-cli",
-                "--version",
-                version,
-                "--locked",
-            ])
-        }),
-        hint: String::new(),
-    });
-
-    let web_tools = "apps/bevy-explorer/install-web-tools.py";
-    let wasm_opt = pinned(root, web_tools, |text| {
-        between(text, "'wasm-opt': (\n        '", "'")
-    })
-    .map(|v| (Rule::AtLeast(v), web_tools.to_string()));
-    let binaryen_release = wasm_opt
-        .as_ref()
-        .ok()
-        .map(|(rule, _)| rule.describe().trim_start_matches(">= ").to_string());
-    list.push(Dependency {
-        name: "wasm-opt",
-        areas: &["explorer-web"],
-        rule: wasm_opt,
-        probe: Box::new(|| version_of("wasm-opt", &["--version"], |out| word_after(out, "version"))),
-        install: by_os(&[("macos", &["brew", "install", "binaryen"])]),
-        hint: format!(
-            "download binaryen version_{} from https://github.com/WebAssembly/binaryen/releases and put bin/ on PATH",
-            binaryen_release.as_deref().unwrap_or("<version>")
-        ),
-    });
-
-    let protoc_source = "apps/bevy-explorer/install-protoc.py";
-    let protoc = pinned(root, protoc_source, |text| {
-        between(text, "VERSION = '", "'")
-    })
-    .map(|v| (Rule::Major(v), protoc_source.to_string()));
-    let protoc_version = protoc.as_ref().ok().map(|(rule, _)| match rule {
-        Rule::Major(version) => version.clone(),
-        other => other.describe(),
-    });
-    list.push(Dependency {
-        name: "protoc",
-        areas: &["explorer-native", "explorer-web"],
-        rule: protoc,
-        probe: Box::new(|| version_of("protoc", &["--version"], |out| word_after(out, "libprotoc"))),
-        install: by_os(&[("macos", &["brew", "install", "protobuf"])]),
-        hint: format!(
-            "download protoc {} from https://github.com/protocolbuffers/protobuf/releases and put bin/ on PATH",
-            protoc_version.as_deref().unwrap_or("<version>")
-        ),
-    });
-
-    let cef_source = "apps/bevy-explorer/install-cef.py";
-    let cef = pinned(root, cef_source, |text| between(text, "BUILD = '", "'"))
-        .map(|v| (Rule::Exact(v), cef_source.to_string()));
-    let cef_dir = cef_directory();
-    let cef_supported = matches!(
-        (os, env::consts::ARCH),
-        ("linux", "x86_64") | ("macos", "aarch64") | ("windows", "x86_64")
-    );
-    let probe_dir = cef_dir.clone();
-    list.push(Dependency {
-        name: "cef",
-        areas: &["explorer-native"],
-        rule: cef,
-        probe: Box::new(move || cef_build(&probe_dir)),
-        install: (cef_supported && cef_dir.is_some()).then(|| {
-            let python = if os == "windows" { "python" } else { "python3" };
-            vec![
-                python.to_string(),
-                "apps/bevy-explorer/install-cef.py".to_string(),
-                cef_dir
-                    .as_ref()
-                    .map(|dir| dir.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-            ]
-        }),
-        hint:
-            "set CEF_PATH to the directory when it is not ~/.local/share/cef; `just setup-cef` in \
-               rendering/bevy-explorer/source also exports it"
-                .into(),
-    });
-
-    if os == "linux" {
-        let desktop = ".github/workflows/bevy-explorer-desktop.yml";
-        let packages = pinned(root, desktop, |text| {
-            between(text, "apt-get install --no-install-recommends ", "\n")
-        })
-        .map(|line| {
-            line.split_whitespace()
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        });
-        let wanted = packages.clone().unwrap_or_default();
-        let mut command = strings(&[
-            "sudo",
-            "apt-get",
-            "install",
-            "-y",
-            "--no-install-recommends",
-        ]);
-        command.extend(wanted.iter().cloned());
-        list.push(Dependency {
-            name: "linux-libs",
-            areas: &["explorer-native"],
-            rule: packages.map(|names| (Rule::Exact(names.join(" ")), desktop.to_string())),
-            probe: Box::new(move || debian_packages(&wanted)),
-            install: Some(command),
-            hint: "Debian and Ubuntu package names; other distributions need their equivalents"
-                .into(),
-        });
-    }
-
-    list.push(Dependency {
-        name: "chrome",
-        areas: &["explorer-web", "e2e"],
-        rule: Ok((Rule::Any, "apps/bevy-explorer/e2e/README.md".into())),
-        probe: Box::new(chrome),
-        install: by_os(&[
-            ("macos", &["brew", "install", "--cask", "google-chrome"]),
-            ("windows", &["winget", "install", "--id", "Google.Chrome", "-e"]),
-        ]),
-        hint: "install Google Chrome from https://www.google.com/chrome; CHROME_PATH names another binary".into(),
-    });
-    list
-}
-
-// ---------------------------------------------------------------------------------------------
-// Rust toolchains
-
-struct Toolchain {
-    channel: String,
-    components: Vec<String>,
-    targets: Vec<String>,
-}
-
-fn toolchain_from_file(root: &Path, file: &str) -> Result<Toolchain, String> {
-    let text = read(root, file)?;
-    let field = |key: &str| {
-        text.lines()
-            .find_map(|line| {
-                line.trim()
-                    .strip_prefix(key)
-                    .and_then(|rest| rest.trim().strip_prefix('='))
-            })
-            .map(str::trim)
-    };
-    let channel = field("channel")
-        .map(unquote)
-        .ok_or(format!("no channel in {file}"))?;
-    Ok(Toolchain {
-        channel,
-        components: field("components").map(list_value).unwrap_or_default(),
-        targets: field("targets").map(list_value).unwrap_or_default(),
-    })
-}
-
-fn rust_dependency(
-    name: &'static str,
-    areas: &'static [&'static str],
-    source: &str,
-    toolchain: Result<Toolchain, String>,
-) -> Dependency {
-    let (rule, probe, install): (_, Box<dyn Fn() -> Found>, _) = match toolchain {
-        Ok(toolchain) => {
-            let mut command = strings(&[
-                "rustup",
-                "toolchain",
-                "install",
-                &toolchain.channel,
-                "--profile",
-                "minimal",
-            ]);
-            if !toolchain.components.is_empty() {
-                command.extend(strings(&["--component", &toolchain.components.join(",")]));
-            }
-            if !toolchain.targets.is_empty() {
-                command.extend(strings(&["--target", &toolchain.targets.join(",")]));
-            }
-            let rule = Rule::Exact(toolchain.channel.clone());
-            (
-                Ok((rule, source.to_string())),
-                Box::new(move || rust_toolchain(&toolchain)),
-                Some(command),
-            )
-        }
-        Err(error) => (Err(error), Box::new(|| Found::Missing), None),
-    };
-    Dependency {
-        name,
-        areas,
-        rule,
-        probe,
-        install,
-        hint: "needs rustup".into(),
-    }
-}
-
-/// The toolchain's channel when rustup has it with every component and target, without letting
-/// rustup install anything.
-fn rust_toolchain(toolchain: &Toolchain) -> Found {
-    let quiet = [("RUSTUP_AUTO_INSTALL", "0")];
-    let Some(list) = output("rustup", &["toolchain", "list"], None, &quiet) else {
-        return Found::Missing;
-    };
-    let prefix = format!("{}-", toolchain.channel);
-    if !list.lines().any(|line| {
-        line.starts_with(&prefix) || line.split_whitespace().next() == Some(&toolchain.channel)
-    }) {
-        return Found::Missing;
-    }
-    let channel = toolchain.channel.as_str();
-    let Some(version) = output(
-        "rustup",
-        &["run", channel, "rustc", "--version"],
-        None,
-        &quiet,
-    ) else {
-        return Found::Failed(format!("{channel}: rustc --version fails"));
-    };
-    let installed = |kind: &str| {
-        output(
-            "rustup",
-            &[kind, "list", "--toolchain", channel, "--installed"],
-            None,
-            &quiet,
-        )
-        .unwrap_or_default()
-    };
-    let components = installed("component");
-    let targets = installed("target");
-    let mut lacking: Vec<&str> = toolchain
-        .components
-        .iter()
-        .filter(|component| {
-            !components
-                .lines()
-                .any(|line| line.starts_with(&format!("{component}-")) || line == *component)
-        })
-        .map(String::as_str)
-        .collect();
-    lacking.extend(
-        toolchain
-            .targets
-            .iter()
-            .filter(|target| !targets.lines().any(|line| line == *target))
-            .map(String::as_str),
-    );
-    if !lacking.is_empty() {
-        return Found::Failed(format!("{channel} without {}", lacking.join(", ")));
-    }
-    // A pinned release reports its number; a nightly reports the version it precedes.
-    let reported = word_after(&version, "rustc").unwrap_or_default();
-    if channel.starts_with("nightly") || reported == channel {
-        Found::Version(channel.into())
-    } else {
-        Found::Version(reported)
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
 // Probes
 
-fn version_of(name: &str, args: &[&str], parse: impl Fn(&str) -> Option<String>) -> Found {
-    version_in(name, args, Path::new("."), &[], parse)
-}
-
-fn version_in(
-    name: &str,
-    args: &[&str],
-    cwd: &Path,
-    envs: &[(&str, &str)],
-    parse: impl Fn(&str) -> Option<String>,
-) -> Found {
+/// The first word of the command's output that starts with a digit (after an optional `v`).
+fn version_of(command: &[&str], dir: &Path) -> Found {
+    let Some(name) = command.first() else {
+        return Found::Failed("empty probe".into());
+    };
     if find_program(name).is_none() && !Path::new(name).is_file() {
         return Found::Missing;
     }
-    match output(name, args, Some(cwd), envs) {
-        Some(text) => match parse(&text) {
-            Some(version) => Found::Version(version),
-            None => Found::Failed(format!("unrecognised `{name} {}` output", args.join(" "))),
-        },
-        None => Found::Failed(format!("`{name} {}` fails", args.join(" "))),
+    let Some(text) = output(command, dir) else {
+        return Found::Failed(format!("`{}` fails", command.join(" ")));
+    };
+    let version = text
+        .split(|c: char| c.is_whitespace() || matches!(c, '/' | '(' | ','))
+        .map(|word| word.strip_prefix('v').unwrap_or(word))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()));
+    match version {
+        Some(version) => Found::Version(version.to_string()),
+        None => Found::Failed(format!("unrecognised `{}` output", command.join(" "))),
     }
 }
 
 /// The command's stdout (stderr when stdout is empty), or None when it cannot start or fails.
-fn output(name: &str, args: &[&str], cwd: Option<&Path>, envs: &[(&str, &str)]) -> Option<String> {
-    let mut command = Command::new(program(name));
-    command.args(args).stdin(Stdio::null());
-    if let Some(cwd) = cwd {
-        command.current_dir(cwd);
-    }
-    for (key, value) in envs {
-        command.env(key, value);
-    }
-    let result = command.output().ok()?;
+/// Probes never download: rustup, corepack and pnpm stay offline.
+fn output(command: &[&str], dir: &Path) -> Option<String> {
+    let result = Command::new(program(command[0]))
+        .args(&command[1..])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .env("COREPACK_ENABLE_NETWORK", "0")
+        .env("npm_config_manage_package_manager_versions", "false")
+        .output()
+        .ok()?;
     if !result.status.success() {
         return None;
     }
@@ -1035,6 +880,67 @@ fn output(name: &str, args: &[&str], cwd: Option<&Path>, envs: &[(&str, &str)]) 
     })
 }
 
+/// The toolchain's version when rustup has it with every component and target.
+fn rust_toolchain(tool: &Tool) -> Found {
+    let channel = tool.version.as_str();
+    let here = Path::new(".");
+    let Some(list) = output(&["rustup", "toolchain", "list"], here) else {
+        return Found::Missing;
+    };
+    let prefix = format!("{channel}-");
+    if !list
+        .lines()
+        .any(|line| line.starts_with(&prefix) || line.split_whitespace().next() == Some(channel))
+    {
+        return Found::Missing;
+    }
+    let Some(version) = output(&["rustup", "run", channel, "rustc", "--version"], here) else {
+        return Found::Failed(format!("{channel}: rustc --version fails"));
+    };
+    let installed = |kind: &str| {
+        output(
+            &[
+                "rustup",
+                kind,
+                "list",
+                "--toolchain",
+                channel,
+                "--installed",
+            ],
+            here,
+        )
+        .unwrap_or_default()
+    };
+    let components = installed("component");
+    let targets = installed("target");
+    let mut lacking: Vec<&str> = tool
+        .components
+        .iter()
+        .filter(|c| {
+            !components
+                .lines()
+                .any(|line| line == c.as_str() || line.starts_with(&format!("{c}-")))
+        })
+        .map(String::as_str)
+        .collect();
+    lacking.extend(
+        tool.targets
+            .iter()
+            .filter(|t| !targets.lines().any(|line| line == t.as_str()))
+            .map(String::as_str),
+    );
+    if !lacking.is_empty() {
+        return Found::Failed(format!("{channel} without {}", lacking.join(", ")));
+    }
+    // A pinned release reports its number; a nightly reports the release it precedes.
+    let reported = version.split_whitespace().nth(1).unwrap_or_default();
+    Found::Version(if channel.starts_with("nightly") {
+        channel.to_string()
+    } else {
+        reported.to_string()
+    })
+}
+
 fn cef_directory() -> Option<PathBuf> {
     if let Some(path) = env::var_os("CEF_PATH").filter(|path| !path.is_empty()) {
         return Some(PathBuf::from(path));
@@ -1042,22 +948,20 @@ fn cef_directory() -> Option<PathBuf> {
     home().map(|home| home.join(".local/share/cef"))
 }
 
-fn cef_build(dir: &Option<PathBuf>) -> Found {
-    let Some(dir) = dir else {
+fn cef_build() -> Found {
+    let Some(dir) = cef_directory().filter(|dir| dir.is_dir()) else {
         return Found::Missing;
     };
-    if !dir.is_dir() {
-        return Found::Missing;
-    }
     let Ok(archive) = fs::read_to_string(dir.join("archive.json")) else {
         return Found::Failed(format!("{} has no archive.json", dir.display()));
     };
     // archive.json names the distribution: cef_binary_<build>_<platform>_minimal.tar.bz2.
-    match between(&archive, "\"name\": \"cef_binary_", "\"") {
-        Some(name) => {
-            let build = name.rsplitn(3, '_').nth(2).unwrap_or(&name).to_string();
-            Found::Version(build)
-        }
+    let marker = "\"name\": \"cef_binary_";
+    let name = archive
+        .find(marker)
+        .and_then(|at| archive[at + marker.len()..].split('"').next());
+    match name {
+        Some(name) => Found::Version(name.rsplitn(3, '_').nth(2).unwrap_or(name).to_string()),
         None => Found::Failed("archive.json names no CEF build".into()),
     }
 }
@@ -1071,8 +975,11 @@ fn debian_packages(packages: &[String]) -> Found {
     let missing: Vec<&str> = packages
         .iter()
         .filter(|package| {
-            output("dpkg-query", &["-W", "-f=${Status}", package], None, &[])
-                .is_none_or(|status| !status.contains("install ok installed"))
+            output(
+                &["dpkg-query", "-W", "-f=${Status}", package],
+                Path::new("."),
+            )
+            .is_none_or(|status| !status.contains("install ok installed"))
         })
         .map(String::as_str)
         .collect();
@@ -1117,23 +1024,18 @@ fn chrome() -> Found {
                     .filter_map(Result::ok)
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
                     .find(|name| {
-                        name.chars().next().is_some_and(|c| c.is_ascii_digit())
-                            && name.contains('.')
+                        name.starts_with(|c: char| c.is_ascii_digit()) && name.contains('.')
                     })
             });
         return Found::Version(version.unwrap_or_else(|| "present".into()));
     }
-    version_of(&path.to_string_lossy(), &["--version"], |out| {
-        out.split_whitespace()
-            .find(|word| word.chars().next().is_some_and(|c| c.is_ascii_digit()))
-            .map(str::to_string)
-    })
+    version_of(&[&path.to_string_lossy(), "--version"], Path::new("."))
 }
 
 /// Git for Windows' bash: `bash` on a Windows PATH is often WSL's launcher, so it is found
 /// beside Git instead (as apps/bevy-explorer/build-web.py finds it).
 fn git_bash() -> Option<PathBuf> {
-    let exec_path = output("git", &["--exec-path"], None, &[])?;
+    let exec_path = output(&["git", "--exec-path"], Path::new("."))?;
     Path::new(exec_path.trim())
         .ancestors()
         .map(|dir| dir.join("bin/bash.exe"))
@@ -1144,9 +1046,9 @@ fn git_bash() -> Option<PathBuf> {
 // Platform helpers
 
 /// The repository root: DCL_ONE_ROOT from the wrappers, else the parent of this script's folder,
-/// else the nearest ancestor of the working directory that holds this script.
+/// else the nearest ancestor of the working directory that holds the manifest.
 fn repository_root() -> Option<PathBuf> {
-    let is_root = |dir: &Path| dir.join("tooling/doctor-dcl.rs").is_file();
+    let is_root = |dir: &Path| dir.join(MANIFEST).is_file();
     if let Some(root) = env::var_os("DCL_ONE_ROOT")
         .map(PathBuf::from)
         .filter(|dir| is_root(dir))
@@ -1200,74 +1102,6 @@ fn program(name: &str) -> PathBuf {
     find_program(name).unwrap_or_else(|| PathBuf::from(name))
 }
 
-fn by_os(commands: &[(&str, &[&str])]) -> Option<Vec<String>> {
-    commands
-        .iter()
-        .find(|(os, _)| *os == env::consts::OS)
-        .map(|(_, command)| strings(command))
-}
-
-// ---------------------------------------------------------------------------------------------
-// Text
-
-fn read(root: &Path, file: &str) -> Result<String, String> {
-    fs::read_to_string(root.join(file)).map_err(|error| format!("{file}: {error}"))
-}
-
-fn pinned(
-    root: &Path,
-    file: &str,
-    extract: impl Fn(&str) -> Option<String>,
-) -> Result<String, String> {
-    let text = read(root, file)?.replace("\r\n", "\n");
-    extract(&text).ok_or(format!("{file} no longer holds the pin this check reads"))
-}
-
-fn between(text: &str, start: &str, end: &str) -> Option<String> {
-    let rest = &text[text.find(start)? + start.len()..];
-    Some(rest[..rest.find(end)?].trim().to_string()).filter(|value| !value.is_empty())
-}
-
-/// The quoted or bare value after `key` on its first line.
-fn toml_string_after(text: &str, key: &str) -> Option<String> {
-    text.lines()
-        .find_map(|line| line.trim().strip_prefix(key))
-        .map(unquote)
-        .filter(|value| !value.is_empty())
-}
-
-fn unquote(value: &str) -> String {
-    value
-        .trim()
-        .trim_matches(|c| c == '"' || c == '\'')
-        .to_string()
-}
-
-/// `["a", "b"]` or `a, b` as its items.
-fn list_value(value: &str) -> Vec<String> {
-    value
-        .trim()
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .split(',')
-        .map(unquote)
-        .filter(|item| !item.is_empty())
-        .collect()
-}
-
-fn word_after(text: &str, marker: &str) -> Option<String> {
-    let mut words = text.split_whitespace();
-    words.find(|word| *word == marker)?;
-    words.next().map(first_word)
-}
-
-fn first_word(text: &str) -> String {
-    text.split(|c: char| c.is_whitespace() || c == ',')
-        .next()
-        .unwrap_or_default()
-        .to_string()
-}
-
 fn numbers(version: &str) -> Vec<u64> {
     version
         .split(|c: char| !c.is_ascii_digit())
@@ -1278,22 +1112,4 @@ fn numbers(version: &str) -> Vec<u64> {
 
 fn major(version: &str) -> u64 {
     numbers(version).first().copied().unwrap_or_default()
-}
-
-fn strings(items: &[&str]) -> Vec<String> {
-    items.iter().map(|item| item.to_string()).collect()
-}
-
-fn render(command: &[String]) -> String {
-    command
-        .iter()
-        .map(|arg| {
-            if arg.contains(char::is_whitespace) || arg.is_empty() {
-                format!("\"{arg}\"")
-            } else {
-                arg.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }

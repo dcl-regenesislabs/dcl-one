@@ -1,4 +1,4 @@
-.PHONY: check doctor doctor-install figma-key-guard owners bevy-web bevy-headless bevy-avatar-render catalyst-build catalyst-test sites-install sites-build
+.PHONY: check doctor doctor-install doctor-pins figma-key-guard owners bevy-web bevy-headless bevy-avatar-render catalyst-build catalyst-test sites-install sites-build
 
 NODE_CRATES = --workspace --exclude dcl-scene-cli --exclude dcl-scene-authoring --exclude dcl-scene-build --exclude dcl-preview-tunnel --exclude dcl-preview-tunnel-protocol --features catalyst/test-support
 
@@ -9,7 +9,7 @@ check:
 	python3 tooling/ui_standards.py --shared-imports
 	python3 tooling/ui_standards.py --kit-ceiling
 
-# The dependency doctor (tooling/doctor-dcl.sh help): a table of the tools each area needs.
+# The dependency doctor (tooling/doctor-dcl.sh help): each tool tooling/versions.toml pins, checked on this machine.
 doctor:
 	sh tooling/doctor-dcl.sh check
 
@@ -17,6 +17,10 @@ doctor:
 # missing or broken one. Without DEPS it lists the names and installs nothing.
 doctor-install:
 	sh tooling/doctor-dcl.sh install $(DEPS)
+
+# Fails when a copy of a tool version elsewhere in the tree differs from tooling/versions.toml.
+doctor-pins:
+	sh tooling/doctor-dcl.sh pins
 
 # Fails when the private Figma file key (FIGMA_FILE_KEY) or a Figma file URL is in the working tree or
 # in origin/main..HEAD. Extra flags through ARGS, e.g. ARGS="--path library/ui/figma/review/review-dist".

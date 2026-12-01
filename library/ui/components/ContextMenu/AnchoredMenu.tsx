@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ContextMenu, type ContextMenuItem, type MenuWhileOpen } from './ContextMenu'
+import { ContextMenu, FIRST_ROW, type ContextMenuItem, type MenuWhileOpen } from './ContextMenu'
 import styles from './ContextMenu.module.css'
 
 const OFFSET_X = 11
@@ -25,13 +25,6 @@ function closesMenu(item: ContextMenuItem): item is Extract<ContextMenuItem, { o
   return item.kind == null || item.kind === 'item' || item.kind === 'submenu' || item.kind === 'option'
 }
 
-function focusables(node: HTMLElement | null): HTMLElement[] {
-  // A switch row's control is a native checkbox.
-  return Array.from(
-    node?.querySelectorAll<HTMLElement>('button:not(:disabled), input[role="switch"]:not(:disabled)') ?? []
-  )
-}
-
 export interface AnchoredMenuProps {
   /** Closed, it draws nothing and listens to nothing. Open by default: most callers mount it only while open. */
   open?: boolean
@@ -43,17 +36,22 @@ export interface AnchoredMenuProps {
   ignore?: Element | null
   /** The scale the opener is drawn at. The stylesheet reads the same number from `--ui-scale`. */
   scale?: number
+  /** Registers the open menu with the host's cancel, which closes it. Without one, Escape in the menu closes it. */
   whileOpen?: MenuWhileOpen
   /**
-   * How the menu was opened. From the keyboard (the default), its first entry takes the focus, which returns to the
-   * opener as the menu closes. From the pointer, it takes and gives back none: the Explorer HUD passes it, where a
+   * How the menu was opened (`pressedWith` of the opener's click). From the keyboard or a screen reader (the
+   * default), its first entry takes the focus, which returns to the opener as the menu closes, and Tab closes it,
+   * moving on from the opener. From the pointer, it takes and gives back none: the Explorer HUD passes it, where a
    * later key press is the game's and Chrome would ring the focused entry.
    */
   openedWith?: 'keyboard' | 'pointer'
   'aria-label'?: string
 }
 
-/** A ContextMenu opened from a point on screen and kept on screen. It closes on a press outside or on an entry's click. */
+/**
+ * A ContextMenu opened from a point on screen and kept on screen. It closes on a press outside, on an entry's click,
+ * on Tab and on the host's cancel (Escape without one).
+ */
 export function AnchoredMenu({ open = true, ...props }: AnchoredMenuProps) {
   return open ? <OpenAnchoredMenu {...props} /> : null
 }
@@ -71,6 +69,8 @@ function OpenAnchoredMenu({
   const root = useRef<HTMLDivElement>(null)
   // How it opened does not change while it is open.
   const fromKeyboard = useRef(openedWith === 'keyboard')
+  // What had the focus as it opened from the keyboard: the button that opened it.
+  const opener = useRef<Element | null>(null)
   const closed = useRef(onClose)
   const ignored = useRef(ignore)
   const opened = useRef(whileOpen)
@@ -108,12 +108,13 @@ function OpenAnchoredMenu({
   useEffect(() => {
     if (!fromKeyboard.current) return
     const node = root.current
-    const opener = ignored.current ?? document.activeElement
-    focusables(node)[0]?.focus()
+    const from = ignored.current ?? document.activeElement
+    opener.current = from
+    node?.querySelector<HTMLElement>(FIRST_ROW)?.focus()
     return () => {
       const active = document.activeElement
       const lost = active == null || active === document.body || node?.contains(active) === true
-      if (lost && opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+      if (lost && from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true })
     }
   }, [])
 
@@ -141,11 +142,14 @@ function OpenAnchoredMenu({
       className={styles.anchored}
       style={{ left: left * scale, top: top * scale }}
       onKeyDown={(event) => {
-        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-        const list = focusables(root.current)
-        const at = list.indexOf(document.activeElement as HTMLElement)
-        list[(at + (event.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length]?.focus()
-        event.preventDefault()
+        if (event.key === 'Tab') {
+          // From the opener, so the browser's Tab moves on from it: the menu sits at the end of the page.
+          if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus({ preventScroll: true })
+          onClose()
+        } else if (event.key === 'Escape' && opened.current == null) {
+          onClose()
+          event.stopPropagation()
+        }
       }}
     >
       <ContextMenu items={rows} aria-label={ariaLabel} whileSubmenuOpen={whileOpen} />

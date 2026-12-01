@@ -41,6 +41,18 @@ class DevCiTest(unittest.TestCase):
             with self.subTest(changed=changed):
                 self.assertFalse(self.macos(*changed))
 
+    def test_the_play_web_host_runs_the_jobs_on_linux_only(self):
+        host = 'apps/bevy-explorer/src/play/App.tsx'
+        self.assertEqual(dev.watched_changes([host], self.dev), [host])
+        self.assertEqual(dev.needs_macos([host], self.dev), (False, 'Only Linux-covered inputs changed'))
+        self.assertEqual(dev.needs_rust([host], 'HEAD', self.dev)[0], False)
+        # Beside the host the workflow watches nothing new, and a host change cannot hide a macOS input.
+        for path in ('apps/bevy-explorer/src/other.ts', 'apps/bevy-explorer/src/playground/App.tsx',
+                     'apps/bevy-explorer/e2e/specs/chat.test.ts'):
+            with self.subTest(path=path):
+                self.assertEqual(dev.watched_changes([path], self.dev), [])
+        self.assertTrue(self.macos(host, 'services/catalyst/Cargo.lock'))
+
     def test_build_and_dev_stack_inputs_run_macos(self):
         for path in ('services/catalyst/Cargo.lock', 'services/catalyst/social/Cargo.toml',
                      'services/catalyst/comms/build.rs', 'services/catalyst/.cargo/config.toml',

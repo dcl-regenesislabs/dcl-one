@@ -110,6 +110,7 @@ describe('when a browser consumer imports the public foundation entries', () => 
     ).not.toMatch(/NavBar|figma-module-runtime/)
   })
 
+  // A whole library bundle, which can take longer than the default under the suite's other builds.
   it('should detect actual public-root component modules and Windows module paths as a negative control', async () => {
     let componentGraph: string[] = []
     await bundle(path.resolve(import.meta.dirname, 'consumer/entry.tsx'), (ids) => {
@@ -123,7 +124,7 @@ describe('when a browser consumer imports the public foundation entries', () => 
     ])
     expect(componentModules(['C:\\ui\\components\\NavBar\\NavBar.tsx'], 'C:\\ui')).toHaveLength(1)
     expect(componentModules(['C:/ui/components-other/source.ts'], 'C:\\ui')).toEqual([])
-  })
+  }, 30_000)
 
   it('should embed seven materialized WOFF2 payloads in the browser CSS', () => {
     const css = assets

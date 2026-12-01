@@ -133,6 +133,9 @@
 /infra/packages/bevy-explorer-native.nix @decentraland/client
 /infra/packages/bevy-explorer.nix @decentraland/client
 
+# play-host
+/apps/bevy-explorer/src/play/ @decentraland/web-applications
+
 # explorer-rust
 /rendering/bevy-explorer/source/crates/ @robtfm
 /rendering/bevy-explorer/source/src/ @robtfm

@@ -2123,6 +2123,61 @@ recorded for a lease another claim took over changes nothing. The bootstrap
 defines the table; an existing database gains it from the object pass, so no
 step exists.
 
+## Shop broadcast control and pack admission
+
+The operator's broadcast admission control is one `shop.relayer_control` row,
+keyed by the checked `singleton = true` primary key. `enabled`,
+`signer_preference` (`auto`, `oz`, `direct`) and `revision` are read together
+by the relayer, broker, escrow and NAME paths on every replica.
+`shop::credits::settlement::Revoker` uses its own signer independently of this
+control. Reads occur at new broadcast authorization and operator status
+requests; edits are low-rate operator actions. The expected relation size is
+one row, with no secondary index. Production rates and latency are unmeasured.
+Reads and edits have a three-second client deadline. Each transaction sets a
+two-second SQL lock timeout and a 2.5-second statement timeout; these settings
+end with the transaction and do not affect the next pool borrower. Missing
+authority or database failure refuses new authorization.
+
+An edit locks the row, changes only its requested field, increments its
+revision and writes an `ops.admin_audit` record with domain `economy` through
+`shared::audit::record` in the same transaction. Concurrent toggle and preference
+edits cannot replace one another. The audit actor is the authenticated bearer
+principal `token:economy-admin`; caller-supplied identity headers are ignored.
+An audit insert failure aborts the transaction. An unconfirmed commit may have
+taken effect: the error instructs operators to re-read `GET /v1/admin/relayer`
+before retrying. The bootstrap seeds enabled and auto only when the table is
+created; the additive object pass does the same for an existing database and
+never resets an existing choice. No importer reads or writes this table.
+
+The toggle and signer routes deliberately remain emergency controls with both
+`DATA_WRITES_ENABLED=false` and `OPS_WRITES_ENABLED=false`. The economy admin
+bearer is still required. Their control and audit writes affect every replica
+sharing the database; a process must lack the economy credential to lack this
+operator authority. The write gates alone do not remove it.
+
+The successful read admits an operation; an off switch does not retract
+already-authorized external calls or chain transactions. The meta-transaction
+handler captures its provider once after quota reservation and uses that
+choice for dispatch. A refused control read releases the reservation and
+answers `not_sent`. Broker, escrow and NAME routes check enabled and retain
+their required direct signer. A local meta-transaction provider requires RPC
+signature verification regardless of the current control value.
+
+`credits.packs` remains the authority for pack admission. Each new Checkout
+Session, PaymentIntent or mock purchase selects its active `sku` by primary
+key. The read has a three-second client deadline, a 2.5-second statement limit
+and a two-second lock limit. SQL limits apply only to the read transaction,
+which ends before any Stripe request and restores the connection's settings.
+Unavailable authority refuses admission. That read admits the returned price,
+currency and credits; later edits do not change those terms. PaymentIntent
+responses include those admitted terms for clients to display before confirming
+payment. Display listings retain their independent memo. Settlement reads
+`credits.purchases` and checks the stored accepted amount, preserving earlier
+offers after repricing or deactivation. The Stripe request and purchase
+insertion order and idempotency keys stay unchanged. This adds one indexed
+lookup per admission, with no additional table or index. Production admission
+rates and latency are unmeasured.
+
 ## Credits checkout and broker claim edges
 
 A credits checkout line buys through the shop broker under the claim key
@@ -6192,6 +6247,58 @@ CREATE INDEX CONCURRENTLY revocations_chain_hash_idx ON credits.revocations
 
 Verify the definition and `pg_index.indisvalid` before running migrate.
 The object pass checks its name. Drop an invalid index before retrying.
+
+### Credit revocation sends
+
+The `credits-settlement` job is leased, but two passes can overlap while a
+lease changes hands or a pass outlives its lease, and both can read the same
+`credits.revocations` page. The row itself is therefore the send's claim.
+Invariants:
+
+- A `pending` row is sent only after its signed transaction is recorded:
+  one `UPDATE` sets `status = 'sent'`, `tx_hash`, `signed_tx` and `sent_at`
+  `WHERE credit_hash = $1 AND status = 'pending'`. The pass whose update
+  matches no row sends nothing, so overlapping passes broadcast one
+  transaction per row. A failure before the record notes `last_error` and
+  spends an attempt, fenced on `pending`.
+- Every later write is fenced on `status = 'sent' AND tx_hash` as the pass
+  read them: `confirmed` and `failed` from the receipt, error notes, the dead
+  look and its release. A stale pass cannot move a row backwards, and a
+  reverted receipt of another hash cannot overwrite a confirmed row.
+- A `sent` row without a receipt re-sends `signed_tx`. A send that can never
+  mine (a finalized transaction holds its nonce, and neither receipt nor
+  transaction is found) is noted in `dead_seen_at` (`COALESCE`, the first
+  look kept); a look that finds it alive clears it. Only a second dead look
+  at least 600 s after the first returns the row to `pending`, clearing
+  `tx_hash`, `signed_tx`, `sent_at` and `dead_seen_at`, and the next pass
+  signs a new transaction. A send recorded more than 7 days ago is never
+  released (nodes may prune their transaction index); each dead look at it
+  spends an attempt, so it leaves the sweep at the attempt limit and keeps
+  `sent` with a `last_error` for manual reconciliation.
+- A failed send of recorded bytes, re-sends, finality waits and dead looks at
+  a recent send spend no attempt, so a recorded row stays in the sweep until
+  its receipt settles it; a failed send after the record still notes
+  `last_error` (fenced on `sent` and `tx_hash`). A receipt read error spends
+  one, as do recorded bytes that cannot be re-sent (not hex, or hashing to
+  another hash than `tx_hash`), so such a row leaves the sweep at the limit.
+- A row sent before migration `0096` has no `signed_tx`; it is polled for its
+  receipt only. If its transaction was dropped it stays `sent`: once a block
+  explorer shows no transaction at that hash and the relayer's finalized
+  nonce has passed it, reset the row by hand so the next pass signs again
+  (`revokeCredits` of an already revoked hash is a no-op on chain):
+
+  ```sql
+  UPDATE credits.revocations
+     SET status = 'pending', tx_hash = NULL, signed_tx = NULL, sent_at = NULL,
+         dead_seen_at = NULL, attempts = 0,
+         last_error = 'manual reset: recorded send never mined',
+         updated_at = timezone('UTC', now())
+   WHERE credit_hash = '<credit hash>' AND status = 'sent'
+     AND tx_hash = '<dropped tx hash>' AND signed_tx IS NULL;
+  ```
+
+The writes are single-row primary-key updates on the rows the page read; the
+three nullable columns add no index and no rewrite.
 
 Escrow reconciliation applies its missing-grant `NOT EXISTS` predicate
 before `LIMIT 500`. Any grant with that reference satisfies the check. Catalogue

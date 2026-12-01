@@ -92,6 +92,7 @@ fn expected_pending_steps() -> Vec<&'static str> {
             "0078_shop_nft_last_sale",
             "0079_credits_seasonal_visit_goals",
             "0094_shop_historical_holdings",
+            "0096_credits_revocation_recorded_sends",
             "0098_shop_curation_strict",
             "0103_livekit_webhook_sessions",
         ])

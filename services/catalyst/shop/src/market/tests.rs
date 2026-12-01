@@ -2240,7 +2240,7 @@ mod data_plane_shared_types {
         assert!(!DataWrites::is_gated(&Method::POST, "/v1/payments/verify"));
         assert!(
             !DataWrites::is_gated(&Method::POST, "/v1/admin/relayer/toggle"),
-            "process-local relayer controls stay open, behind their bearer"
+            "relayer operator controls stay open, behind their bearer"
         );
         assert!(!DataWrites::is_gated(
             &Method::POST,

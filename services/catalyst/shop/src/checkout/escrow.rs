@@ -65,7 +65,7 @@ pub async fn reclaim(
     let collection = parse_address("collection", &body.collection)?;
     let token_id = parse_token_id(&body.token_id)?;
     let escrow = resolve_escrow(&state)?;
-    let signer = resolve_signer(&state)?;
+    let signer = resolve_signer(&state).await?;
     let idem = idempotency_key(&headers, body.idempotency_key.as_deref());
 
     let call = build_reclaim(escrow, collection, token_id);
@@ -101,7 +101,7 @@ pub async fn release(
     let token_id = parse_token_id(&body.token_id)?;
     let buyer = parse_address("buyer", &body.buyer)?;
     let escrow = resolve_escrow(&state)?;
-    let signer = resolve_signer(&state)?;
+    let signer = resolve_signer(&state).await?;
     let idem = idempotency_key(&headers, body.idempotency_key.as_deref());
 
     let call = build_release(escrow, collection, token_id, buyer);
@@ -145,8 +145,10 @@ fn resolve_escrow(state: &SharedState) -> Result<Address, ApiError> {
     })
 }
 
-fn resolve_signer(state: &SharedState) -> Result<&crate::evm::signer::DirectSigner, ApiError> {
-    require_broadcast_enabled(state, "escrow actions")?;
+async fn resolve_signer(
+    state: &SharedState,
+) -> Result<&crate::evm::signer::DirectSigner, ApiError> {
+    require_broadcast_enabled(state, "escrow actions").await?;
     state.transaction.direct_signer().map(|s| s.as_ref()).ok_or_else(|| {
         ApiError::RelayerUnavailable(
             "Escrow actions require the direct JSON-RPC signer (set META_TX_BROADCAST_ENABLED=true with RELAYER_PRIVATE_KEY_FILE + RPC_ENDPOINT_POLYGON).".into(),

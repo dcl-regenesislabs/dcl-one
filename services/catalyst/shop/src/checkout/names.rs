@@ -25,8 +25,8 @@ fn name_mint_price() -> U256 {
     U256::from(100_000_000_000_000_000_000u128)
 }
 
-fn eth_signer(state: &SharedState) -> Result<&DirectSigner, ApiError> {
-    require_broadcast_enabled(state, "name operations")?;
+async fn eth_signer(state: &SharedState) -> Result<&DirectSigner, ApiError> {
+    require_broadcast_enabled(state, "name operations").await?;
     state
         .eth_signer
         .as_ref()
@@ -101,7 +101,7 @@ pub async fn buy(
     let buyer = parse_address("buyerAddress", &body.buyer_address)?;
     let chain_id = state.settings.names_chain_id;
 
-    let signer = eth_signer(&state)?;
+    let signer = eth_signer(&state).await?;
     let relayer = signer.relayer_address();
 
     let beneficiary = match (mode, body.beneficiary_address.as_deref()) {
@@ -376,7 +376,7 @@ pub async fn transfer(
     let to = parse_address("toAddress", &body.to_address)?;
     let chain_id = state.settings.names_chain_id;
 
-    let signer = eth_signer(&state)?;
+    let signer = eth_signer(&state).await?;
     let relayer = signer.relayer_address();
     if to == relayer {
         return Err(ApiError::InvalidTransaction(
@@ -546,7 +546,7 @@ pub async fn approve_mana(
         None => U256::MAX,
     };
 
-    let signer = eth_signer(&state)?;
+    let signer = eth_signer(&state).await?;
     let call = build_mana_approve(contracts.mana_token, spender, amount);
     let tx = signer.send_direct_call(call.to, call.data).await?;
 

@@ -70,10 +70,11 @@ answers each.
   scenes already live receive the same values again, two updates on the count above. The native
   forwarder, which swaps one receiver per context and forwards what the new one holds to every
   scene of the context, then has only the updates sent between the subscription and its swap to
-  forward again, which the scenes apply idempotently. The FOV is sent when it changes and, with
-  the time of day, once a second, so a host that dropped updates has both again within a
-  second. Subscribing at load start would hold every update sent while the script downloads,
-  up to 1,024, and send them to every live scene a second time, past the count above.
+  forward again, which the scenes apply idempotently. As before, the time of day is sent every
+  second and the FOV when it changes and at least every two seconds, so a host that dropped
+  updates has both again within two seconds. Subscribing at load start would hold every update
+  sent while the script downloads, up to 1,024, and send them to every live scene a second
+  time, past the count above.
 - **Unread peer messages make a scene due too.** A scene's inbound message queues, the string
   and binary buses (1,024 each) and the topic inbox (630, `TOPIC_INBOX_CAPACITY`), also drain
   only at a tick, and drop new messages when full. Each queue's sender is a component on the

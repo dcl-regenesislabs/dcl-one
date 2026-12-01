@@ -44,15 +44,26 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 thread_local! {
     static REPLY_CHANNELS: RefCell<ReplyChannels> = Default::default();
     static RENDERERS: RefCell<HashMap<u64, SceneRenderer>> = Default::default();
-    static FAILED: RefCell<HashMap<u64, UnboundedSender<RendererResponse>>> = Default::default();
 }
 
 struct SceneRenderer {
-    updates: UnboundedSender<RendererResponse>,
+    updates: Option<UnboundedSender<RendererResponse>>,
+    thread: std::thread::JoinHandle<()>,
     failed: Arc<AtomicBool>,
 }
 
 type SystemMessage = (SceneId, Arc<AtomicBool>, SystemApi);
+
+#[derive(Clone, Copy)]
+struct FrameLimits {
+    bytes: u64,
+    replies: usize,
+}
+
+const FRAME_LIMITS: FrameLimits = FrameLimits {
+    bytes: MAX_FRAME_BYTES,
+    replies: MAX_SCENE_IPC_CHANNELS,
+};
 
 #[derive(Default)]
 struct ReplyChannels {
@@ -61,13 +72,13 @@ struct ReplyChannels {
 }
 
 impl ReplyChannels {
-    fn open(&mut self, scene: u64, ids: Range<u64>) -> bool {
+    fn open(&mut self, scene: u64, ids: Range<u64>, limit: usize) -> bool {
         let added = (ids.end - ids.start) as usize;
         if added == 0 {
             return true;
         }
         let count = self.counts.get(&scene).copied().unwrap_or(0) + added;
-        if count > MAX_SCENE_IPC_CHANNELS {
+        if count > limit {
             return false;
         }
         self.counts.insert(scene, count);
@@ -144,7 +155,7 @@ fn main() -> Result<()> {
         scene_rx,
         close_rx,
         system_api_rx,
-        MAX_FRAME_BYTES,
+        FRAME_LIMITS,
     ));
 
     info!("IPC scene host running");
@@ -176,10 +187,12 @@ async fn fail_scene(
     reason: String,
 ) -> std::io::Result<()> {
     let scene = id.0.to_bits();
-    if let Some(renderer) = RENDERERS.with_borrow_mut(|renderers| renderers.remove(&scene)) {
-        renderer.failed.store(true, Ordering::Relaxed);
-        FAILED.with_borrow_mut(|failed| failed.insert(scene, renderer.updates));
-    }
+    RENDERERS.with_borrow_mut(|renderers| {
+        if let Some(renderer) = renderers.get_mut(&scene) {
+            renderer.failed.store(true, Ordering::Relaxed);
+            drop(renderer.updates.take());
+        }
+    });
     let published = REPLY_CHANNELS.with_borrow_mut(|channels| channels.remove_scene(scene));
     SCENE_IPC_CONTEXT.with_borrow_mut(|ctx| {
         let registry = &mut ctx.as_mut().unwrap().registry;
@@ -207,10 +220,14 @@ async fn write_scene_frame(
     stream: &mut (impl AsyncWrite + Unpin),
     id: SceneId,
     message: SceneToEngine,
-    max_bytes: u64,
+    limits: FrameLimits,
 ) -> std::io::Result<()> {
     let scene = id.0.to_bits();
-    if FAILED.with_borrow(|failed| failed.contains_key(&scene)) {
+    if RENDERERS.with_borrow(|renderers| {
+        renderers
+            .get(&scene)
+            .is_some_and(|renderer| renderer.failed.load(Ordering::Relaxed))
+    }) {
         return Ok(());
     }
 
@@ -231,12 +248,14 @@ async fn write_scene_frame(
             .await;
         }
     };
-    let reason = if data.len() as u64 > max_bytes {
-        format!("scene ended: outbound IPC frame exceeds {max_bytes} bytes")
-    } else if REPLY_CHANNELS.with_borrow_mut(|channels| channels.open(scene, opened.clone())) {
+    let reason = if data.len() as u64 > limits.bytes {
+        format!("scene ended: outbound IPC frame exceeds {} bytes", limits.bytes)
+    } else if REPLY_CHANNELS
+        .with_borrow_mut(|channels| channels.open(scene, opened.clone(), limits.replies))
+    {
         return write_frame(stream, &data).await;
     } else {
-        format!("scene ended: more than {MAX_SCENE_IPC_CHANNELS} open reply channels")
+        format!("scene ended: more than {} open reply channels", limits.replies)
     };
     drop(data);
     fail_scene(stream, id, opened, reason).await
@@ -247,13 +266,14 @@ async fn scene_ipc_out(
     mut scene_rx: SceneResponseReceiver,
     mut close_rx: UnboundedReceiver<u64>,
     mut system_api_rx: UnboundedReceiver<SystemMessage>,
-    max_bytes: u64,
+    limits: FrameLimits,
 ) -> std::io::Result<()> {
+    let mut reap = tokio::time::interval(KILL_GRACE_PERIOD);
     loop {
         tokio::select! {
             response = scene_rx.recv() => {
                 let Some((id, response)) = response else { return Ok(()) };
-                write_scene_frame(&mut stream, id, SceneToEngine::SceneResponse(id, response), max_bytes).await?;
+                write_scene_frame(&mut stream, id, SceneToEngine::SceneResponse(id, response), limits).await?;
             }
             close_id = close_rx.recv() => {
                 let Some(close_id) = close_id else { return Ok(()) };
@@ -264,24 +284,18 @@ async fn scene_ipc_out(
             system_api = system_api_rx.recv() => {
                 let Some((id, failed, api)) = system_api else { return Ok(()) };
                 if !failed.load(Ordering::Relaxed) {
-                    write_scene_frame(&mut stream, id, SceneToEngine::SystemApi(api), max_bytes).await?;
+                    write_scene_frame(&mut stream, id, SceneToEngine::SystemApi(api), limits).await?;
                 }
+            }
+            _ = reap.tick() => {
+                RENDERERS.with_borrow_mut(|renderers| {
+                    // A finished thread can still have a response in the queue.
+                    renderers.retain(|_, renderer| {
+                        !renderer.thread.is_finished() || !scene_rx.is_empty()
+                    });
+                });
             }
         }
-
-        FAILED.with_borrow_mut(|failed| {
-            // Once the scene thread has stopped, it can no longer enqueue responses. Drain
-            // queued responses before forgetting the scene's failure.
-            let stopped: Vec<_> = failed
-                .iter()
-                .filter_map(|(&id, updates)| updates.is_closed().then_some(id))
-                .collect();
-            if scene_rx.is_empty() {
-                for id in stopped {
-                    failed.remove(&id);
-                }
-            }
-        });
     }
 }
 
@@ -327,7 +341,7 @@ async fn scene_ipc_in(
                 let global_sx = global_senders
                     .entry(new_scene_info.presence_context)
                     .or_insert_with(|| tokio::sync::broadcast::channel(1000).0);
-                let response_sx = dcl_deno::spawn_scene(
+                let (response_sx, thread) = dcl_deno::spawn_scene(
                     new_scene_info.initial_crdt_store,
                     new_scene_info.scene_context,
                     common::structs::SceneJsFile(Arc::new(new_scene_info.scene_js)),
@@ -344,14 +358,19 @@ async fn scene_ipc_in(
                     renderers.insert(
                         id,
                         SceneRenderer {
-                            updates: response_sx,
+                            updates: Some(response_sx),
+                            thread,
                             failed,
                         },
                     )
                 });
             }
             EngineToScene::KillScene(id) => {
-                RENDERERS.with_borrow_mut(|renderers| renderers.remove(&id));
+                RENDERERS.with_borrow_mut(|renderers| {
+                    if let Some(renderer) = renderers.get_mut(&id) {
+                        drop(renderer.updates.take());
+                    }
+                });
                 // dropping the sender lets a healthy scene finish its current tick and
                 // exit cleanly; force-terminate only if the thread is still around after
                 // a grace period (wedged in js, or stuck awaiting something external)
@@ -364,8 +383,11 @@ async fn scene_ipc_in(
             }
             EngineToScene::SceneUpdate(id, renderer_response) => {
                 RENDERERS.with_borrow(|renderers| {
-                    if let Some(renderer) = renderers.get(&id) {
-                        let _ = renderer.updates.send(renderer_response);
+                    if let Some(updates) = renderers
+                        .get(&id)
+                        .and_then(|renderer| renderer.updates.as_ref())
+                    {
+                        let _ = updates.send(renderer_response);
                     }
                 });
             }

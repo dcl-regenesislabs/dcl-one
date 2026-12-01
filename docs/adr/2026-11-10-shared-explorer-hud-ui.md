@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-10
+- Amended by: [The /play web host lives in `apps/bevy-explorer`](2026-11-30-play-web-host-in-bevy-explorer.md) (where the Sites host lives and which Vitest projects run the shared tests against it)
 
 ## Context
 

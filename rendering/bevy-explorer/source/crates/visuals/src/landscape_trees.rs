@@ -327,13 +327,15 @@ fn setup(
 }
 
 /// Impostors loaded for `TreeImpostor`, which takes their bindings and cuts them out itself (the
-/// loader's alpha mode is unused), with their images kept on the GPU only.
+/// loader's alpha mode is unused), with their images kept on the GPU only. Each read blends the
+/// four nearest texels: just past its switch an impostor's texel spans about four screen pixels
+/// across, which one texel per read draws as a hard square.
 pub(crate) fn impostor_loader_settings() -> ImposterLoaderSettings {
     ImposterLoaderSettings {
-        multisample: false,
+        multisample: true,
         alpha: 1.0,
         alpha_blend: impostor::IMPOSTOR_CUTOFF,
-        multisample_amount: 0.0,
+        multisample_amount: 0.99,
         asset_usages: RenderAssetUsages::RENDER_WORLD,
         ..default()
     }

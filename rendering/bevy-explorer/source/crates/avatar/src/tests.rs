@@ -221,6 +221,16 @@ fn register_test_emote(world: &mut World, urn: &str, loaded: bool) {
 
 /// Register `urn` as a built-in emote for the test body shape, its clip in `gltf`.
 fn register_test_emote_gltf(world: &mut World, urn: &str, gltf: Handle<Gltf>) {
+    let emote = Emote {
+        gltf,
+        default_repeat: false,
+        sound: Vec::new(),
+    };
+    register_test_emote_repr(world, urn, emote);
+}
+
+/// Register `urn` as a built-in emote for the test body shape, as `emote`.
+fn register_test_emote_repr(world: &mut World, urn: &str, emote: Emote) {
     let urn = EmoteUrn::new(urn).unwrap();
     world
         .run_system_once(move |mut emotes: CollectibleManager<Emote>| {
@@ -229,11 +239,7 @@ fn register_test_emote_gltf(world: &mut World, urn: &str, gltf: Handle<Gltf>) {
                 Collectible {
                     representations: HashMap::from_iter([(
                         TEST_BODY_SHAPE.to_owned(),
-                        Emote {
-                            gltf: gltf.clone(),
-                            default_repeat: false,
-                            sound: Vec::new(),
-                        },
+                        emote.clone(),
                     )]),
                     data: CollectibleData {
                         hash: String::new(),
@@ -1491,16 +1497,15 @@ fn a_wearable_opts_out_of_the_hover_glow() {
     }
 }
 
-/// An emote GLB that carries a prop: the avatar clip, the prop's clip, and a default scene whose
-/// root is the prop's animation player.
+/// An emote GLB that carries a prop, as the loader gives it: the avatar's clip named
+/// `avatar_clip`, the prop's clip, and a default scene whose root is the prop's animation player.
 #[cfg(feature = "explorer")]
-fn prop_emote_gltf(world: &mut World) -> Handle<Gltf> {
+fn prop_emote_gltf(world: &mut World, avatar_clip: &str) -> Gltf {
     let mut clip = AnimationClip::default();
     clip.set_duration(1.0);
-    let avatar_clip = world
-        .resource_mut::<Assets<AnimationClip>>()
-        .add(clip.clone());
-    let prop_clip = world.resource_mut::<Assets<AnimationClip>>().add(clip);
+    let mut clips = world.resource_mut::<Assets<AnimationClip>>();
+    let avatar = clips.add(clip.clone());
+    let prop = clips.add(clip);
     let mut scene = World::new();
     scene.spawn((
         Name::new("Glider"),
@@ -1511,25 +1516,124 @@ fn prop_emote_gltf(world: &mut World) -> Handle<Gltf> {
     let scene = world.resource_mut::<Assets<Scene>>().add(Scene::new(scene));
     let mut gltf = gltf_with_scene(Some(scene));
     gltf.meshes.push(Handle::default());
-    gltf.named_animations
-        .insert("Glide_Avatar".into(), avatar_clip);
-    gltf.named_animations
-        .insert("Glider_Prop".into(), prop_clip);
-    world.resource_mut::<Assets<Gltf>>().add(gltf)
+    gltf.animations = vec![avatar.clone(), prop.clone()];
+    gltf.named_animations.insert(avatar_clip.into(), avatar);
+    gltf.named_animations.insert("Glider_Prop".into(), prop);
+    gltf
 }
 
-/// The play systems in their frame order, and the player with a body animation player and no
-/// emote yet.
+/// An emote GLB without a prop: an avatar clip and nothing else.
+#[cfg(feature = "explorer")]
+fn plain_emote_gltf(world: &mut World) -> Gltf {
+    let mut clip = AnimationClip::default();
+    clip.set_duration(1.0);
+    let clip = world.resource_mut::<Assets<AnimationClip>>().add(clip);
+    let mut gltf = gltf_with_scene(None);
+    gltf.animations = vec![clip.clone()];
+    gltf.named_animations.insert("Walk_Avatar".into(), clip);
+    gltf
+}
+
+/// A sound with nothing in it, loaded.
+#[cfg(feature = "explorer")]
+fn silent_sound() -> bevy_kira_audio::AudioSource {
+    use bevy_kira_audio::prelude::{StaticSoundData, StaticSoundSettings};
+
+    bevy_kira_audio::AudioSource {
+        sound: StaticSoundData {
+            sample_rate: 1,
+            frames: Vec::new().into(),
+            settings: StaticSoundSettings::default(),
+            slice: None,
+        },
+    }
+}
+
+/// The scene the prop tests' player is in.
+#[cfg(feature = "explorer")]
+const PROP_SCENE: &str = "bafyscene";
+
+/// The emote of `PROP_SCENE`'s file with content hash `content`.
+#[cfg(feature = "explorer")]
+fn prop_scene_emote(content: &str) -> EmoteUrn {
+    EmoteUrn::new(&format!(
+        "urn:decentraland:off-chain:scene-emote:{PROP_SCENE}-{content}-false"
+    ))
+    .unwrap()
+}
+
+/// `PROP_SCENE` preloading (`AssetLoad`) its file with content hash `content`, as `gltf`.
+#[cfg(feature = "explorer")]
+fn preload_prop(world: &mut World, content: &str, gltf: Handle<Gltf>) -> Entity {
+    use scene_runner::asset_preload::plugin::PreloadedGltf;
+
+    world
+        .spawn(PreloadedGltf {
+            scene_hash: PROP_SCENE.to_owned(),
+            content_hash: content.to_owned(),
+            handle: gltf,
+        })
+        .id()
+}
+
+/// Put the player in `PROP_SCENE`, a portable experience (so in it wherever it is), or take it
+/// out.
+#[cfg(feature = "explorer")]
+fn set_in_prop_scene(world: &mut World, inside: bool) {
+    use scene_runner::initialize_scene::{PortableScenes, PortableSource};
+
+    let mut portables = world.resource_mut::<PortableScenes>();
+    if inside {
+        let source = PortableSource::new(PROP_SCENE.to_owned(), None, None, false);
+        portables.insert(PROP_SCENE.to_owned(), source);
+    } else {
+        portables.remove(PROP_SCENE);
+    }
+}
+
+/// The play systems in their frame order, and the player in `PROP_SCENE`, with a body animation
+/// player and no emote yet.
 #[cfg(feature = "explorer")]
 fn app_with_prop_emote_player() -> (App, Entity, Entity) {
+    use dcl_types::SceneId;
+    use scene_runner::initialize_scene::{LiveScenes, PortableScenes, ScenePointers};
+
     let mut app = app_with_avatar_scenes();
     app.init_asset::<AnimationClip>()
         .init_asset::<bevy_kira_audio::AudioSource>()
         .init_resource::<common::structs::SceneDrivenAnimationFeedback>()
-        .init_resource::<animate::PropCache>()
+        .init_resource::<LiveScenes>()
+        .init_resource::<PortableScenes>()
+        .init_resource::<ScenePointers>()
         .register_type::<AnimationPlayer>()
         .add_systems(Update, animate::play_systems());
     let world = app.world_mut();
+    let scene = world.spawn_empty().id();
+    let context = RendererSceneContext::new(
+        SceneId(scene),
+        PROP_SCENE.to_owned(),
+        String::new(),
+        true,
+        0,
+        String::new(),
+        IVec2::ZERO,
+        default(),
+        Vec::new(),
+        default(),
+        Vec::new(),
+        scene,
+        0.0,
+        false,
+        "",
+        false,
+        false,
+    );
+    world.entity_mut(scene).insert(context);
+    world
+        .resource_mut::<LiveScenes>()
+        .scenes
+        .insert(PROP_SCENE.to_owned(), scene);
+    set_in_prop_scene(world, true);
     let player = spawn_preloading_player(world, &[], TEST_BODY_SHAPE);
     let graph = world
         .resource_mut::<Assets<AnimationGraph>>()
@@ -1543,92 +1647,264 @@ fn app_with_prop_emote_player() -> (App, Entity, Entity) {
             ChildOf(player),
         ))
         .id();
-    world.entity_mut(player).insert(AvatarAnimPlayer(body));
+    world
+        .entity_mut(player)
+        .insert((Transform::default(), AvatarAnimPlayer(body)));
     (app, player, body)
 }
 
-const PROP_EMOTE: &str = "urn:decentraland:matic:collections-v2:0xabc:2";
-
-/// a clip with a prop whose GLB a scene preloaded starts on the frame it is asked for, the body,
-/// the prop's clip and the prop's visibility together, as a clip without a prop does
+/// The player's scene preloads `gltf` as its file `content`, and has been up a while.
 #[cfg(feature = "explorer")]
-#[test]
-fn a_preloaded_prop_clip_starts_with_its_prop_on_the_frame_it_is_asked_for() {
-    use crate::animate::ActiveEmote;
-    use scene_runner::asset_preload::plugin::PreloadedGltf;
-
-    let (mut app, player, body) = app_with_prop_emote_player();
+fn preloaded_and_up(app: &mut App, content: &str, gltf: Gltf) -> Entity {
     let world = app.world_mut();
-    let gltf = prop_emote_gltf(world);
-    register_test_emote_gltf(world, PROP_EMOTE, gltf.clone());
-    world.spawn(PreloadedGltf {
-        scene_hash: "scene".to_owned(),
-        content_hash: "glider".to_owned(),
-        handle: gltf,
-    });
-    // the scene has been up a while before it asks for the clip
+    let gltf = world.resource_mut::<Assets<Gltf>>().add(gltf);
+    let preload = preload_prop(world, content, gltf);
     for _ in 0..3 {
         app.update();
     }
+    preload
+}
 
-    let mut request = ActiveEmote::default();
-    request.urn = collectibles::EmoteUrn::new(PROP_EMOTE).unwrap();
+/// Ask the player for `urn` from the top on the next frame.
+#[cfg(feature = "explorer")]
+fn request_emote(app: &mut App, player: Entity, urn: &EmoteUrn) {
+    let mut request = crate::animate::ActiveEmote::default();
+    request.urn = urn.clone();
     request.restart = true;
     app.world_mut().entity_mut(player).insert(request);
-    app.update();
+}
 
-    let world = app.world_mut();
-    let body_player = world.get::<AnimationPlayer>(body).unwrap();
-    assert_eq!(
-        body_player.playing_animations().count(),
-        1,
-        "the body plays the clip on the frame it is asked for"
-    );
-    let mut props = world.query::<(Entity, &AnimationPlayer, &ChildOf)>();
-    let playing: Vec<_> = props
+/// The player's prop wrappers, hidden copies included, and their visibility.
+#[cfg(feature = "explorer")]
+fn prop_wrappers(world: &mut World, player: Entity) -> Vec<(Entity, Visibility)> {
+    world
+        .query::<(Entity, &Visibility, &ChildOf)>()
+        .iter(world)
+        .filter(|(_, _, parent)| parent.parent() == player)
+        .map(|(wrapper, visibility, _)| (wrapper, *visibility))
+        .collect()
+}
+
+/// The player's hidden prop copies.
+#[cfg(feature = "explorer")]
+fn hidden_copies(world: &mut World, player: Entity) -> usize {
+    prop_wrappers(world, player)
+        .iter()
+        .filter(|(_, visibility)| *visibility == Visibility::Hidden)
+        .count()
+}
+
+/// Whether the body runs `urn`'s clip as its main animation.
+#[cfg(feature = "explorer")]
+fn body_plays(world: &World, body: Entity, urn: &EmoteUrn) -> bool {
+    let node = world
+        .get::<common::structs::Clips>(body)
+        .and_then(|clips| clips.named.get(urn.as_str()))
+        .map(|(node, _)| *node);
+    let main = world
+        .get::<AnimationTransitions>(body)
+        .and_then(AnimationTransitions::get_main_animation);
+    node.is_some() && main == node
+}
+
+/// The wrappers of the props that play a clip, and their visibility.
+#[cfg(feature = "explorer")]
+fn playing_props(world: &mut World, body: Entity) -> Vec<(Entity, Visibility)> {
+    let wrappers: Vec<Entity> = world
+        .query::<(Entity, &AnimationPlayer, &ChildOf)>()
         .iter(world)
         .filter(|(entity, player, _)| *entity != body && player.playing_animations().count() > 0)
         .map(|(_, _, wrapper)| wrapper.parent())
         .collect();
-    assert_eq!(playing.len(), 1, "the prop plays its clip with the body");
+    wrappers
+        .into_iter()
+        .map(|wrapper| (wrapper, *world.get::<Visibility>(wrapper).unwrap()))
+        .collect()
+}
+
+/// On this frame the body runs `urn`'s clip, and one prop plays its clip and shows.
+#[cfg(feature = "explorer")]
+fn assert_starts_with_its_prop(world: &mut World, body: Entity, urn: &EmoteUrn) {
+    assert!(
+        body_plays(world, body, urn),
+        "the body plays the clip on the frame it is asked for"
+    );
+    let props = playing_props(world, body);
+    assert_eq!(props.len(), 1, "the prop plays its clip with the body");
     assert_eq!(
-        world.get::<Visibility>(playing[0]),
-        Some(&Visibility::Inherited),
+        props[0].1,
+        Visibility::Inherited,
         "the prop shows with the body"
     );
 }
 
-/// the player keeps one hidden copy of a preloaded prop, and drops it with the preload
+/// a clip with a prop whose GLB the player's scene preloaded starts on the frame it is asked
+/// for, the body, the prop's clip and the prop's visibility together, as a clip without a prop
+/// does
 #[cfg(feature = "explorer")]
 #[test]
-fn the_hidden_copy_of_a_preloaded_prop_goes_with_its_preload() {
-    use scene_runner::asset_preload::plugin::PreloadedGltf;
+fn a_preloaded_prop_clip_starts_with_its_prop_on_the_frame_it_is_asked_for() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", gltf);
 
-    let (mut app, player, _) = app_with_prop_emote_player();
+    let urn = prop_scene_emote("glider");
+    request_emote(&mut app, player, &urn);
+    app.update();
+
+    assert_starts_with_its_prop(app.world_mut(), body, &urn);
+}
+
+/// a preloaded GLB with no clip named for the avatar plays its first clip, and starts with its
+/// prop on the frame it is asked for too
+#[cfg(feature = "explorer")]
+#[test]
+fn a_preloaded_prop_clip_named_otherwise_starts_on_the_frame_it_is_asked_for() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide");
+    preloaded_and_up(&mut app, "glider", gltf);
+
+    let urn = prop_scene_emote("glider");
+    request_emote(&mut app, player, &urn);
+    app.update();
+
+    assert_starts_with_its_prop(app.world_mut(), body, &urn);
+}
+
+/// a scene emote that resolved before its scene preloaded the GLB plays the GLB it loaded by
+/// content hash, and still takes the preloaded prop, its sound firing with it
+#[cfg(feature = "explorer")]
+#[test]
+fn a_scene_emote_resolved_before_its_preload_takes_the_preloaded_prop() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    let urn = prop_scene_emote("glider");
     let world = app.world_mut();
-    let gltf = prop_emote_gltf(world);
-    let preload = world
-        .spawn(PreloadedGltf {
-            scene_hash: "scene".to_owned(),
-            content_hash: "glider".to_owned(),
-            handle: gltf,
-        })
-        .id();
-    let hidden_copies = |world: &mut World| {
+    let by_hash = prop_emote_gltf(world, "Glide_Avatar");
+    let by_hash = world.resource_mut::<Assets<Gltf>>().add(by_hash);
+    let sound = world
+        .resource_mut::<Assets<bevy_kira_audio::AudioSource>>()
+        .add(silent_sound());
+    register_test_emote_repr(
+        world,
+        urn.as_str(),
+        Emote {
+            gltf: by_hash,
+            default_repeat: false,
+            sound: vec![(0.0, vec![sound])],
+        },
+    );
+    let preloaded = prop_emote_gltf(world, "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", preloaded);
+
+    request_emote(&mut app, player, &urn);
+    app.update();
+
+    let world = app.world_mut();
+    assert_starts_with_its_prop(world, body, &urn);
+    assert_eq!(
         world
-            .query::<(&Visibility, &ChildOf)>()
+            .query::<&common::structs::AudioEmitter>()
             .iter(world)
-            .filter(|(visibility, parent)| {
-                parent.parent() == player && **visibility == Visibility::Hidden
-            })
-            .count()
-    };
+            .count(),
+        1,
+        "its sound fires with it"
+    );
+}
+
+/// after a clip takes the copy the player has a new one, so the next request of the clip also
+/// starts with its prop on the frame it is asked for
+#[cfg(feature = "explorer")]
+#[test]
+fn the_next_request_of_a_preloaded_prop_clip_starts_on_its_frame_too() {
+    let (mut app, player, body) = app_with_prop_emote_player();
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    preloaded_and_up(&mut app, "glider", gltf);
+    let gltf = plain_emote_gltf(app.world_mut());
+    preloaded_and_up(&mut app, "walk", gltf);
+    let glide = prop_scene_emote("glider");
+
+    for urn in [&glide, &prop_scene_emote("walk")] {
+        request_emote(&mut app, player, urn);
+        for _ in 0..3 {
+            app.update();
+        }
+    }
+    request_emote(&mut app, player, &glide);
+    app.update();
+
+    assert_starts_with_its_prop(app.world_mut(), body, &glide);
+}
+
+/// the player keeps a copy only while it is in the scene that preloads the GLB; the copy is made
+/// once the GLB loads, and goes with the preload
+#[cfg(feature = "explorer")]
+#[test]
+fn the_hidden_prop_copy_follows_the_preload_and_the_players_scene() {
+    let (mut app, player, _) = app_with_prop_emote_player();
+    // the scene preloads the GLB while it still loads
+    let handle = app.world().resource::<Assets<Gltf>>().reserve_handle();
+    let preload = preload_prop(app.world_mut(), "glider", handle.clone());
     for _ in 0..3 {
         app.update();
     }
-    assert_eq!(hidden_copies(app.world_mut()), 1);
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        0,
+        "nothing to copy yet"
+    );
+
+    let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+    app.world_mut()
+        .resource_mut::<Assets<Gltf>>()
+        .insert(handle.id(), gltf);
+    for _ in 0..2 {
+        app.update();
+    }
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        1,
+        "made once it loads"
+    );
+
+    set_in_prop_scene(app.world_mut(), false);
+    app.update();
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        0,
+        "gone once the player leaves the scene"
+    );
+
+    set_in_prop_scene(app.world_mut(), true);
+    app.update();
+    assert_eq!(hidden_copies(app.world_mut(), player), 1, "back with it");
 
     app.world_mut().despawn(preload);
     app.update();
-    assert_eq!(hidden_copies(app.world_mut()), 0);
+    assert_eq!(
+        hidden_copies(app.world_mut(), player),
+        0,
+        "gone with the preload"
+    );
+}
+
+/// the copies go once the avatar is no longer the player: it lost `PrimaryUser`, or its
+/// animation player
+#[cfg(feature = "explorer")]
+#[test]
+fn the_hidden_prop_copies_go_when_the_avatar_is_no_longer_the_player() {
+    for lost in ["PrimaryUser", "AvatarAnimPlayer"] {
+        let (mut app, player, _) = app_with_prop_emote_player();
+        let gltf = prop_emote_gltf(app.world_mut(), "Glide_Avatar");
+        preloaded_and_up(&mut app, "glider", gltf);
+        assert_eq!(hidden_copies(app.world_mut(), player), 1, "{lost}");
+
+        let mut avatar = app.world_mut().entity_mut(player);
+        match lost {
+            "PrimaryUser" => avatar.remove::<PrimaryUser>(),
+            _ => avatar.remove::<AvatarAnimPlayer>(),
+        };
+        app.update();
+
+        assert_eq!(hidden_copies(app.world_mut(), player), 0, "{lost}");
+    }
 }

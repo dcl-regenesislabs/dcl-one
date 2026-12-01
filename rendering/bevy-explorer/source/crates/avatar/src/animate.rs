@@ -44,7 +44,10 @@ use console::DoAddConsoleCommand;
 use ipfs::partition::PartitionedEmoteDownloads;
 use ipfs::IpfsAssetServer;
 #[cfg(feature = "explorer")]
-use scene_runner::{asset_preload::plugin::PreloadedGltf, permissions::Permission};
+use scene_runner::{
+    asset_preload::plugin::PreloadedGltf, permissions::Permission,
+    renderer_context::RendererSceneContext, ContainingScene,
+};
 
 use crate::{
     hover_glow::{can_glow, set_hover_glows},
@@ -162,8 +165,7 @@ pub struct AvatarAnimationPlugin;
 
 impl Plugin for AvatarAnimationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_event::<PlayerEmoteTriggered>()
-            .init_resource::<PropCache>();
+        app.add_event::<PlayerEmoteTriggered>();
         app.add_systems(
             Update,
             (
@@ -192,9 +194,17 @@ impl Plugin for AvatarAnimationPlugin {
 }
 
 /// The play of each avatar's emote slots for the frame: the full-body slot, then the upper-body
-/// overlay over it, then the player's hidden props refilled for the next frames.
+/// overlay over it, then the player's hidden props kept for the next requests.
 pub(crate) fn play_systems() -> ScheduleConfigs<ScheduleSystem> {
-    (play_current_emote, play_masked_emote, keep_prop_cache).chain()
+    let play = (play_current_emote, play_masked_emote).chain();
+    #[cfg(feature = "explorer")]
+    {
+        (play, keep_preloaded_props).chain()
+    }
+    #[cfg(not(feature = "explorer"))]
+    {
+        play
+    }
 }
 
 /// File each avatar's emote downloads under the avatar, as its wearables are: the entity hashes
@@ -1203,7 +1213,8 @@ struct PlayParams<'w, 's> {
     preloaded_gltfs: Query<'w, 's, &'static PreloadedGltf>,
     ipfas: IpfsAssetServer<'w, 's>,
     cached_gltf_handles: Local<'s, HashSet<Handle<Gltf>>>,
-    prop_cache: ResMut<'w, PropCache>,
+    #[cfg(feature = "explorer")]
+    preloaded_props: Query<'w, 's, &'static mut PreloadedProps>,
     time: Res<'w, Time>,
 }
 
@@ -1230,25 +1241,7 @@ fn resolve_playback<'a>(
     let urn = &playback.urn;
     if let Some(scene_emote) = urn.scene_emote() {
         debug!("got {scene_emote:?}");
-        let mut split = scene_emote.split('-').peekable();
-        // take_hash reads a hash, recombining "b64-<payload>" back into one
-        // token because we used '-' as the separator and b64 hashes also
-        // contain '-'. for non-b64 hashes it just takes the next token.
-        let take_hash =
-            |split: &mut std::iter::Peekable<std::str::Split<'_, char>>| -> Option<String> {
-                let first = split.next()?;
-                if first == "b64" {
-                    let tail = split.next()?;
-                    Some(format!("b64-{tail}"))
-                } else {
-                    Some(first.to_owned())
-                }
-            };
-        let Some(scene_hash) = take_hash(&mut split) else {
-            debug!("failed to split scene emote {scene_emote:?}");
-            return Err(Hold::Failed);
-        };
-        let Some(hash) = take_hash(&mut split) else {
+        let Some((scene_hash, hash)) = scene_emote_hashes(scene_emote) else {
             debug!("failed to split scene emote {scene_emote:?}");
             return Err(Hold::Failed);
         };
@@ -1285,14 +1278,14 @@ fn resolve_playback<'a>(
                 }
             };
 
-            // fix up the gltf if possible/required
+            if !plays_as_scene_emote(gltf) {
+                warn!("scene emote has no animations");
+                return Err(Hold::Failed);
+            }
+            // a GLB with no clip named for the avatar plays its first clip
             if !gltf.named_animations.any_avatar_emote() {
-                let Some(anim) = gltf.animations.first() else {
-                    warn!("scene emote has no animations");
-                    return Err(Hold::Failed);
-                };
-
-                gltf.named_animations.insert("_Avatar".into(), anim.clone());
+                let first = gltf.animations[0].clone();
+                gltf.named_animations.insert("_Avatar".into(), first);
             }
 
             // add repr
@@ -1351,77 +1344,157 @@ fn resolve_playback<'a>(
     Ok((emote, clip, duration))
 }
 
-/// Hidden copies of the props in the emote GLBs scenes preload, one per GLB under the player, made
-/// before a clip asks for one. A clip with a prop then starts on the frame it is asked for, its
-/// prop shown and its sound fired with it, as a clip without one does; a prop spawned on request is
-/// up a frame later at the earliest. Wrapper and scene instance, by avatar and GLB.
-#[derive(Resource, Default)]
-pub(crate) struct PropCache(HashMap<(Entity, AssetId<Gltf>), (Entity, InstanceId)>);
-
-impl PropCache {
-    /// The avatar's copy of the GLB's prop, once it is up; the caller owns it from then on.
-    fn take(
-        &mut self,
-        avatar: Entity,
-        gltf: AssetId<Gltf>,
-        scene_spawner: &SceneSpawner,
-    ) -> Option<(Entity, InstanceId)> {
-        let (_, instance) = self.0.get(&(avatar, gltf))?;
-        if !scene_spawner.instance_is_ready(*instance) {
-            return None;
-        }
-        self.0.remove(&(avatar, gltf))
-    }
+/// The scene and content hashes a scene emote names (`<scene>-<content>-<loop>`). A hash is one
+/// token, or `b64-<payload>` recombined: b64 hashes contain the `-` separator too.
+fn scene_emote_hashes(scene_emote: &str) -> Option<(String, String)> {
+    let mut split = scene_emote.split('-');
+    let mut take_hash = || match split.next()? {
+        "b64" => Some(format!("b64-{}", split.next()?)),
+        hash => Some(hash.to_owned()),
+    };
+    Some((take_hash()?, take_hash()?))
 }
 
-/// Keep a hidden copy of each preloaded emote GLB's prop under the player: one made for a GLB that
-/// has none (a scene just preloaded it, or a clip took the copy), and dropped once no scene
-/// preloads the GLB or the avatar is no longer the player. An emote GLB names its avatar clip
-/// `_Avatar`; a scene's other preloaded models are not props.
-fn keep_prop_cache(
-    mut commands: Commands,
-    mut cache: ResMut<PropCache>,
-    mut scene_spawner: ResMut<SceneSpawner>,
-    players: Query<Entity, (With<PrimaryUser>, With<AvatarAnimPlayer>)>,
-    #[cfg(feature = "explorer")] preloaded: Query<&PreloadedGltf>,
-    #[cfg(feature = "explorer")] gltfs: Res<Assets<Gltf>>,
-) {
-    #[cfg(feature = "explorer")]
-    let props: HashMap<AssetId<Gltf>, Handle<Scene>> = preloaded
-        .iter()
-        .filter_map(|preloaded| {
-            let gltf = gltfs.get(preloaded.handle.id())?;
-            if !gltf.named_animations.any_avatar_emote() {
-                return None;
-            }
-            Some((preloaded.handle.id(), Emote::prop_scene_of(gltf)?))
-        })
-        .collect();
-    #[cfg(not(feature = "explorer"))]
-    let props: HashMap<AssetId<Gltf>, Handle<Scene>> = HashMap::new();
+/// Whether a scene's GLB plays as an emote: it has a clip named for the avatar, or a first clip
+/// that `resolve_playback` plays as the avatar's.
+fn plays_as_scene_emote(gltf: &Gltf) -> bool {
+    gltf.named_animations.any_avatar_emote() || !gltf.animations.is_empty()
+}
 
-    cache.0.retain(|(avatar, gltf), (wrapper, instance)| {
-        if players.contains(*avatar) && props.contains_key(gltf) {
-            return true;
+/// The player's hidden copies of the props in the emote GLBs that the scenes it is in preload
+/// (`AssetLoad`), one per GLB, made before a clip asks for one: a clip with a prop then starts on
+/// the frame it is asked for, as a clip without one does, where a prop spawned on request is up a
+/// frame later at the earliest. Each copy is a hidden wrapper under the player with the prop's
+/// scene instance in it, by the scene and content hashes a scene emote urn names. A full-body and
+/// an upper-body clip asking for the same GLB on one frame do not share the copy: the second
+/// spawns its own.
+#[cfg(feature = "explorer")]
+#[derive(Component, Default)]
+struct PreloadedProps {
+    /// the scenes the player was in when the copies were last kept
+    scenes: HashSet<Entity>,
+    copies: HashMap<(String, String), (Entity, InstanceId)>,
+}
+
+/// Take the avatar's copy of the prop of the scene emote `urn` once it is up; the caller owns it
+/// from then on. Taking it changes the player's `PreloadedProps`, so `keep_preloaded_props` makes
+/// the next one on the same frame.
+#[cfg(feature = "explorer")]
+fn take_preloaded_prop(
+    params: &mut PlayParams,
+    avatar: Entity,
+    urn: &EmoteUrn,
+) -> Option<(Entity, InstanceId)> {
+    let key = scene_emote_hashes(urn.scene_emote()?)?;
+    let mut props = params.preloaded_props.get_mut(avatar).ok()?;
+    let (_, instance) = props.copies.get(&key)?;
+    if !params.scene_spawner.instance_is_ready(*instance) {
+        return None;
+    }
+    props.copies.remove(&key)
+}
+
+/// Spawn a prop's scene under `avatar` in a hidden wrapper, which shows it once its clip starts.
+fn spawn_hidden_prop(
+    commands: &mut Commands,
+    scene_spawner: &mut SceneSpawner,
+    avatar: Entity,
+    scene: Handle<Scene>,
+) -> (Entity, InstanceId) {
+    let wrapper = commands
+        .spawn((Transform::default(), Visibility::Hidden, ChildOf(avatar)))
+        .id();
+    (wrapper, scene_spawner.spawn_as_child(scene, wrapper))
+}
+
+/// Keep the player's `PreloadedProps` to the GLBs the scenes it is in preload: a copy is made for
+/// a GLB that has none (a scene preloads it, it loads, the player comes into the scene, or a clip
+/// took the copy) and dropped once the player leaves the scene or the scene stops preloading the
+/// GLB. All go once the avatar is no longer the player. Despawning a wrapper drops its instance:
+/// the scene spawner forgets an instance whose parent is gone. The copies are rebuilt only on a
+/// frame one of those inputs changed; the other frames look up the player's scenes.
+#[cfg(feature = "explorer")]
+fn keep_preloaded_props(
+    mut commands: Commands,
+    new_players: Query<
+        Entity,
+        (
+            With<PrimaryUser>,
+            With<AvatarAnimPlayer>,
+            Without<PreloadedProps>,
+        ),
+    >,
+    mut avatars: Query<(
+        Entity,
+        &mut PreloadedProps,
+        Has<PrimaryUser>,
+        Has<AvatarAnimPlayer>,
+    )>,
+    preloads: Query<&PreloadedGltf>,
+    added_preloads: Query<(), Added<PreloadedGltf>>,
+    mut removed_preloads: RemovedComponents<PreloadedGltf>,
+    mut gltf_events: EventReader<AssetEvent<Gltf>>,
+    gltfs: Res<Assets<Gltf>>,
+    containing: ContainingScene,
+    contexts: Query<&RendererSceneContext>,
+    mut scene_spawner: ResMut<SceneSpawner>,
+) {
+    for player in &new_players {
+        commands.entity(player).insert(PreloadedProps::default());
+    }
+    // each read to the end, so the next frame sees only its own
+    let removed = removed_preloads.read().count() > 0;
+    let loaded = gltf_events
+        .read()
+        .filter(|event| matches!(event, AssetEvent::Added { .. }))
+        .count()
+        > 0;
+    let preloads_changed = removed || loaded || !added_preloads.is_empty();
+    for (avatar, mut props, primary, anim) in &mut avatars {
+        if !(primary && anim) {
+            for (wrapper, _) in props.copies.values() {
+                if let Ok(mut wrapper) = commands.get_entity(*wrapper) {
+                    wrapper.despawn();
+                }
+            }
+            commands.entity(avatar).remove::<PreloadedProps>();
+            continue;
         }
-        scene_spawner.despawn_instance(*instance);
-        if let Ok(mut commands) = commands.get_entity(*wrapper) {
-            commands.despawn();
+        let scenes = containing.get(avatar);
+        if !preloads_changed && !props.is_changed() && scenes == props.scenes {
+            continue;
         }
-        false
-    });
-    for avatar in &players {
-        for (gltf, scene) in &props {
-            cache.0.entry((avatar, *gltf)).or_insert_with(|| {
-                let wrapper = commands
-                    .spawn((Transform::default(), Visibility::Hidden, ChildOf(avatar)))
-                    .id();
-                (
-                    wrapper,
-                    scene_spawner.spawn_as_child(scene.clone(), wrapper),
-                )
+        let hashes: HashSet<&str> = scenes
+            .iter()
+            .filter_map(|scene| contexts.get(*scene).ok())
+            .map(|context| &*context.hash)
+            .collect();
+        let wanted: HashMap<(String, String), Handle<Scene>> = preloads
+            .iter()
+            .filter(|preload| hashes.contains(preload.scene_hash.as_str()))
+            .filter_map(|preload| {
+                let gltf = gltfs.get(preload.handle.id())?;
+                let scene = Emote::prop_scene_of(gltf).filter(|_| plays_as_scene_emote(gltf))?;
+                let key = (preload.scene_hash.clone(), preload.content_hash.clone());
+                Some((key, scene))
+            })
+            .collect();
+        let props = &mut *props;
+        props.copies.retain(|key, (wrapper, _)| {
+            let keep = wanted.contains_key(key);
+            if !keep {
+                if let Ok(mut wrapper) = commands.get_entity(*wrapper) {
+                    wrapper.despawn();
+                }
+            }
+            keep
+        });
+        for (key, scene) in wanted {
+            props.copies.entry(key).or_insert_with(|| {
+                spawn_hidden_prop(&mut commands, &mut scene_spawner, avatar, scene)
             });
         }
+        props.scenes = scenes;
     }
 }
 
@@ -1439,8 +1512,8 @@ enum PropState {
     },
 }
 
-/// The emote's prop scene, spawned under `avatar` on first sight and set up once loaded, held in
-/// `extras` (keyed by avatar) across frames.
+/// The emote's prop scene, taken from the player's preloaded copies or spawned under `avatar` on
+/// first sight and set up once loaded, held in `extras` (keyed by avatar) across frames.
 fn ensure_prop(
     commands: &mut Commands,
     params: &mut PlayParams,
@@ -1460,20 +1533,21 @@ fn ensure_prop(
             let mut spawned = SpawnedExtras::new(urn.clone());
             // A copy made ahead plays now. A new one is up a frame later at the earliest (scenes
             // spawn after `Update`), and the clip waits for it.
-            let Some(ready) =
-                params
-                    .prop_cache
-                    .take(avatar, emote.gltf.id(), &params.scene_spawner)
-            else {
-                let wrapper = commands
-                    .spawn((Transform::default(), Visibility::Hidden, ChildOf(avatar)))
-                    .id();
-                let scene = params.scene_spawner.spawn_as_child(props, wrapper);
-                spawned.scene = Some((wrapper, scene));
+            #[cfg(feature = "explorer")]
+            let copy = take_preloaded_prop(params, avatar, urn);
+            #[cfg(not(feature = "explorer"))]
+            let copy = None;
+            let Some(copy) = copy else {
+                spawned.scene = Some(spawn_hidden_prop(
+                    commands,
+                    &mut params.scene_spawner,
+                    avatar,
+                    props,
+                ));
                 vacant.insert(spawned);
                 return PropState::Spawned;
             };
-            spawned.scene = Some(ready);
+            spawned.scene = Some(copy);
             vacant.insert(spawned)
         }
     };

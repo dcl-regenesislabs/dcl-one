@@ -1,4 +1,4 @@
-use analytics::{
+use crate::{
     data_definition::{SegmentEvent, SegmentEventSystemInfoReport},
     segment_system::{SegmentConfig, SegmentMetricsEvents},
 };
@@ -52,5 +52,39 @@ fn system_info(adapter: Option<&RenderAdapterInfo>) -> SegmentEventSystemInfoRep
         graphics_device_type: adapter.map(|adapter| format!("{:?}", adapter.backend)),
         graphics_device_version: adapter.and_then(|adapter| non_empty(&adapter.driver_info)),
         system_memory_size: (memory_bytes > 0).then_some(memory_bytes / (1024 * 1024)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_reports_the_lifecycle_and_platform_once() {
+        let mut app = App::new();
+        app.insert_resource(SegmentConfig::new(
+            "user".into(),
+            "session".into(),
+            "1.0".into(),
+            None,
+            false,
+        ))
+        .init_resource::<SegmentMetricsEvents>()
+        .add_systems(Startup, report_startup);
+
+        app.update();
+        app.update();
+        let events: Vec<serde_json::Value> = app
+            .world_mut()
+            .resource_mut::<SegmentMetricsEvents>()
+            .next_batch("user", chrono::Utc::now())
+            .iter()
+            .map(|wire| serde_json::from_str(wire).unwrap())
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["event"], "initial_loading");
+        assert_eq!(events[0]["properties"]["state"], "started");
+        assert_eq!(events[1]["event"], "system_info_report");
+        assert!(events[1]["properties"]["platform"].is_string());
     }
 }

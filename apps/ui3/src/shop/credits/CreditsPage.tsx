@@ -32,7 +32,7 @@ function bundledArtFor(pack: CreditPack, index: number): string {
   return PACK_ART[pack.id] ?? PACK_ART_ORDER[index % PACK_ART_ORDER.length]!;
 }
 
-type Phase = "select" | "redirecting" | "processing" | "success" | "pending" | "error";
+type Phase = "select" | "redirecting" | "processing" | "success" | "pending" | "unconfirmed" | "error";
 
 const FAQ: { q: string; a: string }[] = [
   {
@@ -346,7 +346,7 @@ function CreditsScreen() {
           setPhase("error");
         } else {
           clearTopUpHandoffs();
-          setPhase("pending");
+          setPhase(result.status === "pending" ? "pending" : "unconfirmed");
         }
       } catch (e) {
         clearTopUpHandoffs();
@@ -533,16 +533,17 @@ function CreditsScreen() {
         </section>
       ) : null}
 
-      {phase === "pending" ? (
+      {phase === "pending" || phase === "unconfirmed" ? (
         <section className="shop-credits__outcome">
           <div className="shop-credits__pending" role="status" aria-live="polite" data-testid="credits-pending">
             <div className="shop-credits__pending-head">
-              <img src={checkCircle} alt="" width={32} height={32} />
-              <p>Your {CURRENCY.name} are on the way!</p>
+              {phase === "pending" ? <img src={checkCircle} alt="" width={32} height={32} /> : null}
+              <p>{phase === "pending" ? `Your ${CURRENCY.name} are on the way!` : "Payment confirmation unavailable"}</p>
             </div>
             <p className="shop-credits__pending-body">
-              Your payment went through. It’s taking a little longer than usual to confirm — your balance will update automatically as soon as it lands, no
-              need to pay again.
+              {phase === "pending"
+                ? "Your payment went through. Your balance will update automatically once the Credits are added."
+                : "We couldn’t confirm your payment yet. Check your recent purchases before trying again."}
             </p>
             <div className="shop-credits__actions" data-pad="true">
               <button type="button" className="shop-credits__action" data-variant="outline" onClick={() => navigate("/shop/items")}>

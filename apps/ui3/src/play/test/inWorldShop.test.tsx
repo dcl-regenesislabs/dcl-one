@@ -536,6 +536,22 @@ describe('in-world shop', () => {
       .toEqual(['Shop Applied Filter', 'Shop Searched'])
   })
 
+  it('does not track the default filter reset when leaving and returning to Wearables', async () => {
+    const track = vi.spyOn(commerce, 'trackShop')
+    const f = serve({ listings: [[listingRow()]] })
+    renderShop()
+    await findCard()
+    await userEvent.click(screen.getByRole('button', { name: 'Sort by: Newest' }))
+    await userEvent.click(screen.getByText('Cheapest'))
+    await waitFor(() => expect(track).toHaveBeenCalledWith('Shop Applied Filter', expect.objectContaining({ result_count: 1 })))
+
+    await openTab('All')
+    await openTab('Wearables')
+    await findCard()
+    await waitFor(() => expect(calls(f, '/v3/catalog/unified').at(-1)?.searchParams.get('sortBy')).toBe('newest'))
+    expect(track.mock.calls.filter(([name]) => name === 'Shop Applied Filter')).toHaveLength(1)
+  })
+
   it('offers to explore every wearable when a narrowed list is empty', async () => {
     serve({ listings: [[listingRow()], []] })
     renderShop()

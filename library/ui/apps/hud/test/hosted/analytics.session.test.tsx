@@ -32,6 +32,8 @@ describe('session analytics', () => {
     expect(names(from)).toEqual(['Screen Viewed:ACCOUNT_HOME', 'Click Button:PLAY_GUEST', 'Screen Viewed:AUTH_SUCCESS', 'Screen Viewed:LOBBY'])
     expect(events('Screen Viewed', from).find((e) => e.properties.screen_name === 'AUTH_SUCCESS')?.properties).toEqual({ screen_name: 'AUTH_SUCCESS', extra_properties: '{"login_type":"guest"}', session_id: sessionId() })
     expect(events('auth_completed', from).map((e) => e.properties.is_cached)).toEqual([false])
+    expect(events('entry_screen', from).map((e) => e.preAuth)).toEqual([true])
+    expect(events('login_requested', from).map((e) => e.preAuth)).toEqual([true])
     expect(events('logged_in', from).map((e) => e.properties.method)).toEqual(['GUEST'])
     expect(events('logged_in_cached', from)).toEqual([])
   })

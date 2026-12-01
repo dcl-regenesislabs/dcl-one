@@ -67,7 +67,7 @@ export function usePlaces(account?: string | null, report = false): UsePlaces {
   // render that changes the query (the fetch starts in an effect after it).
   const [resultKey, setResultKey] = useState<string | null>(null)
   const rowsKey = useRef(key)
-  const reportedQuery = useRef(key)
+  const reported = useRef({ search, category, sort: effectiveSort, section })
   const [hasMore, setHasMore] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const setSearch = useCallback((value: string) => updateSearch(value.trim()), [])
@@ -125,14 +125,17 @@ export function usePlaces(account?: string | null, report = false): UsePlaces {
     run
       .then(({ data, total, more, signedOut: needsSignIn = false }) => {
         if (cancelled) return
-        if (report && offset === 0 && !needsSignIn && reportedQuery.current !== key) {
-          reportedQuery.current = key
-          if (q) track('places_searched', { results_count: total })
-          else track('places_filtered', {
-            section: section === 'favourites' ? 'favorites' : section === 'my' ? 'myplaces' : effectiveSort === 'created_at' ? 'recent' : 'browse',
-            category,
-            sortBy: effectiveSort === 'most_active' ? 'mostactive' : effectiveSort === 'like_score_best' ? 'bestrated' : effectiveSort
-          })
+        if (report && offset === 0 && !needsSignIn) {
+          const previous = reported.current
+          reported.current = { search: q, category, sort: effectiveSort, section }
+          if (q && previous.search !== q) track('places_searched', { results_count: total })
+          if (previous.category !== category || previous.sort !== effectiveSort || previous.section !== section) {
+            track('places_filtered', {
+              section: section === 'favourites' ? 'favorites' : section === 'my' ? 'myplaces' : effectiveSort === 'created_at' ? 'recent' : 'browse',
+              category,
+              sortBy: effectiveSort === 'most_active' ? 'mostactive' : effectiveSort === 'like_score_best' ? 'bestrated' : effectiveSort
+            })
+          }
         }
         setSignedOut(needsSignIn)
         setTotal(total)

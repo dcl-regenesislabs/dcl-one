@@ -694,6 +694,7 @@ dependencies = [
  "js-sys",
  "serde",
  "serde_json",
+ "sysinfo",
  "system_bridge",
  "uuid",
  "wallet",

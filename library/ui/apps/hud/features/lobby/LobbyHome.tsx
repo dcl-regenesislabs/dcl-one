@@ -37,6 +37,7 @@ import { modalHole } from '../backpack/BackpackModal'
 import { EngineViewport } from '../engine/EngineViewport'
 import { DEGREES_PER_PX } from '../engine/AvatarDragSurface'
 import { openCommunityModal } from '../communities/CommunityModal'
+import { trackCommunityProfileClick } from '@explorer-core/features/communities/analytics'
 import { useBuyCredits, useCredits, wholeCredits } from '../credits/useCredits'
 import { openEventDetail } from '../events/EventDetail'
 import { eventCalendarUrl, eventCopyLink, eventShareUrl } from '../events/eventFormat'
@@ -409,6 +410,7 @@ export function LobbyHome({
     },
     viewCommunity: (c: Community) => {
       moveOn()
+      trackCommunityProfileClick(c.id)
       openCommunityModal(c.id, () => undefined)
     },
     openPhoto: (index) => {

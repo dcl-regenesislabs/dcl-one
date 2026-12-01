@@ -5,6 +5,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { PopupHost, resetPopups } from '../../design'
 import { EmailLoginError } from '@explorer-core/features/auth/thirdweb'
+import { pending } from '@explorer-core/lib/analytics'
 import { SessionProvider } from '../../features/session/SessionContext'
 import { StartupFlow } from '../../features/startup/StartupFlow'
 import type { LoginFlow } from '../../features/session/useEngineSession'
@@ -94,10 +95,14 @@ describe('verification code', () => {
 
   it('a full code is checked at once and a right one shows Success', async () => {
     const f = flow()
+    const from = pending().length
     await toCode(f)
     await userEvent.type(screen.getByRole('textbox', { name: 'Verification code' }), '123456')
     expect(f.verifyEmailCode).toHaveBeenCalledWith(EMAIL, '123456', expect.any(AbortSignal))
     expect(await screen.findByText('Success')).toBeInTheDocument()
+    const authWires = ['login_selection_screen', 'login_requested', 'verification_requested', 'otp_verification_success']
+    expect(pending().slice(from).filter((entry) => authWires.includes(entry.event)).map(({ event, preAuth }) => [event, preAuth]))
+      .toEqual(authWires.map((event) => [event, true]))
   })
 
   it("a right code whose wallet won't sign here goes on to the sign-in page; an accepted code can't be left", async () => {

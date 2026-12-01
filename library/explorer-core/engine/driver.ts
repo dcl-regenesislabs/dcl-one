@@ -32,8 +32,8 @@ export interface LoginDriver {
   loginGuest(): Promise<void>
   /** Create a guest account that persists across visits (a thirdweb guest wallet) and sign in
    *  with it, replacing any earlier guest. Absent where there is no engine to take the identity;
-   *  `loginGuest` stays the throwaway guest (?guest=1, scene previews). */
-  loginPersistentGuest?(pick?: NewAccountPick): Promise<void>
+   *  `loginGuest` stays the throwaway guest (?guest=1, scene previews). Returns the accepted address when known. */
+  loginPersistentGuest?(pick?: NewAccountPick): Promise<string | void>
   /** Email sign-in, in three steps so a wrong code is told before the lobby: send the code to
    *  `email`; check it, which makes the account's identity where its key is kept (the web shell, or
    *  this page on native) and fails with an EmailLoginError code (features/auth/thirdweb.ts) for a
@@ -57,8 +57,8 @@ export interface LoginDriver {
   loginWithIdentity(identity: AuthIdentity, defaultOnError?: boolean, guest?: boolean, pick?: NewAccountPick): Promise<void>
   /** Reuse the existing login (the "Jump in" button). Each backend logs in the way it
    *  supports: console `/login_identity` for the engine, `loginPrevious` over the bridge.
-   *  `defaultOnError` as for loginWithIdentity. */
-  jumpIn(defaultOnError?: boolean): Promise<void>
+   *  Returns the accepted address when known. `defaultOnError` as for loginWithIdentity. */
+  jumpIn(defaultOnError?: boolean): Promise<string | void>
   /** Fresh sign-in through the engine's remote-wallet flow (SystemApi.loginNew): the engine
    *  opens the auth site in the user's external browser and streams back a verification code
    *  as a 'loginCode' message; resolves when the user approves there. Only the bridge backends

@@ -2,7 +2,7 @@ use crate::{
     badges::report_badge_events, crash::refresh_crash_snapshot, frame::FrameMetricPlugin,
     in_world::report_in_world, loading::report_loading_screen,
     primary_player_parcel_position::report_parcel_changes, reactions::ReactionReportsPlugin,
-    segment_system::SegmentMetricPlugin,
+    segment_system::SegmentMetricPlugin, startup::report_startup,
 };
 use bevy::prelude::*;
 use common::runtime_analytics::RuntimeAnalytics;
@@ -22,6 +22,7 @@ impl Plugin for MetricsPlugin {
         app.add_event::<PlayerTeleported>();
         app.add_event::<PlayerParcelChanged>();
         app.add_event::<RuntimeAnalytics>();
+        app.add_systems(Startup, report_startup);
         app.add_systems(
             Update,
             (

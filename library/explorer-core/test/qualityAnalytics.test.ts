@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Setting } from '@explorer-core/engine/protocol'
-import { qualitySettingsReport } from '@explorer-core/features/session/qualityAnalytics'
+import type { Setting } from '../engine/protocol'
+import { qualitySettingsReport } from '../features/session/qualityAnalytics'
 
 function setting(name: string, value: number, names: string[] = [], disabled = false): Setting {
   return {

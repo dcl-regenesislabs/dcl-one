@@ -63,6 +63,21 @@ describe('when browsing additional destinations', () => {
     ]))
   })
 
+  it('distinguishes changing a category during a search from changing the search itself', async () => {
+    await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
+    act(() => hook.result.current.setSearch('some place'))
+    await waitFor(() => expect(hook.result.current.places).toEqual([filteredPlace]))
+    act(() => hook.result.current.setCategory('music'))
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toContain('categories=music'))
+    await waitFor(() => expect(hook.result.current.places).toEqual([filteredPlace]))
+    act(() => hook.result.current.setSearch(''))
+    await waitFor(() => expect(hook.result.current.places).toEqual(firstPage))
+    expect(pending().slice(firstEvent).map((event) => ({ event: event.event, properties: event.properties }))).toEqual([
+      { event: 'places_searched', properties: { session_id: sessionId(), results_count: 1 } },
+      { event: 'places_filtered', properties: { session_id: sessionId(), section: 'browse', category: 'music', sortBy: 'mostactive' } }
+    ])
+  })
+
   it('should stop offering more pages after reaching the total', async () => {
     await waitFor(() => expect(hook.result.current.hasMore).toBe(true))
     act(() => hook.result.current.loadMore())

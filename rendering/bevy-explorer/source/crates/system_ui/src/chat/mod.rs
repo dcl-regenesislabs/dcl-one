@@ -1111,6 +1111,7 @@ fn pipe_chats_from_scene(
             None
         }
     }) {
+        // A wallet address as the channel is a DM.
         let mut event = SegmentEventChatMessageSent::new(&message, channel.as_h160().is_some());
         if let Some(comms::community_chat::PrivateChatTarget::Community(id)) =
             comms::community_chat::PrivateChatTarget::parse(&channel)

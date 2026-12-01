@@ -12,8 +12,8 @@ import { answerItemPurchase, type PurchaseSceneItem } from '../itemPurchase/answ
 import type { PlatformBanNotice, PortableInfo, PortableState, SatelliteView, WorldAccessVerdict } from '@explorer-core/engine/generated'
 import type { AvatarLook } from '@explorer-core/engine/avatarEquip'
 import { PLATFORM_BANNED_REFUSAL, type UiSound, type EngineViewportRegion, type GiftingPageMessage, type GiftingQueryRequest, type PassportPreviewMessage, type PhotoModeSnapshot, type PhotoModeSource, type PreviewFocus, type PreviewNametag, type PreviewStageFraming, type SituationalReaction } from '@explorer-core/engine/protocol'
-import { clickButton, screenViewed, sessionId, track } from '@explorer-core/lib/analytics'
-import { trackShop } from '@explorer-core/features/shop/commerceAnalytics'
+import { clickButton, screenViewed, sessionId, track, trackPreAuth } from '@explorer-core/lib/analytics'
+import { listenForShellCommerce, trackShop } from '@explorer-core/features/shop/commerceAnalytics'
 import { useStoredProfile } from '../login/useStoredProfile'
 import { inShell, postToShell } from '@explorer-core/lib/shell'
 import { storedLoginType, type LoginType } from '@explorer-core/features/session/sessionAnalytics'
@@ -74,6 +74,7 @@ import type { DonatePlace } from '@explorer-core/hostContract'
 import type {
   AvatarColorTarget,
   AppNotification,
+  BackpackSource,
   BindingEntry,
   ChangeRealmRequest,
   ChatMessage,
@@ -1378,7 +1379,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [reportLogin])
   const lastLoginType = useRef<LoginType | null>(null)
   const [signedInAs, setSignedInAs] = useState<LoginType | null>(null)
-  const [authenticated, setAuthenticated] = useState(false)
+  const [acceptedLogin, setAcceptedLogin] = useState<{ address: string | null } | null>(null)
+  const authenticated = acceptedLogin != null
   // the terms accepted on this install, as the welcome flow reported it (the engine knows otherwise)
   const termsOk = useRef(false)
   // The Google Ads conversion, once per page load (shell/googleTag.ts dedupes per tab session).
@@ -1489,7 +1491,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const visitedTitle = useRef('')
   // The login captured on Jump in, run once the engine is launched (for the lobby, or straight at a
   // ?position/?realm destination).
-  const pendingLogin = useRef<((driver: LoginDriver) => Promise<unknown>) | null>(null)
+  const pendingLogin = useRef<((driver: LoginDriver) => Promise<string | void>) | null>(null)
   // Counts sign-outs, so a sign-in the engine answers after one (runPendingLogin) is known stale.
   const signOuts = useRef(0)
   // A welcome page ask, tagged with the sign-out count it goes out under, which its answer echoes:
@@ -1734,7 +1736,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const [outfitEquipping, setOutfitEquipping] = useState<number | null>(null)
   const [outfitHistory, setOutfitHistory] = useState<OutfitHistory>(NO_OUTFIT_HISTORY)
   const [backpackOpen, setBackpackOpen] = useState(false)
-  const backpackSource = useRef<'explore' | 'lobby'>('explore')
+  const backpackSource = useRef<BackpackSource>('explore')
   const [communities, setCommunities] = useState<Community[]>([])
   const [communityCards, setCommunityCards] = useState<Record<string, Community>>({})
   const [communityBrowse, setCommunityBrowse] = useState<CommunityBrowse>(NO_BROWSE)
@@ -2005,7 +2007,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
           // resurrect the panel.
           if (browserVerificationReported.current === false) {
             browserVerificationReported.current = true
-            track('verification_requested')
+            trackPreAuth('verification_requested')
           }
           setAuth((a) => (a == null ? a : { code: msg.code }))
           break
@@ -3131,6 +3133,16 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     }
   }, [playerReady])
 
+  // The host can open commerce in the startup lobby before the usual world-entry profile read.
+  // Use the accepted address when the login supplied it, with the engine's own profile as a fallback.
+  const commerceAccount = acceptedLogin == null ? null : acceptedLogin.address ?? profile?.address ?? null
+  useEffect(() => listenForShellCommerce(commerceAccount), [commerceAccount])
+  useEffect(() => {
+    if (!inShell || acceptedLogin == null || acceptedLogin.address != null || fetchedRef.current.has('getProfile')) return
+    fetchedRef.current.add('getProfile')
+    driverRef.current?.send({ kind: 'getProfile' })
+  }, [acceptedLogin])
+
   // The closed community chats are the account's: read when it is known, written on each change.
   const chatAccount = profile?.address.toLowerCase() ?? null
   chatAccountRef.current = chatAccount
@@ -4000,12 +4012,13 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
       return true
     }
     Promise.resolve(login?.(driver))
-      .then(() => {
+      .then((address) => {
         if (stale()) {
           if (login != null) driver.logout().catch((e: Error) => console.error('[session] logout failed', e))
           return
         }
         if (type != null) {
+          setAcceptedLogin({ address: address || null })
           lastLoginType.current = type === 'stored' ? storedLoginType(storedRef.current) : type
           if (boot.current.autoLogin == null) setSignedInAs(lastLoginType.current)
           screenViewed('AUTH_SUCCESS', { login_type: lastLoginType.current })
@@ -4017,11 +4030,8 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
             resolveLogin({ cached: type === 'stored' && !fresh, method }, welcomeShown())
           }
         }
-        if (login != null) {
-          setAuthenticated(true)
-          // the lobby asked for the home before the engine knew the account: ask again for its own
-          driver.send({ kind: 'getHomeScene' })
-        }
+        // the lobby asked for the home before the engine knew the account: ask again for its own
+        if (login != null) driver.send({ kind: 'getHomeScene' })
         welcomeLink.current = urlDestination.current
         urlDestination.current = null
         // only a sign-in that ran lands it: a run with nothing pending answers no /hud_login, and
@@ -4820,7 +4830,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     onboardingReported.current = false
     lastLoginType.current = null
     setSignedInAs(null)
-    setAuthenticated(false)
+    setAcceptedLogin(null)
     setHome(null)
     setCanPinHome(false)
     welcomeRef.current = null
@@ -4988,7 +4998,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // launch runs behind it (the first screen's early launch, above, is the one that runs under an
   // interactive screen). On failure, back to sign-in.
   const submitLogin = useCallback(
-    (loginCall: (driver: LoginDriver) => Promise<unknown>, loginType: LoginType | 'stored' | null, fresh = false): boolean => {
+    (loginCall: (driver: LoginDriver) => Promise<string | void>, loginType: LoginType | 'stored' | null, fresh = false): boolean => {
       const driver = driverRef.current
       if (driver == null || busy || !engineReady) return false
       setError(null)
@@ -5130,7 +5140,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   }, [submitLogin])
   const exploreAsGuest = useCallback(() => {
     clickButton('PLAY_GUEST', 'ACCOUNT_HOME')
-    track('login_requested')
+    trackPreAuth('login_requested')
     // before the engine is ready the click is kept, and runs once it is (the effect below)
     if (!engineReady && driverRef.current != null) {
       setQueuedGuest(true)
@@ -5164,7 +5174,10 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
     if (queuedEmail == null || !engineReady) return
     const id = setTimeout(() => {
       setQueuedEmail(null)
-      submitLogin((d) => d.loginEmail?.(queuedEmail) ?? d.loginWithIdentity(queuedEmail), 'fully_registered')
+      submitLogin(async (d) => {
+        await (d.loginEmail?.(queuedEmail) ?? d.loginWithIdentity(queuedEmail))
+        return rootAddress(queuedEmail)
+      }, 'fully_registered')
     }, EMAIL_SUCCESS_MS)
     return () => clearTimeout(id)
   }, [queuedEmail, engineReady, submitLogin])
@@ -5210,14 +5223,14 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   const startWithAccount = useCallback((method?: LoginMethod) => {
     if (busy || leavingForAuth.current) return
     clickButton('SIGN_IN', 'ACCOUNT_HOME')
-    track('login_requested')
+    trackPreAuth('login_requested')
     guestPick.current = null
     const driver = driverRef.current
     if (driver?.loginNew == null) {
       // the navigation is under way: a second click or another choice must not start a second one
       leavingForAuth.current = true
       screenViewed('AUTH_BROWSER_OPEN', { method: method ?? 'sso' })
-      track('verification_requested')
+      trackPreAuth('verification_requested')
       redirectToAuth(undefined, method)
       return
     }
@@ -5235,7 +5248,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
         setBusy(false)
         pendingLogin.current = null
         setSubmitted(true)
-        setAuthenticated(true)
+        setAcceptedLogin({ address: null })
         resolveLogin({ cached: false, method: 'ANY' }, welcomeShown())
         // at once: the welcome page's answer may come before the next render
         submittedRef.current = true
@@ -5436,7 +5449,7 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
             : null
     if (screen != null && screen !== loginScreen.current) {
       screenViewed(screen)
-      if (screen === 'ACCOUNT_HOME') track('entry_screen')
+      if (screen === 'ACCOUNT_HOME') trackPreAuth('entry_screen')
     }
     loginScreen.current = screen
   }, [phase, status, error])

@@ -8,7 +8,7 @@ import { Button, MaskIcon, Spinner, SubmitField } from '@dcl/one-ui'
 import { useEffect, useRef, useState } from 'react'
 import { EMAIL_MAX, EMAIL_PATTERN } from '@explorer-core/features/auth/email'
 import { emailLoginErrorCode } from '@explorer-core/features/auth/thirdweb'
-import { track } from '@explorer-core/lib/analytics'
+import { trackPreAuth } from '@explorer-core/lib/analytics'
 import type { LoginMethod } from '@explorer-core/features/auth/sso'
 import type { LoginFlow } from '../session/useEngineSession'
 import { StartupBack } from './StartupBack'
@@ -68,7 +68,7 @@ export function LoginSelection({
     live.current = true
     if (!reported.current && !inProgress) {
       reported.current = true
-      track('login_selection_screen')
+      trackPreAuth('login_selection_screen')
     }
     return () => {
       live.current = false
@@ -77,7 +77,7 @@ export function LoginSelection({
   const valid = EMAIL_PATTERN.test(email)
 
   const sendCode = (): void => {
-    track('login_requested')
+    trackPreAuth('login_requested')
     setSending(true)
     flow.sendEmailCode(email).then(
       () => {

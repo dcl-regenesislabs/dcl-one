@@ -2,6 +2,7 @@
 // age, and where clicking it leads. Shared by the panel and the new-notification toast.
 
 import { openCommunityModal } from '../communities/CommunityModal'
+import { trackCommunityProfileClick } from '@explorer-core/features/communities/analytics'
 import { COMMUNITY_REQUEST_NOTIFICATIONS } from '@explorer-core/features/communities/notifications'
 import type { AppNotification } from '@explorer-core/engine/protocol'
 import type { ChatState, FriendsState, VoiceChatSession } from '../session/useEngineSession'
@@ -206,6 +207,7 @@ export function communityTarget(n: AppNotification): (() => void) | undefined {
   const communityId = str(n.metadata, 'communityId')
   if (communityId == null) return undefined
   return () => {
+    trackCommunityProfileClick(communityId)
     openCommunityModal(communityId, () => undefined)
   }
 }

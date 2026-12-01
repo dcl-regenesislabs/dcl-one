@@ -7,7 +7,7 @@
 // Laid out on the startup screens' canvas, its 1080 rows centred vertically.
 import { useEffect, useRef, useState } from 'react'
 import { emailLoginErrorCode } from '@explorer-core/features/auth/thirdweb'
-import { track } from '@explorer-core/lib/analytics'
+import { trackPreAuth } from '@explorer-core/lib/analytics'
 import type { LoginFlow } from '../session/useEngineSession'
 import { StartupBack } from './StartupBack'
 import { showConnectionError } from './connectionError'
@@ -44,7 +44,7 @@ export function VerificationOtp({
     abort.current = new AbortController()
     if (!reported.current) {
       reported.current = true
-      track('verification_requested')
+      trackPreAuth('verification_requested')
     }
     return () => abort.current.abort()
   }, [])
@@ -65,7 +65,7 @@ export function VerificationOtp({
     flow.verifyEmailCode(email, full, signal).then(
       () => {
         if (!signal.aborted) {
-          track('otp_verification_success')
+          trackPreAuth('otp_verification_success')
           setResult('success')
         }
       },
@@ -73,7 +73,7 @@ export function VerificationOtp({
         if (signal.aborted) return
         const reason = emailLoginErrorCode(e)
         if (reason === 'incorrect-code') {
-          track('otp_verification_failure')
+          trackPreAuth('otp_verification_failure')
           return setResult('incorrect')
         }
         if (reason === 'invalid-email') return onInvalidEmail()
@@ -92,7 +92,7 @@ export function VerificationOtp({
     flow.sendEmailCode(email).then(
       () => {
         if (signal.aborted) return
-        track('otp_resend')
+        trackPreAuth('otp_resend')
         setResending(false)
       },
       () => {

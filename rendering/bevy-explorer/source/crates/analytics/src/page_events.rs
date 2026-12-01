@@ -132,6 +132,7 @@ fn attribute_page_event(item: &TrackItem, common: &mut SegmentEventCommonExplore
             common.session_id = session.to_owned();
         }
     } else if item.pre_auth
+        // Older HUDs did not set preAuth. Infer only known pre-sign-in actions for those payloads.
         || matches!(
             item.event.as_str(),
             "entry_screen"

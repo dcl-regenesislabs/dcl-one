@@ -211,9 +211,17 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     if (shop.open && viewedPage.current !== section) trackShop('Shop Viewed Page', { page: section === 'all' ? 'overview' : section })
     viewedPage.current = shop.open ? section : null
   }, [shop.open, section])
-  const browseReport = useRef<{ kind: CatalogueKind; search: string; filters: string } | null>(null)
+  const reportedSearch = useRef('')
+  const reportedFilters = useRef<{ kind: CatalogueKind; criteria: string } | null>(null)
   useEffect(() => {
     if (!shop.open || !isCatalogue(section) || page !== 0 || !flagsKnown || grid.isPlaceholderData || grid.data == null) return
+    const previousSearch = reportedSearch.current
+    reportedSearch.current = filters.search
+    if (filters.search) {
+      if (previousSearch !== filters.search) trackShop('Shop Searched', { result_count: grid.data.total })
+      return
+    }
+
     const fields = {
       category: filters.kind,
       sub_category: filters.category,
@@ -225,15 +233,12 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
       deals: filters.deals,
       sort: filters.sort
     }
-    const key = JSON.stringify(fields)
-    const previous = browseReport.current
-    browseReport.current = { kind: filters.kind, search: filters.search, filters: key }
-    if (filters.search && previous?.search !== filters.search) {
-      trackShop('Shop Searched', { result_count: grid.data.total })
-    }
+    const criteria = JSON.stringify(fields)
+    const previous = reportedFilters.current
+    reportedFilters.current = { kind: filters.kind, criteria }
     const changed = filters.category !== 'all' || fields.rarities.length > 0 || fields.min_price_credits != null ||
       fields.max_price_credits != null || filters.status != null || fields.smart || fields.deals || fields.sort !== 'newest'
-    if (!filters.search && previous?.filters !== key && (changed || previous?.kind === filters.kind)) {
+    if (previous?.criteria !== criteria && (changed || previous?.kind === filters.kind)) {
       trackShop('Shop Applied Filter', { filters: fields, result_count: grid.data.total })
     }
   }, [shop.open, section, page, flagsKnown, grid.isPlaceholderData, grid.data, filters])
@@ -536,6 +541,7 @@ export default function InWorldShop({ shop, profile, onNavigate, setEngineViewpo
     stopEmote()
   }
   const enterSection = (next: Section): void => {
+    reportedFilters.current = null
     setSection(next)
     setSelected(null)
     takeOff()

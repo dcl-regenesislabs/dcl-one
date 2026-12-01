@@ -856,7 +856,7 @@ pub fn change_realm(
             released = true;
             if change.id == latest {
                 if let Some((entity, travel)) = change.travel {
-                    commands.entity(entity).try_insert(travel);
+                    commands.entity(entity).try_insert_if_new(travel);
                 }
             }
         }

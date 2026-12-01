@@ -168,7 +168,8 @@ pub fn teleport_player(
         transform.translation.z = -to.y as f32 * 16.0 - 8.0;
         dynamic_state.velocity = Vec3::ZERO;
         if let Ok(mut commands) = commands.get_entity(ent) {
-            commands.try_insert((OutOfWorld { spawn_point }, travel));
+            commands.try_insert(OutOfWorld { spawn_point });
+            commands.try_insert_if_new(travel);
         }
 
         debug!("teleport -> none");
@@ -849,6 +850,19 @@ mod tests {
         assert_eq!(landing_spawn_point(&app, player), Some(None));
         let position = app.world().entity(player).get::<Transform>().unwrap();
         assert_eq!(position.translation.xz(), Vec2::new(40.0, -40.0));
+    }
+
+    #[test]
+    fn overlapping_teleports_keep_the_original_measurement() {
+        let (mut app, player) = teleports();
+        teleport(&mut app, (1, 1), None, Some("roof"));
+        let before = *app.world().get::<TravelTiming>(player).unwrap();
+        teleport(&mut app, (2, 2), None, None);
+        let after = app.world().get::<TravelTiming>(player).unwrap();
+
+        assert_eq!(after.source, IVec2::ZERO);
+        assert_eq!(after.started, before.started);
+        assert_eq!(landing_spawn_point(&app, player), Some(None));
     }
 
     #[test]

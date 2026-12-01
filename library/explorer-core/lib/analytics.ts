@@ -100,6 +100,10 @@ export function track(event: string, properties: Record<string, unknown> = {}, o
   void flush()
 }
 
+export function trackPreAuth(event: string): void {
+  track(event, {}, { preAuth: true })
+}
+
 export function screenViewed(screenName: string, extra?: Record<string, unknown>): void {
   track('Screen Viewed', { screen_name: screenName, ...extraProperties(extra) })
 }

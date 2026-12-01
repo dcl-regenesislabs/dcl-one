@@ -149,6 +149,18 @@ describe("the credits page", () => {
     expect((await screen.findByTestId("credits-pending")).textContent).toContain("Your Credits are on the way");
   });
 
+  it("uses neutral wording when the order is still unconfirmed at the polling deadline", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderCredits({ path: "/shop/credits?order=order-1", handlers: { packOrder: () => ({ status: "processing" }) } });
+      await act(async () => vi.advanceTimersByTimeAsync(65_000));
+      expect(screen.getByTestId("credits-pending")).toHaveTextContent("We couldn’t confirm your payment yet.");
+      expect(screen.getByTestId("credits-pending")).not.toHaveTextContent("Your payment went through");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("an order nobody made ends on 'we couldn't find it', never on 'your payment went through'", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

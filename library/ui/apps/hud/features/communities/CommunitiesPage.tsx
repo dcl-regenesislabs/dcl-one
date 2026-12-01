@@ -14,6 +14,7 @@ import { nameColor } from '@explorer-core/lib/identity'
 import { MainMenuShell } from '../menu/MainMenuShell'
 import { MenuBackdrop } from '../menu/MenuBackdrop'
 import { confirmRejectInvite, MemberRow, openCommunityModal, SECTION_LOAD_ERROR } from './CommunityModal'
+import { trackCommunityProfileClick } from '@explorer-core/features/communities/analytics'
 import { RequestRowActions, type RequestAnswer } from './RequestRowActions'
 import { openProfileCard } from '../profileCard/ProfileCard'
 import { openPassport } from '../profile/Passport'
@@ -349,6 +350,10 @@ export function CommunitiesPage({
     onRejectInvite: (id, inviteId) => communities.manageRequest(id, inviteId, 'rejected')
   }
   const pendingCount = communities.pendingCount ?? 0
+  const viewCommunity = (id: string): void => {
+    trackCommunityProfileClick(id)
+    setOpenId(id)
+  }
   const openInvites = (): void => {
     cancelSearch()
     setTab('invites')
@@ -403,7 +408,7 @@ export function CommunitiesPage({
             <span className={styles.sideEmpty}>You haven't joined any communities yet.</span>
           ) : (
             mine.map((c) => (
-              <div key={c.id} className={styles.sideRow} onClick={() => setOpenId(c.id)} role="button" tabIndex={0}>
+              <div key={c.id} className={styles.sideRow} onClick={() => viewCommunity(c.id)} role="button" tabIndex={0}>
                 <Avatar src={c.thumbnail} name={c.name} color={nameColor(c.id)} size={36} />
                 <span className={styles.sideName} title={c.name}>{c.name}</span>
               </div>
@@ -424,7 +429,7 @@ export function CommunitiesPage({
                 me={p?.address}
                 live={live}
                 actions={actions}
-                onOpen={setOpenId}
+                onOpen={viewCommunity}
                 onManage={(id, m, intention) => communities.manageRequest(id, m.requestId, intention, m.address)}
                 onRetry={loadInvites}
               />
@@ -453,7 +458,7 @@ export function CommunitiesPage({
             <>
               <div className={styles.grid}>
                 {gridList.map((c) => (
-                  <CommunityCard key={c.id} c={c} live={live(c)} onOpen={() => setOpenId(c.id)} {...actions} />
+                  <CommunityCard key={c.id} c={c} live={live(c)} onOpen={() => viewCommunity(c.id)} {...actions} />
                 ))}
               </div>
               {!showingMine && browse.items.length < browse.total && <LoadMore count={browse.items.length} onVisible={loadMoreBrowse} />}

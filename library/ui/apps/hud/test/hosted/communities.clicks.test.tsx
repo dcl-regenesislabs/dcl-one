@@ -11,6 +11,7 @@ import type { CommunitiesState, CommunitySave } from '../../features/session/use
 import { fakeProfileState, fakeSession } from '../harness'
 import type { CardAction } from '../../features/chat/ProfileCardPresentation'
 import { setPlaceLike } from '@explorer-core/features/map/mapApi'
+import { pending, sessionId } from '@explorer-core/lib/analytics'
 
 vi.mock('@explorer-core/features/map/mapApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@explorer-core/features/map/mapApi')>()),
@@ -101,10 +102,22 @@ describe('communities page clicks', () => {
   })
 
   it('View on a joined community opens its modal and loads detail', async () => {
+    const first = pending().length
     const communities = renderPage([community({ id: 'c1', role: 'member' })])
     await userEvent.click(screen.getByRole('button', { name: 'View' }))
     expect(vi.mocked(communities.loadDetail)).toHaveBeenCalledWith('c1')
     expect(screen.getByRole('heading', { name: 'Builders' })).toBeInTheDocument()
+    expect(pending().slice(first).filter((event) => event.event === 'open_community_profile').map((event) => event.properties)).toEqual([
+      { community_id: 'c1', session_id: sessionId() }
+    ])
+  })
+
+  it('opens a community programmatically without counting a profile click', () => {
+    const first = pending().length
+    renderPage([community({ id: 'c1' })])
+    act(() => { openCommunityModal('c1', () => undefined) })
+    expect(screen.getByRole('heading', { name: 'Builders' })).toBeInTheDocument()
+    expect(pending().slice(first).filter((event) => event.event === 'open_community_profile')).toEqual([])
   })
 
   // My Communities is its own list (every membership, an unlisted one too), apart from the grid

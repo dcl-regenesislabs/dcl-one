@@ -62,7 +62,6 @@ const MAX_DECODE_DEPTH: usize = 32;
 // per pump, so one scene can't hold the loop; the rest wait in the scene runtime's queue
 const MAX_MESSAGES_PER_PUMP: usize = 64;
 // rpc channels the scene may hold open at once (pending results plus live subscriptions)
-const MAX_IPC_CHANNELS: usize = 4096;
 // a scene's error message, as forwarded
 const MAX_ERROR_BYTES: usize = 8 * 1024;
 
@@ -289,7 +288,7 @@ pub fn relay_init() -> u32 {
     let context = ResponseContext {
         ipc_channel_registry: Default::default(),
         ipc_router: ipc_sx,
-        max_channels: Some(MAX_IPC_CHANNELS),
+        max_channels: Some(dcl_types::MAX_SCENE_IPC_CHANNELS),
         parent_token: Some(ipc_close),
     };
     if ENGINE_IPC_CONTEXT

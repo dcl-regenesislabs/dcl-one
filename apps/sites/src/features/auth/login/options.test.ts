@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { layoutOffers, layoutOptions, optionSetFor, requestedOption, signInOptionsMode } from "./options";
+import { isNewUserLink, layoutOffers, layoutOptions, optionSetFor, requestedOption, signInOptionsMode } from "./options";
 
 const DESKTOP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36";
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
@@ -19,12 +19,12 @@ describe("the sign-in layout", () => {
     const set = optionSetFor(DESKTOP);
     expect(layoutOptions(set, "two", false)).toEqual({
       first: "google",
-      more: ["metamask", "discord", "apple", "x", "fortmatic", "coinbase", "wallet-connect"],
+      more: ["metamask", "discord", "apple", "x", "coinbase", "wallet-connect"],
     });
     expect(layoutOptions(set, "two", true)).toEqual({
       first: "google",
       second: "metamask",
-      more: ["discord", "apple", "x", "fortmatic", "coinbase", "wallet-connect"],
+      more: ["discord", "apple", "x", "coinbase", "wallet-connect"],
     });
   });
 
@@ -32,7 +32,7 @@ describe("the sign-in layout", () => {
     expect(layoutOptions(optionSetFor(DESKTOP), "full", false)).toEqual({
       first: "metamask",
       second: "google",
-      more: ["discord", "apple", "x", "fortmatic", "coinbase", "wallet-connect"],
+      more: ["discord", "apple", "x", "coinbase", "wallet-connect"],
     });
   });
 
@@ -40,10 +40,10 @@ describe("the sign-in layout", () => {
     const set = optionSetFor(DESKTOP);
     expect(layoutOptions(set, "one", true)).toEqual({
       first: "metamask",
-      more: ["google", "discord", "apple", "x", "fortmatic", "coinbase", "wallet-connect"],
+      more: ["google", "discord", "apple", "x", "coinbase", "wallet-connect"],
     });
     expect(layoutOptions(set, "one", false)).toEqual({
-      more: ["google", "metamask", "discord", "apple", "x", "fortmatic", "coinbase", "wallet-connect"],
+      more: ["google", "metamask", "discord", "apple", "x", "coinbase", "wallet-connect"],
     });
   });
 
@@ -73,3 +73,24 @@ describe("a method the Explorer requests", () => {
   });
 });
 
+
+describe("the sign-in options", () => {
+  it("never offer Fortmatic, which this site has not wired", () => {
+    for (const ua of [DESKTOP, IPHONE, ANDROID]) {
+      const set = optionSetFor(ua);
+      expect([set.primary, set.secondary, ...set.extra]).not.toContain("fortmatic");
+    }
+    expect(requestedOption("fortmatic")).toBeNull();
+  });
+});
+
+describe("isNewUserLink", () => {
+  it("reads every spelling upstream accepts, with or without a value", () => {
+    for (const query of ["newUser", "newuser=1", "new-user=true", "new_user", "redirectTo=%2Fplay&newUser"]) {
+      expect(isNewUserLink(new URLSearchParams(query))).toBe(true);
+    }
+    for (const query of ["", "NEWUSER", "user=new", "redirectTo=%2Fplay"]) {
+      expect(isNewUserLink(new URLSearchParams(query))).toBe(false);
+    }
+  });
+});

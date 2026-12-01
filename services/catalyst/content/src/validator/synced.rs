@@ -369,7 +369,11 @@ mod tests {
 
     /// A wearable file on `pointers` whose thumbnail is not among its content.
     fn wearable_file(pointers: &[&str], timestamp: i64) -> Vec<u8> {
-        serde_json::to_vec(&serde_json::json!({
+        serde_json::to_vec(&wearable_json(pointers, timestamp)).unwrap()
+    }
+
+    fn wearable_json(pointers: &[&str], timestamp: i64) -> serde_json::Value {
+        serde_json::json!({
             "version": "v3", "type": "wearable", "pointers": pointers,
             "timestamp": timestamp,
             "content": [{"file": "male/hat.glb", "hash": crate::auth::hash_bytes_v1(MODEL)}],
@@ -388,8 +392,7 @@ mod tests {
                     }]
                 }
             }
-        }))
-        .unwrap()
+        })
     }
 
     /// A signed wearable with no thumbnail on `pointers`, and the sources over
@@ -397,7 +400,18 @@ mod tests {
     async fn wearable(
         pointers: &[&str],
     ) -> (Vec<u8>, String, AuthChain, Sources, std::path::PathBuf) {
-        let bytes = wearable_file(pointers, 1_700_000_000_000);
+        signed(wearable_file(pointers, 1_700_000_000_000)).await
+    }
+
+    async fn wearable_with_vertex_colour_flag(
+        flag: serde_json::Value,
+    ) -> (Vec<u8>, String, AuthChain, Sources, std::path::PathBuf) {
+        let mut file = wearable_json(&[HAT_BY_NAME], 1_700_000_000_000);
+        file["metadata"]["data"]["useVertexColor"] = flag;
+        signed(serde_json::to_vec(&file).unwrap()).await
+    }
+
+    async fn signed(bytes: Vec<u8>) -> (Vec<u8>, String, AuthChain, Sources, std::path::PathBuf) {
         let id = crate::auth::hash_bytes_v1(&bytes);
         let chain = crate::sync_test_support::signed_chain(&id).await;
         let (storage, tmp) = crate::sync_test_support::temp_storage("synced-item").await;
@@ -445,6 +459,62 @@ mod tests {
             "{local:?}"
         );
         let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    async fn local_errors(
+        bytes: Vec<u8>,
+        id: &str,
+        chain: &AuthChain,
+        sources: &Sources,
+    ) -> Vec<ValidationError> {
+        let entity = entity_parser::parse_entity_from_bytes(&bytes, id).unwrap();
+        let files = HashMap::from([(id.to_string(), bytes::Bytes::from(bytes).into())]);
+        super::super::validate(
+            &entity,
+            &files,
+            &super::super::Context {
+                sources,
+                auth_chain: chain,
+            },
+        )
+        .await
+        .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn a_vertex_colour_flag_that_is_no_boolean_is_refused_only_on_a_local_deploy() {
+        let (bytes, id, chain, sources, tmp) =
+            wearable_with_vertex_colour_flag(serde_json::json!("true")).await;
+        validate_synced(&sources, &bytes, &id, &chain, SyncedContent::Fetched, false)
+            .await
+            .expect("a synced wearable keeps the flag the reference accepted");
+
+        let local = local_errors(bytes, &id, &chain, &sources).await;
+        assert!(
+            matches!(&local[..], [ValidationError::Rejected(sentence), ValidationError::Rejected(reason)]
+                if sentence == "The metadata for this entity type (wearable) is not valid."
+                    && reason == "metadata.data.useVertexColor must be boolean"),
+            "{local:?}"
+        );
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn a_local_deploy_takes_a_boolean_or_null_vertex_colour_flag() {
+        for flag in [
+            serde_json::json!(true),
+            serde_json::json!(false),
+            serde_json::Value::Null,
+        ] {
+            let (bytes, id, chain, sources, tmp) = wearable_with_vertex_colour_flag(flag).await;
+            // The fixture has no thumbnail: the check after the metadata's is the one that fails.
+            let local = local_errors(bytes, &id, &chain, &sources).await;
+            assert!(
+                matches!(&local[..], [ValidationError::Rejected(m)] if m.starts_with("Couldn't find hash for thumbnail")),
+                "{local:?}"
+            );
+            let _ = std::fs::remove_dir_all(tmp);
+        }
     }
 
     #[tokio::test]

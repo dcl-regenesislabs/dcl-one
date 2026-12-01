@@ -11,7 +11,7 @@ import { showConfirm } from '../../design'
 import { siteUrl } from '@hud-host'
 import { registerCancelLayer } from '@explorer-core/lib/cancelLayers'
 import { shortWallet } from '@explorer-core/lib/identity'
-import { profilePictureStyle } from './LobbyCards'
+import { LobbyPicture } from './LobbyCards'
 import { moveFocus } from '../../lib/arrowKeys'
 import styles from './LobbyProfileMenu.module.css'
 import { MaskIcon } from '@dcl/one-ui'
@@ -87,7 +87,7 @@ export function LobbyProfileMenu({
       <div className={styles.backdrop} onClick={onClose} />
       <div className={`${styles.panel} ${withClose ? styles.withClose : ''}`.trim()} role="menu" aria-label="Profile menu" onKeyDown={(e) => moveFocus(e, 'menuitem')}>
         <div className={styles.identity}>
-          <span className={styles.picture} style={profilePictureStyle(nameColor, picture)} />
+          <LobbyPicture name={name || 'Guest'} color={nameColor} picture={picture} size={72} className={styles.picture} />
           <div className={styles.texts}>
             <div className={styles.nameRow}>
               <span className={styles.name} style={{ color: nameColor }}>

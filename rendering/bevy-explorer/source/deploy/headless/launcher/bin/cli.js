@@ -76,6 +76,7 @@ function translate(argv) {
     '--camera-reel': true,
     '--catalyst': true,
     '--comms-gatekeeper': true,
+    '--credits': true,
     '--ethereum-rpc': true,
     '--events': true,
     '--map-api': true,

@@ -1,12 +1,16 @@
 // The shell page's answers to the app's requests, through mount.ts's own message listener: what a request
 // came to, or how it failed, with the shell's code when it threw one, so the app can tell a busy shell by
-// its code. The purchases module is faked; jsdom has no service worker, so the shell mounts the app at once.
+// its code. The purchases module and Buy Credits, which loads with it, are faked; jsdom has no service worker, so
+// the shell mounts the app at once.
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const shop = vi.hoisted(() => ({ request: vi.fn() }))
 vi.mock('../shell/shop/purchase', () => ({ createShellShop: () => ({ request: shop.request }) }))
 vi.mock('../shell/shop/overlay', () => ({ createShopOverlay: () => ({}) }))
+const topUp = vi.hoisted(() => ({ request: vi.fn() }))
+vi.mock('../shell/credits/topUp', () => ({ createShellTopUp: () => ({ request: topUp.request, open: () => false, dialogOpen: () => false }) }))
+vi.mock('../shell/credits/overlay', () => ({ createTopUpOverlay: () => ({}) }))
 const light = vi.hoisted(() => ({ readShellBalance: vi.fn() }))
 vi.mock('../shell/shop/balance', () => ({ readShellBalance: light.readShellBalance }))
 const session = vi.hoisted(() => ({ login: null as null | { guest?: boolean } }))
@@ -50,6 +54,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   shop.request.mockReset()
+  topUp.request.mockReset()
   light.readShellBalance.mockReset()
   session.login = null
   page.reload.mockReset()
@@ -100,6 +105,13 @@ describe('the shell’s answers to the app', () => {
     await ask('shop.buy', params)
     expect(shop.request).toHaveBeenCalledTimes(1)
     expect(shop.request).toHaveBeenCalledWith('shop.buy', params)
+  })
+
+  it('hands a credits request to Buy Credits, not to the shop', async () => {
+    topUp.request.mockResolvedValue({ v: 1, available: true })
+    expect(await ask('credits.capabilities')).toMatchObject({ result: { v: 1, available: true } })
+    expect(topUp.request).toHaveBeenCalledWith('credits.capabilities', {})
+    expect(shop.request).not.toHaveBeenCalled()
   })
 
   it('posts back a busy shop’s code with its message', async () => {

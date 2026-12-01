@@ -4,10 +4,12 @@
 //! is derived from these structs' clap metadata plus a per-field delivery annotation, and the
 //! host page is generated from that table — so a parameter is declared here and nowhere else.
 //!
-//! Two structs, by which binaries take them:
+//! Three structs, by which binaries take them:
 //! - [`LaunchOptions`]: every binary — native, web and headless flatten it in
 //! - [`ClientOptions`]: the rendering clients only (native and web); headless never sees them,
 //!   so they are unknown flags there
+//! - [`HeadlessServiceOverrides`](crate::services::HeadlessServiceOverrides): the native headless
+//!   binary only, so the rendering clients refuse them; no web param
 //!
 //! What each one DOES is `src/launch.rs` in the root crate (`apply` / `apply_client`). Field
 //! names are the web names, and the native flags are the same names in kebab-case. Everything is
@@ -387,6 +389,9 @@ mod tests {
         assert!(EngineRunOptions::from_json(r#"{"gpuBytesPerFrame": "500000"}"#).is_err());
         // a native-only service is an unknown key on web
         assert!(EngineRunOptions::from_json(r#"{"authPage": "http://localhost:1"}"#).is_err());
+        // and so is a headless-only one
+        assert!(EngineRunOptions::from_json(r#"{"storage": "https://localhost:1"}"#).is_err());
+        assert!(EngineRunOptions::from_json(r#"{"credits": "https://localhost:1"}"#).is_err());
         // and the echo is one flat object again
         let json = serde_json::to_value(&options).unwrap();
         assert_eq!(json["pulseServer"], "localhost:7777");

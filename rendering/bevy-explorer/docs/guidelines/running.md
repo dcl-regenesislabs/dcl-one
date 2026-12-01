@@ -76,12 +76,13 @@ credentials in cleartext.
 The gateway flag leaves Pulse, social RPC, Ethereum RPC, storage and Credits on their explicit
 overrides or base-domain defaults. The default base domain is `decentraland.org`.
 Pulse also accepts the `PULSE_SERVER` environment variable. Configure a private deployment with
-`--pulse-server <host[:port]>`, `--social-rpc wss://example.org/social-rpc`,
-`--ethereum-rpc wss://example.org/rpc` and `--storage https://storage.example.org`
-as appropriate for that deployment. Storage delegates authorize an origin, so select
-the intended storage origin explicitly. A headless server that pays scene Credits signs its
-Credits requests the same way: set `--credits https://credits.example.org` when it is not the
-base domain's, over HTTPS only. The authentication page and public Reels links
+`--pulse-server <host[:port]>`, `--social-rpc wss://example.org/social-rpc` and
+`--ethereum-rpc wss://example.org/rpc` as appropriate for that deployment. Storage and Credits
+are the headless server's alone, so only the headless binary takes their flags. Storage
+delegates authorize an origin, so select the intended storage origin explicitly with
+`--storage https://storage.example.org`. A server that pays scene Credits signs its Credits
+requests the same way: set `--credits https://credits.example.org` when it is not the base
+domain's, over HTTPS only. The authentication page and public Reels links
 also keep their configured destinations, set with `--auth-page https://example.org/auth`
 and `--reels https://example.org/reels` when needed.
 
@@ -225,6 +226,11 @@ Performance and Memory and limits expose the engine's measurements and budgets: 
 frame-time snapshots, the frame-time breakdown and the memory tiers; a `performance-profiler`
 build adds Render and Profiler, Bevy's per-pass render timings and the scope profiler
 ([profiling](profiling.md)).
+In **LOD**, **Debug imposters** colors the visible 3D proxies by the requested tile, so two
+neighbors sharing a fallback bake are distinguishable. Turning it off restores the original
+shaders. In any build, `/debug_imposters [true|false]` sets the same session toggle and replies
+with `debug imposters: true` or `debug imposters: false`. `/lod_state` reports `debug_imposters`
+along with tile counts, asset counts and VRAM.
 The room, voice, rendering, media and avatar sections appear with the plugins that
 supply them. When several readings need the same scene, peer or sample, the panel
 shows the cause once. Expand the reading count to see which fields it affects.
@@ -300,7 +306,8 @@ State, in every build:
   and tick are in `/current_scene_state`, which reads the scene once the player has landed.
 - `/avatar_state [all|<address>]`: avatars as selected (body shape, wearables, emotes, forced
   slots), as rendered (built or not, wearables by category, hidden categories), the files it
-  could not be built from (`loadFailures`: bodies and wearables its builds leave out, `noBody`
+  could not be built from (`loadFailures`: bodies and wearables its builds leave out, `fetches`
+  for wearables whose fetch failed in the last pass, `noBody`
   when neither its body nor the default body could be built) and the emote
   each plays (with `idle`: whether a triggered emote may take over, which a scene's non-idle
   movement animation does not let it), as a JSON array; the player's by default. The HUD's preview avatars are tagged
@@ -753,6 +760,14 @@ of the contract.
 - `cargo test --all`, not `cargo test -p <crate>`. The full workspace unifies `serde_json` with
   `preserve_order` from `deno_core`, so a per-crate run can pass on map ordering that the
   workspace run breaks. Parse JSON in tests; never compare serialised strings.
+- A passing test logs no `ERROR`, so one in the output means a failure. An ECS fixture builds
+  only the resources and entities its systems use, and calls `test_logging::init()` (a
+  dev-dependency) instead of adding `LogPlugin`: the harness captures the logs and prints them
+  when the test fails. Capture follows the test thread and threads it spawns; logs from Bevy's
+  process-wide global task pools go to whichever test initialized them first, so pass
+  `--nocapture` (with `RUST_LOG`) when inspecting pooled async work or a passing test.
+- `av::test::test_ffmpeg` needs network access: it fetches an HTTPS video to check the decoder
+  in the binary that also links libwebrtc. The other AV tests read a local source.
 - `react-web`: `pnpm test` runs the checked-in Vitest suite. The Playwright visual/engine
   gate specs and configs are absent from this public checkout; the corresponding package
   scripts do not establish suite availability. See `react-web/review.md` for the optional

@@ -9,7 +9,7 @@
 
 import { Button, CountBadge, EmptyState, Spinner, SwapLabel, Tooltip } from '@dcl/one-ui'
 import { useEffect, useRef, useState } from 'react'
-import { Avatar, Chip, SearchField } from '../../design'
+import { Avatar, Chip, People, Search, SearchField } from '../../design'
 import { nameColor } from '@explorer-core/lib/identity'
 import { MainMenuShell } from '../menu/MainMenuShell'
 import { MenuBackdrop } from '../menu/MenuBackdrop'
@@ -339,7 +339,8 @@ export function CommunitiesPage({
   const searching = !showingMine && browse.search !== ''
   const live = (c: Community): boolean => streamLive(voiceChat, c.id, c.voiceChatStatus?.isActive)
   // The Streaming filter narrows the communities already read to the live ones
-  const gridList = (showingMine ? mine : browse.items).filter((c) => !streaming || live(c))
+  const sourceList = showingMine ? mine : browse.items
+  const gridList = sourceList.filter((c) => !streaming || live(c))
   const actions: CardActions = {
     onJoin: communities.join,
     onRequestToJoin: communities.requestToJoin,
@@ -440,7 +441,14 @@ export function CommunitiesPage({
           {!showingMine && browse.loading ? (
             <div className={styles.loading}><Spinner variant="thin" /></div>
           ) : !showingMine && browse.failed === true ? null : gridList.length === 0 ? (
-            <div className={styles.empty}>{showingMine ? 'You haven’t joined any communities yet.' : 'No Communities match your search terms.'}</div>
+            // communities were read, so the Streaming filter hid them all
+            sourceList.length > 0 ? (
+              <EmptyState variant="inline" icon={<People size={34} />} title="No communities streaming" />
+            ) : showingMine ? (
+              <EmptyState variant="inline" icon={<People size={34} />} title="You haven’t joined any communities yet." />
+            ) : (
+              <EmptyState variant="inline" icon={<Search size={34} />} title="No Communities match your search terms." />
+            )
           ) : (
             <>
               <div className={styles.grid}>

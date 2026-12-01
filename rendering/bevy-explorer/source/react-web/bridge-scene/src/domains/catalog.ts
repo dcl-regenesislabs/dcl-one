@@ -10,8 +10,9 @@ import type { Wearable } from '@explorer-core/engine/protocol'
 export function registerCatalog(ctx: Ctx): void {
   ctx.on('catalogQuery', async (msg) => {
     const me = getPlayer()
-    const empty: { items: Wearable[]; total: number } = { items: [], total: 0 }
-    let page = empty
+    // A page that could not be read says so: an empty one would read as an empty category.
+    const unread: { items: Wearable[]; total: number; failed: boolean } = { items: [], total: 0, failed: true }
+    let page = unread
     if (me != null) {
       if (msg.catalog === 'wearables') {
         page = await fetchWearablesPage(me.userId, {
@@ -23,12 +24,13 @@ export function registerCatalog(ctx: Ctx): void {
           direction: msg.direction,
           collectiblesOnly: msg.collectiblesOnly,
           smartOnly: msg.smartOnly
-        }).catch(() => empty)
+        }).catch(() => unread)
       } else {
         // TODO(emotes): route emotes through the same paged fetcher.
         console.log('[catalog] emotes pagination not implemented yet')
+        page = { ...unread, failed: false }
       }
     }
-    ctx.send({ kind: 'catalogPage', catalog: msg.catalog, items: page.items, total: page.total, requestId: msg.requestId })
+    ctx.send({ kind: 'catalogPage', catalog: msg.catalog, items: page.items, total: page.total, failed: page.failed, requestId: msg.requestId })
   })
 }

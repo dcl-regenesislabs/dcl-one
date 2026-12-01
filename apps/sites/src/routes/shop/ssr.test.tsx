@@ -105,6 +105,22 @@ describe("server-read answers reach the first paint", () => {
   }) as typeof fetch;
   const client = createShopClient(hostApiOptions({ base: "http://node.test", signer: null, fetchImpl }));
 
+  it("renders a loading grid for an out-of-range Collectibles URL", async () => {
+    const pattern = "/shop/items";
+    const url = `${pattern}?page=8`;
+    const read = createShopClient(hostApiOptions({
+      base: "http://node.test",
+      signer: null,
+      fetchImpl: async () => Response.json({ data: [], total: 60 }),
+    }));
+    const { data } = await loadShopPage("items", { request: new Request(`https://sites.test${url}`), params: {}, client: read, env: {} });
+    expect(data.queries[0]?.[1]).toMatchObject({ items: [], total: 60 });
+    const html = render(pattern, url, byPattern.get(pattern)!.mod.default, data);
+    expect(html).toContain('data-testid="skeleton-card"');
+    expect(html).not.toContain('data-testid="browse-empty"');
+    expect(html).not.toContain('aria-label="Collectibles pages"');
+  });
+
   it("the item page's SSR HTML shows the primed name, description and collection", async () => {
     const pattern = "/shop/item/:contractAddress/:itemId";
     const { mod } = byPattern.get(pattern)!;

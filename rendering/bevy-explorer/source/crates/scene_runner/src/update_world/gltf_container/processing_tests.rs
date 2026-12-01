@@ -923,3 +923,32 @@ fn a_colliders_part_and_a_visuals_part_of_the_same_data_keep_their_own_meshes() 
         assert_eq!(usage.contains(RenderAssetUsages::RENDER_WORLD), drawn);
     }
 }
+
+#[test]
+fn a_converted_mesh_is_not_changed_by_its_load_event() {
+    let mut app = app();
+    app.add_systems(Update, maintain_shared_meshes);
+    let roots = [scene_root(&mut app), scene_root(&mut app)];
+    for (primitive, root) in [("primitive_a", roots[0]), ("primitive_b", roots[1])] {
+        spawn_drawn_mesh(&mut app, root, primitive, loaded_jointed_triangle());
+    }
+    for root in roots {
+        give_context(&mut app, root);
+    }
+    app.update();
+    let shared_mesh = drawn_mesh(&mut app, "primitive_b");
+
+    // a first load's event, which the asset server sends after processing converted the mesh
+    let mut cursor = app
+        .world()
+        .resource::<Events<AssetEvent<Mesh>>>()
+        .get_cursor_current();
+    app.world_mut()
+        .send_event(AssetEvent::LoadedWithDependencies { id: shared_mesh });
+    app.update();
+
+    let events = app.world().resource::<Events<AssetEvent<Mesh>>>();
+    assert!(!cursor
+        .read(events)
+        .any(|event| *event == AssetEvent::Modified { id: shared_mesh }));
+}

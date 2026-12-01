@@ -789,7 +789,10 @@ fn maintain_shared_meshes(
             }
             // a model loading again replaces its labeled meshes in place, under ids other scenes
             // may still draw, with unconverted data. Content paths name their content, so the
-            // data and its hash are the same: convert it again and keep the entry
+            // data and its hash are the same: convert it again and keep the entry. Not so under
+            // the `hot_reload` feature, where an edited model keeps its old hash and skinning.
+            // A first load sends this event too, often after processing converted the mesh: a
+            // converted mesh is left alone, as `get_mut` would upload it again
             AssetEvent::LoadedWithDependencies { id } => {
                 let Some(&hash) = shared.hash_by_id.get(&id) else {
                     continue;
@@ -802,7 +805,16 @@ fn maintain_shared_meshes(
                     else {
                         continue;
                     };
-                    if let Some(mesh_data) = meshes.get_mut(id) {
+                    let unconverted = meshes.get(id).is_some_and(|mesh_data| {
+                        (visuals
+                            && !mesh_data
+                                .asset_usage
+                                .contains(RenderAssetUsages::RENDER_WORLD))
+                            || (!data.is_skinned
+                                && (mesh_data.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_some()
+                                    || mesh_data.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_some()))
+                    });
+                    if let Some(mesh_data) = unconverted.then(|| meshes.get_mut(id)).flatten() {
                         convert_mesh(mesh_data, visuals, data.is_skinned);
                     }
                 }
@@ -1068,6 +1080,7 @@ impl NodeProcessing<'_, '_> {
 
                             for (attr, data) in read_only_mesh_data.attributes() {
                                 attr.id.hash(hasher);
+                                attr.format.hash(hasher);
                                 data.get_bytes().hash(hasher);
                             }
 
@@ -1162,13 +1175,11 @@ impl NodeProcessing<'_, '_> {
                     maybe_collider,
                 };
 
-                match maybe_hash {
-                    // and store it for next time
-                    Some(hash) => {
-                        shared_meshes.by_hash.insert((hash, visuals), data.clone());
-                    }
-                    None => *tracker.0.entry("Unique Meshes").or_default() += 1,
+                // and store it for next time
+                if let Some(hash) = maybe_hash {
+                    shared_meshes.by_hash.insert((hash, visuals), data.clone());
                 }
+                *tracker.0.entry("Unique Meshes").or_default() += 1;
                 (h_gltf_mesh.0.clone(), data)
             };
 
@@ -1188,13 +1199,9 @@ impl NodeProcessing<'_, '_> {
                 }
             }
             if let Some(hash) = maybe_hash {
-                if resource_lookup
+                resource_lookup
                     .mesh_ids_by_hash
-                    .insert((hash, visuals), data.mesh_id)
-                    .is_none()
-                {
-                    *tracker.0.entry("Unique Meshes").or_default() += 1;
-                }
+                    .insert((hash, visuals), data.mesh_id);
             }
 
             *tracker.0.entry("Total Meshes").or_default() += 1;

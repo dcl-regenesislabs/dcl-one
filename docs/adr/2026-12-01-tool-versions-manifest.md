@@ -37,8 +37,8 @@ and its Windows install command.
   `make windoctor`. It reads only the manifest, checks a machine against it per area, including
   the Windows-only tools (the Visual Studio C++ Build Tools, the Windows SDK, LLVM for
   `LIBCLANG_PATH`, the shared FFmpeg build and the Explorer's target directory rules), and
-  installs a missing tool after the user confirms the printed command. It is a standard-library
-  Rust file, run through rust-script on a workstation and compiled with `rustc` alone in CI.
+  installs a missing tool after the user confirms the printed command. It is a single Rust file
+  run through rust-script, with `toml` and `serde` pinned in its embedded manifest.
   Python is one of the tools it checks rather than its runtime, so a missing or older Python is
   reported instead of stopping the check.
 

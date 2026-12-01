@@ -5,14 +5,18 @@
 //! (`nix develop`, docs/development.md).
 //!
 //! Run it through `tooling/windoctor.ps1`, which installs rust-script first when it is missing,
-//! or with `make windoctor`. It uses only the standard library, so CI compiles it with `rustc`
-//! alone.
+//! or with `make windoctor`.
 //!
 //! ```cargo
 //! [package]
 //! edition = "2021"
+//!
+//! [dependencies]
+//! serde = { version = "=1.0.229", features = ["derive"] }
+//! toml = { version = "=1.1.8", default-features = false, features = ["parse", "serde", "std", "preserve_order"] }
 //! ```
 
+use serde::Deserialize;
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -102,23 +106,48 @@ struct Manifest {
     tools: Vec<Tool>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestFile {
+    // Tables, not maps, so the areas and tools keep the file's order.
+    areas: toml::Table,
+    tools: toml::Table,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Tool {
+    #[serde(skip)]
     name: String,
     areas: Vec<String>,
     version: String,
-    rule: Rule,
+    #[serde(rename = "match", default)]
+    matching: Match,
     probe: Option<String>,
     probe_dir: Option<String>,
     kind: Option<String>,
     install: Option<String>,
+    #[serde(default)]
     hint: String,
+    #[serde(default)]
     components: Vec<String>,
+    #[serde(default)]
     targets: Vec<String>,
     /// `vswhere`: the Visual Studio component the installation must hold.
     requires: Option<String>,
     /// `env-dir`: the variable naming the directory, and the file it must hold.
     env: Option<String>,
     file: Option<String>,
+}
+
+/// The manifest's `match`.
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+enum Match {
+    #[default]
+    Exact,
+    AtLeast,
+    Major,
 }
 
 /// How a found version is compared with the pin.
@@ -130,228 +159,37 @@ enum Rule {
     Major,
 }
 
-type Table = (String, Vec<(String, Value)>);
-
 impl Manifest {
     fn load(root: &Path) -> Result<Manifest, String> {
-        let text = fs::read_to_string(root.join(MANIFEST)).map_err(|error| error.to_string())?;
-        let mut manifest = Manifest {
-            areas: vec![],
-            tools: vec![],
-        };
-        for (header, entries) in parse_toml(&text)? {
-            let get = |key: &str| entries.iter().find(|(k, _)| k == key).map(|(_, v)| v);
-            let string = |key: &str| match get(key) {
-                Some(Value::String(value)) => Ok(Some(value.clone())),
-                Some(Value::Array(_)) => Err(format!("[{header}] {key} must be a string")),
-                None => Ok(None),
-            };
-            let list = |key: &str| match get(key) {
-                Some(Value::Array(values)) => Ok(values.clone()),
-                Some(Value::String(_)) => Err(format!("[{header}] {key} must be an array")),
-                None => Ok(vec![]),
-            };
-            if header == "areas" {
-                for (key, value) in &entries {
-                    match value {
-                        Value::String(text) => manifest.areas.push((key.clone(), text.clone())),
-                        Value::Array(_) => return Err(format!("[areas] {key} must be a string")),
-                    }
-                }
-            } else if let Some(name) = header.strip_prefix("tools.") {
-                let version = string("version")?.ok_or(format!("[{header}] has no version"))?;
-                let rule = match (version.as_str(), string("match")?.as_deref()) {
-                    ("any", _) => Rule::Any,
-                    (_, None | Some("exact")) => Rule::Exact,
-                    (_, Some("at-least")) => Rule::AtLeast,
-                    (_, Some("major")) => Rule::Major,
-                    (_, Some(other)) => {
-                        return Err(format!("[{header}] match `{other}` is unknown"))
-                    }
-                };
-                manifest.tools.push(Tool {
-                    name: name.to_string(),
-                    areas: list("areas")?,
-                    version,
-                    rule,
-                    probe: string("probe")?,
-                    probe_dir: string("probe_dir")?,
-                    kind: string("kind")?,
-                    install: string("install")?,
-                    hint: string("hint")?.unwrap_or_default(),
-                    components: list("components")?,
-                    targets: list("targets")?,
-                    requires: string("requires")?,
-                    env: string("env")?,
-                    file: string("file")?,
-                });
-            } else {
-                return Err(format!("unknown table [{header}]"));
-            }
-        }
-        Ok(manifest)
+        Manifest::parse(&fs::read_to_string(root.join(MANIFEST)).map_err(|e| e.to_string())?)
+    }
+
+    fn parse(text: &str) -> Result<Manifest, String> {
+        let file: ManifestFile = toml::from_str(text).map_err(|error| error.to_string())?;
+        let areas = file
+            .areas
+            .into_iter()
+            .map(|(area, description)| match description {
+                toml::Value::String(description) => Ok((area, description)),
+                _ => Err(format!("[areas] {area} must be a string")),
+            })
+            .collect::<Result<_, _>>()?;
+        let tools = file
+            .tools
+            .into_iter()
+            .map(|(name, entry)| {
+                let mut tool: Tool = entry
+                    .try_into()
+                    .map_err(|error| format!("[tools.{name}] {error}"))?;
+                tool.name = name;
+                Ok(tool)
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Manifest { areas, tools })
     }
 
     fn is_area(&self, name: &str) -> bool {
         self.areas.iter().any(|(area, _)| area == name)
-    }
-}
-
-enum Value {
-    String(String),
-    Array(Vec<String>),
-}
-
-/// The TOML subset the manifest uses: `[table]` headers, bare or dotted keys, basic and literal
-/// strings, booleans (kept as their text), and arrays of strings that may span lines.
-fn parse_toml(text: &str) -> Result<Vec<Table>, String> {
-    let mut tables: Vec<Table> = vec![];
-    let mut lines = text.lines().enumerate();
-    while let Some((index, line)) = lines.next() {
-        let at = |error: String| format!("line {}: {error}", index + 1);
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with('[') {
-            // A header holds nothing after its bracket but a comment, and is defined once.
-            let Some((name, trailing)) =
-                line.strip_prefix('[').and_then(|rest| rest.split_once(']'))
-            else {
-                return Err(at("unclosed table header".into()));
-            };
-            let trailing = trailing.trim();
-            if !trailing.is_empty() && !trailing.starts_with('#') {
-                return Err(at(format!(
-                    "unexpected `{trailing}` after the table header"
-                )));
-            }
-            let name = name.trim().to_string();
-            if name.starts_with('[') {
-                return Err(at(format!("array tables are not used here: [{name}]]")));
-            }
-            if tables.iter().any(|(existing, _)| *existing == name) {
-                return Err(at(format!("[{name}] is defined twice")));
-            }
-            tables.push((name, vec![]));
-            continue;
-        }
-        let (key, value) = line
-            .split_once('=')
-            .ok_or_else(|| at("expected `key = value`".into()))?;
-        let mut value = value.trim().to_string();
-        if value.starts_with('[') {
-            while !array_closed(&value) {
-                let (_, next) = lines.next().ok_or_else(|| at("unclosed array".into()))?;
-                value.push('\n');
-                value.push_str(next);
-            }
-        }
-        let parsed = parse_value(&value).map_err(at)?;
-        let table = tables
-            .last_mut()
-            .ok_or_else(|| at("a key before any table".into()))?;
-        let key = key.trim().to_string();
-        if table.1.iter().any(|(existing, _)| *existing == key) {
-            return Err(at(format!("`{key}` is set twice in [{}]", table.0)));
-        }
-        table.1.push((key, parsed));
-    }
-    Ok(tables)
-}
-
-fn array_closed(value: &str) -> bool {
-    let mut chars = value.chars();
-    let mut quote: Option<char> = None;
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (Some('"'), '\\') => {
-                chars.next();
-            }
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '#') => {
-                for c in chars.by_ref() {
-                    if c == '\n' {
-                        break;
-                    }
-                }
-            }
-            (None, ']') => return true,
-            (None, _) => {}
-        }
-    }
-    false
-}
-
-fn parse_value(text: &str) -> Result<Value, String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut at = 0;
-    let skip_blank = |at: &mut usize| {
-        while *at < chars.len() {
-            match chars[*at] {
-                c if c.is_whitespace() || c == ',' => *at += 1,
-                '#' => {
-                    while *at < chars.len() && chars[*at] != '\n' {
-                        *at += 1;
-                    }
-                }
-                _ => break,
-            }
-        }
-    };
-    let string = |at: &mut usize| -> Result<String, String> {
-        let quote = chars[*at];
-        *at += 1;
-        let mut out = String::new();
-        loop {
-            let c = *chars.get(*at).ok_or("unclosed string")?;
-            *at += 1;
-            match c {
-                c if c == quote => return Ok(out),
-                '\\' if quote == '"' => {
-                    let escaped = *chars.get(*at).ok_or("unclosed string")?;
-                    *at += 1;
-                    out.push(match escaped {
-                        'n' => '\n',
-                        't' => '\t',
-                        other => other,
-                    });
-                }
-                c => out.push(c),
-            }
-        }
-    };
-    let value = match chars.first() {
-        Some('"' | '\'') => Value::String(string(&mut at)?),
-        // Booleans are kept as their text.
-        Some('t' | 'f') if text.trim_end() == "true" || text.trim_end() == "false" => {
-            at = text.trim_end().chars().count();
-            Value::String(text.trim_end().to_string())
-        }
-        Some('[') => {
-            at += 1;
-            let mut items = vec![];
-            loop {
-                skip_blank(&mut at);
-                match chars.get(at) {
-                    Some(']') => {
-                        at += 1;
-                        break;
-                    }
-                    Some('"' | '\'') => items.push(string(&mut at)?),
-                    _ => return Err("arrays hold strings only".into()),
-                }
-            }
-            Value::Array(items)
-        }
-        _ => return Err(format!("unsupported value `{text}`")),
-    };
-    skip_blank(&mut at);
-    match chars.get(at) {
-        None => Ok(value),
-        Some(c) => Err(format!("unexpected `{c}` after the value")),
     }
 }
 
@@ -383,8 +221,17 @@ impl Status {
 }
 
 impl Tool {
+    fn rule(&self) -> Rule {
+        match (self.version.as_str(), self.matching) {
+            ("any", _) => Rule::Any,
+            (_, Match::Exact) => Rule::Exact,
+            (_, Match::AtLeast) => Rule::AtLeast,
+            (_, Match::Major) => Rule::Major,
+        }
+    }
+
     fn required(&self) -> String {
-        match self.rule {
+        match self.rule() {
             Rule::Any => "any".into(),
             Rule::Exact => self.version.clone(),
             Rule::AtLeast => format!(">= {}", self.version),
@@ -393,7 +240,7 @@ impl Tool {
     }
 
     fn accepts(&self, found: &str) -> bool {
-        match self.rule {
+        match self.rule() {
             Rule::Any => true,
             Rule::Exact => found == self.version,
             Rule::AtLeast => numbers(found) >= numbers(&self.version),
@@ -1106,21 +953,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_the_manifest_subset() {
-        let text = "[areas]\ncore = \"every area\" # trailing\n\n[tools.x]\nversion = '1.2'\ninstall = \"winget install x\"\nareas = [\n  \"core\", # one\n  'b',\n]\nloose = true\n";
-        let tables = parse_toml(text).unwrap();
-        let names: Vec<&str> = tables.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["areas", "tools.x"]);
-        assert!(
-            matches!(&tables[1].1[1], (key, Value::String(v)) if key == "install" && v == "winget install x")
-        );
-        assert!(matches!(&tables[1].1[2].1, Value::Array(areas) if areas == &["core", "b"]));
-        assert!(matches!(&tables[1].1[3].1, Value::String(v) if v == "true"));
-        assert!(parse_toml("[t]\nkey = 1\n").is_err());
-        assert!(parse_toml("[t]\nkey = 'a'\nkey = 'b'\n").is_err());
-        assert!(parse_toml("[t]\n[t]\n").is_err());
-        assert!(parse_toml("[t])\n").is_err());
-        assert!(parse_toml("[[c]]\n").is_err());
+    fn parses_the_manifest() {
+        let text = "[areas]\ncore = \"every area\"\nweb = \"the web\"\n\n[tools.b]\nareas = [\"core\"]\nversion = \"1.2\"\nmatch = \"major\"\n\n[tools.a]\nareas = [\"web\"]\nversion = \"any\"\n";
+        let manifest = Manifest::parse(text).unwrap();
+        let areas: Vec<&str> = manifest.areas.iter().map(|(a, _)| a.as_str()).collect();
+        let tools: Vec<&str> = manifest.tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!((areas, tools), (vec!["core", "web"], vec!["b", "a"]));
+        assert!(matches!(manifest.tools[0].rule(), Rule::Major));
+        assert!(matches!(manifest.tools[1].rule(), Rule::Any));
+        let tool = "[areas]\n[tools.x]\nareas = []\nversion = \"1\"\n";
+        assert!(Manifest::parse(&format!("{tool}instal = \"x\"\n")).is_err());
+        assert!(Manifest::parse(&format!("{tool}match = \"newest\"\n")).is_err());
+        assert!(Manifest::parse(&format!("{tool}version = \"2\"\n")).is_err());
+        assert!(Manifest::parse(&format!("{tool}[copies]\n")).is_err());
     }
 
     #[test]

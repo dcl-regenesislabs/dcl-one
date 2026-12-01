@@ -37,11 +37,6 @@ regex = '''cargo \+(?P<version>[^\s'"]+)'''
 
 [[copies]]
 tools = ["rust"]
-files = [".github/workflows/*.yml"]
-regex = '''rustc \+(?P<version>[^\s'"]+)'''
-
-[[copies]]
-tools = ["rust"]
 files = ["apps/bevy-explorer/README.md"]
 regex = 'Native CI uses Rust (?P<version>\S+) '
 
@@ -275,3 +270,8 @@ regex = 'codexffmpeg/releases/download/(?P<version>[^/]+)/'
 tools = ["ffmpeg"]
 files = ["rendering/bevy-explorer/source/readme.md"]
 regex = 'ffmpeg-(?P<version>[0-9.]+)-full_build-shared'
+
+[[copies]]
+tools = ["rust-script"]
+files = [".github/workflows/windoctor.yml"]
+regex = 'install rust-script --version (?P<version>\S+)'

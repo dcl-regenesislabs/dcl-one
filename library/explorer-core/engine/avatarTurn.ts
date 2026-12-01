@@ -1,6 +1,6 @@
-// How the passport's avatar turns under a drag and coasts after it: the drag sets a speed the avatar picks
-// up over a second, a pixel a degree, and loses again once the drag stops. Pure, so react-web's vitest
-// covers it.
+// How a preview avatar turns under a drag and coasts after it: the drag sets a speed the avatar picks up
+// over a second, a pixel a degree, and loses again once the drag stops. The passport's avatar turns by it in
+// the bridge scene, the Backpack's, the Shop's and the lobby's on the page (the HUD's avatarTurner). Pure.
 
 /** Degrees a second, either way. */
 export const MAX_ANGULAR_VELOCITY = 900

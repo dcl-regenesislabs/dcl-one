@@ -15,7 +15,7 @@ import type { Entity } from '@dcl/ecs'
 import type { Ctx } from '../bridge'
 import type { PassportBackground, PassportPreviewRequest } from '@explorer-core/engine/protocol'
 import { holdPreview, releasePreview } from './avatarPreview'
-import { dragTurn, restingTurn, stepTurn } from './passportTurn'
+import { dragTurn, restingTurn, stepTurn } from '@explorer-core/engine/avatarTurn'
 
 type Open = NonNullable<PassportPreviewRequest['open']>
 

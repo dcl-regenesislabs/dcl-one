@@ -297,7 +297,7 @@ pub(crate) struct HostCommand {
 }
 
 impl HostCommand {
-    fn scene_host(
+    pub(super) fn scene_host(
         endpoint: &str,
         placement: Placement,
         sandbox: SandboxMode,

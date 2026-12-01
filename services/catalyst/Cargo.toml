@@ -121,7 +121,7 @@ dcl-scene-cli = { path = "../../apps/dcl-scene-cli" }
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["multipart", "ws"] }
 tower-http = { version = "0.7", features = ["cors", "trace", "timeout", "fs", "normalize-path"] }
-sqlx = { version = "0.9", features = ["runtime-tokio", "postgres", "json", "chrono", "macros", "uuid"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "json", "chrono", "macros", "uuid"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 chrono = { version = "0.4", features = ["serde"] }
@@ -177,6 +177,7 @@ bcrypt = "0.19.3"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "tiff"] }
 # Camera preserves the pinned service's format detection, codecs and thumbnails.
 image-camera = { package = "image", version = "=0.24.9", default-features = false, features = ["gif", "jpeg", "ico", "png", "pnm", "tga", "tiff", "webp", "bmp", "hdr", "dds", "farbfeld", "openexr", "qoi"] }
+jpeg-decoder = { version = "0.3", default-features = false }
 alloy-sol-types = "1.7.3"
 getrandom = "0.4.3"
 v8 = "=152.2.0"

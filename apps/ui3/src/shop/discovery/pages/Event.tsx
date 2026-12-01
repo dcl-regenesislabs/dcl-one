@@ -48,7 +48,7 @@ export default function Event() {
   return (
     <>
       <CampaignBanner slot={CAMPAIGN_BANNER_SLOT} />
-      <Items contracts={contracts} hideNames lockStatus="on_sale" seo={{ title: name || SEO_FALLBACK_TITLE }} />
+      <Items paginated={false} contracts={contracts} hideNames lockStatus="on_sale" seo={{ title: name || SEO_FALLBACK_TITLE }} />
     </>
   );
 }

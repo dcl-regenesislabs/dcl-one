@@ -73,13 +73,15 @@ certificates are checked against the operating system's trust store.
 Use HTTPS for remote deployments. Plain HTTP sends signed headers and any request
 credentials in cleartext.
 
-The gateway flag leaves Pulse, social RPC, Ethereum RPC and storage on their explicit
+The gateway flag leaves Pulse, social RPC, Ethereum RPC, storage and Credits on their explicit
 overrides or base-domain defaults. The default base domain is `decentraland.org`.
 Pulse also accepts the `PULSE_SERVER` environment variable. Configure a private deployment with
 `--pulse-server <host[:port]>`, `--social-rpc wss://example.org/social-rpc`,
 `--ethereum-rpc wss://example.org/rpc` and `--storage https://storage.example.org`
 as appropriate for that deployment. Storage delegates authorize an origin, so select
-the intended storage origin explicitly. The authentication page and public Reels links
+the intended storage origin explicitly. A headless server that pays scene Credits signs its
+Credits requests the same way: set `--credits https://credits.example.org` when it is not the
+base domain's, over HTTPS only. The authentication page and public Reels links
 also keep their configured destinations, set with `--auth-page https://example.org/auth`
 and `--reels https://example.org/reels` when needed.
 
@@ -223,6 +225,11 @@ Performance and Memory and limits expose the engine's measurements and budgets: 
 frame-time snapshots, the frame-time breakdown and the memory tiers; a `performance-profiler`
 build adds Render and Profiler, Bevy's per-pass render timings and the scope profiler
 ([profiling](profiling.md)).
+In **LOD**, **Debug imposters** colors the visible 3D proxies by the requested tile, so two
+neighbors sharing a fallback bake are distinguishable. Turning it off restores the original
+shaders. In any build, `/debug_imposters [true|false]` sets the same session toggle and replies
+with `debug imposters: true` or `debug imposters: false`. `/lod_state` reports `debug_imposters`
+along with tile counts, asset counts and VRAM.
 The room, voice, rendering, media and avatar sections appear with the plugins that
 supply them. When several readings need the same scene, peer or sample, the panel
 shows the cause once. Expand the reading count to see which fields it affects.
@@ -538,9 +545,19 @@ State, in every build:
   as `--deep-link` does at launch, and answers once the realm or the teleport is set. Sign-in links
   are not handled.
 
-- `/tree_wind [true|false]`: whether the landscape's trees and bushes sway in the wind. Still,
-  they stand in their rest pose, so two frames of them agree whenever they were taken; the visual
-  scenarios hold them still for their frames.
+- `/tree_wind [true|false]`: whether the landscape's trees, bushes, grass, flowers and reeds sway
+  in the wind. Still, they stand in their rest pose, so two frames of them agree whenever they
+  were taken; the visual scenarios hold them still for their frames. The debug panel's
+  "Landscape" section toggles it ("Tree wind").
+- `/landscape [ground|trees|grass] [true|false]`: the landscape layers as JSON:
+  `ground`, `trees` and `grass` (each layer's toggle; `grass` covers the grass, flowers and
+  reeds), `treeCount`, `grassParcels` (empty parcels carrying grass), `grassTufts` (grass tufts in
+  their meshes), `loadDistance` (the scene load distance), `landscapeDistance` (how far the
+  landscape reaches, in m), `treeWind` (whether the landscape sways, as `/tree_wind` sets it) and
+  `groundTextures` (`loading`, `loaded` or `failed`: the ground, sand and cliff textures; until
+  one loads, or if it fails, its part of the ground or cliffs is drawn in a flat colour). With a
+  layer and a value it shows or hides that layer, in preview mode only. The debug panel's
+  "Landscape" section binds it.
 - `/media_state`: the loaded video players and audio streams as JSON, the Media player debug
   section's reading. On the web each row also carries the source's reopen state:
   `retryAttempt` (reopens since its last 5 s of playback), `retryFailures` (failures since the

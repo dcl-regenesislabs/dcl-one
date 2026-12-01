@@ -30,7 +30,7 @@ vi.mock('@hud-host', async (importOriginal) => ({
 }))
 
 beforeEach(() => {
-  host = { available: async () => true, pending: async () => [], open: vi.fn(async () => undefined), onSent: () => () => undefined }
+  host = { available: async () => true, pending: async () => [], open: vi.fn(async () => undefined), onSent: () => () => undefined, onTransfer: () => () => undefined }
 })
 afterEach(() => {
   act(() => resetPopups())

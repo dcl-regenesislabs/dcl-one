@@ -21,7 +21,7 @@ export type MagicClient = {
     getIdToken(options: { lifespan: number }): Promise<string>;
   };
   oauth2: {
-    loginWithRedirect(config: { provider: string; redirectURI: string; customData?: string }): Promise<unknown>;
+    loginWithRedirect(config: { provider: string; redirectURI: string; customData?: string; loginHint?: string }): Promise<unknown>;
     getRedirectResult(): Promise<{ oauth?: { userInfo?: { email?: string } } }>;
   };
   rpcProvider: Eip1193;

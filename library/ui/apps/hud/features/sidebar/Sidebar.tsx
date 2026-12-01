@@ -61,6 +61,7 @@ import { PortablesPopover, portablesTooltip, showPortables } from '../portables/
 import { useNearbyVoice } from '../voice/useNearbyVoice'
 import { withUtm } from '@explorer-core/lib/utm'
 import { IN_WORLD_SHOP, isNativeHud, siteUrl } from '@hud-host'
+import { useCredits } from '../credits/useCredits'
 
 /** A glyph of the design, drawn as it is in the 32px box inside the circle. */
 const glyph = (src: string): { src: string; size: number; color: true } => ({ src, size: 32, color: true })
@@ -178,6 +179,7 @@ export function Sidebar({
   const closePortables = useCallback(() => setPortablesAnchor(null), [])
   const isOpen = (id: PanelId): boolean => panel?.id === id
   const [shopPanel] = useState(() => IN_WORLD_SHOP || mockHud())
+  const credits = useCredits(isOpen('shop'))
   // The notifications lie where the top panels and the minimap open, and no outside press closes
   // them: whichever of those opens next takes their place.
   const closeNotifications = (): void => {
@@ -327,7 +329,7 @@ export function Sidebar({
               }}
             />
           )}
-          <RasterButton icon="skybox" src={skyboxArt} size={30} label="Skybox" active={session.skybox.open} quiet={session.skybox.open} onClick={session.skybox.toggle} />
+          <RasterButton icon="skybox" src={skyboxArt} size={30} label="Skybox" active={session.skybox.open} quiet={session.skybox.open} onClick={session.skybox.toggle} data-rail-skybox="" />
           <IconButton
             icon="settings"
             art={glyph(volumeArt)}
@@ -425,7 +427,7 @@ export function Sidebar({
               onClose={closePanel}
             />
           )}
-          {panel.id === 'shop' && <ShopPanel explore={{ wearables: session.shop.toggle }} onClose={closePanel} />}
+          {panel.id === 'shop' && <ShopPanel credits={credits} explore={{ wearables: session.shop.toggle }} onClose={closePanel} />}
           {panel.id === 'system' && (
             <SystemPanel
               settingsKey={keyHintFor(snap, 'Settings')}

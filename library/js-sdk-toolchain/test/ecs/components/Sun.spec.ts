@@ -1,4 +1,5 @@
-import { Engine, components, PBSun } from '../../../packages/@dcl/ecs/src'
+import type { PBSun } from '../../../packages/@dcl/ecs/src'
+import { Engine, components } from '../../../packages/@dcl/ecs/src'
 import { testComponentSerialization } from './assertion'
 
 describe('Generated Sun ProtoBuf', () => {

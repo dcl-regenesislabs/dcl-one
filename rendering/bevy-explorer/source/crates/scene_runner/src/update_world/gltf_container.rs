@@ -840,8 +840,8 @@ pub(crate) struct CachedMeshData {
 #[derive(Component, Default)]
 pub struct SceneResourceLookup {
     pub materials: HashMap<Handle<StandardMaterial>, Handle<SceneMaterial>>,
-    /// the meshes it uses, by the hash of their data
-    pub mesh_ids_by_hash: HashMap<u64, AssetId<Mesh>>,
+    /// the meshes it uses, by the hash of their data and whether they are drawn
+    pub mesh_ids_by_hash: HashMap<(u64, bool), AssetId<Mesh>>,
 }
 
 /// The converted meshes of every scene, with their collision shapes, by the salted hash of their
@@ -881,27 +881,77 @@ impl SharedMeshes {
     }
 }
 
-/// Forgets the meshes whose asset is gone.
+/// Forgets the meshes whose asset is gone, and converts again a cached mesh that loads again.
 fn maintain_shared_meshes(
     mut events: EventReader<AssetEvent<Mesh>>,
     mut shared: ResMut<SharedMeshes>,
+    mut meshes: ResMut<Assets<Mesh>>,
 ) {
     for event in events.read() {
-        let AssetEvent::Removed { id } = event else {
-            continue;
-        };
-        let Some(hash) = shared.hash_by_id.remove(id) else {
-            continue;
-        };
-        for key in [(hash, true), (hash, false)] {
-            if shared
-                .by_hash
-                .get(&key)
-                .is_some_and(|data| data.mesh_id == *id)
-            {
-                shared.by_hash.remove(&key);
+        match *event {
+            AssetEvent::Removed { id } => {
+                let Some(hash) = shared.hash_by_id.remove(&id) else {
+                    continue;
+                };
+                for key in [(hash, true), (hash, false)] {
+                    if shared
+                        .by_hash
+                        .get(&key)
+                        .is_some_and(|data| data.mesh_id == id)
+                    {
+                        shared.by_hash.remove(&key);
+                    }
+                }
             }
+            // a model loading again replaces its labeled meshes in place, under ids other scenes
+            // may still draw, with unconverted data. Content paths name their content, so the
+            // data and its hash are the same: convert it again and keep the entry. Not so under
+            // the `hot_reload` feature, where an edited model keeps its old hash and skinning.
+            // A first load sends this event too, often after processing converted the mesh: a
+            // converted mesh is left alone, as `get_mut` would upload it again
+            AssetEvent::LoadedWithDependencies { id } => {
+                let Some(&hash) = shared.hash_by_id.get(&id) else {
+                    continue;
+                };
+                for visuals in [true, false] {
+                    let Some(data) = shared
+                        .by_hash
+                        .get(&(hash, visuals))
+                        .filter(|data| data.mesh_id == id)
+                    else {
+                        continue;
+                    };
+                    let unconverted = meshes.get(id).is_some_and(|mesh_data| {
+                        (visuals
+                            && !mesh_data
+                                .asset_usage
+                                .contains(RenderAssetUsages::RENDER_WORLD))
+                            || (!data.is_skinned
+                                && (mesh_data.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_some()
+                                    || mesh_data.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_some()))
+                    });
+                    if let Some(mesh_data) = unconverted.then(|| meshes.get_mut(id)).flatten() {
+                        convert_mesh(mesh_data, visuals, data.is_skinned);
+                    }
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+/// Converts a loaded glTF mesh in place: joint weights normalized, joints and weights removed
+/// from an unskinned mesh (bevy crashes if an unskinned mesh has them, or a skinned one lacks
+/// them), and uploaded when drawn.
+/// A colliders part's meshes never reach the gpu.
+fn convert_mesh(mesh_data: &mut Mesh, visuals: bool, is_skinned: bool) {
+    mesh_data.normalize_joint_weights();
+    if visuals {
+        mesh_data.asset_usage |= RenderAssetUsages::RENDER_WORLD;
+    }
+    if !is_skinned {
+        mesh_data.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+        mesh_data.remove_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
     }
 }
 
@@ -1146,6 +1196,7 @@ impl NodeProcessing<'_, '_> {
 
                             for (attr, data) in read_only_mesh_data.attributes() {
                                 attr.id.hash(hasher);
+                                attr.format.hash(hasher);
                                 data.get_bytes().hash(hasher);
                             }
 
@@ -1180,7 +1231,8 @@ impl NodeProcessing<'_, '_> {
                 .and_then(|hash| {
                     shared_meshes.by_hash.get(&(hash, visuals)).filter(|data| {
                         shared_meshes.hash_salt.is_some()
-                            || resource_lookup.mesh_ids_by_hash.get(&hash) == Some(&data.mesh_id)
+                            || resource_lookup.mesh_ids_by_hash.get(&(hash, visuals))
+                                == Some(&data.mesh_id)
                     })
                 })
                 .and_then(|data| asset_server.get_id_handle(data.mesh_id).map(|h| (h, data)));
@@ -1194,36 +1246,12 @@ impl NodeProcessing<'_, '_> {
                 }
                 (h_mesh, cached_data.clone())
             } else {
-                // fix up the mesh
                 let mesh_data = meshes.get_mut(h_gltf_mesh.0.id()).unwrap();
-                mesh_data.normalize_joint_weights();
-
-                // a colliders part's meshes never reach the gpu
-                if visuals {
-                    if maybe_hash.is_some() {
-                        // if we won't need the mesh data again, we can push it only to gpu
-                        mesh_data.asset_usage |= RenderAssetUsages::RENDER_WORLD;
-                    } else {
-                        // if we can't make a hash to reuse the mesh, we need to keep the data cpu-side as well,
-                        // to rebuild everything next time
-                        mesh_data.asset_usage |= RenderAssetUsages::RENDER_WORLD;
-                    }
-                }
-
                 let has_joints = mesh_data.attribute(Mesh::ATTRIBUTE_JOINT_INDEX).is_some();
                 let has_weights = mesh_data.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT).is_some();
                 let has_skin = maybe_skin.is_some();
                 let is_skinned = has_skin && has_joints && has_weights;
-
-                if !is_skinned {
-                    // bevy crashes if unskinned models have joints and weights, or if skinned models don't
-                    if has_joints {
-                        mesh_data.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
-                    }
-                    if has_weights {
-                        mesh_data.remove_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
-                    }
-                }
+                convert_mesh(mesh_data, visuals, is_skinned);
 
                 // a visuals part makes no colliders, so it builds no shape for them
                 let shape = colliders.then(|| collider_shape(mesh_data));
@@ -1263,13 +1291,11 @@ impl NodeProcessing<'_, '_> {
                     maybe_collider,
                 };
 
-                match maybe_hash {
-                    // and store it for next time
-                    Some(hash) => {
-                        shared_meshes.by_hash.insert((hash, visuals), data.clone());
-                    }
-                    None => *tracker.0.entry("Unique Meshes").or_default() += 1,
+                // and store it for next time
+                if let Some(hash) = maybe_hash {
+                    shared_meshes.by_hash.insert((hash, visuals), data.clone());
                 }
+                *tracker.0.entry("Unique Meshes").or_default() += 1;
                 (h_gltf_mesh.0.clone(), data)
             };
 
@@ -1289,13 +1315,9 @@ impl NodeProcessing<'_, '_> {
                 }
             }
             if let Some(hash) = maybe_hash {
-                if resource_lookup
+                resource_lookup
                     .mesh_ids_by_hash
-                    .insert(hash, data.mesh_id)
-                    .is_none()
-                {
-                    *tracker.0.entry("Unique Meshes").or_default() += 1;
-                }
+                    .insert((hash, visuals), data.mesh_id);
             }
 
             *tracker.0.entry("Total Meshes").or_default() += 1;

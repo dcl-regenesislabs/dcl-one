@@ -563,7 +563,14 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(f"      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16\n"
                       f"        if: {either}\n", job)
         restore = job.index('Restore the avatar preview target cache')
-        times = job.index("bevy-mtimes.py\" restore ../../avatar-preview/target")
+        # One restore for the engine and the preview targets: a manifest of one cannot rewind an input that the
+        # other target's build compiled with different bytes.
+        times = job.index('bevy-mtimes.py" restore target ../../avatar-preview/target')
+        self.assertEqual(job.count('bevy-mtimes.py" restore'), 1)
+        for cache in ('Restore the pull request wasm target cache', 'Restore wasm target cache'):
+            self.assertLess(job.index(f'      - name: {cache}\n'), times)
+        # Main saves timed manifests under v2, starting from a v1 entry rather than a cold build.
+        self.assertIn('          restore-keys: |\n            avatar-preview-target-v2-\n            avatar-preview-target-v1-\n', job)
         build = job.index('      - name: Build and test the local web app')
         record = job.index("bevy-mtimes.py\" record ../../avatar-preview/target")
         save = job.index('      - name: Save the avatar preview target cache\n'
@@ -588,11 +595,14 @@ class WorkflowTest(unittest.TestCase):
         hashes = [re.search(r'echo "hash=(\$\{\{ hashFiles\(.*?\) \}\})"', step(job, 'Identify the wasm dependencies'),
                             re.S).group(1) for job in (web, main)]
         self.assertEqual(hashes[0], hashes[1])
-        optimised = re.search(r'key: bevy-explorer-web-(\$\{\{ hashFiles\(.*?\) \}\})',
+        optimised = re.search(r'key: bevy-explorer-web-v2-(\$\{\{ hashFiles\(.*?\) \}\})',
                               step(web, 'Restore wasm target cache'), re.S).group(1)
         self.assertEqual(hashes[0], optimised)
         # The new family must not start with the optimised cache's restore prefix.
-        self.assertTrue(step(web, 'Restore wasm target cache').endswith('          restore-keys: bevy-explorer-web-'))
+        # Main saves timed manifests under v2, starting from a v1 entry rather than a cold build.
+        self.assertTrue(step(web, 'Restore wasm target cache').endswith(
+            '          # v1 entries hold manifests without a record time: main restores one once and saves it under v2.\n'
+            '          restore-keys: |\n            bevy-explorer-web-v2-\n            bevy-explorer-web-'))
         self.assertNotIn('bevy-explorer-web-unopt', workflow)
 
         main_key = ('bevy-web-unopt-v1-main-${{ steps.wasm-deps.outputs.hash }}-'
@@ -617,10 +627,12 @@ class WorkflowTest(unittest.TestCase):
                       "          github.event.pull_request.head.repo.full_name == github.repository\n", save)
         self.assertIn('          key: ${{ steps.wasm-own-cache.outputs.cache-primary-key }}', save)
         # Cargo compares file times in both modes.
-        for name, verb in (("Restore the path dependencies' cached file times", 'restore'),
-                           ("Record the path dependencies' file times for the cache", 'record')):
-            self.assertEqual(step(web, name), "        if: steps.engine-cache.outputs.cache-matched-key == ''\n"
-                             f'        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" {verb} target')
+        self.assertTrue(step(web, "Restore the path dependencies' cached file times").startswith(
+            "        if: (steps.engine-cache.outputs.cache-matched-key == '' || steps.preview-cache.outputs.cache-matched-key == '')\n"
+            '        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target ../../avatar-preview/target'))
+        self.assertEqual(step(web, "Record the path dependencies' file times for the cache"),
+                         "        if: steps.engine-cache.outputs.cache-matched-key == ''\n"
+                         '        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" record target')
         order = [web.index(f'      - name: {name}\n') for name in (
             'Identify the wasm dependencies', 'Restore the pull request wasm target cache',
             "Restore the pull request's own wasm target cache",

@@ -1141,12 +1141,12 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             rendering/bevy-explorer/source/target/
-          key: bevy-explorer-web-${{ hashFiles('rendering/bevy-explorer/source/Cargo.lock', 'rendering/bevy-explorer/source/Cargo.toml',
+          key: bevy-explorer-web-v2-${{ hashFiles('rendering/bevy-explorer/source/Cargo.lock', 'rendering/bevy-explorer/source/Cargo.toml',
             'rendering/bevy-explorer/source/.cargo/config.toml', 'rendering/bevy-explorer/vendor/**') }}
-          restore-keys: bevy-explorer-web-
-      - name: Restore the path dependencies' cached file times
-        if: steps.engine-cache.outputs.cache-matched-key == ''
-        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target
+          # v1 entries hold manifests without a record time: main restores one once and saves it under v2.
+          restore-keys: |
+            bevy-explorer-web-v2-
+            bevy-explorer-web-
       - name: Install the web build tools from the flake
         if: (steps.engine-cache.outputs.cache-matched-key == '' || steps.preview-cache.outputs.cache-matched-key == '')
         uses: ./.github/actions/bevy-explorer-tools
@@ -1156,7 +1156,9 @@ jobs:
         if: (steps.engine-cache.outputs.cache-matched-key == '' || steps.preview-cache.outputs.cache-matched-key == '')
         run: python3 ../../../apps/bevy-explorer/install-web-tools.py ${{ env.BEVY_WEB_OPT == 'unoptimized' && '--no-opt' || '' }}
       # The preview's own workspace and target. A PR's build differs from main's only by skipping
-      # wasm-opt, so it reuses main's target; only main saves one.
+      # wasm-opt, so it reuses main's target; only main saves one. v1 entries hold manifests without
+      # a record time, which keep every input they disagree on at the checkout's time: main restores
+      # one once and saves it under v2 with a timed manifest.
       - name: Restore the avatar preview target cache
         if: steps.preview-cache.outputs.cache-matched-key == ''
         id: preview-target-cache
@@ -1167,12 +1169,17 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             rendering/avatar-preview/target/
-          key: avatar-preview-target-v1-${{ hashFiles('rendering/avatar-preview/Cargo.lock', 'rendering/avatar-preview/Cargo.toml',
+          key: avatar-preview-target-v2-${{ hashFiles('rendering/avatar-preview/Cargo.lock', 'rendering/avatar-preview/Cargo.toml',
             'rendering/avatar-preview/.cargo/config.toml', 'rendering/bevy-explorer/vendor/**') }}
-          restore-keys: avatar-preview-target-v1-
-      - name: Restore the avatar preview's path dependencies' cached file times
-        if: steps.preview-cache.outputs.cache-matched-key == ''
-        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore ../../avatar-preview/target
+          restore-keys: |
+            avatar-preview-target-v2-
+            avatar-preview-target-v1-
+      # One restore for both targets: a manifest older than the other target's build cannot give a
+      # changed input a time older than that build. A target whose cache was not restored holds no
+      # manifest.
+      - name: Restore the path dependencies' cached file times
+        if: (steps.engine-cache.outputs.cache-matched-key == '' || steps.preview-cache.outputs.cache-matched-key == '')
+        run: python3 "$GITHUB_WORKSPACE/tooling/bevy-mtimes.py" restore target ../../avatar-preview/target
       # The pnpm store is kept between runs, keyed on the two lockfiles; only main saves it.
       - name: Restore the pnpm store
         id: pnpm-cache

@@ -1,5 +1,6 @@
+import { Provider } from 'react-redux';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { flatten } from '/@/modules/store/translation/flatten';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,32 +8,50 @@ import { en } from '/@/modules/store/translation/locales';
 import { setCurrentLocale } from '/@/modules/store/translation/utils';
 import { FeatureFlag } from '/@/modules/store/featureFlags';
 
+import * as api from '/@/lib/creatorFundApi';
+
 import { tracked } from '../../../../tests/utils/analytics';
+import { createTestStore } from '../../../../tests/utils/testStore';
 
 import { BANNER_DISMISSED_KEY, CreatorFundBanner } from './CreatorFundBanner';
 
-const { isEnabled } = vi.hoisted(() => ({
+const { isEnabled, auth } = vi.hoisted(() => ({
   isEnabled: vi.fn((_flag: string) => true),
+  auth: { isSignedIn: false },
 }));
 
 vi.mock('/@/hooks/useFeatureFlags', () => ({ useFeatureFlags: () => ({ isEnabled }) }));
+vi.mock('/@/hooks/useAuth', () => ({ useAuth: () => auth }));
+vi.mock('/@/lib/creatorFundApi', () => ({ getEnrollment: vi.fn() }));
+
+const ENROLLMENT = {
+  status: 'active' as const,
+  enrolled_at: '2026-10-30T14:02:11Z',
+  terms_version: 2,
+  first_name: 'Jane',
+  last_name: 'Doe',
+  email: 'jane.doe@example.com',
+  email_verified_at: null,
+};
 
 const TITLE = 'Creator Fund: Earn in Decentraland';
 
 const renderHome = () =>
   render(
-    <MemoryRouter initialEntries={['/home']}>
-      <Routes>
-        <Route
-          path="/home"
-          element={<CreatorFundBanner />}
-        />
-        <Route
-          path="/earn"
-          element={<p>Earn page</p>}
-        />
-      </Routes>
-    </MemoryRouter>,
+    <Provider store={createTestStore()}>
+      <MemoryRouter initialEntries={['/home']}>
+        <Routes>
+          <Route
+            path="/home"
+            element={<CreatorFundBanner />}
+          />
+          <Route
+            path="/earn"
+            element={<p>Earn page</p>}
+          />
+        </Routes>
+      </MemoryRouter>
+    </Provider>,
   );
 
 const queryBanner = () => screen.queryByRole('region', { name: TITLE });
@@ -49,6 +68,50 @@ describe('CreatorFundBanner', () => {
   afterEach(() => {
     cleanup();
     isEnabled.mockImplementation(() => true);
+    auth.isSignedIn = false;
+    vi.mocked(api.getEnrollment).mockReset();
+  });
+
+  describe('when the creator is signed out', () => {
+    it('should show without asking for the enrollment', () => {
+      renderHome();
+      expect(queryBanner()).not.toBeNull();
+      expect(api.getEnrollment).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('when the signed-in creator has opted in', () => {
+    beforeEach(() => {
+      auth.isSignedIn = true;
+      vi.mocked(api.getEnrollment).mockResolvedValue({ ok: true, status: 200, data: ENROLLMENT });
+    });
+
+    it('should never show', async () => {
+      await act(async () => {
+        renderHome();
+      });
+      expect(api.getEnrollment).toHaveBeenCalledTimes(1);
+      expect(queryBanner()).toBeNull();
+    });
+  });
+
+  describe.each([
+    [
+      'has not opted in',
+      { ok: false, status: 404, error: 'not enrolled', body: { message: 'not enrolled' } },
+    ],
+    ['cannot be checked', { ok: false, status: 500, error: 'boom' }],
+  ])('when the signed-in creator %s', (_, response) => {
+    beforeEach(() => {
+      auth.isSignedIn = true;
+      vi.mocked(api.getEnrollment).mockResolvedValue(response as never);
+    });
+
+    it('should show once the enrollment is known', async () => {
+      renderHome();
+      expect(queryBanner()).toBeNull();
+      expect(await screen.findByRole('region', { name: TITLE })).toBeDefined();
+    });
   });
 
   describe('when the Creator Fund flag is off', () => {

@@ -3,6 +3,7 @@ import type { MetaDescriptor } from "react-router";
 import { readJumpTarget } from "@/data/lib/catalyst/jump/jump";
 import type { Event } from "@/data/lib/catalyst/places/events";
 import type { Place } from "@/data/lib/catalyst/schema";
+import { placeHref } from "@/data/lib/catalyst/places/place-path";
 
 import { SITE_NAME, absoluteUrl, notFoundMeta, oneLine, socialMeta, SCHEMA_ORG, absoluteImage } from "./social-meta";
 
@@ -135,12 +136,6 @@ export function placeJsonLd(place: Place, url: string): object | null {
   };
 }
 
-/** A place page's canonical path, from the row: a World by its name, a parcel place by its id. */
-export function placeCanonicalPath(place: Place): string {
-  const world = place.world ? place.world_name?.toLowerCase() : undefined;
-  return world ? `/places/world/${encodeURIComponent(world)}` : `/places/${encodeURIComponent(place.id)}`;
-}
-
 /**
  * A jump page's canonical: its path with the one target the card describes, an event id (event jump
  * only), else the World, else a valid parcel; tracking and other parameters are dropped.
@@ -193,7 +188,7 @@ export function placeDetailMeta(
 ) {
   const place = data?.place;
   if (place) {
-    const url = absoluteUrl(base, placeCanonicalPath(place));
+    const url = absoluteUrl(base, placeHref(place));
     const card = place.world && place.world_name ? worldCard(place.world_name.toLowerCase(), place) : parcelCard(place.base_position, place);
     const jsonLd = url ? placeJsonLd(place, url) : null;
     return destinationMeta(card, { url, jsonLd: jsonLd ? [jsonLd] : undefined });

@@ -650,7 +650,8 @@ export function BackpackPage({
                           const i = row * 5 + k
                           const slot = backpack.outfits.find((o) => o.slot === i)
                           const saved = slot?.outfit ?? null
-                          const firstEmpty = saved == null && Array.from({ length: 5 }, (_, n) => row * 5 + n).find((n) => !backpack.outfits.some((o) => o.slot === n)) === i
+                          // Only the first slot invites saving, and only while no slot holds an outfit; any empty one does on hover.
+                          const firstEmpty = i === 0 && !backpack.outfits.some((o) => o.outfit != null)
                           return (
                             <OutfitSlotCard
                               key={i}

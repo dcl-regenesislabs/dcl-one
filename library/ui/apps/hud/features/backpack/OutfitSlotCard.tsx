@@ -13,7 +13,8 @@ import styles from './BackpackPage.module.css'
 
 const SILHOUETTES = [silhouette1, silhouette2, silhouette3, silhouette4, silhouette5]
 
-// One Saved-Outfits slot: an empty slot (silhouette; the first one invites saving), or a saved
+// One Saved-Outfits slot: an empty slot (silhouette; the first slot invites saving while no
+// outfit is saved, and any empty slot does on hover), or a saved
 // outfit with a delete button and an EQUIP button shown on hover or keyboard focus, inside the
 // slot. A click shows the outfit on the avatar without equipping it. A slot is a skeleton until
 // the saved outfits arrive and a spinner while its outfit is saved or deleted; while the avatar

@@ -472,7 +472,7 @@ async fn insert_txs(
     Ok(())
 }
 
-fn is_tx_hash(h: &str) -> bool {
+pub(super) fn is_tx_hash(h: &str) -> bool {
     h.len() == 66
         && h.starts_with("0x")
         && h[2..]
@@ -1521,7 +1521,11 @@ pub async fn revalidate_reads(
 /// finalized sizes (a fresh node's take several attempts), the attempt
 /// waits for the next interval; provisional indexes past them never hold
 /// it back (a window that walks a collection the filter lacks still fails).
-pub async fn gate(pool: &PgPool, rpc: &Rpc<'_>) -> anyhow::Result<Option<String>> {
+pub async fn gate(
+    pool: &PgPool,
+    rpc: &Rpc<'_>,
+    graph: Option<super::curation_attestation::Graph<'_>>,
+) -> anyhow::Result<Option<String>> {
     let net = ChainNet::Matic;
     super::ensure_chain(&chain_walk::RpcSource::new(*rpc), net.chain_id())
         .await
@@ -1567,6 +1571,20 @@ pub async fn gate(pool: &PgPool, rpc: &Rpc<'_>) -> anyhow::Result<Option<String>
             tracing::warn!(error = %format!("{e:#}"), "collections matic: reading creation state failed; the next attempt retries")
         }
     }
+    match super::curation_attestation::attest(pool, rpc, graph, finalized.number).await {
+        Ok(done) if done == super::curation_attestation::Attested::default() => {}
+        Ok(done) => tracing::info!(
+            pages = done.pages,
+            confirmed = done.confirmed,
+            negatives = done.negatives,
+            disagreed = done.disagreed,
+            "collections matic: pre-upgrade curation transactions repaired"
+        ),
+        Err(e) => tracing::warn!(
+            error = %format!("{e:#}"),
+            "collections matic: the curation repair failed; the next attempt retries"
+        ),
+    }
     match resolve_curators(pool, rpc).await {
         Ok(0) => {}
         Ok(resolved) => tracing::info!(resolved, "collections matic: curation transactions read"),
@@ -1590,7 +1608,7 @@ const TXS_PER_CHUNK: usize = 10;
 const CURATION_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The topic of each kind whose transaction is kept ([`curations::TX_KINDS`]).
-fn tx_kind_topic(kind: &str) -> Option<String> {
+pub(super) fn tx_kind_topic(kind: &str) -> Option<String> {
     match kind {
         KIND_SET_APPROVED => Some(format!("{:#x}", Collection::SetApproved::SIGNATURE_HASH)),
         KIND_RESCUE_ITEM => Some(format!("{:#x}", Collection::RescueItem::SIGNATURE_HASH)),
@@ -1600,7 +1618,7 @@ fn tx_kind_topic(kind: &str) -> Option<String> {
 
 /// A `0x`-prefixed hex quantity of `v`: digits only (`from_str_radix` would
 /// take a sign).
-fn hex_field(v: &Value, key: &str) -> Option<i64> {
+pub(super) fn hex_field(v: &Value, key: &str) -> Option<i64> {
     let digits = v.get(key)?.as_str()?.strip_prefix("0x")?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -1635,36 +1653,79 @@ enum Outcome {
     /// not hold it (the index, when found in this attempt's logs).
     Failed(Option<i32>),
     /// The index it kept from an earlier attempt gave another transaction,
-    /// or none: forgotten, so the next attempt finds it again in the logs.
+    /// or none (a `null` answer): forgotten, so the next attempt finds it
+    /// again in the logs. A request that failed keeps it.
     Mislaid,
     /// Not asked before the deadline.
     Untried,
 }
 
 /// One reply of [`curation_envelopes`].
-enum Reply {
+pub(super) enum Reply {
     Answer(Value),
     Failed,
     Untried,
 }
 
 fn reply_of(envelope: &Value) -> Reply {
-    if envelope.get("error").is_some() {
+    // An `"error": null` beside a result is no error.
+    if envelope.get("error").is_some_and(|e| !e.is_null()) {
         Reply::Failed
     } else {
         Reply::Answer(envelope.get("result").cloned().unwrap_or(Value::Null))
     }
 }
 
+/// What this process learned of endpoints and arrays, by address: those
+/// that answered an array with none of its requests (a 2xx body that is not
+/// the array, or an array of none of them) and have answered no plain
+/// request since (`pending`, whichever call that comes in), and those that
+/// then did (`refusing`): they refuse arrays, they are not down, and they
+/// get plain requests only. An array answered, in whole or in part, or a
+/// plain request that fails, clears a pending refusal, and one with no plain
+/// answer within [`REFUSAL_PENDING_FOR`] expires; a failed array (a transport
+/// error, an error status, a timeout) is no refusal.
+struct ArrayRefusals {
+    pending: BTreeMap<String, std::time::Instant>,
+    refusing: BTreeSet<String>,
+}
+
+static ARRAY_REFUSALS: std::sync::Mutex<ArrayRefusals> = std::sync::Mutex::new(ArrayRefusals {
+    pending: BTreeMap::new(),
+    refusing: BTreeSet::new(),
+});
+
+/// How long a refusal stays pending: a plain answer later than this, after
+/// one refused array, says nothing about arrays.
+#[cfg(not(test))]
+const REFUSAL_PENDING_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+#[cfg(test)]
+const REFUSAL_PENDING_FOR: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// `f` over what this process learned of arrays; `None` should a panic
+/// have poisoned it, when nothing is learned or used.
+fn array_refusals<T>(f: impl FnOnce(&mut ArrayRefusals) -> T) -> Option<T> {
+    ARRAY_REFUSALS
+        .lock()
+        .ok()
+        .map(|mut learned| f(&mut learned))
+}
+
 /// `requests` as one batch; when the endpoint refuses it, times out, or
 /// answers it in part or with nothing (an endpoint without batches), one
-/// plain request each, in order. Every send waits at most `cap`, and none
+/// plain request each, in order, for those it did not answer. A single
+/// request goes plain at once: a batch of one would cost an endpoint without
+/// batches a second round trip. Every send waits at most `cap`, and none
 /// starts at or past `deadline`. A request answered with an error or timed
 /// out is `Failed`, on its own: the others keep their answers. One never
 /// sent, or cut short by the deadline rather than by `cap`, is `Untried`.
 /// There is no halving: a stalled request costs one `cap` in the batch and
-/// one on its own.
-async fn curation_envelopes(
+/// one on its own. An endpoint that answered none of an array, or failed
+/// it, and then answers a plain request, in this call or a later one,
+/// refuses arrays: for the rest of the process it gets plain requests only
+/// ([`ArrayRefusals`]), so the refusal costs one round trip, not one a
+/// round.
+pub(super) async fn curation_envelopes(
     rpc: &Rpc<'_>,
     requests: &[(&str, Value)],
     deadline: std::time::Instant,
@@ -1675,42 +1736,85 @@ async fn curation_envelopes(
     if requests.is_empty() || left().is_zero() {
         return out;
     }
-    let body: Vec<Value> = requests
-        .iter()
-        .enumerate()
-        .map(|(i, (method, params))| json!({ "jsonrpc": "2.0", "id": i, "method": method, "params": params }))
-        .collect();
-    let wait = left().min(cap);
-    let batch = tokio::time::timeout(wait, rpc.batch(&body)).await;
-    if batch.is_err() && wait < cap {
-        // The deadline, not the endpoint, cut it short.
-        return out;
-    }
-    if let Ok(Ok(answers)) = batch {
-        let mut got: Vec<Option<&Value>> = vec![None; requests.len()];
-        for answer in &answers {
-            if let Some(id) = answer.get("id").and_then(Value::as_u64)
-                && let Some(slot) = got.get_mut(casts::to_usize(id))
-            {
-                *slot = Some(answer);
-            }
+    let url = rpc.url();
+    let refusing = array_refusals(|learned| learned.refusing.contains(url)).unwrap_or(false);
+    if requests.len() > 1 && !refusing {
+        let body: Vec<Value> = requests
+            .iter()
+            .enumerate()
+            .map(|(i, (method, params))| json!({ "jsonrpc": "2.0", "id": i, "method": method, "params": params }))
+            .collect();
+        let wait = left().min(cap);
+        let batch = tokio::time::timeout(wait, rpc.batch(&body)).await;
+        if batch.is_err() && wait < cap {
+            // The deadline, not the endpoint, cut it short.
+            return out;
         }
-        if got.iter().all(Option::is_some) {
-            return got.into_iter().flatten().map(reply_of).collect();
+        // A failed array (a transport error, an error status) or one cut at
+        // the cap is down or slow, not refusing: nothing is learned from it.
+        if let Ok(Ok(answers)) = batch {
+            let mut got: Vec<Option<&Value>> = vec![None; requests.len()];
+            for answer in &answers {
+                if let Some(id) = answer.get("id").and_then(Value::as_u64)
+                    && let Some(slot) = got.get_mut(casts::to_usize(id))
+                {
+                    *slot = Some(answer);
+                }
+            }
+            if got.iter().all(Option::is_none) {
+                array_refusals(|learned| {
+                    learned
+                        .pending
+                        .insert(url.to_string(), std::time::Instant::now())
+                });
+            } else {
+                array_refusals(|learned| learned.pending.remove(url));
+            }
+            if got.iter().all(Option::is_some) {
+                return got.into_iter().flatten().map(reply_of).collect();
+            }
+            // Answered in part: keep those, send only the rest one by one.
+            for (slot, answer) in out.iter_mut().zip(&got) {
+                if let Some(answer) = answer {
+                    *slot = reply_of(answer);
+                }
+            }
         }
     }
     for (slot, (method, params)) in out.iter_mut().zip(requests) {
+        if !matches!(slot, Reply::Untried) {
+            continue;
+        }
         let wait = left().min(cap);
         if wait.is_zero() {
             break;
         }
         *slot = match tokio::time::timeout(wait, rpc.call(method, params.clone())).await {
-            Ok(Ok(envelope)) => reply_of(&envelope),
-            Ok(Err(_)) => Reply::Failed,
+            Ok(Ok(envelope)) => {
+                // Answered plainly after refusing an array: it refuses
+                // arrays; it is not down.
+                array_refusals(|learned| {
+                    if learned
+                        .pending
+                        .remove(url)
+                        .is_some_and(|at| at.elapsed() < REFUSAL_PENDING_FOR)
+                    {
+                        learned.refusing.insert(url.to_string());
+                    }
+                });
+                reply_of(&envelope)
+            }
+            Ok(Err(_)) => {
+                array_refusals(|learned| learned.pending.remove(url));
+                Reply::Failed
+            }
             // Cut by the deadline rather than the cap: not the endpoint's
             // failure, so not the event's.
             Err(_) if wait < cap => Reply::Untried,
-            Err(_) => Reply::Failed,
+            Err(_) => {
+                array_refusals(|learned| learned.pending.remove(url));
+                Reply::Failed
+            }
         };
     }
     out
@@ -1928,7 +2032,8 @@ async fn read_chunk(
                 _ if kept => Outcome::Mislaid,
                 _ => Outcome::Failed(Some(index)),
             },
-            Some(Reply::Failed) if kept => Outcome::Mislaid,
+            // A failed request says nothing of the position: kept.
+            Some(Reply::Failed) if kept => Outcome::Failed(None),
             Some(Reply::Failed) => Outcome::Failed(Some(index)),
         };
     }
@@ -2003,9 +2108,7 @@ async fn save_chunk(
         .iter()
         .zip(outcomes)
         .filter_map(|(p, o)| match o {
-            Outcome::Placed(index) | Outcome::Failed(Some(index)) if p.tx_index.is_none() => {
-                Some((p, *index))
-            }
+            Outcome::Placed(index) if p.tx_index.is_none() => Some((p, *index)),
             _ => None,
         })
         .collect();
@@ -2025,59 +2128,68 @@ async fn save_chunk(
         .execute(pool)
         .await?;
     }
-    let mislaid: Vec<&Pending> = rows
+    let deferred: Vec<(&Pending, Defer)> = rows
         .iter()
         .zip(outcomes)
-        .filter(|(_, o)| matches!(o, Outcome::Mislaid))
-        .map(|(p, _)| p)
+        .filter_map(|(p, o)| match o {
+            Outcome::Failed(found) => {
+                Some((p, Defer::Keep(found.filter(|_| p.tx_index.is_none()))))
+            }
+            Outcome::Mislaid => Some((p, Defer::Forget)),
+            _ => None,
+        })
         .collect();
-    if !mislaid.is_empty() {
-        sqlx::query(
-            "UPDATE shop.collection_event_tx x SET tx_index = NULL \
-             FROM UNNEST($2::bigint[], $3::int[], $4::text[], $5::text[]) AS u(b, l, h, v) \
-             WHERE x.network = $1 AND x.block_number = u.b AND x.log_index = u.l AND NOT x.resolved \
-               AND x.tx_hash = u.h AND x.xmin::text = u.v",
-        )
-        .bind(net)
-        .bind(mislaid.iter().map(|p| p.block).collect::<Vec<_>>())
-        .bind(mislaid.iter().map(|p| p.log_index).collect::<Vec<_>>())
-        .bind(mislaid.iter().map(|p| p.tx_hash.as_str()).collect::<Vec<_>>())
-        .bind(mislaid.iter().map(|p| p.version.as_str()).collect::<Vec<_>>())
-        .execute(pool)
-        .await?;
-    }
-    let failed: Vec<&Pending> = rows
-        .iter()
-        .zip(outcomes)
-        .filter(|(_, o)| matches!(o, Outcome::Failed(_) | Outcome::Mislaid))
-        .map(|(p, _)| p)
-        .collect();
-    if !failed.is_empty() {
-        defer_each(pool, &failed).await?;
+    if !deferred.is_empty() {
+        defer_each(pool, &deferred).await?;
     }
     Ok(resolved)
+}
+
+/// What [`defer_each`] does with a row's kept index.
+#[derive(Clone, Copy, Debug)]
+enum Defer {
+    /// Keeps it, or stores the one this attempt found (`Some`).
+    Keep(Option<i32>),
+    /// Forgets it.
+    Forget,
 }
 
 /// Raises `attempts` of `rows` still unresolved and puts their next read off
 /// (`retry_after`: 30 s, doubling per attempt, at most 6 h), so an event that
 /// keeps failing neither goes first nor takes the gate's time on every
-/// attempt. Warns at an event's 1st, 2nd, 4th, 8th... attempt.
+/// attempt. Warns at an event's 1st, 2nd, 4th, 8th... attempt. Each whole.
 async fn defer(pool: &PgPool, rows: &[Pending]) -> anyhow::Result<()> {
-    defer_each(pool, &rows.iter().collect::<Vec<_>>()).await
+    let whole: Vec<(&Pending, Defer)> = rows.iter().map(|p| (p, Defer::Keep(None))).collect();
+    defer_each(pool, &whole).await
 }
 
-/// [`defer`] over references.
-async fn defer_each(pool: &PgPool, rows: &[&Pending]) -> anyhow::Result<()> {
+/// [`defer`], each row with what to do with its index, fenced as every
+/// other write here: the row must still be the version read with its hash,
+/// so a row written again meanwhile takes no other row's failure.
+async fn defer_each(pool: &PgPool, rows: &[(&Pending, Defer)]) -> anyhow::Result<()> {
     let tried: Vec<(i32, i64, i32, String)> = sqlx::query_as(
         "UPDATE shop.collection_event_tx x SET attempts = x.attempts + 1, \
-             retry_after = timezone('UTC', now()) + least(interval '30 seconds' * power(2, least(x.attempts, 20)), interval '6 hours') \
-         FROM UNNEST($2::bigint[], $3::int[]) AS u(b, l) \
+             retry_after = timezone('UTC', now()) + least(interval '30 seconds' * power(2, least(x.attempts, 20)), interval '6 hours'), \
+             tx_index = CASE WHEN u.forget THEN NULL ELSE coalesce(u.t, x.tx_index) END \
+         FROM UNNEST($2::bigint[], $3::int[], $4::text[], $5::text[], $6::int[], $7::bool[]) AS u(b, l, h, v, t, forget) \
          WHERE x.network = $1 AND x.block_number = u.b AND x.log_index = u.l AND NOT x.resolved \
+           AND x.tx_hash = u.h AND x.xmin::text = u.v \
          RETURNING x.attempts, x.block_number, x.log_index, x.tx_hash",
     )
     .bind(ChainNet::Matic.db_name())
-    .bind(rows.iter().map(|p| p.block).collect::<Vec<_>>())
-    .bind(rows.iter().map(|p| p.log_index).collect::<Vec<_>>())
+    .bind(rows.iter().map(|(p, _)| p.block).collect::<Vec<_>>())
+    .bind(rows.iter().map(|(p, _)| p.log_index).collect::<Vec<_>>())
+    .bind(rows.iter().map(|(p, _)| p.tx_hash.as_str()).collect::<Vec<_>>())
+    .bind(rows.iter().map(|(p, _)| p.version.as_str()).collect::<Vec<_>>())
+    .bind(
+        rows.iter()
+            .map(|(_, d)| match d {
+                Defer::Keep(found) => *found,
+                Defer::Forget => None,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .bind(rows.iter().map(|(_, d)| matches!(d, Defer::Forget)).collect::<Vec<_>>())
     .fetch_all(pool)
     .await?;
     let noted: Vec<&(i32, i64, i32, String)> = tried
@@ -3187,7 +3299,7 @@ mod tests {
         let http = crate::http::Outbound::for_tests();
         let rpc = Rpc::at(&http, &url);
         let before = reads_token(&pool, ChainNet::Matic).await.unwrap();
-        assert_eq!(gate(&pool, &rpc).await.unwrap(), None);
+        assert_eq!(gate(&pool, &rpc, None).await.unwrap(), None);
         assert_ne!(
             reads_token(&pool, ChainNet::Matic).await.unwrap(),
             before,
@@ -3292,7 +3404,10 @@ mod tests {
         )
         .await;
         let http = crate::http::Outbound::for_tests();
-        assert_eq!(gate(&pool, &Rpc::at(&http, &url)).await.unwrap(), None);
+        assert_eq!(
+            gate(&pool, &Rpc::at(&http, &url), None).await.unwrap(),
+            None
+        );
         let hints: Vec<(String, Option<i64>, Option<String>)> = sqlx::query_as(
             "SELECT address, read_block, read_hash FROM shop.collection_hint WHERE finalized",
         )
@@ -3373,7 +3488,7 @@ mod tests {
             .await
             .unwrap()
         };
-        assert_eq!(gate(&pool, &rpc).await.unwrap(), None);
+        assert_eq!(gate(&pool, &rpc, None).await.unwrap(), None);
         assert_eq!(seeds().await, vec![], "nothing walked to read yet");
         pass(97_895_000).await;
         project().await;
@@ -3382,7 +3497,7 @@ mod tests {
             None,
             "walked, waiting for its creation read"
         );
-        assert_eq!(gate(&pool, &rpc).await.unwrap(), None);
+        assert_eq!(gate(&pool, &rpc, None).await.unwrap(), None);
         assert_eq!(
             seeds().await,
             vec![(
@@ -3777,7 +3892,10 @@ mod tests {
         )
         .await;
         let http = crate::http::Outbound::for_tests();
-        assert_eq!(gate(&pool, &Rpc::at(&http, &url)).await.unwrap(), None);
+        assert_eq!(
+            gate(&pool, &Rpc::at(&http, &url), None).await.unwrap(),
+            None
+        );
         let finals: Vec<(i32, String)> = sqlx::query_as(
             "SELECT idx, address FROM shop.collection_hint WHERE finalized ORDER BY idx",
         )
@@ -3861,7 +3979,11 @@ mod tests {
             (legacy.to_string(), false, None),
         ];
         for attempt in 0..2 {
-            assert_eq!(gate(&pool, &rpc).await.unwrap(), None, "attempt {attempt}");
+            assert_eq!(
+                gate(&pool, &rpc, None).await.unwrap(),
+                None,
+                "attempt {attempt}"
+            );
             assert_eq!(state().await, expected, "attempt {attempt}");
         }
     }
@@ -4113,7 +4235,7 @@ mod tests {
             .unwrap()
         };
         // v2's index 1 does not answer: the attempt fails, the read hints stay.
-        let err = gate(&pool, &rpc).await.unwrap_err();
+        let err = gate(&pool, &rpc, None).await.unwrap_err();
         assert!(format!("{err:#}").contains(&format!("{v2}[1]")), "{err:#}");
         let seeded: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.collection_seed")
             .fetch_one(&pool)
@@ -4124,7 +4246,7 @@ mod tests {
             .lock()
             .unwrap()
             .insert(call_key(v2, nth(1), "0x64"), addr(c));
-        assert_eq!(gate(&pool, &rpc).await.unwrap(), None);
+        assert_eq!(gate(&pool, &rpc, None).await.unwrap(), None);
         assert_eq!(
             hints().await,
             vec![
@@ -4234,7 +4356,7 @@ mod tests {
                 .await
                 .unwrap()
         };
-        let err = gate(&pool, &rpc).await.unwrap_err();
+        let err = gate(&pool, &rpc, None).await.unwrap_err();
         assert!(
             format!("{err:#}").contains(&format!("{v2}[450]")),
             "{err:#}"
@@ -4249,19 +4371,19 @@ mod tests {
             addr(&format!("0x{:040x}", 0x1000 + 450)),
         );
         assert_eq!(
-            gate(&pool, &rpc).await.unwrap(),
+            gate(&pool, &rpc, None).await.unwrap(),
             None,
             "201 left: one attempt"
         );
         assert_eq!(count().await, total as i64);
 
         let fresh = crate::db::scratch::isolated_pool(2).await.unwrap();
-        let waiting = gate(&fresh, &rpc).await.unwrap();
+        let waiting = gate(&fresh, &rpc, None).await.unwrap();
         assert_eq!(
             waiting.as_deref(),
             Some("collections matic: 200 factory list indexes still to read")
         );
-        assert_eq!(gate(&fresh, &rpc).await.unwrap(), None);
+        assert_eq!(gate(&fresh, &rpc, None).await.unwrap(), None);
     }
 
     /// A size no list reaches fails the refresh at once, before any index
@@ -4360,7 +4482,7 @@ mod tests {
         );
         for _ in 0..2 {
             assert_eq!(
-                gate(&pool, &rpc).await.unwrap(),
+                gate(&pool, &rpc, None).await.unwrap(),
                 None,
                 "the final lists are whole"
             );
@@ -4501,7 +4623,7 @@ mod tests {
         });
         let http = crate::http::Outbound::for_tests();
         let url = format!("http://{addr}");
-        let err = gate(&pool, &Rpc::at(&http, &url)).await.unwrap_err();
+        let err = gate(&pool, &Rpc::at(&http, &url), None).await.unwrap_err();
         assert!(format!("{err:#}").contains("chain"), "{err:#}");
         let hints: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.collection_hint")
             .fetch_one(&pool)
@@ -4563,6 +4685,10 @@ mod tests {
     /// The chain behind [`curation_rpc`].
     #[derive(Default)]
     struct CurationChain {
+        /// Event 97,780,435/8's metadata set to `'unattested'`, once, as
+        /// the next transaction read arrives: a change in the middle of the
+        /// attempt's confirmation.
+        before_tx: std::sync::Mutex<Option<PgPool>>,
         /// The transactions by hash (`from`, `input`).
         txs: Value,
         logs: Vec<Value>,
@@ -4585,6 +4711,31 @@ mod tests {
         poison: std::sync::Mutex<BTreeSet<u64>>,
         /// Blocks whose `eth_getLogs` stalls 5 s, then fails the request.
         stalled: std::sync::Mutex<BTreeSet<u64>>,
+        /// Blocks whose transaction reads answer a JSON-RPC error.
+        tx_errors: std::sync::Mutex<BTreeSet<u64>>,
+        /// Blocks whose `eth_getLogs` answers no log at all, as a backend
+        /// that lags or has pruned the block does.
+        empty_logs: std::sync::Mutex<BTreeSet<u64>>,
+        /// Every request answered 502, as an endpoint that is down.
+        down: std::sync::atomic::AtomicBool,
+        /// Every array answered 502 (plain requests answered), as an
+        /// endpoint briefly overloaded.
+        arrays_fail: std::sync::atomic::AtomicBool,
+        /// Every answer also carries `"error": null`, as some endpoints do.
+        null_error: std::sync::atomic::AtomicBool,
+        /// Milliseconds a refused batch takes, as a plain request does.
+        refusal_delay: std::sync::atomic::AtomicU64,
+        /// HTTP requests received, batches and plain alike.
+        sends: std::sync::atomic::AtomicUsize,
+        /// Requests of a batch answered, the first ones (0: all).
+        batch_answers: std::sync::atomic::AtomicUsize,
+        /// The most blocks one HTTP request named.
+        widest: std::sync::atomic::AtomicUsize,
+        /// HTTP requests whose body was an array.
+        arrays: std::sync::atomic::AtomicUsize,
+        /// Arrays answered with one JSON-RPC error, as an endpoint without
+        /// batches may answer them.
+        batch_error: std::sync::atomic::AtomicBool,
     }
 
     /// A Polygon endpoint for the curation steps: `eth_getLogs` of one block,
@@ -4605,6 +4756,9 @@ mod tests {
                 "eth_getTransactionByHash" => Value::Null,
                 "eth_getTransactionByBlockNumberAndIndex" => {
                     let (block, index) = (number(&p[0]), number(&p[1]));
+                    if chain.tx_errors.lock().unwrap().contains(&block) {
+                        return json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "unavailable" } });
+                    }
                     chain
                         .logs
                         .iter()
@@ -4633,6 +4787,9 @@ mod tests {
                     if chain.failing.lock().unwrap().contains(&block) {
                         return json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "unavailable" } });
                     }
+                    if chain.empty_logs.lock().unwrap().contains(&block) {
+                        return json!({ "jsonrpc": "2.0", "id": id, "result": [] });
+                    }
                     let emitters: Vec<String> = p[0]["address"]
                         .as_array()
                         .unwrap()
@@ -4659,6 +4816,9 @@ mod tests {
                     return json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "no" } });
                 }
             };
+            if chain.null_error.load(std::sync::atomic::Ordering::SeqCst) {
+                return json!({ "jsonrpc": "2.0", "id": id, "result": result, "error": null });
+            }
             json!({ "jsonrpc": "2.0", "id": id, "result": result })
         }
         async fn handle(
@@ -4666,11 +4826,55 @@ mod tests {
             Json(body): Json<Value>,
         ) -> axum::response::Response {
             use axum::response::IntoResponse;
+            if body
+                .to_string()
+                .contains("eth_getTransactionByBlockNumberAndIndex")
+            {
+                let pool = chain.before_tx.lock().unwrap().take();
+                if let Some(pool) = pool {
+                    sqlx::query(
+                        "UPDATE shop.collection_event SET metadata = 'unattested' \
+                         WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8",
+                    )
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+            }
+            chain.sends.fetch_add(1, Ordering::SeqCst);
+            if body.is_array() {
+                chain.arrays.fetch_add(1, Ordering::SeqCst);
+            }
+            if chain.down.load(Ordering::SeqCst)
+                || (body.is_array() && chain.arrays_fail.load(Ordering::SeqCst))
+            {
+                return axum::http::StatusCode::BAD_GATEWAY.into_response();
+            }
             let requests: Vec<Value> = match &body {
                 Value::Array(requests) => requests.clone(),
                 request => vec![request.clone()],
             };
+            let blocks: BTreeSet<u64> = requests
+                .iter()
+                .filter_map(|r| match r["method"].as_str() {
+                    Some("eth_getLogs") => Some(number(&r["params"][0]["fromBlock"])),
+                    Some("eth_getTransactionByBlockNumberAndIndex") => {
+                        Some(number(&r["params"][0]))
+                    }
+                    _ => None,
+                })
+                .collect();
+            chain.widest.fetch_max(blocks.len(), Ordering::SeqCst);
+            if body.is_array() && chain.batch_error.load(Ordering::SeqCst) {
+                return Json(json!({ "jsonrpc": "2.0", "id": null,
+                                    "error": { "code": -32600, "message": "batch requests are not supported" } }))
+                    .into_response();
+            }
             if body.is_array() && chain.batchless.load(Ordering::SeqCst) {
+                let delay = chain.refusal_delay.load(Ordering::SeqCst);
+                if delay > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                }
                 return Json(json!([])).into_response();
             }
             let poisoned = requests.iter().any(|r| {
@@ -4710,7 +4914,11 @@ mod tests {
                     }
                 }
             }
-            let answers: Vec<Value> = requests.iter().map(|r| answer(&chain, r)).collect();
+            let mut answers: Vec<Value> = requests.iter().map(|r| answer(&chain, r)).collect();
+            let answered = chain.batch_answers.load(Ordering::SeqCst);
+            if body.is_array() && answered > 0 {
+                answers.truncate(answered);
+            }
             Json(if body.is_array() {
                 Value::Array(answers)
             } else {
@@ -4724,10 +4932,17 @@ mod tests {
             ..Default::default()
         });
         let app = axum::Router::new()
-            .route("/", post(handle))
+            .route("/{*endpoint}", post(handle))
             .with_state(chain.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+        // A path of its own: what this process learns about an endpoint
+        // (it refuses arrays) never reaches another test's on a reused port.
+        static ENDPOINTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let url = format!(
+            "http://{}/endpoint-{}",
+            listener.local_addr().unwrap(),
+            ENDPOINTS.fetch_add(1, Ordering::SeqCst)
+        );
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (url, chain)
     }
@@ -5760,6 +5975,2409 @@ mod tests {
         );
     }
 
+    /// The collections subgraph behind the curation repair's tests: its
+    /// deployment, the block it answers `_meta` at (number, hash), whether it
+    /// reports indexing errors, its curations (GraphQL shape, by id), the
+    /// block hashes it names by height, and how it misbehaves.
+    #[derive(Default)]
+    struct GraphChain {
+        /// A height whose `_meta` it refuses, with GraphQL errors, in any
+        /// query naming it (0: none).
+        refuse_height: std::sync::atomic::AtomicU64,
+        /// Every `_meta` by height refused, as a gateway in an outage does.
+        refuse_heights: std::sync::atomic::AtomicBool,
+        /// Every `_meta` by height answered with a null hash, as graph-node
+        /// has answered.
+        null_hashes: std::sync::atomic::AtomicBool,
+        /// A successor's arrival right before a pin read is refused, once:
+        /// the walk's epoch raised and [`SUCCESSOR`] written.
+        before_refusal: std::sync::Mutex<Option<PgPool>>,
+        /// Statements run once, as the next read at a hash arrives, before
+        /// it is answered or fails: another worker's writes in the middle of
+        /// this attempt's read.
+        meanwhile: std::sync::Mutex<Option<(PgPool, Vec<String>)>>,
+        deployment: String,
+        at: (i64, String),
+        errors: bool,
+        curations: Vec<Value>,
+        hashes: HashMap<i64, String>,
+        /// The deployment and the indexing errors its `_meta` by height
+        /// reports, when not `deployment` and `errors`.
+        numbered: Option<(String, bool)>,
+        /// How a curations page comes back broken: `"no list"`, `"out of
+        /// order"` or `"unidentifiable"` (a curation whose id names no event).
+        page_fault: std::sync::Mutex<Option<&'static str>>,
+        /// Older blocks (number, hash) it also answers at, as a subgraph
+        /// that has indexed past them does.
+        also: Vec<(i64, String)>,
+        /// Milliseconds each `_meta` by height takes.
+        numbered_delay: std::sync::atomic::AtomicU64,
+        /// Milliseconds every answer takes.
+        read_delay: std::sync::atomic::AtomicU64,
+        stall: std::sync::atomic::AtomicBool,
+        fail: std::sync::atomic::AtomicBool,
+        calls: std::sync::Mutex<usize>,
+    }
+
+    async fn graph_rpc(chain: GraphChain) -> (String, Arc<GraphChain>) {
+        use axum::{Json, extract::State, response::IntoResponse, routing::post};
+        use std::sync::atomic::Ordering;
+        async fn handle(
+            State(chain): State<Arc<GraphChain>>,
+            Json(body): Json<Value>,
+        ) -> axum::response::Response {
+            *chain.calls.lock().unwrap() += 1;
+            if body["query"]
+                .as_str()
+                .is_some_and(|q| q.contains("block: { hash: $h }"))
+            {
+                let meanwhile = chain.meanwhile.lock().unwrap().take();
+                if let Some((pool, statements)) = meanwhile {
+                    for statement in statements {
+                        sqlx::query(sqlx::AssertSqlSafe(statement))
+                            .execute(&pool)
+                            .await
+                            .unwrap();
+                    }
+                }
+            }
+            let delay = chain.read_delay.load(Ordering::SeqCst);
+            if delay > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+            if chain.stall.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+            if chain.fail.load(Ordering::SeqCst) {
+                return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+            let query = body["query"].as_str().unwrap_or_default();
+            let refused = chain.refuse_height.load(Ordering::SeqCst);
+            if (refused != 0 && query.contains(&format!("b{refused}:")))
+                || (chain.refuse_heights.load(Ordering::SeqCst)
+                    && query.contains("_meta(block: { number:"))
+            {
+                return Json(json!({ "errors": [{ "message": "historical block unavailable" }] }))
+                    .into_response();
+            }
+            let vars = &body["variables"];
+            // The block a query is answered at: the one it names by hash,
+            // if served, else the newest.
+            let at = if query.contains("block: { hash: $h }") {
+                let asked = vars["h"].as_str().unwrap_or_default();
+                match std::iter::once(&chain.at)
+                    .chain(&chain.also)
+                    .find(|(_, hash)| hash == asked)
+                {
+                    Some(at) => at.clone(),
+                    None => {
+                        let successor = chain.before_refusal.lock().unwrap().take();
+                        if let Some(pool) = successor {
+                            for statement in [RAISE_EPOCH, SUCCESSOR] {
+                                sqlx::query(statement).execute(&pool).await.unwrap();
+                            }
+                        }
+                        return Json(json!({ "errors": [{ "message": "block not found" }] }))
+                            .into_response();
+                    }
+                }
+            } else {
+                chain.at.clone()
+            };
+            let meta = || {
+                json!({ "deployment": chain.deployment, "hasIndexingErrors": chain.errors,
+                        "block": { "number": at.0, "hash": at.1 } })
+            };
+            let data = if query.contains("curations(") {
+                let last = vars["last"].as_str().unwrap_or_default();
+                let n = usize::try_from(vars["n"].as_u64().unwrap_or(1000)).unwrap();
+                let mut page: Vec<Value> = chain
+                    .curations
+                    .iter()
+                    .filter(|c| c["id"].as_str().unwrap() > last)
+                    .take(n)
+                    .cloned()
+                    .collect();
+                match *chain.page_fault.lock().unwrap() {
+                    Some("no list") => {
+                        return Json(json!({ "data": { "_meta": meta(), "curations": null } }))
+                            .into_response();
+                    }
+                    Some("out of order") => page.reverse(),
+                    Some("unidentifiable") => page.push(json!({ "id": "zz-not-a-curation" })),
+                    _ => {}
+                }
+                json!({ "_meta": meta(), "curations": page })
+            } else if query.contains("block: { hash: $h }") || query.contains("_meta {") {
+                json!({ "_meta": meta() })
+            } else {
+                let delay = chain.numbered_delay.load(Ordering::SeqCst);
+                if delay > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                }
+                let mut out = serde_json::Map::new();
+                for part in query.split("b").skip(1) {
+                    let Some(n) = part
+                        .split(':')
+                        .next()
+                        .and_then(|n| n.trim().parse::<i64>().ok())
+                    else {
+                        continue;
+                    };
+                    out.insert(
+                        format!("b{n}"),
+                        match chain.hashes.get(&n) {
+                            Some(hash) => {
+                                let (deployment, errors) = chain
+                                    .numbered
+                                    .clone()
+                                    .unwrap_or((chain.deployment.clone(), chain.errors));
+                                let hash =
+                                    (!chain.null_hashes.load(Ordering::SeqCst)).then_some(hash);
+                                json!({ "deployment": deployment, "hasIndexingErrors": errors,
+                                        "block": { "number": n, "hash": hash } })
+                            }
+                            None => json!({ "block": null }),
+                        },
+                    );
+                }
+                Value::Object(out)
+            };
+            Json(json!({ "data": data })).into_response()
+        }
+        let chain = Arc::new(chain);
+        let app = axum::Router::new()
+            .route("/", post(handle))
+            .with_state(chain.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, chain)
+    }
+
+    /// The pinned checkpoint of the repair's tests: a collections walk
+    /// window end past every fixture log, at or below the finalized block.
+    const PIN: (i64, &str) = (
+        97_900_000,
+        "0x00000000000000000000000000000000000000000000000000000000000ab1e5",
+    );
+    const FINALIZED: u64 = 97_950_000;
+
+    /// The fixture's subgraph curations in the subgraph's GraphQL shape,
+    /// sorted by id as the subgraph pages them.
+    fn graph_curations(fixture: &Value) -> Vec<Value> {
+        let mut out: Vec<Value> = fixture["curations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                json!({ "id": c["id"], "txHash": c["txHash"], "isApproved": c["isApproved"],
+                        "timestamp": c["timestamp"], "curator": { "id": c["curator"] },
+                        "collection": { "id": c["collection"] } })
+            })
+            .collect();
+        out.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        out
+    }
+
+    /// The real fixture walked before `collection_event_tx` existed: its
+    /// events without rows, the collections cursor bound and its checkpoint
+    /// at [`PIN`].
+    async fn pre_upgrade(pool: &PgPool, fixture: &Value) {
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(fixture))
+            .await
+            .unwrap();
+        drop(conn);
+        sqlx::query("DELETE FROM shop.collection_event_tx")
+            .execute(pool)
+            .await
+            .unwrap();
+        bind_collections_cursor(pool, 137).await;
+        sqlx::query(
+            "INSERT INTO shop.chain_checkpoint (indexer, network, block_number, block_hash, block_time) \
+             VALUES ('collections', 'matic', $1, $2, 0)",
+        )
+        .bind(PIN.0)
+        .bind(PIN.1)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn graph_of(fixture: &Value) -> GraphChain {
+        GraphChain {
+            deployment: "QmDeployment".into(),
+            at: (PIN.0, PIN.1.into()),
+            curations: graph_curations(fixture),
+            ..Default::default()
+        }
+    }
+
+    async fn repair(
+        pool: &PgPool,
+        rpc_url: &str,
+        graph_url: &str,
+        page: i64,
+    ) -> super::super::curation_attestation::Attested {
+        repair_pages(pool, rpc_url, graph_url, page, usize::MAX).await
+    }
+
+    async fn repair_pages(
+        pool: &PgPool,
+        rpc_url: &str,
+        graph_url: &str,
+        page: i64,
+        pages: usize,
+    ) -> super::super::curation_attestation::Attested {
+        repair_within(
+            pool,
+            rpc_url,
+            graph_url,
+            page,
+            pages,
+            std::time::Duration::from_secs(5),
+        )
+        .await
+    }
+
+    async fn repair_within(
+        pool: &PgPool,
+        rpc_url: &str,
+        graph_url: &str,
+        page: i64,
+        pages: usize,
+        budget: std::time::Duration,
+    ) -> super::super::curation_attestation::Attested {
+        let index = crate::chain_index::ChainIndex::new(
+            crate::http::Outbound::for_tests(),
+            crate::chain_index::IndexSettings::for_tests(),
+        );
+        index.allow_loopback_for_tests();
+        let http = crate::http::Outbound::for_tests();
+        super::super::curation_attestation::attest_within(
+            pool,
+            &Rpc::at(&http, rpc_url),
+            Some(super::super::curation_attestation::Graph {
+                index: &index,
+                url: graph_url,
+            }),
+            FINALIZED,
+            budget,
+            page,
+            pages,
+        )
+        .await
+        .unwrap()
+    }
+
+    /// The repair's scan id.
+    async fn scan_id(pool: &PgPool) -> i64 {
+        sqlx::query_scalar("SELECT scan_id FROM shop.curation_attestation")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// The reasons recorded for the disagreements, by event.
+    async fn reasons(pool: &PgPool) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT reason FROM shop.curation_disagreement ORDER BY block_number, log_index",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Another worker's scan, 99, after two failures in a row, backed off a
+    /// minute, with no search mark.
+    const SUCCESSOR: &str = "INSERT INTO shop.curation_attestation (network, scan_id, failures, retry_after) \
+                             VALUES ('matic', 99, 2, timezone('UTC', now()) + interval '1 minute') \
+                             ON CONFLICT (network) DO UPDATE SET scan_id = 99, pin_below = NULL, failures = 2, \
+                                 retry_after = EXCLUDED.retry_after";
+
+    /// A rewind's mark on the collections walk: its epoch raised.
+    const RAISE_EPOCH: &str = "INSERT INTO shop.collection_walk (network, epoch) VALUES ('matic', 1) \
+         ON CONFLICT (network) DO UPDATE SET epoch = shop.collection_walk.epoch + 1";
+
+    async fn counts(pool: &PgPool) -> curations::RepairCounts {
+        let mut conn = pool.acquire().await.unwrap();
+        curations::repair_counts(&mut conn, 137, 97_895_000)
+            .await
+            .unwrap()
+    }
+
+    async fn disagreements(pool: &PgPool) -> Vec<(i64, i32)> {
+        sqlx::query_as(
+            "SELECT block_number, log_index FROM shop.curation_disagreement ORDER BY 1, 2",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Both stacks agree: each candidate the walk stored before the table
+    /// gets its row, resolved, with the walk's own hash and the subgraph's
+    /// curator, page by page; OLDER's curation, whose event is no candidate
+    /// here, is ignored.
+    #[tokio::test]
+    async fn the_repair_writes_what_the_subgraph_and_the_chain_agree_on() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(&fixture))
+            .await
+            .unwrap();
+        drop(conn);
+        let walked: Vec<(i64, i32, String)> = sqlx::query_as(
+            "SELECT block_number, log_index, tx_hash FROM shop.collection_event_tx ORDER BY 1, 2",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM shop.collection_event")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pre_upgrade(&pool, &fixture).await;
+        assert_eq!(counts(&pool).await.rowless, 3);
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        let done = repair(&pool, &rpc_url, &graph_url, 2).await;
+        assert_eq!((done.confirmed, done.disagreed), (3, 0), "{done:?}");
+        let repaired: Vec<(i64, i32, String)> = sqlx::query_as(
+            "SELECT block_number, log_index, tx_hash FROM shop.collection_event_tx WHERE resolved ORDER BY 1, 2",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let candidates: Vec<(i64, i32, String)> = walked
+            .into_iter()
+            .filter(|(b, ..)| [97_732_792, 97_780_435].contains(b))
+            .collect();
+        assert_eq!(repaired, candidates);
+        assert_eq!(counts(&pool).await, curations::RepairCounts::default());
+        assert_eq!(
+            latest_at(&pool, CREATED, 97_895_000).await,
+            Some(Some(subgraph_curation(&fixture, "-8")))
+        );
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 2).await,
+            Default::default()
+        );
+    }
+
+    /// Another branch's log at an event's position (the same payload under
+    /// another transaction), or a curator the chain's transaction does not
+    /// name: no row, a recorded disagreement, and the collection unknown.
+    #[tokio::test]
+    async fn the_repair_writes_nothing_the_stacks_disagree_on() {
+        let fixture = curation_fixture();
+        for case in ["another transaction", "another curator"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut logs = curation_logs_of(&fixture);
+            let mut txs = fixture["transactions"].clone();
+            let later = fixture_hash(&fixture, "0x3c860d157e");
+            if case == "another transaction" {
+                let foreign = format!("0x{:064x}", 12_345);
+                for l in &mut logs {
+                    if hex_field(l, "blockNumber") == Some(97_780_435) {
+                        l["transactionHash"] = json!(foreign);
+                    }
+                }
+                txs[&foreign] = txs[&later].clone();
+            } else {
+                txs[&later]["input"] = json!(format!("0x81c9308e{}", "00".repeat(32)));
+                txs[&later]["from"] = json!(format!("0x{:040x}", 0xbad));
+            }
+            let (rpc_url, _) = curation_rpc(txs, logs).await;
+            let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!((done.confirmed, done.disagreed), (2, 1), "{case}: {done:?}");
+            assert_eq!(disagreements(&pool).await, [(97_780_435, 8)], "{case}");
+            // Both observations, the chain's and the subgraph's.
+            let reason = reasons(&pool).await.remove(0);
+            let observed = if case == "another transaction" {
+                [format!("0x{:064x}", 12_345), later.clone()]
+            } else {
+                [later.clone(), subgraph_curation(&fixture, "-8").curator]
+            };
+            for seen in observed {
+                assert!(reason.contains(&seen), "{case}: {reason} lacks {seen}");
+            }
+            assert!(reason.starts_with("contradicts:"), "{case}: {reason}");
+            assert_eq!(latest_at(&pool, CREATED, 97_895_000).await, None, "{case}");
+            assert_eq!(
+                latest_at(&pool, CREATED, 97_780_000).await,
+                Some(Some(subgraph_curation(&fixture, "-9"))),
+                "{case}"
+            );
+        }
+    }
+
+    /// A curation that names another block time for the event's collection
+    /// and log index is no match: the event stays without a row, and once
+    /// the subgraph proves its height, the negatives check reads the chain's
+    /// curator against no curation, a disagreement. One whose approval
+    /// contradicts the event is a disagreement.
+    #[tokio::test]
+    async fn the_repair_matches_a_curation_to_one_event_only() {
+        let fixture = curation_fixture();
+        let block_hash = curation_logs_of(&fixture)
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for case in [
+            "another time",
+            "another time, its height proven",
+            "another approval",
+        ] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (rpc_url, _) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            let mut graph = graph_of(&fixture);
+            for c in &mut graph.curations {
+                if c["id"].as_str().unwrap().ends_with("-8") {
+                    match case {
+                        "another approval" => c["isApproved"] = json!(false),
+                        _ => c["timestamp"] = json!("1795376124"),
+                    }
+                }
+            }
+            if case == "another time, its height proven" {
+                graph.hashes.insert(97_780_435, block_hash.clone());
+            }
+            let (graph_url, _) = graph_rpc(graph).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!(done.confirmed, 2, "{case}: {done:?}");
+            assert_eq!(counts(&pool).await.rowless, 1, "{case}");
+            let why = reasons(&pool).await;
+            match case {
+                "another time" => assert!(why.is_empty(), "{case}: {why:?}"),
+                "another time, its height proven" => assert!(
+                    matches!(why.as_slice(), [r] if r.starts_with("contradicts:")
+                        && r.ends_with("has no curation of this event")),
+                    "{case}: {why:?}"
+                ),
+                _ => assert_eq!(why.len(), 1, "{case}: {why:?}"),
+            }
+        }
+    }
+
+    /// A subgraph that answers at another block, from another deployment
+    /// mid-scan, or with indexing errors, attests nothing: no row, and the
+    /// repair backs off on its own.
+    #[tokio::test]
+    async fn the_repair_trusts_only_the_pinned_view() {
+        let fixture = curation_fixture();
+        for case in ["another block", "indexing errors"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (rpc_url, _) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            let mut graph = graph_of(&fixture);
+            match case {
+                "another block" => graph.at.0 += 1,
+                _ => graph.errors = true,
+            }
+            let (graph_url, _) = graph_rpc(graph).await;
+            assert_eq!(
+                repair(&pool, &rpc_url, &graph_url, 1000).await,
+                Default::default(),
+                "{case}"
+            );
+            assert_eq!(counts(&pool).await.rowless, 3, "{case}");
+            let backed_off: bool = sqlx::query_scalar(
+                "SELECT coalesce(bool_and(retry_after > timezone('UTC', now())), false) FROM shop.curation_attestation",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(backed_off || case == "another block", "{case}");
+        }
+    }
+
+    /// A candidate whose transaction calls no committee function has no
+    /// curation in the subgraph: once the scan is done, the subgraph's own
+    /// block hash at its height must be the chain's, and the event is then
+    /// resolved with no curator, so its collection reads as known. Another
+    /// block hash leaves it unknown; a committee transaction the subgraph has
+    /// no curation for is a disagreement.
+    #[tokio::test]
+    async fn the_repair_settles_a_noncommittee_event_against_the_subgraphs_block() {
+        let fixture = curation_fixture();
+        let later = fixture_hash(&fixture, "0x3c860d157e");
+        let block_hash = curation_logs_of(&fixture)
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for case in ["same block", "another block", "a committee call"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut txs = fixture["transactions"].clone();
+            if case != "a committee call" {
+                txs[&later]["input"] = json!("0xa9059cbb");
+            }
+            let (rpc_url, _) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+            let mut graph = graph_of(&fixture);
+            graph
+                .curations
+                .retain(|c| !c["id"].as_str().unwrap().ends_with("-8"));
+            graph.hashes.insert(
+                97_780_435,
+                if case == "another block" {
+                    format!("0x{:064x}", 1)
+                } else {
+                    block_hash.clone()
+                },
+            );
+            let (graph_url, _) = graph_rpc(graph).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            let newest = latest_at(&pool, CREATED, 97_895_000).await;
+            match case {
+                "same block" => {
+                    assert_eq!((done.confirmed, done.negatives), (2, 1), "{done:?}");
+                    assert_eq!(newest, Some(Some(subgraph_curation(&fixture, "-9"))));
+                }
+                "another block" => {
+                    assert_eq!(
+                        (done.confirmed, done.negatives, done.disagreed),
+                        (2, 0, 1),
+                        "{done:?}"
+                    );
+                    assert_eq!(newest, None);
+                }
+                _ => {
+                    assert_eq!(
+                        (done.confirmed, done.negatives, done.disagreed),
+                        (2, 0, 1),
+                        "{done:?}"
+                    );
+                    assert_eq!(newest, None);
+                }
+            }
+        }
+    }
+
+    /// A rewind (the walk's epoch raised) between the confirmation's reads and
+    /// its save writes nothing, and the next attempt, on the new epoch,
+    /// confirms; two events of one transaction are each confirmed on their
+    /// own log, so one without its log stays without a row.
+    #[tokio::test]
+    async fn the_repair_is_fenced_by_the_walk_and_by_each_events_log() {
+        let fixture = curation_fixture();
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        *chain.meanwhile.lock().unwrap() = Some((
+            pool.clone(),
+            vec![
+                "INSERT INTO shop.collection_walk (network, epoch) VALUES ('matic', 1) \
+                  ON CONFLICT (network) DO UPDATE SET epoch = shop.collection_walk.epoch + 1"
+                    .into(),
+            ],
+        ));
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 0);
+        assert_eq!(
+            counts(&pool).await.rowless,
+            3,
+            "nothing written under the old epoch"
+        );
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 3);
+
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let logs: Vec<Value> = curation_logs_of(&fixture)
+            .into_iter()
+            .filter(|l| {
+                !(hex_field(l, "blockNumber") == Some(97_732_792)
+                    && hex_field(l, "logIndex") == Some(9))
+            })
+            .collect();
+        let (rpc_url, _) = curation_rpc(fixture["transactions"].clone(), logs).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        let done = repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!((done.confirmed, done.disagreed), (2, 1), "{done:?}");
+        assert_eq!(disagreements(&pool).await, [(97_732_792, 9)]);
+    }
+
+    /// The repair's failures are its own: a subgraph that stalls or fails
+    /// costs the attempt at most its budget and backs the repair off, while
+    /// the gate goes on; once due again, a working subgraph completes it.
+    /// Without a subgraph, the repair does nothing.
+    #[tokio::test]
+    async fn the_repair_backs_off_on_its_own_and_resumes() {
+        let fixture = curation_fixture();
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let http = crate::http::Outbound::for_tests();
+        assert_eq!(
+            super::super::curation_attestation::attest(
+                &pool,
+                &Rpc::at(&http, &rpc_url),
+                None,
+                FINALIZED
+            )
+            .await
+            .unwrap(),
+            Default::default()
+        );
+        let (graph_url, graph) = graph_rpc(graph_of(&fixture)).await;
+        graph.stall.store(true, std::sync::atomic::Ordering::SeqCst);
+        let started = std::time::Instant::now();
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
+        );
+        let calls = *graph.calls.lock().unwrap();
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        assert_eq!(
+            *graph.calls.lock().unwrap(),
+            calls,
+            "backed off: not asked again"
+        );
+        graph
+            .stall
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        graph.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+            .execute(&pool)
+            .await
+            .ok();
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        graph.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+        sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+            .execute(&pool)
+            .await
+            .ok();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 3);
+    }
+
+    /// A kept index survives a failed transaction read (only another
+    /// transaction, or none, forgets it); an answer carrying
+    /// `"error": null` is no error; and a row written again while its failed
+    /// read was in flight takes no deferral for it.
+    #[tokio::test]
+    async fn a_failed_read_keeps_the_index_and_defers_only_its_own_row() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(&fixture))
+            .await
+            .unwrap();
+        drop(conn);
+        let mut txs = fixture["transactions"].clone();
+        txs.as_object_mut()
+            .unwrap()
+            .retain(|hash, _| !hash.starts_with("0x08a1d330"));
+        let (url, chain) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+        chain
+            .null_error
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let http = crate::http::Outbound::for_tests();
+        let rpc = Rpc::at(&http, &url);
+        assert_eq!(
+            resolve_curators(&pool, &rpc).await.unwrap(),
+            4,
+            "null errors read"
+        );
+        let kept = || async {
+            sqlx::query_scalar::<_, Option<i32>>(
+                "SELECT tx_index FROM shop.collection_event_tx WHERE block_number = 97163148",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        assert_eq!(kept().await, Some(33), "found in the logs, kept");
+        chain.tx_errors.lock().unwrap().insert(97_163_148);
+        retry_now(&pool).await;
+        assert_eq!(resolve_curators(&pool, &rpc).await.unwrap(), 0);
+        assert_eq!(kept().await, Some(33), "a failed read keeps it");
+        // A row written again while its failed read is in flight (an
+        // `eth_getLogs` is needed to run the statement, so its index is
+        // forgotten first).
+        sqlx::query("UPDATE shop.collection_event_tx SET tx_index = NULL, attempts = 5 WHERE block_number = 97163148")
+            .execute(&pool)
+            .await
+            .unwrap();
+        retry_now(&pool).await;
+        *chain.meanwhile.lock().unwrap() = Some((
+            pool.clone(),
+            vec![
+                "UPDATE shop.collection_event_tx SET attempts = 0 WHERE block_number = 97163148"
+                    .into(),
+            ],
+        ));
+        assert_eq!(resolve_curators(&pool, &rpc).await.unwrap(), 0);
+        let attempts: i32 = sqlx::query_scalar(
+            "SELECT attempts FROM shop.collection_event_tx WHERE block_number = 97163148",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(attempts, 0, "the row written meanwhile is not deferred");
+    }
+
+    /// Two curations attesting one event on different pages of the pinned
+    /// view: no attestation is visible before the whole view is read, so a
+    /// reader between the pages, and after a restart, sees the collection
+    /// unknown; the event is one disagreement, and a scan read again keeps it
+    /// one.
+    #[tokio::test]
+    async fn conflicting_attestations_across_pages_stay_one_disagreement() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let mut graph = graph_of(&fixture);
+        let original = graph
+            .curations
+            .iter()
+            .find(|c| c["id"].as_str().unwrap().ends_with("-8"))
+            .unwrap()
+            .clone();
+        let mut twin = original.clone();
+        // Its hash sorts after the original's, so "the first one wins"
+        // would publish the original.
+        let other = format!("0x{}", "f".repeat(64));
+        twin["id"] = json!(format!("{CREATED}-{other}-8"));
+        twin["txHash"] = json!(other);
+        graph.curations.push(twin);
+        graph
+            .curations
+            .sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        let (graph_url, _) = graph_rpc(graph).await;
+        // One page an attempt: the original on the first, the twin on a
+        // later one.
+        let first = repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await;
+        assert_eq!((first.pages, first.confirmed), (1, 0));
+        assert_eq!(
+            latest_at(&pool, CREATED, 97_895_000).await,
+            None,
+            "between pages"
+        );
+        let second = repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await;
+        assert_eq!((second.pages, second.confirmed), (1, 0));
+        assert_eq!(
+            latest_at(&pool, CREATED, 97_895_000).await,
+            None,
+            "after a restart"
+        );
+        let rest = repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!((rest.confirmed, rest.disagreed), (2, 1), "{rest:?}");
+        assert_eq!(disagreements(&pool).await, [(97_780_435, 8)]);
+        assert_eq!(latest_at(&pool, CREATED, 97_895_000).await, None);
+        assert_eq!(
+            counts(&pool).await.rowless,
+            1,
+            "the disputed event stays row-less"
+        );
+        // The scan read again, at a new pin: still one disagreement.
+        sqlx::query(
+            "UPDATE shop.curation_attestation SET negatives_at = timezone('UTC', now()) - interval '2 days'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!(disagreements(&pool).await, [(97_780_435, 8)]);
+        // The subgraph corrected: the next scan stages one curation of the
+        // event, nothing of the last scan's, and confirms it.
+        sqlx::query(
+            "UPDATE shop.curation_attestation SET negatives_at = timezone('UTC', now()) - interval '2 days'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        let done = repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!((done.confirmed, done.disagreed), (1, 0), "{done:?}");
+        assert!(disagreements(&pool).await.is_empty());
+    }
+
+    /// The startup check: only a node that owns the Polygon catalogue
+    /// without a collections subgraph warns, and only while row-less
+    /// candidates remain (unresolved rows the resolver repairs itself),
+    /// naming both counts.
+    #[tokio::test]
+    async fn the_startup_check_names_the_debt_of_an_owner_without_a_subgraph() {
+        use super::super::curation_attestation::{source_warning_due, warn_without_source};
+        assert!(source_warning_due(true, None));
+        assert!(source_warning_due(true, Some("")));
+        assert!(!source_warning_due(true, Some("https://subgraph.example")));
+        assert!(!source_warning_due(false, None));
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        assert_eq!(warn_without_source(&pool).await, None, "no debt");
+        let fixture = curation_fixture();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(&fixture))
+            .await
+            .unwrap();
+        drop(conn);
+        assert_eq!(
+            warn_without_source(&pool).await,
+            None,
+            "unresolved only: the resolver repairs them over the RPC"
+        );
+        sqlx::query("DELETE FROM shop.collection_event_tx")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let rowless = warn_without_source(&pool).await.unwrap();
+        assert_eq!(
+            (rowless.rowless, rowless.unresolved),
+            (3, 0),
+            "row-less only"
+        );
+    }
+
+    /// A curation the repair cannot read is never taken for an absent one.
+    /// One whose id still names an event disputes that event, so a
+    /// well-formed curation of it on another page publishes nothing. A page
+    /// without a curations list, out of id order, or with a curation that
+    /// names no event is no page: the scan keeps its position and backs off,
+    /// and goes on once the subgraph answers whole again.
+    #[tokio::test]
+    async fn an_unreadable_curation_is_never_taken_for_an_absent_one() {
+        let fixture = curation_fixture();
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let mut graph = graph_of(&fixture);
+        let mut twin = graph
+            .curations
+            .iter()
+            .find(|c| c["id"].as_str().unwrap().ends_with("-8"))
+            .unwrap()
+            .clone();
+        // Well-formed but for its curator, on a later page than the original.
+        let other = format!("0x{}", "f".repeat(64));
+        twin["id"] = json!(format!("{CREATED}-{other}-8"));
+        twin["txHash"] = json!(other);
+        twin["curator"] = Value::Null;
+        graph.curations.push(twin);
+        graph
+            .curations
+            .sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        let (graph_url, _) = graph_rpc(graph).await;
+        repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await;
+        assert_eq!(latest_at(&pool, CREATED, 97_895_000).await, None);
+        let rest = repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!((rest.confirmed, rest.disagreed), (2, 1), "{rest:?}");
+        assert_eq!(disagreements(&pool).await, [(97_780_435, 8)]);
+        assert_eq!(latest_at(&pool, CREATED, 97_895_000).await, None);
+        let reason = reasons(&pool).await.remove(0);
+        assert!(
+            reason.starts_with("malformed:") && reason.contains("no curator"),
+            "{reason}"
+        );
+
+        for fault in ["no list", "out of order", "unidentifiable"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (graph_url, graph) = graph_rpc(graph_of(&fixture)).await;
+            *graph.page_fault.lock().unwrap() = Some(fault);
+            assert_eq!(
+                repair(&pool, &rpc_url, &graph_url, 1000).await,
+                Default::default(),
+                "{fault}"
+            );
+            let (last_id, backed_off): (String, bool) = sqlx::query_as(
+                "SELECT last_id, retry_after > timezone('UTC', now()) FROM shop.curation_attestation",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!((last_id.as_str(), backed_off), ("", true), "{fault}");
+            assert_eq!(counts(&pool).await.rowless, 3, "{fault}");
+            *graph.page_fault.lock().unwrap() = None;
+            sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed,
+                3,
+                "{fault}"
+            );
+        }
+    }
+
+    /// A scan belongs to the walk it was pinned on. Once a rewind raises the
+    /// walk's epoch, what the scan read is no longer used and a new scan is
+    /// pinned: here at a checkpoint the subgraph does not serve, so nothing
+    /// is confirmed from the old view; with the checkpoint served again, the
+    /// new scan completes. An event replaced at its position with another
+    /// block time while it was confirmed gets no row.
+    #[tokio::test]
+    async fn a_scan_is_bound_to_the_walk_it_was_pinned_on() {
+        let fixture = curation_fixture();
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(
+            repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await.pages,
+            1
+        );
+        let checkpoint = "UPDATE shop.chain_checkpoint SET block_hash = $1 \
+                          WHERE indexer = 'collections' AND network = 'matic'";
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::query(checkpoint)
+            .bind(format!("0x{:064x}", 7))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(RAISE_EPOCH).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let done = repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!(done.confirmed, 0, "the old pin confirmed: {done:?}");
+        assert_eq!(counts(&pool).await.rowless, 3);
+        sqlx::query(checkpoint)
+            .bind(PIN.1)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1).await.confirmed, 3);
+
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        *chain.meanwhile.lock().unwrap() = Some((
+            pool.clone(),
+            vec![
+                "UPDATE shop.collection_event SET block_time = block_time + 1 \
+                 WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8"
+                    .into(),
+            ],
+        ));
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+        assert_eq!(done.confirmed, 2, "{done:?}");
+        let replaced: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM shop.collection_event_tx \
+                            WHERE block_number = 97780435 AND log_index = 8)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(!replaced, "a row for the replaced event");
+
+        // Another attempt pins meanwhile: this one writes nothing, and the
+        // next goes on with the scan now current.
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        // The other pin covers the same candidates, under its own scan id.
+        *chain.meanwhile.lock().unwrap() = Some((
+            pool.clone(),
+            vec![
+                "UPDATE shop.curation_attestation SET scan_id = scan_id + 1".into(),
+                "UPDATE shop.curation_attestation_covered SET scan_id = scan_id + 1".into(),
+            ],
+        ));
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 0);
+        assert_eq!(counts(&pool).await.rowless, 3);
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 3);
+
+        // An event stored past the pin once the scan began is no candidate of
+        // this scan: the curation it shares a key with attests only the
+        // event in the view.
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(
+            repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await.pages,
+            1
+        );
+        sqlx::query(
+            "INSERT INTO shop.collection_event (network, block_number, log_index, block_time, kind, \
+                 contract_address, item_id, account, previous_account, flag, amount, max_supply, rarity, \
+                 beneficiary, metadata, content_hash) \
+             SELECT network, 97920000, log_index, block_time, kind, contract_address, item_id, account, \
+                    previous_account, flag, amount, max_supply, rarity, beneficiary, metadata, '0xfeed' \
+             FROM shop.collection_event WHERE block_number = 97732792 AND log_index = 9",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let past: Vec<(i64, i32)> = {
+            let mut conn = pool.acquire().await.unwrap();
+            curations::rowless_candidates(&mut conn, 137, FINALIZED as i64, 10)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|c| (c.block_number, c.log_index))
+                .filter(|(b, _)| *b > PIN.0)
+                .collect()
+        };
+        assert_eq!(past, [(97_920_000, 9)], "the copy is a candidate");
+        let done = repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!((done.confirmed, done.disagreed), (3, 0), "{done:?}");
+        assert!(disagreements(&pool).await.is_empty());
+    }
+
+    /// The negatives check proves its own view: a block hash from another
+    /// deployment, from one with indexing errors, or a malformed one settles
+    /// nothing. The event stays unknown, with no disagreement, and is tried
+    /// again on its own backoff.
+    #[tokio::test]
+    async fn the_negatives_check_proves_its_own_view() {
+        let fixture = curation_fixture();
+        let later = fixture_hash(&fixture, "0x3c860d157e");
+        let block_hash = curation_logs_of(&fixture)
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for case in ["another deployment", "indexing errors", "a malformed hash"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut txs = fixture["transactions"].clone();
+            txs[&later]["input"] = json!("0xa9059cbb");
+            let (rpc_url, _) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+            let mut graph = graph_of(&fixture);
+            graph
+                .curations
+                .retain(|c| !c["id"].as_str().unwrap().ends_with("-8"));
+            graph.hashes.insert(
+                97_780_435,
+                match case {
+                    "a malformed hash" => block_hash[..40].to_string(),
+                    _ => block_hash.clone(),
+                },
+            );
+            graph.numbered = match case {
+                "another deployment" => Some(("QmForeign".into(), false)),
+                "indexing errors" => Some(("QmDeployment".into(), true)),
+                _ => None,
+            };
+            let (graph_url, _) = graph_rpc(graph).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!(
+                (done.confirmed, done.negatives, done.disagreed),
+                (2, 0, 0),
+                "{case}: {done:?}"
+            );
+            assert_eq!(latest_at(&pool, CREATED, 97_895_000).await, None, "{case}");
+            assert!(disagreements(&pool).await.is_empty(), "{case}");
+            let (checked, deferred): (bool, i64) = sqlx::query_as(
+                "SELECT (SELECT negatives_at IS NOT NULL FROM shop.curation_attestation), \
+                        (SELECT count(*) FROM shop.curation_attestation_retry \
+                         WHERE block_number = 97780435 AND log_index = 8)",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!((checked, deferred), (false, 1), "{case}");
+            repair(&pool, &rpc_url, &graph_url, 1000).await;
+            let checked: bool = sqlx::query_scalar(
+                "SELECT negatives_at IS NOT NULL FROM shop.curation_attestation",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(!checked, "{case}: checked with a negative deferred");
+            // Never proven, it still lets the next scan come: a day after
+            // this one ended.
+            sqlx::query(
+                "UPDATE shop.curation_attestation \
+                 SET finished_at = timezone('UTC', now()) - interval '2 days'",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            repair(&pool, &rpc_url, &graph_url, 1000).await;
+            let scan: i64 = sqlx::query_scalar("SELECT scan_id FROM shop.curation_attestation")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(scan, 2, "{case}: no new scan");
+        }
+    }
+
+    /// Evidence missing for some events holds back no other. Positives whose
+    /// transaction the endpoint cannot give are deferred on their own
+    /// backoff, one event per round here, while a later positive, or an
+    /// independent negative, is settled in the same attempt. Not due, they
+    /// are not asked again; once due, they are read again and confirmed.
+    #[tokio::test]
+    async fn missing_evidence_holds_back_no_other_event() {
+        let fixture = curation_fixture();
+        let earlier = fixture_hash(&fixture, "0xeb17cbedea");
+        let later = fixture_hash(&fixture, "0x3c860d157e");
+        let block_hash = curation_logs_of(&fixture)
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for case in ["a later positive", "a negative"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut txs = fixture["transactions"].clone();
+            let mut graph = graph_of(&fixture);
+            if case == "a negative" {
+                txs[&later]["input"] = json!("0xa9059cbb");
+                graph
+                    .curations
+                    .retain(|c| !c["id"].as_str().unwrap().ends_with("-8"));
+                graph.hashes.insert(97_780_435, block_hash.clone());
+            }
+            let whole = txs.clone();
+            txs.as_object_mut().unwrap().remove(&earlier);
+            let (rpc_url, chain) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+            let (graph_url, _) = graph_rpc(graph).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1).await;
+            assert_eq!(
+                (done.confirmed + done.negatives, done.disagreed),
+                (1, 0),
+                "{case}: {done:?}"
+            );
+            let settled: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM shop.collection_event_tx \
+                                WHERE block_number = 97780435 AND log_index = 8 AND resolved)",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(settled, "{case}: held back");
+            let deferred: Vec<(i64, i32, i32)> = sqlx::query_as(
+                "SELECT block_number, log_index, attempts FROM shop.curation_attestation_retry \
+                 ORDER BY 1, 2",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                deferred,
+                [(97_732_792, 9, 1), (97_732_792, 10, 1)],
+                "{case}"
+            );
+            assert!(disagreements(&pool).await.is_empty(), "{case}");
+            let asked = chain.asked.lock().unwrap().len();
+            assert_eq!(
+                repair(&pool, &rpc_url, &graph_url, 1).await,
+                Default::default(),
+                "{case}: not due"
+            );
+            assert_eq!(
+                chain.asked.lock().unwrap().len(),
+                asked,
+                "{case}: asked again before due"
+            );
+            sqlx::query(
+                "UPDATE shop.curation_attestation_retry \
+                 SET retry_after = timezone('UTC', now()) - interval '1 second'",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query("UPDATE shop.curation_attestation SET debt_checked_at = NULL")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let (rpc_url, _) = curation_rpc(whole, curation_logs_of(&fixture)).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1).await;
+            assert_eq!(done.confirmed, 2, "{case}: {done:?}");
+            assert_eq!(counts(&pool).await.rowless, 0, "{case}");
+        }
+
+        // The least tried first: an event tried five times waits behind the
+        // fresh ones.
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(
+            repair_pages(&pool, &rpc_url, &graph_url, 1, 5).await.pages,
+            5
+        );
+        sqlx::query(
+            "INSERT INTO shop.curation_attestation_retry (network, block_number, log_index, attempts, retry_after) \
+             VALUES ('matic', 97732792, 9, 5, timezone('UTC', now()) - interval '1 second')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1).await.confirmed, 3);
+        assert_eq!(
+            *chain.asked.lock().unwrap(),
+            [97_732_792, 97_780_435, 97_732_792]
+        );
+    }
+
+    /// A disagreement is not final. The next scan reads the event again:
+    /// while the stacks still disagree it stays one disagreement, and once
+    /// they agree its row is written and the disagreement cleared with it.
+    /// Before the next scan is due, it stands untouched.
+    #[tokio::test]
+    async fn a_disagreement_is_read_again_by_the_next_scan() {
+        let fixture = curation_fixture();
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (good, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let mut txs = fixture["transactions"].clone();
+        let later = fixture_hash(&fixture, "0x3c860d157e");
+        txs[&later]["input"] = json!(format!("0x81c9308e{}", "00".repeat(32)));
+        txs[&later]["from"] = json!(OLDER);
+        let (bad, _) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(repair(&pool, &bad, &graph_url, 1000).await.disagreed, 1);
+        assert_eq!(
+            repair(&pool, &good, &graph_url, 1000).await,
+            Default::default(),
+            "not due"
+        );
+        assert_eq!(disagreements(&pool).await, [(97_780_435, 8)]);
+        let due = "UPDATE shop.curation_attestation \
+                   SET negatives_at = timezone('UTC', now()) - interval '2 days', debt_checked_at = NULL";
+        sqlx::query(due).execute(&pool).await.unwrap();
+        assert_eq!(repair(&pool, &bad, &graph_url, 1000).await.disagreed, 1);
+        assert_eq!(disagreements(&pool).await, [(97_780_435, 8)]);
+        sqlx::query(due).execute(&pool).await.unwrap();
+        let done = repair(&pool, &good, &graph_url, 1000).await;
+        assert_eq!(done.confirmed, 1, "{done:?}");
+        assert_eq!(
+            latest_at(&pool, CREATED, 97_895_000).await,
+            Some(Some(subgraph_curation(&fixture, "-8")))
+        );
+        assert!(disagreements(&pool).await.is_empty());
+
+        // So is a negative the subgraph's block contradicted.
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let block_hash = curation_logs_of(&fixture)
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut txs = fixture["transactions"].clone();
+        txs[&later]["input"] = json!("0xa9059cbb");
+        let (rpc_url, _) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+        let negative_at = |hash: String| {
+            let mut graph = graph_of(&fixture);
+            graph
+                .curations
+                .retain(|c| !c["id"].as_str().unwrap().ends_with("-8"));
+            graph.hashes.insert(97_780_435, hash);
+            graph
+        };
+        let (wrong, _) = graph_rpc(negative_at(format!("0x{:064x}", 1))).await;
+        assert_eq!(repair(&pool, &rpc_url, &wrong, 1000).await.disagreed, 1);
+        sqlx::query(due).execute(&pool).await.unwrap();
+        let (right, _) = graph_rpc(negative_at(block_hash)).await;
+        let done = repair(&pool, &rpc_url, &right, 1000).await;
+        assert_eq!((done.negatives, done.disagreed), (1, 0), "{done:?}");
+        assert!(disagreements(&pool).await.is_empty());
+    }
+
+    /// The repair's budget bounds its database waits too. With its own state
+    /// locked by another session, an attempt returns within its budget,
+    /// holds no lock the walk needs meanwhile (a rewind takes the reads lock
+    /// and raises the epoch while the repair waits), and leaves no statement
+    /// waiting behind it. With the transactions table locked against
+    /// writes, its blocked write gives the reads lock back by the deadline.
+    #[tokio::test]
+    async fn a_blocked_database_costs_the_repair_its_budget_only() {
+        use std::time::{Duration, Instant};
+        let fixture = curation_fixture();
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        let waiting = || async {
+            let mut left = 0;
+            for _ in 0..50 {
+                left = sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM pg_stat_activity \
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                if left == 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            left
+        };
+
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE shop.curation_attestation IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let held = tokio::time::timeout(
+            Duration::from_millis(650),
+            repair_within(
+                &pool,
+                &rpc_url,
+                &graph_url,
+                1000,
+                usize::MAX,
+                Duration::from_millis(100),
+            ),
+        )
+        .await;
+        assert_eq!(
+            held.expect("a 100 ms repair held past 650 ms"),
+            Default::default()
+        );
+        let started = Instant::now();
+        let rewind = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+                .bind(READS_LOCK)
+                .bind(137_i32)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            sqlx::query(RAISE_EPOCH).execute(&mut *tx).await.unwrap();
+            tx.commit().await.unwrap();
+            started.elapsed()
+        };
+        let both = tokio::time::timeout(Duration::from_millis(1500), async {
+            tokio::join!(
+                repair_within(
+                    &pool,
+                    &rpc_url,
+                    &graph_url,
+                    1000,
+                    usize::MAX,
+                    Duration::from_millis(600)
+                ),
+                rewind
+            )
+        })
+        .await;
+        let (done, rewound) = both.expect("the repair or the rewind held past 1.5 s");
+        assert_eq!(done, Default::default());
+        assert!(
+            rewound < Duration::from_millis(450),
+            "the rewind waited on the blocked repair: {rewound:?}"
+        );
+        assert_eq!(waiting().await, 0, "a repair statement still waits");
+        lock.rollback().await.unwrap();
+
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE shop.collection_event_tx IN EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let done = tokio::time::timeout(
+            Duration::from_millis(2000),
+            repair_within(
+                &pool,
+                &rpc_url,
+                &graph_url,
+                1000,
+                usize::MAX,
+                Duration::from_millis(800),
+            ),
+        )
+        .await
+        .expect("an 800 ms repair held past 2 s");
+        assert_eq!(done.confirmed, 0, "{done:?}");
+        let mut free = false;
+        for _ in 0..25 {
+            let mut tx = pool.begin().await.unwrap();
+            free = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1, $2)")
+                .bind(READS_LOCK)
+                .bind(137_i32)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            tx.rollback().await.unwrap();
+            if free {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(free, "the blocked write still holds the reads lock");
+        lock.rollback().await.unwrap();
+
+        // With every connection of the pool taken, too.
+        let Some(pool) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let taken = pool.acquire().await.unwrap();
+        let held = tokio::time::timeout(
+            Duration::from_millis(650),
+            repair_within(
+                &pool,
+                &rpc_url,
+                &graph_url,
+                1000,
+                usize::MAX,
+                Duration::from_millis(100),
+            ),
+        )
+        .await;
+        drop(taken);
+        assert_eq!(
+            held.expect("a 100 ms repair held past 650 ms by the pool"),
+            Default::default()
+        );
+    }
+
+    /// The repair's status is one snapshot, and while the collections walk
+    /// has no cursor its debt is unknown (null), never zero.
+    #[tokio::test]
+    async fn the_repair_status_never_shows_an_unread_debt_as_none() {
+        use super::super::curation_attestation::read_status as status;
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &curation_rows(&fixture))
+            .await
+            .unwrap();
+        drop(conn);
+        sqlx::query("DELETE FROM shop.collection_event_tx")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let unread = status(&pool).await;
+        for field in [
+            "through",
+            "rowless",
+            "unresolved",
+            "unknownCollections",
+            "disagreed",
+            "deferred",
+        ] {
+            assert_eq!(unread[field], Value::Null, "{field}: {unread}");
+        }
+        bind_collections_cursor(&pool, 137).await;
+        sqlx::query(
+            "UPDATE shop.chain_cursor SET last_block = 97895000 WHERE indexer = 'collections'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let read = status(&pool).await;
+        assert_eq!(
+            (
+                read["through"].clone(),
+                read["rowless"].clone(),
+                read["disagreed"].clone()
+            ),
+            (json!(97_895_000), json!(3), json!(0)),
+            "{read}"
+        );
+    }
+
+    /// The candidates an attempt matches and the scan they are staged under
+    /// come from one walk. Here the walk moves (an event's block time
+    /// changed, the epoch raised, the checkpoint replaced) after the
+    /// candidates are read and before the walk is: that attempt pins
+    /// nothing, and the next scan, on the new walk, finds the subgraph's
+    /// curation at the old time no match, so the event stays unknown.
+    #[tokio::test]
+    async fn candidates_and_pin_come_from_one_walk() {
+        let Some(pool) = crate::db::scratch::isolated_pool(4).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let mut graph = graph_of(&fixture);
+        graph.at.1 = format!("0x{:064x}", 1234);
+        let replaced = graph.at.1.clone();
+        let (graph_url, served) = graph_rpc(graph).await;
+        let mut writer = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE shop.chain_cursor IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        let first = {
+            let (pool, rpc_url, graph_url) = (pool.clone(), rpc_url.clone(), graph_url.clone());
+            tokio::spawn(async move { repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let waits: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks l \
+                     WHERE l.relation = 'shop.chain_cursor'::regclass AND l.mode = 'AccessShareLock' \
+                       AND NOT l.granted AND pg_backend_pid() = ANY (pg_blocking_pids(l.pid)))",
+                )
+                .fetch_one(&mut *writer)
+                .await
+                .unwrap();
+                if waits {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the attempt reads the walk after its candidates");
+        sqlx::query(
+            "UPDATE shop.collection_event SET block_time = block_time + 1 \
+             WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8",
+        )
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+        sqlx::query(RAISE_EPOCH)
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE shop.chain_checkpoint SET block_hash = $1 \
+             WHERE network = 'matic' AND indexer = 'collections'",
+        )
+        .bind(&replaced)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+        writer.commit().await.unwrap();
+        let first = first.await.unwrap();
+        assert_eq!(first, Default::default(), "pinned on another walk");
+        assert_eq!(
+            *served.calls.lock().unwrap(),
+            0,
+            "a subgraph read spent on a walk that is gone"
+        );
+        let resumed = repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!(resumed.confirmed, 2, "{resumed:?}");
+        assert_eq!(latest_at(&pool, CREATED, 97_895_000).await, None);
+    }
+
+    /// A negatives round asks about no more blocks than the round size, as
+    /// the positives' rounds do: at one block a round, no request names two.
+    #[tokio::test]
+    async fn a_negatives_round_keeps_to_the_round_size() {
+        use std::sync::atomic::Ordering;
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let logs = curation_logs_of(&fixture);
+        let (earlier, later) = (
+            fixture_hash(&fixture, "0xeb17cbedea"),
+            fixture_hash(&fixture, "0x3c860d157e"),
+        );
+        let mut txs = fixture["transactions"].clone();
+        let mut graph = graph_of(&fixture);
+        // Every owed event a negative, in two blocks.
+        for hash in [&earlier, &later] {
+            txs[hash]["input"] = json!("0xa9059cbb");
+        }
+        graph.curations.retain(|c| {
+            let tx = c["txHash"].as_str().unwrap().to_ascii_lowercase();
+            tx != earlier && tx != later
+        });
+        for block in [97_732_792, 97_780_435] {
+            let hash = logs
+                .iter()
+                .find(|l| hex_field(l, "blockNumber") == Some(block))
+                .unwrap()["blockHash"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            graph.hashes.insert(block, hash);
+        }
+        let (rpc_url, chain) = curation_rpc(txs, logs).await;
+        let (graph_url, _) = graph_rpc(graph).await;
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 3);
+        // The same negatives to settle again, one block a round.
+        for statement in [
+            "DELETE FROM shop.collection_event_tx WHERE block_number IN (97732792, 97780435)",
+            "UPDATE shop.curation_attestation SET negatives_at = NULL, confirm_chunk = 1",
+        ] {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        chain.widest.store(0, Ordering::SeqCst);
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 3);
+        assert_eq!(
+            chain.widest.load(Ordering::SeqCst),
+            1,
+            "a request named more blocks than its round"
+        );
+    }
+
+    /// A staged attestation names the event it matched (its block time and
+    /// approval): an event that no longer is that one is not confirmed on
+    /// it, and stays unknown, with no disagreement, until a scan attests it.
+    #[tokio::test]
+    async fn a_changed_event_is_not_confirmed_on_an_old_attestation() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(
+            repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await.pages,
+            1
+        );
+        sqlx::query(
+            "UPDATE shop.collection_event SET block_time = block_time + 1 \
+             WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let done = repair(&pool, &rpc_url, &graph_url, 1).await;
+        assert_eq!((done.confirmed, done.disagreed), (2, 0), "{done:?}");
+        assert_eq!(latest_at(&pool, CREATED, 97_895_000).await, None);
+    }
+
+    /// An endpoint that answers every request, slowly and without batches,
+    /// still gets the confirmation done, of positives and of negatives: the
+    /// network calls stop short of the deadline so what they read is saved,
+    /// and a round that settled nothing is halved for the next attempt.
+    #[tokio::test]
+    async fn a_slow_healthy_endpoint_still_makes_progress() {
+        let fixture = curation_fixture();
+        let logs = curation_logs_of(&fixture);
+        for case in ["positives", "negatives"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut txs = fixture["transactions"].clone();
+            let mut graph = graph_of(&fixture);
+            if case == "negatives" {
+                for prefix in ["0xeb17cbedea", "0x3c860d157e"] {
+                    txs[&fixture_hash(&fixture, prefix)]["input"] = json!("0xa9059cbb");
+                }
+                graph
+                    .curations
+                    .retain(|c| !c["id"].as_str().unwrap().starts_with(CREATED));
+                for block in [97_732_792, 97_780_435] {
+                    let hash = logs
+                        .iter()
+                        .find(|l| hex_field(l, "blockNumber") == Some(block))
+                        .unwrap()["blockHash"]
+                        .as_str()
+                        .unwrap()
+                        .to_string();
+                    graph.hashes.insert(block, hash);
+                }
+            }
+            let (rpc_url, chain) = curation_rpc(txs, logs.clone()).await;
+            let (graph_url, _) = graph_rpc(graph).await;
+            let pages = graph_curations(&fixture)
+                .iter()
+                .filter(|c| case == "positives" || !c["id"].as_str().unwrap().starts_with(CREATED))
+                .count();
+            let staged = repair_pages(&pool, &rpc_url, &graph_url, 1, pages).await;
+            assert_eq!((staged.pages, staged.confirmed), (pages, 0), "{case}");
+            chain
+                .batchless
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            chain
+                .delay_ms
+                .store(128, std::sync::atomic::Ordering::SeqCst);
+            let mut passes = Vec::new();
+            for _ in 0..5 {
+                let done = repair_within(
+                    &pool,
+                    &rpc_url,
+                    &graph_url,
+                    1000,
+                    usize::MAX,
+                    std::time::Duration::from_millis(480),
+                )
+                .await;
+                passes.push(done.confirmed + done.negatives);
+            }
+            assert_eq!(counts(&pool).await.rowless, 0, "{case}: passes {passes:?}");
+        }
+    }
+
+    /// Only a well-formed transaction that calls no committee function
+    /// proves a negative. A sender or an input that is not well-formed is
+    /// evidence missing (deferred); a committee call whose curator the rule
+    /// cannot read is a disagreement, whether the subgraph attests the event
+    /// or not.
+    #[tokio::test]
+    async fn only_a_wellformed_noncommittee_call_proves_a_negative() {
+        let fixture = curation_fixture();
+        let later = fixture_hash(&fixture, "0x3c860d157e");
+        let block_hash = curation_logs_of(&fixture)
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for case in [
+            "a malformed sender",
+            "an input not hex",
+            "an undecodable committee call",
+            "an attested undecodable committee call",
+        ] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut txs = fixture["transactions"].clone();
+            match case {
+                "a malformed sender" => {
+                    txs[&later]["input"] = json!(format!("0x81c9308e{}", "00".repeat(96)));
+                    txs[&later]["from"] = json!("0x12");
+                }
+                "an input not hex" => txs[&later]["input"] = json!("0xzz"),
+                _ => txs[&later]["input"] = json!("0x0c53c51c00"),
+            }
+            let (rpc_url, _) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+            let mut graph = graph_of(&fixture);
+            if case != "an attested undecodable committee call" {
+                graph
+                    .curations
+                    .retain(|c| !c["id"].as_str().unwrap().ends_with("-8"));
+            }
+            graph.hashes.insert(97_780_435, block_hash.clone());
+            let (graph_url, _) = graph_rpc(graph).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!((done.confirmed, done.negatives), (2, 0), "{case}: {done:?}");
+            assert_eq!(latest_at(&pool, CREATED, 97_895_000).await, None, "{case}");
+            let deferred: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM shop.curation_attestation_retry")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            if case.contains("undecodable") {
+                let reason = reasons(&pool).await.remove(0);
+                assert!(reason.starts_with("malformed:"), "{case}: {reason}");
+                assert_eq!(deferred, 0, "{case}");
+            } else {
+                assert!(disagreements(&pool).await.is_empty(), "{case}");
+                assert_eq!(deferred, 1, "{case}");
+            }
+        }
+    }
+
+    /// A pin the subgraph no longer serves does not hold an unfinished scan
+    /// forever: after three failed attempts in a row the scan is pinned
+    /// again, at the newest checkpoint the subgraph serves, under a new scan
+    /// id with nothing staged, and completes.
+    #[tokio::test]
+    async fn a_pin_the_subgraph_no_longer_serves_is_replaced() {
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (old, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(repair_pages(&pool, &rpc_url, &old, 1, 1).await.pages, 1);
+        let mut graph = graph_of(&fixture);
+        graph.at = (PIN.0 + 1, format!("0x{:064x}", 98));
+        sqlx::query(
+            "INSERT INTO shop.chain_checkpoint (indexer, network, block_number, block_hash, block_time) \
+             VALUES ('collections', 'matic', $1, $2, 0)",
+        )
+        .bind(graph.at.0)
+        .bind(&graph.at.1)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (new, _) = graph_rpc(graph).await;
+        let mut confirmed = Vec::new();
+        for _ in 0..4 {
+            sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+                .execute(&pool)
+                .await
+                .unwrap();
+            confirmed.push(repair(&pool, &rpc_url, &new, 1000).await.confirmed);
+        }
+        assert_eq!(confirmed, [0, 0, 0, 3]);
+        let (scan, block, failures): (i64, i64, i32) =
+            sqlx::query_as("SELECT scan_id, block_number, failures FROM shop.curation_attestation")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((scan, block, failures), (2, PIN.0 + 1, 0));
+    }
+
+    /// A subgraph trailing the walk is pinned where it serves. After one
+    /// refusal, its indexed block takes the search past every checkpoint it
+    /// has not reached (five of them would use up an attempt's reads); one
+    /// it does not serve at that hash (another branch) gives way to the next
+    /// older covering checkpoint; and a search mark left under every
+    /// covering checkpoint starts the search again from the newest.
+    #[tokio::test]
+    async fn a_trailing_subgraph_is_pinned_where_it_serves() {
+        let fixture = curation_fixture();
+        for case in [
+            "one newer unindexed",
+            "five newer unindexed",
+            "a newer one on another branch",
+            "a search mark below every checkpoint",
+        ] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (rpc_url, _) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            let mut graph = graph_of(&fixture);
+            let newer: Vec<(i64, String)> = match case {
+                "one newer unindexed" => vec![(PIN.0 + 1, format!("0x{:064x}", 98))],
+                "five newer unindexed" => (1..=5)
+                    .map(|i| (PIN.0 + i, format!("0x{:064x}", 90 + i)))
+                    .collect(),
+                "a newer one on another branch" => {
+                    // The subgraph has indexed past the pin, at another
+                    // hash than the walk's checkpoint there.
+                    graph.also.push(graph.at.clone());
+                    graph.at = (PIN.0 + 1, format!("0x{:064x}", 77));
+                    vec![(PIN.0 + 1, format!("0x{:064x}", 78))]
+                }
+                _ => {
+                    // Left by an earlier search: nothing under it covers.
+                    sqlx::query(
+                        "INSERT INTO shop.curation_attestation (network, pin_below) VALUES ('matic', $1)",
+                    )
+                    .bind(PIN.0)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                    Vec::new()
+                }
+            };
+            for (number, hash) in &newer {
+                sqlx::query(
+                    "INSERT INTO shop.chain_checkpoint (indexer, network, block_number, block_hash, block_time) \
+                     VALUES ('collections', 'matic', $1, $2, 0)",
+                )
+                .bind(number)
+                .bind(hash)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            let (graph_url, _) = graph_rpc(graph).await;
+            let mut done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            if case == "a search mark below every checkpoint" {
+                // That attempt starts the search again from the newest.
+                assert_eq!(done, Default::default(), "{case}");
+                sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            }
+            assert_eq!(done.confirmed, 3, "{case}: {done:?}");
+            let pinned: i64 =
+                sqlx::query_scalar("SELECT block_number FROM shop.curation_attestation")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(pinned, PIN.0, "{case}");
+        }
+    }
+
+    /// A negative whose three reads (the subgraph's block at its height, the
+    /// log, the transaction) do not fit one attempt still settles: the
+    /// height, once the subgraph proves it, is kept for the scan, so the
+    /// next attempt asks only the RPC.
+    #[tokio::test]
+    async fn a_slow_negative_keeps_its_proven_height() {
+        use std::{sync::atomic::Ordering, time::Duration};
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let logs = curation_logs_of(&fixture);
+        let mut graph = graph_of(&fixture);
+        graph
+            .curations
+            .retain(|c| !c["id"].as_str().unwrap().ends_with("-8"));
+        let hash = logs
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        graph.hashes.insert(97_780_435, hash);
+        let mut txs = fixture["transactions"].clone();
+        txs[&fixture_hash(&fixture, "0x3c860d157e")]["input"] = json!("0xa9059cbb");
+        let (rpc_url, chain) = curation_rpc(txs, logs).await;
+        let (graph_url, graph) = graph_rpc(graph).await;
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 1);
+        // The negative to settle again, nothing of it kept, one block a
+        // round, on a slow subgraph and a slow endpoint.
+        for statement in [
+            "DELETE FROM shop.collection_event_tx WHERE block_number = 97780435 AND log_index = 8",
+            "DELETE FROM shop.curation_attestation_height",
+            "UPDATE shop.curation_attestation SET negatives_at = NULL, confirm_chunk = 1",
+        ] {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        graph.numbered_delay.store(230, Ordering::SeqCst);
+        chain.delay_ms.store(155, Ordering::SeqCst);
+        let budget = Duration::from_millis(600);
+        repair_within(&pool, &rpc_url, &graph_url, 1000, usize::MAX, budget).await;
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.curation_attestation_height")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, 1, "the proven height is kept");
+        for _ in 0..4 {
+            sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+                .execute(&pool)
+                .await
+                .unwrap();
+            repair_within(&pool, &rpc_url, &graph_url, 1000, usize::MAX, budget).await;
+        }
+        assert_eq!(counts(&pool).await.rowless, 0);
+    }
+
+    /// A slow subgraph still gets pinned: the pin takes one subgraph read
+    /// when the newest covering checkpoint is served; and when it is not,
+    /// the search goes on in the next attempt under the refused one, so a
+    /// subgraph trailing the walk by a checkpoint is pinned too. Either way
+    /// the scan then completes.
+    #[tokio::test]
+    async fn a_slow_subgraph_is_still_pinned() {
+        use std::{sync::atomic::Ordering, time::Duration};
+        let fixture = curation_fixture();
+        for case in ["serves the newest", "trails by one"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            if case == "trails by one" {
+                sqlx::query(
+                    "INSERT INTO shop.chain_checkpoint (indexer, network, block_number, block_hash, block_time) \
+                     VALUES ('collections', 'matic', $1, $2, 0)",
+                )
+                .bind(PIN.0 + 1)
+                .bind(format!("0x{:064x}", 98))
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            let (rpc_url, _) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            let (graph_url, graph) = graph_rpc(graph_of(&fixture)).await;
+            graph.read_delay.store(250, Ordering::SeqCst);
+            for _ in 0..5 {
+                sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                repair_within(
+                    &pool,
+                    &rpc_url,
+                    &graph_url,
+                    1000,
+                    usize::MAX,
+                    Duration::from_millis(600),
+                )
+                .await;
+            }
+            let pinned: Option<i64> =
+                sqlx::query_scalar("SELECT block_number FROM shop.curation_attestation")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(pinned, Some(PIN.0), "{case}");
+            assert_eq!(counts(&pool).await.rowless, 0, "{case}");
+        }
+    }
+
+    /// One request goes plain: an endpoint without batches, whose refusal of
+    /// a batch takes as long as a request, settles a lone negative whose
+    /// height is already kept, one block a round, in one attempt's window.
+    #[tokio::test]
+    async fn a_single_request_goes_plain() {
+        use std::{sync::atomic::Ordering, time::Duration};
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let logs = curation_logs_of(&fixture);
+        let mut graph = graph_of(&fixture);
+        graph
+            .curations
+            .retain(|c| !c["id"].as_str().unwrap().ends_with("-8"));
+        let hash = logs
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        graph.hashes.insert(97_780_435, hash);
+        let mut txs = fixture["transactions"].clone();
+        txs[&fixture_hash(&fixture, "0x3c860d157e")]["input"] = json!("0xa9059cbb");
+        let (rpc_url, chain) = curation_rpc(txs, logs).await;
+        let (graph_url, _) = graph_rpc(graph).await;
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 1);
+        for statement in [
+            "DELETE FROM shop.collection_event_tx WHERE block_number = 97780435 AND log_index = 8",
+            "UPDATE shop.curation_attestation SET negatives_at = NULL, confirm_chunk = 1",
+        ] {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        chain.batchless.store(true, Ordering::SeqCst);
+        chain.refusal_delay.store(135, Ordering::SeqCst);
+        chain.delay_ms.store(135, Ordering::SeqCst);
+        chain.sends.store(0, Ordering::SeqCst);
+        let done = repair_within(
+            &pool,
+            &rpc_url,
+            &graph_url,
+            1000,
+            usize::MAX,
+            Duration::from_millis(600),
+        )
+        .await;
+        assert_eq!(done.negatives, 1, "{done:?}");
+        assert_eq!(counts(&pool).await.rowless, 0);
+        assert_eq!(
+            chain.sends.load(Ordering::SeqCst),
+            2,
+            "the log and the transaction, one plain request each"
+        );
+    }
+
+    /// Every phase finishes with one network call an attempt. Each call (a
+    /// subgraph read, an RPC request, a refused batch) takes 170 ms, 30 ms
+    /// under its cap (half the budget), so an attempt's 320 ms window fits
+    /// exactly one. The
+    /// pin, the pages, the positives' logs and transactions, and the
+    /// negative's height, log and transaction then each complete within a
+    /// bounded number of attempts, because each kept what its call read. On
+    /// an endpoint with batches, on one without (singletons plain), and
+    /// with rounds across blocks on one without (a refused batch, then the
+    /// round halved).
+    #[tokio::test]
+    async fn every_phase_finishes_with_one_call_an_attempt() {
+        use std::{sync::atomic::Ordering, time::Duration};
+        let budget = Duration::from_millis(400);
+        let latency = 170;
+        let bound = 14;
+        let fixture = curation_fixture();
+        let logs = curation_logs_of(&fixture);
+        let later = fixture_hash(&fixture, "0x3c860d157e");
+        let block_hash = logs
+            .iter()
+            .find(|l| hex_field(l, "blockNumber") == Some(97_780_435))
+            .unwrap()["blockHash"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        for (endpoint, events) in [
+            ("batches", "positives and a negative"),
+            ("no batches", "positives and a negative"),
+            ("no batches", "positives in two blocks"),
+        ] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut txs = fixture["transactions"].clone();
+            let mut graph = graph_of(&fixture);
+            if events == "positives and a negative" {
+                txs[&later]["input"] = json!("0xa9059cbb");
+                graph
+                    .curations
+                    .retain(|c| !c["id"].as_str().unwrap().ends_with("-8"));
+                graph.hashes.insert(97_780_435, block_hash.clone());
+            }
+            let (rpc_url, chain) = curation_rpc(txs, logs.clone()).await;
+            let (graph_url, graph) = graph_rpc(graph).await;
+            graph.read_delay.store(latency, Ordering::SeqCst);
+            chain.delay_ms.store(latency, Ordering::SeqCst);
+            if endpoint == "no batches" {
+                chain.batchless.store(true, Ordering::SeqCst);
+                chain.refusal_delay.store(latency, Ordering::SeqCst);
+            }
+            let mut attempts = 0;
+            while counts(&pool).await.rowless > 0 {
+                attempts += 1;
+                assert!(
+                    attempts <= bound,
+                    "{endpoint}, {events}: unfinished after {bound} attempts"
+                );
+                // A reply a noisy runner delays past the cap backs the
+                // repair off; that costs an attempt, not the run.
+                sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                repair_within(&pool, &rpc_url, &graph_url, 1000, usize::MAX, budget).await;
+            }
+            let disputes: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM shop.curation_disagreement")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(disputes, 0, "{endpoint}, {events}");
+            // At most one completed and one cut request an attempt.
+            let sends = *graph.calls.lock().unwrap() + chain.sends.load(Ordering::SeqCst);
+            assert!(
+                sends <= 2 * attempts,
+                "{endpoint}, {events}: {sends} requests in {attempts} attempts"
+            );
+        }
+    }
+
+    /// A kept position that no longer holds its transaction (none there now,
+    /// or another one) is forgotten, with no disagreement: the event is
+    /// deferred, and once due its log is read again and it is confirmed. A
+    /// new pin starts with no kept evidence.
+    #[tokio::test]
+    async fn a_kept_position_that_moved_is_read_again() {
+        let fixture = curation_fixture();
+        let earlier = fixture_hash(&fixture, "0xeb17cbedea");
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        keep_evidence(&pool, 97_732_792, 9, &earlier, 7).await;
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed,
+            3,
+            "evidence from before the pin used"
+        );
+
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        assert_eq!(
+            repair_pages(&pool, &rpc_url, &graph_url, 1, 5).await.pages,
+            5
+        );
+        keep_evidence(&pool, 97_732_792, 9, &earlier, 7).await;
+        let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+        assert_eq!(done.confirmed, 2, "{done:?}");
+        let (kept, deferred): (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM shop.curation_attestation_log), \
+                    (SELECT count(*) FROM shop.curation_attestation_retry \
+                     WHERE block_number = 97732792 AND log_index = 9)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((kept, deferred), (0, 1));
+        assert!(disagreements(&pool).await.is_empty());
+        sqlx::query(
+            "UPDATE shop.curation_attestation_retry \
+             SET retry_after = timezone('UTC', now()) - interval '1 second'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 1);
+        assert_eq!(counts(&pool).await.rowless, 0);
+
+        // Another transaction at the kept position now: forgotten as well,
+        // with no disagreement, and read again once due.
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        assert_eq!(
+            repair_pages(&pool, &rpc_url, &graph_url, 1, 5).await.pages,
+            5
+        );
+        for log_index in [9, 10] {
+            keep_evidence(&pool, 97_732_792, log_index, &earlier, 3).await;
+        }
+        chain
+            .impostors
+            .lock()
+            .unwrap()
+            .insert(earlier.clone(), format!("0x{:064x}", 5));
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 1);
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM shop.curation_attestation_log")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, 0);
+        assert!(disagreements(&pool).await.is_empty());
+        chain.impostors.lock().unwrap().clear();
+        sqlx::query(
+            "UPDATE shop.curation_attestation_retry \
+             SET retry_after = timezone('UTC', now()) - interval '1 second'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 2);
+    }
+
+    /// A scan whose deployment the subgraph no longer answers from (a
+    /// redeployment) fails its pages, and after three failed attempts is
+    /// pinned again under the new deployment, revalidated, and completes.
+    #[tokio::test]
+    async fn a_changed_deployment_is_pinned_again() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (old, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(repair_pages(&pool, &rpc_url, &old, 1, 1).await.pages, 1);
+        let mut graph = graph_of(&fixture);
+        graph.deployment = "QmRedeployed".into();
+        let (new, _) = graph_rpc(graph).await;
+        let mut confirmed = Vec::new();
+        for _ in 0..4 {
+            sqlx::query("UPDATE shop.curation_attestation SET retry_after = NULL")
+                .execute(&pool)
+                .await
+                .unwrap();
+            confirmed.push(repair(&pool, &rpc_url, &new, 1000).await.confirmed);
+        }
+        assert_eq!(confirmed, [0, 0, 0, 3]);
+        let (scan, deployment): (i64, String) =
+            sqlx::query_as("SELECT scan_id, deployment FROM shop.curation_attestation")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((scan, deployment.as_str()), (2, "QmRedeployed"));
+    }
+
+    /// The RPC transport, counted in HTTP requests: a full batch is one
+    /// request per round of logs and one per round of transactions; a batch
+    /// answered in part keeps what it answered and sends only the rest, one
+    /// plain request each.
+    #[tokio::test]
+    async fn a_partly_answered_batch_resends_only_the_rest() {
+        use std::sync::atomic::Ordering;
+        let fixture = curation_fixture();
+        for (case, sends) in [("full", 2), ("in part", 4)] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (rpc_url, chain) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            if case == "in part" {
+                chain.batch_answers.store(1, Ordering::SeqCst);
+            }
+            let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!(done.confirmed, 3, "{case}: {done:?}");
+            assert_eq!(chain.sends.load(Ordering::SeqCst), sends, "{case}");
+        }
+    }
+
     /// A rewind takes the transactions with their events.
     #[tokio::test]
     async fn a_rewind_drops_the_transactions_past_it() {
@@ -5915,5 +8533,1943 @@ mod tests {
             curations::Newest::Curated(curation(start + 6, 9, 11, true))
         );
         assert_eq!(both[d], curations::Newest::Unknown);
+    }
+
+    /// Kept log evidence written as a confirmation writes it: the
+    /// transaction (hash, index) at the stored event's position, for the
+    /// checked identity of that event as stored now.
+    async fn keep_evidence(
+        pool: &PgPool,
+        block: i64,
+        log_index: i32,
+        tx_hash: &str,
+        tx_index: i32,
+    ) {
+        use sqlx::Row;
+        let row = sqlx::query(
+            "SELECT contract_address, block_time, kind, item_id::text AS item_id, flag, content_hash, metadata \
+             FROM shop.collection_event WHERE network = 'matic' AND block_number = $1 AND log_index = $2",
+        )
+        .bind(block)
+        .bind(log_index)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let candidate = crate::chain_index::curations::Candidate {
+            block_number: block,
+            log_index,
+            collection: row.get("contract_address"),
+            block_time: row.get("block_time"),
+            kind: row.get("kind"),
+            item_id: row.get("item_id"),
+            flag: row.get("flag"),
+            content_hash: row.get("content_hash"),
+            metadata: row.get("metadata"),
+        };
+        sqlx::query(
+            "INSERT INTO shop.curation_attestation_log (network, block_number, log_index, tx_hash, tx_index, event_digest) \
+             VALUES ('matic', $1, $2, $3, $4, $5)",
+        )
+        .bind(block)
+        .bind(log_index)
+        .bind(tx_hash)
+        .bind(tx_index)
+        .bind(super::super::curation_attestation::checked_identity(&candidate))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// A scan pinned again after three failed attempts keeps that pin while
+    /// its pages are read, even when every attempt is cut by its budget
+    /// (170 ms subgraph reads in a 320 ms window, one page an attempt): the
+    /// new pin starts from no failures, so it is not pinned again on the
+    /// next attempt, and the scan completes under one scan id.
+    #[tokio::test]
+    async fn a_new_pin_keeps_its_scan_while_its_pages_are_read() {
+        use std::{sync::atomic::Ordering, time::Duration};
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (old, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(repair_pages(&pool, &rpc_url, &old, 1, 1).await.pages, 1);
+        let mut graph = graph_of(&fixture);
+        graph.at = (PIN.0 + 1, format!("0x{:064x}", 98));
+        sqlx::query(
+            "INSERT INTO shop.chain_checkpoint (indexer, network, block_number, block_hash, block_time) \
+             VALUES ('collections', 'matic', $1, $2, 0)",
+        )
+        .bind(graph.at.0)
+        .bind(&graph.at.1)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (new, served) = graph_rpc(graph).await;
+        served.read_delay.store(170, Ordering::SeqCst);
+        sqlx::query("UPDATE shop.curation_attestation SET failures = 3, retry_after = NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (mut attempts, mut confirmed) = (0, 0);
+        while confirmed < 3 {
+            attempts += 1;
+            assert!(attempts <= 14, "unfinished after 14 attempts");
+            confirmed += repair_within(
+                &pool,
+                &rpc_url,
+                &new,
+                1,
+                usize::MAX,
+                Duration::from_millis(400),
+            )
+            .await
+            .confirmed;
+        }
+        let scan: i64 = sqlx::query_scalar("SELECT scan_id FROM shop.curation_attestation")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(scan, 2, "pinned again while its pages were read");
+    }
+
+    /// `/v1/indexes` reads the repair's status at most once every thirty
+    /// seconds (the calls in between get that read), and a read that can't
+    /// finish within two seconds (here, the events table locked) answers
+    /// null counts in about that time, not after the pool's timeout.
+    #[tokio::test]
+    async fn the_repair_status_is_shared_and_bounded() {
+        use super::super::curation_attestation::{read_status, status};
+        use std::time::{Duration, Instant};
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        sqlx::query(
+            "UPDATE shop.chain_cursor SET last_block = 97895000 WHERE indexer = 'collections'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(status(&pool).await["rowless"], json!(3));
+        sqlx::query(
+            "INSERT INTO shop.collection_event_tx (network, block_number, log_index, tx_hash, tx_index, resolved) \
+             VALUES ('matic', 97780435, 8, $1, 3, false)",
+        )
+        .bind(fixture_hash(&fixture, "0x3c860d157e"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            status(&pool).await["rowless"],
+            json!(3),
+            "read again within the window"
+        );
+        assert_eq!(read_status(&pool).await["rowless"], json!(2));
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE shop.collection_event IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let started = Instant::now();
+        let blocked = read_status(&pool).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(blocked["rowless"], Value::Null);
+        lock.rollback().await.unwrap();
+    }
+
+    /// An attempt with nothing to do reads no candidate: within a minute of
+    /// an attempt that found nothing to do (nothing owed, or a finished scan
+    /// with only a dispute left), it answers at once with the events table
+    /// locked against it. A minute later on a moved walk, or with the
+    /// negatives unchecked, it reads the candidates again, and so waits on
+    /// the lock until its budget ends.
+    #[tokio::test]
+    async fn an_attempt_with_nothing_to_do_reads_no_candidate() {
+        use std::time::{Duration, Instant};
+        let fixture = curation_fixture();
+        for (case, idle) in [
+            ("nothing owed", true),
+            ("a dispute left", true),
+            ("the walk moved", false),
+            ("negatives unchecked", false),
+        ] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut txs = fixture["transactions"].clone();
+            if matches!(case, "a dispute left" | "negatives unchecked") {
+                let later = fixture_hash(&fixture, "0x3c860d157e");
+                txs[&later]["input"] = json!(format!("0x81c9308e{}", "00".repeat(32)));
+                txs[&later]["from"] = json!(format!("0x{:040x}", 0xbad));
+            }
+            let (rpc_url, _) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+            let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!(
+                done.confirmed,
+                if matches!(case, "a dispute left" | "negatives unchecked") {
+                    2
+                } else {
+                    3
+                },
+                "{case}: {done:?}"
+            );
+            // The attempt that finds nothing owed records it.
+            repair(&pool, &rpc_url, &graph_url, 1000).await;
+            match case {
+                "the walk moved" => {
+                    // A minute past the last debt check, on another walk.
+                    for statement in [
+                        RAISE_EPOCH,
+                        "UPDATE shop.curation_attestation \
+                         SET debt_checked_at = debt_checked_at - interval '61 seconds'",
+                    ] {
+                        sqlx::query(statement).execute(&pool).await.unwrap();
+                    }
+                }
+                "negatives unchecked" => {
+                    sqlx::query(
+                        "UPDATE shop.curation_attestation SET negatives_at = NULL, \
+                         debt_checked_at = debt_checked_at - interval '61 seconds'",
+                    )
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+                _ => {}
+            }
+            let mut lock = pool.begin().await.unwrap();
+            sqlx::query("LOCK TABLE shop.collection_event IN ACCESS EXCLUSIVE MODE")
+                .execute(&mut *lock)
+                .await
+                .unwrap();
+            let started = Instant::now();
+            repair_within(
+                &pool,
+                &rpc_url,
+                &graph_url,
+                1000,
+                usize::MAX,
+                Duration::from_secs(1),
+            )
+            .await;
+            let took = started.elapsed();
+            lock.rollback().await.unwrap();
+            if idle {
+                assert!(took < Duration::from_millis(500), "{case}: {took:?}");
+            } else {
+                assert!(took >= Duration::from_millis(800), "{case}: {took:?}");
+            }
+        }
+    }
+
+    /// A block whose `eth_getLogs` answers no log at all (a backend that
+    /// lags, or has pruned it) is evidence missing, not a contradiction: its
+    /// event is deferred with no disagreement, and confirmed once the logs
+    /// are served and it is due.
+    #[tokio::test]
+    async fn an_empty_log_answer_is_no_disagreement() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, chain) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        chain.empty_logs.lock().unwrap().insert(97_780_435);
+        let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+        assert_eq!((done.confirmed, done.disagreed), (2, 0), "{done:?}");
+        let deferred: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM shop.curation_attestation_retry WHERE block_number = 97780435",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(deferred, 1);
+        chain.empty_logs.lock().unwrap().clear();
+        sqlx::query(
+            "UPDATE shop.curation_attestation_retry \
+             SET retry_after = timezone('UTC', now()) - interval '1 second'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 1);
+        assert!(disagreements(&pool).await.is_empty());
+    }
+
+    /// The subgraph's text is checked before it is staged, and bounded
+    /// wherever it is quoted: a curation whose curator is not an address is
+    /// unreadable, so it disputes the event it names; one with an id of
+    /// several kilobytes disputes it too, quoted in a reason a few hundred
+    /// bytes long.
+    #[tokio::test]
+    async fn the_subgraphs_text_is_checked_and_bounded() {
+        let fixture = curation_fixture();
+        for case in ["a curator not an address", "an id of several kilobytes"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (rpc_url, _) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            let mut graph = graph_of(&fixture);
+            for c in &mut graph.curations {
+                let id = c["id"].as_str().unwrap().to_string();
+                if id.ends_with("-8") {
+                    match case {
+                        "a curator not an address" => c["curator"]["id"] = json!("<b>curator</b>"),
+                        _ => {
+                            let parts: Vec<&str> = id.split('-').collect();
+                            // Its own hash, so it keeps its place in id order.
+                            c["id"] = json!(format!(
+                                "{}-{}{}-{}",
+                                parts[0],
+                                parts[1],
+                                "f".repeat(5_000),
+                                parts[2]
+                            ));
+                        }
+                    }
+                }
+            }
+            let (graph_url, _) = graph_rpc(graph).await;
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!((done.confirmed, done.disagreed), (2, 1), "{case}: {done:?}");
+            let why = reasons(&pool).await;
+            assert!(
+                matches!(why.as_slice(), [r] if r.starts_with("malformed:") && r.len() < 600),
+                "{case}: {why:?}"
+            );
+        }
+    }
+
+    /// A curation whose collection is no address names no event, so its
+    /// page cannot be read whole: the scan keeps its position and backs off,
+    /// with nothing staged, confirmed or disputed.
+    #[tokio::test]
+    async fn a_curation_naming_no_address_makes_its_page_unreadable() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let mut graph = graph_of(&fixture);
+        for c in &mut graph.curations {
+            let id = c["id"].as_str().unwrap().to_string();
+            if id.ends_with("-8") {
+                // The same collection with its last digit no hex digit.
+                let collection = c["collection"]["id"].as_str().unwrap();
+                let bad = format!("{}g", &collection[..collection.len() - 1]);
+                c["id"] = json!(id.replacen(collection, &bad, 1));
+                c["collection"]["id"] = json!(bad);
+            }
+        }
+        graph
+            .curations
+            .sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        let (graph_url, _) = graph_rpc(graph).await;
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        let (failures, staged, disputes): (i32, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT failures FROM shop.curation_attestation), \
+                    (SELECT count(*) FROM shop.curation_attestation_staged), \
+                    (SELECT count(*) FROM shop.curation_disagreement)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((failures, staged, disputes), (1, 0, 0));
+    }
+
+    /// Debt stored after a scan finished (an event the walk stored without
+    /// its row, whose curation the subgraph has but the scan never read) is
+    /// read by a new scan within a minute of the last debt check: the
+    /// finished scan does not account for it, so it is pinned anew, its pages
+    /// read again, and the event confirmed. Until then the gate stays idle.
+    #[tokio::test]
+    async fn debt_stored_after_a_finished_scan_is_read_by_a_new_scan_within_a_minute() {
+        use super::super::curation_attestation::idle_now;
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        sqlx::query("DELETE FROM shop.collection_event")
+            .execute(&pool)
+            .await
+            .unwrap();
+        repair(&pool, &rpc_url, &graph_url, 1000).await;
+        let rows: Vec<_> = curation_rows(&fixture)
+            .into_iter()
+            .map(|r| CollectionEvent { tx_hash: None, ..r })
+            .collect();
+        let first: Vec<_> = rows
+            .iter()
+            .filter(|r| !(r.block_number == 97_732_792 && r.log_index == 9))
+            .cloned()
+            .collect();
+        let a_minute_later = "UPDATE shop.curation_attestation \
+                              SET debt_checked_at = debt_checked_at - interval '61 seconds'";
+        insert_events(&mut pool.acquire().await.unwrap(), ChainNet::Matic, &first)
+            .await
+            .unwrap();
+        sqlx::query(a_minute_later).execute(&pool).await.unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 2);
+        // The next attempt finds nothing to do, and records it.
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        assert!(idle_now(&pool).await);
+        let scan: i64 = sqlx::query_scalar("SELECT scan_id FROM shop.curation_attestation")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        insert_events(&mut pool.acquire().await.unwrap(), ChainNet::Matic, &rows)
+            .await
+            .unwrap();
+        assert_eq!(counts(&pool).await.rowless, 1);
+        assert!(idle_now(&pool).await, "within the minute");
+        sqlx::query(a_minute_later).execute(&pool).await.unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 1);
+        let rescanned: i64 = sqlx::query_scalar("SELECT scan_id FROM shop.curation_attestation")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rescanned, scan + 1, "a new scan read it");
+        assert!(disagreements(&pool).await.is_empty());
+    }
+
+    /// A scan settles only the candidates it covers: those owed, as they
+    /// are, when it was pinned. An event the walk stores during a scan
+    /// (without its row), whether before its curation's page is read, after
+    /// it, or after the last page but before the negatives are checked,
+    /// might have its curation on a page read before it was owed, so that
+    /// scan neither stages, confirms nor disputes it. Once the scan is done,
+    /// the next one, pinned for it, confirms it, with the subgraph's and the
+    /// chain's evidence the same throughout.
+    #[tokio::test]
+    async fn an_event_stored_during_a_scan_is_settled_by_the_next() {
+        use std::sync::atomic::Ordering;
+        let fixture = curation_fixture();
+        let a_minute_later = "UPDATE shop.curation_attestation \
+                              SET debt_checked_at = debt_checked_at - interval '61 seconds'";
+        for case in [
+            "before its page",
+            "after its page",
+            "after the pages, before the negatives",
+        ] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            // At one curation a page, by id: block 97,780,435's on page 1,
+            // block 97,732,792's (log indexes 10, then 9) on pages 2 and 3.
+            let late = match case {
+                "before its page" => (97_732_792, 9),
+                _ => (97_780_435, 8),
+            };
+            let logs = curation_logs_of(&fixture);
+            let mut txs = fixture["transactions"].clone();
+            let mut graph = graph_of(&fixture);
+            for log in &logs {
+                graph.hashes.insert(
+                    hex_field(log, "blockNumber").unwrap(),
+                    log["blockHash"].as_str().unwrap().to_string(),
+                );
+            }
+            if case == "after the pages, before the negatives" {
+                // Block 97,732,792's two events are negatives (their
+                // transaction calls no committee function, and no curation
+                // names it) whose height the subgraph refuses for now.
+                let hash = logs
+                    .iter()
+                    .find(|l| hex_field(l, "blockNumber") == Some(97_732_792))
+                    .unwrap()["transactionHash"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                txs[&hash]["input"] = json!("0xa9059cbb");
+                let named = hash.to_ascii_lowercase();
+                graph.curations.retain(|c| {
+                    !c["id"]
+                        .as_str()
+                        .unwrap()
+                        .to_ascii_lowercase()
+                        .contains(&named)
+                });
+            }
+            let (rpc_url, _) = curation_rpc(txs, logs).await;
+            let (graph_url, graph) = graph_rpc(graph).await;
+            sqlx::query(
+                "DELETE FROM shop.collection_event WHERE block_number = $1 AND log_index = $2",
+            )
+            .bind(late.0)
+            .bind(late.1)
+            .execute(&pool)
+            .await
+            .unwrap();
+            if case == "after the pages, before the negatives" {
+                graph.refuse_height.store(97_732_792, Ordering::SeqCst);
+                repair(&pool, &rpc_url, &graph_url, 1000).await;
+                let (finished, checked): (bool, bool) = sqlx::query_as(
+                    "SELECT finished_at IS NOT NULL, negatives_at IS NOT NULL FROM shop.curation_attestation",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                assert_eq!((finished, checked), (true, false), "{case}");
+            } else {
+                assert_eq!(
+                    repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await.pages,
+                    1,
+                    "{case}"
+                );
+            }
+            let scan = scan_id(&pool).await;
+            let rows: Vec<_> = curation_rows(&fixture)
+                .into_iter()
+                .filter(|r| (r.block_number, r.log_index) == late)
+                .map(|r| CollectionEvent { tx_hash: None, ..r })
+                .collect();
+            assert_eq!(rows.len(), 1, "{case}");
+            insert_events(&mut pool.acquire().await.unwrap(), ChainNet::Matic, &rows)
+                .await
+                .unwrap();
+            graph.refuse_height.store(0, Ordering::SeqCst);
+            sqlx::query(
+                "UPDATE shop.curation_attestation_retry \
+                 SET retry_after = timezone('UTC', now()) - interval '1 second'",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let mut attempts = 0;
+            while counts(&pool).await.rowless > 0 {
+                attempts += 1;
+                assert!(attempts <= 4, "{case}: unsettled after 4 attempts");
+                sqlx::query(a_minute_later).execute(&pool).await.unwrap();
+                repair(&pool, &rpc_url, &graph_url, 1000).await;
+                assert_eq!(reasons(&pool).await, Vec::<String>::new(), "{case}");
+            }
+            let curator: Option<String> = sqlx::query_scalar(
+                "SELECT curator FROM shop.collection_event_tx \
+                 WHERE resolved AND block_number = $1 AND log_index = $2",
+            )
+            .bind(late.0)
+            .bind(late.1)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(curator.is_some(), "{case}: confirmed on its curation");
+            assert_eq!(scan_id(&pool).await, scan + 1, "{case}: by the next scan");
+        }
+    }
+
+    /// A scan pinned above the finalized height an attempt is given (read
+    /// behind the one it was pinned at) waits: the attempt reads no page, so
+    /// none is matched against candidates missing from it. At the height
+    /// again, the scan goes on.
+    #[tokio::test]
+    async fn a_scan_above_the_finalized_height_waits() {
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(
+            repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await.pages,
+            1
+        );
+        let scan = scan_id(&pool).await;
+        let index = crate::chain_index::ChainIndex::new(
+            crate::http::Outbound::for_tests(),
+            crate::chain_index::IndexSettings::for_tests(),
+        );
+        index.allow_loopback_for_tests();
+        let http = crate::http::Outbound::for_tests();
+        let behind = super::super::curation_attestation::attest_within(
+            &pool,
+            &Rpc::at(&http, &rpc_url),
+            Some(super::super::curation_attestation::Graph {
+                index: &index,
+                url: &graph_url,
+            }),
+            u64::try_from(PIN.0).unwrap() - 1,
+            std::time::Duration::from_secs(5),
+            1,
+            usize::MAX,
+        )
+        .await
+        .unwrap();
+        assert_eq!(behind, Default::default());
+        assert_eq!(counts(&pool).await.rowless, 3);
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1).await.confirmed, 3);
+        assert_eq!(scan_id(&pool).await, scan, "the same scan went on");
+    }
+
+    /// A covered event the scan does not owe as it was pinned while its
+    /// curation's page is read is matched against that page by no attempt,
+    /// so the scan drops its coverage before reading it, and never judges
+    /// it again, even once it is owed as it was. Two cases with the target
+    /// (block 97,732,792, log 9: page 3 at one curation a page) unchanged
+    /// in the end: out of the candidates rule for a while (an earlier
+    /// rescue of its item with the same content hash, then one with
+    /// another), and changed in place and back. Never disputed, it is
+    /// confirmed by the next scan, with the subgraph's and the chain's
+    /// evidence the same throughout.
+    #[tokio::test]
+    async fn a_covered_event_missing_while_its_page_is_read_is_left_to_the_next_scan() {
+        let fixture = curation_fixture();
+        let a_minute_later = "UPDATE shop.curation_attestation \
+                              SET debt_checked_at = debt_checked_at - interval '61 seconds'";
+        for case in ["out of the candidates rule", "changed in place"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let logs = curation_logs_of(&fixture);
+            let mut graph = graph_of(&fixture);
+            for log in &logs {
+                graph.hashes.insert(
+                    hex_field(log, "blockNumber").unwrap(),
+                    log["blockHash"].as_str().unwrap().to_string(),
+                );
+            }
+            let (rpc_url, _) = curation_rpc(fixture["transactions"].clone(), logs).await;
+            let (graph_url, _) = graph_rpc(graph).await;
+            let target = curation_rows(&fixture)
+                .into_iter()
+                .find(|r| r.block_number == 97_732_792 && r.log_index == 9)
+                .unwrap();
+            let original: Option<String> = sqlx::query_scalar(
+                "SELECT metadata FROM shop.collection_event WHERE block_number = 97732792 AND log_index = 9",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await.pages,
+                1,
+                "{case}"
+            );
+            let scan = scan_id(&pool).await;
+            // Missing while pages 2 and 3 are read.
+            match case {
+                "out of the candidates rule" => {
+                    let same = CollectionEvent {
+                        block_number: target.block_number - 2,
+                        tx_hash: Some(format!("0x{:064x}", 6001)),
+                        ..target.clone()
+                    };
+                    insert_events(&mut pool.acquire().await.unwrap(), ChainNet::Matic, &[same])
+                        .await
+                        .unwrap();
+                }
+                _ => {
+                    sqlx::query(
+                        "UPDATE shop.collection_event SET metadata = 'interim' \
+                         WHERE block_number = 97732792 AND log_index = 9",
+                    )
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+            }
+            assert_eq!(
+                repair_pages(&pool, &rpc_url, &graph_url, 1, 2).await.pages,
+                2,
+                "{case}"
+            );
+            // Owed as it was pinned again.
+            match case {
+                "out of the candidates rule" => {
+                    let other = CollectionEvent {
+                        block_number: target.block_number - 1,
+                        content_hash: Some("another content hash".into()),
+                        tx_hash: Some(format!("0x{:064x}", 6002)),
+                        ..target.clone()
+                    };
+                    insert_events(
+                        &mut pool.acquire().await.unwrap(),
+                        ChainNet::Matic,
+                        &[other],
+                    )
+                    .await
+                    .unwrap();
+                }
+                _ => {
+                    sqlx::query(
+                        "UPDATE shop.collection_event SET metadata = $1 \
+                         WHERE block_number = 97732792 AND log_index = 9",
+                    )
+                    .bind(&original)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                }
+            }
+            assert_eq!(counts(&pool).await.rowless, 3, "{case}: owed again");
+            let mut attempts = 0;
+            while counts(&pool).await.rowless > 0 {
+                attempts += 1;
+                assert!(attempts <= 4, "{case}: unsettled after 4 attempts");
+                sqlx::query(a_minute_later).execute(&pool).await.unwrap();
+                repair(&pool, &rpc_url, &graph_url, 1000).await;
+                assert_eq!(reasons(&pool).await, Vec::<String>::new(), "{case}");
+            }
+            let curator: Option<String> = sqlx::query_scalar(
+                "SELECT curator FROM shop.collection_event_tx \
+                 WHERE resolved AND block_number = 97732792 AND log_index = 9",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(curator.is_some(), "{case}: confirmed on its curation");
+            assert_eq!(scan_id(&pool).await, scan + 1, "{case}: by the next scan");
+        }
+    }
+
+    /// A staged curation of an event the scan no longer covers holds nothing
+    /// back. Block 97,732,792's two events are staged, their transaction
+    /// reads failing at first; log 9 then leaves the candidates rule (an
+    /// earlier rescue of its item with the same content hash), so the next
+    /// attempt drops its coverage and confirms log 10 alone. With only a
+    /// dispute left (block 97,780,435's curator contradicted), the scan has
+    /// nothing to do: the attempt after records it, and the gate is idle,
+    /// though log 9's staged curation is still there.
+    #[tokio::test]
+    async fn a_staged_curation_the_scan_no_longer_covers_holds_nothing_back() {
+        use super::super::curation_attestation::idle_now;
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let mut txs = fixture["transactions"].clone();
+        let later = fixture_hash(&fixture, "0x3c860d157e");
+        txs[&later]["input"] = json!(format!("0x81c9308e{}", "00".repeat(32)));
+        txs[&later]["from"] = json!(OLDER);
+        let (rpc_url, chain) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        chain.tx_errors.lock().unwrap().insert(97_732_792);
+        let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+        assert_eq!((done.confirmed, done.disagreed), (0, 1), "{done:?}");
+        let target = curation_rows(&fixture)
+            .into_iter()
+            .find(|r| r.block_number == 97_732_792 && r.log_index == 9)
+            .unwrap();
+        let same = CollectionEvent {
+            block_number: target.block_number - 2,
+            tx_hash: Some(format!("0x{:064x}", 6001)),
+            ..target
+        };
+        insert_events(&mut pool.acquire().await.unwrap(), ChainNet::Matic, &[same])
+            .await
+            .unwrap();
+        chain.tx_errors.lock().unwrap().clear();
+        let due = "UPDATE shop.curation_attestation_retry \
+                   SET retry_after = timezone('UTC', now()) - interval '1 second'";
+        sqlx::query(due).execute(&pool).await.unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed, 1);
+        let staged: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM shop.curation_attestation_staged \
+             WHERE block_number = 97732792 AND log_index = 9",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(staged, 1, "log 9's staged curation is still there");
+        assert!(!idle_now(&pool).await);
+        sqlx::query(due).execute(&pool).await.unwrap();
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        assert!(idle_now(&pool).await, "nothing to do was recorded");
+        assert_eq!(disagreements(&pool).await, [(97_780_435, 8)]);
+    }
+
+    /// The old scan writes nothing for an event replaced (deleted and
+    /// stored again, the same fields) while the scan reads for it: the
+    /// replacement's coverage went with the old event, and every write the
+    /// scan makes for an event (its row, a dispute, a deferral, its staging,
+    /// kept log evidence) requires the scan to cover it as it was judged.
+    /// Replaced during the RPC read of a confirmation, of a confirmation the
+    /// chain contradicts, or of one whose transaction read fails, or during
+    /// the read of its curation's page, it gets no row, no dispute, no
+    /// deferral and no staging from that scan. The next scan settles it.
+    #[tokio::test]
+    async fn a_replacement_during_a_read_gets_nothing_from_the_old_scan() {
+        const REPLACE: &str = "WITH old AS (DELETE FROM shop.collection_event \
+                                            WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8 RETURNING *) \
+                               INSERT INTO shop.collection_event SELECT * FROM old";
+        let fixture = curation_fixture();
+        let a_minute_later = "UPDATE shop.curation_attestation \
+                              SET debt_checked_at = debt_checked_at - interval '61 seconds'";
+        for case in ["confirmed", "disputed", "deferred", "staged"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let mut txs = fixture["transactions"].clone();
+            if case == "disputed" {
+                let later = fixture_hash(&fixture, "0x3c860d157e");
+                txs[&later]["input"] = json!(format!("0x81c9308e{}", "00".repeat(32)));
+                txs[&later]["from"] = json!(OLDER);
+            }
+            let (rpc_url, chain) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+            let (graph_url, graph) = graph_rpc(graph_of(&fixture)).await;
+            let first = if case == "staged" {
+                // Pinned, with no page read yet; the replacement comes with
+                // the first page, which holds its curation.
+                assert_eq!(
+                    repair_pages(&pool, &rpc_url, &graph_url, 1, 0).await,
+                    Default::default()
+                );
+                *graph.meanwhile.lock().unwrap() = Some((pool.clone(), vec![REPLACE.into()]));
+                repair_pages(&pool, &rpc_url, &graph_url, 1, 1).await
+            } else {
+                if case == "deferred" {
+                    chain.tx_errors.lock().unwrap().insert(97_780_435);
+                }
+                *chain.meanwhile.lock().unwrap() = Some((pool.clone(), vec![REPLACE.into()]));
+                let first = repair(&pool, &rpc_url, &graph_url, 1000).await;
+                assert!(
+                    chain.meanwhile.lock().unwrap().is_none(),
+                    "{case}: replaced"
+                );
+                first
+            };
+            // Nothing counted for it either.
+            assert_eq!(first.disagreed, 0, "{case}: {first:?}");
+            let scan = scan_id(&pool).await;
+            let attached: (bool, bool, bool, bool, bool, bool) = sqlx::query_as(
+                "SELECT EXISTS (SELECT 1 FROM shop.collection_event_tx WHERE block_number = 97780435 AND log_index = 8), \
+                        EXISTS (SELECT 1 FROM shop.curation_disagreement WHERE block_number = 97780435 AND log_index = 8), \
+                        EXISTS (SELECT 1 FROM shop.curation_attestation_retry WHERE block_number = 97780435 AND log_index = 8), \
+                        EXISTS (SELECT 1 FROM shop.curation_attestation_staged WHERE block_number = 97780435 AND log_index = 8), \
+                        EXISTS (SELECT 1 FROM shop.curation_attestation_log WHERE block_number = 97780435 AND log_index = 8), \
+                        EXISTS (SELECT 1 FROM shop.curation_attestation_covered WHERE block_number = 97780435 AND log_index = 8)",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                attached,
+                (false, false, false, false, false, false),
+                "{case}: (row, dispute, deferral, staging, kept log, coverage) of the replacement"
+            );
+            chain.tx_errors.lock().unwrap().clear();
+            let mut attempts = 0;
+            loop {
+                let settled = match case {
+                    "disputed" => disagreements(&pool).await == [(97_780_435, 8)],
+                    _ => counts(&pool).await.rowless == 0,
+                };
+                if settled {
+                    break;
+                }
+                attempts += 1;
+                assert!(attempts <= 5, "{case}: unsettled after 5 attempts");
+                sqlx::query(a_minute_later).execute(&pool).await.unwrap();
+                sqlx::query(
+                    "UPDATE shop.curation_attestation_retry \
+                     SET retry_after = timezone('UTC', now()) - interval '1 second'",
+                )
+                .execute(&pool)
+                .await
+                .unwrap();
+                repair(&pool, &rpc_url, &graph_url, 1000).await;
+            }
+            assert_eq!(scan_id(&pool).await, scan + 1, "{case}: by the next scan");
+            if case == "disputed" {
+                let by: i64 = sqlx::query_scalar(
+                    "SELECT scan_id FROM shop.curation_disagreement WHERE block_number = 97780435",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                assert_eq!(by, scan + 1, "{case}: disputed by the next scan");
+            } else {
+                assert!(disagreements(&pool).await.is_empty(), "{case}");
+            }
+        }
+    }
+
+    /// Within the minute after an attempt found nothing to do, an attempt
+    /// reads the repair's row alone: with the staging locked against it, it
+    /// still answers at once.
+    #[tokio::test]
+    async fn a_recent_debt_check_reads_nothing_else() {
+        use super::super::curation_attestation::idle_now;
+        use std::time::Duration;
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        sqlx::query("DELETE FROM shop.collection_event")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        repair(&pool, &rpc_url, &graph_url, 1000).await;
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE shop.curation_attestation_staged IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let idle = tokio::time::timeout(Duration::from_millis(500), idle_now(&pool)).await;
+        lock.rollback().await.unwrap();
+        assert!(matches!(idle, Ok(true)), "{idle:?}");
+    }
+
+    /// The pin keeps only a deployment id the subgraph could name (a CID's
+    /// letters and digits): one answering an absurd deployment is not
+    /// pinned, and the repair backs off.
+    #[tokio::test]
+    async fn an_absurd_deployment_is_never_pinned() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let mut graph = graph_of(&fixture);
+        graph.deployment = format!("Qm/{}", "z".repeat(8192));
+        let (graph_url, _) = graph_rpc(graph).await;
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        let (pinned, failures): (bool, i32) = sqlx::query_as(
+            "SELECT deployment IS NOT NULL, failures FROM shop.curation_attestation",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((pinned, failures), (false, 1));
+    }
+
+    /// A height whose `_meta` answers a null hash (graph-node has) is not
+    /// proven: its events are deferred, unknown, with no row and no dispute,
+    /// and the negatives are not marked checked; once the hash is answered,
+    /// they settle.
+    #[tokio::test]
+    async fn a_null_height_hash_proves_nothing() {
+        use std::sync::atomic::Ordering;
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let (rpc_url, _, graph_url, graph) = all_negatives(&pool, false).await;
+        graph.null_hashes.store(true, Ordering::SeqCst);
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 0);
+        let state: (bool, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT negatives_at IS NULL FROM shop.curation_attestation), \
+                    (SELECT count(*) FROM shop.curation_attestation_retry), \
+                    (SELECT count(*) FROM shop.curation_disagreement)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(state, (true, 3, 0));
+        graph.null_hashes.store(false, Ordering::SeqCst);
+        sqlx::query(
+            "UPDATE shop.curation_attestation_retry \
+             SET retry_after = timezone('UTC', now()) - interval '1 second'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 3);
+    }
+
+    /// A subgraph that refuses every height it is asked alone is down (a
+    /// gateway outage answers GraphQL errors too), so the repair backs off:
+    /// the heights' events wait their own backoff, no dispute is recorded,
+    /// and once the subgraph serves them again they settle.
+    #[tokio::test]
+    async fn a_subgraph_refusing_every_height_backs_the_repair_off() {
+        use std::sync::atomic::Ordering;
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let (rpc_url, _, graph_url, graph) = all_negatives(&pool, false).await;
+        graph.refuse_heights.store(true, Ordering::SeqCst);
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 0);
+        let state: (i32, bool, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT failures FROM shop.curation_attestation), \
+                    (SELECT retry_after IS NOT NULL FROM shop.curation_attestation), \
+                    (SELECT count(*) FROM shop.curation_attestation_retry), \
+                    (SELECT count(*) FROM shop.curation_disagreement)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(state, (1, true, 3, 0));
+        graph.refuse_heights.store(false, Ordering::SeqCst);
+        for statement in [
+            "UPDATE shop.curation_attestation SET retry_after = NULL",
+            "UPDATE shop.curation_attestation_retry SET retry_after = timezone('UTC', now()) - interval '1 second'",
+        ] {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 3);
+    }
+
+    /// An attempt that fails on its own first reads, before it sees the
+    /// walk or the scan, backs the repair off all the same (without counting
+    /// a failure toward a new pin), so a persistent error is not retried on
+    /// every gate attempt.
+    #[tokio::test]
+    async fn a_failure_before_anything_is_seen_backs_off() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        sqlx::query("ALTER TABLE shop.collection_event_tx RENAME TO event_tx_away")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        sqlx::query("ALTER TABLE shop.event_tx_away RENAME TO collection_event_tx")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (backed_off, failures): (bool, i32) = sqlx::query_as(
+            "SELECT retry_after > timezone('UTC', now()), failures FROM shop.curation_attestation",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!((backed_off, failures), (true, 0));
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+    }
+
+    /// The fixture's three events as negatives: the subgraph has no
+    /// curation and proves both heights, and every transaction calls no
+    /// committee function. With `distinct`, the second event of block
+    /// 97,732,792 sits in a transaction of its own, at index 4.
+    async fn all_negatives(
+        pool: &PgPool,
+        distinct: bool,
+    ) -> (String, Arc<CurationChain>, String, Arc<GraphChain>) {
+        let fixture = curation_fixture();
+        pre_upgrade(pool, &fixture).await;
+        let mut logs = curation_logs_of(&fixture);
+        let mut txs = fixture["transactions"].clone();
+        let mut graph = graph_of(&fixture);
+        graph.curations.clear();
+        for log in &mut logs {
+            let block = hex_field(log, "blockNumber").unwrap();
+            if ![97_732_792, 97_780_435].contains(&block) {
+                continue;
+            }
+            graph
+                .hashes
+                .insert(block, log["blockHash"].as_str().unwrap().to_string());
+            let hash = log["transactionHash"].as_str().unwrap().to_string();
+            txs[&hash]["input"] = json!("0xa9059cbb");
+            if distinct && block == 97_732_792 && hex_field(log, "logIndex") == Some(10) {
+                let other = format!("0x{:064x}", 991);
+                txs[&other] = txs[&hash].clone();
+                log["transactionHash"] = json!(other);
+                log["transactionIndex"] = json!("0x4");
+            }
+        }
+        let (rpc_url, chain) = curation_rpc(txs, logs).await;
+        let (graph_url, graph) = graph_rpc(graph).await;
+        (rpc_url, chain, graph_url, graph)
+    }
+
+    /// Two negatives of one block in two transactions, on an endpoint
+    /// without batches whose refused array takes as long as a request
+    /// (170 ms against a 200 ms cap, a 320 ms window): a send is no wider
+    /// than the round, so at one block a round each request goes plain and
+    /// alone, every attempt completes one, and all three negatives settle.
+    #[tokio::test]
+    async fn one_blocks_negative_transactions_go_one_by_one() {
+        use std::{sync::atomic::Ordering, time::Duration};
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let (rpc_url, chain, graph_url, _) = all_negatives(&pool, true).await;
+        chain.batchless.store(true, Ordering::SeqCst);
+        chain.refusal_delay.store(170, Ordering::SeqCst);
+        chain.delay_ms.store(170, Ordering::SeqCst);
+        let (mut attempts, mut negatives) = (0, 0);
+        while counts(&pool).await.rowless > 0 {
+            attempts += 1;
+            assert!(attempts <= 14, "unfinished after 14 attempts");
+            negatives += repair_within(
+                &pool,
+                &rpc_url,
+                &graph_url,
+                1000,
+                usize::MAX,
+                Duration::from_millis(400),
+            )
+            .await
+            .negatives;
+        }
+        assert_eq!(negatives, 3);
+    }
+
+    /// A subgraph that refuses one negative's height (GraphQL errors for
+    /// any query naming it) proves no height of that query: the round is
+    /// halved until the refused height is asked alone, and only its events
+    /// wait their own backoff, unproven and undisputed, while the other
+    /// height's negative settles and the repair itself never backs off.
+    /// Once the height is served and its events due, they settle too.
+    #[tokio::test]
+    async fn a_refused_height_holds_back_no_other_negative() {
+        use std::sync::atomic::Ordering;
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let (rpc_url, _, graph_url, graph) = all_negatives(&pool, false).await;
+        graph.refuse_height.store(97_732_792, Ordering::SeqCst);
+        for _ in 0..3 {
+            repair(&pool, &rpc_url, &graph_url, 1000).await;
+        }
+        let state: (i64, i64, i64, i32, bool) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM shop.collection_event_tx WHERE block_number = 97780435 AND resolved), \
+                    (SELECT count(*) FROM shop.curation_attestation_retry WHERE block_number = 97732792), \
+                    (SELECT count(*) FROM shop.curation_disagreement), \
+                    (SELECT failures FROM shop.curation_attestation), \
+                    (SELECT retry_after IS NULL FROM shop.curation_attestation)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(state, (1, 2, 0, 0, true));
+        assert_eq!(counts(&pool).await.rowless, 2);
+        graph.refuse_height.store(0, Ordering::SeqCst);
+        sqlx::query(
+            "UPDATE shop.curation_attestation_retry \
+             SET retry_after = timezone('UTC', now()) - interval '1 second'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 2);
+        assert_eq!(counts(&pool).await.rowless, 0);
+    }
+
+    /// The same refusal at one call an attempt (170 ms per subgraph read
+    /// and per request, a 320 ms window): the halved round is kept with
+    /// the refusal, so the next attempt asks fewer heights, and the healthy
+    /// negative settles within a bounded number of attempts.
+    #[tokio::test]
+    async fn a_refused_height_is_set_aside_at_one_call_an_attempt() {
+        use std::{sync::atomic::Ordering, time::Duration};
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let (rpc_url, chain, graph_url, graph) = all_negatives(&pool, false).await;
+        graph.refuse_height.store(97_732_792, Ordering::SeqCst);
+        graph.read_delay.store(170, Ordering::SeqCst);
+        chain.delay_ms.store(170, Ordering::SeqCst);
+        let (mut attempts, mut negatives) = (0, 0);
+        while negatives == 0 {
+            attempts += 1;
+            assert!(
+                attempts <= 14,
+                "the healthy negative unsettled after 14 attempts"
+            );
+            negatives += repair_within(
+                &pool,
+                &rpc_url,
+                &graph_url,
+                1000,
+                usize::MAX,
+                Duration::from_millis(400),
+            )
+            .await
+            .negatives;
+        }
+        assert_eq!(negatives, 1);
+        assert!(disagreements(&pool).await.is_empty());
+    }
+
+    /// Kept log evidence holds for the version of its event it was checked
+    /// against only. An event replaced (another payload) while its log is
+    /// read, with its transaction failing, keeps nothing; one changed in
+    /// place after its evidence was kept is no longer the version the scan
+    /// covers, so the scan settles nothing on it, and the next scan, pinned
+    /// for it, starts with no evidence kept (here, with its log unreadable
+    /// at first). Either way the next scan reads the log again, which
+    /// contradicts the new payload: a disagreement, and no row.
+    #[tokio::test]
+    async fn kept_log_evidence_holds_for_its_event_version_only() {
+        const REPLACE: &str = "WITH old AS (DELETE FROM shop.collection_event \
+                                            WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8 RETURNING *) \
+                               INSERT INTO shop.collection_event \
+                               SELECT (jsonb_populate_record(NULL::shop.collection_event, \
+                                       to_jsonb(old) || jsonb_build_object('metadata', 'replacement payload'))).* FROM old";
+        const CHANGE: &str = "UPDATE shop.collection_event SET metadata = 'replacement payload' \
+                              WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8";
+        const DUE: &str = "UPDATE shop.curation_attestation_retry \
+                           SET retry_after = timezone('UTC', now()) - interval '1 second'";
+        for case in [
+            "replaced while its log is read",
+            "changed after its log was kept",
+        ] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            let (rpc_url, chain, graph_url, _) = all_negatives(&pool, false).await;
+            assert_eq!(repair(&pool, &rpc_url, &graph_url, 1000).await.negatives, 3);
+            for statement in [
+                "DELETE FROM shop.collection_event_tx WHERE block_number = 97780435 AND log_index = 8",
+                "UPDATE shop.curation_attestation SET negatives_at = NULL",
+            ] {
+                sqlx::query(statement).execute(&pool).await.unwrap();
+            }
+            if case == "replaced while its log is read" {
+                *chain.meanwhile.lock().unwrap() = Some((pool.clone(), vec![REPLACE.into()]));
+            }
+            chain.tx_errors.lock().unwrap().insert(97_780_435);
+            repair(&pool, &rpc_url, &graph_url, 1000).await;
+            let kept: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM shop.curation_attestation_log WHERE block_number = 97780435",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                kept,
+                i64::from(case == "changed after its log was kept"),
+                "{case}"
+            );
+            chain.tx_errors.lock().unwrap().clear();
+            if case == "changed after its log was kept" {
+                sqlx::query(CHANGE).execute(&pool).await.unwrap();
+                chain.poison.lock().unwrap().insert(97_780_435);
+            }
+            let scan = scan_id(&pool).await;
+            sqlx::query(DUE).execute(&pool).await.unwrap();
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!(
+                (done.confirmed, done.negatives, done.disagreed),
+                (0, 0, 0),
+                "{case}: settled on the scan that did not cover it: {done:?}"
+            );
+            if case == "changed after its log was kept" {
+                let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+                assert_eq!(
+                    (done.confirmed, done.negatives, done.disagreed),
+                    (0, 0, 0),
+                    "{case}: {done:?}"
+                );
+                assert_eq!(scan_id(&pool).await, scan + 1, "{case}");
+                let kept: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM shop.curation_attestation_log WHERE block_number = 97780435",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                assert_eq!(kept, 0, "{case}: stale evidence kept");
+                chain.poison.lock().unwrap().clear();
+                sqlx::query(DUE).execute(&pool).await.unwrap();
+            }
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!((done.negatives, done.disagreed), (0, 1), "{case}: {done:?}");
+            assert_eq!(disagreements(&pool).await, vec![(97_780_435, 8)], "{case}");
+            assert!(
+                reasons(&pool).await[0].starts_with("contradicts: the chain's log"),
+                "{case}"
+            );
+            assert_eq!(counts(&pool).await.rowless, 1, "{case}");
+            assert_eq!(scan_id(&pool).await, scan + 1, "{case}");
+        }
+    }
+
+    /// Kept evidence names the transaction its log gave; for an attested
+    /// event it is used only while that is the attested one. Evidence of
+    /// another hash is ignored, the log read again, and the event confirmed
+    /// in the same attempt.
+    #[tokio::test]
+    async fn kept_evidence_of_another_hash_is_not_used() {
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        assert_eq!(
+            repair_pages(&pool, &rpc_url, &graph_url, 1, 5).await.pages,
+            5
+        );
+        keep_evidence(
+            &pool,
+            97_732_792,
+            9,
+            &fixture_hash(&fixture, "0x3c860d157e"),
+            3,
+        )
+        .await;
+        let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+        assert_eq!(done.confirmed, 3, "{done:?}");
+        assert!(disagreements(&pool).await.is_empty());
+    }
+
+    /// An endpoint that answers none of an array and then answers a plain
+    /// request refuses arrays: the rest of the process sends it plain
+    /// requests only, so the refusal costs one round trip. Here the logs'
+    /// array is refused once (an empty answer, or a JSON-RPC error), and the
+    /// transactions go plain at once. An endpoint that answers part of an
+    /// array is not taken for one.
+    #[tokio::test]
+    async fn an_endpoint_that_refuses_an_array_gets_plain_requests() {
+        use std::sync::atomic::Ordering;
+        let fixture = curation_fixture();
+        for case in ["refused", "refused with an error", "answered in part"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (rpc_url, chain) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+            match case {
+                "refused" => chain.batchless.store(true, Ordering::SeqCst),
+                "refused with an error" => chain.batch_error.store(true, Ordering::SeqCst),
+                _ => chain.batch_answers.store(1, Ordering::SeqCst),
+            }
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!(done.confirmed, 3, "{case}: {done:?}");
+            assert_eq!(
+                chain.arrays.load(Ordering::SeqCst),
+                if case == "answered in part" { 2 } else { 1 },
+                "{case}"
+            );
+        }
+    }
+
+    /// An attempt another worker superseded leaves its successor's
+    /// scheduling state alone: refused at a pin read after a rewind and a
+    /// successor's scan (its search mark, failures and backoff untouched);
+    /// failing at a pin read after a successor's scan on the same walk (no
+    /// failure counted); answered at a pin read after a successor pinned on
+    /// the same walk (no new pin over it); and refused after a rewind alone
+    /// (no search mark for a walk that is gone).
+    #[tokio::test]
+    async fn a_superseded_attempt_leaves_its_successors_schedule_alone() {
+        use std::sync::atomic::Ordering;
+        let fixture = curation_fixture();
+        let unserved = format!("0x{:064x}", 999);
+        let pinned = format!(
+            "INSERT INTO shop.curation_attestation \
+                 (network, scan_id, walk_owner, walk_epoch, deployment, block_number, block_hash, failures, retry_after) \
+             SELECT 'matic', 99, c.owner_generation, coalesce(w.epoch, 0), 'QmSuccessor', {}, '{}', 2, \
+                    timezone('UTC', now()) + interval '1 minute' \
+             FROM shop.chain_cursor c LEFT JOIN shop.collection_walk w ON w.network = c.network \
+             WHERE c.indexer = 'collections' AND c.network = 'matic'",
+            PIN.0, PIN.1
+        );
+        // The repair's row: scan id, deployment, search mark, failures, backed off.
+        type Schedule = (i64, Option<String>, Option<i64>, i32, bool);
+        for case in ["refused", "failed", "pinned", "rewound"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (rpc_url, _) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            let mut graph = graph_of(&fixture);
+            if matches!(case, "refused" | "rewound") {
+                graph.at = (PIN.0, unserved.clone());
+            }
+            let (graph_url, graph) = graph_rpc(graph).await;
+            match case {
+                "refused" => *graph.before_refusal.lock().unwrap() = Some(pool.clone()),
+                "failed" => {
+                    graph.fail.store(true, Ordering::SeqCst);
+                    *graph.meanwhile.lock().unwrap() = Some((pool.clone(), vec![SUCCESSOR.into()]));
+                }
+                "pinned" => {
+                    *graph.meanwhile.lock().unwrap() = Some((pool.clone(), vec![pinned.clone()]));
+                }
+                _ => {
+                    *graph.meanwhile.lock().unwrap() =
+                        Some((pool.clone(), vec![RAISE_EPOCH.into()]))
+                }
+            }
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!(done, Default::default(), "{case}");
+            let row: Option<Schedule> = sqlx::query_as(
+                "SELECT scan_id, deployment, pin_below, failures, retry_after IS NOT NULL \
+                 FROM shop.curation_attestation WHERE network = 'matic'",
+            )
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+            let successor = match case {
+                "pinned" => Some((99, Some("QmSuccessor".to_string()), None, 2, true)),
+                "rewound" => None,
+                _ => Some((99, None, None, 2, true)),
+            };
+            assert_eq!(row, successor, "{case}");
+        }
+    }
+
+    /// Kept log evidence serves only the candidate it was checked against.
+    /// Here its event changes to a payload no log attests before the
+    /// attempt reads it, is restored while the attempt waits on the walk
+    /// (so the stored event matches the evidence again when it is read),
+    /// and changes again before the transaction is answered: the candidate
+    /// the attempt consumes is the changed one, so the evidence does not
+    /// serve it, the log is read again, and nothing is published for the
+    /// unattested payload. For an attested event and for a negative alike.
+    #[tokio::test]
+    async fn kept_evidence_serves_only_the_candidate_it_was_checked_against() {
+        use std::time::Duration;
+        const UNATTESTED: &str = "UPDATE shop.collection_event SET metadata = 'unattested' \
+                                  WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8";
+        for case in ["attested", "negative"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(5).await else {
+                return;
+            };
+            let (rpc_url, chain, graph_url) = if case == "attested" {
+                let fixture = curation_fixture();
+                pre_upgrade(&pool, &fixture).await;
+                let (rpc_url, chain) =
+                    curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+                let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+                (rpc_url, chain, graph_url)
+            } else {
+                let (rpc_url, chain, graph_url, _) = all_negatives(&pool, false).await;
+                (rpc_url, chain, graph_url)
+            };
+            let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+            assert_eq!(done.confirmed + done.negatives, 3, "{case}: {done:?}");
+            for statement in [
+                "DELETE FROM shop.collection_event_tx WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8",
+                "UPDATE shop.curation_attestation SET negatives_at = NULL",
+            ] {
+                sqlx::query(statement).execute(&pool).await.unwrap();
+            }
+            chain.tx_errors.lock().unwrap().insert(97_780_435);
+            repair(&pool, &rpc_url, &graph_url, 1000).await;
+            let kept: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM shop.curation_attestation_log WHERE block_number = 97780435 AND log_index = 8",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(kept, 1, "{case}");
+            chain.tx_errors.lock().unwrap().clear();
+            sqlx::query(
+                "UPDATE shop.curation_attestation_retry SET retry_after = timezone('UTC', now())",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            let checked: Option<String> = sqlx::query_scalar(
+                "SELECT metadata FROM shop.collection_event \
+                 WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            sqlx::query(UNATTESTED).execute(&pool).await.unwrap();
+            let mut barrier = pool.begin().await.unwrap();
+            sqlx::query("LOCK TABLE shop.collection_walk IN ACCESS EXCLUSIVE MODE")
+                .execute(&mut *barrier)
+                .await
+                .unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&mut *barrier)
+                .await
+                .unwrap();
+            let worker = {
+                let (pool, rpc_url, graph_url) = (pool.clone(), rpc_url.clone(), graph_url.clone());
+                tokio::spawn(async move { repair(&pool, &rpc_url, &graph_url, 1000).await })
+            };
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let waits: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks \
+                         WHERE relation = 'shop.collection_walk'::regclass AND NOT granted \
+                           AND $1 = ANY (pg_blocking_pids(pid)))",
+                    )
+                    .bind(holder)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                    if waits {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the attempt reads its candidates, then waits on the walk");
+            sqlx::query(
+                "UPDATE shop.collection_event SET metadata = $1 \
+                 WHERE network = 'matic' AND block_number = 97780435 AND log_index = 8",
+            )
+            .bind(&checked)
+            .execute(&mut *barrier)
+            .await
+            .unwrap();
+            *chain.before_tx.lock().unwrap() = Some(pool.clone());
+            barrier.commit().await.unwrap();
+            worker.await.unwrap();
+            let published: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM shop.collection_event_tx x \
+                                JOIN shop.collection_event e USING (network, block_number, log_index) \
+                                WHERE x.resolved AND e.block_number = 97780435 AND e.log_index = 8 \
+                                  AND e.metadata = 'unattested')",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert!(!published, "{case}: published for the unattested payload");
+        }
+    }
+
+    /// An endpoint that refused an array and answers a plain request in a
+    /// later call (the plain request after the refusal cut by the deadline,
+    /// with 185 ms replies in a 320 ms window) refuses arrays all the same:
+    /// the next group goes plain. An array answered in between, or a plain
+    /// request that fails (the endpoint down, not refusing), clears the
+    /// pending refusal, and a plain answer after it has expired (two seconds
+    /// in tests) promotes nothing. An array that fails (a 502) is no refusal
+    /// at all, whatever plain answers follow.
+    #[tokio::test]
+    async fn a_refused_array_is_remembered_across_attempts() {
+        use std::{
+            sync::atomic::Ordering,
+            time::{Duration, Instant},
+        };
+        let fixture = curation_fixture();
+        let requests = [
+            (
+                "eth_getTransactionByBlockNumberAndIndex",
+                json!(["0x5d348b8", "0x3"]),
+            ),
+            (
+                "eth_getTransactionByBlockNumberAndIndex",
+                json!(["0x5d402d3", "0x0"]),
+            ),
+        ];
+        let (cap, window) = (Duration::from_millis(200), Duration::from_millis(320));
+        for case in [
+            "refused, then answered plainly",
+            "refused, then an array answered",
+            "refused, then a plain request failed",
+            "refused, then answered plainly too late",
+            "an array failed, then answered plainly",
+        ] {
+            let (url, chain) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            if case == "an array failed, then answered plainly" {
+                chain.arrays_fail.store(true, Ordering::SeqCst);
+            } else {
+                chain.batchless.store(true, Ordering::SeqCst);
+            }
+            chain.refusal_delay.store(185, Ordering::SeqCst);
+            chain.delay_ms.store(185, Ordering::SeqCst);
+            let http = crate::http::Outbound::for_tests();
+            let rpc = Rpc::at(&http, &url);
+            let first = curation_envelopes(&rpc, &requests, Instant::now() + window, cap).await;
+            if case == "an array failed, then answered plainly" {
+                chain.arrays_fail.store(false, Ordering::SeqCst);
+            } else {
+                assert!(first.iter().all(|r| matches!(r, Reply::Untried)), "{case}");
+            }
+            if case == "refused, then answered plainly too late" {
+                tokio::time::sleep(Duration::from_millis(2_100)).await;
+                chain.batchless.store(false, Ordering::SeqCst);
+            }
+            if case == "refused, then an array answered" {
+                chain.batchless.store(false, Ordering::SeqCst);
+                let answered =
+                    curation_envelopes(&rpc, &requests, Instant::now() + window, cap).await;
+                assert!(
+                    answered.iter().all(|r| matches!(r, Reply::Answer(_))),
+                    "{case}"
+                );
+            }
+            if case == "refused, then a plain request failed" {
+                chain.down.store(true, Ordering::SeqCst);
+                let failed =
+                    curation_envelopes(&rpc, &requests[..1], Instant::now() + window, cap).await;
+                assert!(matches!(failed[0], Reply::Failed), "{case}");
+                chain.down.store(false, Ordering::SeqCst);
+                chain.batchless.store(false, Ordering::SeqCst);
+            }
+            let single =
+                curation_envelopes(&rpc, &requests[..1], Instant::now() + window, cap).await;
+            assert!(matches!(single[0], Reply::Answer(_)), "{case}");
+            let arrays = chain.arrays.load(Ordering::SeqCst);
+            curation_envelopes(&rpc, &requests, Instant::now() + window, cap).await;
+            let sent = chain.arrays.load(Ordering::SeqCst) - arrays;
+            assert_eq!(
+                sent,
+                usize::from(case != "refused, then answered plainly"),
+                "{case}"
+            );
+        }
+    }
+
+    /// An attempt that finds nothing owed skips the debt check for a minute,
+    /// then checks it again up to the finalized height of that moment. Debt
+    /// that finality newly covers, and events the walk stored without their
+    /// rows (a log without a usable hash), wait at most that minute: the next
+    /// attempt repairs all three.
+    #[tokio::test]
+    async fn nothing_owed_is_checked_again_within_a_minute() {
+        use super::super::curation_attestation::idle_now;
+        use std::time::Duration;
+        let fixture = curation_fixture();
+        for case in ["finality reaches it", "stored without rows"] {
+            let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+                return;
+            };
+            pre_upgrade(&pool, &fixture).await;
+            let (rpc_url, _) =
+                curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+            let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+            let finalized: u64 = match case {
+                "finality reaches it" => 97_000_000,
+                _ => {
+                    sqlx::query("DELETE FROM shop.collection_event")
+                        .execute(&pool)
+                        .await
+                        .unwrap();
+                    FINALIZED
+                }
+            };
+            let index = crate::chain_index::ChainIndex::new(
+                crate::http::Outbound::for_tests(),
+                crate::chain_index::IndexSettings::for_tests(),
+            );
+            index.allow_loopback_for_tests();
+            let http = crate::http::Outbound::for_tests();
+            super::super::curation_attestation::attest_within(
+                &pool,
+                &Rpc::at(&http, &rpc_url),
+                Some(super::super::curation_attestation::Graph {
+                    index: &index,
+                    url: &graph_url,
+                }),
+                finalized,
+                Duration::from_secs(5),
+                1000,
+                usize::MAX,
+            )
+            .await
+            .unwrap();
+            if case == "stored without rows" {
+                let hashless: Vec<_> = curation_rows(&fixture)
+                    .into_iter()
+                    .map(|r| CollectionEvent { tx_hash: None, ..r })
+                    .collect();
+                let mut conn = pool.acquire().await.unwrap();
+                insert_events(&mut conn, ChainNet::Matic, &hashless)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(counts(&pool).await.rowless, 3, "{case}");
+            assert!(idle_now(&pool).await, "{case}: within the minute");
+            sqlx::query(
+                "UPDATE shop.curation_attestation \
+                 SET debt_checked_at = debt_checked_at - interval '61 seconds'",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert!(!idle_now(&pool).await, "{case}: a minute later");
+            assert_eq!(
+                repair(&pool, &rpc_url, &graph_url, 1000).await.confirmed,
+                3,
+                "{case}"
+            );
+        }
+    }
+
+    /// After a handover (the epoch raised) and a minute past the last
+    /// "nothing owed", the new walk's own scan settles what was owed. The
+    /// next attempt finds only a dispute left on the walk as it stands and
+    /// records it, so the one after answers at once with the events table
+    /// locked.
+    #[tokio::test]
+    async fn a_quiet_scan_after_a_handover_is_idle() {
+        use std::time::{Duration, Instant};
+        let Some(pool) = crate::db::scratch::isolated_pool(3).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        sqlx::query("DELETE FROM shop.collection_event")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut txs = fixture["transactions"].clone();
+        let later = fixture_hash(&fixture, "0x3c860d157e");
+        txs[&later]["input"] = json!(format!("0x81c9308e{}", "00".repeat(32)));
+        txs[&later]["from"] = json!(format!("0x{:040x}", 0xbad));
+        let (rpc_url, _) = curation_rpc(txs, curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        repair(&pool, &rpc_url, &graph_url, 1000).await;
+        sqlx::query(RAISE_EPOCH).execute(&pool).await.unwrap();
+        let hashless: Vec<_> = curation_rows(&fixture)
+            .into_iter()
+            .map(|r| CollectionEvent { tx_hash: None, ..r })
+            .collect();
+        let mut conn = pool.acquire().await.unwrap();
+        insert_events(&mut conn, ChainNet::Matic, &hashless)
+            .await
+            .unwrap();
+        drop(conn);
+        sqlx::query(
+            "UPDATE shop.curation_attestation SET debt_checked_at = debt_checked_at - interval '61 seconds'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let done = repair(&pool, &rpc_url, &graph_url, 1000).await;
+        assert_eq!((done.confirmed, done.disagreed), (2, 1), "{done:?}");
+        // The next attempt finds only the dispute left, and records it.
+        assert_eq!(
+            repair(&pool, &rpc_url, &graph_url, 1000).await,
+            Default::default()
+        );
+        let mut lock = pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE shop.collection_event IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let started = Instant::now();
+        repair_within(
+            &pool,
+            &rpc_url,
+            &graph_url,
+            1000,
+            usize::MAX,
+            Duration::from_secs(1),
+        )
+        .await;
+        let took = started.elapsed();
+        lock.rollback().await.unwrap();
+        assert!(took < Duration::from_millis(500), "{took:?}");
+    }
+
+    /// The status cache is per database server and name, and a read is
+    /// bounded in wall time, the wait for a connection included: a pool for
+    /// the same database name on another server gets its own (unknown)
+    /// counts, and while one database's read waits on a pool with no free
+    /// connection, another database's cached status answers at once and the
+    /// waiting read answers null counts within its two seconds.
+    #[tokio::test]
+    async fn status_reads_are_per_database_and_bounded_in_wall_time() {
+        use super::super::curation_attestation::{read_status, status};
+        use std::time::Duration;
+        let Some(pool) = crate::db::scratch::isolated_pool(2).await else {
+            return;
+        };
+        pre_upgrade(&pool, &curation_fixture()).await;
+        sqlx::query(
+            "UPDATE shop.chain_cursor SET last_block = 97895000 WHERE indexer = 'collections'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(status(&pool).await["rowless"], json!(3));
+        let elsewhere = sqlx::postgres::PgPoolOptions::new().connect_lazy_with(
+            pool.connect_options()
+                .as_ref()
+                .clone()
+                .host("127.0.0.1")
+                .port(1),
+        );
+        elsewhere.close().await;
+        assert!(read_status(&elsewhere).await["rowless"].is_null());
+        assert!(
+            status(&elsewhere).await["rowless"].is_null(),
+            "another server's database of the same name got the first one's counts"
+        );
+        let socket = sqlx::postgres::PgPoolOptions::new().connect_lazy_with(
+            pool.connect_options()
+                .as_ref()
+                .clone()
+                .socket("/tmp/another-postgresql-server"),
+        );
+        socket.close().await;
+        assert!(
+            status(&socket).await["rowless"].is_null(),
+            "another socket's database of the same name got the first one's counts"
+        );
+
+        let Some(blocked) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        let Some(healthy) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        let warm = status(&healthy).await;
+        let held = blocked.acquire().await.unwrap();
+        let mut waiting = Box::pin(status(&blocked));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut waiting)
+                .await
+                .is_err()
+        );
+        let hit = tokio::time::timeout(Duration::from_millis(400), status(&healthy)).await;
+        let bounded = tokio::time::timeout(Duration::from_secs(3), &mut waiting).await;
+        drop(held);
+        assert_eq!(hit.ok(), Some(warm), "another database's cached status");
+        assert!(
+            bounded.is_ok_and(|status| status["rowless"].is_null()),
+            "the waiting read answers null counts within its two seconds"
+        );
+
+        // A failed read serves briefly (a second in tests), not for the
+        // whole thirty seconds.
+        let Some(stalled) = crate::db::scratch::isolated_pool(1).await else {
+            return;
+        };
+        pre_upgrade(&stalled, &curation_fixture()).await;
+        sqlx::query(
+            "UPDATE shop.chain_cursor SET last_block = 97895000 WHERE indexer = 'collections'",
+        )
+        .execute(&stalled)
+        .await
+        .unwrap();
+        let held = stalled.acquire().await.unwrap();
+        assert!(status(&stalled).await["rowless"].is_null());
+        drop(held);
+        assert!(
+            status(&stalled).await["rowless"].is_null(),
+            "served as read"
+        );
+        tokio::time::sleep(Duration::from_millis(1_100)).await;
+        assert_eq!(status(&stalled).await["rowless"], json!(3));
+    }
+
+    /// An attempt whose first reads fail backs off only the scan it began
+    /// on. Here it read no scan, waited on its first candidates read, and
+    /// meanwhile another worker raised the epoch and installed scan 99: its
+    /// failure then leaves scan 99 with no failure and no backoff.
+    #[tokio::test]
+    async fn an_early_failure_spares_a_successors_scan() {
+        use std::time::Duration;
+        let Some(pool) = crate::db::scratch::isolated_pool(5).await else {
+            return;
+        };
+        let fixture = curation_fixture();
+        pre_upgrade(&pool, &fixture).await;
+        let (rpc_url, _) =
+            curation_rpc(fixture["transactions"].clone(), curation_logs_of(&fixture)).await;
+        let (graph_url, _) = graph_rpc(graph_of(&fixture)).await;
+        // The events' reads wait on a lock, then fail.
+        for statement in [
+            "ALTER TABLE shop.collection_event RENAME TO events_behind",
+            "CREATE FUNCTION shop.events_fault() RETURNS boolean VOLATILE LANGUAGE plpgsql AS $$ \
+             BEGIN PERFORM pg_advisory_xact_lock(901414); RAISE EXCEPTION 'injected read error'; END $$",
+            "CREATE VIEW shop.collection_event AS SELECT * FROM shop.events_behind WHERE shop.events_fault()",
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(statement))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let mut successor = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(901414)")
+            .execute(&mut *successor)
+            .await
+            .unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *successor)
+            .await
+            .unwrap();
+        let worker = {
+            let (pool, rpc_url, graph_url) = (pool.clone(), rpc_url.clone(), graph_url.clone());
+            tokio::spawn(async move { repair(&pool, &rpc_url, &graph_url, 1000).await })
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let waits: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                                    AND $1 = ANY (pg_blocking_pids(pid)))",
+                )
+                .bind(holder)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+                if waits {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the attempt waits on its first candidates read");
+        sqlx::query(RAISE_EPOCH)
+            .execute(&mut *successor)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO shop.curation_attestation \
+                 (network, scan_id, walk_owner, walk_epoch, deployment, block_number, block_hash) \
+             SELECT 'matic', 99, c.owner_generation, w.epoch, 'QmSuccessor', $1, $2 \
+             FROM shop.chain_cursor c JOIN shop.collection_walk w ON w.network = c.network \
+             WHERE c.indexer = 'collections' AND c.network = 'matic'",
+        )
+        .bind(PIN.0)
+        .bind(PIN.1)
+        .execute(&mut *successor)
+        .await
+        .unwrap();
+        successor.commit().await.unwrap();
+        worker.await.unwrap();
+        let state: (i64, i32, bool) = sqlx::query_as(
+            "SELECT scan_id, failures, retry_after IS NOT NULL FROM shop.curation_attestation",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(state, (99, 0, false));
     }
 }

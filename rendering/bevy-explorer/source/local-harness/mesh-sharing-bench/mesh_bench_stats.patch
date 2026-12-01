@@ -1,0 +1,185 @@
+diff --git a/rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs b/rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs
+index fead197f3a..8fcd6ec2dd 100644
+--- a/rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs
++++ b/rendering/bevy-explorer/source/crates/scene_runner/src/lib.rs
+@@ -53,6 +53,7 @@ use ui_core::ui_actions::{Click, On};
+ use update_world::{lights::LightsPlugin, mesh_collider::parcel_answer_distance};
+ use util::SceneUtilPlugin;
+ mod debug_panel;
++mod mesh_bench_stats;
+ 
+ use web_time::Instant;
+ 
+@@ -484,6 +485,7 @@ impl Plugin for SceneRunnerPlugin {
+         if app.world().get_resource::<NoRenderApp>().is_none() {
+             app.add_systems(Update, scene_traffic::track_parcel.in_set(SceneSets::Input));
+             app.add_plugins(debug_panel::SceneDebugPanelPlugin);
++            app.add_plugins(mesh_bench_stats::MeshBenchStatsPlugin);
+             app.add_plugins(LightsPlugin);
+             app.add_plugins(scene_lod::SceneLodPlugin);
+         }
+diff --git a/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs b/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs
+new file mode 100644
+index 0000000000..42268198bd
+--- /dev/null
++++ b/rendering/bevy-explorer/source/crates/scene_runner/src/mesh_bench_stats.rs
+@@ -0,0 +1,146 @@
++//! `/mesh_bench_stats`: the mesh, collision shape and memory readings of the mesh-sharing
++//! benchmark (`local-harness/mesh-sharing-bench`), as one JSON object. The benchmark applies this
++//! module as a patch to each build it compares; it is not part of the engine.
++
++use std::{
++    collections::HashSet,
++    sync::atomic::{AtomicU64, Ordering},
++};
++
++use bevy::{
++    prelude::*,
++    render::{mesh::Indices, render_asset::RenderAssetUsages},
++};
++use bevy_console::ConsoleCommand;
++use common::memory::{GpuMemoryBudget, MemoryStatus};
++use console::DoAddConsoleCommand;
++
++use crate::{
++    initialize_scene::{LiveScenes, SceneLoading},
++    renderer_context::RendererSceneContext,
++    update_world::{
++        gltf_container::{GltfDefinition, GltfProcessed},
++        mesh_collider::{CtCollider, MeshCollider, MeshColliderShape},
++        trigger_area::CtTrigger,
++    },
++};
++
++/// Collision shapes built from a mesh since the process started, counted where the shape is
++/// built (`gltf_container::collider_shape`).
++pub static COLLISION_SHAPES_BUILT: AtomicU64 = AtomicU64::new(0);
++
++pub struct MeshBenchStatsPlugin;
++
++impl Plugin for MeshBenchStatsPlugin {
++    fn build(&self, app: &mut App) {
++        app.add_console_command::<MeshBenchStatsCommand, _>(mesh_bench_stats);
++    }
++}
++
++/// Mesh, collision shape and memory readings for the mesh-sharing benchmark, as JSON.
++#[derive(clap::Parser, ConsoleCommand)]
++#[command(name = "/mesh_bench_stats")]
++struct MeshBenchStatsCommand;
++
++/// Vertex count × vertex stride + index bytes: what an upload of the mesh's data takes.
++fn mesh_bytes(mesh: &Mesh) -> u64 {
++    let vertices = mesh.count_vertices() as u64 * mesh.get_vertex_size();
++    let indices = match mesh.indices() {
++        Some(Indices::U16(indices)) => indices.len() as u64 * 2,
++        Some(Indices::U32(indices)) => indices.len() as u64 * 4,
++        None => 0,
++    };
++    vertices + indices
++}
++
++/// The address of a collision shape's data: two colliders holding one cached shape share it.
++fn shape_key(shape: &MeshColliderShape) -> Option<usize> {
++    match shape {
++        MeshColliderShape::Shape(shape, _) => Some(&**shape as *const _ as *const () as usize),
++        _ => None,
++    }
++}
++
++fn mesh_bench_stats(
++    mut input: ConsoleCommand<MeshBenchStatsCommand>,
++    meshes: Res<Assets<Mesh>>,
++    live: Res<LiveScenes>,
++    scenes: Query<Has<SceneLoading>, With<RendererSceneContext>>,
++    containers: Query<Has<GltfProcessed>, With<GltfDefinition>>,
++    colliders: (
++        Query<&MeshCollider<CtCollider>>,
++        Query<&MeshCollider<CtTrigger>>,
++    ),
++    memory: (Option<Res<MemoryStatus>>, Option<Res<GpuMemoryBudget>>),
++) {
++    if input.take().is_none() {
++        return;
++    }
++
++    let (mut uploaded_meshes, mut mesh_gpu_bytes) = (0u64, 0u64);
++    let (mut main_world_meshes, mut main_world_mesh_bytes) = (0u64, 0u64);
++    for (_, mesh) in meshes.iter() {
++        let bytes = mesh_bytes(mesh);
++        if mesh.asset_usage.contains(RenderAssetUsages::RENDER_WORLD) {
++            uploaded_meshes += 1;
++            mesh_gpu_bytes += bytes;
++        }
++        if mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD) {
++            main_world_meshes += 1;
++            main_world_mesh_bytes += bytes;
++        }
++    }
++
++    // a scene that is listed, still exists and has finished loading
++    let mut live_scenes: Vec<&str> = live
++        .scenes
++        .iter()
++        .filter(|(_, root)| scenes.get(**root).is_ok_and(|loading| !loading))
++        .map(|(hash, _)| hash.as_str())
++        .collect();
++    live_scenes.sort_unstable();
++
++    let gltf_containers = containers.iter().count();
++    let gltf_containers_loaded = containers.iter().filter(|processed| *processed).count();
++
++    let (solid, trigger) = colliders;
++    let live_shapes: HashSet<usize> = solid
++        .iter()
++        .filter_map(|collider| shape_key(&collider.shape))
++        .chain(
++            trigger
++                .iter()
++                .filter_map(|collider| shape_key(&collider.shape)),
++        )
++        .collect();
++
++    let (memory, gpu) = memory;
++    let process_rss_bytes = memory
++        .as_deref()
++        .and_then(MemoryStatus::reading)
++        .map(|reading| reading.used_bytes);
++    let gpu_bytes = match gpu.as_deref() {
++        Some(GpuMemoryBudget::Available(pools)) => {
++            Some(pools.iter().map(|pool| pool.used_bytes).sum::<u64>())
++        }
++        _ => None,
++    };
++
++    input.reply_ok(
++        serde_json::json!({
++            "uploaded_meshes": uploaded_meshes,
++            "mesh_gpu_bytes": mesh_gpu_bytes,
++            "main_world_meshes": main_world_meshes,
++            "main_world_mesh_bytes": main_world_mesh_bytes,
++            "collision_shapes_built": COLLISION_SHAPES_BUILT.load(Ordering::Relaxed),
++            "collision_shapes_live": live_shapes.len(),
++            "scenes_live": live_scenes.len(),
++            "live_scenes": live_scenes,
++            "gltf_containers": gltf_containers,
++            "gltf_containers_loaded": gltf_containers_loaded,
++            "process_rss_bytes": process_rss_bytes,
++            "gpu_bytes": gpu_bytes,
++        })
++        .to_string(),
++    );
++}
+diff --git a/rendering/bevy-explorer/source/crates/scene_runner/src/update_world/gltf_container.rs b/rendering/bevy-explorer/source/crates/scene_runner/src/update_world/gltf_container.rs
+index a51d6dd89e..a6eb5e7eb2 100644
+--- a/rendering/bevy-explorer/source/crates/scene_runner/src/update_world/gltf_container.rs
++++ b/rendering/bevy-explorer/source/crates/scene_runner/src/update_world/gltf_container.rs
+@@ -1706,6 +1706,8 @@ fn _node_graph(
+ 
+ /// A mesh's collision shape, or a small placeholder for a mesh with no positions.
+ fn collider_shape(mesh_data: &Mesh) -> SharedShape {
++    crate::mesh_bench_stats::COLLISION_SHAPES_BUILT
++        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+     mesh_to_parry_shape(mesh_data).unwrap_or_else(|| {
+         warn!("gltf mesh has no positions; using placeholder collider");
+         SharedShape::ball(0.01)

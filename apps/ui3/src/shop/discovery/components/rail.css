@@ -50,8 +50,11 @@
   overflow-y: hidden;
   scrollbar-width: none;
   padding: 18px;
-  margin: 0 0 0 -18px;
+  margin: 0 -18px;
   scroll-padding-inline: 18px;
+  /* The 18px gutter bleeds out on both sides so the cards span the row, as in shop-carousel. It is 2px wider
+     than the gap, so trim those 2px: otherwise a sliver of the neighbouring page's card shows at each edge. */
+  clip-path: inset(0 2px);
 }
 .shop-rail__track::-webkit-scrollbar {
   display: none;
@@ -75,36 +78,36 @@
     grid-auto-columns: calc((100% - 16px) / 2);
   }
 }
+/* The design system's nav-arrow (desktop, filled): a 28px circle of Transparencies/White 10 with its 32px chevron
+   centred over it. shop-carousel/desktop puts it 20px outside the cards (64px sides, 28px arrow) and centres it on
+   them; the track's gutter is even above and below the cards, so 50% of the viewport is their middle. */
 .shop-rail__arrow {
   position: absolute;
-  top: var(--rail-arrow-top, 106px);
+  top: var(--rail-arrow-top, 50%);
   transform: translateY(-50%);
   z-index: 5;
-  width: 44px;
-  height: 44px;
+  display: grid;
+  /* The 32px chevron is wider than the 28px button: centre the grid track too, or it overflows to the bottom right. */
+  place-content: center;
+  place-items: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
-  background: transparent;
+  border-radius: 100px;
+  background: var(--dcl-transparencies-white-10);
   cursor: pointer;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.18));
-  transition: transform 0.15s ease, filter 0.15s ease, opacity 0.15s ease;
+  transition: opacity 0.15s ease;
 }
 .shop-rail__arrow img {
   display: block;
-  width: 100%;
-  height: 100%;
+  flex: none;
 }
 .shop-rail__arrow[data-side="right"] {
-  right: -38px;
+  right: -48px;
 }
 .shop-rail__arrow[data-side="left"] {
-  left: -52px;
-}
-.shop-rail__arrow[data-side="left"] img {
-  transform: scaleX(-1);
-}
-.shop-rail__arrow:hover:not(:disabled) {
-  transform: translateY(-50%) scale(1.07);
+  left: -48px;
 }
 .shop-rail__arrow:disabled {
   opacity: 0;
@@ -115,25 +118,37 @@
     display: none;
   }
 }
+/* The design system's pagination-carrousel (dots): a 32px row with 10px sides, 14px dots of Transparencies/White 20
+   8px apart, and the current page as a 40px Primary pill. shop-carousel puts it 12px below the cards
+   (--rail-dots-gap); the track's bottom gutter (--rail-gutter) already covers part of that. */
 .shop-rail__dots {
   display: flex;
   justify-content: center;
+  align-items: center;
   gap: 8px;
-  min-height: 12px;
-  margin-top: 12px;
+  min-height: 32px;
+  padding: 0 10px;
+  margin-top: calc(var(--rail-dots-gap, 12px) - var(--rail-gutter, 18px));
 }
 .shop-rail__dot {
-  width: 12px;
-  height: 12px;
+  flex: none;
+  width: 14px;
+  height: 14px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.5);
+  border-radius: 100px;
+  background: var(--dcl-transparencies-white-20);
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: width 0.2s ease, background 0.2s ease;
 }
 .shop-rail__dot[data-active] {
-  background: #ecebed;
+  width: 40px;
+  background: var(--dcl-primary-primary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shop-rail__dot {
+    transition: none;
+  }
 }
 .shop-suggested {
   display: flex;
@@ -151,8 +166,3 @@
 
 .shop-rail[data-variant="collection"] .shop-rail__head { margin-bottom: 20px; }
 .shop-rail[data-variant="collection"] .shop-rail__title { font-size: 22px; font-weight: 700; line-height: normal; }
-.shop-rail[data-variant="collection"] .shop-rail__arrow { top: 112px; width: 53px; height: 53px; }
-.shop-rail[data-variant="collection"] .shop-rail__arrow[data-side="left"] { left: -53px; }
-.shop-rail[data-variant="collection"] .shop-rail__arrow[data-side="right"] { right: -53px; }
-.shop-rail[data-variant="collection"] .shop-rail__dots { min-height: 10px; margin-top: 18px; }
-.shop-rail[data-variant="collection"] .shop-rail__dot { width: 10px; height: 10px; }

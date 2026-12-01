@@ -117,7 +117,10 @@
   position: absolute;
   right: 12px;
   width: 16px;
-  display: none;
+  /* Transparent, not gone, until the tile is hovered or holds the focus: the keyboard reaches it, and
+     the focus goes back to it as its menu closes. */
+  display: flex;
+  opacity: 0;
   align-items: center;
   justify-content: center;
   padding: 0;
@@ -140,7 +143,7 @@
 .ready:hover .options,
 .ready:focus-within .options,
 .active .options {
-  display: flex;
+  opacity: 1;
 }
 .optionsIcon {
   color: var(--pearl);

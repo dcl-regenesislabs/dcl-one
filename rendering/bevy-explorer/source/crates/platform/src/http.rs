@@ -209,6 +209,24 @@ impl TracedJsonResponse {
     }
 }
 
+/// The first `max` bytes of a response body. The rest is left unread, so the server does not size
+/// the allocation.
+pub async fn body_prefix(
+    response: reqwest::Response,
+    max: usize,
+) -> Result<Vec<u8>, reqwest::Error> {
+    let mut stream = Box::pin(response.bytes_stream());
+    let mut body = Vec::new();
+    while body.len() < max {
+        let Some(chunk) = stream.next().await else {
+            break;
+        };
+        let chunk = chunk?;
+        body.extend_from_slice(&chunk[..chunk.len().min(max - body.len())]);
+    }
+    Ok(body)
+}
+
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// Parse a delay in seconds or an HTTP date. Callers decide whether the delay fits their deadline.
@@ -413,6 +431,18 @@ mod admission_tests {
             _ => panic!("expected HTTP status and headers"),
         }
         server.join().unwrap();
+    }
+
+    #[test]
+    fn body_prefix_keeps_a_short_body_and_cuts_a_long_one() {
+        for (max, expected) in [(8, &b"body"[..]), (4, b"body"), (3, b"bod"), (0, b"")] {
+            let (request, finish) = paused_body("400 Bad Request");
+            finish.send(()).unwrap();
+            let body = async_std::task::block_on(async_compat::Compat::new(async {
+                body_prefix(request.send().await.unwrap(), max).await
+            }));
+            assert_eq!(body.unwrap(), expected);
+        }
     }
 
     #[test]

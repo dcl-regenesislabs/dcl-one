@@ -49,7 +49,7 @@ fn run_event_loop(runtime: &mut JsRuntime) {
 }
 
 #[test]
-fn message_channel_delivers_after_microtasks() {
+fn set_immediate_yields_and_preserves_scene_updates() {
     for is_server in [false, true] {
         let mut runtime = client_runtime();
         {
@@ -58,32 +58,55 @@ fn message_channel_delivers_after_microtasks() {
             state.put(context(is_server));
             state.put(super::SceneJsFile(std::sync::Arc::new(
                 r#"
-                const { port1, port2 } = new MessageChannel();
-                globalThis.messageOrder = [];
-                port1.onmessage = ({ data }) => {
-                    messageOrder.push(data);
-                    port1.close();
-                    port2.close();
+                const order = globalThis.immediateOrder = [];
+                module.exports.onUpdate = async () => {
+                    await new Promise((resolve) => {
+                        setImmediate(() => {
+                            order.push("first");
+                            setImmediate(() => {
+                                order.push("nested");
+                                resolve();
+                            });
+                            Promise.resolve().then(() => order.push("nested microtask"));
+                            throw new Error("scheduled callback failed");
+                        });
+                        setImmediate((value) => order.push(value), "second");
+                        Promise.resolve().then(() => order.push("initial microtask"));
+                    });
+                    order.push("update finished");
                 };
-                port2.postMessage("message");
-                Promise.resolve().then(() => messageOrder.push("microtask"));
                 "#
                 .to_owned(),
             )));
         }
 
-        eval(&mut runtime, r#"require("~scene.js")"#.to_owned()).unwrap();
+        RT.with(|rt| {
+            rt.block_on(async {
+                let script = runtime
+                    .execute_script("<test>", r#"require("~scene.js")"#)
+                    .unwrap();
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    super::super::run_script(&mut runtime, &script, "onUpdate", |_| Vec::new()),
+                )
+                .await
+                .expect("scene update did not settle")
+                .unwrap();
+            })
+        });
         run_event_loop(&mut runtime);
 
         assert_eq!(
-            eval(&mut runtime, "messageOrder.join(',')".to_owned()).unwrap(),
-            "microtask,message",
+            eval(&mut runtime, "immediateOrder.join(',')".to_owned()).unwrap(),
+            "initial microtask,first,second,nested microtask,nested,update finished",
             "is_server={is_server}"
         );
-        assert_eq!(
-            eval(&mut runtime, "typeof setImmediate".to_owned()).unwrap(),
-            "undefined"
-        );
+        let state = runtime.op_state();
+        let state = state.borrow();
+        assert!(state
+            .borrow::<Vec<dcl_types::SceneLogMessage>>()
+            .iter()
+            .any(|log| log.message.contains("scheduled callback failed")));
     }
 }
 

@@ -268,8 +268,8 @@ describe('LeaderboardTab', () => {
       vi.mocked(api.getLeaderboard).mockImplementation(async cycle => ok(leaderboard(cycle, 0)));
       renderTab();
 
-      expect((await screen.findByRole('status')).textContent).toBe(
-        'No payouts for this cycle yet.',
+      expect((await screen.findByText('No payouts for this cycle yet.')).getAttribute('role')).toBe(
+        'status',
       );
     });
   });

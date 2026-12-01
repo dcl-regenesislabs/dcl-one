@@ -32,8 +32,17 @@
 }
 
 .table {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 80px minmax(260px, 600px) minmax(136px, 1fr) auto;
+}
+
+.head,
+.body,
+.headerRow,
+.row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
 }
 
 .head {
@@ -43,14 +52,7 @@
   padding-top: 30px;
 }
 
-.body {
-  display: flex;
-  flex-direction: column;
-}
-
 .headerRow {
-  display: grid;
-  grid-template-columns: 80px minmax(260px, 600px) minmax(136px, 1fr) auto;
   align-items: center;
   height: 36px;
   padding: 0 20px;
@@ -68,8 +70,6 @@
 }
 
 .row {
-  display: grid;
-  grid-template-columns: 80px minmax(260px, 600px) minmax(136px, 1fr) auto;
   align-items: center;
   padding: 10px 20px 9px;
   border-bottom: 1px solid var(--palette-whiteTransparent-soft);

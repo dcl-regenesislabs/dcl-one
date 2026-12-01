@@ -1,0 +1,49 @@
+name: Verify signed Ubuntu mirror fallback
+on:
+  push:
+    branches: [verify/bevy-apt-fallback-3041]
+permissions:
+  contents: read
+jobs:
+  signed-index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 9ca30a04411c29fb6abb8267b624b15de6e3cc05
+          persist-credentials: false
+          sparse-checkout: apps/bevy-explorer/install-linux-deps.py
+          sparse-checkout-cone-mode: false
+      - name: Fetch and authenticate a fresh index after a refused primary connection
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe=$(mktemp -d)
+          chmod 755 "$probe"
+          mkdir -p "$probe/apt.conf.d" "$probe/sources.list.d" "$probe/lists"
+          printf 'http://127.0.0.1:1/ubuntu/\tpriority:1\n' > "$probe/apt-mirrors.txt"
+          printf 'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s/apt-mirrors.txt noble main\n' "$probe" > "$probe/sources.list"
+          python3 - "$probe" <<'PY'
+          from pathlib import Path
+          import runpy
+          import sys
+          installer = runpy.run_path("apps/bevy-explorer/install-linux-deps.py")
+          assert installer["resolves"]("archive.ubuntu.com"), "this proof is for successful DNS"
+          path = Path(sys.argv[1])
+          installer["configure"](path)
+          entries = (path / "apt-mirrors.txt").read_text().splitlines()
+          assert entries == ["http://127.0.0.1:1/ubuntu/\tpriority:1", installer["FALLBACK_MIRROR"]], entries
+          print(*entries, sep="\n", flush=True)
+          PY
+          opts=(-o "Dir::Etc::sourcelist=$probe/sources.list" -o Dir::Etc::sourceparts=-
+                -o "Dir::State::lists=$probe/lists" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=
+                -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15
+                -o Acquire::Languages=none -o APT::Update::Error-Mode=any)
+          sudo apt-get "${opts[@]}" update
+          inrelease=$(find "$probe/lists" -name '*_InRelease' -type f -print -quit)
+          test -s "$inrelease"
+          gpgv --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg "$inrelease"
+          cd "$probe"
+          apt-get "${opts[@]}" download bash
+          test -s "$(find . -maxdepth 1 -name 'bash_*.deb' -print -quit)"

@@ -41,6 +41,7 @@
     "../../../../../library/ui/components/Tooltip/Tooltip.tsx",
     "../../../../../library/shop/land/contracts.ts",
     "../../../../../library/shop/checkout/chain/selection.ts",
+    "../../../../../library/web-core/shop-chain-config.ts",
     "../../../../../library/web-core/shop-chain-env.ts",
     "../../../../../library/web-core/site.ts",
     "../../../../../library/web-core/catalyst/client.ts",

@@ -75,6 +75,11 @@ export type RecoveryDeps = {
   postOutcome: (id: string, body: { sender: string; error: OutcomeError }) => Promise<{ ok: boolean }>;
   /** Decides where a validated transaction goes; throws as routeTransaction does. */
   route: (params: unknown[]) => Promise<TransactionRoute>;
+  /**
+   * Checks a validated typed-data request aimed at a Decentraland contract the page signs for; throws
+   * RefusedDecentralandCall for one it won't sign (checkCreditsMetaTransaction).
+   */
+  checkSignature?: (method: AllowedMethod, params: unknown[]) => void;
   now?: () => number;
 };
 
@@ -107,6 +112,14 @@ export async function recoverAuthRequest(
   if (!validated.ok) return reject(validated.rejection);
 
   const { method, params } = validated.request;
+  if (method === "eth_signTypedData_v3" || method === "eth_signTypedData_v4") {
+    try {
+      deps.checkSignature?.(method, params);
+    } catch (err) {
+      if (err instanceof RefusedDecentralandCall) return reject(err.rejection);
+      return { kind: "error", message: (err as Error)?.message ?? "This request couldn't be checked." };
+    }
+  }
   let route: TransactionRoute | null = null;
   if (method === "eth_sendTransaction") {
     try {

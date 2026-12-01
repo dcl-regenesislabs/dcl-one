@@ -72,7 +72,9 @@ export type RejectionKind =
   /** A call to a Decentraland contract this page relays, but not one of the calls it sends (auth-request-route.ts). */
   | "unrelayed_call"
   /** A relayed call whose request names another chain than the one the site relays on. */
-  | "wrong_chain";
+  | "wrong_chain"
+  /** A credits purchase whose credit the ledger debits differently than the signed purchase says. */
+  | "charge_mismatch";
 
 export type RequestRejection = {
   code: typeof RPC_METHOD_NOT_SUPPORTED | typeof RPC_INVALID_PARAMS;

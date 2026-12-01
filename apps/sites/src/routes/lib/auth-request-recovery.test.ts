@@ -301,3 +301,30 @@ describe("recoverAuthRequest, for a transaction", () => {
     expect(d.postOutcome).not.toHaveBeenCalled();
   });
 });
+
+describe("recoverAuthRequest, for a signature aimed at a contract the page signs for", () => {
+  const TYPED = request({ method: "eth_signTypedData_v4", params: [SENDER, PERMIT] });
+
+  it("refuses one the check refuses, and tells the app", async () => {
+    const refused = new RefusedDecentralandCall("wrong_chain", "for another chain");
+    const d = deps(
+      { kind: "ok", request: TYPED },
+      {
+        checkSignature: vi.fn(() => {
+          throw refused;
+        }),
+      },
+    );
+    expect(await recoverAuthRequest(ID, d)).toEqual({ kind: "rejected", rejection: refused.rejection, reported: true });
+    expect(d.postOutcome).toHaveBeenCalledWith(ID, { sender: SENDER, error: { code: RPC_INVALID_PARAMS, message: "for another chain" } });
+  });
+
+  it("checks typed data only, and passes what it accepts", async () => {
+    const checkSignature = vi.fn();
+    expect(await recoverAuthRequest(ID, deps({ kind: "ok", request: TYPED }, { checkSignature }))).toMatchObject({ kind: "ready" });
+    expect(checkSignature).toHaveBeenCalledWith("eth_signTypedData_v4", [SENDER, PERMIT]);
+    checkSignature.mockClear();
+    await recoverAuthRequest(ID, deps({ kind: "ok", request: request({}) }, { checkSignature }));
+    expect(checkSignature).not.toHaveBeenCalled();
+  });
+});

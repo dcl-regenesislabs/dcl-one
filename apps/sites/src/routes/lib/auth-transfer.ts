@@ -137,14 +137,15 @@ export async function fetchCreatorPlace(creator: string, fetchImpl: typeof fetch
 
 const TOKEN_URI_ABI = parseAbi(["function tokenURI(uint256 _tokenId) view returns (string)"]);
 const MAX_METADATA_BYTES = 256 * 1024;
-const RARITIES = new Set(["common", "uncommon", "rare", "epic", "legendary", "exotic", "mythic", "unique"]);
+/** The rarities an item can have; anything else is read as common. */
+export const RARITIES = new Set(["common", "uncommon", "rare", "epic", "legendary", "exotic", "mythic", "unique"]);
 
 /** Reads at most `max` bytes of a body; throws past it, so a hostile host can't make the page buffer more. */
-async function readCapped(res: Response, max: number): Promise<string> {
+export async function readCapped(res: Response, max: number): Promise<string> {
   const declared = Number(res.headers.get("content-length") ?? 0);
   if (declared > max) {
     await res.body?.cancel().catch(() => undefined);
-    throw new Error("The metadata is too large");
+    throw new Error("The answer is too large");
   }
   const reader = res.body?.getReader();
   if (!reader) return "";
@@ -156,7 +157,7 @@ async function readCapped(res: Response, max: number): Promise<string> {
     size += value.byteLength;
     if (size > max) {
       await reader.cancel().catch(() => undefined);
-      throw new Error("The metadata is too large");
+      throw new Error("The answer is too large");
     }
     chunks.push(value);
   }

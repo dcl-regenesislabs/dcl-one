@@ -113,6 +113,10 @@ import { relayedFacts, type RelayedFact } from "../lib/auth-relay-facts";
 import { notifyTip } from "../lib/auth-tip-forward";
 import { fetchCreatorPlace, fetchTokenMetadata, transferReview, type TransferReview } from "../lib/auth-transfer";
 import { TransferConfirmCard, TransferOutcome } from "../lib/auth-transfer-views";
+import { creditsReview, fetchCollectionItem, type CreditsReview } from "../lib/auth-credits-review";
+import { fetchAuthorizedCharge, readManaUsdRate } from "../lib/auth-credits-pricing";
+import { checkCreditsMetaTransaction } from "../lib/auth-credits-purchase";
+import { CreditsPurchaseCard, CreditsPurchaseOutcome, type SignatureDelivery } from "../lib/auth-credits-views";
 import {
   escapeUnreadableTypedDataText,
   sanitizeTypedDataForDisplay,
@@ -186,9 +190,11 @@ const REJECTION_COPY: Record<RejectionKind, string> = {
   malformed_transaction:
     "This request's transaction parameters aren't something your wallet can execute as shown, so it was blocked.",
   unrelayed_call:
-    "This page only sends tips and gifts to Decentraland's contracts, and this request asks for something else, so it was blocked.",
+    "This page only approves tips, gifts and credits purchases with Decentraland's contracts, and this request asks for something else, so it was blocked.",
   wrong_chain:
-    "This request is for another network than the one this site sends Decentraland transactions on, so it was blocked.",
+    "This request is for another network than the one this site uses for Decentraland, so it was blocked.",
+  charge_mismatch:
+    "The credits this purchase would take from your balance don't match what it says, so it was blocked.",
 };
 
 const UNVERIFIABLE_NOTICE: Record<UnverifiableReason, string> = {
@@ -311,6 +317,12 @@ export default function AuthRequestRoute() {
   return <AuthRequestPage key={loaded.id} loaded={loaded} />;
 }
 
+/** The site's session when it is `account`'s own: the credits ledger answers a purchase's charge only to its buyer. */
+function buyerSession(account: unknown) {
+  const session = getIdentity();
+  return session && typeof account === "string" && isSameAccount(session.signer, account) ? session : null;
+}
+
 /** What decides who signs an approval: this site's session and how it signed in. */
 function sessionFacts(): SessionFacts {
   return {
@@ -366,6 +378,15 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   // The tip or gift screen that stands in for the payload of exactly such a relayed call (auth-transfer.ts), built
   // before the review is shown; null keeps the generic card.
   const [transfer, setTransfer] = useState<TransferReview | null>(null);
+  // The purchase screen for a credits purchase the page could vouch for whole (auth-credits-review.ts); null keeps the
+  // generic card. Its addresses without code ask for an acknowledgment before approving.
+  const [credits, setCredits] = useState<CreditsReview | null>(null);
+  // A recognized purchase's own deadline (the credit's or the listing's, unix seconds), on its screen and on the generic
+  // review alike: a purchase that lapsed must not be signed while the request itself is still alive.
+  const [purchaseDeadline, setPurchaseDeadline] = useState<bigint | null>(null);
+  const [callbackAcknowledged, setCallbackAcknowledged] = useState(false);
+  // What became of an executed request's answer: the purchase outcome says it, rather than claim more than it knows.
+  const [delivery, setDelivery] = useState<SignatureDelivery>("delivering");
   // Bumped to look the request up again after Decentraland's RPC couldn't check its contract.
   const [attempt, setAttempt] = useState(0);
   const [rejection, setRejection] = useState<RequestRejection | null>(null);
@@ -429,6 +450,10 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
             AUTH_API_TIMEOUT_MS,
             { ok: false },
           ),
+        // A typed-data request aimed at the Credits contract is signed only when it is exactly a purchase's.
+        checkSignature: (method, params) => {
+          checkCreditsMetaTransaction(params[1], String(params[0]), relayChainId, method);
+        },
         route: (params) =>
           routeTransaction(params, {
             relayChainId,
@@ -446,8 +471,36 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
                   metadata: (collection, tokenId, chainId) => fetchTokenMetadata(collection, tokenId, chainId, rpc),
                 })
               : null;
+          const purchase =
+            outcome.route === null
+              ? await creditsReview(outcome.request.method, outcome.request.params, outcome.request.sender ?? null, relayChainId, {
+                  identity: buyerSession(outcome.request.sender ?? outcome.request.params[0]),
+                  isCollection: (address, chainId) => isDecentralandCollection(address, chainId, rpc),
+                  isWithoutCode: async (address, chainId) => (await rpc(chainId, "eth_getCode", [address, "latest"])) === "0x",
+                  charge: fetchAuthorizedCharge,
+                  rate: (chainId) => readManaUsdRate(chainId, rpc),
+                  item: (asset, chainId) =>
+                    asset.kind === "collection_item"
+                      ? fetchCollectionItem(asset.contractAddress, asset.itemId, chainId)
+                      : fetchTokenMetadata(asset.contractAddress, BigInt(asset.tokenId), chainId, rpc),
+                })
+              : null;
           if (cancelled) return;
+          if (purchase?.kind === "refused") {
+            // The ledger confirmed the credit debits something this purchase doesn't say, or the purchase stopped being one
+            // this page signs (its credit or listing expired since loading): refused, and the app is told.
+            const sender = outcome.request.sender ?? String(outcome.request.params[0] ?? "");
+            if (sender) await authApi.reportOutcome(loaded.id, { sender, error: rejectionOutcome(purchase.rejection) });
+            if (cancelled) return;
+            setRejection(purchase.rejection);
+            setPhase("unsupported");
+            return;
+          }
           setTransfer(review);
+          setCredits(purchase?.kind === "screen" ? purchase.review : null);
+          setPurchaseDeadline(
+            purchase?.kind === "screen" ? purchase.review.purchase.expiresAt : purchase?.kind === "generic" ? purchase.expiresAt : null,
+          );
           setRoute(outcome.route);
           setRequest(outcome.request);
           setMustValidate(outcome.needsValidation);
@@ -482,7 +535,8 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
 
   useEffect(() => {
     if (!request) return;
-    const expiresAt = Date.parse(request.expiration);
+    // A purchase is void once its credit or its listing lapses, which may be well before the request does.
+    const expiresAt = Math.min(Date.parse(request.expiration), purchaseDeadline !== null ? Number(purchaseDeadline) * 1000 : Infinity);
     if (!Number.isFinite(expiresAt)) return;
     const tick = () => {
       const left = expiresAt - Date.now();
@@ -492,7 +546,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [request]);
+  }, [request, purchaseDeadline]);
 
   const onApprove = useCallback(async () => {
     if (!request) return;
@@ -501,13 +555,17 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
         isSigning: phase === "signing",
         mustValidate,
         acknowledged,
-        // A tip or gift screen shows the whole call: there is no unread payload to take responsibility for.
-        unverifiable: transfer ? null : unverifiable,
+        // A tip, gift or purchase screen shows the whole call: there is no unread payload to take responsibility for.
+        unverifiable: transfer || credits ? null : unverifiable,
         effectsAcknowledged,
-      })
+      }) ||
+      (credits !== null && credits.callbackAddresses.length > 0 && !callbackAcknowledged)
     ) {
       return;
     }
+    // The request's own lifetime, and a purchase's: its credit or its listing may lapse first.
+    const expired = () =>
+      isRequestExpired(request.expiration) || (purchaseDeadline !== null && Date.now() >= Number(purchaseDeadline) * 1000);
 
     await runExclusive(isApprovingRef, async () => {
       setError(null);
@@ -529,7 +587,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       // any of them to change.
       const beforeSign: SignGuard = () => {
         if (!isReviewedRef.current) throw new WalletError(REQUEST_CHANGED, 4100);
-        if (isRequestExpired(request.expiration)) throw new WalletError(EXPIRED_BEFORE_SIGNED, 4100);
+        if (expired()) throw new WalletError(EXPIRED_BEFORE_SIGNED, 4100);
         const now = approvalSignerFor(request.sender ?? null, sessionFacts());
         if (signer.kind === "browser" || now.kind !== signer.kind || now.account !== signer.account) throw sessionChanged();
       };
@@ -579,7 +637,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
       }
 
       if (!isReviewedRef.current) return;
-      if (isRequestExpired(request.expiration)) {
+      if (expired()) {
         setPhase("expired");
         return;
       }
@@ -596,7 +654,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
                 // checks its own session in its provider.
                 beforeSign: async () => {
                   if (!isReviewedRef.current) throw new WalletError(REQUEST_CHANGED, 4100);
-                  if (isRequestExpired(request.expiration)) throw new WalletError(EXPIRED_BEFORE_SIGNED, 4100);
+                  if (expired()) throw new WalletError(EXPIRED_BEFORE_SIGNED, 4100);
                   if (signer.kind === "browser" && !isSameAccount(await getConnectedAddress().catch(() => null), sender)) {
                     throw new WalletError(ACCOUNT_CHANGED, 4100);
                   }
@@ -604,6 +662,7 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
               })
             : await provider.request(wallet.request);
         executed = true;
+        setDelivery("delivering");
         setPhase("done");
         // The creator is told about a tip by the node, which only takes the tipper's own signature: the site's session,
         // when it is that account. Delivery can't change the tip, so it runs on its own.
@@ -619,9 +678,11 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
             throw new Error(message || `The approval couldn't be recorded (${res.status}).`);
           }
         }
+        setDelivery("delivered");
       } catch (err) {
         if (executed) {
           console.error("Error delivering the outcome of an executed wallet interaction", err);
+          setDelivery("failed");
           return;
         }
         // The relay wraps what went wrong in a MetaTransactionError; the wallet's own error, when there was one, is its
@@ -645,6 +706,9 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     request,
     route,
     transfer,
+    credits,
+    purchaseDeadline,
+    callbackAcknowledged,
     phase,
     mustValidate,
     acknowledged,
@@ -930,6 +994,10 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
     );
   }
 
+  if (credits && (phase === "denied" || phase === "done")) {
+    return <CreditsPurchaseOutcome review={credits} outcome={phase === "done" ? "signed" : "cancelled"} delivery={delivery} />;
+  }
+
   if (transfer && (phase === "denied" || phase === "done")) {
     return <TransferOutcome review={transfer} outcome={phase === "done" ? "sent" : "cancelled"} />;
   }
@@ -957,6 +1025,35 @@ function AuthRequestPage({ loaded }: { loaded: LoadedRequest }) {
   }
 
   if (!request) return null;
+
+  if (credits) {
+    return (
+      <CreditsPurchaseCard
+        review={credits}
+        code={request.code}
+        remaining={remaining !== null ? formatCountdown(remaining) : null}
+        mustValidate={mustValidate}
+        acknowledged={acknowledged}
+        onAcknowledged={setAcknowledged}
+        callbackAcknowledged={callbackAcknowledged}
+        onCallbackAcknowledged={setCallbackAcknowledged}
+        error={error}
+        isSigning={phase === "signing"}
+        blocked={
+          approveBlocked({
+            isSigning: phase === "signing",
+            mustValidate,
+            acknowledged,
+            unverifiable: null,
+            effectsAcknowledged,
+          }) ||
+          (credits.callbackAddresses.length > 0 && !callbackAcknowledged)
+        }
+        onApprove={onApprove}
+        onDeny={onDeny}
+      />
+    );
+  }
 
   if (transfer) {
     return (

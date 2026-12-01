@@ -35,7 +35,7 @@ export const RELAYED_FUNCTIONS: Readonly<Record<RelayContract["kind"], ReadonlyS
 /** A transaction to one of the contracts the page relays that the page won't send: refused, and the app is told. */
 export class RefusedDecentralandCall extends Error {
   readonly rejection: RequestRejection;
-  constructor(kind: "malformed_transaction" | "unrelayed_call" | "wrong_chain", message: string) {
+  constructor(kind: "malformed_transaction" | "malformed_signature" | "unrelayed_call" | "wrong_chain", message: string) {
     super(message);
     this.name = "RefusedDecentralandCall";
     this.rejection = { code: RPC_INVALID_PARAMS, kind, message };

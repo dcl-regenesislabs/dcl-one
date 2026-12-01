@@ -306,7 +306,7 @@ describe("anything else sent to MANA or a collection", () => {
     const calls = serve({ method: "eth_sendTransaction", params: [{ from: ACCOUNT, to: POLYGON_MANA, data: approve }] });
     open();
     expect(await screen.findByText("This request can't be approved")).toBeTruthy();
-    expect(screen.getByText(/only sends tips and gifts to Decentraland's contracts/)).toBeTruthy();
+    expect(screen.getByText(/only approves tips, gifts and credits purchases with Decentraland's contracts/)).toBeTruthy();
     expect(calls.find((c) => c.url.endsWith("/outcome"))?.body).toMatchObject({ error: { code: -32602 } });
     // Nothing reached a signer or the relayer.
     expect(wallet.mock.calls.map(([{ method }]) => method)).not.toEqual(
@@ -319,7 +319,7 @@ describe("anything else sent to MANA or a collection", () => {
     signInWithEmail();
     const calls = serve({ method: "eth_sendTransaction", params: [{ from: ACCOUNT, to: POLYGON_MANA, data: tip, chainId: "0x1" }] });
     open();
-    expect(await screen.findByText(/for another network than the one this site sends Decentraland transactions on/)).toBeTruthy();
+    expect(await screen.findByText(/for another network than the one this site uses for Decentraland/)).toBeTruthy();
     expect(calls.find((c) => c.url.endsWith("/outcome"))?.body).toMatchObject({ error: { code: -32602 } });
     expect(calls.some((c) => c.url.endsWith("/internal/thirdweb-sign"))).toBe(false);
     expect(calls.some((c) => c.url === "/transactions-api/v1/transactions")).toBe(false);

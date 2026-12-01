@@ -3,18 +3,20 @@ import type {
   CreatorFundPlace,
   Cycle,
   Leaderboard,
-  LeaderboardCycle,
   MyPlaces,
-  Payout,
 } from '/shared/types/creator-fund';
 
 import type { MetricsBatch } from '/@/lib/metricsApi';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const cycle = (id: number, start: string, end: string, status: Cycle['status']): Cycle => ({
   id,
   start_at: `${start}T00:00:00Z`,
   end_at: `${end}T00:00:00Z`,
   pool_usdc: 10000,
+  payout_at: new Date(Date.parse(`${end}T00:00:00Z`) + 14 * DAY_MS).toISOString(),
+  leaderboard_published_at: status === 'closed' ? `${end}T12:00:00Z` : null,
   status,
 });
 
@@ -36,6 +38,8 @@ export const LAUNCH_CYCLES: CreatorFundCycles = {
       start_at: '2026-11-02T15:10:00.000Z',
       end_at: '2026-11-10T15:10:00.000Z',
       pool_usdc: 1,
+      payout_at: null,
+      leaderboard_published_at: '2026-11-10T16:00:00.000Z',
       status: 'closed',
     },
     ...[
@@ -47,6 +51,8 @@ export const LAUNCH_CYCLES: CreatorFundCycles = {
       start_at: `${start}T03:00:00.000Z`,
       end_at: `${end}T03:00:00.000Z`,
       pool_usdc: 10000,
+      payout_at: null,
+      leaderboard_published_at: null,
       status: 'upcoming' as const,
     })),
   ],
@@ -75,6 +81,7 @@ export const place = (id: string, overrides: Partial<CreatorFundPlace> = {}): Cr
   role: 'owner',
   status: 'in_program',
   reasons: [],
+  payout: null,
   ...overrides,
 });
 
@@ -88,15 +95,16 @@ export const exampleWorld = (id: string, overrides: Partial<CreatorFundPlace> = 
     ...overrides,
   });
 
-export const leaderboard = (cycleId: LeaderboardCycle, count = 20): Leaderboard => ({
+export const leaderboard = (cycleId: number, count = 20): Leaderboard => ({
   cycle_id: cycleId,
-  entries: Array.from({ length: count }, (_, index) => ({
+  published_at: '2026-11-01T12:00:00Z',
+  places: Array.from({ length: count }, (_, index) => ({
     rank: index + 1,
-    place:
-      index % 2 === 0
-        ? place(`place-${index}`, { title: `Example Place ${index + 1}`, base_position: '23,-14' })
-        : exampleWorld(`place-${index}`, { title: `Example World ${index + 1}` }),
-    earned_usdc: index === 0 ? '1842.50' : `${(1000 - index * 10).toFixed(2)}`,
+    title: index % 2 === 0 ? `Example Place ${index + 1}` : `Example World ${index + 1}`,
+    image: null,
+    world: index % 2 === 0 ? null : 'example-world.dcl.eth',
+    base_position: index % 2 === 0 ? '23,-14' : '0,0',
+    amount_usdc: index === 0 ? 1842.5 : 1000 - index * 10,
   })),
 });
 
@@ -141,25 +149,25 @@ export const metricsBatch = (
   })),
 });
 
-/** A payout for `forCycle`, one place per amount (0 is not eligible); paid ones carry an obviously fake hash. */
-export const payout = (
+/** `entry` paid `amount` USDC in `forCycle`, by an obviously fake transaction. */
+export const paid = (
+  entry: CreatorFundPlace,
+  amount: number,
   forCycle: Cycle,
-  status: Payout['status'],
-  places: [CreatorFundPlace, number][],
-): Payout => ({
-  cycle: forCycle,
-  status,
-  paid_places: places.length,
-  amount_usdc: places.reduce((total, [, amount]) => total + amount, 0).toFixed(2),
-  transaction_hash: status === 'paid' ? `0x${String(forCycle.id).padStart(64, '0')}` : null,
-  paid_at: status === 'paid' ? forCycle.end_at : null,
-  places: places.map(([entry, amount]) => ({
-    place: entry,
-    status: amount === 0 ? 'not_eligible' : status,
-    scenes: 1,
-    amount_usdc: amount.toFixed(2),
-  })),
+): CreatorFundPlace => ({
+  ...entry,
+  payout: {
+    amount_usdc: amount,
+    tx_url: `https://etherscan.io/tx/0x${String(forCycle.id).padStart(64, '0')}`,
+    recorded_at: forCycle.end_at,
+  },
 });
+
+/** A `GET /places` mock: each closed cycle's cards by id, and `active` when asked for no cycle. */
+export const servePlaces =
+  (byCycle: Record<number, MyPlaces>, active: MyPlaces = myPlaces([place('a')])) =>
+  async (cycleId?: number) =>
+    ok(cycleId === undefined ? active : (byCycle[cycleId] ?? { cycle: null, places: [] }));
 
 export const ok = <T>(data: T, status = 200) => ({ ok: true as const, status, data });
 export const fail = (status = 500) => ({ ok: false as const, status, error: 'boom' });

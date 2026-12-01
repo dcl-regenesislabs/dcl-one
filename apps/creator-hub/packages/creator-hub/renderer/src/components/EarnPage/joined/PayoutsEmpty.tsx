@@ -2,7 +2,7 @@ import emptyArt from '/assets/images/earn/payouts-empty.webp';
 
 import { useSelector } from '#store';
 import { selectors } from '/@/modules/store/creatorFund';
-import { formatPayoutDate, payoutDueAt } from '/@/modules/store/creatorFund/utils';
+import { formatPayoutDate } from '/@/modules/store/creatorFund/utils';
 import { t } from '/@/modules/store/translation/utils';
 
 import styles from './PayoutsTab.module.css';
@@ -11,7 +11,7 @@ import styles from './PayoutsTab.module.css';
 export function PayoutsEmpty() {
   const locale = useSelector(state => state.translation.locale);
   const closed = useSelector(selectors.getLatestClosedCycle);
-  const dueAt = closed && payoutDueAt(closed);
+  const dueAt = closed?.payout_at ? new Date(closed.payout_at) : null;
   const processing = !!dueAt && dueAt.getTime() > Date.now();
   return (
     <section className={styles.emptyArea}>

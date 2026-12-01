@@ -1894,12 +1894,10 @@
       },
       "filter": {
         "cycle": "Cycle",
-        "all_cycles": "All cycles",
         "current_cycle": "Current cycle"
       },
       "leaderboard": {
         "sentence": "The top 20 places with the highest payouts this cycle",
-        "sentence_all": "The top 20 places with the highest payouts across all cycles",
         "rank": "Rank",
         "place": "Place",
         "earned": "Earned",
@@ -2009,13 +2007,13 @@
           "places": "Places",
           "amount": "Amount",
           "transaction": "Transaction",
-          "pending": "Pending",
           "paid": "Paid",
           "processing": "Processing",
           "not_eligible": "Not Eligible",
           "not_eligible_tooltip": "Not enough activity in the cycle to reach the {amount} USDC minimum payout.",
           "usdc": "{amount} USDC",
-          "view_transaction": "View transaction on Etherscan"
+          "view_transaction": "View transaction",
+          "cycle_error": "Couldn't load this cycle."
         },
         "locked": "Payout Wallet setup unlocks November 25th",
         "empty": {

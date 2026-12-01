@@ -1894,12 +1894,10 @@
       },
       "filter": {
         "cycle": "Ciclo",
-        "all_cycles": "Todos los ciclos",
         "current_cycle": "Ciclo actual"
       },
       "leaderboard": {
         "sentence": "Los 20 lugares con los pagos más altos de este ciclo",
-        "sentence_all": "Los 20 lugares con mayores pagos en todos los ciclos",
         "rank": "Puesto",
         "place": "Lugar",
         "earned": "Ganado",
@@ -2009,13 +2007,13 @@
           "places": "Lugares",
           "amount": "Monto",
           "transaction": "Transacción",
-          "pending": "Pendiente",
           "paid": "Pagado",
           "processing": "Procesando",
           "not_eligible": "No elegible",
           "not_eligible_tooltip": "No hubo suficiente actividad en el ciclo para alcanzar el pago mínimo de {amount} USDC.",
           "usdc": "{amount} USDC",
-          "view_transaction": "Ver la transacción en Etherscan"
+          "view_transaction": "Ver la transacción",
+          "cycle_error": "No se pudo cargar este ciclo."
         },
         "locked": "La configuración de la billetera de pagos se habilita el 25 de noviembre",
         "empty": {

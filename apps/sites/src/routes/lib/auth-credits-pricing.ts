@@ -16,6 +16,7 @@ import { shopEndpointPath } from "@/data/lib/account/credits";
 import { signedFetch } from "@/data/lib/auth/signer";
 import type { AuthIdentity } from "@/data/lib/auth/types";
 import { ContractName, getContract } from "@/data/lib/creators/chain/contracts";
+import { manaUsdRoundVerdict, type RoundData } from "@/data/lib/creators/manaRate";
 
 import { MANA_USD_AGGREGATOR_ABI, MANA_USD_AGGREGATOR_GETTER_ABI } from "./auth-credits-abis";
 import { CENTS_PER_CREDIT, toCredits } from "./auth-credits-purchase";
@@ -26,8 +27,9 @@ export type ManaUsdRate = { rate: bigint; decimals: number };
 
 const TOLERANCE_BPS = 200n;
 const BPS = 10_000n;
+// The feed's heartbeat: a round older than a day isn't priced against. The Creators' sale hint (manaRate.ts) allows an
+// hour more.
 const MAX_STALENESS_SECONDS = 24 * 60 * 60;
-const MAX_CLOCK_SKEW_SECONDS = 5 * 60;
 
 export function manaWeiToUsdWei(manaWei: bigint, { rate, decimals }: ManaUsdRate): bigint {
   return (manaWei * rate) / 10n ** BigInt(decimals);
@@ -51,7 +53,8 @@ function word(result: unknown): `0x${string}` {
 
 /**
  * The live MANA/USD rate on `chainId`, from the aggregator the off-chain marketplace converts prices with (V2's
- * `manaUsdAggregator()`), through Decentraland's RPC. Throws on an incomplete, non-positive, stale or future round.
+ * `manaUsdAggregator()`), through Decentraland's RPC. Throws on an incomplete, non-positive, stale or future round
+ * (manaUsdRoundVerdict).
  */
 export async function readManaUsdRate(chainId: number, rpc: RpcCall, nowMs: number = Date.now()): Promise<ManaUsdRate> {
   const marketplace = getContract(ContractName.OffChainMarketplaceV2, chainId).address;
@@ -64,15 +67,20 @@ export async function readManaUsdRate(chainId: number, rpc: RpcCall, nowMs: numb
   const aggregator = await call<string>(marketplace, MANA_USD_AGGREGATOR_GETTER_ABI, "manaUsdAggregator");
   const [decimals, round] = await Promise.all([
     call<number>(aggregator, MANA_USD_AGGREGATOR_ABI, "decimals"),
-    call<readonly [bigint, bigint, bigint, bigint, bigint]>(aggregator, MANA_USD_AGGREGATOR_ABI, "latestRoundData"),
+    call<RoundData>(aggregator, MANA_USD_AGGREGATOR_ABI, "latestRoundData"),
   ]);
-  const [roundId, answer, , updatedAt, answeredInRound] = round;
-  if (answeredInRound < roundId) throw new Error("The MANA/USD round is incomplete");
-  if (answer <= 0n) throw new Error("The MANA/USD rate is not positive");
-  const age = Math.floor(nowMs / 1000) - Number(updatedAt);
-  if (age > MAX_STALENESS_SECONDS) throw new Error(`The MANA/USD rate is ${age}s old`);
-  if (age < -MAX_CLOCK_SKEW_SECONDS) throw new Error(`The MANA/USD round is dated ${-age}s in the future`);
-  return { rate: answer, decimals: Number(decimals) };
+  const age = Math.floor(nowMs / 1000) - Number(round[3]);
+  switch (manaUsdRoundVerdict(round, nowMs, MAX_STALENESS_SECONDS)) {
+    case "incomplete":
+      throw new Error("The MANA/USD round is incomplete");
+    case "not_positive":
+      throw new Error("The MANA/USD rate is not positive");
+    case "stale":
+      throw new Error(`The MANA/USD rate is ${age}s old`);
+    case "future":
+      throw new Error(`The MANA/USD round is dated ${-age}s in the future`);
+  }
+  return { rate: round[1], decimals: Number(decimals) };
 }
 
 /** What a credit debits, summed over every line its salt settles. */

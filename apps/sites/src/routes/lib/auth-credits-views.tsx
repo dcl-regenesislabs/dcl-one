@@ -5,31 +5,18 @@
 // and picture only name it. Approving signs and hands the signature back to the app, which submits it: the outcome
 // screen never says the purchase went through, since this page can't know.
 import { formatEther, formatUnits } from "viem";
+import { Button } from "@dcl/one-ui";
 
 import type { CreditsPricing, CreditsReview } from "./auth-credits-review";
-import {
-  ackRow,
-  brandFooter,
-  button,
-  card,
-  chip,
-  codeBox,
-  codeDigits,
-  codeLabel,
-  denyButton,
-  subtle,
-  warningBox,
-} from "./auth-request-styles";
+import { chainName } from "./auth-relay-facts";
+import { Acknowledgment, ApprovalFooter, CodeAcknowledgment, VerificationCode } from "./auth-request-parts";
+import styles from "./auth-request.module.css";
 
 /** Where a signature that exists stands: being handed back, handed back, or never received by the app. */
 export type SignatureDelivery = "delivering" | "delivered" | "failed";
 
 const CALLBACK_CODE_NOTICE =
   "An address used by this call has no contract code now. Code could be deployed there before the call executes, and that code could make the call do more than these details say.";
-const CHAIN_NAMES: Readonly<Record<number, string>> = { 137: "Polygon", 80002: "Polygon Amoy" };
-
-const label = { ...subtle, fontSize: 12, letterSpacing: 1, textTransform: "uppercase" as const, margin: "16px 0 4px" };
-const mono = { ...chip, display: "inline-block", wordBreak: "break-all" as const, whiteSpace: "normal" as const };
 
 function formatTimestamp(seconds: bigint): string {
   const ms = Number(seconds) * 1000;
@@ -43,20 +30,14 @@ function Item({ review }: { review: CreditsReview }) {
   const name = review.item?.name || `Item #${id}`;
   return (
     <>
-      {review.item?.imageUrl ? (
-        <img
-          src={review.item.imageUrl}
-          alt={name}
-          style={{ width: 120, height: 120, objectFit: "cover", borderRadius: 12, background: "#24202d", marginTop: 8 }}
-        />
-      ) : null}
-      <div style={{ fontWeight: 600, marginTop: 8 }} data-testid="credits-purchase-item-name">
+      {review.item?.imageUrl ? <img src={review.item.imageUrl} alt={name} className={styles.thumbnail} /> : null}
+      <div className={styles.name} data-testid="credits-purchase-item-name">
         {name}
       </div>
       {review.item ? (
-        <span style={{ ...chip, textTransform: "capitalize" }}>{review.item.rarity}</span>
+        <span className={`${styles.chip} ${styles.rarity}`}>{review.item.rarity}</span>
       ) : (
-        <div style={{ ...subtle, fontSize: 12, wordBreak: "break-all" }} data-testid="credits-purchase-item-identifiers">
+        <div className={styles.identifiers} data-testid="credits-purchase-item-identifiers">
           {asset.kind === "collection_item" ? "Collection" : "Contract"} {asset.contractAddress} {"\u{b7}"}{" "}
           {asset.kind === "collection_item" ? "item" : "token"} {id}
         </div>
@@ -68,11 +49,11 @@ function Item({ review }: { review: CreditsReview }) {
 function Price({ pricing, note = true }: { pricing: CreditsPricing; note?: boolean }) {
   return (
     <>
-      <div style={{ fontSize: 28, fontWeight: 700 }} data-testid="credits-purchase-price" data-pricing={pricing.kind}>
+      <div className={styles.price} data-testid="credits-purchase-price" data-pricing={pricing.kind}>
         {pricing.credits.toString()} credits
       </div>
       {pricing.kind === "converted" && note ? (
-        <div style={{ ...subtle, fontSize: 13 }} data-testid="credits-purchase-price-note">
+        <div className={`${styles.text} ${styles.small}`} data-testid="credits-purchase-price-note">
           Priced at {formatEther(pricing.manaWei)} MANA {"\u{b7}"} charged in credits at the MANA/USD rate
         </div>
       ) : null}
@@ -104,16 +85,16 @@ function Details({ review }: { review: CreditsReview }) {
     ["Authorization expires", formatTimestamp(purchase.expiresAt)],
     ...(purchase.tradeExpiresAt !== null ? ([["Listing expires", formatTimestamp(purchase.tradeExpiresAt)]] as Array<[string, string]>) : []),
     ["Credit valid until", formatTimestamp(purchase.creditExpiresAt)],
-    ["Network", CHAIN_NAMES[review.chainId] ?? `chain ${review.chainId}`],
+    ["Network", chainName(review.chainId)],
   ];
   return (
-    <details style={{ textAlign: "left", marginTop: 16 }} data-testid="credits-purchase-details">
-      <summary style={{ ...subtle, fontSize: 13, cursor: "pointer" }}>Technical details</summary>
-      <dl style={{ margin: "8px 0 0", fontSize: 12 }}>
+    <details className={styles.details} data-testid="credits-purchase-details">
+      <summary className={styles.detailsSummary}>Technical details</summary>
+      <dl className={styles.detailsList}>
         {rows.map(([name, value]) => (
-          <div key={name} style={{ marginBottom: 6 }}>
-            <dt style={{ ...subtle, fontSize: 12 }}>{name}</dt>
-            <dd style={{ margin: 0, wordBreak: "break-all", color: "#fcfcfc" }}>{value}</dd>
+          <div key={name} className={styles.detailsRow}>
+            <dt className={styles.factLabel}>{name}</dt>
+            <dd className={styles.factValue}>{value}</dd>
           </div>
         ))}
       </dl>
@@ -132,14 +113,14 @@ function SignedCall({ review }: { review: CreditsReview }) {
     ["Function", `useCredits \u{2192} ${store ? "buy" : "accept"}`],
     ["Contract", `Decentraland Credits ${purchase.creditsManagerAddress}`],
     ["Settles through", `${store ? "Collection store" : "Marketplace"} ${purchase.settlementAddress}`],
-    ["Network", CHAIN_NAMES[review.chainId] ?? `chain ${review.chainId}`],
+    ["Network", chainName(review.chainId)],
   ];
   return (
-    <dl style={{ margin: "12px 0 0", fontSize: 12, textAlign: "left" }} data-testid="signed-call" aria-label="What you sign">
+    <dl className={`${styles.facts} ${styles.factsCall}`} data-testid="signed-call" aria-label="What you sign">
       {rows.map(([name, value]) => (
-        <div key={name} style={{ display: "flex", gap: 8, marginBottom: 3 }}>
-          <dt style={{ ...subtle, fontSize: 12, minWidth: 100 }}>{name}</dt>
-          <dd style={{ margin: 0, wordBreak: "break-all", color: "#fcfcfc" }}>{value}</dd>
+        <div key={name} className={styles.fact}>
+          <dt className={`${styles.factLabel} ${styles.factLabelCall}`}>{name}</dt>
+          <dd className={styles.factValue}>{value}</dd>
         </div>
       ))}
     </dl>
@@ -167,70 +148,49 @@ export function CreditsPurchaseCard(props: CreditsPurchaseCardProps) {
   const { review, isSigning } = props;
   const asksCallbackConsent = !isSigning && review.callbackAddresses.length > 0;
   return (
-    <div style={card}>
-      <h2 style={{ margin: "0 0 4px" }} data-testid="credits-purchase-title">
+    <div className={styles.card}>
+      <h2 className={styles.title} data-testid="credits-purchase-title">
         {isSigning ? "Confirming your purchase" : "Confirm your purchase"}
       </h2>
       <Item review={review} />
-      <p style={label}>Price</p>
+      <p className={`${styles.label} ${styles.priceLabel}`}>Price</p>
       <Price pricing={review.pricing} />
-      <p style={{ ...label, marginTop: 10 }}>Quantity 1</p>
-      <p style={{ ...subtle, fontSize: 13, margin: "8px 0 0" }} data-testid="credits-purchase-recipient">
-        Delivered to your account <span style={mono}>{review.purchase.recipient}</span>
+      <p className={`${styles.label} ${styles.priceLabel} ${styles.quantity}`}>Quantity 1</p>
+      <p className={`${styles.text} ${styles.small} ${styles.recipientLine}`} data-testid="credits-purchase-recipient">
+        Delivered to your account <span className={`${styles.chip} ${styles.chipWrap}`}>{review.purchase.recipient}</span>
       </p>
       <SignedCall review={review} />
       <Details review={review} />
 
-      <div style={codeBox}>
-        <div style={codeDigits}>{String(props.code).padStart(2, "0")}</div>
-        <div style={codeLabel}>Verification code</div>
-      </div>
-      <p style={{ ...subtle, fontSize: 14, marginTop: 0 }}>
-        Only continue if this code matches the one shown on your device. If it doesn't, close this tab {"\u{2014}"}{" "}
-        someone may be trying to trick you.
-      </p>
-      {props.mustValidate ? (
-        <label style={ackRow}>
-          <input
-            type="checkbox"
-            checked={props.acknowledged}
-            onChange={(event) => props.onAcknowledged(event.target.checked)}
-            style={{ marginTop: 3 }}
-          />
-          <span>I confirm the code above matches the one shown on my device.</span>
-        </label>
-      ) : null}
+      <VerificationCode code={props.code} />
+      {props.mustValidate ? <CodeAcknowledgment checked={props.acknowledged} onChange={props.onAcknowledged} /> : null}
       {asksCallbackConsent ? (
         <>
-          <div style={warningBox} role="alert" data-testid="callback-code-warning">
+          <div className={styles.warning} role="alert" data-testid="callback-code-warning">
             {CALLBACK_CODE_NOTICE}
           </div>
-          <label style={ackRow}>
-            <input
-              type="checkbox"
-              checked={props.callbackAcknowledged}
-              onChange={(event) => props.onCallbackAcknowledged(event.target.checked)}
-              style={{ marginTop: 3 }}
-            />
-            <span>I understand that code deployed after this review could change what this call does, and I accept this risk.</span>
-          </label>
+          <Acknowledgment
+            label="I understand that code deployed after this review could change what this call does, and I accept this risk."
+            checked={props.callbackAcknowledged}
+            onChange={props.onCallbackAcknowledged}
+          />
         </>
       ) : null}
-      {props.remaining ? <p style={{ ...subtle, fontSize: 13 }}>Expires in {props.remaining}</p> : null}
+      {props.remaining ? <p className={`${styles.text} ${styles.small}`}>Expires in {props.remaining}</p> : null}
       {props.error ? (
-        <p style={{ ...subtle, color: "#ff5c77", marginTop: 12 }} role="alert">
+        <p className={`${styles.text} ${styles.error}`} role="alert">
           {props.error}
         </p>
       ) : null}
-      <button style={button} onClick={props.onApprove} disabled={props.blocked}>
-        {isSigning ? "Processing authorization\u{2026}" : "Confirm purchase"}
-      </button>
-      <button style={denyButton} onClick={props.onDeny} disabled={isSigning}>
-        Cancel
-      </button>
-      <p style={brandFooter}>
-        This page approves a single request from a Decentraland app. Your wallet key never leaves your wallet.
-      </p>
+      <div className={styles.actions}>
+        <Button size="lg" onClick={props.onApprove} disabled={props.blocked}>
+          {isSigning ? "Processing authorization\u{2026}" : "Confirm purchase"}
+        </Button>
+        <Button variant="text" size="lg" onClick={props.onDeny} disabled={isSigning}>
+          Cancel
+        </Button>
+      </div>
+      <ApprovalFooter />
     </div>
   );
 }
@@ -262,15 +222,15 @@ export function CreditsPurchaseOutcome({
   const signed = outcome === "signed";
   const copy = signed ? SIGNED[delivery] : { title: "Purchase canceled", description: "Nothing was signed and no credits were spent." };
   return (
-    <div style={card}>
-      <h2 style={{ margin: "0 0 4px" }} data-testid="credits-purchase-outcome-title">
+    <div className={styles.card}>
+      <h2 className={styles.title} data-testid="credits-purchase-outcome-title">
         {copy.title}
       </h2>
-      <p style={subtle} data-testid="credits-purchase-outcome-description">
+      <p className={styles.text} data-testid="credits-purchase-outcome-description">
         {copy.description}
       </p>
       <Item review={review} />
-      <p style={label}>{signed ? "Authorized for" : "Would have cost"}</p>
+      <p className={`${styles.label} ${styles.priceLabel}`}>{signed ? "Authorized for" : "Would have cost"}</p>
       <Price pricing={review.pricing} note={false} />
     </div>
   );

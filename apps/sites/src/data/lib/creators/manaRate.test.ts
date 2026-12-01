@@ -2,7 +2,7 @@
 import './test/setup'
 import { describe, expect, it, vi } from 'vitest'
 import { ContractName, getContract } from './chain/contracts'
-import { fetchManaUsdRate, type ReadContract } from './manaRate'
+import { fetchManaUsdRate, manaUsdRoundVerdict, type ReadContract, type RoundData } from './manaRate'
 
 const CHAIN_ID = 80002
 const AGGREGATOR = '0x00000000000000000000000000000000000000dd'
@@ -53,5 +53,29 @@ describe('fetchManaUsdRate', () => {
 
   it('refuses an aggregator with more than 18 decimals', async () => {
     await expect(fetchManaUsdRate(CHAIN_ID, makeRead({}, 19), NOW)).rejects.toThrow(/decimals/)
+  })
+})
+
+describe('manaUsdRoundVerdict', () => {
+  const round = (overrides: Partial<Record<'roundId' | 'answer' | 'updatedAt' | 'answeredInRound', bigint>> = {}): RoundData => [
+    overrides.roundId ?? 10n,
+    overrides.answer ?? 30_000_000n,
+    0n,
+    overrides.updatedAt ?? BigInt(NOW / 1000 - 60),
+    overrides.answeredInRound ?? 10n
+  ]
+
+  it('says why a round can\'t be used', () => {
+    expect(manaUsdRoundVerdict(round(), NOW, 3_600)).toBe('fresh')
+    expect(manaUsdRoundVerdict(round({ answer: 0n }), NOW, 3_600)).toBe('not_positive')
+    expect(manaUsdRoundVerdict(round({ answeredInRound: 9n }), NOW, 3_600)).toBe('incomplete')
+    expect(manaUsdRoundVerdict(round({ updatedAt: 0n }), NOW, 3_600)).toBe('stale')
+    expect(manaUsdRoundVerdict(round({ updatedAt: BigInt(NOW / 1000 + 600) }), NOW, 3_600)).toBe('future')
+  })
+
+  it('holds each reader to its own staleness limit', () => {
+    const dayAndHalfHourOld = round({ updatedAt: BigInt(NOW / 1000 - 88_200) })
+    expect(manaUsdRoundVerdict(dayAndHalfHourOld, NOW, 86_400)).toBe('stale')
+    expect(manaUsdRoundVerdict(dayAndHalfHourOld, NOW, 90_000)).toBe('fresh')
   })
 })

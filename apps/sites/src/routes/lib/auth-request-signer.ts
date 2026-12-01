@@ -396,6 +396,25 @@ export function walletConnectChainFor(method: string, params: unknown[]): number
   return chainId !== null && WALLETCONNECT_CHAINS.has(chainId) ? chainId : null;
 }
 
+/**
+ * The chain a phone wallet's approval pairs on and is asked on, so the wallet's own check of the typed data's domain
+ * holds: a relayed call's MetaTransaction on the relay's chain; a credits purchase on the chain it was validated for,
+ * which its typed data names only in its domain's salt; any other signature as walletConnectChainFor reads it. Null for
+ * what a phone wallet can't sign from here (a plain transaction), or for a chain it isn't paired on.
+ */
+export function walletConnectApprovalChain(approval: {
+  method: string;
+  params: unknown[];
+  /** The relay's chain, for a relayed call. */
+  relayedChainId: number | null;
+  /** The chain a credits purchase was validated for. */
+  purchaseChainId: number | null;
+}): number | null {
+  if (approval.relayedChainId !== null) return approval.relayedChainId;
+  if (approval.purchaseChainId !== null) return approval.purchaseChainId;
+  return WALLETCONNECT_METHODS.has(approval.method) ? walletConnectChainFor(approval.method, approval.params) : null;
+}
+
 /** Whether the app asked for WalletConnect (`?loginMethod=`), in any of the spellings upstream accepts. */
 export function isWalletConnectMethod(loginMethod: string): boolean {
   return ["walletconnect", "wallet-connect", "wallet_connect"].includes(loginMethod.toLowerCase());

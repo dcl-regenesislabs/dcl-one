@@ -100,7 +100,7 @@ describe("ProfilePlacesScreen", () => {
         expect(await screen.findByText("2 places")).toBeTruthy();
         const card = screen.getByRole("link", { name: "ABC Clubhouse" });
         expect(card.getAttribute("href")).toBe("/places/p1");
-        expect(screen.getByRole("link", { name: "Medieval Plaza" }).getAttribute("href")).toBe("/places/abcdcl.dcl.eth");
+        expect(screen.getByRole("link", { name: "Medieval Plaza" }).getAttribute("href")).toBe("/places/world/abcdcl.dcl.eth");
         expect(screen.getAllByRole("link", { name: "Alice" })[0]?.getAttribute("href")).toBe(`/profile/${A}`);
         expect(screen.getByText("-31,-27")).toBeTruthy();
         expect(screen.getByText("abcdcl.dcl.eth")).toBeTruthy();

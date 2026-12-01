@@ -1,4 +1,4 @@
-import { useLocation, useNavigate, useNavigation } from "react-router";
+import { redirect, useLocation, useNavigate, useNavigation } from "react-router";
 import { useEffect, useState } from "react";
 
 import { Button, PlaceDetail } from "@dcl/one-ui";
@@ -34,8 +34,14 @@ export function meta({ loaderData, matches, params }: Route.MetaArgs) {
   return placeDetailMeta(loaderData, publicBase(matches), sectionCard(PLACES_SECTION), `/places/${encodeURIComponent(params.id)}`);
 }
 
+/** Every place id is a UUID; anything else under `/places/` is a World's name, which cards used to link here. */
+const PLACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function loader({ request, params, context }: Route.LoaderArgs) {
   const { id } = params;
+  if (!PLACE_ID.test(id)) {
+    return redirect(`/places/world/${encodeURIComponent(id.toLowerCase())}${new URL(request.url).search}`, 301);
+  }
   return loadPlaceDetail(request, context, (signal) => loadPlace(id, { signal }), { path: `/places/${encodeURIComponent(id)}`, id });
 }
 

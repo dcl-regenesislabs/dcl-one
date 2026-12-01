@@ -1,5 +1,5 @@
 // The detail page's hand-off to a purchase. Upstream opened its BuyModal from the page; the purchase
-// flows (approvals, signatures, relay, progress) are ui3/src/shop/purchase's, so this is a seam: the
+// flows (approvals, signatures, relay, progress) are supplied by the host: the
 // page says WHAT to buy (the server offer the buyer saw and the method they chose) and the installed
 // launcher runs it. Without one, the purchase goes through the cart, whose checkout partitions,
 // revalidates and settles it (cart/), which is the same path a multi-item basket takes.

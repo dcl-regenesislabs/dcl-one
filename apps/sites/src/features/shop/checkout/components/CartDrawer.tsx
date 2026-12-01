@@ -3,17 +3,15 @@
 // success banner, and (b) when the cart icon in the subnav is clicked (no banner). It never starts a
 // charge: its primary CTA goes to the cart, where the buyer sees what they are buying first.
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { ShopCartDrawer, type ShopCartDrawerLine } from "@dcl/one-ui";
+import { ShopCartDrawer, ShopCatalogueCreditsAmount, ShopGlyph, type ShopCartDrawerLine } from "@dcl/one-ui";
 import { Link, useLocation } from "react-router";
 
 import { shopCartDrawer, type CartDrawerStore } from "@shop/cart/drawer";
 import { shopCart, useCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { type CartStore } from "@shop/cart/store";
-import { DetailCreator } from "../../detail/components/DetailBadges";
-import CategoryFlap from "../../discovery/components/CategoryFlap";
-import { CreditsAmount } from "../../discovery/components/PriceTag";
-import { categoryIcon } from "../../discovery/lib/itemIcons";
-import Icon from "../../discovery/components/Icon";
+import { DetailCreator } from "@ui/shop/detail/components/DetailBadges";
+import CategoryFlap from "@ui/shop/discovery/components/CategoryFlap";
+import { categoryIcon } from "@ui/shop/discovery/lib/itemIcons";
 import { creditsCeil } from "@shop/model/money";
 import { offerQuote, type CartLine } from "@shop/model/purchase";
 import { SHOP_BASE } from "@shop/route-aliases";
@@ -85,13 +83,13 @@ export default function CartDrawer({ cart = shopCart, drawer = shopCartDrawer }:
       justAdded={justAdded}
       getContents={getContents}
       credits={(amount, className, coinClassName, testId) => (
-        <CreditsAmount credits={amount} className={className} coinClassName={coinClassName} testId={testId} />
+        <ShopCatalogueCreditsAmount credits={amount} className={className} coinClassName={coinClassName} testId={testId} />
       )}
       cartHref={`${SHOP_BASE}/cart`}
       itemsHref={`${SHOP_BASE}/items`}
       onCartPage={pathname === `${SHOP_BASE}/cart`}
       Link={Link}
-      icons={{ close: <Icon name="close" size={18} />, remove: <Icon name="trash" size={24} /> }}
+      icons={{ close: <ShopGlyph name="close" size={18} />, remove: <ShopGlyph name="trash" size={24} /> }}
       emptyArt={cartEmptyIllustration}
       close={() => drawer.close()}
     />

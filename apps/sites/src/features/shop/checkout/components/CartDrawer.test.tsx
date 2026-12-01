@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+import "../../test-setup";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, createRoutesStub, useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";

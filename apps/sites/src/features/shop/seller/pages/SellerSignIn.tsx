@@ -3,6 +3,8 @@
 //       marketplace@3bf3662f:webapp/src/components/SignInPage (decentraland-dapps SignInPage over decentraland-ui
 //       SignIn: "Get Started", the star wallet, the Connect button)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
+import accessibility from "@/features/shop/ShopAccessibility.module.css";
+
 import { StarWalletIcon } from "@dcl/one-ui";
 import { useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
 import signInIllustration from "./assets/signin-empty.svg?url";
@@ -12,7 +14,7 @@ export function ShopSignInPanel({ page, title, body, testId = "shop-signin-gate"
   const { host } = useShopWallet();
   return (
     <div className="seller-page">
-      <h1 className="u-sr-only">{page}</h1>
+      <h1 className={accessibility.visuallyHidden}>{page}</h1>
       <div className="seller-empty-centered">
         <div className="seller-empty" data-fill="true" data-testid={testId}>
           <img className="seller-empty__art" src={signInIllustration} alt="" aria-hidden="true" />

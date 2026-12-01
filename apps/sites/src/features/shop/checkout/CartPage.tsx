@@ -2,6 +2,8 @@
 //       "Cart: N Items" + Fitting Room, the Purchase Summary card, the "Goes with your cart" / "You might also
 //       like" rails); supersedes v2 ui3/src/marketplace/pages/MkCheckout.tsx and the cart/checkout pages of
 //       sites (marketplace.cart.tsx, marketplace.checkout.tsx)
+import accessibility from "@/features/shop/ShopAccessibility.module.css";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
@@ -218,7 +220,7 @@ function CartScreen() {
         <div className="shop-cart__band">
           <CartCrumbs onBack={goBack} />
           <div className="shop-cart__inner">
-            <h1 id="shop-cart-title" className="u-sr-only">
+            <h1 id="shop-cart-title" className={accessibility.visuallyHidden}>
               Cart
             </h1>
             <div className="shop-cart__empty" data-testid="cart-empty">

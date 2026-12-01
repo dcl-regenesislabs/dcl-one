@@ -21,7 +21,7 @@
   --lt-gray-hover: rgba(115, 110, 125, 0.4);
   --lt-header-height: 420px;
   color: var(--lt-text);
-  font-family: Inter, var(--font-sans, system-ui), sans-serif;
+  font-family: Inter, Inter, system-ui, sans-serif, sans-serif;
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;

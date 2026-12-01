@@ -1,17 +1,17 @@
 .shop-names {
   display: grid;
-  gap: var(--s-6);
+  gap: var(--dcl-space-32);
   width: 100%;
   max-width: 1440px;
   box-sizing: border-box;
   margin: 0 auto;
   padding: var(--ui-page-pad, 24px);
-  color: var(--text);
+  color: var(--dcl-neutrals-snow);
 }
 .shop-names-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--s-3);
+  gap: var(--dcl-space-12);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -33,48 +33,48 @@
 .shop-names-browse__toolbar select {
   min-height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-1);
-  color: var(--text);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  background: rgba(255,255,255,.04);
+  color: var(--dcl-neutrals-snow);
   font: inherit;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-names-browse__toolbar option {
-  background: var(--panel);
-  color: var(--text);
+  background: var(--dcl-neutrals-shadow);
+  color: var(--dcl-neutrals-snow);
 }
 
 .shop-namebuy {
   display: grid;
-  gap: var(--s-4);
-  color: var(--text);
+  gap: var(--dcl-space-16);
+  color: var(--dcl-neutrals-snow);
 }
 .shop-namebuy p {
   margin: 0;
-  color: var(--ink-85);
-  font-size: var(--fs-14);
-  line-height: var(--lh-ui);
+  color: rgba(255,255,255,.85);
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 1.45;
 }
 .shop-namebuy__balance {
-  color: var(--ink-6);
-  font-size: var(--fs-13);
+  color: var(--dcl-transparencies-white-60);
+  font-size: 13px;
 }
 .shop-namebuy__row {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 12px;
-  border-radius: var(--r-control);
-  background: var(--fill-2);
+  border-radius: 10px;
+  background: rgba(255,255,255,.06);
 }
 .shop-namebuy__thumb {
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: var(--r-control);
-  background: var(--purple);
+  border-radius: 10px;
+  background: #982de2;
   font-weight: 700;
 }
 .shop-namebuy__meta {
@@ -87,8 +87,8 @@
   text-overflow: ellipsis;
 }
 .shop-namebuy__meta span {
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
 }
 .shop-namebuy__options {
   display: grid;
@@ -99,8 +99,8 @@
 }
 .shop-namebuy__options legend {
   margin-bottom: 6px;
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -110,38 +110,38 @@
   gap: 4px 10px;
   align-items: start;
   padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
   cursor: pointer;
 }
 .shop-namebuy__option:has(input:checked) {
-  border-color: var(--brand);
-  background: var(--fill-2);
+  border-color: var(--dcl-brand-ruby);
+  background: rgba(255,255,255,.06);
 }
 .shop-namebuy__option small {
   grid-column: 2 / -1;
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
 }
 .shop-namebuy__option small[data-tone="warn"] {
-  color: var(--warning);
+  color: var(--dcl-feedback-warning);
 }
 .shop-namebuy__reenter {
   display: flex;
   align-items: baseline;
   gap: 2px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-1);
-  font-size: var(--fs-16);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  background: rgba(255,255,255,.04);
+  font-size: var(--dcl-font-size-body-md);
 }
 .shop-namebuy__reenter input {
   flex: 1 1 auto;
   min-width: 0;
   border: 0;
   background: transparent;
-  color: var(--text);
+  color: var(--dcl-neutrals-snow);
   font: inherit;
   outline: none;
 }
@@ -157,17 +157,17 @@
   display: grid;
   gap: 2px;
   padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
   cursor: pointer;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-namebuy__packs label:has(input:checked) {
-  border-color: var(--brand);
+  border-color: var(--dcl-brand-ruby);
 }
 .shop-namebuy__packs em {
-  color: var(--success);
-  font-size: var(--fs-11);
+  color: var(--dcl-feedback-success);
+  font-size: 11px;
   font-style: normal;
 }
 .shop-namebuy__progress {
@@ -184,25 +184,25 @@
   align-items: center;
   gap: 6px 8px;
   margin: 0;
-  font-size: var(--fs-13);
-  color: var(--ink-6);
+  font-size: 13px;
+  color: var(--dcl-transparencies-white-60);
 }
 .shop-names-browse__price input {
   width: 96px;
   min-height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-1);
-  color: var(--text);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  background: rgba(255,255,255,.04);
+  color: var(--dcl-neutrals-snow);
   font: inherit;
 }
 .shop-names-browse__price input[aria-invalid="true"] {
-  border-color: var(--error);
+  border-color: var(--dcl-feedback-error);
 }
 .shop-names-browse__price-error {
   flex-basis: 100%;
   margin: 0;
   font-weight: 600;
-  color: var(--error);
+  color: var(--dcl-feedback-error);
 }

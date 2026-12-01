@@ -5,6 +5,8 @@
 // the listing-import restriction). Items import one at a time, each telling which wallet prompt or wait
 // it is in; a failure after the old listing came down says the item is now unlisted.
 
+import accessibility from "@/features/shop/ShopAccessibility.module.css";
+
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
@@ -113,7 +115,7 @@ export function ImportListingsView({ creations, owned }: { creations: ImportItem
                     <span className="mk-row__sub">({wei === null ? "?" : <ManaAmount wei={wei} />})</span>
                   </label>
                   <label className="mk-field">
-                    <span className="u-sr-only">Price in Credits for {c.name}</span>
+                    <span className={accessibility.visuallyHidden}>Price in Credits for {c.name}</span>
                     <input inputMode="numeric" value={prices[c.oldTradeId] ?? ""} onChange={(e) => setPrices((p) => ({ ...p, [c.oldTradeId]: e.target.value }))} disabled={running || outcome?.state === "done"} placeholder="Credits" />
                   </label>
                   <span className="mk-row__sub" role={outcome?.state === "failed" ? "alert" : "status"}>

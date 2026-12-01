@@ -4,6 +4,8 @@
 //       webapp/src/modules/translation/locales/en.json (list_page.*)
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
+import accessibility from "@/features/shop/ShopAccessibility.module.css";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -40,7 +42,7 @@ function Panel({ icon, title, subtitle, children, testId }: { icon: string; titl
 function Loading() {
   return (
     <div className="shop-fav__grid" aria-busy data-testid="favorites-loading">
-      <span className="u-sr-only" role="status">
+      <span className={accessibility.visuallyHidden} role="status">
         Loading the list…
       </span>
       <ShopSkeletonCards count={8} />

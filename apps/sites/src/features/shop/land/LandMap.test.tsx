@@ -211,7 +211,7 @@ describe("LandMap over the atlas image", () => {
     const mark = () => window.getComputedStyle(container.querySelector('[role="region"]')!).getPropertyValue("--_sale").replace(/\s+/g, "");
     expect(mark()).toBe("rgba(0,211,255,0.85)");
     rerender(<LandMap tiles={null} surface="tiles" />);
-    expect(mark()).toBe("var(--text)");
+    expect(mark()).toBe("var(--dcl-neutrals-snow)");
   });
 
   it("has the legend of the image: no district row", () => {

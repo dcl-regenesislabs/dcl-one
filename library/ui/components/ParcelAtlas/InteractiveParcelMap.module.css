@@ -7,12 +7,12 @@
    whole parcel when the parcel is too small for an outline. The text colour has a contrast of more
    than 3:1 on LAND that is taken and on the panel in both themes. */
 .root {
-  --_unowned: var(--fill-1);
-  --_taken: color-mix(in srgb, var(--text) 18%, var(--panel));
-  --_road: var(--ink-45);
-  --_plaza: color-mix(in srgb, var(--success) 70%, var(--panel));
-  --_district: color-mix(in srgb, var(--purple) 55%, var(--panel));
-  --_sale: var(--text);
+  --_unowned: rgba(255,255,255,.04);
+  --_taken: color-mix(in srgb, var(--dcl-neutrals-snow) 18%, var(--dcl-neutrals-shadow));
+  --_road: rgba(255,255,255,.5);
+  --_plaza: color-mix(in srgb, var(--dcl-feedback-success) 70%, var(--dcl-neutrals-shadow));
+  --_district: color-mix(in srgb, #982de2 55%, var(--dcl-neutrals-shadow));
+  --_sale: var(--dcl-neutrals-snow);
 }
 
 /* The map over the atlas image. The image has its own colours, so the canvas paints only the LAND on
@@ -63,8 +63,8 @@
   position: relative;
   overflow: hidden;
   min-height: 320px;
-  border-radius: var(--r-card);
-  background: var(--panel, #161518);
+  border-radius: 14px;
+  background: var(--dcl-neutrals-shadow);
   touch-action: none;
   user-select: none;
   cursor: grab;
@@ -99,10 +99,10 @@
 :global(.shop-landmap__legend) > button {
   min-width: 36px;
   min-height: 36px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--panel-2, #242129);
-  color: var(--text);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  background: #242129;
+  color: var(--dcl-neutrals-snow);
   font: inherit;
   cursor: pointer;
 }
@@ -116,7 +116,7 @@
   bottom: 12px;
   display: grid;
   gap: 6px;
-  font-size: var(--fs-12);
+  font-size: var(--dcl-font-size-body-xs);
 }
 :global(.shop-landmap__legend) > button {
   padding: 0 12px;
@@ -127,9 +127,9 @@
   list-style: none;
   display: grid;
   gap: 6px;
-  border-radius: var(--r-control);
-  background: var(--panel-2, #242129);
-  color: var(--text);
+  border-radius: 10px;
+  background: #242129;
+  color: var(--dcl-neutrals-snow);
 }
 :global(.shop-landmap__swatch) {
   display: inline-block;
@@ -158,10 +158,10 @@
   display: grid;
   gap: 8px;
   padding: 12px;
-  border-radius: var(--r-control);
-  background: var(--panel-2, #242129);
-  box-shadow: var(--shadow-panel);
-  font-size: var(--fs-12);
+  border-radius: 10px;
+  background: #242129;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font-size: var(--dcl-font-size-body-xs);
   pointer-events: none;
 }
 :global(.shop-landmap__popuphead) {
@@ -172,10 +172,10 @@
 :global(.shop-landmap__popuprow) {
   display: grid;
   gap: 2px;
-  color: var(--ink-6);
+  color: var(--dcl-transparencies-white-60);
 }
 :global(.shop-landmap__popuprow) > span:last-child {
-  color: var(--text);
+  color: var(--dcl-neutrals-snow);
 }
 :global(.shop-landmap__prices) {
   display: flex;
@@ -183,6 +183,6 @@
   gap: 8px;
 }
 :global(.shop-landmap__coords) {
-  color: var(--ink-6);
+  color: var(--dcl-transparencies-white-60);
   font-variant-numeric: tabular-nums;
 }

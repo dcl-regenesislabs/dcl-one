@@ -1,5 +1,5 @@
 /* The LAND screens of the Shop: the map, the browse, the manage and rent pages and their dialogs.
-   Tokens from atoms/primitives.css; nothing here prints a credit price. */
+   The styles here do not display a credit price. */
 
 .shop-land-mana {
   display: inline-flex;
@@ -9,33 +9,33 @@
   white-space: nowrap;
 }
 .shop-land-mana__suffix {
-  color: var(--ink-6);
+  color: var(--dcl-transparencies-white-60);
 }
 
 .shop-land-page {
   display: grid;
-  gap: var(--s-5);
+  gap: var(--dcl-space-24);
   max-width: 1280px;
   margin: 0 auto;
-  padding: var(--s-5) var(--s-4) var(--s-8);
-  color: var(--text);
+  padding: var(--dcl-space-24) var(--dcl-space-16) var(--dcl-space-48);
+  color: var(--dcl-neutrals-snow);
 }
 .shop-land-page h1 {
   margin: 0;
-  font-size: var(--fs-28);
-  line-height: var(--lh-tight);
+  font-size: 28px;
+  line-height: 1.15;
 }
 .shop-land-page__head {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
-  gap: var(--s-3);
+  gap: var(--dcl-space-12);
 }
 .shop-land-page__sub {
   margin: 4px 0 0;
-  color: var(--ink-6);
-  font-size: var(--fs-14);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-sm);
 }
 .shop-land-note {
   display: flex;
@@ -43,16 +43,16 @@
   align-items: center;
   gap: 8px 12px;
   padding: 10px 14px;
-  border-radius: var(--r-control);
-  background: var(--fill-2);
-  color: var(--ink-85);
-  font-size: var(--fs-13);
+  border-radius: 10px;
+  background: rgba(255,255,255,.06);
+  color: rgba(255,255,255,.85);
+  font-size: 13px;
 }
 .shop-land-note--warn {
-  border-left: 3px solid var(--warning);
+  border-left: 3px solid var(--dcl-feedback-warning);
 }
 .shop-land-note--error {
-  border-left: 3px solid var(--error);
+  border-left: 3px solid var(--dcl-feedback-error);
 }
 .shop-land-note p {
   margin: 0;
@@ -60,8 +60,8 @@
 }
 .shop-land-back {
   justify-self: start;
-  color: var(--ink-85);
-  font-size: var(--fs-13);
+  color: rgba(255,255,255,.85);
+  font-size: 13px;
   text-decoration: none;
 }
 .shop-land-back:hover {
@@ -72,40 +72,40 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-2) var(--s-3);
+  gap: var(--dcl-space-8) var(--dcl-space-12);
 }
 .shop-lands__segmented {
   display: inline-flex;
   padding: 3px;
-  border-radius: var(--r-pill);
-  background: var(--fill-2);
+  border-radius: 999px;
+  background: rgba(255,255,255,.06);
 }
 .shop-lands__segmented button {
   min-height: 32px;
   padding: 0 14px;
   border: 0;
-  border-radius: var(--r-pill);
+  border-radius: 999px;
   background: transparent;
-  color: var(--ink-85);
+  color: rgba(255,255,255,.85);
   font: inherit;
-  font-size: var(--fs-13);
+  font-size: 13px;
   cursor: pointer;
 }
 .shop-lands__segmented button[aria-pressed="true"] {
-  background: var(--fill-5);
-  color: var(--text);
+  background: rgba(255,255,255,.12);
+  color: var(--dcl-neutrals-snow);
   font-weight: 600;
 }
 .shop-lands__body {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
-  gap: var(--s-5);
+  gap: var(--dcl-space-24);
   align-items: start;
 }
 .shop-lands__filters {
   display: grid;
-  gap: var(--s-4);
-  font-size: var(--fs-13);
+  gap: var(--dcl-space-16);
+  font-size: 13px;
 }
 .shop-lands__filters fieldset {
   display: grid;
@@ -116,8 +116,8 @@
 }
 .shop-lands__filters legend {
   margin-bottom: 6px;
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -140,12 +140,12 @@
   width: 100%;
   box-sizing: border-box;
   padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
-  background: var(--fill-1);
-  color: var(--text);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
+  background: rgba(255,255,255,.04);
+  color: var(--dcl-neutrals-snow);
   font: inherit;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-lands__toolbar input[type="search"] {
   width: min(320px, 100%);
@@ -154,21 +154,21 @@
   width: auto;
 }
 .shop-lands__toolbar option {
-  background: var(--panel);
-  color: var(--text);
+  background: var(--dcl-neutrals-shadow);
+  color: var(--dcl-neutrals-snow);
 }
 .shop-lands__map {
   height: min(70vh, 640px);
 }
 .shop-lands__count {
   margin: 0;
-  color: var(--ink-6);
-  font-size: var(--fs-13);
+  color: var(--dcl-transparencies-white-60);
+  font-size: 13px;
 }
 .shop-lands__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--s-3);
+  gap: var(--dcl-space-12);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -176,31 +176,31 @@
 .shop-lands__pager {
   display: flex;
   justify-content: center;
-  gap: var(--s-2);
-  margin-top: var(--s-4);
+  gap: var(--dcl-space-8);
+  margin-top: var(--dcl-space-16);
 }
 .shop-land-card {
   display: grid;
   gap: 8px;
   height: 100%;
   padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--fill-1);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 14px;
+  background: rgba(255,255,255,.04);
   color: inherit;
   text-decoration: none;
-  transition: background var(--dur-fast) var(--ease-out);
+  transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .shop-land-card:hover,
 .shop-land-card:focus-visible {
-  background: var(--fill-3);
+  background: rgba(255,255,255,.08);
 }
 .shop-land-card__thumb {
   position: relative;
   aspect-ratio: 4 / 3;
   overflow: hidden;
-  border-radius: var(--r-control);
-  background: var(--panel-2, #242129);
+  border-radius: 10px;
+  background: #242129;
 }
 .shop-land-card__thumb img {
   width: 100%;
@@ -213,15 +213,15 @@
   left: 8px;
   top: 8px;
   padding: 2px 8px;
-  border-radius: var(--r-pill);
+  border-radius: 999px;
   background: rgba(0, 0, 0, 0.6);
-  font-size: var(--fs-11);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 .shop-land-card__name {
   margin: 0;
   overflow: hidden;
-  font-size: var(--fs-14);
+  font-size: var(--dcl-font-size-body-sm);
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -229,16 +229,16 @@
 .shop-land-card__prices {
   display: grid;
   gap: 2px;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-land-card__label {
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
 }
 .shop-land-skeleton {
   min-height: 230px;
-  border-radius: var(--r-card);
-  background: linear-gradient(90deg, var(--fill-1), var(--fill-3), var(--fill-1));
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.08), rgba(255,255,255,.04));
   background-size: 200% 100%;
   animation: shop-land-shimmer 1.4s linear infinite;
 }
@@ -252,29 +252,29 @@
 .shop-land-detail {
   display: grid;
   grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
-  gap: var(--s-6);
+  gap: var(--dcl-space-32);
   align-items: start;
 }
 .shop-land-detail__aside,
 .shop-land-detail__main {
   display: grid;
-  gap: var(--s-4);
+  gap: var(--dcl-space-16);
 }
 .shop-land-detail__map {
   height: 260px;
 }
 .shop-land-box {
   display: grid;
-  gap: var(--s-3);
-  padding: var(--s-4);
-  border: 1px solid var(--line);
-  border-radius: var(--r-card);
-  background: var(--fill-1);
+  gap: var(--dcl-space-12);
+  padding: var(--dcl-space-16);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 14px;
+  background: rgba(255,255,255,.04);
 }
 .shop-land-box h2,
 .shop-land-box h3 {
   margin: 0;
-  font-size: var(--fs-16);
+  font-size: var(--dcl-font-size-body-md);
 }
 .shop-land-box__head {
   display: flex;
@@ -286,17 +286,17 @@
 .shop-land-box__cols {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-3) var(--s-6);
+  gap: var(--dcl-space-12) var(--dcl-space-32);
 }
 .shop-land-box__col {
   display: grid;
   gap: 4px;
-  font-size: var(--fs-14);
+  font-size: var(--dcl-font-size-body-sm);
 }
 .shop-land-box__col > span:first-child,
 .shop-land-dl dt {
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
 }
 .shop-land-dl {
   display: grid;
@@ -324,13 +324,13 @@
   display: grid;
   gap: 2px;
   padding: 8px 12px;
-  border-radius: var(--r-control);
-  background: var(--fill-2);
-  font-size: var(--fs-13);
+  border-radius: 10px;
+  background: rgba(255,255,255,.06);
+  font-size: 13px;
 }
 .shop-land-highlights li span {
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
 }
 .shop-land-actions {
   display: flex;
@@ -350,17 +350,17 @@
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 10px;
   cursor: pointer;
 }
 .shop-land-periods label:has(input:checked) {
-  border-color: var(--brand);
-  background: var(--fill-2);
+  border-color: var(--dcl-brand-ruby);
+  background: rgba(255,255,255,.06);
 }
 .shop-land-periods small {
   display: block;
-  color: var(--ink-6);
+  color: var(--dcl-transparencies-white-60);
 }
 .shop-land-steps {
   display: grid;
@@ -368,22 +368,22 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-land-steps li[aria-current="step"] {
   font-weight: 600;
 }
 .shop-land-steps li[data-done="true"] {
-  color: var(--ink-6);
+  color: var(--dcl-transparencies-white-60);
 }
 .shop-land-form {
   display: grid;
-  gap: var(--s-3);
+  gap: var(--dcl-space-12);
 }
 .shop-land-form > label {
   display: grid;
   gap: 6px;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-land-form .shop-land-check {
   display: flex;
@@ -391,10 +391,10 @@
   gap: 8px;
 }
 .shop-land-form small {
-  color: var(--ink-6);
+  color: var(--dcl-transparencies-white-60);
 }
 .shop-land-form small[role="alert"] {
-  color: var(--error);
+  color: var(--dcl-feedback-error);
 }
 .shop-land-dialog .shop-land-form small[role="alert"] {
   color: var(--dcl-feedback-error-subtle);
@@ -409,14 +409,14 @@
 .shop-land-modal {
   text-align: start;
   display: grid;
-  gap: var(--s-4);
-  color: var(--text);
+  gap: var(--dcl-space-16);
+  color: var(--dcl-neutrals-snow);
 }
 .shop-land-modal p {
   margin: 0;
-  color: var(--ink-85);
-  font-size: var(--fs-14);
-  line-height: var(--lh-ui);
+  color: rgba(255,255,255,.85);
+  font-size: var(--dcl-font-size-body-sm);
+  line-height: 1.45;
 }
 .shop-land-cta-list {
   display: grid;
@@ -429,14 +429,14 @@
   display: grid;
   gap: 2px;
   padding: 12px;
-  border-radius: var(--r-control);
-  background: var(--fill-2);
+  border-radius: 10px;
+  background: rgba(255,255,255,.06);
   color: inherit;
   text-decoration: none;
 }
 .shop-land-cta-list a span {
-  color: var(--ink-6);
-  font-size: var(--fs-12);
+  color: var(--dcl-transparencies-white-60);
+  font-size: var(--dcl-font-size-body-xs);
 }
 
 @media (max-width: 860px) {
@@ -449,15 +449,15 @@
 .shop-land-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--fs-13);
+  font-size: 13px;
 }
 .shop-land-table th,
 .shop-land-table td {
   padding: 8px 6px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid rgba(255,255,255,.08);
   text-align: left;
 }
 .shop-land-table th {
-  color: var(--ink-6);
+  color: var(--dcl-transparencies-white-60);
   font-weight: 500;
 }

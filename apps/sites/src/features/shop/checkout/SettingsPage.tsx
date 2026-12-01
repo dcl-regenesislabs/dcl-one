@@ -8,6 +8,8 @@
 //       shop@2d3bf62:app/src/App.tsx MarketplaceSettingsRedirect (/authorizations sends here);
 //       shop@94584a5c:app/src/lib/authorizations.ts.
 //       Marketplace UI: Apache-2.0, Copyright 2020 Metaverse Holdings Ltd. /shop/authorizations aliases here.
+import accessibility from "@/features/shop/ShopAccessibility.module.css";
+
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -156,7 +158,7 @@ function Authorization({ grant, account, canChange }: { grant: Grant; account: s
           />
         )}
         <span className="shop-settings-auth__label">{grant.tokenName}</span>
-        <span className="u-sr-only" role="status">
+        <span className={accessibility.visuallyHidden} role="status">
           {status.isLoading ? "Checking" : status.isError ? "Unknown" : busy ? "Confirm in your wallet" : granted ? "Authorized" : "Not authorized"}
         </span>
       </div>
@@ -309,7 +311,7 @@ function SettingsScreen() {
 
   return (
     <main className="shop-settings" aria-labelledby="shop-settings-title">
-      <h1 id="shop-settings-title" className="u-sr-only">
+      <h1 id="shop-settings-title" className={accessibility.visuallyHidden}>
         Settings
       </h1>
       <div className="shop-settings__row">

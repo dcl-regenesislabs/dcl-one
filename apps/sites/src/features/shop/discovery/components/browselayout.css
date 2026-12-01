@@ -24,8 +24,8 @@
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  border-radius: var(--r-control, 10px);
-  border: 1px solid var(--error, #fb3b3b);
+  border-radius: 10px;
+  border: 1px solid var(--dcl-feedback-error);
 }
 .shop-page__error p {
   margin: 0;

@@ -73,9 +73,6 @@
   --ui-title-weight: 600;
   --ui-title-tracking: 0;
   --ui-page-pad: var(--shop-gutter);
-  --font-sans: var(--shop-sans);
-  --brand: #ff2d55;
-  --on-brand: #fcfcfc;
   --site-header-h: var(--native-site-header-h, var(--shop-nav-h));
   --site-nav-bg: transparent;
   --site-nav-line: transparent;
@@ -131,8 +128,7 @@
   --site-nav-bg: rgba(22, 21, 24, 0.4);
   --site-nav-line: transparent;
   --site-nav-pad: 54px;
-  --font-sans: Inter, system-ui, sans-serif;
-  font-family: var(--font-sans);
+  font-family: Inter, system-ui, sans-serif;
 }
 body[data-shop-scrolled] [data-site-layout]:has(.shop-chrome) [data-site-layout-navigation] { --site-nav-bg: rgba(22, 21, 24, 0.8); }
 [data-site-layout]:has(.shop-chrome) .dtb {

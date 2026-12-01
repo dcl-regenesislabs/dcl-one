@@ -5,6 +5,8 @@
 //       webapp/src/modules/bid/sagas.ts (ACCEPT_BID, CANCEL_BID); catalyrst-v2 ui3/src/marketplace/workflows/MkAcceptBidWizardView.tsx
 // Copyright 2020 Metaverse Holdings Ltd. (marketplace), Apache-2.0.
 
+import accessibility from "@/features/shop/ShopAccessibility.module.css";
+
 import { ShopManaMark } from "@dcl/one-ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatEther } from "viem";
@@ -205,7 +207,7 @@ export function AcceptBidView({ token }: { token: TokenRecord }) {
               Offers
             </h2>
             <label className="shop-bids__sort">
-              <span className="u-sr-only">Sort offers by</span>
+              <span className={accessibility.visuallyHidden}>Sort offers by</span>
               <select id={sortId} value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)}>
                 {SORT_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>

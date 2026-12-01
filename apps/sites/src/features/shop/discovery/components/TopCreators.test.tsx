@@ -1,10 +1,12 @@
+// @vitest-environment jsdom
+import "../../test-setup";
 // The top creators' names: taken from the ranking when it carries their profiles, and asked of
 // /lambdas/profiles only for the creators it does not.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { setShopClient } from "../../api/host";
-import { catalogClient } from "../fixtures";
+import { setShopClient } from "@shop/api/document-client";
+import { catalogClient } from "@ui/shop/discovery/fixtures";
 import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import { loadTopCreators } from "./TopCreators";
 

@@ -26,9 +26,9 @@ import { cartInputFor } from "@ui/shop/discovery/components/AssetCard";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { DetailCollection, DetailCreator } from "@ui/shop/detail/components/DetailBadges";
 
-import Rail from "@ui/shop/discovery/components/Rail";
+import Rail from "@/features/shop/discovery/components/Rail";
 import SaleTag from "@ui/shop/discovery/components/SaleTag";
-import SuggestedForYouRow, { RAIL_SIZE as SUGGESTED_RAIL_SIZE, useSuggestedForYou } from "@ui/shop/discovery/components/SuggestedForYouRow";
+import SuggestedForYouRow, { RAIL_SIZE as SUGGESTED_RAIL_SIZE, useSuggestedForYou } from "@/features/shop/discovery/components/SuggestedForYouRow";
 import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 import { indexUnavailable } from "@shop/discovery/freshness";
 import { useSaleActive } from "@dcl/one-ui/apps/shop/useShopProfiles";
@@ -39,7 +39,7 @@ import { categoryHref, rarityHref, smartHref } from "@shop/discovery/lib/chip-li
 import { categoryIcon, genderIcon } from "@ui/shop/discovery/lib/itemIcons";
 import { isListingForSale } from "@shop/discovery/lib/pricing";
 import { MAX_SUPPLY, rarityCardPalette, rarityDescription, rarityGlowCoreRgb, rarityGlowRgb, rarityLabel } from "@shop/discovery/lib/rarity";
-import { recordViewed } from "@ui/shop/discovery/lib/recently-viewed";
+import { recordViewed } from "@/features/shop/discovery/lib/recently-viewed";
 import { itemRoute, routeSegment, tokenRoute } from "@shop/discovery/lib/routes";
 import { saleDiscountPct, saleUnitsHint } from "@shop/discovery/lib/sale";
 import { mergeSuggestions, SUGGESTIONS_TARGET } from "@shop/discovery/lib/suggestions";

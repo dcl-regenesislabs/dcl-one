@@ -9,20 +9,20 @@ import { useEffect, useMemo } from "react";
 import { Link } from "react-router";
 
 import { useCart, useShopWallet } from "@dcl/one-ui/apps/shop/wallet-account";
-import { useMarketplace } from "../../market/access";
+import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { fetchCatalogByIds, fetchSuggestedItems, type SuggestedItem } from "@shop/discovery/api";
 import { t } from "@shop/discovery/intl";
 import { useRecentlyViewed } from "../lib/recently-viewed";
-import { REMOTE_FLAG, useRemoteFlag } from "../lib/remoteFlags";
+import { REMOTE_FLAG, useRemoteFlag } from "@dcl/one-ui/apps/shop/remote-flags";
 import { suggestedHiddenReason } from "@shop/discovery/lib/suggestionEvents";
 import { reasonInterpolatesItemName, reasonKey, reasonLinksToItem, triggerItemPath } from "../lib/suggestionReasons";
 import { buildSuggestionSeeds, seedsKey } from "@shop/discovery/lib/suggestionSeeds";
 import { prefetchShopQuery, useShopQuery } from "@dcl/one-ui";
 import { keyOf } from "@shop/discovery/queryCache";
-import AssetCard from "./AssetCard";
+import AssetCard from "@ui/shop/discovery/components/AssetCard";
 import Rail from "./Rail";
 import { isResale } from "@shop/market/access-rule";
-import { shopReads } from "../reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 /** The one read size: the item page reads this many and shows fewer, so the cart page reuses its answer. */
 export const RAIL_SIZE = 12;

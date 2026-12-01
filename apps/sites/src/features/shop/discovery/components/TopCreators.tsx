@@ -12,10 +12,11 @@ import { t } from "@shop/discovery/intl";
 import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
 import { avatarBackgroundColor, selectTopCreators, type CreatorProfile, type TopCreator } from "../lib/topCreators";
 import { useShopQuery } from "@dcl/one-ui";
-import carouselArrow from "../icons/carousel-arrow.svg?url";
+import navChevronLeft from "../icons/nav-chevron-left.svg?url";
+import navChevronRight from "../icons/nav-chevron-right.svg?url";
 import "./rail.css";
 import "./topcreators.css";
-import { shopReads } from "../reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 const CARDS = 8;
 const DAYS = 30;
@@ -150,7 +151,7 @@ export default function TopCreators() {
       <div className="shop-rail__viewport shop-creators__viewport">
         {showControls ? (
           <button type="button" className="shop-rail__arrow" data-side="left" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")}>
-            <img src={carouselArrow} alt="" />
+            <img src={navChevronLeft} alt="" width={32} height={32} />
           </button>
         ) : null}
         <div className="shop-creators__track" ref={trackRef} aria-busy={isLoading || undefined}>
@@ -158,7 +159,7 @@ export default function TopCreators() {
         </div>
         {showControls ? (
           <button type="button" className="shop-rail__arrow" data-side="right" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")}>
-            <img src={carouselArrow} alt="" />
+            <img src={navChevronRight} alt="" width={32} height={32} />
           </button>
         ) : null}
       </div>

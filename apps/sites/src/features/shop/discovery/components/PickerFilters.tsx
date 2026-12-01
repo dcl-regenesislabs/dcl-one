@@ -11,7 +11,7 @@ import { fetchCollection, searchCollections, searchCreators } from "@shop/discov
 import { useProfiles } from "@dcl/one-ui/apps/shop/useShopProfiles";
 import { t } from "@shop/discovery/intl";
 import { useShopQuery, ShopGlyph as Icon } from "@dcl/one-ui";
-import { loadTopCreators } from "@ui/shop/discovery/components/TopCreators";
+import { loadTopCreators } from "./TopCreators";
 import styles from "./PickerFilters.module.css";
 import { shopReads } from "@/data/lib/shop/reads";
 

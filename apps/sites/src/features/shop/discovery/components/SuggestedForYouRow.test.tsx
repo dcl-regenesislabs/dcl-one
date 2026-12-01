@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+import "../../test-setup";
 // The item page reads "Suggested for you" once at the size the cart page also reads, shows fewer, and reads the
 // answer with its item in the cart ahead, so Add to cart does not reload the rail behind the cart drawer.
 
@@ -5,8 +7,8 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
-import { catalogClient, catalogRow, PRIMARY_WEARABLE, ShopHarness } from "../fixtures";
-import { cartInputFor } from "./AssetCard";
+import { catalogClient, catalogRow, PRIMARY_WEARABLE, ShopHarness } from "@ui/shop/discovery/fixtures";
+import { cartInputFor } from "@ui/shop/discovery/components/AssetCard";
 import { RAIL_SIZE, useSuggestedForYou } from "./SuggestedForYouRow";
 import { toCatalogItem } from "@shop/discovery/lib/catalogItem";
 

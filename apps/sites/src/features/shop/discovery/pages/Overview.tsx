@@ -9,16 +9,16 @@ import { Link } from "react-router";
 import { Button, ShopIndexNotice as IndexNotice, useShopQuery } from "@dcl/one-ui";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { campaignHero, shopCampaignQuery } from "@web-core/shop-campaign";
-import heroDesktop from "@ui/shop/discovery/frames/assets/hero-credits-outfits.webp?url";
-import heroMobile from "@ui/shop/discovery/frames/assets/hero-credits-mobile.webp?url";
-import OverviewOutfitsRow from "@ui/shop/discovery/pages/OverviewOutfitsRow";
-import promoEmotes from "@ui/shop/discovery/pages/assets/overview/promo-best-rated-emotes.webp?url";
-import promoOutfits from "@ui/shop/discovery/pages/assets/overview/promo-week-selected-outfits.webp?url";
+import heroDesktop from "../frames/assets/hero-credits-outfits.webp?url";
+import heroMobile from "../frames/assets/hero-credits-mobile.webp?url";
+import OverviewOutfitsRow from "./OverviewOutfitsRow";
+import promoEmotes from "./assets/overview/promo-best-rated-emotes.webp?url";
+import promoOutfits from "./assets/overview/promo-week-selected-outfits.webp?url";
 
 import LivePromo from "../components/LivePromo";
-import Rail from "@ui/shop/discovery/components/Rail";
-import SuggestedForYouRow from "@ui/shop/discovery/components/SuggestedForYouRow";
-import TopCreators from "@ui/shop/discovery/components/TopCreators";
+import Rail from "../components/Rail";
+import SuggestedForYouRow from "../components/SuggestedForYouRow";
+import TopCreators from "../components/TopCreators";
 import { indexUnavailable } from "@shop/discovery/freshness";
 import { useMarketplace } from "@dcl/one-ui/apps/shop/capabilities";
 import { listingTypeFor } from "@shop/market/access-rule";
@@ -26,7 +26,7 @@ import { isIapMode, useShopFlags } from "@dcl/one-ui/apps/shop/flags";
 import { useListingsFreshness, useSeo } from "../catalogue-document";
 import { t } from "@shop/discovery/intl";
 
-import "@ui/shop/discovery/pages/overview.css";
+import "./overview.css";
 import { shopReads } from "@/data/lib/shop/reads";
 import { RAIL_KEYS, readDeals, readListings, readTrending } from "@shop/discovery/overviewRails";
 

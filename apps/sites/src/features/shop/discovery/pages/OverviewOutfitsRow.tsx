@@ -5,24 +5,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link } from "react-router";
 
-import { Button } from "@dcl/one-ui";
+import { Button, ShopGlyph as Icon, useShopQuery } from "@dcl/one-ui";
 import { isShopApiError } from "@shop/api/client";
 import { shopCart } from "@dcl/one-ui/apps/shop/wallet-account";
 import { SHOP_BASE } from "@shop/route-aliases";
 import { fetchCatalogByIds } from "@shop/discovery/api";
-import { cartInputFor } from "../components/AssetCard";
-import { formatCredits, formatCreditsFull } from "../components/PriceTag";
-import Icon from "../components/Icon";
+import { cartInputFor } from "@ui/shop/discovery/components/AssetCard";
+import { formatCredits, formatCreditsFull } from "@shop/checkout/lib/currency";
 import { t } from "@shop/discovery/intl";
 import type { CatalogItem } from "@shop/discovery/lib/catalogItem";
 import { railGeometry, railPageFromGeometry, scrollRailToPage } from "@web-core/pagedRail";
-import { useShopQuery } from "@dcl/one-ui";
-import carouselArrow from "../icons/carousel-arrow.svg?url";
-import creditsCoin from "../components/assets/credits-coin.svg?url";
-import { shopClient } from "../../api/host";
+import navChevronLeft from "../icons/nav-chevron-left.svg?url";
+import navChevronRight from "../icons/nav-chevron-right.svg?url";
+import creditsCoin from "@ui/shop/discovery/components/assets/credits-coin.svg?url";
+import { sitesShopClient as shopClient } from "@/data/lib/auth/shop-client";
 import "../components/rail.css";
 import "./overviewoutfits.css";
-import { shopReads } from "../reads";
+import { shopReads } from "@/data/lib/shop/reads";
 
 const MAX_DOTS = 6;
 const DEFAULT_GRADIENT = { from: "#c640cd", to: "#691fa9" } as const;
@@ -248,7 +247,7 @@ export default function OverviewOutfitsRow() {
       <div className="shop-rail__viewport shop-outfits-row__viewport">
         {showControls ? (
           <button type="button" className="shop-rail__arrow" data-side="left" data-testid="outfits-row-prev" onClick={() => scrollToPage(page - 1)} disabled={page <= 0} aria-label={t("overview.previous")}>
-            <img src={carouselArrow} alt="" />
+            <img src={navChevronLeft} alt="" width={32} height={32} />
           </button>
         ) : null}
         <div className="shop-outfits-row__track" ref={trackRef} data-testid="outfits-row-track">
@@ -258,7 +257,7 @@ export default function OverviewOutfitsRow() {
         </div>
         {showControls ? (
           <button type="button" className="shop-rail__arrow" data-side="right" data-testid="outfits-row-next" onClick={() => scrollToPage(page + 1)} disabled={page >= pageCount - 1} aria-label={t("overview.next")}>
-            <img src={carouselArrow} alt="" />
+            <img src={navChevronRight} alt="" width={32} height={32} />
           </button>
         ) : null}
       </div>

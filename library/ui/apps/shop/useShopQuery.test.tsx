@@ -3,11 +3,11 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { useShopQuery } from './useShopQuery'
+import { prefetchShopQuery, useShopQuery } from './useShopQuery'
 import {
   invalidateShopQueries,
   peekShopQuery,
-  prefetchShopQuery
+  primeShopQuery
 } from '../../../shop/discovery/queryCache'
 
 function deferred<T>() {
@@ -62,4 +62,19 @@ describe('prefetchShopQuery', () => {
     expect(result.current.data).toBe('B')
     unmount()
   })
+})
+
+it('reuses fresh entries after refetching a different key', async () => {
+  const reads: string[] = []
+  primeShopQuery(['B'], 'cached B')
+  const { result, rerender } = renderHook(({ id }) => useShopQuery([id], async () => {
+    reads.push(id)
+    return id
+  }), { initialProps: { id: 'A' } })
+  await act(settle)
+  act(() => result.current.refetch())
+  await act(settle)
+  rerender({ id: 'B' })
+  expect(result.current.data).toBe('cached B')
+  expect(reads).toEqual(['A', 'A'])
 })

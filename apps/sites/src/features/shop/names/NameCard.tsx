@@ -1,5 +1,5 @@
 import { ShopNameCard, ShopCardPrice } from "@dcl/one-ui";
-import { CardLink } from "@ui/shop/discovery/components/CardLink";
+import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
 import { manaText } from "../land/format";
 
 export type NameCardProps = {
@@ -13,5 +13,5 @@ export type NameCardProps = {
 
 export default function NameCard({ name, priceWei, price, href, onClick }: NameCardProps) {
   const shown = priceWei != null ? manaText(priceWei) : price != null ? String(price) : null;
-  return <ShopNameCard name={name} linkLabel={`${name}.dcl.eth${shown === null ? "" : `, ${shown} MANA`}`} price={shown === null ? undefined : <ShopCardPrice kind="mana" network="ethereum" amount={shown} />} href={href} onSelect={onClick} linkComponent={CardLink} />;
+  return <ShopNameCard name={name} linkLabel={`${name}.dcl.eth${shown === null ? "" : `, ${shown} MANA`}`} price={shown === null ? undefined : <ShopCardPrice kind="mana" network="ethereum" amount={shown} />} href={href} onSelect={onClick} linkComponent={ShopRouteLink} />;
 }

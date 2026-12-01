@@ -3,7 +3,7 @@
 
 import { ShopIndexNotice as IndexNotice, ShopOutfitDetail, ShopGlyph as Icon, useShopQuery } from "@dcl/one-ui";
 import { useEffect, useMemo, useState } from "react";
-import { CardLink } from "@ui/shop/discovery/components/CardLink";
+import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
 import { Link, useParams } from "react-router";
 
 import { isShopApiError } from "@shop/api/client";
@@ -317,7 +317,7 @@ function OutfitContent({ outfit }: { outfit: Outfit }) {
 
   return (
     <ShopOutfitDetail
-      name={outfit.name} count={outfit.items.length} overviewHref={`${SHOP_BASE}/overview`} linkComponent={CardLink}
+      name={outfit.name} count={outfit.items.length} overviewHref={`${SHOP_BASE}/overview`} linkComponent={ShopRouteLink}
       previewBackground={outfitRadialGradient(outfit)}
       preview={!show3d ? (
             thumb && !loading ? <img className="shop-outfit__fallback" src={thumb} alt={outfit.name} /> : null

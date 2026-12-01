@@ -3,7 +3,7 @@
 import { RAIL_KEYS, readDeals, readListings, readTrending } from "@shop/discovery/overviewRails";
 import { shopFlags } from "../flags";
 import { remoteFlagsPrimed } from "../lib/remoteFlags";
-import { prefetchShopQuery } from "@shop/discovery/queryCache";
+import { prefetchShopQuery } from "@dcl/one-ui";
 import { shopReadsAfter } from "../reads";
 
 /**

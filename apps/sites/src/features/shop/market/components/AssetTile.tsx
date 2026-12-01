@@ -4,7 +4,7 @@
 // resale, so the price shown is the MANA the order signed (or "USD-pegged, paid in MANA"), never credits.
 
 import type { ReactNode } from "react";
-import { CardLink } from "@ui/shop/discovery/components/CardLink";
+import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
 
 import { ShopCard, ShopCardPrice } from "@dcl/one-ui";
 import { shopPath } from "@shop/route-pages";
@@ -32,7 +32,7 @@ export default function AssetTile({ asset, actions }: { asset: MyAsset; actions?
       name={asset.issuedId ? `${asset.name} #${asset.issuedId}` : asset.name}
       aria-label={asset.name}
       href={href}
-      linkComponent={CardLink}
+      linkComponent={ShopRouteLink}
       image={asset.image ?? undefined}
       placeholder={asset.name.slice(0, 1)}
       rarity={asset.rarity ?? asset.category}

@@ -5,7 +5,8 @@ export const DEFAULT_STALE_MS = 30_000;
 type Entry = { data: unknown; at: number };
 
 const cache = new Map<string, Entry>();
-type Flight = { promise: Promise<unknown>; controller: AbortController; refs: number };
+type RequestController = { signal: AbortSignal; abort(): void };
+type Flight = { promise: Promise<unknown>; controller: RequestController; refs: number };
 const inflight = new Map<string, Flight>();
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -33,10 +34,10 @@ export function storeShopQuery(id: string, signal: AbortSignal, data: unknown): 
   if (!signal.aborted) cache.set(id, { data, at: Date.now() });
 }
 
-export function joinShopQuery<T>(id: string, fetcher: (signal: AbortSignal) => Promise<T>): { promise: Promise<T>; signal: AbortSignal; leave(): void } {
+export function joinShopQuery<T>(createController: () => RequestController, id: string, fetcher: (signal: AbortSignal) => Promise<T>): { promise: Promise<T>; signal: AbortSignal; leave(): void } {
   let flight = inflight.get(id);
   if (!flight) {
-    const controller = new AbortController();
+    const controller = createController();
     const promise = fetcher(controller.signal);
     const created: Flight = { promise, controller, refs: 0 };
     const clear = () => {
@@ -73,12 +74,12 @@ export function primeShopQuery(key: readonly unknown[], data: unknown, at: numbe
 }
 
 /** Starts the read under `key` before a page asks for it, unless it holds an answer younger than `staleMs` or is already being read. */
-export function prefetchShopQuery<T>(key: readonly unknown[], fetcher: (signal: AbortSignal) => Promise<T>, staleMs: number = DEFAULT_STALE_MS): void {
+export function prefetchShopQuery<T>(createController: () => RequestController, key: readonly unknown[], fetcher: (signal: AbortSignal) => Promise<T>, staleMs: number = DEFAULT_STALE_MS): void {
   const id = keyOf(key);
   const cached = cache.get(id);
   if ((cached && Date.now() - cached.at < staleMs) || inflight.has(id)) return;
   // Held until it lands, so a page that mounts meanwhile joins it rather than asking again.
-  const flight = joinShopQuery(id, fetcher);
+  const flight = joinShopQuery(createController, id, fetcher);
   flight.promise.then((data) => storeShopQuery(id, flight.signal, data), () => {}).finally(flight.leave);
 }
 

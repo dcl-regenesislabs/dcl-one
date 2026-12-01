@@ -9,7 +9,7 @@ import { Link, useHref, useLinkClickHandler, useNavigate, useSearchParams } from
 import { EmptyState, ShopMyItemsView, ShopBrowseLayout as BrowseLayout, ShopFilterBar as FilterBar, ShopOpenFilters, ShopCategoryFilter as CategoryFilter, ShopFilterSidebar, ShopInventoryFilters, ShopInventoryBids, ShopInventoryGrid, ShopInventorySearch, ShopCategoryActions, ShopCategoryButton, ShopCategoryLink } from "@dcl/one-ui";
 import type { SortOption } from "@shop/discovery/lib/itemsGrid";
 import { CATEGORIES, SUBCAT_MAP, subCategoryLabel } from "@shop/discovery/lib/categories";
-import { CardLink } from "@ui/shop/discovery/components/CardLink";
+import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
 import itemsEmptyIllustration from "@/features/shop/components/empty-art/items-empty.svg?url";
 import salesEmptyIllustration from "@/features/shop/components/empty-art/sales-empty.svg?url";
 import { shopPath } from "@shop/route-pages";
@@ -363,7 +363,7 @@ export function MyItemsView({
             <ShopCategoryButton key={s} selected={shown === s} label={SECTION_LABEL[s]} onClick={() => pick(s)}/>
           ))}
           {storeOn ? (
-            <ShopCategoryLink Link={CardLink} href={shopPath("myStore")}>
+            <ShopCategoryLink Link={ShopRouteLink} href={shopPath("myStore")}>
               My store
             </ShopCategoryLink>
           ) : null}

@@ -30,7 +30,7 @@ export { ShopBuyStatus, type ShopBuyStatusState } from './ShopBuyStatus'
 export { ShopNotFoundView } from './ShopNotFoundView'
 export { ShopPurchaseReceipt } from './ShopPurchaseReceipt'
 export { ShopConfetti, ShopJumpInIcon } from './ShopCelebration'
-export { useInfiniteShopQuery, useShopQuery } from './useShopQuery'
+export { prefetchShopQuery, useInfiniteShopQuery, useShopQuery } from './useShopQuery'
 export {
   ShopCollectionBadge,
   ShopCollectionCard,

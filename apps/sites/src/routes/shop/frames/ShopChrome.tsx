@@ -8,9 +8,10 @@
 // upstream Marketplace has.
 
 import { useMemo, type ReactNode } from "react";
+import { ShopRouteLink } from "@/features/shop/components/ShopRouteLink";
 import { Link, useLocation } from "react-router";
 
-import { ShopChrome, ShopNavigation, ShopCart, ShopCartFilled, ShopCredits, GeneralHistory, GeneralFavorites, GeneralFavoritesFilled, type ShopNavTab, type ShopNavSet, type ShopSection, type TabsBarLinkProps } from "@dcl/one-ui";
+import { ShopChrome, ShopNavigation, ShopCart, ShopCartFilled, ShopCredits, GeneralHistory, GeneralFavorites, GeneralFavoritesFilled, type ShopNavTab, type ShopNavSet, type ShopSection } from "@dcl/one-ui";
 import { shopCartDrawer } from "@shop/cart/drawer";
 import { useCart } from "@ui/shop/cart/store";
 import CartDrawer from "@ui/shop/checkout/components/CartDrawer";
@@ -83,10 +84,6 @@ export function shopTabs({ iap, eventLabel, set = "shop" }: { iap: boolean; even
   return tabs;
 }
 
-function RouteLink({ href, ...props }: TabsBarLinkProps) {
-  return <Link to={href} {...props} />;
-}
-
 function ShopSubnav({ tabs, active, iap, signedIn, set }: { tabs: ShopNavTab[]; active: ShopSection | undefined; iap: boolean; signedIn: boolean; set: ShopNavSet }) {
   const count = useCart((s) => s.lines.reduce((n, l) => n + l.quantity, 0));
   const { pathname } = useLocation();
@@ -103,7 +100,7 @@ function ShopSubnav({ tabs, active, iap, signedIn, set }: { tabs: ShopNavTab[]; 
       iap={iap}
       set={set}
       label={t("nav.sections")}
-      Link={RouteLink}
+      Link={ShopRouteLink}
       search={hidesSearch || market ? null : <SearchDropdown />}
     >
       {signedIn ? <ShopHeldCredits /> : null}

@@ -11,7 +11,7 @@ import { invalidateShopQueries } from "@shop/discovery/queryCache";
 import Collection from "./Collection";
 import Creator from "./Creator";
 import Event from "@/features/shop/discovery/pages/Event";
-import NotFound from "@/features/shop/discovery/pages/NotFound";
+import NotFound from "@/routes/shop/ShopNotFound";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));

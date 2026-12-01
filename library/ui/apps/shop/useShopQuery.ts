@@ -5,11 +5,18 @@ import {
   forgetShopQuery,
   joinShopQuery,
   keyOf,
+  prefetchShopQuery as prefetchWithController,
   shopQueryEntry,
   shopQueryGeneration,
   storeShopQuery,
   subscribeShopQueries
 } from '../../../shop/discovery/queryCache'
+
+const createController = () => new AbortController()
+
+export function prefetchShopQuery<T>(key: readonly unknown[], fetcher: (signal: AbortSignal) => Promise<T>, staleMs = DEFAULT_STALE_MS) {
+  prefetchWithController(createController, key, fetcher, staleMs)
+}
 
 export type QueryResult<T> = {
   data: T | undefined
@@ -48,13 +55,13 @@ export function useShopQuery<T>(
   useEffect(() => {
     if (!id) return
     const cached = shopQueryEntry(id)
-    if (cached && Date.now() - cached.at < staleMs && tick === 0) {
+    if (cached && Date.now() - cached.at < staleMs) {
       setState({ id, error: null, fetching: false })
       return
     }
     let live = true
     setState({ id, error: null, fetching: true })
-    const flight = joinShopQuery(id, (signal) => fetcherRef.current(signal))
+    const flight = joinShopQuery(createController, id, (signal) => fetcherRef.current(signal))
     flight.promise.then(
       (data) => {
         storeShopQuery(id, flight.signal, data)

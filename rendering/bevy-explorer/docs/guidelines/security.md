@@ -63,8 +63,9 @@ new immediate RPCs and snapshot comparisons for that scene. It counts responses 
 scenes, unauthorized `SystemApi` messages, and IPC data from hosts in
 `dcl_deno_ipc::rejected_host_messages`, with one warning per connection.
 
-Each host's reader waits for room in the shared bounded response queue. That wait stalls its
-own reader. The engine also ends a host that takes more than 10 seconds to read a frame.
+A per-scene host waits for space in the renderer's bounded response queue. Shared headless drops
+a response when the queue is full. Desktop ends the shared connection. The engine also ends a
+host that takes more than 10 seconds to read a frame.
 `crates/dcl_deno_ipc/src/engine_ipc_tests.rs` checks the engine side of the connection.
 
 **The scene host applies its sandbox before it reads a scene.** `dcl_deno_ipc` connects to the

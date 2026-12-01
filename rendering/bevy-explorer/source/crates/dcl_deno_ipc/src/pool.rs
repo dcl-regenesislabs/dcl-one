@@ -1050,6 +1050,7 @@ impl HostThread {
             link.outbound,
             new_scene,
             self.host.scenes.clone(),
+            self.placement,
         );
         let retired = retired(&self.host.scenes, self.retire_after);
         let ended = rt.block_on(async {

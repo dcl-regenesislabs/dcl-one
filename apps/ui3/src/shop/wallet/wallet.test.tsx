@@ -216,6 +216,19 @@ describe("the web2 MANA guidance", () => {
     expect(onRetry).toHaveBeenCalled();
   });
 
+  it("drops a saved wallet return with a non-local path", () => {
+    const key = "dcl-shop-wallet-return:v1";
+    sessionStorage.setItem(key, JSON.stringify({
+      itemName: "Parcel",
+      itemHref: "/shop/token/x/1",
+      returnTo: "/\\example.invalid/shop",
+      fromAccount: BOOK.buyer,
+      at: Date.now(),
+    }));
+    expect(takeWalletReturn()).toBeNull();
+    expect(sessionStorage.getItem(key)).toBeNull();
+  });
+
   it("an explicit switch from the guidance brings the cart line to the new account's cart", async () => {
     const data = new Map<string, string>();
     const cart = createCartStore({ storage: () => ({ getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) }) });

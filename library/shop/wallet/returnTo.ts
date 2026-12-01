@@ -21,7 +21,7 @@ export type WalletReturn = {
 };
 
 function sameOriginPath(path: string): boolean {
-  return path.startsWith("/") && !path.startsWith("//");
+  return path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\");
 }
 
 export function stashWalletReturn(storage: CartStorage | null, entry: Omit<WalletReturn, "at">, now: number = Date.now()): void {

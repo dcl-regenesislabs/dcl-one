@@ -631,6 +631,59 @@ describe('the in-world purchase with MANA', () => {
       }
     })
 
+    it.each([
+      ['signs out during authorization', 'authorization', null],
+      ['switches accounts during authorization', 'authorization', STORE],
+      ['switches accounts while the replacement lock is pending', 'claim', STORE]
+    ] as const)('ends only the original split checkout when the player %s', async (_label, changeAt, nextBuyer) => {
+      on()
+      const w = world()
+      w.chain.allowances.set(`137:${BUYER}:${MANAGER}`, maxUint256)
+      const nextLogin = nextBuyer == null ? null : {
+        ...LOGIN,
+        address: nextBuyer,
+        identity: { ...LOGIN.identity, authChain: [{ type: 'SIGNER' as const, payload: nextBuyer, signature: '' }] }
+      }
+      let login: StoredLogin | null = LOGIN
+      let finishAuthorization = (): void => {}
+      const authorization = new Promise<void>((resolve) => { finishAuthorization = resolve })
+      let finishClaim = (_release: () => void): void => {}
+      const replacementClaim = new Promise<() => void>((resolve) => { finishClaim = resolve })
+      const releaseOriginal = vi.fn()
+      const releaseReplacement = vi.fn()
+      const claim = vi.fn<ShellShopServices['claim']>()
+        .mockResolvedValueOnce(releaseOriginal)
+        .mockImplementationOnce(async () => changeAt === 'claim' ? replacementClaim : releaseReplacement)
+      w.shop = createFakeShop({
+        authorizeCreditBatch: async () => {
+          await authorization
+          return { status: 402, body: { error: 'insufficient', balanceCents: 20, requiredCents: 50 } }
+        }
+      })
+      const p = page(w, { split: splitOn, creditsCents: 50, login: () => login, services: { ...managed, claim } })
+      await p.open()
+      ;(await p.until('method')).handlers.onPay?.('split')
+      await vi.waitFor(() => expect(w.shop.log.some((request) => request.name === 'authorizeCreditBatch')).toBe(true))
+      if (changeAt === 'authorization') login = nextLogin
+      finishAuthorization()
+      if (changeAt === 'claim') {
+        await vi.waitFor(() => expect(claim).toHaveBeenCalledTimes(2))
+        login = nextLogin
+        finishClaim(releaseReplacement)
+      }
+      await vi.waitFor(() => expect(p.analytics.mock.calls).toEqual([
+        [BUYER, 'Shop Started Checkout', { source: 'in_world' }],
+        [BUYER, 'Shop Started Purchase', { payment_type: 'credits_and_mana' }],
+        [BUYER, 'Shop Purchase Cancelled', { stage: 'purchase' }]
+      ]))
+      expect(p.events.at(-1)).toMatchObject({ buyer: BUYER, state: 'cancelled' })
+      expect(new Set(p.events.map((event) => event.operation)).size).toBe(1)
+      expect(claim).toHaveBeenCalledTimes(changeAt === 'claim' ? 2 : 1)
+      expect(releaseOriginal).toHaveBeenCalledOnce()
+      expect(releaseReplacement).toHaveBeenCalledTimes(changeAt === 'claim' ? 1 : 0)
+      expect(w.relay.posts).toHaveLength(0)
+    })
+
     it('says the split is gone when the terms read anew offer only MANA after the node refused the Credits part', async () => {
       on()
       const w = world()

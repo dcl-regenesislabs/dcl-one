@@ -1468,40 +1468,71 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
 
   // ---- Reading the terms and confirming ---------------------------------------------------------
 
-  /** A new operation (for `items`: the request's, or one group of it), held by this page before anything of it is stored. */
-  const create = async (req: ShopBuyRequest, buyer: string | null, items: ShopLine[] = req.items, retryOf?: Operation): Promise<Operation> => {
+  /** Claim the operation before exposing it to the dialog, storage, or analytics. */
+  const claimOperation = async (req: ShopBuyRequest, buyer: string | null, items: ShopLine[] = req.items): Promise<Operation> => {
     const id = svc.newId()
     const release = (await svc.claim(id)) ?? undefined
     const at = svc.now()
-    const op: Operation = { id, buyer, items, ...(req.cart ? { cart: true as const } : {}), state: 'reviewing', createdAt: at, updatedAt: at, release, input: req.input }
+    return { id, buyer, items, ...(req.cart ? { cart: true as const } : {}), state: 'reviewing', createdAt: at, updatedAt: at, release, input: req.input }
+  }
+  const registerOperation = (op: Operation, req: ShopBuyRequest, retryOf?: Operation): Operation => {
     analytics.open(op, req, retryOf)
     operations.set(op.id, op)
     publish(op)
     return op
   }
+  const create = async (req: ShopBuyRequest, buyer: string | null, items?: ShopLine[], retryOf?: Operation): Promise<Operation> =>
+    registerOperation(await claimOperation(req, buyer, items), req, retryOf)
 
   /**
    * TRY AGAIN, after an attempt that provably handed nothing off: that attempt ends, and a fresh
    * operation (its own record, checkout and durability) reads the terms anew, so a storage that failed
    * once and works again doesn't keep refusing.
    */
-  const restart = (op: Operation, req: ShopBuyRequest, ended: 'cancelled' | 'failed', refused?: SplitQuote): void => {
+  const restart = (op: Operation, req: ShopBuyRequest, ended: 'cancelled' | 'failed'): void => {
     if (!canRestart(op)) return
     op.unwatchWallet?.()
     op.unwatchWallet = undefined
-    // The automatic split refresh only replaces the operation. The player still has the same checkout.
-    if (refused) analytics.requote(op)
     move(op, ended)
     starting = true
     void create(req, signedIn()?.buyer ?? null, req.items, op)
       .then((fresh) => {
         fresh.input = op.input
         slot.hand(fresh)
-        void review(fresh, req, refused)
+        void review(fresh, req)
       })
       .finally(() => {
         starting = false
       })
+  }
+
+  /** Refresh a refused split only for the sign-in that confirmed the original quote. */
+  const requote = async (op: Operation, req: ShopBuyRequest, refused: SplitQuote, current: () => boolean): Promise<void> => {
+    if (!canRestart(op)) return
+    if (!current()) {
+      close(op, 'cancelled')
+      return
+    }
+
+    const fresh = await claimOperation(req, op.buyer).catch(() => null)
+    if (!slot.holds(op) || isTerminal(op.state) || !current()) {
+      fresh?.release?.()
+      close(op, 'cancelled')
+      return
+    }
+    if (!fresh?.release) {
+      settled(op, 'failed')
+      return
+    }
+
+    // Hide the old operation's terminal state from analytics only once the continuation is bound.
+    op.unwatchWallet = undefined
+    analytics.requote(op)
+    move(op, 'cancelled')
+    fresh.input = op.input
+    registerOperation(fresh, req, op)
+    slot.hand(fresh)
+    void review(fresh, req, refused)
   }
 
   /**
@@ -1904,8 +1935,10 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
         }
         // Nothing of the checkout was handed off. A balance that fell short shows the terms again at that balance; a split's
         // parts follow the balance, so its terms are read anew (a fresh quote), never shown at the old ones, and say why.
-        if (outcome.topUp != null) quote.split ? restart(op, req, 'cancelled', quote.split) : present(op, req, { ...quote, balance: outcome.topUp })
-        else if (outcome.switchTo != null) failSwitching(op, outcome.message, outcome.switchTo, wallet, () => restart(op, req, 'failed'))
+        if (outcome.topUp != null) {
+          if (quote.split) await requote(op, req, quote.split, () => op.buyer === quote.buyer && current())
+          else present(op, req, { ...quote, balance: outcome.topUp })
+        } else if (outcome.switchTo != null) failSwitching(op, outcome.message, outcome.switchTo, wallet, () => restart(op, req, 'failed'))
         else fail(op, outcome.message, outcome.retry === 'cancelled' ? again : outcome.retry === 'failed' ? () => restart(op, req, 'failed') : undefined)
         return
       }

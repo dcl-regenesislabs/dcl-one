@@ -12,10 +12,12 @@
 //! edition = "2021"
 //!
 //! [dependencies]
+//! anyhow = "=1.0.104"
 //! serde = { version = "=1.0.229", features = ["derive"] }
 //! toml = { version = "=1.1.8", default-features = false, features = ["parse", "serde", "std", "preserve_order"] }
 //! ```
 
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::Deserialize;
 use std::env;
 use std::fs;
@@ -59,6 +61,20 @@ Status:
 ";
 
 fn main() -> ExitCode {
+    exit_code(run())
+}
+
+/// 0: every checked tool is installed (or the command had nothing to check); 1: a tool is
+/// missing or broken, or an install failed or was declined; 2: any error (usage, the manifest,
+/// not Windows).
+fn exit_code(result: Result<ExitCode>) -> ExitCode {
+    result.unwrap_or_else(|error| {
+        eprintln!("windoctor: {error:#}");
+        ExitCode::from(2)
+    })
+}
+
+fn run() -> Result<ExitCode> {
     let args: Vec<String> = env::args().skip(1).collect();
     let command = args.first().map(String::as_str).unwrap_or("help");
     let rest = args.get(1..).unwrap_or_default();
@@ -68,33 +84,18 @@ fn main() -> ExitCode {
         if let Some(manifest) = root.as_deref().and_then(|root| Manifest::load(root).ok()) {
             print_areas(&manifest);
         }
-        return ExitCode::SUCCESS;
+        return Ok(ExitCode::SUCCESS);
     }
-    if !cfg!(windows) {
-        eprintln!(
-            "windoctor is for Windows; on Linux and macOS use nix develop (docs/development.md)"
-        );
-        return ExitCode::from(2);
-    }
-    let Some(root) = root else {
-        eprintln!("windoctor: cannot find the repository root; run it from inside the checkout");
-        return ExitCode::from(2);
-    };
-    let manifest = match Manifest::load(&root) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            eprintln!("windoctor: {MANIFEST}: {error}");
-            return ExitCode::from(2);
-        }
-    };
+    ensure!(
+        cfg!(windows),
+        "it is for Windows; on Linux and macOS use nix develop (docs/development.md)"
+    );
+    let root = root.context("cannot find the repository root; run it from inside the checkout")?;
+    let manifest = Manifest::load(&root)?;
     match command {
         "check" => check(&root, &manifest, rest),
         "install" => install(&root, &manifest, rest),
-        other => {
-            eprintln!("windoctor: unknown command `{other}`\n");
-            eprint!("{HELP}");
-            ExitCode::from(2)
-        }
+        other => bail!("unknown command `{other}`; see `tooling\\windoctor.ps1 help`"),
     }
 }
 
@@ -160,31 +161,32 @@ enum Rule {
 }
 
 impl Manifest {
-    fn load(root: &Path) -> Result<Manifest, String> {
-        Manifest::parse(&fs::read_to_string(root.join(MANIFEST)).map_err(|e| e.to_string())?)
+    fn load(root: &Path) -> Result<Manifest> {
+        let text = fs::read_to_string(root.join(MANIFEST)).context(MANIFEST)?;
+        Manifest::parse(&text).context(MANIFEST)
     }
 
-    fn parse(text: &str) -> Result<Manifest, String> {
-        let file: ManifestFile = toml::from_str(text).map_err(|error| error.to_string())?;
+    fn parse(text: &str) -> Result<Manifest> {
+        let file: ManifestFile = toml::from_str(text)?;
         let areas = file
             .areas
             .into_iter()
             .map(|(area, description)| match description {
                 toml::Value::String(description) => Ok((area, description)),
-                _ => Err(format!("[areas] {area} must be a string")),
+                _ => Err(anyhow!("[areas] {area} must be a string")),
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_>>()?;
         let tools = file
             .tools
             .into_iter()
             .map(|(name, entry)| {
                 let mut tool: Tool = entry
                     .try_into()
-                    .map_err(|error| format!("[tools.{name}] {error}"))?;
+                    .with_context(|| format!("[tools.{name}]"))?;
                 tool.name = name;
                 Ok(tool)
             })
-            .collect::<Result<_, String>>()?;
+            .collect::<Result<_>>()?;
         Ok(Manifest { areas, tools })
     }
 
@@ -351,15 +353,12 @@ impl Tool {
 // ---------------------------------------------------------------------------------------------
 // Commands
 
-fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> ExitCode {
+fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> Result<ExitCode> {
     if let Some(name) = selection
         .iter()
         .find(|name| !manifest.is_area(name) && !manifest.tools.iter().any(|t| &t.name == *name))
     {
-        eprintln!(
-            "windoctor: `{name}` is neither an area nor a tool; see `tooling\\windoctor.ps1 help`"
-        );
-        return ExitCode::from(2);
+        bail!("`{name}` is neither an area nor a tool; see `tooling\\windoctor.ps1 help`");
     }
     let selected = |tool: &Tool| {
         selection.is_empty()
@@ -396,36 +395,34 @@ fn check(root: &Path, manifest: &Manifest, selection: &[String]) -> ExitCode {
         .count();
     if failing == 0 {
         println!("\nEvery checked tool is installed.");
-        ExitCode::SUCCESS
+        Ok(ExitCode::SUCCESS)
     } else {
         println!(
             "\n{failing} missing or broken. Install one with `tooling\\windoctor.ps1 install <tool>` \
              (`make windoctor-install DEPS=<tool>`), or all with `install all`."
         );
-        ExitCode::from(1)
+        Ok(ExitCode::FAILURE)
     }
 }
 
-fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
+fn install(root: &Path, manifest: &Manifest, names: &[String]) -> Result<ExitCode> {
     let tools = &manifest.tools;
     if names.is_empty() {
         println!("Nothing installed. Name the tools to install, or `all` for every missing or broken one:");
         for tool in tools {
             println!("  {:<18} {}", tool.name, tool.areas.join(", "));
         }
-        return ExitCode::SUCCESS;
+        return Ok(ExitCode::SUCCESS);
     }
     let everything = names.iter().any(|name| name == "all");
     let unknown: Vec<&String> = names
         .iter()
         .filter(|name| *name != "all" && !tools.iter().any(|t| &t.name == *name))
         .collect();
-    if !unknown.is_empty() {
-        eprintln!(
-            "windoctor: unknown tool {unknown:?}; `tooling\\windoctor.ps1 install` lists the names"
-        );
-        return ExitCode::from(2);
-    }
+    ensure!(
+        unknown.is_empty(),
+        "unknown tool {unknown:?}; `tooling\\windoctor.ps1 install` lists the names"
+    );
     let mut failed = false;
     for tool in tools
         .iter()
@@ -469,7 +466,7 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
                     Status::Installed => {}
                     Status::Missing => {
                         println!("  Open a new shell so its PATH changes apply, then run the install again.");
-                        return ExitCode::from(1);
+                        return Ok(ExitCode::FAILURE);
                     }
                     Status::Broken => {
                         println!(
@@ -477,7 +474,7 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
                             tool.required(),
                             tool.fill(&tool.hint)
                         );
-                        return ExitCode::from(1);
+                        return Ok(ExitCode::FAILURE);
                     }
                 }
             }
@@ -491,11 +488,11 @@ fn install(root: &Path, manifest: &Manifest, names: &[String]) -> ExitCode {
             }
         }
     }
-    if failed {
-        ExitCode::from(1)
+    Ok(if failed {
+        ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
-    }
+    })
 }
 
 fn print_areas(manifest: &Manifest) {
@@ -966,6 +963,23 @@ mod tests {
         assert!(Manifest::parse(&format!("{tool}match = \"newest\"\n")).is_err());
         assert!(Manifest::parse(&format!("{tool}version = \"2\"\n")).is_err());
         assert!(Manifest::parse(&format!("{tool}[copies]\n")).is_err());
+        let error = Manifest::parse(&format!("{tool}instal = \"x\"\n"))
+            .err()
+            .unwrap();
+        assert!(format!("{error:#}").starts_with("[tools.x]: unknown field `instal`"));
+    }
+
+    #[test]
+    fn maps_errors_to_exit_code_2() {
+        let code = |result: Result<ExitCode>| format!("{:?}", exit_code(result));
+        assert_eq!(
+            code(Ok(ExitCode::FAILURE)),
+            format!("{:?}", ExitCode::FAILURE)
+        );
+        assert_eq!(
+            code(Err(anyhow!("usage"))),
+            format!("{:?}", ExitCode::from(2))
+        );
     }
 
     #[test]

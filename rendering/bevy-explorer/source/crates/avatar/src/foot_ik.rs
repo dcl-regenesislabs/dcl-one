@@ -10,7 +10,8 @@ use scene_runner::{
 use texture_camera::CameraLayers;
 
 use crate::{
-    animate::ActiveEmote, pause_hidden::PausedAnimation, two_bone_ik::solve_two_bone, AvatarShape,
+    animate::ActiveEmote, find_bone, pause_hidden::PausedAnimation, two_bone_ik::solve_two_bone,
+    AvatarShape,
 };
 
 /// World/default render layer. Avatars whose `CameraLayers` doesn't include
@@ -224,27 +225,6 @@ fn collect_descendant_names(
             collect_descendant_names(*k, children, names, out, depth + 1);
         }
     }
-}
-
-fn find_bone(
-    root: Entity,
-    target_lower: &str,
-    children: &Query<&Children>,
-    names: &Query<&Name>,
-) -> Option<Entity> {
-    if let Ok(name) = names.get(root) {
-        if name.as_str().to_lowercase() == target_lower {
-            return Some(root);
-        }
-    }
-    if let Ok(kids) = children.get(root) {
-        for k in kids {
-            if let Some(found) = find_bone(*k, target_lower, children, names) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }
 
 struct LegPlan {

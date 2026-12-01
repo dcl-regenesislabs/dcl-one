@@ -1737,22 +1737,6 @@ fn preload_props(world: &mut World, contents: impl IntoIterator<Item = String>) 
     }
 }
 
-/// The first entity named `name` under `root`, depth first, in any case: the walk the IK rigs
-/// find the avatar's bones by.
-#[cfg(feature = "explorer")]
-fn first_named(world: &World, root: Entity, name: &str) -> Option<Entity> {
-    if world
-        .get::<Name>(root)
-        .is_some_and(|found| found.as_str().eq_ignore_ascii_case(name))
-    {
-        return Some(root);
-    }
-    world
-        .get::<Children>(root)?
-        .iter()
-        .find_map(|child| first_named(world, child, name))
-}
-
 /// Whether the body runs `urn`'s clip as its main animation.
 #[cfg(feature = "explorer")]
 fn body_plays(world: &World, body: Entity, urn: &EmoteUrn) -> bool {
@@ -2301,8 +2285,8 @@ fn another_gltf_loading_leaves_the_prop_copies_as_they_are() {
 }
 
 /// the hidden copies stay out of the avatar: an emote GLB carries the avatar's armature, and the
-/// IK rigs take the first bone of a name under the avatar, so a body built after the copies (an
-/// outfit change) still has its own bones found
+/// IK rigs take the first bone of a name under the avatar (`find_bone`), so a body built after the
+/// copies (an outfit change) still has its own bones found
 #[cfg(feature = "explorer")]
 #[test]
 fn the_avatars_bones_are_its_bodys_with_hidden_prop_copies() {
@@ -2317,8 +2301,11 @@ fn the_avatars_bones_are_its_bodys_with_hidden_prop_copies() {
         .id();
     app.update();
 
+    let mut bones =
+        bevy::ecs::system::SystemState::<(Query<&Children>, Query<&Name>)>::new(app.world_mut());
+    let (children, names) = bones.get(app.world());
     assert_eq!(
-        first_named(app.world(), player, "avatar_hips"),
+        find_bone(player, "avatar_hips", &children, &names),
         Some(hips),
         "the body's hips, not a copy's"
     );

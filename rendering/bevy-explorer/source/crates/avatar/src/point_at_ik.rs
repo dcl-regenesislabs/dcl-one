@@ -5,7 +5,7 @@ use common::{
 };
 use dcl_component::transform_and_parent::DclTranslation;
 
-use crate::{pause_hidden::PausedAnimation, two_bone_ik::solve_two_bone, AvatarShape};
+use crate::{find_bone, pause_hidden::PausedAnimation, two_bone_ik::solve_two_bone, AvatarShape};
 
 pub struct PointAtIkPlugin;
 
@@ -478,25 +478,4 @@ fn wrap_180_deg(deg: f32) -> f32 {
         d += 360.0;
     }
     d
-}
-
-fn find_bone(
-    root: Entity,
-    target_lower: &str,
-    children: &Query<&Children>,
-    names: &Query<&Name>,
-) -> Option<Entity> {
-    if let Ok(name) = names.get(root) {
-        if name.as_str().to_lowercase() == target_lower {
-            return Some(root);
-        }
-    }
-    if let Ok(kids) = children.get(root) {
-        for k in kids {
-            if let Some(found) = find_bone(*k, target_lower, children, names) {
-                return Some(found);
-            }
-        }
-    }
-    None
 }

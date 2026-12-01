@@ -2413,6 +2413,29 @@ fn scale_below(
     Some(scale)
 }
 
+/// The first entity under `root`, `root` included, whose lowercased name is `target_lower`,
+/// depth first: how the IK rigs find the avatar's bones.
+pub(crate) fn find_bone(
+    root: Entity,
+    target_lower: &str,
+    children: &Query<&Children>,
+    names: &Query<&Name>,
+) -> Option<Entity> {
+    if let Ok(name) = names.get(root) {
+        if name.as_str().to_lowercase() == target_lower {
+            return Some(root);
+        }
+    }
+    if let Ok(kids) = children.get(root) {
+        for k in kids {
+            if let Some(found) = find_bone(*k, target_lower, children, names) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 /// How far a skinned mesh reaches above the head bone, along that bone and in its units, read
 /// from the skin's bind pose. Nothing for a mesh not skinned to a head bone.
 fn top_above_head(

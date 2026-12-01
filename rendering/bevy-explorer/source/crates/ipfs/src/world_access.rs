@@ -6,7 +6,7 @@
 //! explorer does before the realm change is accepted, and for a password world validates the
 //! password with that very handshake, so the change only goes ahead when the comms login will.
 
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use bevy::prelude::*;
 use common::{
@@ -187,14 +187,35 @@ pub async fn world_entry(
         .unwrap_or_default();
     match judge(permissions, &address)? {
         Judged::Entry(entry) => Ok(entry),
+        Judged::Communities(_) if address.is_empty() => Ok(WorldEntry::NotListed),
         Judged::Communities(communities) => {
-            for community in &communities {
-                if is_community_member(community, wallet, client).await {
-                    return Ok(WorldEntry::Listed);
-                }
-            }
-            Ok(WorldEntry::NotListed)
+            community_entry(&communities, |community| {
+                is_community_member(community, wallet, client)
+            })
+            .await
         }
+    }
+}
+
+async fn community_entry<'a, F>(
+    communities: &'a [String],
+    mut member: impl FnMut(&'a str) -> F,
+) -> Result<WorldEntry, String>
+where
+    F: Future<Output = anyhow::Result<bool>>,
+{
+    let mut lookup_failed = false;
+    for community in communities {
+        match member(community).await {
+            Ok(true) => return Ok(WorldEntry::Listed),
+            Ok(false) => {}
+            Err(_) => lookup_failed = true,
+        }
+    }
+    if lookup_failed {
+        Err("couldn't check community access".to_owned())
+    } else {
+        Ok(WorldEntry::NotListed)
     }
 }
 
@@ -274,25 +295,25 @@ fn community_membership_uri(base: &str, community: &str) -> anyhow::Result<Uri> 
     Ok(format!("{base}/v2/communities/{community}").parse()?)
 }
 
-async fn is_community_member(community: &str, wallet: &Wallet, client: &reqwest::Client) -> bool {
-    let result: Result<Community, anyhow::Error> = async {
-        let uri = community_membership_uri(&base_domain::service(Service::SocialApi), community)?;
-        let headers =
-            sign_service_request("get", &uri.to_string(), wallet, "{}".to_owned()).await?;
-        let mut request = client.get(uri.to_string()).timeout(Duration::from_secs(10));
-        for (key, value) in headers {
-            request = request.header(key, value);
-        }
-        Ok(request.send().await?.error_for_status()?.json().await?)
+async fn is_community_member(
+    community: &str,
+    wallet: &Wallet,
+    client: &reqwest::Client,
+) -> anyhow::Result<bool> {
+    let uri = community_membership_uri(&base_domain::service(Service::SocialApi), community)?;
+    let url = uri.to_string();
+    let headers = sign_service_request("get", &url, wallet, "{}".to_owned()).await?;
+    let mut request = client.get(url).timeout(Duration::from_secs(10));
+    for (key, value) in headers {
+        request = request.header(key, value);
     }
-    .await;
-    match result {
-        Ok(community) => community.data.role.is_some_and(|role| role != "none"),
-        Err(e) => {
-            warn!("failed to check membership of community {community}: {e}");
-            false
-        }
+    let response = request.send().await?;
+    // The social API returns 404 for a community unavailable to this wallet.
+    if response.status() == http::StatusCode::NOT_FOUND {
+        return Ok(false);
     }
+    let community: Community = response.error_for_status()?.json().await?;
+    Ok(community.data.role.is_some_and(|role| role != "none"))
 }
 
 /// The world's comms handshake with the password: it answers 2xx only to the right one, so a
@@ -346,7 +367,8 @@ async fn validate_password(
 #[cfg(test)]
 mod tests {
     use super::{
-        community_membership_uri, judge, world_name, Judged, WorldEntry, WorldPermissions,
+        community_entry, community_membership_uri, judge, world_name, Judged, WorldEntry,
+        WorldPermissions,
     };
 
     fn judged(record: &str, address: &str) -> Result<Judged, String> {
@@ -393,6 +415,27 @@ mod tests {
         );
         let unknown = r#"{"permissions":{"access":{"type":"nft-ownership"}}}"#;
         assert!(judged(unknown, "0xab").is_err());
+    }
+
+    #[test]
+    fn a_community_lookup_failure_does_not_report_a_policy_refusal() {
+        let lookup = |community: &str| {
+            std::future::ready(match community {
+                "member" => Ok(true),
+                "unavailable" => Err(anyhow::anyhow!("status 503")),
+                _ => Ok(false),
+            })
+        };
+        let entry = |communities: &[&str]| {
+            let communities: Vec<_> = communities.iter().map(|name| name.to_string()).collect();
+            bevy::tasks::block_on(community_entry(&communities, lookup))
+        };
+        assert_eq!(entry(&["nonmember", "deleted"]), Ok(WorldEntry::NotListed));
+        assert_eq!(entry(&["unavailable", "member"]), Ok(WorldEntry::Listed));
+        assert_eq!(
+            entry(&["nonmember", "unavailable"]),
+            Err("couldn't check community access".to_owned())
+        );
     }
 
     #[test]

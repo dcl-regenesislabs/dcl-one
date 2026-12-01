@@ -231,8 +231,8 @@ fn validate_context(event: &Value, context: &Value, address: &str, settings: &Se
             return soft();
         }
     };
-    // Bevy's userId identifies the installation. Both clients prove wallet ownership
-    // through the delegation checked by forward() before any state is recorded.
+    // Bevy's userId identifies the installation. Before recording state, forward() checks
+    // that the wallet delegated to the ephemeral key. The delegation does not sign this event.
     let valid_user = if bevy {
         text(event, "userId").is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
     } else {
@@ -314,11 +314,10 @@ fn chain_shape_is_valid(context: &Value, address: &str) -> bool {
         && text(&links[1], "signature").is_some_and(|s| s.starts_with("0x"))
 }
 
-/// The notifier's `validateAuthChain` (a valid chain owned by `address`)
-/// plus the signatures and expiry, for the explorer's login chain alone:
-/// `[SIGNER, ECDSA_EPHEMERAL]`, the owner's signature reaching the ephemeral
-/// key. A chain ending in a signed entity proves nothing about the sender:
-/// content servers publish one with every profile and scene deployment.
+/// Check the wallet owner's signature and expiry on the Explorer login delegation
+/// (`[SIGNER, ECDSA_EPHEMERAL]`). The signature authorizes the ephemeral key for the login.
+/// It does not bind that authorization to this event. Entity chains are excluded because
+/// content servers publish them with profile and scene deployments.
 fn auth_chain_is_valid(chain: Option<&AuthChain>, address: &str) -> bool {
     let Some(chain) = chain else {
         return false;

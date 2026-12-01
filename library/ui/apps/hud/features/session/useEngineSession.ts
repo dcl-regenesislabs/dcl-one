@@ -1116,7 +1116,7 @@ export interface LoginFlow {
   loadStep: string | null
   /** Fresh sign-in: same-domain auth redirect (web), which starts `method` when given, or the engine's
    *  remote-wallet flow (native), which offers every method. */
-  startWithAccount: (method?: LoginMethod) => void
+  startWithAccount: (method?: LoginMethod, options?: { afterEmailVerification?: true }) => void
   /** Native fresh sign-in in flight (the browser is open): the methods screen waits with Cancel. */
   authPending: boolean
   /** The mock holds the returning-account screen (`mockhold=returning`): no splash, no entering on its own. */
@@ -5220,10 +5220,12 @@ export function useEngineSession(createDriver: () => LoginDriver, host: SessionH
   // The auth runs now (not deferred like Jump in — it needs the user at the code panel);
   // approval means the engine is already logged in, so the destination pick has no deferred
   // login left to run.
-  const startWithAccount = useCallback((method?: LoginMethod) => {
+  const startWithAccount = useCallback((method?: LoginMethod, options?: { afterEmailVerification?: true }) => {
     if (busy || leavingForAuth.current) return
-    clickButton('SIGN_IN', 'ACCOUNT_HOME')
-    trackPreAuth('login_requested')
+    if (options?.afterEmailVerification !== true) {
+      clickButton('SIGN_IN', 'ACCOUNT_HOME')
+      trackPreAuth('login_requested')
+    }
     guestPick.current = null
     const driver = driverRef.current
     if (driver?.loginNew == null) {

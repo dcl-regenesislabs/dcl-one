@@ -20,7 +20,7 @@ const CARD_SECTION = { explore: 'browse', recent: 'recent', favourites: 'favorit
 
 export interface PlaceCardOrigin {
   source: 'explore' | 'lobby'
-  from_section: (typeof CARD_SECTION)[Pill]
+  from_section: (typeof CARD_SECTION)[Pill] | 'places_recent'
   is_startup: boolean
 }
 
@@ -136,7 +136,9 @@ export function PlacesBrowser({
       onPick(place)
       return
     }
-    const origin: PlaceCardOrigin = { source: analyticsSource, from_section: CARD_SECTION[pill], is_startup: isStartup }
+    // Keep `recent` on the lobby's visit rail and the full Places page.
+    const fromSection = analyticsSource === 'lobby' && pill === 'recent' ? 'places_recent' : CARD_SECTION[pill]
+    const origin: PlaceCardOrigin = { source: analyticsSource, from_section: fromSection, is_startup: isStartup }
     track('place_card_clicked', { ...placeAnalytics(place), ...origin, results_count: total, result_position: index + 1 })
     onPick(place, origin)
   }

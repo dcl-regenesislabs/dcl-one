@@ -629,6 +629,7 @@ type PartOutcome =
   | { kind: 'failed'; message: string; part: string; retry: 'cancelled' | 'failed' | null; topUp?: number; switchTo?: number }
 
 const NOT_BOUGHT = "This purchase didn't go through. Nothing was bought."
+const NO_TAB_LOCK = "This browser can't keep the purchase to this tab, so it can't run here. You can still buy it on the website."
 /** How a checkout says one of its transactions ended. */
 const NEVER_WENT = 'one of its transactions never went out.'
 const PART_FAILED = 'one of its transactions didn’t go through.'
@@ -1521,7 +1522,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
       return
     }
     if (!fresh?.release) {
-      settled(op, 'failed')
+      settled(op, 'failed', {}, NO_TAB_LOCK)
       return
     }
 
@@ -1553,7 +1554,7 @@ export function createShellShop(deps: ShellShopDeps): ShellShop {
     }
     // Only the tab that holds the operation runs it.
     if (!op.release) {
-      fail(op, "This browser can't keep the purchase to this tab, so it can't run here. You can still buy it on the website.")
+      fail(op, NO_TAB_LOCK)
       return
     }
     const kind = deps.wallet?.kind(who.buyer) ?? null

@@ -6,6 +6,7 @@ use bevy_console::ConsoleCommand;
 use chrono::{DateTime, Utc};
 use common::{
     rpc::RpcStreamSender,
+    runtime_analytics::RuntimeAnalytics,
     structs::{AppConfig, CurrentRealm, PreviewMode},
     util::{is_loopback_url, reqwest_client, TaskCompat, TaskExt},
 };
@@ -34,6 +35,7 @@ impl Plugin for SegmentMetricPlugin {
                 ("Service", "service"),
                 ("Terms accepted", "consent"),
                 ("Events queued", "queued"),
+                ("Pointer summaries pending", "pointerSummaries"),
                 ("Batch in flight", "inFlight"),
                 ("Rejected batches", "rejections"),
             ],
@@ -91,6 +93,7 @@ fn analytics_debug(
     } else {
         cmd.reply_ok(serde_json::json!({
             "service": "Segment", "consent": config.terms_accepted(), "queued": events.events.len(),
+            "pointerSummaries": events.pointer_requests.iter().flatten().count(),
             "inFlight": events.in_flight.is_some(), "rejections": events.rejections
         }).to_string());
     }
@@ -117,13 +120,87 @@ impl QueuedEvent {
             _ => self.queued_at,
         }
     }
+
+    fn serialize(&self, user_id: &str) -> Option<String> {
+        let item = match build_segment_event_batch_item(
+            user_id.to_owned(),
+            &self.common,
+            &self.event,
+            self.queued_at,
+            self.message_id.clone(),
+        ) {
+            Ok(item) => item,
+            Err(e) => {
+                error!("Event not serializable: {e}");
+                return None;
+            }
+        };
+        let json = serde_json::to_string(&item).expect("Failed to serialize event body");
+        if json.len() > SEGMENT_EVENT_SIZE_LIMIT_BYTES {
+            error!("Event too large: {}", json.len());
+            return None;
+        }
+        Some(json)
+    }
+}
+
+struct PointerSummary {
+    common: SegmentEventCommonExplorerFields,
+    started: DateTime<Utc>,
+    batches: u64,
+    count: usize,
+    failed_count: usize,
+    elapsed: Duration,
+}
+
+impl PointerSummary {
+    fn new(common: &SegmentEventCommonExplorerFields, started: DateTime<Utc>) -> Self {
+        let mut common = common.clone();
+        common.position = "no-position".into();
+        Self {
+            common,
+            started,
+            batches: 0,
+            count: 0,
+            failed_count: 0,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    fn same_scope(&self, common: &SegmentEventCommonExplorerFields) -> bool {
+        self.common.session_id == common.session_id
+            && self.common.dcl_eth_address == common.dcl_eth_address
+            && self.common.dcl_is_guest == common.dcl_is_guest
+            && self.common.realm == common.realm
+            && self.common.realm_name == common.realm_name
+            && self.common.is_local_scene == common.is_local_scene
+    }
+
+    fn into_event(self, slot: usize) -> QueuedEvent {
+        QueuedEvent {
+            event: SegmentEvent::PointerRequests {
+                avatar_attachment: slot >= 2,
+                success: slot % 2 == 1,
+                batch_count: self.batches,
+                count: self.count,
+                failed_count: self.failed_count,
+                duration_ms: u64::try_from(self.elapsed.as_millis() / u128::from(self.batches))
+                    .unwrap_or(u64::MAX),
+            },
+            queued_at: self.started,
+            message_id: Uuid::new_v4().to_string(),
+            common: self.common,
+        }
+    }
 }
 
 /// The batch being sent, to go out again as it is (same messageIds) until it arrives, Segment
-/// refuses it or all of it is older than the warehouse reads.
+/// refuses it or all of it is older than the warehouse reads. A batch of only pointer summaries
+/// never holds ordinary events back on retry.
 struct InFlight {
     batch: Vec<String>,
     attempts: u32,
+    diagnostic_only: bool,
     /// The latest moment in the batch: once it is past the horizon, nothing in the batch is young.
     newest: DateTime<Utc>,
     retry_at: DateTime<Utc>,
@@ -132,6 +209,10 @@ struct InFlight {
 #[derive(Resource, Default)]
 pub struct SegmentMetricsEvents {
     events: VecDeque<QueuedEvent>,
+    // One slot per pointer request kind and outcome. They cannot displace ordinary events.
+    pointer_requests: [Option<PointerSummary>; POINTER_SLOTS],
+    pointer_collection_enabled: bool,
+    last_pointer_send: Option<DateTime<Utc>>,
     in_flight: Option<InFlight>,
     overflow_logged: bool,
     /// Batches Segment refused, pacing the log: a wrong key refuses every one.
@@ -143,6 +224,8 @@ pub struct SegmentMetricsEvents {
 
 /// Events held while consent is pending or sends fail; past this the oldest go.
 const MAX_QUEUED_EVENTS: usize = 2000;
+const POINTER_SLOTS: usize = 4;
+const POINTER_INTERVAL: chrono::Duration = chrono::Duration::seconds(30);
 /// A failed send waits this before the next, twice as long each time, up to the maximum.
 const RETRY_DELAY: chrono::Duration = chrono::Duration::seconds(10);
 const MAX_RETRY_DELAY: chrono::Duration = chrono::Duration::minutes(10);
@@ -218,7 +301,64 @@ const SEGMENT_BATCH_SIZE_LIMIT_BYTES: usize = 500000;
 
 impl SegmentMetricsEvents {
     pub fn add_event(&mut self, event: SegmentEvent, common: &SegmentEventCommonExplorerFields) {
+        if let SegmentEvent::Runtime(event) = &event {
+            if self.collect_pointer_request(event, common, Utc::now()) {
+                return;
+            }
+        }
         self.add_event_with_id(event, common, Uuid::new_v4().to_string());
+    }
+
+    pub(crate) fn update_pointer_scope(
+        &mut self,
+        common: Option<&SegmentEventCommonExplorerFields>,
+    ) {
+        self.pointer_collection_enabled = common.is_some();
+        for pending in &mut self.pointer_requests {
+            if pending
+                .as_ref()
+                .is_some_and(|summary| !common.is_some_and(|common| summary.same_scope(common)))
+            {
+                *pending = None;
+            }
+        }
+    }
+
+    fn collect_pointer_request(
+        &mut self,
+        event: &RuntimeAnalytics,
+        common: &SegmentEventCommonExplorerFields,
+        now: DateTime<Utc>,
+    ) -> bool {
+        let (kind, count, failed_count, elapsed, success) = match *event {
+            RuntimeAnalytics::SceneEntitiesRetrieved {
+                count,
+                failed_count,
+                elapsed,
+                success,
+            } => (0, count, failed_count, elapsed, success),
+            RuntimeAnalytics::AvatarAttachmentRetrieved {
+                count,
+                failed_count,
+                elapsed,
+                success,
+            } => (2, count, failed_count, elapsed, success),
+            _ => return false,
+        };
+        if self.pointer_collection_enabled {
+            let slot = &mut self.pointer_requests[kind + usize::from(success)];
+            if slot.as_ref().is_some_and(|summary| {
+                now - summary.started > MAX_EVENT_AGE || !summary.same_scope(common)
+            }) {
+                *slot = None;
+            }
+            let summary = slot.get_or_insert_with(|| PointerSummary::new(common, now));
+            summary.batches = summary.batches.saturating_add(1);
+            summary.count = summary.count.saturating_add(count);
+            summary.failed_count = summary.failed_count.saturating_add(failed_count);
+            summary.elapsed = summary.elapsed.saturating_add(elapsed);
+        }
+        true
     }
 
     /// Queue an event under the messageId its sender minted: the page's own events keep theirs
@@ -236,17 +376,7 @@ impl SegmentMetricsEvents {
                 self.overflow_logged = true;
             }
         }
-        if !self.listeners.is_empty() {
-            if let Some((event, properties)) = event.name_and_properties() {
-                self.listeners.retain(|l| !l.is_closed());
-                for listener in &self.listeners {
-                    let _ = listener.send(AnalyticsEvent {
-                        event: event.clone(),
-                        properties: properties.clone(),
-                    });
-                }
-            }
-        }
+        self.notify_listeners(&event);
         self.events.push_back(QueuedEvent {
             event,
             queued_at: Utc::now(),
@@ -257,6 +387,21 @@ impl SegmentMetricsEvents {
 
     pub fn add_listener(&mut self, listener: RpcStreamSender<AnalyticsEvent>) {
         self.listeners.push(listener);
+    }
+
+    fn notify_listeners(&mut self, event: &SegmentEvent) {
+        if self.listeners.is_empty() {
+            return;
+        }
+        if let Some((event, properties)) = event.name_and_properties() {
+            self.listeners.retain(|l| !l.is_closed());
+            for listener in &self.listeners {
+                let _ = listener.send(AnalyticsEvent {
+                    event: event.clone(),
+                    properties: properties.clone(),
+                });
+            }
+        }
     }
 
     /// The next batch to send: the failed one again once its wait is over (nothing while it
@@ -280,26 +425,10 @@ impl SegmentMetricsEvents {
                 self.events.pop_front();
                 continue;
             }
-            let item = match build_segment_event_batch_item(
-                user_id.to_owned(),
-                &queued.common,
-                &queued.event,
-                queued.queued_at,
-                queued.message_id.clone(),
-            ) {
-                Ok(item) => item,
-                Err(e) => {
-                    error!("Event not serializable: {e}");
-                    self.events.pop_front();
-                    continue;
-                }
-            };
-            let json = serde_json::to_string(&item).expect("Failed to serialize event body");
-            if json.len() > SEGMENT_EVENT_SIZE_LIMIT_BYTES {
-                error!("Event too large: {}", json.len());
+            let Some(json) = queued.serialize(user_id) else {
                 self.events.pop_front();
                 continue;
-            }
+            };
             if size + json.len() > SEGMENT_BATCH_SIZE_LIMIT_BYTES {
                 break;
             }
@@ -308,10 +437,38 @@ impl SegmentMetricsEvents {
             batch.push(json);
             self.events.pop_front();
         }
+        let diagnostic_only = batch.is_empty();
+        // Give normal events first use of the payload. Keep the summaries for a later send
+        // if there is not room for all their slots at the maximum allowed event size.
+        if self.events.is_empty()
+            && size + POINTER_SLOTS * SEGMENT_EVENT_SIZE_LIMIT_BYTES
+                <= SEGMENT_BATCH_SIZE_LIMIT_BYTES
+            && self
+                .last_pointer_send
+                .is_none_or(|last| now - last >= POINTER_INTERVAL)
+        {
+            for (slot, summary) in std::mem::take(&mut self.pointer_requests)
+                .into_iter()
+                .enumerate()
+                .filter_map(|(slot, summary)| summary.map(|summary| (slot, summary)))
+            {
+                if now - summary.started > MAX_EVENT_AGE {
+                    continue;
+                }
+                let queued = summary.into_event(slot);
+                if let Some(json) = queued.serialize(user_id) {
+                    newest = newest.max(queued.happened_at());
+                    self.notify_listeners(&queued.event);
+                    batch.push(json);
+                    self.last_pointer_send = Some(now);
+                }
+            }
+        }
         if !batch.is_empty() {
             self.in_flight = Some(InFlight {
                 batch: batch.clone(),
                 attempts: 0,
+                diagnostic_only,
                 newest,
                 retry_at: now,
             });
@@ -335,6 +492,10 @@ impl SegmentMetricsEvents {
         let Some(in_flight) = self.in_flight.as_mut() else {
             return;
         };
+        if in_flight.diagnostic_only {
+            self.in_flight = None;
+            return;
+        }
         if now - in_flight.newest > MAX_EVENT_AGE {
             warn!(
                 "dropping a segment batch of {} events after {} failed sends: older than the \
@@ -395,7 +556,12 @@ impl SegmentConfig {
 
     pub fn update_realm(&mut self, realm: String, name: Option<String>) {
         self.common.realm = realm;
-        self.common.realm_name = name;
+        self.common.realm_name = name.map(|mut name| {
+            if let Some((end, _)) = name.char_indices().nth(100) {
+                name.truncate(end);
+            }
+            name
+        });
     }
 
     pub fn update_identity(&mut self, dcl_eth_address: String, dcl_is_guest: bool) {
@@ -520,6 +686,8 @@ fn send_segment_metric_event(
     if !timer.0.tick(time.delta()).just_finished() {
         return;
     }
+    let consent = app_config.terms_accepted();
+    metrics.update_pointer_scope(consent.then_some(config.common()));
     let now = Utc::now();
     if let Some(mut t) = send_task.take() {
         match t.complete() {
@@ -549,7 +717,7 @@ fn send_segment_metric_event(
     }
 
     // nothing leaves before the user accepted the terms; events keep queuing meanwhile
-    if !app_config.terms_accepted() {
+    if !consent {
         return;
     }
 
@@ -950,5 +1118,147 @@ pub(crate) mod tests {
             MAX_QUEUED_EVENTS as f32
         );
         assert!(metrics.overflow_logged);
+    }
+
+    #[test]
+    fn pointer_diagnostics_keep_counts_without_displacing_ordinary_events() {
+        let common = common();
+        let mut metrics = SegmentMetricsEvents::default();
+        metrics.update_pointer_scope(Some(&common));
+        first_move(&mut metrics, &common);
+        for sample in 0..MAX_QUEUED_EVENTS {
+            metrics.add_event(
+                SegmentEvent::Runtime(RuntimeAnalytics::AvatarAttachmentRetrieved {
+                    count: 4,
+                    failed_count: 1,
+                    elapsed: Duration::from_millis(if sample % 2 == 0 { 10 } else { 40 }),
+                    success: true,
+                }),
+                &common,
+            );
+        }
+        for success in [true, false] {
+            metrics.add_event(
+                SegmentEvent::Runtime(RuntimeAnalytics::SceneEntitiesRetrieved {
+                    count: 3,
+                    failed_count: 3,
+                    elapsed: Duration::from_millis(32),
+                    success,
+                }),
+                &common,
+            );
+        }
+        assert_eq!(metrics.events.len(), 1);
+        assert!(!metrics.overflow_logged);
+
+        let now = Utc::now();
+        let batch = batch_items(&mut metrics, now);
+        assert_eq!(batch.len(), 4);
+        assert_eq!(batch[0]["event"], "First Move In World");
+        let attachments = batch
+            .iter()
+            .find(|event| event["event"] == "avatar_attachment_retrieved")
+            .unwrap();
+        assert_eq!(attachments["properties"]["count"], MAX_QUEUED_EVENTS * 4);
+        assert_eq!(attachments["properties"]["failed_count"], MAX_QUEUED_EVENTS);
+        assert_eq!(attachments["properties"]["batch_count"], MAX_QUEUED_EVENTS);
+        assert_eq!(attachments["properties"]["duration"], 25);
+        assert_eq!(attachments["properties"]["success"], true);
+        let outcomes: Vec<_> = batch
+            .iter()
+            .filter(|event| event["event"] == "scene_entities_retrieved")
+            .map(|event| event["properties"]["success"].as_bool().unwrap())
+            .collect();
+        assert!(outcomes.contains(&true) && outcomes.contains(&false));
+
+        metrics.send_failed(now);
+        metrics.add_event(
+            SegmentEvent::Runtime(RuntimeAnalytics::AvatarAttachmentRetrieved {
+                count: 2,
+                failed_count: 2,
+                elapsed: Duration::from_millis(13),
+                success: false,
+            }),
+            &common,
+        );
+        assert_eq!(batch_items(&mut metrics, now + RETRY_DELAY), batch);
+        metrics.sent();
+        assert!(batch_items(&mut metrics, now + chrono::Duration::seconds(29)).is_empty());
+        let next = batch_items(&mut metrics, now + chrono::Duration::seconds(30));
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0]["properties"]["batch_count"], 1);
+        assert_eq!(next[0]["properties"]["success"], false);
+
+        // A failed diagnostic-only send must not hold up the next ordinary event.
+        metrics.send_failed(now + POINTER_INTERVAL);
+        first_move(&mut metrics, &common);
+        let next = batch_items(&mut metrics, now + POINTER_INTERVAL);
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0]["event"], "First Move In World");
+    }
+
+    #[test]
+    fn pointer_diagnostics_use_one_consented_analytics_scope() {
+        let original = common();
+        let mut metrics = SegmentMetricsEvents::default();
+        let request = |count| {
+            SegmentEvent::Runtime(RuntimeAnalytics::SceneEntitiesRetrieved {
+                count,
+                failed_count: 0,
+                elapsed: Duration::from_millis(12),
+                success: true,
+            })
+        };
+        metrics.add_event(request(100), &original); // before consent
+        first_move(&mut metrics, &original);
+        metrics.update_pointer_scope(Some(&original));
+        metrics.add_event(request(200), &original);
+        metrics.update_pointer_scope(None); // revoked
+        metrics.add_event(request(300), &original);
+        metrics.update_pointer_scope(Some(&original));
+        metrics.add_event(request(400), &original);
+
+        let mut later = original.clone();
+        later.dcl_eth_address = "next-wallet".into();
+        metrics.update_pointer_scope(Some(&later));
+        metrics.add_event(request(500), &later);
+        later.realm = "next-realm".into();
+        metrics.update_pointer_scope(Some(&later));
+        metrics.add_event(request(600), &later);
+        later.session_id = "next-session".into();
+        later.position = "1,2".into();
+        metrics.update_pointer_scope(Some(&later));
+        metrics.add_event(request(7), &later);
+        later.position = "3,4".into();
+        metrics.update_pointer_scope(Some(&later));
+        metrics.add_event(request(8), &later);
+
+        let batch = batch_items(&mut metrics, Utc::now());
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0]["event"], "First Move In World");
+        assert_eq!(batch[1]["context"]["dcl_eth_address"], "next-wallet");
+        assert_eq!(batch[1]["context"]["realm"], "next-realm");
+        assert_eq!(batch[1]["context"]["session_id"], "next-session");
+        assert_eq!(batch[1]["properties"]["position"], "no-position");
+        assert_eq!(batch[1]["properties"]["batch_count"], 2);
+        assert_eq!(batch[1]["properties"]["count"], 15);
+    }
+
+    #[test]
+    fn realm_name_is_bounded_at_a_unicode_character_boundary() {
+        let mut config =
+            SegmentConfig::new("user".into(), "session".into(), "1.0".into(), None, false);
+        let realm = "https://worlds-content-server.example/world/sandbox.dcl.eth";
+        config.update_realm(realm.into(), Some("sandbox.dcl.eth".into()));
+        assert_eq!(
+            config.common().realm_name.as_deref(),
+            Some("sandbox.dcl.eth")
+        );
+        let prefix = "界".repeat(100);
+        config.update_realm(realm.into(), Some(format!("{prefix}suffix")));
+        assert_eq!(config.common().realm_name.as_deref(), Some(prefix.as_str()));
+        assert_eq!(config.common().realm, realm);
+        config.update_realm(realm.into(), None);
+        assert!(config.common().realm_name.is_none());
     }
 }

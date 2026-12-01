@@ -1,0 +1,33 @@
+[
+  {
+    "event": "Shop Completed Purchase",
+    "input": {
+      "items_count": 2,
+      "payment_type": "credits",
+      "partial": false,
+      "no_crypto_step": "fake-wallet",
+      "duration_sec": -1,
+      "wallet": "fake-wallet",
+      "order_id": "fake-order",
+      "transaction_hash": "fake-transaction",
+      "session_id": "fake-session",
+      "platform": "injected-platform"
+    },
+    "expected": { "items_count": 2, "payment_type": "credits", "partial": false }
+  },
+  {
+    "event": "Shop Buy Credits Failed",
+    "input": { "step": "payment", "error_code": "http_503", "pack_usd": null, "provider": "stripe" },
+    "expected": { "step": "payment", "error_code": "http_503", "pack_usd": null }
+  },
+  {
+    "event": "credits_topup_opened",
+    "input": { "source": "hud", "pack_usd": 5.99 },
+    "expected": { "source": "hud" }
+  },
+  {
+    "event": "donation_ended",
+    "input": { "outcome": "unknown", "success": false, "email": "player@example.invalid" },
+    "expected": { "outcome": "unknown", "success": false }
+  }
+]

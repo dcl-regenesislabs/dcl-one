@@ -41,6 +41,19 @@ const worldPlace: DiscoverPlace = {
 }
 
 describe('place analytics', () => {
+  it.each([null, undefined])('tracks a public place whose title is %s', (title) => {
+    // The Places transport may return a missing title despite the declared response type.
+    const place = { ...parcelPlace, title } as unknown as DiscoverPlace
+    expect(placeAnalytics(place)).toMatchObject({ place_id: 'p1', place_name: '' })
+    const before = pending().length
+    placeCardClicked(place, 'recent')
+    placeJumpedIn(place, 'recent')
+    expect(pending().slice(before)).toMatchObject([
+      { event: 'place_card_clicked', properties: { place_id: 'p1', place_name: '', source: 'lobby' } },
+      { event: 'place_jumped_in', properties: { place_id: 'p1', place_name: '', source: 'lobby' } }
+    ])
+  })
+
   it('limits public titles everywhere, including a multibyte character at the boundary', () => {
     const boundedTitle = 'a'.repeat(99) + '🪐'
     const place = { ...parcelPlace, title: boundedTitle + 'b'.repeat(1_000) }

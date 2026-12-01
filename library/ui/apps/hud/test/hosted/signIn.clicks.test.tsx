@@ -107,9 +107,13 @@ describe('verification code', () => {
 
   it("a right code whose wallet won't sign here goes on to the sign-in page; an accepted code can't be left", async () => {
     const f = flow({ verifyEmailCode: vi.fn(async () => Promise.reject(new EmailLoginError('sign-refused', 'thirdweb 403'))) })
+    const from = pending().length
     await toCode(f)
     await userEvent.type(screen.getByRole('textbox', { name: 'Verification code' }), '123456')
-    await waitFor(() => expect(f.startWithAccount).toHaveBeenCalledWith())
+    await waitFor(() => expect(f.startWithAccount).toHaveBeenCalledWith(undefined, { afterEmailVerification: true }))
+    const authWires = ['login_requested', 'otp_verification_success', 'otp_verification_failure', 'auth_completed']
+    expect(pending().slice(from).filter((entry) => authWires.includes(entry.event)).map(({ event, preAuth }) => [event, preAuth]))
+      .toEqual([['login_requested', true], ['otp_verification_success', true]])
 
     vi.mocked(f.verifyEmailCode).mockResolvedValueOnce(undefined)
     await userEvent.type(screen.getByRole('textbox', { name: 'Verification code' }), '123456')

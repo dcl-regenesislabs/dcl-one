@@ -2381,6 +2381,7 @@ fn process_avatar(
                 .remove::<PreviousAvatar>();
         }
 
+        // Assembly finishes later, so confirm the current owner is still the primary player.
         let local_timing = timing.filter(|_| local_player.contains(root_player_entity.parent()));
         if let (Some(analytics), Some(timing)) = (analytics.as_deref_mut(), local_timing) {
             analytics.send(

@@ -105,7 +105,8 @@ Two events answer the funnel's in-world questions (`in_world.rs`):
 - `time_spent_in_world` (`time_spent` seconds, `realm_name`): the desktop client's event, sent in
   about 30 s chunks and when the realm or the login changes, with the realm and identity of
   the elapsed chunk. `realm_name` uses the resolved name when available and the realm address
-  otherwise. A page closed mid-chunk loses that chunk.
+  otherwise. Resolved realm names are capped at 100 Unicode code points. A page closed mid-chunk
+  loses that chunk.
 
 ## Runtime and settings events
 
@@ -116,8 +117,8 @@ Two events answer the funnel's in-world questions (`in_world.rs`):
 | `loading_error` | One delivery per terminal scene landing failure or a current realm change that fails while loading destination or admission data. Access-list refusals, password cancellation, platform bans and superseded requests do not emit it. `type` identifies startup or teleportation. `message` is a bounded reason. |
 | `teleport_operation_duration` | Wall-clock seconds from the first permitted teleport or active realm request in an uninterrupted landing through final player placement. Overlapping requests preserve the original source parcel and start time. `source` and `destination` are parcel strings. Initial spawns and instant script movement have no travel measurement. |
 | `Explorer Scene Load Times` | Seconds after each content-addressed scene spawns until its last startup tick, halt with an error, or failed load. Inspected and intentionally frozen scenes may end without a timing. |
-| `scene_entities_retrieved` | Completed parcel-pointer requests. `count` is requested parcel pointers, `failed_count` is the number without usable scene metadata (including empty parcels), and `success` is the request outcome. `duration` is milliseconds. Full scene lists and explicit URN loads have separate diagnostic paths. |
-| `avatar_attachment_retrieved` | Completed collectible pointer requests for wearables and emotes. Counts refer to requested and unresolved server pointers. `success` is the request outcome, and `duration` is milliseconds. Cached resolutions need no request. |
+| `scene_entities_retrieved` | Summary of completed parcel-pointer requests by request outcome (`success`). `count` is the total requested pointers and `failed_count` is the total without usable scene metadata, including empty parcels. Full scene lists and explicit URN loads have separate diagnostic paths. |
+| `avatar_attachment_retrieved` | Summary of completed wearable and emote pointer requests by request outcome (`success`). Counts refer to requested and unresolved server pointers. Cached resolutions make no request. |
 | `profile_retrieved`, `profile_retrieval_failed` | Completed Catalyst profile resolution for the Explorer's current wallet only, with `tier` and elapsed `duration` in milliseconds. Errors initiating a transparent compact-to-full fallback are excluded from the compact outcomes. The target address is omitted. |
 | `avatar_resolved` | Successful assembly of the local player's in-world avatar, including outfit rebuilds. Counts include resolved default and equipped wearable categories before and after hides. The wearable resolution, instantiation and total wall times are in milliseconds. |
 | `feature_flags` | `featureFlags` is the enabled runtime flag list, with active variants where available. `Feature Flags Resolved` continues to provide replay overrides and provenance. |
@@ -128,6 +129,19 @@ Two events answer the funnel's in-world questions (`in_world.rs`):
 Use the system scene's analytics event stream to observe engine queued measurements, and the
 analytics debug panel to inspect consent and delivery. Keep its process inspection and benchmark
 data separate from player-session metrics.
+Pointer summaries use four pending groups (one per event and outcome) outside the ordinary event
+queue. They collect only after consent and discard pending samples on a consent, account, session
+or realm change. The timestamp is the first completion in the group. Summaries have realm but
+no parcel attribution. A send can include them once every 30 seconds if there is room after
+ordinary events. Failed sends of summaries alone are best effort. The debug panel shows how many
+groups are pending and the stream sees each summary selected for delivery.
+
+Each summary's `batch_count` is the number of completed requests and `duration` is their mean
+elapsed time in whole milliseconds. Count requests by summing `batch_count`, and use it to
+weight duration when combining raw Bevy rows. Counting rows or averaging them equally differs
+from Unity's per-request measurements. The warehouse endpoint model does not expose
+`batch_count`; use the raw Bevy properties for these calculations.
+
 The interactive Explorer's metrics plugin installs the runtime event resource. Shared systems
 also run in standalone renderers and tests where that resource is absent.
 

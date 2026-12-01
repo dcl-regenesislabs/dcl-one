@@ -147,6 +147,14 @@ pub enum SegmentEvent {
     ReactionVisualization(SegmentEventReactionVisualization),
     SettingsSnapshot(SegmentEventSettingsSnapshot),
     Runtime(RuntimeAnalytics),
+    PointerRequests {
+        avatar_attachment: bool,
+        success: bool,
+        batch_count: u64,
+        count: usize,
+        failed_count: usize,
+        duration_ms: u64,
+    },
     ChatBubbleVisibilityChanged(&'static str),
     FeatureFlags(Vec<String>),
     InitialLoading {
@@ -228,9 +236,30 @@ impl SegmentEvent {
                 ("Settings Snapshot", serde_json::to_value(event))
             }
             SegmentEvent::Runtime(event) => {
-                let (name, properties) = crate::runtime::name_and_properties(event);
-                return Some((name.to_owned(), properties));
+                return crate::runtime::name_and_properties(event)
+                    .map(|(name, properties)| (name.to_owned(), properties));
             }
+            SegmentEvent::PointerRequests {
+                avatar_attachment,
+                success,
+                batch_count,
+                count,
+                failed_count,
+                duration_ms,
+            } => (
+                if *avatar_attachment {
+                    "avatar_attachment_retrieved"
+                } else {
+                    "scene_entities_retrieved"
+                },
+                Ok(serde_json::json!({
+                    "success": success,
+                    "batch_count": batch_count,
+                    "count": count,
+                    "failed_count": failed_count,
+                    "duration": duration_ms,
+                })),
+            ),
             SegmentEvent::ChatBubbleVisibilityChanged(visibility) => (
                 "chat-bubbles-visibility-changed",
                 Ok(serde_json::json!({ "visibility": visibility })),
@@ -937,6 +966,49 @@ mod tests {
             "session_id",
         ] {
             assert!(wire["properties"].get(field).is_none(), "{field}");
+        }
+    }
+
+    #[test]
+    fn shell_payment_receipts_use_the_shared_field_contract() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            event: String,
+            input: serde_json::Map<String, serde_json::Value>,
+            expected: serde_json::Map<String, serde_json::Value>,
+        }
+
+        let cases: Vec<Case> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../library/explorer-core/test/commerce-wire.json"
+        )))
+        .unwrap();
+        for case in cases {
+            let wire = item(
+                &signed_in(),
+                SegmentEvent::Page {
+                    name: case.event.clone(),
+                    properties: case.input,
+                    timestamp: "2026-07-02T13:38:08.243Z".into(),
+                },
+            );
+            assert_eq!(wire["event"], case.event);
+            assert!(wire.get("userId").is_none());
+            assert!(wire.get("context").is_none());
+
+            let mut props = wire["properties"].as_object().unwrap().clone();
+            for key in [
+                "dcl_renderer_type",
+                "renderer_version",
+                "environment",
+                "is_local_scene",
+            ] {
+                props.remove(key);
+            }
+            if !case.event.starts_with("donation_") {
+                assert_eq!(props.remove("platform"), Some("explorer".into()));
+            }
+            assert_eq!(props, case.expected, "{}", case.event);
         }
     }
 

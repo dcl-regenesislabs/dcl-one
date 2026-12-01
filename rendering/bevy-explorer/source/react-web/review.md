@@ -482,16 +482,22 @@ back as `analyticsSession`). Expectations:
   left is forgotten at startup (`getStoredLogin`), so the player gets the first screen and the auth
   site asks for a new sign-in; a run already going keeps its sign-in until it expires. Verify that
   fresh and cached sign-ins take their respective Unity analytics paths once per welcome answer,
-  and that Explorer OTP events carry no email, verification code or authentication proof.
+  and that Explorer OTP events carry no email, verification code or authentication proof. A code
+  Thirdweb accepts counts as verified when wallet signing falls back to the browser. The browser
+  continues the same login request, and login success waits for engine acceptance.
 - **Welcome / lobby**: WELCOME or AVATAR_NAMING, AUTH_DEPLOY_SUCCESS; click LETS_GO (JUMP IN on the
   name screen); LOBBY, PLACES_PICKER; clicks JUMP_IN {kind, place_id|event_id}, CUSTOMIZE,
   NOTIFICATIONS, CLOSE (`LobbyHome.tsx`). The lobby's own events, named as the Unity explorer
   reports them so both clients' lobby data reads alike (`features/lobby/lobbyAnalytics.ts`):
   `lobby_opened` and `lobby_closed` {source,
-  is_startup, duration_sec}; `place_card_clicked` and `place_jumped_in` {place_id, place_name,
-  place_coords, highlighted, from_section}; `event_card_clicked` and `event_jumped_in` {event_id,
+  is_startup, duration_sec}; `event_card_clicked` and `event_jumped_in` {event_id,
   event_name, event_coords, highlighted, from_section}; `jump_to_friend_clicked` {receiver_id,
   friend_position}; `places_section_opened`, `events_section_opened`.
+- **Places analytics** covers the lobby rails and the full and compact Places browser.
+  `place_card_clicked` and `place_jumped_in` carry `place_id`, `place_name`, `place_coords`,
+  `highlighted`, `source`, `from_section` and `is_startup`. The lobby's recent visits rail uses
+  `from_section='recent'`, and the compact Places Recent pill uses `from_section='places_recent'`.
+  The full Places page uses `source='explore'`.
 - **Loading**: the engine's, not the page's. LOADING_START {position, realm, when}, LOADING_END
   {position, status} and LOADING_TIMEOUT after 90 s follow its own loading screen
   (`crates/analytics/src/loading.rs`), the one `sceneLoading` mirrors here.
@@ -658,7 +664,7 @@ Sites `/play` web shell; null here outside `?mock=1`, whose fake host answers a 
 - **BUY CREDITS** (the Shop panel's button, the lobby's Credits): the host's own dialog where this session can
   buy there (`credits.canBuy`, asked once per account, so the press itself knows), else the credits page of the
   site in a new tab (`useBuyCredits`, `openCreditsPage`). The mock host cannot buy, so `?mock=1` opens the page.
-  Neither reports a click: no event name for it has been checked against mobile's.
+  The hosted dialog emits `credits_topup_opened` with `source='hud'` when it opens from the HUD.
 - **The Buy Credits panel** (`features/credits/CreditsTopUpPanel.tsx`) is drawn by the `/play` shell
   (`apps/ui3/src/play/shell/credits`), which lists the packs, opens the payment page in another tab and watches the
   order. BUY on a pack answers only `ARM_MS` (500 ms) after the packs appear (`design/ArmedButton`). While waiting it

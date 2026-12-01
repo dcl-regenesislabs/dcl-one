@@ -684,7 +684,7 @@ describe('the in-world purchase with MANA', () => {
       expect(w.relay.posts).toHaveLength(0)
     })
 
-    it('says the split is gone when the terms read anew offer only MANA after the node refused the Credits part', async () => {
+    it.each(['pays with MANA', 'closes the dialog'] as const)('offers only MANA after the Credits refusal and records the outcome when the buyer %s', async (choice) => {
       on()
       const w = world()
       w.chain.allowances.set(`137:${BUYER}:${MANAGER}`, maxUint256)
@@ -700,9 +700,56 @@ describe('the in-world purchase with MANA', () => {
       await p.open()
       ;(await p.until('method')).handlers.onPay?.('split')
       await vi.waitFor(() => expect(p.shown.filter((s) => s.view.step === 'method')).toHaveLength(2))
-      const again = p.shown.at(-1)!.view
-      expect(again).not.toHaveProperty('split')
-      expect(again).toMatchObject({ mana: { pays: true }, notice: 'The Credits payment couldn’t be authorized, so paying with Credits and MANA together is no longer available.' })
+      const again = p.shown.at(-1)!
+      expect(again.view).not.toHaveProperty('split')
+      expect(again.view).toMatchObject({ mana: { pays: true }, notice: 'The Credits payment couldn’t be authorized, so paying with Credits and MANA together is no longer available.' })
+      expect(w.relay.posts).toHaveLength(0)
+      const initial = [
+        [BUYER, 'Shop Started Checkout', { source: 'in_world' }],
+        [BUYER, 'Shop Started Purchase', { payment_type: 'credits_and_mana' }]
+      ]
+      expect(p.analytics.mock.calls).toEqual(initial)
+      if (choice === 'closes the dialog') {
+        again.handlers.onClose()
+        expect(p.analytics.mock.calls).toEqual([...initial, [BUYER, 'Shop Purchase Cancelled', { stage: 'purchase' }]])
+      } else {
+        w.clock.now += 3_000
+        again.handlers.onPay?.('mana')
+        ;(await p.until('authorize')).handlers.onAuthorize?.()
+        await p.until('success')
+        expect(p.analytics.mock.calls).toEqual([
+          ...initial,
+          [BUYER, 'Shop Completed Purchase', { items_count: 1, payment_type: 'mana', duration_sec: 3 }]
+        ])
+      }
+    })
+
+    it.each(['unavailable', 'rejected'] as const)('reports why the split refresh cannot continue when the new lock is %s', async (lock) => {
+      on()
+      const w = world()
+      w.chain.allowances.set(`137:${BUYER}:${MANAGER}`, maxUint256)
+      w.shop = createFakeShop({ authorizeCreditBatch: () => ({ status: 402, body: { error: 'insufficient', balanceCents: 0, requiredCents: 50 } }) })
+      const release = vi.fn()
+      const claim = vi.fn<ShellShopServices['claim']>().mockResolvedValueOnce(release)
+      if (lock === 'rejected') claim.mockRejectedValueOnce(new Error('Web Locks unavailable'))
+      else claim.mockResolvedValueOnce(null)
+      const p = page(w, { split: splitOn, creditsCents: 50, services: { ...managed, claim } })
+      await p.open()
+      ;(await p.until('method')).handlers.onPay?.('split')
+      const result = await p.until('failed')
+      expect(result.view).toEqual({
+        step: 'failed',
+        message: "This browser can't keep the purchase to this tab, so it can't run here. You can still buy it on the website.",
+        retry: false
+      })
+      expect(release).toHaveBeenCalledOnce()
+      expect(new Set(p.events.map((event) => event.operation)).size).toBe(1)
+      expect(p.events.at(-1)?.state).toBe('failed')
+      expect(p.analytics.mock.calls).toEqual([
+        [BUYER, 'Shop Started Checkout', { source: 'in_world' }],
+        [BUYER, 'Shop Started Purchase', { payment_type: 'credits_and_mana' }],
+        [BUYER, 'Shop Purchase Failed', { step: 'purchase', payment_type: 'credits_and_mana' }]
+      ])
       expect(w.relay.posts).toHaveLength(0)
     })
 

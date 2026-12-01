@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { listenForShellCommerce, shellCommerceMessage } from '../features/shop/commerceAnalytics'
 import { pending, sessionId } from '../lib/analytics'
+import commerceWire from './commerce-wire.json'
 
 vi.mock('../lib/shell', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/shell')>(),
@@ -8,14 +9,14 @@ vi.mock('../lib/shell', async (importOriginal) => ({
 }))
 
 const ACCOUNT = '0x' + 'aa'.repeat(20)
+const post = (data: unknown, origin = location.origin) => {
+  window.dispatchEvent(new MessageEvent('message', { source: window.parent, origin, data }))
+}
 
 describe('hosted commerce analytics', () => {
   it('queues only the current account’s consent-routed aggregate fields', () => {
     const first = pending().length
     const dispose = listenForShellCommerce(ACCOUNT)
-    const post = (data: unknown, origin = location.origin) => {
-      window.dispatchEvent(new MessageEvent('message', { source: window.parent, origin, data }))
-    }
     try {
       const completion = shellCommerceMessage(ACCOUNT, 'Shop Completed Purchase', {
         items_count: 2,
@@ -53,6 +54,35 @@ describe('hosted commerce analytics', () => {
         checkout_source: 'cart', order_id: 'example order', wallet: ACCOUNT
       }))
       expect(pending().at(-1)?.properties).toEqual({ checkout_source: 'cart', platform: 'explorer', session_id: sessionId() })
+    } finally {
+      dispose?.()
+    }
+  })
+
+  // The engine runs these same inputs against its independent final allowlist.
+  it.each(commerceWire)('forwards only permitted shell fields for $event', ({ event, input, expected }) => {
+    const from = pending().length
+    const dispose = listenForShellCommerce(ACCOUNT)
+    try {
+      post(shellCommerceMessage(ACCOUNT, event as Parameters<typeof shellCommerceMessage>[1], input))
+      const entries = pending().slice(from)
+      expect(entries.map((entry) => [entry.event, entry.properties])).toEqual([[event, {
+        ...expected,
+        ...(event.startsWith('donation_') ? {} : { platform: 'explorer' }),
+        session_id: sessionId()
+      }]])
+    } finally {
+      dispose?.()
+    }
+  })
+
+  it('leaves the direct HUD fallback event outside the shell protocol', () => {
+    const from = pending().length
+    const dispose = listenForShellCommerce(ACCOUNT)
+    try {
+      const message = shellCommerceMessage(ACCOUNT, 'credits_topup_opened', { source: 'shop', reason: 'checkout_unavailable' })
+      post({ ...message, event: 'credits_buy_fallback_web' })
+      expect(pending().slice(from)).toEqual([])
     } finally {
       dispose?.()
     }

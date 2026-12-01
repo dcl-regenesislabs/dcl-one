@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { act, waitFor } from '@testing-library/react'
 import { pending, sessionId } from '@explorer-core/lib/analytics'
 import type { Setting } from '@explorer-core/engine/protocol'
-import { renderSession } from '../harness'
+import { FakeDriver, renderSession } from '../harness'
 
 const entryUrl = location.pathname + location.search
 afterEach(() => history.replaceState(null, '', entryUrl))
@@ -36,6 +36,26 @@ describe('session analytics', () => {
     expect(events('login_requested', from).map((e) => e.preAuth)).toEqual([true])
     expect(events('logged_in', from).map((e) => e.properties.method)).toEqual(['GUEST'])
     expect(events('logged_in_cached', from)).toEqual([])
+  })
+
+  it('continues a verified email login in the browser without counting a new login request', async () => {
+    class BrowserDriver extends FakeDriver {
+      loginNew(): Promise<void> {
+        this.calls.push('loginNew')
+        return new Promise(() => {})
+      }
+    }
+    const h = renderSession({ userId: null }, new BrowserDriver())
+    await waitFor(() => expect(h.session().login.status).toBe('sign-in-or-guest'))
+    const from = pending().length
+    act(() => h.session().login.startWithAccount(undefined, { afterEmailVerification: true }))
+    expect(h.driver.calls).toContain('loginNew')
+    h.driver.emit({ kind: 'loginCode', code: 'ABCD' })
+
+    expect(names(from)).not.toContain('Click Button:SIGN_IN')
+    expect(events('login_requested', from)).toEqual([])
+    expect(events('verification_requested', from).map((entry) => entry.preAuth)).toEqual([true])
+    expect(events('auth_completed', from)).toEqual([])
   })
 
   it('a friend request reports the receiver', async () => {

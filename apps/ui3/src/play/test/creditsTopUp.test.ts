@@ -156,6 +156,36 @@ describe('buying a pack', () => {
     expect(t.views.at(-1)).toMatchObject({ step: 'packs' })
   })
 
+  it.each(['pack list', 'checkout'] as const)('uses each Retry button for the %s failure only once', async (failure) => {
+    const packs = vi.fn(async () => failure === 'pack list' ? [] : PACKS)
+    const t = setup({ packs, checkout: async () => { throw new Error('unavailable') } })
+    await t.open()
+    if (failure === 'checkout') {
+      t.handlers().onBuy!('pack_5')
+      await t.settled()
+    }
+
+    const retry = t.handlers().onRetry!
+    retry()
+    retry()
+    await t.settled()
+    // The old button remains stale after the fetch has finished.
+    retry()
+    expect(packs).toHaveBeenCalledTimes(2)
+    const expected = [BUYER, 'credits_topup_retry_clicked', { pack_usd: failure === 'checkout' ? 5.99 : null }]
+    const retryEvents = () => t.analytics.mock.calls.filter((call) => call[1] === 'credits_topup_retry_clicked')
+    expect(retryEvents()).toEqual([expected])
+
+    if (failure === 'checkout') {
+      t.handlers().onBuy!('pack_5')
+      await t.settled()
+    }
+    t.handlers().onRetry!()
+    await t.settled()
+    expect(packs).toHaveBeenCalledTimes(3)
+    expect(retryEvents()).toEqual([expected, expected])
+  })
+
   it('opens the tab in the press, sends it to the payment page, and shows the Credits once the order is granted', async () => {
     const t = setup()
     await t.open()

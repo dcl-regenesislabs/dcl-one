@@ -77,11 +77,13 @@ export function VerificationOtp({
           return setResult('incorrect')
         }
         if (reason === 'invalid-email') return onInvalidEmail()
-        // the code was right but its wallet won't sign here: the sign-in page takes over
         setCode('')
         setResult('none')
-        if (reason === 'sign-refused') flow.startWithAccount()
-        else showConnectionError()
+        if (reason === 'sign-refused') {
+          // Thirdweb accepted the code before wallet signing failed. Continue that login in the browser.
+          trackPreAuth('otp_verification_success')
+          flow.startWithAccount(undefined, { afterEmailVerification: true })
+        } else showConnectionError()
       }
     )
   }

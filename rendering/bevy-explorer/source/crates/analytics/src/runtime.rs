@@ -1,5 +1,8 @@
 use bevy::prelude::*;
-use common::runtime_analytics::{MediaSourceType, RuntimeAnalytics};
+use common::{
+    runtime_analytics::{MediaSourceType, RuntimeAnalytics},
+    structs::AppConfig,
+};
 use serde_json::{json, Value};
 
 use crate::{
@@ -10,15 +13,17 @@ use crate::{
 pub(crate) fn report(
     mut events: EventReader<RuntimeAnalytics>,
     config: Res<SegmentConfig>,
+    app_config: Res<AppConfig>,
     mut metrics: ResMut<SegmentMetricsEvents>,
 ) {
+    metrics.update_pointer_scope(app_config.terms_accepted().then_some(config.common()));
     for event in events.read() {
         metrics.add_event(SegmentEvent::Runtime(event.clone()), config.common());
     }
 }
 
-pub(crate) fn name_and_properties(event: &RuntimeAnalytics) -> (&'static str, Value) {
-    match event {
+pub(crate) fn name_and_properties(event: &RuntimeAnalytics) -> Option<(&'static str, Value)> {
+    Some(match event {
         RuntimeAnalytics::NearbyVoicePtt => ("nearby_voice_speak_ptt", json!({})),
         RuntimeAnalytics::HomePositionSet { home } => {
             let (world, coordinates) = home
@@ -93,30 +98,9 @@ pub(crate) fn name_and_properties(event: &RuntimeAnalytics) -> (&'static str, Va
                 "duration": elapsed.as_millis(),
             }),
         ),
-        RuntimeAnalytics::SceneEntitiesRetrieved {
-            count,
-            failed_count,
-            elapsed,
-            success,
-        }
-        | RuntimeAnalytics::AvatarAttachmentRetrieved {
-            count,
-            failed_count,
-            elapsed,
-            success,
-        } => (
-            if matches!(event, RuntimeAnalytics::SceneEntitiesRetrieved { .. }) {
-                "scene_entities_retrieved"
-            } else {
-                "avatar_attachment_retrieved"
-            },
-            json!({
-                "duration": elapsed.as_millis(),
-                "count": count,
-                "failed_count": failed_count,
-                "success": success,
-            }),
-        ),
+        // The analytics queue folds pointer requests into bounded summaries.
+        RuntimeAnalytics::SceneEntitiesRetrieved { .. }
+        | RuntimeAnalytics::AvatarAttachmentRetrieved { .. } => return None,
         RuntimeAnalytics::AvatarResolved {
             wearables_count,
             visible_wearables_count,
@@ -132,7 +116,7 @@ pub(crate) fn name_and_properties(event: &RuntimeAnalytics) -> (&'static str, Va
                 "total_duration": (*wearables_resolved + *instantiated).as_millis(),
             }),
         ),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -148,10 +132,10 @@ mod tests {
                 video: false,
                 source_type: MediaSourceType::Https,
             }),
-            (
+            Some((
                 "media_stream_opened",
                 json!({ "media_kind": "audio", "source_type": "https" })
-            )
+            ))
         );
         assert_eq!(
             name_and_properties(&RuntimeAnalytics::ProfileFetched {
@@ -159,10 +143,10 @@ mod tests {
                 elapsed: Duration::from_millis(17),
                 found: false,
             }),
-            (
+            Some((
                 "profile_retrieval_failed",
                 json!({ "tier": "compact", "duration": 17 })
-            )
+            ))
         );
         assert_eq!(
             name_and_properties(&RuntimeAnalytics::SceneLoadFinished {
@@ -170,10 +154,10 @@ mod tests {
                 elapsed: Duration::from_millis(250),
                 success: true,
             }),
-            (
+            Some((
                 "Explorer Scene Load Times",
                 json!({ "scene_hash": "bafk", "elapsed": 0.25, "success": true })
-            )
+            ))
         );
         assert_eq!(
             name_and_properties(&RuntimeAnalytics::SceneEntitiesRetrieved {
@@ -182,10 +166,7 @@ mod tests {
                 elapsed: Duration::from_millis(123),
                 success: true,
             }),
-            (
-                "scene_entities_retrieved",
-                json!({ "count": 10, "failed_count": 2, "duration": 123, "success": true })
-            )
+            None
         );
         assert_eq!(
             name_and_properties(&RuntimeAnalytics::TeleportFinished {
@@ -193,10 +174,10 @@ mod tests {
                 destination: IVec2::new(3, -4),
                 elapsed: Duration::from_millis(1250),
             }),
-            (
+            Some((
                 "teleport_operation_duration",
                 json!({ "source": "(-1, 2)", "destination": "(3, -4)", "loading_time": 1.25 })
-            )
+            ))
         );
     }
 }

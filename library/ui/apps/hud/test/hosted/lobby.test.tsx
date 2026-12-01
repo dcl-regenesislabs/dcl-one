@@ -12,6 +12,7 @@ import type { QueryStatus } from '../../features/events/eventsStore'
 import { eventAt } from './eventFixtures'
 import { fetchCrowd, fetchLandingPlace, fetchRecents, fetchWhereabouts, type FriendWhere, type LobbyPlace } from '@explorer-core/features/lobby/lobbyApi'
 import { checkRealm } from '@explorer-core/lib/realmCheck'
+import { clearPlacesCache } from '@explorer-core/features/places/placesApi'
 import { getPref, PREF, setPref } from '@explorer-core/lib/prefs'
 import * as analytics from '@explorer-core/lib/analytics'
 import { receiveProfile, resetProfileStore, setProfileRequester } from '../../features/session/profileStore'
@@ -162,6 +163,32 @@ describe('lobby controls', () => {
     expect(session.pickDestination).toHaveBeenCalledWith({ kind: 'parcel', x: 3, y: 4 })
     expect(track).toHaveBeenCalledWith('place_jumped_in', expect.objectContaining({ place_id: 'p', from_section: 'recent' }))
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('distinguishes the compact Places Recent pill from the lobby recent rail', async () => {
+    const track = vi.spyOn(analytics, 'track')
+    const place = {
+      id: 'public', title: 'Public Plaza', description: '', image: 'https://example.invalid/plaza.png',
+      positions: ['3,4'], base_position: '3,4', owner: null, contact_name: 'Creator'
+    }
+    const session = { ...fakeSession(), phase: 'lobby' as const }
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ ok: true, total: 1, data: [place] })))
+    clearPlacesCache()
+    try {
+      render(lobbyWithPopups(session))
+      fireEvent.click(screen.getByRole('button', { name: 'Places' }))
+      const browser = within(await screen.findByRole('dialog', { name: 'Places' }))
+      fireEvent.click(browser.getByRole('tab', { name: 'Recent' }))
+      fireEvent.click(await browser.findByRole('button', { name: /Public Plaza/ }))
+      const detail = within(await screen.findByRole('dialog', { name: 'Public Plaza' }))
+      fireEvent.click(detail.getByRole('button', { name: 'Jump in to Public Plaza' }))
+
+      const origin = { place_id: 'public', source: 'lobby', from_section: 'places_recent', is_startup: true }
+      expect(track).toHaveBeenCalledWith('place_card_clicked', expect.objectContaining(origin))
+      expect(track).toHaveBeenCalledWith('place_jumped_in', expect.objectContaining(origin))
+    } finally {
+      clearPlacesCache()
+    }
   })
 
   it('keeps the detail open and reports no jump when the pick is refused (a sign-in finishing)', async () => {

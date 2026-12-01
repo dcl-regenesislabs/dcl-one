@@ -177,7 +177,7 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     if (!live(s)) return
     if (!packs || packs.length === 0) {
       report(s.buyer, 'credits_topup_packs_load_failed', { reason: packs ? 'empty_response' : 'request_failed' })
-      show(s, { step: 'packsFailed' }, { ...closing, onRetry: () => retry(s) })
+      show(s, { step: 'packsFailed' }, { ...closing, onRetry: retryOnce(s) })
       return
     }
     const shown = packs.map(shownPack)
@@ -194,14 +194,18 @@ export function createShellTopUp(deps: ShellTopUpDeps): ShellTopUp {
     )
   }
 
-  const retry = (s: Session, pack?: TopUpPack): void => {
-    if (!live(s)) return
-    report(s.buyer, 'credits_topup_retry_clicked', { pack_usd: pack?.usd ?? null })
-    void choose(s)
+  const retryOnce = (s: Session, pack?: TopUpPack): (() => void) => {
+    let used = false
+    return () => {
+      if (used || !live(s)) return
+      used = true
+      report(s.buyer, 'credits_topup_retry_clicked', { pack_usd: pack?.usd ?? null })
+      void choose(s)
+    }
   }
 
   const failed = (s: Session, pack: TopUpPack, failure: { message: string; retry: boolean }): void =>
-    show(s, { step: 'failed', ...failure }, { onClose: () => close(s), ...(failure.retry ? { onRetry: () => retry(s, pack) } : {}) })
+    show(s, { step: 'failed', ...failure }, { onClose: () => close(s), ...(failure.retry ? { onRetry: retryOnce(s, pack) } : {}) })
 
   async function buy(s: Session, pack: TopUpPack): Promise<void> {
     if (s.buying || !live(s)) return

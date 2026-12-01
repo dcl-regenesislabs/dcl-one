@@ -8,7 +8,7 @@ import floorLight from './modal-light.png'
 import styles from './ErrorPopup.module.css'
 import { Button } from '@dcl/one-ui'
 
-export interface ErrorPopupInput {
+interface ErrorPopupInput {
   title: string
   description: string
   /** Exit Application: the popup closes before it runs, unless `stayOnExit`. */

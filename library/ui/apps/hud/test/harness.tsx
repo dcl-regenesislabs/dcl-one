@@ -216,6 +216,7 @@ export function fakeSession(): EngineSession {
     sceneLoading: null,
     connectivity: { state: null, retry: vi.fn() },
     loadingProgress: 0,
+    loadingAdvances: 0,
     travelError: null,
     dismissTravelError: vi.fn(),
     platformBan: { notice: null, travelRefused: false, dismissTravelRefused: vi.fn() },

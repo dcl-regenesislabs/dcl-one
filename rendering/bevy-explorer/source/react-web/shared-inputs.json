@@ -10510,7 +10510,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/shell/main.ts",
-      "sha256": "b4c8e1120b06fc0ebe10e1ba7c6bb05548db577a9a3aa11aa7a2e7baec714fe1"
+      "sha256": "831481dd2fdb68eab087301222f4123b1fde9421fbe6d5f2a80745104b6bb33b"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/styles/global.css",
@@ -10790,7 +10790,7 @@
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/shellMain.test.ts",
-      "sha256": "cda81ed6087591cc5914b354e6c0757051f0c9694b35159d1ef909165546df32"
+      "sha256": "9c9ad9e65ece5b430664c03ce87937927b11728c3517d887198d127c233badd2"
     },
     {
       "path": "rendering/bevy-explorer/source/react-web/src/test/shopQueries.test.tsx",
@@ -11313,11 +11313,11 @@
     },
     {
       "path": "library/explorer-core/features/session/loadingFailure.ts",
-      "sha256": "73fa7b45ed6f6a7d5e8080862c1d2350ba03f2664981b1dd0fbdd354796f26f4"
+      "sha256": "a997b51842dd095d638443185bc6f599d9c225f3386e41d04e37d91fa3f08b9e"
     },
     {
       "path": "library/explorer-core/features/session/loadingProgress.ts",
-      "sha256": "c0abde07631339d1521e8a367a91ffd4d3a55fee5bf5299e0fcfef0d028032e7"
+      "sha256": "9abef79e6f52915108ce9bc7aa8498a37ad89a2c446a3d00305c1f5060874383"
     },
     {
       "path": "library/explorer-core/features/session/sessionAnalytics.ts",
@@ -11657,7 +11657,7 @@
     },
     {
       "path": "library/ui/apps/hud/App.tsx",
-      "sha256": "fb6cc7dea0b0015f935d37bbd9fcec5d361ae0df3981095f3512ed8f0ea56bc3"
+      "sha256": "0fced16c557381c62eadf9a802b712e2cbd4d0884ed43f223c82b15e48db02bf"
     },
     {
       "path": "library/ui/apps/hud/assets/backpack/add-gradient.webp",
@@ -13717,11 +13717,11 @@
     },
     {
       "path": "library/ui/apps/hud/features/error/ErrorPopup.tsx",
-      "sha256": "de18916693f0ad2b69150e80b747a97c0214784f7f6ec6b1f62db8af412358e5"
+      "sha256": "3563fad926b55e8571f2a185b2faf1f4bcba22760f5b08f18dc284624703ab93"
     },
     {
       "path": "library/ui/apps/hud/features/error/LoadingFailure.tsx",
-      "sha256": "7f785825b1d45d6125dad49f5deac901c3ecc3b0bb3479657eb40de8dd13f488"
+      "sha256": "a232a0ed8e5960b3c762be1668351f648c3df7d20e12e2a4e48dd9c621263995"
     },
     {
       "path": "library/ui/apps/hud/features/error/RealmErrorModal.module.css",
@@ -14449,7 +14449,7 @@
     },
     {
       "path": "library/ui/apps/hud/features/session/useEngineSession.ts",
-      "sha256": "8e77c3ac8fd7d7122ef18702f3b2cc6c88349b4f4b0f2fe8ee90e5d1753c2cd7"
+      "sha256": "7825f9a48bc84ef2321e5e35612b14fb31fb8985dc4748bf7a404f9f194cfd1b"
     },
     {
       "path": "library/ui/apps/hud/features/settings/KeyBindingsTab.module.css",
@@ -14813,7 +14813,7 @@
     },
     {
       "path": "library/ui/apps/hud/test/harness.tsx",
-      "sha256": "c96cf8b42d6d8ab6f9082e27ea27bd5d4792c3bbaafa149cefb083ba32028e46"
+      "sha256": "697ff320b02e4e00e4ab37b3ec4bac6ef9c05f3181e9b906f58365134675f967"
     },
     {
       "path": "library/ui/apps/hud/test/hintsButton.test.tsx",
@@ -15093,11 +15093,11 @@
     },
     {
       "path": "library/ui/apps/hud/test/hosted/loadingFailure.test.tsx",
-      "sha256": "2ec53f979f1b82eb6478821f56ddc9020ee94d76c0eea0686e202ce616f3a5ce"
+      "sha256": "61ae73026be25eccfac5dd3114e87c7eb4d4bcd344afb48a861ef2f9affb2856"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/loadingProgress.test.tsx",
-      "sha256": "dcbf4c2964f5e29384ca4de10c877c67c273a0ca0982e4f2ae1b7b92f3e16bba"
+      "sha256": "9e1aedba8464d036a7d4c967a26ecfd894a8da709c420243d60ebdf98a7d7bb8"
     },
     {
       "path": "library/ui/apps/hud/test/hosted/lobby.test.tsx",

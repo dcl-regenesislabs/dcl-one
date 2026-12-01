@@ -209,19 +209,6 @@ pub struct FeatureFlags {
 }
 
 impl FeatureFlags {
-    /// The service's answer of exactly these flags, with no overrides: for another crate's tests,
-    /// which can't reach the private fields.
-    pub fn answered(flags: &[(&str, bool)]) -> Self {
-        Self {
-            source: FlagsSource::Service,
-            flags: flags
-                .iter()
-                .map(|(name, on)| (name.to_lowercase(), *on))
-                .collect(),
-            ..Default::default()
-        }
-    }
-
     pub fn source(&self) -> FlagsSource {
         self.source
     }

@@ -596,7 +596,7 @@ function Hud({ integratedGpu, host }: { integratedGpu: GpuAdapterInfo | null; ho
       <PopupHost />
       <ToastHost />
       <ConnectivityFeedback state={session.connectivity.state} retry={session.connectivity.retry} exit={session.logout} />
-      <LoadingFailure loading={loadingShown} state={session.connectivity.state} />
+      <LoadingFailure loading={loadingShown} advances={session.loadingAdvances} state={session.connectivity.state} />
       <NotificationToastHost notifications={session.notifications} friends={session.friends} voiceChat={session.voiceChat} chat={session.chat} />
       <VoiceChatToasts />
       <NearbyVoiceRefusals />

@@ -1371,33 +1371,35 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   and clips playing together mix by their normalised weights. Unity's player for legacy clips
   passes `speed` and `weight` through, starts every clip on its first frame, leaves a dropped
   clip as it was and gives each clip a layer of its own. Do not copy those.
-- **Every loading screen ends in Connection Error after 2 minutes.** unity-explorer's
-  `LoadingScreenTimeout` (2 minutes in all, not 2 minutes without progress) shows Connection Error
-  only on the first entry; an in-world teleport that runs out ends its loading screen silently or
-  falls back to the previous realm. Here any loading screen up for 2 minutes shows Connection
-  Error, and the loading carries on behind it: a loading that then finishes closes the dialog,
-  where unity-explorer has already given up. Continue (the web only) drops the place from the
-  address and loads the page again, still signed in, so it opens on the lobby, as unity-explorer's
-  Continue runs its sign-in flow again. The desktop dialog has only Exit Application: once a
-  world is entered the engine can't return to the lobby without a restart.
+- **A loading screen that stops moving for 2 minutes ends in Connection Error.** unity-explorer's
+  `LoadingScreenTimeout` counts 2 minutes in all, and shows Connection Error only on the first
+  entry; an in-world teleport that runs out ends its loading screen silently or falls back to the
+  previous realm. Here the 2 minutes restart whenever the loading moves forward (a scene model
+  loaded, or the next stage began), so a slow connection that keeps loading never sees the
+  dialog, and any loading screen that stops, in-world teleports included, shows it. The loading
+  carries on behind it: a loading that moves again, or finishes, closes the dialog. Continue (the
+  web only) drops the place from the address and loads the page again, still signed in, so it
+  opens on the lobby, as unity-explorer's Continue runs its sign-in flow again. The desktop dialog
+  has only Exit Application: once a world is entered the engine can't return to the lobby without
+  a restart.
 - **The first entry waits 30 s for multiplayer.** As unity-explorer's
   `EnsureLivekitConnectionStartupOperation`, the session's first entry keeps the player behind
   the loading screen until multiplayer has connected once, and shows Connection Error after 30 s
   (`comms::connectivity::FirstConnection`). A connection that comes later still lets the player in
   and closes the dialog. Nothing waits where there is no multiplayer by design (a preview, a local
   realm, an offline adapter, a realm without comms, disabled comms), after Pulse stopped for good
-  (a ban, another device), for the autopilot or in test runs. A realm without Pulse whose every
-  room is refused still waits, and then shows Connection Error. unity-explorer's status check before sign-in (archipelago and
-  gatekeeper, three tries) is not ported.
+  (a ban, another device), for the autopilot, a client with no rendering, or in test runs. A realm
+  without Pulse whose every room is refused still waits, and then shows Connection Error.
+  unity-explorer's status check before sign-in (archipelago and gatekeeper, three tries) is not
+  ported.
 - **Session Ended follows `alfa-stop-on-duplicate-identity`.** With the flag on, another sign-in
   of the account (Pulse's `DuplicateSession`, or LiveKit's `DuplicateIdentity`) shows Session
   Ended with Exit Application only, and nothing closes it. With it off, the multiplayer status
-  line says the identity is connected elsewhere, as before. The rooms stop reconnecting either
-  way: an identity conflict is terminal here, where unity-explorer stops them only under the flag.
-  LiveKit's `ParticipantRemoved`, which unity-explorer also reads as another device, stays a
-  retryable drop here: Pulse's `DuplicateSession` is what tells this client. The dialog is drawn
-  as unity-explorer's error popup with its connection-lost icon; its own Session Ended window was
-  not compared.
+  line says the identity is connected elsewhere, as before. Either way the rooms stop reconnecting
+  until the next realm change, where unity-explorer stops them only under the flag. LiveKit's
+  `ParticipantRemoved`, which unity-explorer also reads as another device, stays a retryable drop
+  here: Pulse's `DuplicateSession` is what tells this client. The dialog is drawn as
+  unity-explorer's error popup with its connection-lost icon.
 
 ## Deliberate choices that look like mistakes
 

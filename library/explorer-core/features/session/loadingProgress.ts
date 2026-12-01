@@ -20,10 +20,21 @@ const SCENE_SHOWN = 85
 const PLAYER_READY = 92
 const RENDER_SETTLE = 96
 
-export function createLoadingProgress(): { next: (i: LoadingInput) => number; reset: () => void } {
+export interface LoadingProgress {
+  next: (i: LoadingInput) => number
+  reset: () => void
+  /** How many times the loading has moved forward: a model loaded, or the next stage began. The
+   *  shown value can hold (it never falls, so it can sit above the stage that is still working);
+   *  this counts the work itself, for a limit on a loading that stopped moving. */
+  advances: () => number
+}
+
+export function createLoadingProgress(): LoadingProgress {
   let shown = 0
   let peak = 0
   let counted = false
+  let last = 0
+  let advances = 0
 
   const stage = ({ scene, playerReady, revealing, travelling }: LoadingInput): number => {
     if (travelling || scene == null || !scene.realmConnected) return CONNECTING
@@ -41,13 +52,18 @@ export function createLoadingProgress(): { next: (i: LoadingInput) => number; re
 
   return {
     next: (i) => {
-      shown = Math.max(shown, Math.round(stage(i)))
+      const now = stage(i)
+      if (now > last) advances++
+      last = now
+      shown = Math.max(shown, Math.round(now))
       return shown
     },
     reset: () => {
       shown = 0
       peak = 0
       counted = false
-    }
+      last = 0
+    },
+    advances: () => advances
   }
 }

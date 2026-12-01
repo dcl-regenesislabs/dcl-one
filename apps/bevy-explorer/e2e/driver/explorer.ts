@@ -388,6 +388,10 @@ export interface ConnectivityState {
   probing: boolean
   everConnected: boolean
   suppressed: boolean
+  /** Another sign-in of the account ended the session (shown under `alfa-stop-on-duplicate-identity`). */
+  sessionEnded: boolean
+  /** The first entry waited 30 s for multiplayer without a connection. */
+  firstConnectionFailed: boolean
   rooms: { scope: string; state: RoomState; retryAt: number | null }[]
 }
 

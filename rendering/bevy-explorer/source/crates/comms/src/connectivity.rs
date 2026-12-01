@@ -247,7 +247,7 @@ use common::{
     base_domain::{self, Service},
     feature_flags::FeatureFlags,
     rpc::RpcStreamSender,
-    structs::{CurrentRealm, OutOfWorld, PreviewMode, PrimaryUser, WorldHold},
+    structs::{CurrentRealm, NoRenderApp, OutOfWorld, PreviewMode, PrimaryUser, WorldHold},
     util::{TaskCompat, TaskExt},
 };
 use console::{AddDebugSection, DebugSection, DoAddConsoleCommand};
@@ -433,6 +433,7 @@ fn sample_connectivity(
     mut first: ResMut<FirstConnection>,
     flags: Option<Res<FeatureFlags>>,
     autopilot: Option<Res<Autopilot>>,
+    no_render: Option<Res<NoRenderApp>>,
     out_of_world: Query<(), (With<PrimaryUser>, With<OutOfWorld>)>,
 ) -> bool {
     let now = time.elapsed_secs_f64();
@@ -499,26 +500,25 @@ fn sample_connectivity(
             crate::adapter::parse_adapter(adapter)
                 .is_ok_and(|(kind, _)| kind == crate::adapter::AdapterKind::Offline)
         });
-    let suppressed = !required
-        || wallet.address().is_none()
-        || preview.is_preview
+    // No multiplayer by design, or Pulse stopped on purpose or for good (a ban, another device):
+    // neither the offline warning nor the first entry's wait applies.
+    let no_multiplayer = preview.is_preview
         || realm.is_local()
-        || hold.is_some()
         || disabled.as_deref().is_some_and(|disabled| disabled.0)
         || offline
         || pulse_suppressed;
+    let suppressed = no_multiplayer || !required || wallet.address().is_none() || hold.is_some();
     let start = monitor.0.sample(now, healthy, suppressed);
-    // No multiplayer by design (or no realm yet: the wait starts once the realm says it has
-    // comms), or a stop with a screen of its own (a ban, another device): the first entry has
-    // nothing to wait for. Neither does the benchmark autopilot.
-    let exempt = realm.comms.is_none()
-        || preview.is_preview
-        || realm.is_local()
-        || disabled.as_deref().is_some_and(|disabled| disabled.0)
-        || offline
-        || pulse_suppressed
+    // The first entry has nothing to wait for without comms in the realm yet (the wait starts once
+    // the realm says it has them), after another device took the session (Session Ended says so),
+    // for the benchmark autopilot, or in a client with no rendering, which has no HUD to say why it
+    // waits. Test runs are exempt where the landing waits (restricted_actions' handle_out_of_world),
+    // as comms can't see `TestingData`.
+    let exempt = no_multiplayer
+        || realm.comms.is_none()
         || identity_conflict
-        || autopilot.is_some();
+        || autopilot.is_some()
+        || no_render.is_some();
     let entering = wallet.address().is_some() && hold.is_none() && !out_of_world.is_empty();
     first.sample(now, entering, monitor.0.ever_connected, exempt);
     status.first_connection_failed = first.failed;
@@ -672,19 +672,23 @@ mod room_tests {
         // no flags answered: today's status line only
         assert!(!world.resource::<ConnectivityStatus>().session_ended);
 
-        world.insert_resource(FeatureFlags::answered(&[(
-            STOP_ON_DUPLICATE_IDENTITY,
-            true,
-        )]));
+        world.insert_resource(flags_forced(STOP_ON_DUPLICATE_IDENTITY));
         world.run_system_once(sample_connectivity).unwrap();
         assert!(world.resource::<ConnectivityStatus>().session_ended);
 
-        world.insert_resource(FeatureFlags::answered(&[(
-            STOP_ON_DUPLICATE_IDENTITY,
-            false,
-        )]));
+        world.insert_resource(flags_forced(&format!("-{STOP_ON_DUPLICATE_IDENTITY}")));
         world.run_system_once(sample_connectivity).unwrap();
         assert!(!world.resource::<ConnectivityStatus>().session_ended);
+    }
+
+    /// The session's flags as the launch option `ff` forces them: the plugin builds them, so
+    /// a name the client doesn't read is dropped here as from the service's answer.
+    fn flags_forced(ff: &str) -> FeatureFlags {
+        let mut app = App::new();
+        app.add_plugins(common::feature_flags::FeatureFlagsPlugin {
+            overrides: Some(ff.to_owned()),
+        });
+        app.world_mut().remove_resource::<FeatureFlags>().unwrap()
     }
 
     #[test]
@@ -708,6 +712,14 @@ mod room_tests {
             fixed_adapter: None,
             adapter: Some("archipelago:wss://archipelago.example/ws".to_owned()),
         });
+        world.run_system_once(sample_connectivity).unwrap();
+        assert!(world.resource::<FirstConnection>().holding);
+
+        // a client with no rendering has no HUD to say why it waits
+        world.insert_resource(NoRenderApp);
+        world.run_system_once(sample_connectivity).unwrap();
+        assert!(!world.resource::<FirstConnection>().holding);
+        world.remove_resource::<NoRenderApp>();
         world.run_system_once(sample_connectivity).unwrap();
         assert!(world.resource::<FirstConnection>().holding);
 

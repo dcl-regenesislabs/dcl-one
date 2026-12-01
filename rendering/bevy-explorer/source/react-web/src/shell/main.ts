@@ -28,7 +28,8 @@ const entryUrl = location.href
 
 let frame: HTMLIFrameElement | null = null
 let mounting = false
-// Set by the app's sign-out: the old app's URL sync must not write its place back before the reload.
+// Set by the app's sign-out and its return to the lobby: the old app's URL sync must not write its
+// place back before the reload.
 let signedOut = false
 function mount(): void {
   if (mounting) return

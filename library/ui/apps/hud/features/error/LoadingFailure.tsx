@@ -1,6 +1,6 @@
 // The screens that end an entry (explorer-core/features/session/loadingFailure.ts): Session Ended
-// only exits; Connection Error exits, or on the web goes back to the lobby with Continue. Both stay
-// until their cause ends: a loading that finishes after its time closes Connection Error.
+// only exits; Connection Error exits, or on the web goes back to the lobby with Continue. Connection
+// Error stays until its cause ends: a loading that moves forward again, or finishes, closes it.
 import { useEffect, useState } from 'react'
 import { LOADING_CONNECTION_ERROR, LOADING_TIMEOUT_MS, SESSION_ENDED, loadingFailure } from '@explorer-core/features/session/loadingFailure'
 import { isNativeHud } from '@hud-host'
@@ -9,7 +9,8 @@ import { returnToLobby } from '../gate/returnToLobby'
 import type { ConnectivityState } from '../session/useConnectivity'
 import { openErrorPopup } from './ErrorPopup'
 
-export function LoadingFailure({ loading, state }: { loading: boolean; state: ConnectivityState | null }) {
+/** `advances` counts each step the loading moves forward: the limit is 2 minutes without one. */
+export function LoadingFailure({ loading, advances, state }: { loading: boolean; advances: number; state: ConnectivityState | null }) {
   const [timedOut, setTimedOut] = useState(false)
   // Once shown, Session Ended stays for the session: the engine can stop reporting it (a phase
   // without connectivity, a realm change), but the session it ended does not come back.
@@ -22,7 +23,7 @@ export function LoadingFailure({ loading, state }: { loading: boolean; state: Co
       clearTimeout(timer)
       setTimedOut(false)
     }
-  }, [loading])
+  }, [loading, advances])
   const failure = loadingFailure({
     sessionEnded: ended,
     firstConnectionFailed: state?.firstConnectionFailed === true,

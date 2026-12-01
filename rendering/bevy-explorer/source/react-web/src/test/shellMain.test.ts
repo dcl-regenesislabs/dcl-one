@@ -24,5 +24,8 @@ describe('the web shell', () => {
     expect(reloadPage).toHaveBeenCalledTimes(1)
     expect(location.search).toBe('?preview=1')
     expect(localStorage.getItem(ACCOUNT_KEY)).toBe('{}')
+    // the engine still runs until the page loads again: its place must not come back
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'bevy-shell:url', search: '?realm=main&position=11%2C20&preview=1' }, origin: location.origin, source: app }))
+    expect(location.search).toBe('?preview=1')
   })
 })

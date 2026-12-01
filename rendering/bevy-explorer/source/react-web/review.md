@@ -53,7 +53,7 @@ same safe snapshot and Retry action. Preview, held-world and terminal access fai
 never become an offline alert. A reachable network with a failed or disconnected room shows its
 room status. An initial `connecting` room stays quiet during ordinary scene crossings.
 The same popup carries the loading's failures (`library/ui/apps/hud/test/hosted/loadingFailure.test.tsx`):
-Connection Error after the loading screen has shown for 2 minutes, or when the engine reports
+Connection Error after the loading screen has gone 2 minutes without moving forward, or when the engine reports
 `firstConnectionFailed`, with `Exit Application` and, on the web, `Continue` back to the lobby;
 and Session Ended when it reports `sessionEnded`, with `Exit Application` only, which stays once
 shown. In the mock HUD, `?mockconnectivity=first-connection-failed` and
@@ -113,6 +113,10 @@ Retry then loads the grid. Its contract is tier-1: `backpackStates.test.tsx` and
 Not yet baselined: the Credits balance (`features/credits`: the lobby's Credits button, which changes the `lobby`
 baseline in `?mock=1`, and the amount in the navigation bar's Shop panel). Its contract is tier-1:
 `library/ui/apps/hud/test/credits.test.tsx` and `shopPanel.test.tsx`.
+
+Not yet baselined: the loading's Connection Error and Session Ended (`features/error/LoadingFailure.tsx`,
+on the shared `ErrorPopup`; `?mockconnectivity=first-connection-failed` or `=session-ended` opens them
+in `?mock=1`). Their contract is tier-1, in `library/ui/apps/hud/test/hosted/loadingFailure.test.tsx`.
 
 Not yet baselined: the integrated-GPU guide (`features/gate/IntegratedGpuGuide.tsx`, opened over the
 lobby or world when the pre-boot probe sees an Intel adapter on Windows; `?mock=1&gpuGuide=1` forces

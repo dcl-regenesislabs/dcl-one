@@ -252,7 +252,8 @@ pub(crate) fn handle_out_of_world(
     }
 
     // The session's first entry waits for multiplayer rather than landing in an empty world; the HUD
-    // shows Connection Error once the wait has failed. Test runs have no multiplayer to wait for.
+    // shows Connection Error once the wait has failed. Test runs have no multiplayer to wait for;
+    // the other exemptions are in comms' sample_connectivity, which can't see `TestingData`.
     if first_connection.holds() && !testing.test_mode {
         debug!("waiting for the first multiplayer connection");
         return;
@@ -483,7 +484,6 @@ mod tests {
             world.insert_resource(pointers);
             world.init_resource::<LiveScenes>();
             world.init_resource::<Events<ReturnedToWorld>>();
-            world.init_resource::<TestingData>();
             world.init_resource::<TestingData>();
             let player = world
                 .spawn((

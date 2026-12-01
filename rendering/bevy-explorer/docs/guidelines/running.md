@@ -225,6 +225,11 @@ Performance and Memory and limits expose the engine's measurements and budgets: 
 frame-time snapshots, the frame-time breakdown and the memory tiers; a `performance-profiler`
 build adds Render and Profiler, Bevy's per-pass render timings and the scope profiler
 ([profiling](profiling.md)).
+In **LOD**, **Debug imposters** colors the visible 3D proxies by the requested tile, so two
+neighbors sharing a fallback bake are distinguishable. Turning it off restores the original
+shaders. In any build, `/debug_imposters [true|false]` sets the same session toggle and replies
+with `debug imposters: true` or `debug imposters: false`. `/lod_state` reports `debug_imposters`
+along with tile counts, asset counts and VRAM.
 The room, voice, rendering, media and avatar sections appear with the plugins that
 supply them. When several readings need the same scene, peer or sample, the panel
 shows the cause once. Expand the reading count to see which fields it affects.

@@ -1392,6 +1392,10 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
 
 ## Deliberate choices that look like mistakes
 
+- **The imposter debug tint wraps boimp's shaders at runtime.** Explorer owns the requested
+  tile identity and sets the per-mesh color tag. Session-only forward wrappers delegate
+  sampling, lighting and depth to boimp, keeping its render and bake shaders general-purpose.
+  Turning the tint off restores the original shaders.
 - **Fog does not hide the loading edge.** The fog is the sky preset's: one exponential density
   (0.0005 per metre) and a colour by time of day, as the Unity client renders it. It does not
   thicken with a shorter scene load distance, so the edge of the loaded scenes shows through it,

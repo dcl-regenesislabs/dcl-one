@@ -200,6 +200,17 @@ fn update_directional_light_layers(
 #[derive(Component)]
 pub struct TextureCamEntity(Entity);
 
+/// The brightness of the ambient light a camera layer gives its texture camera: the layer's
+/// override, else the global ambient brightness, times the ambient brightness setting
+/// (`config.graphics.ambient_brightness`), times 20.
+pub fn layer_ambient_brightness(
+    layer_override: Option<f32>,
+    global_brightness: f32,
+    setting: i32,
+) -> f32 {
+    layer_override.unwrap_or(global_brightness) * setting as f32 * 20.0
+}
+
 fn update_texture_cameras(
     mut commands: Commands,
     q: Query<(
@@ -362,11 +373,11 @@ fn update_texture_cameras(
                         .and_then(|l| l.ambient_color_override)
                         .map(Color3DclToBevy::convert_srgb)
                         .unwrap_or(global_light.ambient_color),
-                    brightness: maybe_layer
-                        .and_then(|l| l.ambient_brightness_override)
-                        .unwrap_or(global_light.ambient_brightness)
-                        * config.graphics.ambient_brightness as f32
-                        * 20.0,
+                    brightness: layer_ambient_brightness(
+                        maybe_layer.and_then(|l| l.ambient_brightness_override),
+                        global_light.ambient_brightness,
+                        config.graphics.ambient_brightness,
+                    ),
                     affects_lightmapped_meshes: false,
                 });
             }

@@ -800,7 +800,8 @@ pub(crate) fn app_with_avatar_scenes() -> App {
         .init_asset::<AnimationGraph>()
         .init_resource::<AssetCache<AvatarMatKey, SceneMaterial>>()
         .init_resource::<AssetCache<AvatarMaskKey, MaskMaterial>>()
-        .init_resource::<crate::processing_timing::AvatarProcessingRun>();
+        .init_resource::<crate::processing_timing::AvatarProcessingRun>()
+        .init_resource::<animate::StandingIdle>();
     app.finish();
     app.cleanup();
     app
@@ -1423,4 +1424,253 @@ fn a_wearable_opts_out_of_the_hover_glow() {
             0
         );
     }
+}
+
+/// A `FrozenPose` owner and its body, written and ready to be processed.
+fn loaded_frozen_avatar() -> (App, Entity, Entity) {
+    let mut app = app_with_avatar_scenes();
+    let body = base_wearables::default_bodyshape_urn();
+    let gltf = usable_body_gltf(app.world_mut());
+    register_test_body(app.world_mut(), body.clone(), gltf);
+    let owner = app
+        .world_mut()
+        .spawn((
+            Transform::default(),
+            animate::FrozenPose,
+            AvatarSelection {
+                scene: None,
+                shape: AvatarShape(PbAvatarShape {
+                    body_shape: Some(body.as_str().to_owned()),
+                    ..default()
+                }),
+                automatic_delete: true,
+                disable_dither: false,
+            },
+        ))
+        .id();
+    app.world_mut()
+        .run_system_once(update_render_avatar)
+        .unwrap();
+    app.world_mut().run_system_once(spawn_scenes).unwrap();
+    let build = avatar_build(app.world_mut(), owner);
+    app.update();
+    (app, owner, build)
+}
+
+/// The standing clip a frozen avatar waits for decides whether it is built: unasked and loading,
+/// it is not; failed, it is recorded on the avatar for the renderer to end the run on; in, it is,
+/// and holds the clip at its first frame.
+#[test]
+fn a_frozen_avatar_is_built_only_once_its_standing_clip_is_in() {
+    let (mut app, owner, build) = loaded_frozen_avatar();
+    let built = |app: &App| app.world().get::<AvatarProcessed>(build).is_some();
+    let failure = |app: &App| app.world().get::<animate::FrozenPoseFailed>(owner).cloned();
+
+    // nobody has asked for the clip yet
+    app.world_mut().run_system_once(process_avatar).unwrap();
+    assert!(!built(&app));
+    assert_eq!(failure(&app), None);
+
+    // the clip is on its way
+    let loading = app
+        .world()
+        .resource::<AssetServer>()
+        .load::<Gltf>("fake-standing-idle.gltf");
+    app.world_mut().resource_mut::<animate::StandingIdle>().gltf = Some(loading);
+    app.world_mut().run_system_once(process_avatar).unwrap();
+    assert!(!built(&app), "the clip is still loading");
+    assert_eq!(failure(&app), None);
+
+    // the clip failed to load: no avatar, and the reason
+    let failed = broken_body_gltf(&mut app, BodyGltfFailure::FailedLoad);
+    app.world_mut().resource_mut::<animate::StandingIdle>().gltf = Some(failed);
+    app.world_mut().run_system_once(process_avatar).unwrap();
+    assert!(!built(&app), "a failed clip does not build a T-pose");
+    let reason = failure(&app).expect("the failure is recorded").0;
+    assert!(reason.contains("failed to load"), "{reason}");
+
+    // the clip is in: the avatar is built, on the clip, at speed 0 and time 0
+    let clip = Handle::<AnimationClip>::Weak(AssetId::Uuid {
+        uuid: bevy::asset::uuid::Uuid::from_u128(7),
+    });
+    let mut gltf = gltf_with_scene(None);
+    gltf.named_animations = [("Idle".into(), clip)].into_iter().collect();
+    let gltf = app.world_mut().resource_mut::<Assets<Gltf>>().add(gltf);
+    app.world_mut().resource_mut::<animate::StandingIdle>().gltf = Some(gltf);
+    app.world_mut().run_system_once(process_avatar).unwrap();
+    assert!(built(&app));
+    let (idle, _) = app.world().get::<Clips>(owner).unwrap().named["Idle_Male"];
+    let player = app.world().get::<AnimationPlayer>(owner).unwrap();
+    let playing = player.animation(idle).expect("the clip is playing");
+    assert_eq!((playing.speed(), playing.seek_time()), (0.0, 0.0));
+    assert_eq!(
+        app.world()
+            .get::<AnimationTransitions>(owner)
+            .unwrap()
+            .get_main_animation(),
+        Some(idle)
+    );
+}
+
+/// The load state of an image by id: 1 is loading, 2 and 3 have failed, 4 is loaded, any other is
+/// unknown to the asset server.
+fn texture_states(handle: &Handle<Image>) -> Option<bevy::asset::LoadState> {
+    let image = |id: u128| {
+        Handle::<Image>::Weak(AssetId::Uuid {
+            uuid: bevy::asset::uuid::Uuid::from_u128(id),
+        })
+    };
+    let failed = || {
+        bevy::asset::LoadState::Failed(Arc::new(
+            bevy::asset::AssetLoadError::RequestedHandleTypeMismatch {
+                path: "wearable.png".into(),
+                requested: std::any::TypeId::of::<Image>(),
+                actual_asset_name: "",
+                loader_name: "",
+            },
+        ))
+    };
+    (1..=4)
+        .find(|id| handle.id() == image(*id).id())
+        .map(|id| match id {
+            1 => bevy::asset::LoadState::Loading,
+            2 | 3 => failed(),
+            _ => bevy::asset::LoadState::Loaded,
+        })
+}
+
+#[test]
+fn only_the_textures_that_failed_are_named_and_each_once() {
+    let image = |id: u128| {
+        Handle::<Image>::Weak(AssetId::Uuid {
+            uuid: bevy::asset::uuid::Uuid::from_u128(id),
+        })
+    };
+    assert!(failed_textures([], texture_states).is_empty());
+    // loaded, loading and unknown ones are not failures
+    let handles = [image(1), image(4), image(9)];
+    assert!(failed_textures(&handles, texture_states).is_empty());
+    // two failed ones, one shared by two materials
+    let handles = [image(2), image(4), image(3), image(2)];
+    assert_eq!(
+        failed_textures(&handles, texture_states),
+        [
+            format!("{:?}", image(2).id()),
+            format!("{:?}", image(3).id())
+        ]
+    );
+}
+
+/// A body whose one mesh, `Head`, has a material with `texture`.
+fn body_with_textured_mesh(world: &mut World, texture: Handle<Image>) -> Handle<Gltf> {
+    let mut scene = World::new();
+    let armature = scene
+        .spawn((
+            Name::new("Armature"),
+            Transform::default(),
+            Visibility::default(),
+        ))
+        .id();
+    scene.spawn((
+        Name::new("Avatar_Hips"),
+        Transform::default(),
+        Visibility::default(),
+        ChildOf(armature),
+    ));
+    let mesh = world.resource_mut::<Assets<Mesh>>().add(Mesh::new(
+        bevy::render::mesh::PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    ));
+    let material = world
+        .resource_mut::<Assets<StandardMaterial>>()
+        .add(StandardMaterial {
+            base_color_texture: Some(texture),
+            ..default()
+        });
+    scene.spawn((
+        Name::new("Head"),
+        Transform::default(),
+        Visibility::default(),
+        ChildOf(armature),
+        Mesh3d(mesh),
+        MeshMaterial3d(material),
+    ));
+    let scene = world.resource_mut::<Assets<Scene>>().add(Scene::new(scene));
+    world
+        .resource_mut::<Assets<Gltf>>()
+        .add(gltf_with_scene(Some(scene)))
+}
+
+/// A built avatar records the textures of the meshes it shows that failed to load, with the face
+/// images it was drawn without, for a capture to read; one it hides is not looked at.
+#[test]
+fn a_build_records_the_failed_textures_of_the_meshes_it_shows() {
+    let build_with = |hides: Option<WearableCategory>| {
+        let mut app = app_with_avatar_scenes();
+        app.init_asset::<Image>();
+        app.register_type::<Mesh3d>()
+            .register_type::<MeshMaterial3d<StandardMaterial>>()
+            .register_type::<bevy::render::view::VisibilityClass>();
+        let texture = app
+            .world()
+            .resource::<AssetServer>()
+            .load::<Image>("missing/body.png");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !matches!(
+            app.world()
+                .resource::<AssetServer>()
+                .get_load_state(&texture),
+            Some(bevy::asset::LoadState::Failed(_))
+        ) {
+            app.update();
+            assert!(std::time::Instant::now() < deadline, "the load never ended");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let body = base_wearables::default_bodyshape_urn();
+        let gltf = body_with_textured_mesh(app.world_mut(), texture);
+        register_test_body(app.world_mut(), body.clone(), gltf);
+        let owner = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                AvatarSelection {
+                    scene: None,
+                    shape: AvatarShape(PbAvatarShape {
+                        body_shape: Some(body.as_str().to_owned()),
+                        ..default()
+                    }),
+                    automatic_delete: true,
+                    disable_dither: false,
+                },
+            ))
+            .id();
+        app.world_mut()
+            .run_system_once(update_render_avatar)
+            .unwrap();
+        app.world_mut().run_system_once(spawn_scenes).unwrap();
+        let build = avatar_build(app.world_mut(), owner);
+        if let Some(category) = hides {
+            app.world_mut()
+                .get_mut::<AvatarDefinition>(build)
+                .unwrap()
+                .render
+                .hides
+                .insert(category);
+        }
+        app.update();
+        app.world_mut().run_system_once(process_avatar).unwrap();
+        assert!(app.world().get::<AvatarProcessed>(build).is_some());
+        app.world()
+            .get::<AvatarFailedImages>(build)
+            .map(|images| images.0.clone())
+    };
+
+    let shown = build_with(None).expect("the head shows with a texture that failed");
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].contains("missing/body.png"), "{shown:?}");
+    assert_eq!(
+        build_with(Some(WearableCategory::HEAD)),
+        None,
+        "a hidden head is not drawn, so what it lacks is not missed"
+    );
 }

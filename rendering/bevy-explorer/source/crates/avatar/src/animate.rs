@@ -161,24 +161,37 @@ impl MaskedEmote {
 /// avatars (`BoothInstance::frozen`); nothing else does, so every other avatar animates as
 /// before.
 ///
-/// The clip is the movement scene's standing idle (`STANDING_IDLE_PATH`), not the in-world
-/// `Idle_Male`. The avatar is not processed until that clip has loaded, and a clip that fails to
-/// load ends the app with exit code 1 and a line on stderr, so a T-pose is never photographed.
-/// IK needs `AvatarShape`, which booth avatars lack, and spring bones simulate only for the
-/// player or for avatars in front of a `PrimaryCamera`, so neither moves a booth avatar.
+/// The clip is the movement scene's standing idle (`STANDING_IDLE_ASSET`), not the in-world
+/// `Idle_Male`. The avatar is not processed until that clip has loaded; `process_avatar` then
+/// puts it on the player at speed 0 and time 0, and `animate` leaves the avatar alone, so
+/// nothing moves it afterwards. A clip that fails to load is recorded as `FrozenPoseFailed`
+/// and the avatar stays unbuilt, so a T-pose is never photographed. IK needs `AvatarShape`,
+/// which booth avatars lack, and spring bones simulate only for the player or for avatars in
+/// front of a `PrimaryCamera`, so neither moves a booth avatar.
 #[derive(Component, Default, Debug, Clone, Copy)]
-pub struct FrozenPose;
+pub(crate) struct FrozenPose;
+
+/// Why a frozen avatar has no pose: its standing clip could not be loaded. The renderer that
+/// set `FrozenPose` reads it and ends the run.
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct FrozenPoseFailed(pub String);
 
 /// The standing idle a frozen pose is taken from: the Idle clip of the movement scene
 /// (`movement-scene/assets/animations/Idle.glb`, byte for byte), whose legs stand level. The
 /// embedded `Idle_Male` that avatars play in the world shifts its weight onto one leg, in every
 /// frame of its loop, so no time of it is the symmetric stance of production's pictures.
+///
+/// The clip is not part of the engine's embedded assets, which ship in every build: the binary
+/// that freezes avatars embeds it under this path.
+pub const STANDING_IDLE_ASSET: &str = "animations/idle_standing.glb";
 const STANDING_IDLE_PATH: &str = "embedded://animations/idle_standing.glb";
 const STANDING_IDLE_CLIP: &str = "Idle";
 
 /// The standing idle's glTF, loaded when the first frozen avatar appears.
-#[derive(Resource)]
-pub(crate) struct StandingIdle(Handle<Gltf>);
+#[derive(Resource, Default)]
+pub(crate) struct StandingIdle {
+    pub(crate) gltf: Option<Handle<Gltf>>,
+}
 
 pub(crate) enum StandingClip {
     Loading,
@@ -188,7 +201,10 @@ pub(crate) enum StandingClip {
 
 impl StandingIdle {
     pub(crate) fn clip(&self, gltfs: &Assets<Gltf>, server: &AssetServer) -> StandingClip {
-        if let Some(gltf) = gltfs.get(&self.0) {
+        let Some(handle) = &self.gltf else {
+            return StandingClip::Loading;
+        };
+        if let Some(gltf) = gltfs.get(handle) {
             return match gltf.named_animations.get(STANDING_IDLE_CLIP) {
                 Some(clip) => StandingClip::Ready(clip.clone()),
                 None => StandingClip::Failed(format!(
@@ -196,7 +212,7 @@ impl StandingIdle {
                 )),
             };
         }
-        match server.load_state(&self.0) {
+        match server.load_state(handle) {
             LoadState::Failed(error) => {
                 StandingClip::Failed(format!("{STANDING_IDLE_PATH} failed to load: {error}"))
             }
@@ -207,44 +223,11 @@ impl StandingIdle {
 
 fn load_standing_idle(
     _trigger: Trigger<OnAdd, FrozenPose>,
-    mut commands: Commands,
     server: Res<AssetServer>,
-    loaded: Option<Res<StandingIdle>>,
+    mut idle: ResMut<StandingIdle>,
 ) {
-    if loaded.is_none() {
-        commands.insert_resource(StandingIdle(server.load(STANDING_IDLE_PATH)));
-    }
-}
-
-/// The clip the pose is held on, as `process_avatar` names it in `Clips`.
-const FROZEN_POSE_CLIP: &str = "Idle_Male";
-
-/// A frozen pose that cannot be held: say why on stderr and end the app with exit code 1.
-pub(crate) fn fail_frozen_pose(exit: &mut EventWriter<AppExit>, body_shape: &str, reason: &str) {
-    eprintln!(
-        "error: no idle pose for body shape {body_shape}: {reason}; refusing to render a T-pose"
-    );
-    exit.write(AppExit::from_code(1));
-}
-
-/// Runs after every system that plays a clip, so whatever they started this frame, the player
-/// ends it on the idle clip alone, at speed 0, at time 0, with the transition state cleared.
-fn hold_frozen_pose(
-    mut avatars: Query<(&mut AnimationPlayer, &mut AnimationTransitions, &Clips), With<FrozenPose>>,
-    mut exit: EventWriter<AppExit>,
-) {
-    for (mut player, mut transitions, clips) in avatars.iter_mut() {
-        let Some((idle, _)) = clips.named.get(FROZEN_POSE_CLIP) else {
-            fail_frozen_pose(&mut exit, "?", "the avatar has no idle clip");
-            continue;
-        };
-        player.stop_all();
-        *transitions = AnimationTransitions::new();
-        transitions
-            .play(&mut player, *idle, Duration::ZERO)
-            .repeat()
-            .set_speed(0.0)
-            .seek_to(0.0);
+    if idle.gltf.is_none() {
+        idle.gltf = Some(server.load(STANDING_IDLE_PATH));
     }
 }
 
@@ -253,6 +236,7 @@ pub struct AvatarAnimationPlugin;
 impl Plugin for AvatarAnimationPlugin {
     fn build(&self, app: &mut App) {
         app.add_event::<PlayerEmoteTriggered>();
+        app.init_resource::<StandingIdle>();
         app.add_observer(load_standing_idle);
         app.add_systems(
             Update,
@@ -270,7 +254,6 @@ impl Plugin for AvatarAnimationPlugin {
                 play_scene_driven_sounds.after(process_avatar),
                 // after the filing, so a preloaded emote's first request has the player as owner
                 preload_equipped_emotes.after(file_emote_downloads),
-                hold_frozen_pose.after(play_masked_emote),
             )
                 .in_set(SceneSets::PostLoop),
         );
@@ -786,16 +769,19 @@ fn identity(playback: &EmotePlayback) -> (&EmoteUrn, EmoteMask, i64) {
 // lots of magic numbers that don't even deserve to be constants, needs reworking
 fn animate(
     mut commands: Commands,
-    mut avatars: Query<(
-        Entity,
-        &mut AvatarDynamicState,
-        Option<&EmoteCommand>,
-        &GlobalTransform,
-        Option<(&mut ActiveEmote, &mut AvatarAnimState, &mut MaskedEmote)>,
-        Option<&ForeignAvatar>,
-        Option<&mut LastEmoteCommand>,
-        Option<Ref<SceneDrivenAnim>>,
-    )>,
+    mut avatars: Query<
+        (
+            Entity,
+            &mut AvatarDynamicState,
+            Option<&EmoteCommand>,
+            &GlobalTransform,
+            Option<(&mut ActiveEmote, &mut AvatarAnimState, &mut MaskedEmote)>,
+            Option<&ForeignAvatar>,
+            Option<&mut LastEmoteCommand>,
+            Option<Ref<SceneDrivenAnim>>,
+        ),
+        Without<FrozenPose>,
+    >,
     time: Res<Time>,
     player: Query<(&PrimaryUser, Option<&PlayerModifiers>)>,
     mut lifecycle: EventWriter<EmoteLifecycleEvent>,
@@ -2658,72 +2644,6 @@ mod tests {
         }
         step(&mut app, FRAME);
         assert_shares(&app, avatar, &[(IDLE, 1.0)]);
-    }
-
-    fn frozen_avatar(clips: Clips) -> (App, Entity) {
-        let (mut app, _) = crossfade();
-        app.add_event::<AppExit>()
-            .add_systems(Update, hold_frozen_pose.after(advance_transitions));
-        let avatar = app
-            .world_mut()
-            .spawn((
-                AnimationPlayer::default(),
-                AnimationTransitions::new(),
-                clips,
-                FrozenPose,
-            ))
-            .id();
-        (app, avatar)
-    }
-
-    fn idle_clips() -> Clips {
-        let mut clips = Clips::default();
-        clips.named.insert(
-            FROZEN_POSE_CLIP.into(),
-            (AnimationNodeIndex::new(IDLE), 0.0),
-        );
-        clips
-    }
-
-    #[test]
-    fn a_frozen_avatar_holds_idle_at_time_zero_whatever_else_plays() {
-        let (mut app, avatar) = frozen_avatar(idle_clips());
-        // locomotion starts a fade into a walk, as the animate systems do
-        play(&mut app, avatar, WALK, FADE);
-        for _ in 0..8 {
-            step(&mut app, FRAME);
-            assert_shares(&app, avatar, &[(IDLE, 1.0)]);
-            let player = app.world().get::<AnimationPlayer>(avatar).unwrap();
-            let idle = player.animation(AnimationNodeIndex::new(IDLE)).unwrap();
-            assert_eq!((idle.seek_time(), idle.speed()), (0.0, 0.0));
-            let transitions = app.world().get::<AnimationTransitions>(avatar).unwrap();
-            assert_eq!(
-                transitions.get_main_animation(),
-                Some(AnimationNodeIndex::new(IDLE))
-            );
-        }
-    }
-
-    #[test]
-    fn an_avatar_without_the_flag_keeps_its_fade() {
-        let (mut app, avatar) = frozen_avatar(idle_clips());
-        app.world_mut().entity_mut(avatar).remove::<FrozenPose>();
-        play(&mut app, avatar, IDLE, FADE);
-        play(&mut app, avatar, WALK, FADE);
-        step(&mut app, FRAME);
-        assert_eq!(shares(&app, avatar).len(), 2);
-    }
-
-    #[test]
-    fn a_frozen_avatar_without_an_idle_clip_ends_the_app_with_code_1() {
-        let (mut app, _) = frozen_avatar(Clips::default());
-        step(&mut app, FRAME);
-        let exits: Vec<_> = app
-            .world_mut()
-            .resource_mut::<Events<AppExit>>()
-            .drain()
-            .collect();
-        assert_eq!(exits, vec![AppExit::from_code(1)]);
     }
 }
 

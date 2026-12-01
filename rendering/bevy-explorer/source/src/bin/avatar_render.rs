@@ -17,14 +17,15 @@
 //! `destPath` and, when `faceDestPath` is present and not empty, a head picture to it; both on
 //! a transparent background.
 //!
-//! The pictures: each shot is rendered 4 times as large on a side (less for a picture above
-//! 1024 x 1024, down to once at 4096 x 4096 and above: the render stays within 4096 x 4096
-//! pixels) and shrunk to the size asked for with a Lanczos-3 filter, in linear light, with the
-//! colour weighted by alpha (`avatar::picture::downscale`). The PNG has straight alpha, as the
-//! format specifies: a partially transparent pixel at an edge takes the colour of the opaque
-//! pixels beside it, so it composites on any background without a dark fringe. The bloom of a
-//! bright wearable (white glasses frames, say) is kept where it falls on the avatar; where it
-//! falls outside the silhouette the render's alpha is 0, so it is not in the picture.
+//! The pictures: each shot is rendered 4 times as large on a side (less for a large picture:
+//! each side of a render stays within 8192 pixels, and it within 4096 x 4096 pixels unless the
+//! picture itself is larger) and shrunk to the size asked for with a Lanczos-3 filter, in linear
+//! light (`picture::picture_from_render`). The render holds premultiplied colour, since the
+//! target starts transparent black; the PNG has straight alpha, as the format specifies. At a
+//! silhouette the pixel takes the colour of the opaque pixels beside it, so it composites on any
+//! background without a dark fringe. The bloom of a bright wearable (white glasses frames, say)
+//! is kept where it falls on the avatar; where it falls outside the silhouette the render's
+//! alpha is 0, so it is not in the picture.
 //!
 //! Framing, as production's pictures have it: both cameras are orthographic, on the
 //! avatar's front. The head camera is level at y = 1.70, 1.25 m away, and sees `faceZoom`
@@ -32,7 +33,7 @@
 //! sees 2.5 m vertically. The width follows the picture's aspect.
 //!
 //! Pose, as production's pictures have it: the avatar stands still, feet level, in the first
-//! frame of a standing idle clip (`avatar::animate::FrozenPose`), so two runs of one payload
+//! frame of a standing idle clip (`BoothInstance::frozen`), so two runs of one payload
 //! frame the same silhouette. The in-world idle shifts its weight to one leg and is not used.
 //!
 //! Lighting is the Backpack preview's, not the photo booth's: no directional or spot
@@ -49,21 +50,24 @@
 //!
 //! A picture is taken only of a complete avatar. The engine builds an avatar without what
 //! failed to load: the default body takes the place of a body whose model failed, a wearable
-//! whose fetch or model failed is left out, and a face is drawn without a texture or a mask
-//! that failed. Each of these is a failure here, for a wearable of the profile and for a
-//! default wearable alike. It is one also when a second run would pass, and when another
-//! wearable would hide the failed one or take its category (a profile wearable whose fetch
-//! failed does not give its category, and defaults are fetched before the merge). A wearable
-//! that the content server does not hold, or that has no model for the body, is left out and
-//! is not a failure.
+//! whose fetch or model failed is left out, and a face or a material is drawn without a texture
+//! or a mask that failed. Each of these is a failure here, for a wearable of the profile and
+//! for a default wearable alike, for a texture of a mesh the avatar shows (a mesh another
+//! wearable hides is not looked at). It is one also when a second run would pass, and when
+//! another wearable would hide the failed one or take its category (a profile wearable whose
+//! fetch failed does not give its category, and defaults are fetched before the merge). A
+//! wearable that the content server does not hold, or that has no model for the body, is left
+//! out and is not a failure.
 //!
 //! The pictures are taken `--settle-frames` frames after the first frame at which every
-//! avatar is built and every texture of its materials has loaded. `--max-frames` caps the
-//! whole wait. Exits 0 once every file is written; 1, writing none, on a failure (stderr names
-//! the entity and what failed: at once, before a screenshot is requested), when the avatars
-//! never finish loading within `--max-frames`, when a texture of an avatar failed to load (the
-//! engine would draw that material without it) or when the standing idle clip is missing; 2 on
-//! bad arguments.
+//! avatar is built, a build being done once its models and the textures of their materials
+//! have loaded. `--max-frames` caps the whole wait. Exits 0 once every file is written; 1,
+//! writing none, on a failure (stderr names the entity and what failed, and the run ends at
+//! once, before a screenshot is requested), when the avatars never finish loading within
+//! `--max-frames` or when the standing idle clip cannot be loaded; 2 on bad arguments.
+
+#[path = "avatar_render/picture.rs"]
+mod picture;
 
 use common::sync::MutexExt;
 use std::{
@@ -73,7 +77,7 @@ use std::{
 
 use avatar::{
     avatar_texture::{BoothInstance, PhotoBooth},
-    AvatarDefinition, AvatarFailedFaceImages, AvatarLoadFailures, AvatarProcessed, AvatarShape,
+    AvatarDefinition, AvatarFailedImages, AvatarLoadFailures, AvatarProcessed, AvatarShape,
 };
 use bevy::{
     app::HierarchyPropagatePlugin,
@@ -129,7 +133,7 @@ struct Entry {
 
 struct Shot {
     path: PathBuf,
-    /// the render, `avatar::picture::supersample_factor` times the picture on a side
+    /// the render, `picture::supersample_factor` times the picture on a side
     target: Handle<Image>,
     /// the picture's size
     size: (u32, u32),
@@ -155,8 +159,13 @@ struct Jobs {
 
 #[derive(Resource)]
 struct Booths {
-    /// one for each job, in the order of the jobs
-    live: Vec<BoothInstance>,
+    live: Vec<LiveBooth>,
+}
+
+/// A job's booth avatar, with the entity of the job it photographs.
+struct LiveBooth {
+    entity: String,
+    booth: BoothInstance,
 }
 
 #[derive(Resource, Default)]
@@ -187,11 +196,10 @@ fn shape_of(entity: &str, avatar: &serde_json::Value) -> Result<AvatarShape, Str
     Ok(AvatarShape::from(&profile))
 }
 
-/// Metres the depth range reaches before and behind the avatar's plane. An orthographic lens
-/// built on `default_3d` spans 0 to 1000 m, and at that range the depth test loses the few
-/// centimetres between layers of the avatar: the back of a long hair mesh then draws over the
-/// face skin (p2: `hair_anime_01`, measured at far 400 and above, fine at 240 and below). The
-/// range here spans the avatar with room to spare and keeps the depth test exact.
+/// Metres the depth range reaches before and behind the avatar's plane. The range must stay
+/// short: with an orthographic lens's default 0 to 1000 m the depth test no longer orders the
+/// centimetres between an avatar's layers, and the back of a long hair mesh draws over the face
+/// skin. 3 m either side spans the avatar with room to spare.
 const DEPTH_HALF_RANGE: f32 = 3.0;
 
 /// An orthographic lens whose frame is `height` metres tall, at the target's aspect, for an
@@ -208,10 +216,10 @@ fn ortho(height: f32, distance: f32) -> Projection {
     .into()
 }
 
-/// The ambient the Backpack preview's camera layer gives its texture camera
-/// (`avatarPreview.tsx`: `ambientBrightnessOverride: 5`), as `texture_camera` computes it:
-/// the override, times the ambient brightness setting, times 20. It is far above one light
-/// unit, so the toon shader lights the avatar flat.
+/// The ambient brightness override the Backpack preview's camera layer sets
+/// (`avatarPreview.tsx`: `ambientBrightnessOverride: 5`). Turned into a brightness as
+/// `texture_camera` does, it is far above one light unit, so the toon shader lights the avatar
+/// flat.
 const BACKPACK_AMBIENT_OVERRIDE: f32 = 5.0;
 
 /// The size of a picture as the payload gives it, else `default`.
@@ -223,14 +231,12 @@ fn picture_size(
     default: (u32, u32),
 ) -> Result<(u32, u32), String> {
     let (width, height) = (width.unwrap_or(default.0), height.unwrap_or(default.1));
-    if (1..=avatar::picture::MAX_SIDE).contains(&width)
-        && (1..=avatar::picture::MAX_SIDE).contains(&height)
-    {
+    if (1..=picture::MAX_SIDE).contains(&width) && (1..=picture::MAX_SIDE).contains(&height) {
         Ok((width, height))
     } else {
         Err(format!(
             "{entity}: the {what} picture is {width} x {height}, each side must be 1 to {}",
-            avatar::picture::MAX_SIDE
+            picture::MAX_SIDE
         ))
     }
 }
@@ -244,9 +250,9 @@ fn shot(
     transform: Transform,
     projection: Projection,
 ) -> Shot {
-    let factor = avatar::picture::supersample_factor(size.0, size.1);
+    let factor = picture::supersample_factor(size.0, size.1);
     Shot {
-        path: avatar::picture::png_path(&path),
+        path: picture::png_path(&path),
         target: target_image(images, size.0 * factor, size.1 * factor),
         size,
         transform,
@@ -324,6 +330,14 @@ fn main() -> AppExit {
     };
 
     let mut app = offline_app(final_config, &realm, content_server.unwrap_or(root));
+    // the standing idle of the frozen pose ships with this binary, not with every build
+    app.world_mut()
+        .resource_mut::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+        .insert_asset(
+            PathBuf::from("src/bin/avatar_render/idle_standing.glb"),
+            std::path::Path::new(avatar::animate::STANDING_IDLE_ASSET),
+            include_bytes!("avatar_render/idle_standing.glb").as_slice(),
+        );
 
     app.add_plugins((
         bevy_kira_audio::AudioPlugin,
@@ -354,25 +368,36 @@ fn main() -> AppExit {
             "body",
             entry.width,
             entry.height,
-            avatar::picture::DEFAULT_BODY_SIZE,
+            picture::DEFAULT_BODY_SIZE,
         ) {
             Ok(size) => size,
             Err(e) => return usage(&e),
         };
-        let face_path = entry
+        // the face is checked only when the entry asks for one
+        let face = match entry
             .face_dest_path
-            .filter(|path| !path.as_os_str().is_empty());
-        let face_size = match picture_size(
-            &entity,
-            "face",
-            entry.face_width,
-            entry.face_height,
-            avatar::picture::DEFAULT_FACE_SIZE,
-        ) {
-            Ok(size) => size,
-            Err(e) => return usage(&e),
+            .filter(|path| !path.as_os_str().is_empty())
+        {
+            Some(path) => {
+                let size = match picture_size(
+                    &entity,
+                    "face",
+                    entry.face_width,
+                    entry.face_height,
+                    picture::DEFAULT_FACE_SIZE,
+                ) {
+                    Ok(size) => size,
+                    Err(e) => return usage(&e),
+                };
+                let zoom = entry.face_zoom.unwrap_or(0.55);
+                if !(zoom.is_finite() && zoom > 0.0) {
+                    return usage(&format!("{entity}: faceZoom must be above 0, not {zoom}"));
+                }
+                Some((path, size, zoom))
+            }
+            None => None,
         };
-        for path in std::iter::once(&entry.dest_path).chain(face_path.as_ref()) {
+        for path in std::iter::once(&entry.dest_path).chain(face.as_ref().map(|(path, ..)| path)) {
             if let Some(dir) = path.parent() {
                 if let Err(e) = std::fs::create_dir_all(dir) {
                     return usage(&format!("{}: {e}", dir.display()));
@@ -390,13 +415,13 @@ fn main() -> AppExit {
                 .looking_at(Vec3::Y * (1.25 - 3.5 * 5.0_f32.to_radians().tan()), Vec3::Y),
             ortho(2.5, 3.5 / 5.0_f32.to_radians().cos()),
         )];
-        if let Some(path) = face_path {
+        if let Some((path, size, zoom)) = face {
             shots.push(shot(
                 &mut images,
                 path,
-                face_size,
+                size,
                 Transform::from_xyz(0.0, 1.70, -1.25).looking_at(Vec3::Y * 1.70, Vec3::Y),
-                ortho(entry.face_zoom.unwrap_or(0.55), 1.25),
+                ortho(zoom, 1.25),
             ));
         }
         jobs.push(Job {
@@ -415,8 +440,19 @@ fn main() -> AppExit {
     app.init_resource::<RenderState>();
     app.add_systems(Startup, setup);
     log_panics::init();
-    app.add_systems(Update, drive_capture);
+    app.add_systems(Update, (drive_capture, end_on_frozen_pose_failure));
     app.run()
+}
+
+/// A frozen pose whose clip could not be loaded ends the run: a T-pose is never photographed.
+fn end_on_frozen_pose_failure(
+    failed: Query<&avatar::animate::FrozenPoseFailed>,
+    mut exit: EventWriter<AppExit>,
+) {
+    if let Some(avatar::animate::FrozenPoseFailed(reason)) = failed.iter().next() {
+        eprintln!("avatar_render: no standing pose: {reason}; refusing to render a T-pose");
+        exit.write(AppExit::from_code(1));
+    }
 }
 
 fn setup(mut booth: PhotoBooth, jobs: Res<Jobs>, config: Res<AppConfig>, mut commands: Commands) {
@@ -428,11 +464,12 @@ fn setup(mut booth: PhotoBooth, jobs: Res<Jobs>, config: Res<AppConfig>, mut com
     };
     let mut booths = Vec::new();
     for job in jobs.jobs.iter() {
-        booths.push(
-            booth
-                .spawn_unlit_booth(job.layer.clone(), job.shape.clone(), placeholder)
+        booths.push(LiveBooth {
+            entity: job.entity.clone(),
+            booth: booth
+                .spawn_booth(job.layer.clone(), job.shape.clone(), placeholder)
                 .frozen(&mut commands),
-        );
+        });
         for shot in job.shots.iter() {
             commands.spawn((
                 Camera3d::default(),
@@ -447,11 +484,17 @@ fn setup(mut booth: PhotoBooth, jobs: Res<Jobs>, config: Res<AppConfig>, mut com
                 // the Backpack's lighting: the texture camera's tonemapping and grading, and
                 // the flat ambient its layer sets; no light is spawned
                 default_camera_components(),
+                // the colour is the global ambient colour, which the Backpack's layer takes and which
+                // is white unless a scene tints it. At this brightness the toon and mask shaders
+                // light every channel at one (`toon_light` saturates the ambient times 4 once a
+                // channel is above 0.05), so the colour does not change the picture
                 AmbientLight {
                     color: Color::WHITE,
-                    brightness: BACKPACK_AMBIENT_OVERRIDE
-                        * config.graphics.ambient_brightness as f32
-                        * 20.0,
+                    brightness: texture_camera::layer_ambient_brightness(
+                        Some(BACKPACK_AMBIENT_OVERRIDE),
+                        1.0,
+                        config.graphics.ambient_brightness,
+                    ),
                     affects_lightmapped_meshes: false,
                 },
                 job.layer.clone(),
@@ -469,15 +512,10 @@ fn drive_capture(
     booths: Res<Booths>,
     frame: Res<FrameCount>,
     builds: Query<
-        (
-            &ChildOf,
-            Has<AvatarProcessed>,
-            Option<&AvatarFailedFaceImages>,
-        ),
+        (&ChildOf, Has<AvatarProcessed>, Option<&AvatarFailedImages>),
         With<AvatarDefinition>,
     >,
     failures: Query<&AvatarLoadFailures>,
-    textures: avatar::avatar_texture::AvatarTextures,
     mut exit: EventWriter<AppExit>,
 ) {
     let expected: usize = jobs.jobs.iter().map(|job| job.shots.len()).sum();
@@ -508,14 +546,15 @@ fn drive_capture(
     // complete. The node serves any two pictures of a plausible size, whatever the exit code: a
     // failure exits here, before a screenshot is requested.
     let mut complete = 0;
-    for (job, booth) in jobs.jobs.iter().zip(&booths.live) {
-        let avatar = *booth.avatar;
+    for live in &booths.live {
+        let avatar = *live.booth.avatar;
         let built = builds
             .iter()
             .any(|(parent, processed, _)| parent.parent() == avatar && processed);
         // the body and the wearables whose model failed, and the wearables whose fetch failed
         let files = failures.get(avatar).ok().map(AvatarLoadFailures::sorted);
-        // the face textures and masks that failed: a build says so when it starts
+        // the images that failed, face textures and masks and textures of materials: a build
+        // says so when it starts and when it is done
         let images = builds
             .iter()
             .filter(|(parent, ..)| parent.parent() == avatar)
@@ -530,7 +569,7 @@ fn drive_capture(
         if !failed.is_empty() {
             eprintln!(
                 "avatar_render: {}: {} failed to load",
-                job.entity,
+                live.entity,
                 failed.join(", ")
             );
             exit.write(AppExit::from_code(1));
@@ -556,30 +595,6 @@ fn drive_capture(
         return;
     }
 
-    // a built avatar's textures load apart from its models: the picture waits for them, and a
-    // texture that failed makes the run fail, since the engine draws that material without it
-    let mut failed = false;
-    let mut loading = false;
-    for (job, booth) in jobs.jobs.iter().zip(&booths.live) {
-        let loads = textures.loads(*booth.avatar);
-        if !loads.failed.is_empty() {
-            eprintln!(
-                "avatar_render: {}: textures failed to load: {}",
-                job.entity,
-                loads.failed.join(", ")
-            );
-            failed = true;
-        }
-        loading |= loads.loading > 0;
-    }
-    if failed {
-        exit.write(AppExit::from_code(1));
-        return;
-    }
-    if loading {
-        state.ready_at = None;
-        return;
-    }
     let start = *state.ready_at.get_or_insert(frame.0);
     if frame.0 - start < jobs.settle_frames {
         return;
@@ -603,7 +618,7 @@ fn drive_capture(
                     let result = img
                         .data
                         .filter(|data| data.len() == w as usize * h as usize * 4)
-                        .map(|data| avatar::picture::downscale(&data, (w, h), size))
+                        .map(|data| picture::picture_from_render(&data, (w, h), size))
                         .and_then(|rgba| image::RgbaImage::from_raw(size.0, size.1, rgba))
                         .ok_or_else(|| format!("{}: no image data", path.display()))
                         .and_then(|buf| {

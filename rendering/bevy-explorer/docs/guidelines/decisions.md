@@ -19,8 +19,9 @@ ends in "we don't do that", so the next person doesn't have to rediscover it.
   `ShadeSH9` raw. Avatars in shade sit about 4% above a white world surface; that matches Unity
   and is not to be removed.
 - **Without the sky envmap, toon avatars take the view's flat ambient.** Such a view (the
-  Backpack preview, a photo booth) has no Trilight ambient. The Backpack is lit flat; a booth
-  carries a one-light-unit key light, or its avatars would sit at the night floor.
+  Backpack preview, a photo booth) has no Trilight ambient. The Backpack is lit flat, and so are
+  the pictures `avatar_render` takes: a booth has no light of its own, and the cameras that
+  render it carry the flat ambient.
 - **Face features are lit by the ambient alone.** As Unity's facial shader: no sun and no bands,
   so they are brighter than the body at noon and darker at night. A view without the sky envmap
   takes the noon horizon colour, since its flat ambient would light them twentyfold. They keep

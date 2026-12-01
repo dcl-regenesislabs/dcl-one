@@ -72,7 +72,7 @@ impl Default for LifecycleCell {
     }
 }
 
-/// Sinks the IO thread routes inbound diagnostics into; they wrap the the host
+/// Sinks the IO thread routes inbound diagnostics into; they wrap the host
 /// delegates registered at init.
 pub trait EventSinks: Send + Sync + 'static {
     fn on_log(&self, sink: LogSink, line: &str);

@@ -468,6 +468,16 @@ class WorkflowTest(unittest.TestCase):
         self.assertFalse((compile_name + ' / packages (amd64, ubuntu-26.04)').startswith('APIs + Sites / build ('))
         # The rollout reads the published package and waits for the guards itself.
         self.assertEqual(needs('rollout-web'), {'source', 'publish-web'})
+        rollout = jobs['rollout-web']
+        self.assertIn("    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n", rollout)
+        self.assertIn('registry.npmjs.org/-/package/@dcl-regenesislabs%2Fbevy-explorer-web/dist-tags', rollout)
+        self.assertIn('if [ "$newest" -gt "$own" ]; then', rollout)
+        self.assertEqual(rollout.count("        if: steps.newest.outputs.rollout == 'true'\n"), 2)
+        self.assertLess(rollout.index('id: newest'), rollout.index('decentraland/actions/cdn-deploy@'))
+        queued = 'group: bevy-explorer-cdn-rollout\n{}queue: max\n'
+        self.assertIn(queued.format(' ' * 6), rollout)
+        manual = (ci.ROOT / '.github/workflows/bevy-explorer-rollout-manual.yml').read_text(encoding='utf-8')
+        self.assertIn(queued.format(' ' * 2), manual)
         stop = jobs['stop-builds']
         self.assertEqual(needs('stop-builds'), {'source', 'fmt', 'toml'})
         self.assertIn("    if: failure() && github.event_name == 'pull_request' && "
@@ -477,6 +487,46 @@ class WorkflowTest(unittest.TestCase):
         # No other job may cancel a run.
         self.assertEqual(workflow.count('actions: write'), 1)
         self.assertEqual(workflow.count('gh run cancel'), 1)
+
+    def test_the_rollout_rolls_out_nothing_older_than_next(self):
+        workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
+        step = workflow.split('      - name: Roll out nothing older than the next dist-tag\n', 1)[1]
+        body = re.split(r'\n {6}(?=\S)', step.split('        run: |\n', 1)[1], maxsplit=1)[0]
+        script = re.sub(r'(?m)^ {10}', '', body)
+        self.assertNotIn('${{', script)
+        own = '0.1.0-102.commit-bbbbbbb'
+
+        def run(next_tag, version=own, reachable=True, body=None):
+            with tempfile.TemporaryDirectory() as directory:
+                stub, output = Path(directory, 'curl'), Path(directory, 'output')
+                stub.write_text('#!/bin/sh\n[ "$REACHABLE" = 1 ] || exit 22\nprintf %s "$TAGS"\n')
+                stub.chmod(0o755)
+                output.write_text('')
+                tags = {'latest': '0.1.0-1.commit-0000000', **({'next': next_tag} if next_tag else {})}
+                env = {**os.environ, 'PATH': directory + os.pathsep + os.environ['PATH'], 'VERSION': version,
+                       'TAGS': json.dumps(tags) if body is None else body, 'REACHABLE': '1' if reachable else '0',
+                       'GITHUB_OUTPUT': str(output)}
+                result = subprocess.run(['bash', '-e', '-c', script], env=env, capture_output=True, text=True,
+                                        timeout=30)
+                return result.returncode, output.read_text(), result.stdout
+
+        self.assertEqual(run('0.1.0-100.commit-aaaaaaa')[:2], (0, 'rollout=true\n'))
+        self.assertEqual(run('0.1.0-99.commit-aaaaaaa')[:2], (0, 'rollout=true\n'))
+        self.assertEqual(run('0.1.0-1000.commit-ccccccc')[:2], (0, 'rollout=false\n'))
+        self.assertEqual(run(own)[:2], (0, 'rollout=true\n'))
+        code, output, log = run('0.1.0-103.commit-ccccccc')
+        self.assertEqual((code, output), (0, 'rollout=false\n'))
+        self.assertIn('::warning::', log)
+        for case in ({'next_tag': '0.2.0'}, {'next_tag': '1.0.0-rc.1'}, {'next_tag': None},
+                     {'next_tag': None, 'body': 'not json'},
+                     {'next_tag': '0.1.0-100.commit-aaaaaaa', 'version': '0.2.0'},
+                     {'next_tag': '0.1.0-100.commit-aaaaaaa', 'reachable': False}):
+            with self.subTest(**case):
+                code, output, log = run(**case)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(output, '')
+                self.assertIn('::error::', log)
+                self.assertIn('bevy-explorer-rollout-manual.yml', log)
 
     def test_the_gate_requires_every_check_build_and_test(self):
         workflow = (ci.ROOT / ci.WORKFLOW).read_text(encoding='utf-8')
@@ -520,6 +570,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("      - name: Upload the stamped package for publication\n"
                       "        if: needs.build-deploy-web.outputs.publish == 'true'\n", job)
         self.assertIn("\n  publish-web:\n    if: needs.build-deploy-web.outputs.publish == 'true'\n", workflow)
+        self.assertIn("(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' ||\n"
+                      "          !startsWith(github.ref, 'refs/heads/') ||\n"
+                      "          inputs.publish-tag == 'next' || inputs.publish-tag == 'latest')\n", workflow)
         # No label gates the preview or its removal.
         self.assertNotIn('ci:preview', workflow)
         cleanup = workflow.split('\n  preview-cleanup:\n', 1)[1].split('\n    name:', 1)[0]

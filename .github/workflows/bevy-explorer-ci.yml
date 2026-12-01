@@ -80,10 +80,14 @@ jobs:
     runs-on: ${{ vars.RUNNER_LINUX_X86 || 'ubuntu-26.04' }}
     timeout-minutes: 5
     steps:
-      - name: Reject a custom dist-tag from main
-        if: github.event_name == 'workflow_dispatch' && inputs.publish-tag != '' && github.ref == 'refs/heads/main'
+      - name: Reject a custom dist-tag from main, master or a tag, and next or latest anywhere
+        if: >-
+          github.event_name == 'workflow_dispatch' && inputs.publish-tag != '' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' ||
+          !startsWith(github.ref, 'refs/heads/') ||
+          inputs.publish-tag == 'next' || inputs.publish-tag == 'latest')
         run: |
-          echo 'publish-tag is for branches; main publishes next on push' >&2
+          echo 'publish-tag is for branches other than main or master and cannot be next or latest; main publishes next on push' >&2
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check publication and selection guards
@@ -1466,13 +1470,41 @@ jobs:
     # Shared with bevy-explorer-rollout-manual.yml, which writes the same record outside the broker's lease.
     concurrency:
       group: bevy-explorer-cdn-rollout
+      queue: max
       cancel-in-progress: false
     steps:
+      - name: Roll out nothing older than the next dist-tag
+        id: newest
+        env:
+          VERSION: ${{ needs.publish-web.outputs.version }}
+        run: |
+          if ! tags=$(curl -fsS --retry 5 --retry-connrefused --retry-delay 15 --retry-max-time 120 --max-time 10 \
+            'https://registry.npmjs.org/-/package/@dcl-regenesislabs%2Fbevy-explorer-web/dist-tags'); then
+            echo '::error::Cannot read the dist-tags from registry.npmjs.org: re-run this job, or roll out with bevy-explorer-rollout-manual.yml'
+            exit 1
+          fi
+          next=$(jq -r '.next // empty' <<< "$tags" 2>/dev/null) || next=
+          run_id='^[0-9]+\.[0-9]+\.[0-9]+-([0-9]+)\.commit-'
+          [[ $next =~ $run_id ]] && newest=${BASH_REMATCH[1]} || newest=
+          [[ $VERSION =~ $run_id ]] && own=${BASH_REMATCH[1]} || own=
+          if [ -z "$newest" ] || [ -z "$own" ]; then
+            echo "::error::Cannot compare $VERSION with next $next by run ID: point next at a" \
+              "0.1.0-<run id>.commit-<sha> version, or roll out with bevy-explorer-rollout-manual.yml"
+            exit 1
+          fi
+          if [ "$newest" -gt "$own" ]; then
+            echo "::warning::next is $next, newer than $VERSION: rolling nothing out"
+            echo 'rollout=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'rollout=true' >> "$GITHUB_OUTPUT"
+          fi
       # cdn-deploy needs Node 22 or newer on PATH.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.newest.outputs.rollout == 'true'
         with:
           node-version: 24
       - uses: decentraland/actions/cdn-deploy@c80272b77e7aacba162024f7f4b9c1b0d701f012 # cdn-deploy-v1.0.2
+        if: steps.newest.outputs.rollout == 'true'
         with:
           package-name: '@dcl-regenesislabs/bevy-explorer-web'
           version: ${{ needs.publish-web.outputs.version }}

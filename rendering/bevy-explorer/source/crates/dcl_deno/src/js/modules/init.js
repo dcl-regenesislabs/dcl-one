@@ -155,9 +155,6 @@ const console = {
     },
 }
 
-// timeout handler
-globalThis.setImmediate = (fn) => Promise.resolve().then(fn)
-
 globalThis.require = require;
 globalThis.console = console;
 globalThis.self = {};
@@ -206,6 +203,9 @@ globalThis.setTimeout = timers.setTimeout;
 globalThis.setInterval = timers.setInterval;
 globalThis.clearTimeout = timers.clearTimeout;
 globalThis.clearInterval = timers.clearInterval;
+
+const { MessageChannel } = loadExtScript("ext:deno_web/13_message_port.js");
+globalThis.MessageChannel = MessageChannel;
 
 import * as websocket from "ext:BevyExplorer/websocket.js";
 globalThis.WebSocket = websocket.WebSocket;

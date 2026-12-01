@@ -49,6 +49,45 @@ fn run_event_loop(runtime: &mut JsRuntime) {
 }
 
 #[test]
+fn message_channel_delivers_after_microtasks() {
+    for is_server in [false, true] {
+        let mut runtime = client_runtime();
+        {
+            let state = runtime.op_state();
+            let mut state = state.borrow_mut();
+            state.put(context(is_server));
+            state.put(super::SceneJsFile(std::sync::Arc::new(
+                r#"
+                const { port1, port2 } = new MessageChannel();
+                globalThis.messageOrder = [];
+                port1.onmessage = ({ data }) => {
+                    messageOrder.push(data);
+                    port1.close();
+                    port2.close();
+                };
+                port2.postMessage("message");
+                Promise.resolve().then(() => messageOrder.push("microtask"));
+                "#
+                .to_owned(),
+            )));
+        }
+
+        eval(&mut runtime, r#"require("~scene.js")"#.to_owned()).unwrap();
+        run_event_loop(&mut runtime);
+
+        assert_eq!(
+            eval(&mut runtime, "messageOrder.join(',')".to_owned()).unwrap(),
+            "microtask,message",
+            "is_server={is_server}"
+        );
+        assert_eq!(
+            eval(&mut runtime, "typeof setImmediate".to_owned()).unwrap(),
+            "undefined"
+        );
+    }
+}
+
+#[test]
 fn intl_and_locale_apis_work() {
     run_scene(
         false,

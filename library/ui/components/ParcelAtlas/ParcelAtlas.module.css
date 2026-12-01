@@ -1,6 +1,6 @@
 .grid {
   position: absolute; inset: -10%; z-index: -1;
-  background-color: var(--map-base, var(--ui-raised, #25232b));
+  background-color: var(--dcl-neutrals-charcoal);
   background-image:
     linear-gradient(rgba(255, 255, 255, .05) 2px, transparent 2px),
     linear-gradient(90deg, rgba(255, 255, 255, .05) 2px, transparent 2px);

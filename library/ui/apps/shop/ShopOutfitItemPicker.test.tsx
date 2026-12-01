@@ -37,6 +37,8 @@ describe('ShopOutfitItemPicker', () => {
       />
     )
     const jacket = screen.getByRole('button', { name: 'Jacket' })
+    expect(screen.getAllByTestId('outfit-picker-item')[0]).toBe(jacket)
+    expect(jacket).toHaveAccessibleDescription('10 credits')
     expect(jacket).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(jacket)
     expect(remove).toHaveBeenCalledOnce()

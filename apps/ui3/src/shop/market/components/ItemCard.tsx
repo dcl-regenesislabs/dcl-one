@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 import { CardLink } from "../../discovery/components/CardLink";
 
-import { rarityDescription } from "@shop/discovery/lib/rarity";
+import { rarityDescription, rarityLabel } from "@shop/discovery/lib/rarity";
 import { ShopCard, ShopCardFavorite, ShopThumbnailImage, useThumbnailPublicBase } from "@dcl/one-ui";
 import { publicThumbnail, publicThumbnailSet } from "@web-core/thumbnail";
 import Icon from "../../discovery/components/Icon";
@@ -64,6 +64,7 @@ export default function ItemCard({
         href={href}
         linkComponent={CardLink}
         rarity={item.rarity}
+        rarityLabel={rarityLabel(item.rarity)}
         rarityDescription={rarityDescription(item.rarity)}
         subtitle={author ? t("search.byCreator", { name: author }) : undefined}
         categoryIcon={catIco ? <Icon name={catIco} size={15} /> : undefined}

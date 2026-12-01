@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type AnchorHTMLAttributes,
@@ -69,6 +70,7 @@ export type ShopCardProps = {
    * label; another value (a feed's own rarity) is drawn as `base` and shown as given.
    */
   rarity?: ShopCardRarity | (string & {})
+  rarityLabel?: string
   rarityDescription?: string
   /** The glyph in the rarity's corner flap, e.g. the wearable category's. */
   categoryIcon?: ReactNode
@@ -91,6 +93,7 @@ export type ShopCardProps = {
   onSelect?: () => void
   /** Disables both targets of a selectable card when the selection limit is reached. */
   selectDisabled?: boolean
+  selectTestId?: string
   selected?: boolean
   /**
    * `shop` is the in-world Shop's card: one meta row, actions on hover or focus. `catalogue` is a web
@@ -136,6 +139,7 @@ export function ShopCard({
   image,
   placeholder,
   rarity,
+  rarityLabel,
   rarityDescription,
   categoryIcon,
   discount,
@@ -148,16 +152,19 @@ export function ShopCard({
   linkComponent: LinkComponent,
   onSelect,
   selectDisabled = false,
+  selectTestId,
   selected = false,
   variant = 'shop',
   headingLevel,
   ...articleAttributes
 }: ShopCardProps) {
+  const priceId = useId()
   const thumbnail = imageSource(image)
   const face = imageSource(creator?.picture)
   const { failed, ref, onError } = useFailedImage(thumbnail)
   const faceImage = useFailedImage(face)
-  const tint = rarity && RARITIES.has(rarity) ? rarity : 'base'
+  const normalizedRarity = rarity?.toLowerCase()
+  const tint = normalizedRarity && RARITIES.has(normalizedRarity) ? normalizedRarity : 'base'
   const classes = [
     styles.card,
     variant === 'catalogue' && styles.catalogue,
@@ -175,7 +182,15 @@ export function ShopCard({
       {name}
     </Anchor>
   ) : onSelect ? (
-    <button type="button" className={styles.control} aria-pressed={selected} disabled={selectDisabled} onClick={onSelect}>
+    <button
+      type="button"
+      className={styles.control}
+      data-testid={selectTestId}
+      aria-pressed={selected}
+      aria-describedby={price != null ? priceId : undefined}
+      disabled={selectDisabled}
+      onClick={onSelect}
+    >
       {name}
     </button>
   ) : (
@@ -268,12 +283,12 @@ export function ShopCard({
           <span className={styles.tags}>
             {rarity != null && (
               <span className={styles.rarity} title={rarityDescription}>
-                {rarity}
+                {rarityLabel ?? rarity}
               </span>
             )}
             {badges != null && <span className={styles.badges}>{badges}</span>}
           </span>
-          {price != null && <span className={styles.price}>{price}</span>}
+          {price != null && <span className={styles.price} id={onSelect ? priceId : undefined}>{price}</span>}
         </span>
         {actions != null && <span className={styles.actions}>{actions}</span>}
         {compactAction != null && <span className={styles.compactAction}>{compactAction}</span>}

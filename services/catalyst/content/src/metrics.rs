@@ -39,8 +39,16 @@ pub(crate) const SYNC_HEARTBEAT: GaugeFamily<0> = GaugeFamily::new(
     &[],
 );
 
+pub(crate) const POINTER_CHANGES_HORIZON_LAG: GaugeFamily<0> = GaugeFamily::new(
+    "content_pointer_changes_horizon_lag_seconds",
+    "How far the last /pointer-changes read horizon trailed the database clock.",
+    Some(Unit::Seconds),
+    &[],
+);
+
 pub const FAMILIES: &[Descriptor] = &[
     SPOOL_FAILURES.descriptor,
+    POINTER_CHANGES_HORIZON_LAG.descriptor,
     SYNC_HEARTBEAT.descriptor,
     OVERSIZED_POINTER_CHANGES.descriptor,
     MANIFEST_REJECTIONS.descriptor,

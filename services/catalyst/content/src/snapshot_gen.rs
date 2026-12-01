@@ -766,16 +766,9 @@ async fn has_inactive_entities(
 /// sessions are visible because every writer of `content.deployments` runs
 /// as this pool's role.
 async fn read_horizon_ms(pool: &PgPool) -> Result<Timestamp, GenerationError> {
-    let ms: i64 = sqlx::query_scalar(
-        "SELECT floor(EXTRACT(EPOCH FROM LEAST(now(), min(xact_start))) * 1000)::bigint
-         FROM pg_stat_activity
-         WHERE datname = current_database()
-           AND pid <> pg_backend_pid()
-           AND xact_start IS NOT NULL",
-    )
-    .fetch_one(pool)
-    .await?;
-    Ok(ms - 1)
+    let horizon =
+        crate::read_horizon::read_horizon(pool, crate::read_horizon::Scope::AnyTransaction).await?;
+    Ok(horizon.ms)
 }
 
 /// Whether the deleter repair marked a window (`outdated`, or the epoch an

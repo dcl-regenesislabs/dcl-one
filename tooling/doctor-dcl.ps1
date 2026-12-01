@@ -1,0 +1,60 @@
+# Runs doctor-dcl.rs with the given arguments (`help` lists them). When rust-script is missing,
+# installs it after asking, and installs rustup and cargo first when they are missing too.
+# Windows PowerShell 5.1 and PowerShell 7 on Windows, macOS and Linux.
+$ErrorActionPreference = 'Stop'
+
+$here = $PSScriptRoot
+$env:DCL_ONE_ROOT = Split-Path -Parent $here
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+$cargoBin = Join-Path $cargoHome 'bin'
+$separator = [System.IO.Path]::PathSeparator
+
+function Confirm-Step([string] $Reason, [string] $Command) {
+    Write-Host $Reason
+    Write-Host "  Command: $Command"
+    $answer = Read-Host 'Run it? [y/N]'
+    return $answer -match '^(y|yes)$'
+}
+
+function Test-Command([string] $Name) {
+    return [bool](Get-Command $Name -ErrorAction SilentlyContinue)
+}
+
+if ((Test-Path $cargoBin) -and -not (($env:PATH -split [regex]::Escape($separator)) -contains $cargoBin)) {
+    $env:PATH = "$cargoBin$separator$env:PATH"
+}
+
+if (-not (Test-Command 'rust-script')) {
+    if (-not (Test-Command 'cargo')) {
+        $onWindows = [System.Environment]::OSVersion.Platform -eq 'Win32NT'
+        $rustupInstall = if ($onWindows) {
+            'winget install --id Rustlang.Rustup -e'
+        } else {
+            "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y"
+        }
+        if (-not (Confirm-Step 'doctor-dcl needs rust-script, which needs cargo; rustup and cargo are not installed.' $rustupInstall)) {
+            Write-Error 'doctor-dcl: rustup not installed; see https://rustup.rs'
+            exit 1
+        }
+        if ($onWindows) {
+            winget install --id Rustlang.Rustup -e
+        } else {
+            sh -c $rustupInstall
+        }
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $env:PATH = "$cargoBin$separator$env:PATH"
+        if (-not (Test-Command 'cargo')) {
+            Write-Error 'doctor-dcl: cargo is still not on PATH; open a new shell and run this again'
+            exit 1
+        }
+    }
+    if (-not (Confirm-Step 'doctor-dcl needs rust-script, which is not installed.' 'cargo install rust-script --locked')) {
+        Write-Error 'doctor-dcl: rust-script not installed'
+        exit 1
+    }
+    cargo install rust-script --locked
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+& rust-script (Join-Path $here 'doctor-dcl.rs') @args
+exit $LASTEXITCODE

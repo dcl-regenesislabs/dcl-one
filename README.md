@@ -62,7 +62,8 @@ sessions in `apps/creator-hub/`.
 ## Build
 
 Needs Python 3.12+, Rust per `services/catalyst/rust-toolchain.toml`, Node 24+
-and pnpm. Images build with Nix (`nix build .#image-apis`, `.#image-sites`,
+and pnpm; `make doctor` checks each area's tools against the repository's pins
+and `make doctor-install DEPS=<name>` installs one. Images build with Nix (`nix build .#image-apis`, `.#image-sites`,
 `.#image-gateway`; see [images](infra/containers/README.md)).
 
 ```sh

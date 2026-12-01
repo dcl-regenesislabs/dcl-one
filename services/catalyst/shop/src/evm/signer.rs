@@ -19,6 +19,8 @@ use alloy_signer_local::PrivateKeySigner;
 use serde::Deserialize;
 use serde_json::json;
 
+use sqlx::{PgPool, Postgres, Transaction};
+
 use super::chain::{ChainComponent, ChainError};
 use super::errors::ApiError;
 use super::rpc::{RpcError, decode_hex, parse_quantity_u64, parse_quantity_u128};
@@ -143,7 +145,13 @@ pub struct DirectSigner {
     max_fee_per_gas: Option<u128>,
     receipt_poll_interval: Duration,
     receipt_timeout: Duration,
+    /// Serializes this signer's sends inside the process. Taken before the
+    /// nonce lock, so a process parks at most one pool connection per signer.
     send_lock: tokio::sync::Mutex<()>,
+    /// The pool whose advisory lock serializes every process that signs with
+    /// this key on this chain ([`Self::with_nonce_lock`]); `None` serializes
+    /// this process alone.
+    nonce_lock: Option<PgPool>,
 }
 
 impl std::fmt::Debug for DirectSigner {
@@ -179,7 +187,18 @@ impl DirectSigner {
             receipt_poll_interval: receipt_poll_interval.max(Duration::from_millis(1)),
             receipt_timeout,
             send_lock: tokio::sync::Mutex::new(()),
+            nonce_lock: None,
         })
+    }
+
+    /// Serializes nonce allocation across processes: every send holds a
+    /// PostgreSQL advisory lock on (`chain_id`, relayer address) from the
+    /// `pending` nonce read through `eth_sendRawTransaction`, so two
+    /// processes holding the same key never sign two transactions with one
+    /// nonce. Without it only this process's sends are serialized.
+    pub fn with_nonce_lock(mut self, pool: PgPool) -> Self {
+        self.nonce_lock = Some(pool);
+        self
     }
 
     /// Caps the fee per gas this signer signs (`RELAYER_MAX_FEE_PER_GAS_WEI`): a transaction
@@ -361,11 +380,22 @@ impl DirectSigner {
         log_msg: &'static str,
     ) -> Result<String, ApiError> {
         let _guard = self.send_lock.lock().await;
-        let signed = self.sign_call(to, data).await?;
-        let tx_hash = self
-            .send_raw(&signed.raw)
-            .await
-            .map_err(|e| send_failure(&signed.hash, e))?;
+        let mut lock = self.lock_nonce().await?;
+        let sent = async {
+            let signed = self.sign_call(to, data).await?;
+            if !self.still_holds(&mut lock).await {
+                return Err(ApiError::RelayerFailed(format!(
+                    "{NONCE_LOCK_LOST}; transaction {} was not sent",
+                    signed.hash
+                )));
+            }
+            self.send_raw(&signed.raw)
+                .await
+                .map_err(|e| send_failure(&signed.hash, e))
+        }
+        .await;
+        self.release_nonce(lock).await;
+        let tx_hash = sent?;
         tracing::info!(tx_hash = %tx_hash, relayer = %self.relayer_address, "{log_msg}");
         Ok(tx_hash)
     }
@@ -378,8 +408,10 @@ impl DirectSigner {
     /// `RelayerTimeout`; the recorded bytes are re-sent with
     /// [`Self::rebroadcast`], and replaced by a newly signed transaction
     /// only once it provably can never mine ([`Rebroadcast::Dead`]).
-    /// The send lock is held from the nonce read through the send, so the
-    /// record step stays inside the nonce's critical section.
+    /// The send lock (and the nonce lock, [`Self::with_nonce_lock`]) is held
+    /// from the nonce read through the send, so the record step stays inside
+    /// the nonce's critical section. `record` must not wait on another send
+    /// of this signer.
     pub async fn send_direct_call_recorded<F, Fut>(
         &self,
         to: Address,
@@ -391,18 +423,33 @@ impl DirectSigner {
         Fut: std::future::Future<Output = Result<(), ApiError>>,
     {
         let _guard = self.send_lock.lock().await;
-        let signed = self.sign_call(to, data).await?;
-        let tx_hash = signed.hash.clone();
-        let raw = signed.raw.clone();
-        record(signed).await?;
-        if let Err(e) = self.send_raw(&raw).await {
-            log_an_unfunded_send(&tx_hash, &e);
-            tracing::warn!(tx_hash = %tx_hash, error = %e, "recorded transaction's broadcast failed; a resume re-sends it");
-            return Err(ApiError::RelayerTimeout(format!(
-                "transaction {tx_hash} is recorded but its broadcast failed ({e}); retry with the \
-                 same key to re-send it"
-            )));
+        let mut lock = self.lock_nonce().await?;
+        let sent = async {
+            let signed = self.sign_call(to, data).await?;
+            let tx_hash = signed.hash.clone();
+            let raw = signed.raw.clone();
+            record(signed).await?;
+            if !self.still_holds(&mut lock).await {
+                // Recorded, so a resume re-sends these exact bytes; a new
+                // transaction for this nonce is signed only once they are dead.
+                return Err(ApiError::RelayerTimeout(format!(
+                    "transaction {tx_hash} is recorded but was not sent ({NONCE_LOCK_LOST}); retry \
+                     with the same key to send it"
+                )));
+            }
+            if let Err(e) = self.send_raw(&raw).await {
+                log_an_unfunded_send(&tx_hash, &e);
+                tracing::warn!(tx_hash = %tx_hash, error = %e, "recorded transaction's broadcast failed; a resume re-sends it");
+                return Err(ApiError::RelayerTimeout(format!(
+                    "transaction {tx_hash} is recorded but its broadcast failed ({e}); retry with the \
+                     same key to re-send it"
+                )));
+            }
+            Ok(tx_hash)
         }
+        .await;
+        self.release_nonce(lock).await;
+        let tx_hash = sent?;
         tracing::info!(tx_hash = %tx_hash, relayer = %self.relayer_address, "broadcast recorded contract call via JSON-RPC");
         Ok(tx_hash)
     }
@@ -420,6 +467,10 @@ impl DirectSigner {
     /// minutes later agrees. When only the
     /// `latest` count has passed, the answer is a retryable `RelayerTimeout`
     /// until finality decides.
+    ///
+    /// The re-send itself holds the nonce lock like a new send
+    /// ([`Self::with_nonce_lock`]); callers must not hold this signer's
+    /// send lock.
     pub async fn rebroadcast(&self, tx_hash: &str, raw_hex: &str) -> Result<Rebroadcast, ApiError> {
         let (outcome, _) = self.fetch_receipt_once(tx_hash).await?;
         if outcome != ReceiptOutcome::Pending {
@@ -464,6 +515,49 @@ impl DirectSigner {
                  that is not yet final; retry to settle"
             )));
         }
+        let _guard = self.send_lock.lock().await;
+        let mut lock = self.lock_nonce().await?;
+        let sent = self
+            .resend_locked(tx_hash, raw_hex, signed_nonce(&raw), &mut lock)
+            .await;
+        self.release_nonce(lock).await;
+        sent
+    }
+
+    /// The re-send itself, under `send_lock` and the nonce lock, so no send
+    /// of this wallet (in any process) signs a new transaction at the
+    /// recorded nonce while the recorded one goes out. Under the lock it
+    /// looks again: a receipt settles it, and a `pending` count past the
+    /// nonce with the recorded transaction unknown means another
+    /// transaction already holds the nonce, so the recorded bytes are not
+    /// sent beside it; finality then decides ([`Rebroadcast::Dead`]).
+    async fn resend_locked(
+        &self,
+        tx_hash: &str,
+        raw_hex: &str,
+        nonce: Option<u64>,
+        lock: &mut Option<Transaction<'static, Postgres>>,
+    ) -> Result<Rebroadcast, ApiError> {
+        let (outcome, _) = self.fetch_receipt_once(tx_hash).await?;
+        if outcome != ReceiptOutcome::Pending {
+            return Ok(Rebroadcast::Settled);
+        }
+        if let Some(nonce) = nonce
+            && self.mined_count("pending").await? > nonce
+            && self.transaction_unknown(tx_hash).await
+        {
+            tracing::warn!(tx_hash = %tx_hash, nonce, "another pending transaction holds the recorded nonce; not re-sending");
+            return Err(ApiError::RelayerTimeout(format!(
+                "recorded transaction {tx_hash}'s nonce {nonce} is held by another pending \
+                 transaction; retry to settle"
+            )));
+        }
+        if !self.still_holds(lock).await {
+            return Err(ApiError::RelayerTimeout(format!(
+                "recorded transaction {tx_hash} was not re-sent ({NONCE_LOCK_LOST}); retry to \
+                 re-send it"
+            )));
+        }
         match self.send_raw(raw_hex.trim()).await {
             Ok(_) => tracing::info!(tx_hash = %tx_hash, "re-sent recorded transaction"),
             Err(e) => {
@@ -501,8 +595,63 @@ impl DirectSigner {
             .map_err(|e| ApiError::RelayerFailed(format!("eth_getTransactionCount failed: {e}")))
     }
 
+    /// Takes this wallet's nonce lock on this chain: a transaction of its own
+    /// on one pool connection that holds `pg_advisory_xact_lock` until
+    /// [`Self::release_nonce`] (or, if the future is dropped, until the
+    /// connection rolls it back). The wait is bounded by the pool's acquire
+    /// and statement timeouts; failing to take the lock sends nothing.
+    /// `None` when no pool was given. Callers hold `send_lock`.
+    async fn lock_nonce(&self) -> Result<Option<Transaction<'static, Postgres>>, ApiError> {
+        let Some(pool) = &self.nonce_lock else {
+            return Ok(None);
+        };
+        let unavailable = |e: sqlx::Error| {
+            ApiError::RelayerFailed(format!("relayer nonce lock unavailable: {e}"))
+        };
+        let mut tx = pool.begin().await.map_err(unavailable)?;
+        // The pool closes a session idle in a transaction after 30 s, which
+        // would drop the lock while a slow node still answers the RPCs of the
+        // critical section (each bounded by the RPC timeout) and `record`.
+        sqlx::query(NONCE_LOCK_IDLE_TIMEOUT)
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(nonce_lock_key(self.chain_id, self.relayer_address))
+            .execute(&mut *tx)
+            .await
+            .map_err(unavailable)?;
+        Ok(Some(tx))
+    }
+
+    /// Whether the nonce lock's session is still alive right before a send.
+    /// A session the server closed has released the lock, and another
+    /// process may already have signed this nonce.
+    async fn still_holds(&self, lock: &mut Option<Transaction<'static, Postgres>>) -> bool {
+        let Some(tx) = lock.as_mut() else {
+            return true;
+        };
+        match sqlx::query("SELECT 1").execute(&mut **tx).await {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::error!(relayer = %self.relayer_address, chain_id = self.chain_id, error = %e, "{NONCE_LOCK_LOST}");
+                false
+            }
+        }
+    }
+
+    /// Ends the nonce lock's transaction. A failure here comes after the send
+    /// and changes no answer: the server releases the lock with the session.
+    async fn release_nonce(&self, lock: Option<Transaction<'static, Postgres>>) {
+        if let Some(tx) = lock
+            && let Err(e) = tx.commit().await
+        {
+            tracing::warn!(relayer = %self.relayer_address, chain_id = self.chain_id, error = %e, "relayer nonce lock release failed; the server drops it with the session");
+        }
+    }
+
     /// Estimates, reads the pending nonce and the fees, and signs. Callers
-    /// hold `send_lock`.
+    /// hold `send_lock` and the nonce lock, when configured.
     async fn sign_call(&self, to: Address, data: Bytes) -> Result<SignedTx, ApiError> {
         let estimate = self
             .chain
@@ -641,6 +790,19 @@ impl DirectSigner {
             max_priority_fee_per_gas: tip,
         })
     }
+}
+
+/// The nonce lock's own idle-in-transaction bound, above the worst critical
+/// section (about six RPCs at the 10 s RPC timeout plus `record` under the
+/// 60 s statement timeout); a hung process still frees the wallet within it.
+const NONCE_LOCK_IDLE_TIMEOUT: &str = "SET LOCAL idle_in_transaction_session_timeout = '5min'";
+
+const NONCE_LOCK_LOST: &str = "the relayer nonce lock's session ended before the send";
+
+/// The advisory lock key text of a wallet's nonces on a chain, hashed by
+/// `hashtextextended(_, 0)`; the prefix keeps it apart from other locks.
+pub(super) fn nonce_lock_key(chain_id: u64, relayer: Address) -> String {
+    format!("relayer-nonce:{chain_id}:{relayer:#x}")
 }
 
 /// What a failed `eth_sendRawTransaction` of a just-signed transaction (`hash`) tells the caller:

@@ -2228,6 +2228,37 @@ checkout and a claim takes the checkout first, so the edges add no lock
 cycle. Changing the
 key format, the frozen statuses or either statement updates this section.
 
+## Relayer nonce lock
+
+Every Shop direct signer (`shop/src/evm/signer.rs`: the relay and broker signer,
+the NAMEs signer and the credits revoker) allocates a nonce under
+`pg_advisory_xact_lock(hashtextextended('relayer-nonce:<chain id>:<lowercase
+address>', 0))`. The lock is held in a transaction of its own, on one connection
+of the shared pool, from the `pending` nonce read through signing, the caller's
+`record` step and `eth_sendRawTransaction`. The transaction touches no rows and
+sets `idle_in_transaction_session_timeout` to 5 minutes, above the critical
+section's worst case. See the
+[ADR](docs/adr/2026-12-01-relayer-nonce-lock.md).
+
+The re-send of a recorded transaction (`rebroadcast`) takes the same lock
+around its send. Under the lock it does not send the recorded bytes when the
+`pending` count has passed their nonce and the node does not know them.
+
+Workload: one lock transaction per relayed, signed or re-sent transaction. Each
+signer has at most one transaction open or waiting per process, because the
+signer's process mutex is taken first. Invariant: processes that share a key and
+read one consistent RPC endpoint never sign two transactions with one nonce on
+one chain, and never re-send a recorded transaction beside another one at its
+nonce. No nonce is stored, so the invariant holds only while the node's
+`pending` count includes every transaction it has accepted. A load-balanced
+endpoint whose backends lag one another can still return a stale count. A
+stored last nonce, used as `max(pending, last + 1)`, would remove that
+dependency. The `record` step of any `send_direct_call_recorded` caller runs
+under the lock and writes its claim row through the pool, on a second
+connection. It must wait on no other send of the same signer, so it cannot
+deadlock against the lock. Changing the key text, what the lock covers or its
+timeout updates this section and the ADR.
+
 ## Daily MANA/USD closes
 
 Shop stores one row per UTC day from July 8, 2021 in `shop.mana_usd_daily`.

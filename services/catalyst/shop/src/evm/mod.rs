@@ -510,7 +510,8 @@ impl State {
                     settings.receipt_timeout,
                 )
                 .map_err(anyhow::Error::msg)?
-                .with_max_fee_per_gas(max_fee_per_gas),
+                .with_max_fee_per_gas(max_fee_per_gas)
+                .with_nonce_lock(pool.clone()),
             ))
         };
         let signer = match (&chain, key, settings.meta_tx_broadcast_enabled) {

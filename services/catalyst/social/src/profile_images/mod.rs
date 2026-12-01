@@ -22,6 +22,12 @@
 //! answers 404. [`produce`] runs that once per image for every concurrent
 //! reader, under one budget, and warms the faces of listed profiles.
 //!
+//! A render that fails because the avatar cannot be drawn complete (the renderer
+//! exits non-zero without pictures, see [`render`]) answers 503 with
+//! `Retry-After`, and [`queue`] does not start another render of that entity for
+//! five minutes; the render limiter defaults to one process, so repeating it
+//! would hold the slot against every other profile.
+//!
 //! Deviation from the old `PROFILE_IMAGES_BACKEND=render|proxy|disabled`:
 //! the content path is always on, and every configured source is tried in
 //! order (the snapshot file, the origin, the renderer) before the answer is

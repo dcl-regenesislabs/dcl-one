@@ -2,6 +2,14 @@
 //! PNGs into a work directory: the engine's headless `avatar_render` (bevy,
 //! windowless, the default) or the godot-explorer client's `--avatar-renderer`
 //! mode on a throwaway X display. Both take the same `avatars.json` payload.
+//!
+//! Exit contract of `avatar_render`: 0 with both pictures written; non-zero with
+//! none written (1) means the avatar could not be drawn complete (a body, wearable
+//! model, wearable fetch or texture failed to load), and the node serves no
+//! picture of it. `queue` remembers that outcome for a few minutes, so an avatar
+//! that stays broken is not rendered again on every request. A timeout, a spawn
+//! failure or a missing binary are the node's own trouble and are not remembered.
+//! Pictures written by a non-zero exit are still served.
 //! Nothing here runs unless `PROFILE_IMAGES_RENDER_ENABLED=true` names a binary.
 
 use std::path::{Path, PathBuf};

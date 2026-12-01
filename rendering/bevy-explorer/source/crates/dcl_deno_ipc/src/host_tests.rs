@@ -84,6 +84,44 @@ async fn a_subscription_is_acknowledged_only_after_its_frame_is_written() {
 }
 
 #[tokio::test]
+async fn subscription_receipt_follows_a_successful_frame_write() {
+    set_test_registry();
+    let scene = SceneId::DUMMY;
+    let (sender, _stream) = RpcStreamSender::channel();
+    let mut admission = sender.track_admission().unwrap();
+    let call = encode_call(
+        scene.0.to_bits(),
+        false,
+        SceneToEngine::SceneResponse(
+            scene,
+            SceneResponse::ImmediateRpcCall(RpcCall::SubscribePlayerConnected { sender }),
+        ),
+    )
+    .unwrap();
+    let expected = call.frame.clone();
+    let (mut writer, mut reader) = tokio::io::duplex(1);
+
+    let mut write = std::pin::pin!(publish_call(&mut writer, call));
+    assert!(futures_util::poll!(write.as_mut()).is_pending());
+    assert!(matches!(
+        admission.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+
+    let read = async {
+        let length = reader.read_u64_le().await.unwrap() as usize;
+        assert_eq!(length, expected.len());
+        let mut frame = vec![0; length];
+        reader.read_exact(&mut frame).await.unwrap();
+        assert_eq!(frame.as_slice(), expected.as_ref());
+    };
+    let (written, ()) = tokio::join!(write, read);
+    written.unwrap();
+    assert_eq!(admission.await.unwrap(), Ok(()));
+    SCENE_IPC_CONTEXT.set(None);
+}
+
+#[tokio::test]
 async fn refused_system_operation_reports_overload_on_both_replies() {
     set_test_registry();
     let (user, user_reply) = RpcResultSender::channel();

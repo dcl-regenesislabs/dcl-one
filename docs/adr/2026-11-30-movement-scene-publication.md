@@ -45,27 +45,32 @@ read from. The export refuses Git LFS pointers in the scene's assets.
 **Each host names the bundled scene as the default portable.** The engine's own default stays the
 world (`DEFAULT_PORTABLES`), for hosts that ship no export.
 
-- The web pages pass `portables` when the entry url has none: /play
+- The web pages pass it as `bundledPortables`, a host option no entry url sets: /play
   (`apps/ui3/src/play/lib/engineLaunch.ts`) the realm under its own directory, beside the bridge
   scene Sites serves; the standalone web app (`react-web/src/lib/engineLaunch.ts`) the realm under
   its versioned base, beside its bridge scene. Its dev server names the export only under
   `?bundled`; without that the engine keeps the world, and with it but before the scene's
   `export-web` has written the export, the engine gives the scene up and the player stands still.
-  The page's url sync (`deploy/web/engine/boot.js`) omits this default from the address bar, as it
-  omits its default ui scene.
+  The engine echoes no set of its own to the page's url sync (`deploy/web/engine/boot.js`), so the
+  address bar keeps only a link's own `?portables=`.
 - The native binary, and the headless binary in a client run (without `--server-mode`), use
-  `assets/movement-scene/MovementScene` when `--portables` is absent and one of their roots holds
-  it, as the native binary finds the bridge scene (`src/bundled.rs`). The executable's directory
-  comes first, so a packaged build runs the scene it ships rather than an export in its working
-  directory or at the checkout path it was built from; those two serve a `cargo run`. Otherwise
-  they load the world.
+  `assets/movement-scene/MovementScene` as `bundled_portables` when `--portables` is absent and one
+  of their roots holds it, as the native binary finds the bridge scene (`src/bundled.rs`). The
+  executable's directory comes first, so a packaged build runs the scene it ships rather than an
+  export in its working directory or at the checkout path it was built from; those two serve a
+  `cargo run`. Otherwise they load the world.
 
 An explicit `--portables` / `?portables=` still replaces the default, so a scene under development
-is tried with its preview server as before. When that set has no movement scene, neither a world of
-`DEFAULT_PORTABLES`, by name or by its url on a worlds server, nor a realm named `MovementScene`,
-the engine warns at start that the player walks only if one of the given scenes drives the
-movement. A preview server's address carries no such name, so the warning also comes when it
-serves the movement scene.
+is tried with its preview server as before. Only the engine's own set, the bundled scene or the
+world, is pinned: out of the player's portables list and `getPortableExperiencesLoaded`, never
+stopped by a scene or `/stop_portable`, never paused by a scene's `portableExperiences` toggle. A
+given set runs as the player's portables, listed, stoppable and paused like a scene's, so a link
+cannot start a scene the player neither sees nor stops; it keeps the startup scenes' retries and
+lookup deadline, which a preview server started beside the client needs. When a given set has no
+movement scene, neither a world of `DEFAULT_PORTABLES`, by name or by its url on a worlds server,
+nor a realm named `MovementScene`, the engine warns at start that the player walks only if one of
+the given scenes drives the movement. A preview server's address carries no such name, so the
+warning also comes when it serves the movement scene.
 
 ## Alternatives
 

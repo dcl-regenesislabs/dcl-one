@@ -37,7 +37,7 @@ import { modalHole } from '../backpack/BackpackModal'
 import { EngineViewport } from '../engine/EngineViewport'
 import { DEGREES_PER_PX } from '../engine/AvatarDragSurface'
 import { openCommunityModal } from '../communities/CommunityModal'
-import { openCreditsPage, useCredits, wholeCredits } from '../credits/useCredits'
+import { useBuyCredits, useCredits, wholeCredits } from '../credits/useCredits'
 import { openEventDetail } from '../events/EventDetail'
 import { eventCalendarUrl, eventCopyLink, eventShareUrl } from '../events/eventFormat'
 import { lobbyEvents } from '../events/eventsStore'
@@ -51,7 +51,7 @@ import { openPassport } from '../profile/Passport'
 import { signOutOfWorld } from '../gate/signOutOfWorld'
 import { useSession } from '../session/SessionContext'
 import { SIGNING_IN_PICK, type Destination } from '../session/useEngineSession'
-import { profilePictureStyle, type ConnectedFriend } from './LobbyCards'
+import { LobbyPicture, type ConnectedFriend } from './LobbyCards'
 import { CustomizeModal, DropMarker, EditorGrids, WidgetHandle, WidgetPreview, useLayoutEditor } from './LobbyEditor'
 import { openExploreSection, type ExploreSection } from './ExploreSectionModal'
 import { LobbyProfileMenu } from './LobbyProfileMenu'
@@ -207,6 +207,7 @@ export function LobbyHome({
   const profile = session.profile.data
   const stored = useStoredProfile(session.login.account ?? undefined)
   const credits = useCredits(true)
+  const buyCredits = useBuyCredits()
   const rootRef = useRef<HTMLDivElement>(null)
   const { canvas, toCanvas } = useCanvas(rootRef)
 
@@ -619,7 +620,7 @@ export function LobbyHome({
           <span className={styles.pillLabel}>Events</span>
         </BarButton>
         {credits != null && (
-          <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={openCreditsPage}>
+          <BarButton aria-label={`${wholeCredits(credits)} Credits. Buy Credits`} onClick={(e) => buyCredits(e.detail === 0 ? 'keyboard' : 'pointer')}>
             <img src={creditsIcon} alt="" width={32} height={32} draggable={false} />
             <span className={styles.pillLabel}>{wholeCredits(credits)}</span>
           </BarButton>
@@ -639,7 +640,7 @@ export function LobbyHome({
           <img src={session.notifications.open ? notificationsOn : notificationsOff} alt="" width={32} height={32} />
         </BarButton>
         <BarButton className={styles.profile} aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
-          <span className={styles.profilePicture} style={profilePictureStyle(nameColor, profile?.picture)} />
+          <LobbyPicture name={profile?.name || 'Guest'} color={nameColor} picture={profile?.picture} size={32} className={styles.profilePicture} />
           <span className={styles.profileName}>{profile?.name || 'Guest'}</span>
         </BarButton>
         {onClose && (

@@ -13,6 +13,7 @@ vi.mock('@explorer-core/lib/shell', () => ({
 }))
 
 import type { HostCredits } from '@explorer-core/hostContract'
+import { CREDITS_EVENT, CREDITS_PROTOCOL } from '@dcl/one-ui/apps/shop/creditsProtocol'
 import { SHOP_EVENT, SHOP_PROTOCOL } from '@dcl/one-ui/apps/shop/shopProtocol'
 
 const BUYER = '0x' + 'a'.repeat(40)
@@ -59,6 +60,34 @@ describe("/play's Credits balance", () => {
     expect(changed).toHaveBeenCalledTimes(2)
     stop()
     expect(shell.handlers.has(SHOP_EVENT)).toBe(false)
+  })
+
+  it('changes when a pack order is granted', () => {
+    const changed = vi.fn()
+    const stop = credits.onChange(changed)
+    const post = shell.handlers.get(CREDITS_EVENT)!
+    post({ type: CREDITS_EVENT, v: CREDITS_PROTOCOL + 1, state: 'credited' })
+    post({ type: CREDITS_EVENT, v: CREDITS_PROTOCOL, state: 'failed' })
+    expect(changed).not.toHaveBeenCalled()
+    post({ type: CREDITS_EVENT, v: CREDITS_PROTOCOL, state: 'credited' })
+    expect(changed).toHaveBeenCalledTimes(1)
+    stop()
+    expect(shell.handlers.has(CREDITS_EVENT)).toBe(false)
+  })
+
+  it("buys in the shell's dialog where the shell says this session can, and nowhere on any failure", async () => {
+    shell.request.mockResolvedValue({ v: CREDITS_PROTOCOL, available: true })
+    expect(await credits.canBuy()).toBe(true)
+    for (const answer of [{ v: CREDITS_PROTOCOL, available: false, reason: 'guest' }, { v: CREDITS_PROTOCOL + 1, available: true }, null]) {
+      shell.request.mockResolvedValue(answer)
+      expect(await credits.canBuy()).toBe(false)
+    }
+    // a shell from before Buy Credits knows no such request
+    shell.request.mockRejectedValue(new Error('unknown request credits.capabilities'))
+    expect(await credits.canBuy()).toBe(false)
+    shell.request.mockResolvedValue({ v: CREDITS_PROTOCOL })
+    await credits.buy('keyboard')
+    expect(shell.request).toHaveBeenLastCalledWith('credits.open', { v: CREDITS_PROTOCOL, input: 'keyboard' }, 30_000)
   })
 
   it('does not change for a NAME’s rehearsal, which spends nothing', () => {

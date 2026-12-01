@@ -1,0 +1,404 @@
+/* The approval page's cards: the generic review, the tip, gift and credits purchase screens, the deep-link sign-in and
+   every terminal state. Its 6px gaps, its 13px and 15px text, the 52px code digits and the 28px price have no token. */
+
+.card {
+  box-sizing: border-box;
+  max-width: 460px;
+  margin: 6vh auto 0;
+  padding: 28px var(--dcl-space-24) var(--dcl-space-32);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-bg-surface);
+  color: var(--dcl-text-primary);
+  font-family: Inter, system-ui, sans-serif;
+  text-align: center;
+}
+
+.title {
+  margin: 0 0 var(--dcl-space-4);
+}
+
+.text {
+  color: var(--dcl-text-secondary);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.body {
+  font-size: var(--dcl-font-size-body-sm);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.spaced {
+  margin-top: var(--dcl-space-12);
+}
+
+.error {
+  margin-top: var(--dcl-space-12);
+  color: var(--dcl-feedback-error);
+}
+
+.errorText {
+  color: var(--dcl-feedback-error);
+}
+
+/* An address, a method or a quoted value: monospace on a raised fill. */
+.chip {
+  display: inline-block;
+  margin: 6px 0;
+  padding: var(--dcl-space-4) 10px;
+  border-radius: var(--dcl-radius-sm);
+  background: var(--dcl-bg-surface-raised);
+  font-family: monospace;
+  font-size: 13px;
+}
+
+/* A chip that wraps: a whole address, or a quoted message. */
+.chipWrap {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* A quoted message: its own line breaks, broken between words. */
+.chipMessage {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rarity {
+  text-transform: capitalize;
+}
+
+/* The verification code the app shows too. */
+.codeBox {
+  display: inline-block;
+  margin: 20px auto;
+  padding: var(--dcl-space-16) 20px;
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-bg-surface-raised);
+}
+
+.codeDigits {
+  color: var(--dcl-text-primary);
+  font-family: ui-monospace, monospace;
+  font-size: 52px;
+  font-weight: 700;
+  letter-spacing: 6px;
+  line-height: 1;
+}
+
+.codeLabel {
+  margin-top: var(--dcl-space-8);
+  color: var(--dcl-text-secondary);
+  font-size: 13px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.codeHint {
+  margin-top: 0;
+}
+
+/* The payload as the wallet would be asked for it. */
+.detail {
+  max-height: 220px;
+  margin: var(--dcl-space-16) 0;
+  padding: var(--dcl-space-12) 14px;
+  overflow: auto;
+  border-radius: var(--dcl-radius-sm);
+  background: var(--dcl-bg-surface-raised);
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.payloadLabel {
+  margin: 18px 0 var(--dcl-space-4);
+  color: var(--dcl-text-primary);
+  font-weight: 600;
+  text-align: left;
+}
+
+.method {
+  margin: 0 0 6px;
+  text-align: left;
+}
+
+.detailNote {
+  margin: calc(-1 * var(--dcl-space-8)) 2px var(--dcl-space-16);
+  text-align: left;
+}
+
+.relayed {
+  margin: -6px 2px var(--dcl-space-16);
+  text-align: left;
+}
+
+.relayedNote {
+  margin: 6px 0 0;
+}
+
+/* Rows of what is signed: a label, then its value in full. */
+.facts {
+  margin: 14px 0 0;
+  font-size: var(--dcl-font-size-body-xs);
+  text-align: left;
+}
+
+.factsCall {
+  margin-top: var(--dcl-space-12);
+}
+
+.factsRelayed {
+  margin: 0;
+  font-size: 13px;
+}
+
+.fact {
+  display: flex;
+  gap: var(--dcl-space-8);
+  margin-bottom: 3px;
+}
+
+.factRelayed {
+  margin-bottom: var(--dcl-space-4);
+}
+
+.factLabel {
+  min-width: 88px;
+  color: var(--dcl-text-secondary);
+}
+
+.factLabelRelayed {
+  min-width: 92px;
+}
+
+.factLabelCall {
+  min-width: 100px;
+}
+
+.factValue {
+  margin: 0;
+  color: var(--dcl-text-primary);
+  word-break: break-all;
+}
+
+/* An acknowledgment the approval waits on. */
+.ack {
+  margin: 14px 2px var(--dcl-space-4);
+  color: var(--dcl-text-secondary);
+  font-size: var(--dcl-font-size-body-sm);
+  text-align: left;
+}
+
+.notice {
+  margin: 14px 2px 0;
+  text-align: left;
+}
+
+.readHint {
+  margin: var(--dcl-space-8) 2px 0;
+  text-align: left;
+}
+
+.warning {
+  margin: var(--dcl-space-12) 0 var(--dcl-space-4);
+  padding: var(--dcl-space-12) 14px;
+  border-radius: var(--dcl-radius-sm);
+  background: var(--dcl-bg-surface-raised);
+  color: var(--dcl-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.warningTitle {
+  margin: 0 0 6px;
+  color: var(--dcl-text-primary);
+  font-weight: 600;
+}
+
+.warningList {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}
+
+/* Approve and Deny, as one column. */
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dcl-space-8);
+  margin-top: var(--dcl-space-12);
+}
+
+/* The generic review's and the deep-link card's own buttons: their markup is the button's text alone. */
+.primary,
+.secondary {
+  display: block;
+  width: 100%;
+  margin-top: var(--dcl-space-12);
+  padding: 14px 22px;
+  border: none;
+  border-radius: 10px;
+  font-size: var(--dcl-font-size-body-md);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.primary {
+  background: var(--dcl-action-primary);
+  color: var(--dcl-text-on-action);
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--dcl-action-primary-hover);
+}
+
+.secondary {
+  margin-top: var(--dcl-space-8);
+  background: transparent;
+  color: var(--dcl-text-secondary);
+  font-weight: 500;
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--dcl-bg-hover);
+}
+
+.primary:disabled,
+.secondary:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.primary:focus-visible,
+.secondary:focus-visible {
+  outline: 2px solid var(--dcl-text-primary);
+  outline-offset: 2px;
+}
+
+.footer {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--dcl-border-subtle);
+  color: var(--dcl-text-secondary);
+  font-size: var(--dcl-font-size-body-xs);
+  line-height: 1.5;
+}
+
+.footerLink {
+  color: inherit;
+}
+
+/* The tip, gift and credits screens. */
+.label {
+  margin: 18px 0 var(--dcl-space-8);
+  color: var(--dcl-text-secondary);
+  font-size: var(--dcl-font-size-body-xs);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+
+.priceLabel {
+  margin: var(--dcl-space-16) 0 var(--dcl-space-4);
+}
+
+.quantity {
+  margin-top: 10px;
+}
+
+.picture {
+  width: 160px;
+  height: 160px;
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-bg-surface-raised);
+  object-fit: cover;
+}
+
+.pictureSpaced {
+  margin-top: 14px;
+}
+
+.thumbnail {
+  width: 120px;
+  height: 120px;
+  margin-top: var(--dcl-space-8);
+  border-radius: var(--dcl-radius-md);
+  background: var(--dcl-bg-surface-raised);
+  object-fit: cover;
+}
+
+.name {
+  margin-top: var(--dcl-space-8);
+  font-weight: 600;
+}
+
+.recipient {
+  margin: 10px 0 var(--dcl-space-4);
+}
+
+.recipientName {
+  margin-top: 6px;
+  font-size: var(--dcl-font-size-body-lg);
+  font-weight: 600;
+}
+
+.recipientAddress {
+  margin-top: 6px;
+}
+
+.explorerLink {
+  display: inline-block;
+  margin-top: var(--dcl-space-8);
+  color: var(--dcl-text-link);
+  font-size: 13px;
+}
+
+.placeNote {
+  margin: 6px 0 0;
+}
+
+.identifiers {
+  color: var(--dcl-text-secondary);
+  font-size: var(--dcl-font-size-body-xs);
+  word-break: break-all;
+}
+
+.price {
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.recipientLine {
+  margin: var(--dcl-space-8) 0 0;
+}
+
+.details {
+  margin-top: var(--dcl-space-16);
+  text-align: left;
+}
+
+.detailsSummary {
+  color: var(--dcl-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.detailsList {
+  margin: var(--dcl-space-8) 0 0;
+  font-size: var(--dcl-font-size-body-xs);
+}
+
+.detailsRow {
+  margin-bottom: 6px;
+}
+
+.outcomeNote {
+  margin-top: 18px;
+}

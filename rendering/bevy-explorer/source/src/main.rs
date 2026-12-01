@@ -256,7 +256,7 @@ fn decentraland_app_arguments() -> Result<DecentralandArguments, UserError> {
             })?;
     }
 
-    webgpu_build::launch::latch(&args.launch).map_err(|e| {
+    webgpu_build::launch::latch(&args.launch, None).map_err(|e| {
         error!("{e}");
         UserError(USAGE_ERROR)
     })?;
@@ -684,5 +684,14 @@ mod tests {
     fn the_flag_as_the_harness_spells_it_is_not_clap_s_own() {
         // why `harness_spellings` exists
         assert!(DecentralandArguments::try_parse_from(["x", "-logFile", "run.log"]).is_err());
+    }
+
+    #[test]
+    fn the_headless_only_service_flags_are_unknown_to_the_client() {
+        for flag in ["--storage", "--credits"] {
+            assert!(
+                DecentralandArguments::try_parse_from(["x", flag, "https://example.org"]).is_err()
+            );
+        }
     }
 }

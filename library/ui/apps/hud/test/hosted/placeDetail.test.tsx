@@ -9,6 +9,7 @@ import { SessionProvider } from '../../features/session/SessionContext'
 import type { EngineSession } from '../../features/session/useEngineSession'
 import { fakeSession } from '../harness'
 import { eventAt } from './eventFixtures'
+import { receiveProfile, resetProfileStore, setProfileRequester } from '../../features/session/profileStore'
 
 vi.mock('@explorer-core/features/map/mapApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@explorer-core/features/map/mapApi')>()),
@@ -118,6 +119,22 @@ describe('place detail', () => {
     onJumpIn.mockReturnValue(true)
     fireEvent.click(screen.getByRole('button', { name: 'Jump in to Genesis Plaza' }))
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it("shows the creator's initial on their colour when the creator's picture fails to load", () => {
+    const creator = '0x00000000000000000000000000000000c0ffee01'
+    setProfileRequester(() => undefined)
+    try {
+      receiveProfile(creator, { address: creator, name: 'Builder', picture: 'https://faces/place-creator.png', hasClaimedName: true, nameColor: { r: 0, g: 0, b: 1 }, isGuest: false })
+      show(fakeSession(), { ...PLAZA, creator_address: creator })
+      const button = screen.getByRole('button', { name: "Open Builder's passport" })
+      fireEvent.error(button.querySelector('img')!)
+      expect(button.querySelector('img')).toBeNull()
+      expect(button).toHaveTextContent('B')
+      expect(screen.getByRole('button', { name: "Open Builder's passport" })).toBe(button)
+    } finally {
+      resetProfileStore()
+    }
   })
 
   it('offers no Set as Home to a guest with no account', () => {

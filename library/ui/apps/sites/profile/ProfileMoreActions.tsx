@@ -5,7 +5,8 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode
+  type ReactNode,
+  type RefObject
 } from 'react'
 
 import { Button } from '../../../index'
@@ -29,14 +30,17 @@ const GUTTER = 16
  */
 export function ProfileMoreActions({
   actions,
-  label
+  label,
+  triggerRef
 }: {
   actions: readonly MoreAction[]
   label?: string
+  triggerRef?: RefObject<HTMLButtonElement | null>
 }) {
   const [open, setOpen] = useState<'first' | 'last' | null>(null)
   const root = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
+  const localTrigger = useRef<HTMLButtonElement>(null)
+  const trigger = triggerRef ?? localTrigger
   const menu = useRef<HTMLDivElement>(null)
   const menuId = useId()
 

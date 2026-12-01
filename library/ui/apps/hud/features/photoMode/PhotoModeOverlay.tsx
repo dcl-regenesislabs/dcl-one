@@ -159,7 +159,7 @@ export function PhotoModeOverlay({ photoMode, onOpenGallery }: Props): React.JSX
                 <MaskIcon src={galleryArt} size={28 * s} />
               </span>
               <span className={styles.label}>
-                Gallery <span className={styles.key}>[{key(snap, 'Gallery', 'G')}]</span>
+                Gallery <span className={styles.key}>[{key(snap, 'Gallery', 'K')}]</span>
               </span>
             </button>
             {storageFull ? (

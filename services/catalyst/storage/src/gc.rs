@@ -331,6 +331,7 @@ pub const NOT_STORE_KEYS: &[(&str, &str)] = &[
     ),
     ("shop.name_purchase.tx_hash", "a transaction hash"),
     ("shop.nft_event.tx_hash", "a transaction hash"),
+    ("shop.collection_event_tx.tx_hash", "a transaction hash"),
     (
         "shop.collection_event.content_hash",
         "the content hash a collection's item records on chain; the item's deployment references its blobs",

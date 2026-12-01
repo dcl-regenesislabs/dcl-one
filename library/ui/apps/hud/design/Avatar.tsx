@@ -1,7 +1,7 @@
 // Avatar — the shared ProfilePic in its HUD look, with the HUD's handling of a picture that is not there yet:
 // the host's picture URL, and a failed picture probed again and brought back everywhere it shows.
 
-import { useSyncExternalStore } from 'react'
+import { useSyncExternalStore, type HTMLAttributes } from 'react'
 import { nativeProfileImage } from '@hud-host'
 import { ProfilePic } from '@dcl/one-ui'
 
@@ -60,11 +60,20 @@ function scheduleProbe(src: string, failure: Failure): void {
 
 type Status = 'online' | 'away' | 'offline'
 
-interface AvatarProps {
+/** Whether `src` failed and waits for a probe, and the handlers that report its `<img>`'s load or failure. The
+ *  failure is shared by URL with every Avatar, so a picture that comes back shows everywhere at once. */
+export function useRetriedPicture(src: string | undefined): { failed: boolean; onLoad?: () => void; onError?: () => void } {
+  const isFailed = useSyncExternalStore(subscribe, () => src != null && failedAttempts.has(src))
+  return { failed: isFailed, onLoad: src ? () => loaded(src) : undefined, onError: src ? () => failed(src) : undefined }
+}
+
+interface AvatarProps extends Omit<HTMLAttributes<HTMLSpanElement>, 'children' | 'color'> {
   /** Face snapshot URL; falls back to the colored initial when absent or it fails. */
   src?: string
   /** Used for the initial fallback + alt text. */
   name: string
+  /** The picture's text alternative when it is not the name; `""` for a picture shown beside the name. */
+  alt?: string
   /** Fallback background / ring tint. */
   color?: string
   /** Diameter in px (default 32). */
@@ -74,7 +83,6 @@ interface AvatarProps {
   framed?: boolean
   /** Status dot corner: bottom-right (default) or a smaller dot at the top-right (friends list). */
   dotPosition?: 'bottom' | 'top'
-  className?: string
 }
 
 export function Avatar({
@@ -85,24 +93,23 @@ export function Avatar({
   status,
   framed = false,
   dotPosition = 'bottom',
-  className
+  ...rest
 }: AvatarProps): React.JSX.Element {
   const src = nativeProfileImage(snapshot)
-  const isFailed = useSyncExternalStore(subscribe, () => src != null && failedAttempts.has(src))
-  const showImg = src && !isFailed
+  const picture = useRetriedPicture(src)
   return (
     <ProfilePic
+      {...rest}
       appearance="hud"
       name={name}
-      src={showImg ? src : undefined}
+      src={src && !picture.failed ? src : undefined}
       nameColor={color}
       size={size}
       status={status}
       framed={framed}
       dotPosition={dotPosition}
-      className={className}
-      onPictureLoad={src ? () => loaded(src) : undefined}
-      onPictureError={src ? () => failed(src) : undefined}
+      onPictureLoad={picture.onLoad}
+      onPictureError={picture.onError}
     />
   )
 }

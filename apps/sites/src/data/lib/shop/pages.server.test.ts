@@ -385,6 +385,14 @@ describe("the other pages", () => {
     expect(asked.at(-1)).toContain("first=48");
   });
 
+  it("primes the direct Collectibles page under an offset-specific hydration key", async () => {
+    const { asked, client } = node([{ path: "/shop-api/v3/catalog/items", body: { data: [], total: 120 } }]);
+    const page = await loadShopPage("items", { request: request("/shop/items?q=hat&page=3"), params: {}, client, now, env: {} });
+    expect(page.data.queries).toHaveLength(1);
+    expect(page.data.queries[0]![0]).toMatchObject(["catalog-items", { search: "hat" }, 96]);
+    expect(asked.at(-1)).toContain("skip=96");
+  });
+
   it("the Marketplace's public pages (LAND, an account, the rankings) read nothing and are never indexed", async () => {
     // Drawn only for a web3 session with the rollout on (ui3 market/access.tsx), which the server can't know.
     const { asked, client } = node([{ path: "/shop-api/v1/nfts", body: { data: [], total: 0 } }]);
